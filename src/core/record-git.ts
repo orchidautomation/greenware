@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { decided } from "../cli/git-asked.ts";
 import { readyToCommit } from "../cli/private-files.ts";
-import { AUDIENCES_MD, RECIPES_FILE } from "./audience-recipes.ts";
+import { AUDIENCES_MD, readRecipesFile, RECIPES_FILE } from "./audience-recipes.ts";
 import { type Factory, FactoryError, stateDir } from "./factory.ts";
 import { nowIso, readText, writeJson } from "./fsutil.ts";
 import { loadApproval } from "./gates.ts";
@@ -64,6 +64,8 @@ interface Kept {
   onMain?: true;
   /** Files in the play's folder that Greenware didn't write, from that folder: they stay there. */
   stays?: string[];
+  /** Why the client's audience-recipes.json is left out of the save, when gw can't trust the one here. */
+  recipesOut?: string;
   problem?: string;
   next?: string;
 }
@@ -101,6 +103,8 @@ export interface Sent extends Known {
   differs?: Record<string, Differs>;
   /** Shared files where this play's newer recipe took the place of another play's. */
   replaced?: string[];
+  /** Files whose version on GitHub made way for this one, when the folder's git log can't say who made it. */
+  unsure?: string[];
   /** Pushed, and its pull request isn't done yet. */
   sending?: true;
   problem?: string;
@@ -113,6 +117,7 @@ export interface SaveRecord extends Omit<Kept, "saving" | "message" | "title" | 
   pullRequest?: PullRequest;
   left?: string[];
   replaced?: string[];
+  unsure?: string[];
   /** Kept on this computer, and on its way to GitHub. Or being saved at this moment. */
   waiting?: true;
 }
@@ -223,9 +228,9 @@ export function readSave(f: Factory, ref: PlayRef): SaveRecord | null {
   if (saving) return held(f, ref) ? { ...rec, waiting: true } : { ...rec, problem: "the last save was cut short", next: again };
   if (rec.to !== "github" || rec.problem || !rec.commit) return rec;
   const sent = readSent(f, ref, rec.repository);
-  const { pushed, pullRequest, onMain, left, replaced, problem, next, sending } = sent ?? {};
+  const { pushed, pullRequest, onMain, left, replaced, unsure, problem, next, sending } = sent ?? {};
   const known = { ...rec, ...(pushed ? { pushed } : {}), ...(pullRequest ? { pullRequest } : {}) };
-  if (sent?.of === rec.commit && !sending) return { ...known, ...(onMain ? { onMain } : {}), ...(left?.length ? { left } : {}), ...(replaced ? { replaced } : {}), ...(problem ? { problem, next } : {}) };
+  if (sent?.of === rec.commit && !sending) return { ...known, ...(onMain ? { onMain } : {}), ...(left?.length ? { left } : {}), ...(replaced ? { replaced } : {}), ...(unsure ? { unsure } : {}), ...(problem ? { problem, next } : {}) };
   if (held(f, sendLock(ref)) || (!sending && Date.now() - Date.parse(rec.at) < STARTS_MS)) return { ...known, waiting: true };
   return { ...known, problem: "sending it to GitHub was cut short", next: again };
 }
@@ -235,12 +240,19 @@ export function unsaved(f: Factory, client?: string): SaveRecord[] {
   if (!f.config.saves) return [];
   return playDirs(f, client).flatMap((ref) => {
     const r = readSave(f, ref);
-    return r?.problem || r?.left ? [r] : [];
+    return r?.problem || r?.left || r?.recipesOut ? [r] : [];
   });
 }
 
 const named = (paths: readonly string[], most = 3) => `${paths.slice(0, most).map((x) => printable(x)).join(", ")}${paths.length > most ? ` and ${paths.length - most} more` : ""}`;
 export const leftLine = (left: readonly string[]): string => `someone changed ${named(left)} on GitHub, so gw left ${left.length === 1 ? "that file" : "those files"} as ${left.length === 1 ? "it is" : "they are"} there`;
+
+export const recipesOutLine = (r: Pick<SaveRecord, "play" | "recipesOut">): string => {
+  const path = `clients/${r.play.split("/")[0]}/${RECIPES_FILE}`;
+  return `gw left out ${path}, because ${r.recipesOut}. ${/secret/.test(r.recipesOut!) ? "Then save again" : "Restore that file from git, or delete it and plan again the plays that reuse its audiences"}`;
+};
+
+export const unsureLine = (files: readonly string[]): string => `What is here took the place of GitHub's ${named(files, 10)}, and this folder's git log doesn't say who made ${files.length === 1 ? "that version" : "those versions"}: if someone else works there, look at the changes on GitHub`;
 
 /** The command that shows how GitHub's copy differs, and puts this computer's there after a yes. */
 export const useMine = (play: string): string => `gw save ${play} --use-mine`;
@@ -257,7 +269,8 @@ export function saveLine(r: SaveRecord): string {
   if (r.waiting) return r.commit ? `Saved on this computer, and on its way to GitHub: ${pr ?? `${r.repository}, branch ${r.branch}`}` : "Being saved now";
   const where = pr ?? (r.onMain ? "in the main branch" : r.to === "github" ? `branch ${r.branch} in ${r.repository}` : `git branch ${r.branch} on this computer`);
   const took = r.replaced ? `. An audience this play recorded later took the place of another play's in ${named(r.replaced)}` : "";
-  return `Saved: ${where}${took}${r.left ? `. But ${leftLine(r.left)}. To compare them and use this computer's: ${useMine(r.play)}` : ""}`;
+  const more = `${r.recipesOut ? `. But ${recipesOutLine(r)}` : ""}${r.unsure ? `. ${unsureLine(r.unsure)}` : ""}`;
+  return `Saved: ${where}${took}${more}${r.left ? `. But ${leftLine(r.left)}. To compare them and use this computer's: ${useMine(r.play)}` : ""}`;
 }
 
 /** What a person was told already, in .greenware/saves/told.json. Null when it can't be kept, so nothing is said over and over. */
@@ -287,9 +300,9 @@ export function newlyNotSent(f: Factory): string[] {
   if (f.config.saves?.to !== "github") return [];
   const all = new Map(playDirs(f).flatMap((ref) => {
     const r = readSave(f, ref);
-    return r?.commit && (r.problem || r.left || r.replaced) ? [[r.play, r] as const] : [];
+    return r?.commit && (r.problem || r.left || r.replaced || r.unsure || r.recipesOut) ? [[r.play, r] as const] : [];
   }));
-  const news = untold(f, Object.fromEntries([...all].map(([play, r]) => [play, `${r.commit} ${r.problem ?? [...(r.left ?? []), ...(r.replaced ?? [])].join()}`])));
+  const news = untold(f, Object.fromEntries([...all].map(([play, r]) => [play, `${r.commit} ${r.problem ?? [...(r.left ?? []), ...(r.replaced ?? []), ...(r.unsure ?? []), ...(r.recipesOut ? [r.recipesOut] : [])].join()}`])));
   return (news ?? []).map((play) => `${play}  ${saveLine(all.get(play)!)}`);
 }
 
@@ -538,6 +551,8 @@ function saveHeld(f: Factory, ref: PlayRef, milestone: Milestone, settings: Save
     const g = (git = new FactoryGit(f.root));
     const { stays } = playFiles(g, ref);
     if (stays.length) rec.stays = stays;
+    const { problem: recipesOut } = readRecipesFile(join(f.root, "clients", ref.client, RECIPES_FILE), f.root);
+    if (recipesOut) rec.recipesOut = recipesOut;
     if (settings.to === "github") {
       if (!settings.repository) throw new SaveProblem("no repository is chosen", "gw save --to github --repo <owner/name>");
       if (!settings.chosenHere) throw new SaveProblem(`factory.yaml names ${settings.repository}, and nobody chose it on this computer`, `gw save --to github --repo ${settings.repository}`);

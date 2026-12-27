@@ -222,13 +222,13 @@ export class FactoryGit {
   private log: { made: Set<string>; start: string | null } | null = null;
 
   /**
-   * Whether a commit was made in this folder, or was in it before its log begins (a clone, or older than git keeps the
-   * log). False for one that came with a pull, a merge or a reset: somebody else may have made that. A folder that keeps
-   * no log can't say, so there every commit in its history counts.
+   * Whether a commit was made in this folder, by its log ("here"), or was in it "before" the log begins: a clone, a log
+   * that is off or gone, or older than git keeps it. Then anyone may have made it. Null for one that isn't in this
+   * folder's history, or came with a pull, a merge or a reset.
    */
-  madeHere(commit: string): boolean {
+  madeHere(commit: string): "here" | "before" | null {
     const head = this.head();
-    if (!head || !this.isAncestor(commit, head)) return false;
+    if (!head || !this.isAncestor(commit, head)) return null;
     if (!this.log) {
       const path = join(this.at.gitDir, "logs", "HEAD");
       const lines = existsSync(path) ? readFileSync(path, "utf8").split("\n").flatMap((l) => {
@@ -240,7 +240,8 @@ export class FactoryGit {
       const start = !first ? head : !/^0+$/.test(first.old) ? first.old : /^(?:commit|reset)\b/.test(first.what) ? null : first.now;
       this.log = { made: new Set(made.map((x) => x.now)), start };
     }
-    return this.log.made.has(commit) || (this.log.start !== null && this.isAncestor(commit, this.log.start));
+    if (this.log.made.has(commit)) return "here";
+    return this.log.start !== null && this.isAncestor(commit, this.log.start) ? "before" : null;
   }
 
   gh(args: string[], opts: RunOptions = {}): Ran {

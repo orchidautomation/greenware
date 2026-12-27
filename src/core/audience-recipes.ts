@@ -290,7 +290,7 @@ export function recordRecipes(f: Factory, ref: PlayRef, prereqs: Prereqs | null,
   const rows = audienceTable(section(planText, "## Audiences")).rows.filter((r) => (RECIPE_ROLES as readonly string[]).includes(r.role.toLowerCase()) && RECIPE_KEY.test(r.key));
   if (!rows.length) return { recorded: [], skipped: [] };
   const read = loadRecipes(f, play.client);
-  if (read.problem) return { recorded: [], skipped: [`${read.problem}; no recipe recorded`] };
+  if (read.problem) return { recorded: [], skipped: [`${read.problem}. Restore clients/${play.client}/${RECIPES_FILE} from git, or delete it and plan again the plays that reuse its audiences`] };
   const client = loadClient(f, play.client);
   const o = { factory: f, client, stage: "human" as const, play: ref, mode: f.config.clay };
   const functions = reusedFunctions(planText);

@@ -21,6 +21,7 @@ import { acquireLease, type Lease, newRunId } from "./lease.ts";
 import { lessonsPath } from "./next-time.ts";
 import { type PlayRef, playDirs, refString } from "./play.ts";
 import { indexPath } from "./play-card.ts";
+import { playFileKind } from "./play-files.ts";
 import { hidePrivate } from "./private-data.ts";
 import { printable } from "./printable.ts";
 import { oneLine } from "./reasons.ts";
@@ -199,6 +200,8 @@ export interface Delivered {
   differs: Record<string, Differs>;
   /** Shared files where this play's newer recipe took the place of another play's. */
   replaced: string[];
+  /** Files whose version on GitHub made way, from a commit this folder's git log says nothing about. */
+  unsure: string[];
   known: Known;
 }
 
@@ -277,11 +280,12 @@ function sourceOf(git: FactoryGit, at: string, path: string, as: (v: string) => 
 
 /**
  * Whether this folder put it on GitHub: the very commit that did was made here and pushed by hand. That a text was here
- * once says nothing, because a colleague may have put the same text back. Nor does having pulled their commit.
+ * once says nothing, because a colleague may have put the same text back. Nor does having pulled their commit. "before":
+ * the folder's log doesn't say (`madeHere`), so what makes way for it is named.
  */
-function fromHere(git: FactoryGit, at: string, path: string, as?: (v: string) => string): boolean {
+function fromHere(git: FactoryGit, at: string, path: string, as?: (v: string) => string): "here" | "before" | null {
   const commit = sourceOf(git, at, path, as);
-  return commit !== null && git.madeHere(commit);
+  return commit === null ? null : git.madeHere(commit);
 }
 
 /** The versions gw knows as its own, for `newest` and `mayReplace`: "" stands for one it took out. */
@@ -303,7 +307,13 @@ function isOurs(there: string | undefined, key: string, known: Known, line: Line
   const own = ownOf(known, key);
   const at = own.lastIndexOf(there);
   const took = known.wrote[key];
-  if (there === undefined) return at === own.length - 1 || (took === undefined && (at >= 0 || !own.some((v) => v !== undefined && line.past().had.has(v)))) || line.here();
+  if (there === undefined) {
+    if (own.length && at === own.length - 1) return true;
+    // Never there, as far as gw knows: a new file. One gw knows nothing of may still be one a person deleted.
+    const was = () => [...line.past().had].filter((v) => v !== PART_NONE);
+    if (took === undefined && (at >= 0 || (own.length ? !was().some((v) => own.includes(v)) : !was().length))) return true;
+    return line.here();
+  }
   // The version GitHub said yes to last. When the answer to a later push never came, only if nothing took its place since.
   if (there === took && (!known.pending || (known.pushed && !line.past(known.pushed).replaced.has(there)))) return true;
   if (at >= 0) {
@@ -374,7 +384,13 @@ export function deliver(f: Factory, git: FactoryGit, to: Remote, p: Parcel, keep
   const trees: Sides<Map<string, string>> = { main: treeAt(git, base), branch: treeAt(git, live ?? base), parted: treeAt(git, live ? parted : base) };
   const on = (path: string): Sides<string | undefined> => ({ main: trees.main.get(path), branch: trees.branch.get(path), parted: trees.parted.get(path) });
   const tipOf = { main: base, branch: live ?? base };
-  const line = (path: string, side: Side, as?: (v: string) => string): Line => ({ past: (since) => pastOf(git, path, [tipOf[side]], since, as), here: () => fromHere(git, tipOf[side], path, as) });
+  /** Versions taken for this folder's own only because its log doesn't go back that far. */
+  const doubt = new Map<string, (string | undefined)[]>();
+  const line = (path: string, side: Side, as?: (v: string) => string): Line => ({ past: (since) => pastOf(git, path, [tipOf[side]], since, as), here: () => {
+    const by = fromHere(git, tipOf[side], path, as);
+    if (by === "before") doubt.set(path, [...(doubt.get(path) ?? []), on(path)[side]]);
+    return by !== null;
+  } });
   const lines = (path: string, own: Lines["own"], as?: (v: string) => string): Pick<Lines, "own" | "since"> => {
     const looked: Partial<Record<Side, Past>> = {};
     return { own, since: (side) => (looked[side] ??= line(path, side, as).past(parted ?? undefined)) };
@@ -449,7 +465,8 @@ export function deliver(f: Factory, git: FactoryGit, to: Remote, p: Parcel, keep
   const end = new Map(start);
   for (const [path, v] of put) if (v === undefined) end.delete(path);
   else end.set(path, v);
-  const outcome = { left, replaced, differs: Object.fromEntries(left.map((x) => [x, { there: end.get(x) ?? "", mine: mine.get(x)! }])) };
+  const unsure = [...doubt].flatMap(([path, was]) => (left.includes(path) || p.over?.[path] || was.every((v) => v === end.get(path)) ? [] : [path])).sort();
+  const outcome = { left, replaced, unsure: [] as string[], differs: Object.fromEntries(left.map((x) => [x, { there: end.get(x) ?? "", mine: mine.get(x)! }])) };
   const changed = (from: Map<string, string>) => [...new Set([...from.keys(), ...end.keys()])].filter((x) => from.get(x) !== end.get(x));
 
   const versions = withVersions(known.versions, saved);
@@ -478,7 +495,7 @@ export function deliver(f: Factory, git: FactoryGit, to: Remote, p: Parcel, keep
   if (sending !== commit) throw new SaveProblem("the commit stands on others that GitHub doesn't have, so nothing was sent");
   keep({ wrote: known.wrote, versions: known.versions, ...pushed, pending: { commit, wrote, versions } });
   push(git, to, commit, p.branch);
-  return { commit, onMain: false, ...outcome, known: { wrote, versions, pushed: commit } };
+  return { commit, onMain: false, ...outcome, unsure, known: { wrote, versions, pushed: commit } };
 }
 
 /** In `wrote`, before a shared file's path: what follows is a fingerprint of this play's part, not a version of the file. */
@@ -644,11 +661,11 @@ function sharedChanges(f: Factory, git: FactoryGit, s: NonNullable<Parcel["share
     const edited = (x: Side) => {
       const id = trees[x].get(pagePath);
       const over = on.over[pagePath];
-      if (id === undefined || (over?.there === id && over.mine === shown(1)) || s.pages.has(id) || known.versions[pagePath]?.includes(id) || on.line(pagePath, x).here()) return false;
+      if (id === undefined || (over?.there === id && over.mine === shown(1)) || s.pages.has(id) || known.versions[pagePath]?.includes(id)) return false;
       const [beside, is] = [textAt(git, trees[x], path), textAt(git, trees[x], pagePath)];
-      if (file !== RECIPES_FILE) return is !== answersPage(beside ?? "");
+      if (file !== RECIPES_FILE) return is !== answersPage(beside ?? "") && !on.line(pagePath, x).here();
       // A person's edit of the file doesn't change the page: it is still what the last signed file gives.
-      return ![beside, ...(signed ? [] : [lastSigned(f, git, path, on.tipOf[x])])].some((y) => is === audiencesPage(f, s.client, recipesOf(y)));
+      return ![beside, ...(signed ? [] : [lastSigned(f, git, path, on.tipOf[x])])].some((y) => is === audiencesPage(f, s.client, recipesOf(y))) && !on.line(pagePath, x).here();
     };
     const by = (["branch", "main"] as const).find((x) => (x === "main" || trees.branch.get(pagePath) !== trees.parted.get(pagePath)) && edited(x));
 
@@ -671,14 +688,26 @@ export interface Seen {
   behind: boolean;
   /** The first commit, when this computer sent it and never heard back. Empty otherwise. */
   sent: Map<string, string>;
+  /**
+   * Whether a version that isn't what is here may be taken for this folder's own, when its git log doesn't go back far
+   * enough to say (`madeHere`): only when the person was told so before their yes.
+   */
+  told: (path: string) => boolean;
 }
+
+/** `fromHere`, with `told` for what the log can't say. */
+const isKnownHere = (git: FactoryGit, seen: Seen, at: string, path: string, as?: (v: string) => string): boolean => {
+  const by = fromHere(git, at, path, as);
+  return by === "here" || (by === "before" && seen.told(path));
+};
 
 /**
  * What GitHub has of some files that gw may take as its own when a person chooses that repository: a version that is
  * also in the folder, that was made here and pushed by hand, or that is in the first commit gw sent. One that a person
  * deleted there since stays deleted.
  */
-export function recognize(git: FactoryGit, { main, branch, here, behind, sent }: Seen, mine: Map<string, string>, isOwn: (path: string) => boolean, had: Known = { wrote: {}, versions: {} }): Known {
+export function recognize(git: FactoryGit, seen: Seen, mine: Map<string, string>, isOwn: (path: string) => boolean, had: Known = { wrote: {}, versions: {} }): Known {
+  const { main, branch, here, behind, sent } = seen;
   const known: Known = { ...had, wrote: { ...had.wrote }, versions: { ...had.versions } };
   const own = (path: string, v: string) => {
     known.versions = withVersions(known.versions, [[path, v]]);
@@ -686,8 +715,10 @@ export function recognize(git: FactoryGit, { main, branch, here, behind, sent }:
   };
   for (const { at, tree } of [main, branch]) for (const [path, v] of tree) {
     if (!isOwn(path) || known.versions[path]?.includes(v)) continue;
-    if ([mine, sent].some((x) => x.get(path) === v) || fromHere(git, at, path)) own(path, v);
+    if ([mine, sent].some((x) => x.get(path) === v) || isKnownHere(git, seen, at, path)) own(path, v);
   }
+  // Taken out there, and here again: the next save puts it back.
+  for (const path of mine.keys()) if (isOwn(path) && !known.versions[path] && !main.tree.has(path) && !branch.tree.has(path)) isKnownHere(git, seen, main.at, path);
   for (const was of [...(behind ? [here] : []), sent]) for (const [path, v] of was) if (isOwn(path) && !main.tree.has(path) && !known.wrote[path]) own(path, v);
   return known;
 }
@@ -695,7 +726,7 @@ export function recognize(git: FactoryGit, { main, branch, here, behind, sent }:
 /** `recognize` for a play: its files, and its part of the files its client's plays share. */
 export function recognizePlay(git: FactoryGit, ref: PlayRef, seen: Seen, mine: Map<string, string>, parts: Map<string, string[]>, had?: Known): Known {
   const play = refString(ref);
-  const known = recognize(git, seen, mine, (p) => p.startsWith(`plays/${play}/`) || p === indexPath(ref) || p === lessonsPath(ref), had);
+  const known = recognize(git, seen, mine, (p) => (p.startsWith(`plays/${play}/`) && playFileKind(p.slice(`plays/${play}/`.length)) === "saved") || p === indexPath(ref) || p === lessonsPath(ref), had);
   const sides = [seen.main, seen.branch];
   for (const [file, page] of sharedFiles()) {
     const [path, pagePath, mark] = [`clients/${ref.client}/${file}`, `clients/${ref.client}/${page}`, markOf(ref.client, file)];
@@ -704,12 +735,12 @@ export function recognizePlay(git: FactoryGit, ref: PlayRef, seen: Seen, mine: M
     const ours = [fingerprint(parts.get(path) ?? []), part(seen.sent)];
     for (const { at, tree } of sides) {
       const v = part(tree);
-      if (v !== PART_NONE && !known.versions[mark]?.includes(v) && (ours.includes(v) || fromHere(git, at, path, as))) {
+      if (v !== PART_NONE && !known.versions[mark]?.includes(v) && (ours.includes(v) || isKnownHere(git, seen, at, path, as))) {
         known.versions = withVersions(known.versions, [[mark, v]]);
         known.wrote[mark] = v;
       }
       const id = tree.get(pagePath);
-      if (id && ([mine, seen.sent].some((x) => x.get(pagePath) === id) || fromHere(git, at, pagePath))) known.versions = withVersions(known.versions, [[pagePath, id]]);
+      if (id && ([mine, seen.sent].some((x) => x.get(pagePath) === id) || isKnownHere(git, seen, at, pagePath))) known.versions = withVersions(known.versions, [[pagePath, id]]);
     }
   }
   return known;
@@ -784,7 +815,7 @@ export function sendSave(f: Factory, ref: PlayRef, o: Asked = {}): void {
 
 function sendOnce(f: Factory, ref: PlayRef, kept: NonNullable<ReturnType<typeof readKept>>, o: Asked): void {
   const before = readSent(f, ref, kept.repository);
-  const { problem: _, next: __, left: ___, differs: _d, replaced: _r, onMain: ____, sending: _____, ...known } = before ?? { wrote: {}, versions: {} };
+  const { problem: _, next: __, left: ___, differs: _d, replaced: _r, unsure: _u, onMain: ____, sending: _____, ...known } = before ?? { wrote: {}, versions: {} };
   const sent: Sent = { ...known, play: refString(ref), repository: kept.repository ?? "", at: nowIso(), of: kept.commit! };
   let git: FactoryGit | null = null;
   try {
@@ -803,6 +834,7 @@ function sendOnce(f: Factory, ref: PlayRef, kept: NonNullable<ReturnType<typeof 
     Object.assign(sent, d.known);
     if (d.left.length) Object.assign(sent, { left: d.left, differs: d.differs });
     if (d.replaced.length) sent.replaced = d.replaced;
+    if (d.unsure.length) sent.unsure = d.unsure;
     // Written before the pull request: what was pushed is known even when that fails.
     writeJson(sentPath(f, ref), { ...sent, sending: true } satisfies Sent);
     if (d.onMain) {

@@ -4,7 +4,7 @@ import { type Factory, FactoryError, loadFactory } from "../core/factory.ts";
 import { type PlayRef, playDirs, refString } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
 import { refuseInStage } from "../core/questions.ts";
-import { answeredOffer, currentSaves, leftLine, newlyStaying, offerAnswered, type Differs, readSave, readSent, type SaveRecord, saveLine, saveNow, saveSettings, shownBefore } from "../core/record-git.ts";
+import { answeredOffer, currentSaves, leftLine, newlyStaying, offerAnswered, type Differs, readSave, readSent, type SaveRecord, saveLine, saveNow, saveSettings, shownBefore, unsureLine } from "../core/record-git.ts";
 import { chooseComputer, chooseGitHub, githubLogin, NoSuchRepository, NotAgreed, originOf, parseRepository, saveAll, saveFactoryFiles, type Sending, sendingLines } from "../core/save-choice.ts";
 import { differences } from "../core/send-save.ts";
 import { UsageError } from "./args.ts";
@@ -61,6 +61,7 @@ async function save(f: Factory, io: Io, o: SaveFlags): Promise<number> {
     if (io.json) io.emit({ command: "save --files", ok: true, ...r });
     else if (r.unchanged) say("The factory's own files are in git as they are now");
     else say(`Saved the factory's settings and client files: ${r.pullRequest ? `pull request ${r.pullRequest.url}` : `git branch ${r.branch} on this computer`}`);
+    if (!io.json && r.unsure) io.print(yellow(`! ${unsureLine(r.unsure)}`));
     if (!io.json && r.left.length) {
       io.print(yellow(`! But ${leftLine(r.left)}`));
       io.print(nextLine("gw save --files --use-mine"));
@@ -92,8 +93,15 @@ async function useThisComputers(f: Factory, io: Io, o: SaveFlags, say: (l: strin
   const command = `gw save ${what} --use-mine`;
   // Everything else is saved first, so what is left is how things are now.
   const save = (over?: Record<string, Differs>) => {
-    if (!o.play) return { save: null, differs: saveFactoryFiles(f, over).differs ?? {} };
+    // Said here: the record of this save is written over by the next.
+    const note = (files?: string[]) => files && !io.json && io.print(yellow(`! ${unsureLine(files)}`));
+    if (!o.play) {
+      const r = saveFactoryFiles(f, over);
+      note(r.unsure);
+      return { save: null, differs: r.differs ?? {} };
+    }
     const r = saveNow(f, o.play, over);
+    if (!over) note(r.unsure);
     return { save: r, differs: (!r.problem && readSent(currentSaves(f), o.play, r.repository)?.differs) || {} };
   };
   let now = save();

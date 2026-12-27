@@ -155,8 +155,10 @@ export function nextTime(f: Factory, ref: PlayRef, approvals: { a: Approval | nu
   const play = loadPlay(f, ref);
   const client = `clients/${ref.client}`;
   const kept: Lesson[] = precedentOf(f, ref).map((x) => ({ kind: "choice", text: `${x.key}: ${whole(x.answer)}`, home: `${client}/answers.md` }));
+  // A recipes file gw can't trust takes no new one, so the audience is kept as a lesson then.
+  const noRecipes = recipesProblem(f, ref) !== null;
   for (const x of audiencesUsed(f, ref)) {
-    kept.push({ kind: "audience", text: `${x.role}: ${short(x.name, 160)}${x.why ? ` (${short(x.why, 240)})` : ""}`, home: /^audience\.(?:source|suppression)\./.test(x.key) ? `${client}/audiences.md` : lessonsPath(ref) });
+    kept.push({ kind: "audience", text: `${x.role}: ${short(x.name, 160)}${x.why ? ` (${short(x.why, 240)})` : ""}`, home: !noRecipes && /^audience\.(?:source|suppression)\./.test(x.key) ? `${client}/audiences.md` : lessonsPath(ref) });
   }
   const own = [...choices(f, ref, approvals.a, approvals.b), ...corrections(f, ref), ...problems(f, play)].map((x): Lesson => ({ ...x, home: lessonsPath(ref) }));
   // Approved again: a lesson keeps the number later plays name it by, and one a person took out stays out.
@@ -172,11 +174,14 @@ export function nextTime(f: Factory, ref: PlayRef, approvals: { a: Approval | nu
 
 export const lessonLine = (x: Lesson): string => `${x.kind}: ${x.text}${x.then ? ` → ${x.then}` : ""}`;
 
+const recipesProblem = (f: Factory, ref: PlayRef) => readRecipesFile(join(clientDir(f, ref.client), RECIPES_FILE), f.root).problem;
+
 /** The list as Gate B shows it. Empty when the play taught nothing new. */
 export function nextTimeLines(f: Factory, ref: PlayRef, approvals: { a: Approval | null; b: Approval | null }): string[] {
   const found = nextTime(f, ref, approvals);
   if (!found.length) return [];
-  return [`For next time: approving Gate B also keeps these for ${ref.client}'s later plays:`, ...found.map((x) => `  ${lessonLine(x)}  [${x.home.split("/").slice(2).join("/")}]`)];
+  const problem = recipesProblem(f, ref);
+  return [`For next time: approving Gate B also keeps these for ${ref.client}'s later plays:`, ...found.map((x) => `  ${lessonLine(x)}  [${x.home.split("/").slice(2).join("/")}]`), ...(problem && audiencesUsed(f, ref).length ? [`  No audience is recorded as a recipe: ${problem}. Restore clients/${ref.client}/${RECIPES_FILE} from git, or delete it, before you approve`] : [])];
 }
 
 /**

@@ -86,7 +86,15 @@ $ gw save acme/lookalikes-01
 
 `gw` knows its own files from a person's by what it wrote down before each push, so a connection that drops halfway doesn't confuse the two. If a colleague adds commits to a play's branch, or you squash-merge it, the next save builds on that and never puts an older version back. You can also commit and push the folder by hand: a commit made in this folder counts as `gw`'s too.
 
-What counts is who put the text on GitHub, not whether this folder once had the same. A line a colleague puts back stays, also when it is word for word an older version from here. So does a change you fetched or pulled: `gw` asks before it replaces it, unless your file has all of it already.
+What counts is who put the text on GitHub, not whether this folder once had the same. A line a colleague puts back stays, also when it is word for word an older version from here. So does a change that came with a `git pull` or `git reset`, as long as this folder's git log (`git reflog`) shows that it did: `gw` leaves GitHub's version and names the file, unless your file has all of the change already.
+
+**When the log can't say.** The log can be off, deleted or expired (git keeps about 90 days), and in a fresh clone it starts at the clone. For a commit from before it starts, `gw` can't know whether you or a colleague made it. It takes it for yours, so a new laptop simply goes on: **what is here replaces GitHub's version, and `gw` names the file.** It says so after the save:
+
+```text
+✓ acme/lookalikes-01  Saved: pull request https://github.com/acme-gtm/factory/pull/2. What is here took the place of GitHub's plays/acme/lookalikes-01/spec.md, and this folder's git log doesn't say who made that version: if someone else works there, look at the changes on GitHub
+```
+
+When you choose a repository that has a factory already, the same files are listed before you say yes (`Replaced there by what is here, at the next save: …`). Say no if you copied an older folder over a clone: compare those files first. GitHub keeps the replaced version in its history.
 
 **Two computers.** An audience belongs to the play that recorded it last. When the computer you save from is behind, `gw` leaves the newer audience on GitHub and names `audience-recipes.json`. It does the same when the two times are equal, or one is ahead of this computer's clock, because then it can't tell which is newer. When the play you save did record it later, its audience takes the other play's place, and `gw` says so:
 
@@ -116,7 +124,9 @@ Without a terminal it stops after showing them, and the same command with `--con
   103 more lines of this file aren't shown. All of them: gw save acme/lookalikes-01 --use-mine --full
 ```
 
-In `audience-recipes.json`, only this play's audiences are replaced. Those of other plays stay as `gw` last signed them, also when this computer doesn't have them. One that somebody typed in on GitHub was never signed, so it goes, and the difference shows that. For the client's own files it is `gw save --files --use-mine`.
+In `audience-recipes.json`, only this play's audiences are replaced. Those of other plays stay as `gw` last signed them, also when this computer doesn't have them. One that somebody typed in on GitHub was never signed, so it goes, and the difference shows that.
+
+**When `audience-recipes.json` was edited here.** `gw` signs that file and doesn't send one whose signature fails. Everything else is saved, and the save says `But gw left out clients/acme/audience-recipes.json, because …`. Restore the file from git, or delete it and plan again the plays that reuse its audiences. For the client's own files it is `gw save --files --use-mine`.
 
 A play someone removed from GitHub whole isn't put back until you run `gw save <client>/<play>` for it.
 
@@ -154,6 +164,7 @@ Choices, corrections and problems go to `clients/<id>/lessons/<play>.md`, one fi
 
 ### What it refuses
 
+- **What you type into an idea.** Names, email addresses and phone numbers in an idea go to the private repository with the play's files.
 - **Private data.** Every file is checked before each commit for logins, keys and the signing secret, and for lists of people (emails, phone numbers, LinkedIn profiles) or companies, with the same rules `gw doctor` uses. One bad file stops that save, and `gw` names it. The exceptions are the files that must [name the people a play reaches or leaves out](#what-the-committed-records-leave-out): `plan.md`, `spec.md`, `contract.json`, `prereqs.json`, `golive.md`, `setup.json` and `audiences.json`, and the client's `workspace.json` and `audience-recipes.json`. They are sent with those names in them, which is one more reason to keep the repository private. If git has an older version of that file from an earlier save, `gw` says so.
 - **A name that says too much.** File and folder names go through the same check as what is in the files: a client folder named after an email address or a key stops the save. Rename it.
 - **Files it can't read.** One of Greenware's own files that isn't plain text any more (a PDF saved as `ops.md`, say) can hold a contact list nobody can check, so it stops the save too.

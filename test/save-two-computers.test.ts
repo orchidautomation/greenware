@@ -8,10 +8,11 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFi
 import { dirname, join } from "node:path";
 import { cmdSave } from "../src/cli/save.ts";
 import type { Factory } from "../src/core/factory.ts";
+import { listInbox } from "../src/core/inbox.ts";
 import { verifyRecord } from "../src/core/integrity.ts";
 import { createPlay, type PlayRef } from "../src/core/play.ts";
 import { newlyNotSent, playBranch, readSent, saveLine, saveNow } from "../src/core/record-git.ts";
-import { saveFactoryFiles } from "../src/core/save-choice.ts";
+import { saveFactoryFiles, type Sending, sendingLines } from "../src/core/save-choice.ts";
 import { factoryAtGateA, type TempFactory } from "./helpers.ts";
 import { answer, dice, onGitHub, PretendGitHub, recipe, recipesIn, reload, REPOSITORY } from "./save-helpers.ts";
 
@@ -144,6 +145,52 @@ test("fetching or pulling a colleague's change doesn't make it this computer's",
   expect(onHub(BRANCH, OPS)).toBe(`${OLD}Nor Contoso\nIn German\n`);
 });
 
+test("when this folder's git log can't say who made a version, what is here still goes, and the file is named", async () => {
+  put(OPS, NOW);
+  put(CLAUDE, NOW);
+  const f = await onGitHub(t.f);
+  hub.git(["checkout", "--quiet", "--force", "main"], f.root);
+  dana("main", OPS, OLD);
+  dana("main", CLAUDE, OLD);
+  hub.git(["pull", "--quiet", "--ff-only", "https://github.com/acme-gtm/factory.git", "main"], f.root);
+  rmSync(join(f.root, ".git/logs"), { recursive: true });
+  put(OPS, NEXT);
+  put(CLAUDE, NEXT);
+  const r = saveNow(f, ref);
+  expect(r.left).toBeUndefined();
+  expect(r.unsure).toEqual([OPS]);
+  expect(saveLine(r)).toContain(`What is here took the place of GitHub's ${OPS}, and this folder's git log doesn't say who made that version`);
+  expect(newlyNotSent(f).join()).toContain(OPS);
+  expect(newlyNotSent(f)).toEqual([]); // once
+  expect(onHub(BRANCH, OPS)).toBe(NEXT);
+  const files = saveFactoryFiles(f);
+  expect([files.left, files.unsure]).toEqual([[], [CLAUDE]]);
+  put(OPS, `${NEXT}And French\n`);
+  expect(saveNow(f, ref).unsure).toBeUndefined(); // gw's own by now
+});
+
+test("an older folder copied over a fresh clone: what it would replace is named before the yes", async () => {
+  put(OPS, NOW);
+  const f = await onGitHub(t.f);
+  dana("main", OPS, OLD);
+  hub.change("main", (at) => rmSync(join(at, "plays/acme/p-01/research.md")));
+  const root = join(hub.dir, "clone");
+  hub.git(["clone", "--quiet", hub.bare, root]);
+  mkdirSync(join(root, ".greenware"));
+  cpSync(join(f.root, ".greenware/secret"), join(root, ".greenware/secret"));
+  for (const x of ["plays", "clients"]) cpSync(join(f.root, x), join(root, x), { recursive: true });
+  const b = reload({ ...f, root });
+  let shown: Sending;
+  await expect(onGitHub(b, (s) => ((shown = s), false))).rejects.toThrow("Nothing was sent");
+  expect(shown!.unsure).toEqual([OPS, "plays/acme/p-01/research.md"]);
+  expect(sendingLines(shown!).join("\n")).toContain(`Replaced there by what is here, at the next save: ${OPS}, plays/acme/p-01/research.md. GitHub has another version`);
+  // One that differs only after the lines were shown wasn't agreed to, so the save names it.
+  const chosen = await onGitHub(b, () => (put("plays/acme/p-01/spec.md", "# Newer here\n", root), true));
+  const r = saveNow(chosen, ref);
+  expect(r.unsure).toEqual(["plays/acme/p-01/research.md", "plays/acme/p-01/spec.md"]);
+  expect(onHub(BRANCH, OPS)).toBe(NOW);
+}, 60_000);
+
 // ------------------------------------------------------------------------------------------------ a second computer that is behind
 
 const cuts = (branch: string) => recipesIn(hub.file(branch, RECIPES)).map((x) => x.replace("audience.source.", ""));
@@ -213,9 +260,18 @@ test("a recipe edited by hand on this computer is never signed for GitHub", asyn
   saveNow(f, ref);
   put(RECIPES, here(RECIPES)!.replace("Cut 1", "Everyone"));
   put(OPS, NOW);
-  expect(saveNow(f, ref).problem).toBeUndefined();
+  const r = saveNow(f, ref);
+  expect(r.problem).toBeUndefined();
+  expect(saveLine(r)).toContain(`But gw left out ${RECIPES}, because audience-recipes.json failed signature verification (edited by hand?). Restore that file from git, or delete it and plan again`);
+  expect(newlyNotSent(f).join()).toContain(RECIPES);
+  expect(listInbox(f).find((x) => x.kind === "unsaved")?.title).toContain(RECIPES);
   expect(onHub(BRANCH, OPS)).toBe(NOW);
   expect(cuts(BRANCH)).toEqual(["p-01 Cut 1 acme/p-01"]);
+  // The same for a file that can't be read, and it is over once the file is gone.
+  put(RECIPES, "{ broken");
+  expect(saveNow(f, ref).recipesOut).toContain("isn't valid JSON");
+  rmSync(join(f.root, RECIPES));
+  expect(saveNow(f, ref).recipesOut).toBeUndefined();
 });
 
 // ------------------------------------------------------------------------------------------------ --use-mine
@@ -358,14 +414,15 @@ for (const seed of SEEDS) test(`whatever two computers and a colleague do, a sav
       refusePushes(step === "refused");
       if (file === CLAUDE) {
         try {
-          named = saveFactoryFiles(f).left;
+          const s = saveFactoryFiles(f);
+          named = [...s.left, ...(s.unsure ?? [])];
         } catch (e) {
           if (step === "save") throw e;
         }
       } else {
         const r = saveNow(f, { client: "acme", id });
         if (step === "save") expect(at + String(r.problem)).toBe(`${at}undefined`);
-        named = [...(r.left ?? []), ...(r.replaced ?? [])];
+        named = [...(r.left ?? []), ...(r.replaced ?? []), ...(r.unsure ?? [])];
         for (const x of r.replaced ?? []) expect(at + String(r.left?.includes(x) ?? false)).toBe(`${at}false`);
       }
       refusePushes(false);

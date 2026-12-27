@@ -9,6 +9,7 @@ import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
 import { addClient, clientDir, loadClient } from "../src/core/factory.ts";
 import { decideGate, isGateApproved } from "../src/core/gates.ts";
+import { gateReviewLines } from "../src/core/review.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import type { AudienceRecipe } from "../src/core/schemas.ts";
@@ -60,6 +61,22 @@ function planErrors(ref: PlayRef): string[] {
 }
 
 describe("Gate B writes a recipe; the next play reuses it (ORCHID-421)", () => {
+  test("a recipes file somebody edited takes no new recipe: Gate B says so before and after, and is approved all the same", async () => {
+    t = tempFactory();
+    const one = await atGateB("acme", "one");
+    writeFileSync(recipesPath(t.f, "acme"), '{"recipes":[]}');
+    const why = "audience-recipes.json failed signature verification (edited by hand?)";
+    const before = gateReviewLines(t.f, loadPlay(t.f, one), "B").map((x) => x.text).join("\n");
+    expect(before).toContain(`No audience is recorded as a recipe: ${why}`);
+    expect(before).toContain("[lessons/one.md]");
+    expect(before).not.toContain("[audiences.md]");
+    const said: string[] = [];
+    decideGate(t.f, one, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, report: (l) => said.push(l) });
+    expect(isGateApproved(t.f, one, "B")).toBe(true);
+    expect(said.join("\n")).toContain(`Gate B is approved, but not every audience of this play is kept as a recipe for acme's later plays: ${why}. Restore clients/acme/audience-recipes.json from git, or delete it`);
+    expect(readFileSync(recipesPath(t.f, "acme"), "utf8")).toBe('{"recipes":[]}');
+  });
+
   test("play 1's approved Gate B records the source cut; play 2 cites it and Gate A reviews it without a re-typed AST", async () => {
     t = tempFactory();
     const one = await atGateB("acme", "one");

@@ -762,7 +762,7 @@ On the twin, where you waived the holdout at Gate A and the client has no standa
 
 ### Gate B records the cuts as recipes
 
-Approving Gate B also records the audiences the play ran on as the client's **audience recipes**, so the next play starts from them. Each `source` and `suppression` row of `plan.md`'s `## Audiences` table that has a key becomes one recipe in `clients/<client>/audience-recipes.json`: the saved audience and its name, its filter AST as Clay holds it, the DSL count query when the play had one, the member count that day, the `std:` keys and the justification behind it, the functions the plan reused, and the play. `staging`, `held` and `output` rows are the play's own plumbing and stay with it. A rejected Gate B records nothing. The approval's status line names what it recorded:
+Approving Gate B also records the audiences the play ran on as the client's **audience recipes**, so the next play starts from them. Each `source` and `suppression` row of `plan.md`'s `## Audiences` table that has a key becomes one recipe in `clients/<client>/audience-recipes.json`: the saved audience and its name, its filter AST as Clay holds it, the DSL count query when the play had one, the member count that day, the `std:` keys and the justification behind it, the functions the plan reused, and the play. `staging`, `held` and `output` rows are the play's own plumbing and stay with it. A rejected Gate B records nothing. When that file was edited by hand or can't be read, no recipe is recorded: Gate B says so before and after you approve, and the approval goes through. The approval's status line names what it recorded:
 
 ```txt
 acme/lookalikes-01  Publish · ready · Gate B approved · audience recipes: audience.source.closed-won-45d

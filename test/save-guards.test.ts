@@ -387,6 +387,28 @@ test("a play that was on GitHub already when the person chose is gw's own, excep
   expect(hub.file("greenware-files", "clients/acme/CLAUDE.md")).toBe("# Newer here\n");
 });
 
+test("a new laptop: the repository cloned, the play gone on with, then GitHub chosen: GitHub gets all of it", async () => {
+  await onGitHub(t.f);
+  const review = "plays/acme/p-01/review.md";
+  onGitHubChange("main", (at) => writeFileSync(join(at, review), "looks right\n"));
+  const root = join(hub.dir, "laptop");
+  hub.git(["clone", "--quiet", hub.bare, root]);
+  mkdirSync(join(root, ".greenware"));
+  cpSync(join(t.f.root, ".greenware/secret"), join(root, ".greenware/secret"));
+  cpSync(join(t.f.root, "clients/acme/gold"), join(root, "clients/acme/gold"), { recursive: true }); // never in git either
+  const laptop = reload({ ...t.f, root });
+  await approved(laptop);
+  let shown: Sending;
+  const f = await onGitHub(laptop, (s) => ((shown = s), true));
+  expect(shown!.unsure).toContain("plays/acme/p-01/state.json"); // the clone's log can't say it was this person's
+  expect(shown!.unsure).not.toContain(review);
+  const r = await finish(f);
+  expect(r.problem).toBeUndefined();
+  expect(r.left).toBeUndefined();
+  expect(statusOn(BRANCH)).toBe("done");
+  expect(hub.file(BRANCH, review)).toBe("looks right\n"); // not one of gw's files, so not one to take away
+}, 60_000);
+
 test("after a colleague's commit and a squash merge, the next save puts no older file back", async () => {
   const f = await onGitHub(t.f);
   version(1);

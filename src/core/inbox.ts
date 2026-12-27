@@ -23,7 +23,7 @@ import { nextStep } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
 import { listPlaysWithProblems, playDir, refString } from "./play.ts";
 import { loadQuestions, openQuestions } from "./questions.ts";
-import { leftLine, unsaved, useMine } from "./record-git.ts";
+import { leftLine, recipesOutLine, unsaved, useMine } from "./record-git.ts";
 import type { PlayState } from "./schemas.ts";
 import { waitOf } from "./waits.ts";
 
@@ -144,7 +144,7 @@ export function staleItems(f: Factory, play: PlayState): InboxItem[] {
 
 /** Plays whose last save to git or GitHub didn't get all the way (it is tried again at the play's next milestone), or left a file as someone changed it on GitHub. */
 function unsavedItems(f: Factory, client?: string): InboxItem[] {
-  return unsaved(f, client).map((r) => ({ key: `unsaved:${r.play}`, kind: "unsaved", client: r.play.split("/")[0]!, play: r.play, since: r.at, ...(r.problem ? { title: `not saved yet: ${r.problem}`, next: r.next, facts: r.problem } : { title: leftLine(r.left!), next: useMine(r.play), facts: r.left!.join() }) }));
+  return unsaved(f, client).map((r) => ({ key: `unsaved:${r.play}`, kind: "unsaved", client: r.play.split("/")[0]!, play: r.play, since: r.at, ...(r.problem ? { title: `not saved yet: ${r.problem}`, next: r.next, facts: r.problem } : r.left ? { title: leftLine(r.left), next: useMine(r.play), facts: r.left.join() } : { title: recipesOutLine(r), next: `gw save ${r.play}`, facts: r.recipesOut! }) }));
 }
 
 /**

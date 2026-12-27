@@ -221,6 +221,8 @@ export interface Sending {
   readers: string[] | null;
   /** Files in plays' folders that Greenware didn't write, from the factory's root: they stay here. */
   stays: string[];
+  /** Files that aren't the same here and on GitHub, when this folder's git log can't say who made GitHub's. */
+  unsure: string[];
 }
 
 function readersOf(to: Remote): string[] | null {
@@ -241,6 +243,7 @@ export function sendingLines(s: Sending): string[] {
     "A play's plan, spec.md, contract.json and golive.md can name the people and companies it reaches or leaves out, so those names go too.",
     "Only files Greenware writes are sent. Your other files in this folder stay here.",
     ...(s.stays.length ? [`Staying here, from plays' folders: ${s.stays.slice(0, 20).map((x) => printable(x)).join(", ")}${s.stays.length > 20 ? ` and ${s.stays.length - 20} more` : ""}`] : []),
+    ...(s.unsure.length ? [`Replaced there by what is here, at the next save: ${s.unsure.slice(0, 20).map((x) => printable(x)).join(", ")}${s.unsure.length > 20 ? ` and ${s.unsure.length - 20} more` : ""}. GitHub has another version of ${s.unsure.length === 1 ? "it" : "each"}, and this folder's git log doesn't say who made ${s.unsure.length === 1 ? "it" : "them"}. Say no if someone else may have, and compare them first.`] : []),
   ];
 }
 
@@ -262,8 +265,10 @@ export async function chooseGitHub(f: Factory, repository: string, opts: { creat
       const to = create ? null : readRepository((a, o) => git.gh(a, o), repository);
       const first = to && fetchFrom(git, to).base !== null ? null : firstFiles(f, git);
       const plays = playDirs(f);
+      const unsure = new Set<string>();
+      if (to && !first) recognizeAll(f, git, to, (path) => (unsure.add(path), false), false);
       const stays = plays.flatMap((ref) => playFiles(git, ref).stays.map((x) => `plays/${refString(ref)}/${x}`));
-      return { first, sending: { repository, create, clients: listClients(f), now: { files: first?.files.length ?? 0, plays: first?.plays.length ?? 0 }, plays: plays.length, readers: to && readersOf(to), stays } satisfies Sending };
+      return { first, sending: { repository, create, clients: listClients(f), now: { files: first?.files.length ?? 0, plays: first?.plays.length ?? 0 }, plays: plays.length, readers: to && readersOf(to), stays, unsure: [...unsure].sort() } satisfies Sending };
     });
     if (!(await opts.agree(sending))) throw new NotAgreed("Nothing was sent, and nothing was chosen.");
     if (create) {
@@ -276,7 +281,7 @@ export async function chooseGitHub(f: Factory, repository: string, opts: { creat
     const commit = withGit(f.root, (git) => {
       const to = readRepository((a, o) => git.gh(a, o), repository);
       const { base } = fetchFrom(git, to);
-      if (!first) return recognizeAll(f, git, to), null;
+      if (!first) return recognizeAll(f, git, to, (path) => sending.unsure.includes(path)), null;
       if (base) throw new SaveProblem(`something was put in ${repository} while gw was asking, so nothing was sent`, `gw save --to github --repo ${owner}/${name}`);
       const files = check(f, first.files.map((x) => (x.path === "factory.yaml" ? { ...x, bytes: Buffer.from(withSaves(f, saves)) } : x)));
       // A commit of its own, on no other: this folder's history may hold what gw never looked at, and it stays here.
@@ -328,17 +333,20 @@ function recordSentFirst(f: Factory, git: FactoryGit, first: First, commit: stri
   writeJson(filesPath(f), { play: FILES, repository, at: nowIso(), of: commit, pushed: commit, ...known(Object.fromEntries(own.filter(([p]) => mine.includes(p)))) } satisfies Sent);
 }
 
-/** The repository has a factory already, most often this one: notes which of the files there are gw's own from here. */
-function recognizeAll(f: Factory, git: FactoryGit, to: Remote): void {
+/**
+ * The repository has a factory already, most often this one: notes which of the files there are gw's own from here.
+ * `told`: see `Seen`. Without `write` it only looks.
+ */
+function recognizeAll(f: Factory, git: FactoryGit, to: Remote, told: Seen["told"], write = true): void {
   const plays = playDirs(f);
   const { base, tips } = fetchFrom(git, to, plays.map(playBranch));
   if (!base) throw new SaveProblem(`${to.repository} was emptied while gw was asking, so nothing was chosen`, `gw save --to github --repo ${to.owner}/${to.name}`);
   const first = firstSent(f, git, to, base);
-  if (first) startHere(git, first, to);
+  if (first && write) startHere(git, first, to);
   const head = git.head();
   const side = (at: string) => ({ at, tree: treeAt(git, at) });
   const main = side(base);
-  const same = { main, here: treeAt(git, head), behind: head !== null && git.isAncestor(head, base), sent: treeAt(git, first) };
+  const same = { main, here: treeAt(git, head), behind: head !== null && git.isAncestor(head, base), sent: treeAt(git, first), told };
   const seen = (branch: string): Seen => ({ ...same, branch: tips.has(branch) ? side(tips.get(branch)!) : main });
   /** The files as a save would send them, by version. Nothing is sent here, so one a save would refuse is only left out. */
   const versionsOf = (paths: string[]) => {
@@ -351,11 +359,12 @@ function recognizeAll(f: Factory, git: FactoryGit, to: Remote): void {
     const parts = new Map(sharedFiles().map(([file]) => [`clients/${ref.client}/${file}`, partOf(file, readText(join(git.root, "clients", ref.client, file)), refString(ref)).own]));
     const had = readSent(f, ref, to.repository);
     const known = recognizePlay(git, ref, seen(playBranch(ref)), versionsOf([...playFiles(git, ref).saved, indexPath(ref), lessonsPath(ref), ...pages]), parts, had ?? undefined);
-    if (Object.keys(known.versions).length) writeJson(sentPath(f, ref), { play: refString(ref), of: "", ...at, ...had, ...known } satisfies Sent);
+    if (write && Object.keys(known.versions).length) writeJson(sentPath(f, ref), { play: refString(ref), of: "", ...at, ...had, ...known } satisfies Sent);
   }
   const mine = factoryPaths(f);
   const had = readSentAt(filesPath(f), FILES, to.repository);
-  writeJson(filesPath(f), { play: FILES, of: "", ...at, ...recognize(git, seen(FILES_BRANCH), versionsOf(mine), (p) => mine.includes(p), had ? { wrote: had.wrote, versions: had.versions, ...(had.pending ? { pending: had.pending } : {}), ...(had.pushed ? { pushed: had.pushed } : {}) } : undefined) } satisfies Sent);
+  const known = recognize(git, seen(FILES_BRANCH), versionsOf(mine), (p) => mine.includes(p), had ? { wrote: had.wrote, versions: had.versions, ...(had.pending ? { pending: had.pending } : {}), ...(had.pushed ? { pushed: had.pushed } : {}) } : undefined);
+  if (write) writeJson(filesPath(f), { play: FILES, of: "", ...at, ...known } satisfies Sent);
 }
 
 export interface SavedAll {
@@ -389,6 +398,8 @@ export interface FilesSaved {
   /** Files someone changed on GitHub, left there as they are. */
   left: string[];
   differs?: Record<string, Differs>;
+  /** See `Sent`. */
+  unsure?: string[];
 }
 
 /** The factory's own files (settings, client context, blueprints) as they are now, on one branch with one pull request. `over`: see `Parcel`. */
@@ -416,7 +427,7 @@ export function saveFactoryFiles(f: Factory, over?: Readonly<Record<string, Diff
       keep(d.known);
       if (d.onMain) return { branch: FILES_BRANCH, unchanged: true, left: d.left, differs: d.differs };
       const pr = pullRequest(git, to, FILES_BRANCH, { title: "Factory settings and client files", body: "The factory's own files as they are on the computer that runs it: `factory.yaml`, the guide for agents, blueprints, and each client's context, standards, decisions and answers. Plays have pull requests of their own.\n\nGreenware opened this pull request because a person ran `gw save --files`. It never merges it.\n" });
-      return { branch: FILES_BRANCH, pullRequest: pr, unchanged: false, left: d.left, differs: d.differs };
+      return { branch: FILES_BRANCH, pullRequest: pr, unchanged: false, left: d.left, differs: d.differs, ...(d.unsure.length ? { unsure: d.unsure } : {}) };
     });
   } catch (e) {
     throw asFactoryError(e);

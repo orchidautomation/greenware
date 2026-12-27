@@ -896,7 +896,7 @@ Audience recipes are the cuts a client's approved plays ran on ([Gate B records 
 - `Refusing to change audience audseg_…: it is recipe audience.source.…'s saved audience, still used by play … , signal …` (from `gw action … -- audiences archive`, or a `Keep audience …` line in `gw retire`): archiving would strand them. Retire or replan the plays, pause or delete the signal, or, if no play should reuse the cut, `gw client audience forget <client> <key>` first.
 - `<client> has no audience recipe <key>`: `gw client audience forget` takes a key from `gw client audience list <client>`.
 
-A Gate B approval whose recipes couldn't be recorded (for example, Clay didn't answer the read) says `recipes not recorded: …` in its status line. The approval stands; the play's cuts just aren't recipes.
+A Gate B approval whose recipes couldn't be recorded (for example, Clay didn't answer the read) says `Gate B is approved, but not every audience of this play is kept as a recipe …` with the reason, and `recipes not recorded: …` in its status line. The approval stands; the play's cuts just aren't recipes. When the reason is a file that was edited or can't be read, Gate B says so before you approve too (`No audience is recorded as a recipe: …`), and keeps the audience as a lesson of the play. Restore the file or delete it first if you want the recipe.
 
 ### A play waits at Plan: "needs 1 suppression list"
 
@@ -1816,6 +1816,10 @@ The play goes on. `gw` tries again at its next milestone, and `gw save <client>/
 `Saved: … But someone changed … on GitHub, so gw left that file as it is there` isn't a failure: everything else was saved. `gw save <client>/<play> --use-mine` shows how the two differ and, after your yes, puts this computer's version on GitHub. If GitHub's is the right one, make the same change here and save the play again. To keep the difference, hide it with the `gw inbox ack` line the inbox prints. When it names `audience-recipes.json`, another play may have recorded the same audience later, on another computer, or the two clocks can't say which is newer ([two computers](/guides/factory-in-git#a-change-made-on-github-stays)).
 
 `An audience this play recorded later took the place of another play's in …` is for you to know: both plays recorded the same audience, and the later one counts from now on. The older one stays in GitHub's history.
+
+`What is here took the place of GitHub's …, and this folder's git log doesn't say who made that version` means that `gw` replaced a file on GitHub and can't tell whether a colleague had changed it. If you work there alone, nothing is wrong. Otherwise compare the file in the pull request, and put back what is missing here, then save again. `Replaced there by what is here, at the next save: …`, before you choose a repository, is the same warning ahead of time ([when the log can't say](/guides/factory-in-git#a-change-made-on-github-stays)).
+
+`But gw left out clients/…/audience-recipes.json, because …`: the file here was edited by hand or can't be read, and `gw` signs what it sends. The rest of the play was saved. Restore the file from git, or delete it (the client then has no recipes) and plan again the plays that reuse its audiences. When it says the signing secret is missing, copy `.greenware/secret` from the machine that ran the plays, then save again.
 
 `… changed after it was shown, so that wasn't replaced` comes from `gw save … --use-mine`: the file changed here or on GitHub before your yes was carried out. Read it again and answer again.
 

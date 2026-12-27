@@ -1503,6 +1503,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.
   // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.
   let precedentNote = "";
+  let notRecorded = "";
   if (state.deliverable === "workflow" && d.gate === "B" && d.decision === "approved") {
     try {
       const { skipped } = recordPrecedent(f, ref);
@@ -1520,11 +1521,13 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       if (skipped.length) {
         appendEvent(f, ref, "note", { recipesSkipped: skipped }, gateStage);
         precedentNote += ` · recipes not recorded: ${skipped.join("; ")}`;
+        notRecorded = skipped.join("; ");
       }
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       appendEvent(f, ref, "note", { recipesFailed: why }, gateStage);
       precedentNote += ` · audience recipes not recorded: ${why}`;
+      notRecorded = why;
     }
   }
   if (state.deliverable === "segment" && d.gate === "A" && d.decision === "approved") writeNativeOps(f, state);
@@ -1604,6 +1607,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   // Said once the approval is recorded, never before: a failure above leaves nothing approved.
   const said = d.byRuling ? null : approvalComment(state, d.gate, d.comment, rulings, read?.rest ?? [], decided);
   const answered = (): Approval => {
+    // The status line is gone as soon as the next stage starts, so it is said here too.
+    if (notRecorded) d.report?.(`Gate B is approved, but not every audience of this play is kept as a recipe for ${state.client}'s later plays: ${notRecorded}`);
     if (said) {
       d.commented?.(said);
       if (said.rulings.length) for (const line of ["Build follows, on each open decision:", ...said.rulings.map((r) => `  ${r.question} → ${r.ruling}`)]) d.report?.(line);
