@@ -186,3 +186,85 @@ test("no rows, rows through another trigger, another node or a trigger the plan 
   expect((await triggerPass("New members", "through")).errors).toContain("A1 cites 0 distinct verified real rows");
   expect((await triggerPass("Lost companies trigger", "through")).errors).toContain("rows must reach the contract's pathNode");
 }, 60_000);
+
+/** Three real rows through "Enrich", "Score" and a check beside them; A1 passes on `cite`. `enrich` is the first step's code and outputs. */
+async function stepPass(cite: "Enrich" | "Score", enrich: object, by: "rows" | "node test" = "rows", again?: object | ((test: (...flags: string[]) => string, sourceRun: () => string) => void)) {
+  const { f, ref } = draft("audience_scheduled");
+  const o = { factory: f, client: loadClient(f, "acme"), play: ref, mode: "twin" as const };
+  const ok = (stage: "build" | "verify", ...args: string[]) => {
+    const r = clayx(args, { ...o, stage });
+    expect({ args, exit: r.exitCode, error: r.stderr }).toMatchObject({ exit: 0 });
+    return r.json as Record<string, any>;
+  };
+  const wf = snapshotOf(f, loadPlay(f, ref))!.workflowId;
+  const trigger = ok("build", "workflows", "graph", "get", wf).summary.triggers[0] as { id: string; nodeId: string };
+  const node = (name: string, from: string, spec: object) => ok("build", "workflows", "nodes", "create", wf, "--input", JSON.stringify({ name, nodeType: "code", ...spec, incomingEdges: [{ sourceNode: from }] })).nodeId as string;
+  const first = node("Enrich", trigger.nodeId, enrich);
+  const ids = { Enrich: first, Score: node("Score", first, { inputSchema: { type: "object", properties: { v: { type: "string", sourceNodeId: first, sourcePath: "$.v" } } }, code: 'def handler(context):\n    return {"score": 1}\n', outputSchema: { score: "number" } }) };
+  const snapshotId = ok("build", "workflows", "snapshots", "list", wf).data[0].id as string;
+  const dir = playDir(f, ref);
+  writeFileSync(join(dir, "snapshot.json"), JSON.stringify(signRecord(f.root, {
+    play: refString(ref), workflowId: wf, snapshotId, takenAt: new Date().toISOString(), estimatedCredits: null,
+    triggerSettings: { [trigger.id]: { triggerType: by === "rows" ? "audience_scheduled" : "scheduled" } }, draftNodes: Object.fromEntries(Object.entries(ids).map(([name, id]) => [id, { name, hash: "h" }])),
+  })));
+  const rows = (ok("verify", "workflows", "test-data", "list", wf, "--trigger", trigger.id).data as Array<{ id: string; origin: string }>).filter((r) => isRealOrigin(r.origin)).map((r) => r.id).slice(0, 3);
+  const runs = by === "rows" ? [rows.slice(0, 1), rows.slice(1)].flatMap((some) => {
+    const r = ok("verify", "workflows", "test-data", "run", wf, "--trigger", trigger.id, "--rows", some.join(","));
+    return r.runs?.map((x: any) => ({ runId: x.workflowRunId, rowId: x.rowId })) ?? r.data.map((x: any) => ({ runId: x.run.id, rowId: x.row.id }));
+  }) : [];
+  const test = (...flags: string[]) => ok("verify", "workflows", "nodes", "test", wf, ids[cite], ...flags).runId as string;
+  if (typeof again === "function") again(test, () => {
+    const r = ok("verify", "workflows", "test-data", "run", wf, "--trigger", trigger.id, "--rows", rows[0]!);
+    return r.runs?.[0].workflowRunId ?? r.data[0].run.id;
+  });
+  else if (by === "node test") for (const given of [{}, ...(again ? [again] : [])]) ok("verify", "workflows", "nodes", "test", wf, ids[cite], "--inputs", JSON.stringify(given));
+  writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ triggers: [{ name: "entry", need: "sweep", type: by === "rows" ? "audience_scheduled" : "scheduled", recordOrigin: "record" }], fields: [], audiences: [], records: [], external: [] }));
+  const assertion = { statement: "Every row is worked out", kind: "deterministic", evidence: "runs", tool: by === "rows" ? "gw clay workflows runs entries" : "gw clay workflows nodes test <wf> <node> --inputs row.json", pathNode: cite };
+  writeFileSync(join(dir, "contract.json"), JSON.stringify({ schema: "greenware.contract/v1", play: refString(ref), assertions: ["A1", "A2", "A3"].map((id) => ({ id, ...assertion })) }));
+  writeFileSync(join(dir, "verification.json"), JSON.stringify({ snapshotId, realRecordsTested: runs.length, runs, verdicts: [
+    { id: "A1", status: "passed", nodeId: ids[cite], rowIds: by === "rows" ? rows : [], evidence: "it completed" },
+    { id: "A2", status: "unverified", evidence: "x" },
+    { id: "A3", status: "unverified", evidence: "x" },
+  ] }));
+  return (await verifyRunEvidence(f, loadPlay(f, ref))).join("\n");
+}
+/** Gives back an input it never declares: `v` is empty, which real Clay refuses, unless a test types one in. */
+const BLIND = { code: 'def handler(context):\n    return {"v": context.get_input("v")}\n', outputSchema: { v: "string" } };
+const SOUND = { code: 'def handler(context):\n    return {"v": "x"}\n', outputSchema: { v: "string" } };
+
+test("no assertion passes on a step real Clay would fail, or on one after it, however many rows completed it (ORCHID-782)", async () => {
+  expect(await stepPass("Enrich", SOUND)).toBe("");
+  const own = await stepPass("Enrich", BLIND);
+  expect(own).toMatch(/A1 can't pass on row \w+: only simulated Clay completed "Enrich"\. REAL CLAY WOULD FAIL THIS STEP: output schema mismatch: v is required/);
+  expect(own).toContain("A1 cites 0 distinct verified real rows");
+  expect(await stepPass("Score", BLIND)).toContain('only simulated Clay completed "Enrich", an earlier step. REAL CLAY WOULD FAIL');
+}, 60_000);
+
+test("a node test real Clay would fail proves nothing, until a later one holds (ORCHID-782)", async () => {
+  expect(await stepPass("Enrich", SOUND, "node test")).toBe("");
+  expect(await stepPass("Enrich", BLIND, "node test")).toContain("A1 can't pass: only simulated Clay completed its node test. REAL CLAY WOULD FAIL THIS STEP");
+  expect(await stepPass("Enrich", BLIND, "node test", { v: "x" })).toBe("");
+}, 60_000);
+
+test("a node test that starts from a run real Clay would not have finished proves nothing, unless its value is typed (ORCHID-782)", async () => {
+  expect(await stepPass("Score", SOUND, "node test", (test, run) => test("--source-run", run()))).toBe("");
+  const bad = "A1 can't pass: only simulated Clay completed its node test. it reads a source run that real Clay would not have finished: REAL CLAY WOULD FAIL THIS STEP";
+  // The inputs that run recorded, and the draft's own mappings over its outputs.
+  expect(await stepPass("Score", BLIND, "node test", (test, run) => test("--source-run", run()))).toContain(bad);
+  expect(await stepPass("Score", BLIND, "node test", (test, run) => test("--source-run", run(), "--from-here"))).toContain(bad);
+  expect(await stepPass("Score", BLIND, "node test", (test, run) => test("--source-run", run(), "--inputs", '{"v":"x"}'))).toBe("");
+  // That test's own run holds the step alone, with the same value and none of the steps it came from.
+  const again = await stepPass("Score", BLIND, "node test", (test, run) => test("--source-run", test("--source-run", test("--source-run", run()))));
+  expect(again).toContain(bad);
+  expect(again.split("it reads a source run").length - 1).toBe(1);
+  expect(await stepPass("Score", BLIND, "node test", (test, run) => test("--source-run", test("--source-run", run()), "--from-here"))).toContain(bad);
+  expect(await stepPass("Score", BLIND, "node test", (test, run) => test("--source-run", test("--source-run", run()), "--inputs", '{"v":"x"}'))).toBe("");
+  expect(await stepPass("Score", SOUND, "node test", (test, run) => test("--source-run", test("--source-run", run())))).toBe("");
+}, 60_000);
+
+test("a node test that failed last is no proof, whatever an earlier one said (ORCHID-782)", async () => {
+  const divides = { code: 'def handler(context):\n    return {"v": str(1 / context.get_input("n"))}\n', outputSchema: { v: "string" } };
+  const [good, crash] = [["--inputs", '{"n":1}'], ["--inputs", '{"n":0}']];
+  expect(await stepPass("Enrich", divides, "node test", (test) => { test(...good!); test(...crash!); })).toMatch(/A1 can't pass: its latest node test on this draft failed \(gw clay workflows runs get wfr_\w+ --nodes says why\)/);
+  expect(await stepPass("Enrich", divides, "node test", (test) => { test(...crash!); test(...good!); })).toBe("");
+}, 60_000);

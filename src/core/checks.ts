@@ -11,7 +11,7 @@ import { loadStandards } from "./standards.ts";
 import { shortlistWriteSwitches } from "./standard-constraints.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { z } from "zod";
-import { type Factory, loadClient } from "./factory.ts";
+import { type Factory, loadClient, FactoryError } from "./factory.ts";
 import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
@@ -30,7 +30,7 @@ import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, Rout
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { rowlessCheck } from "./trigger-plan.ts";
-import { draftTriggerTypes, isCommand, recordRealRows, rowlessPassErrors, toldRows, verifyCalls } from "./verify-evidence.ts";
+import { draftTriggerTypes, isCommand, nodeTestError, provenNodes, recordRealRows, rowlessPassErrors, type RunNode, runsOnSnapshot, toldRows, unprovenNodeTest, unprovenRowErrors, verifyCalls } from "./verify-evidence.ts";
 import { type RowSource, rowSources } from "./row-source.ts";
 import { runSearch, searchGoesOn } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters, sameDraft } from "./freeze.ts";
@@ -417,8 +417,26 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const completed = z.object({ data: z.array(z.object({ runId: z.string(), status: z.string(), workflow: z.object({ id: z.string() }), workflowSnapshot: z.object({ id: z.string() }) })) }).safeParse(list.json);
   if (list.exitCode || !completed.success) return ["Could not read completed Clay runs with their workflow and snapshot IDs"];
   const validRuns = new Set(completed.data.data.filter((r) => r.status === "completed" && r.workflow.id === wf && r.workflowSnapshot.id === snap.snapshotId).map((r) => r.runId));
-  const exercised = new Set(target.nodeIds.filter((id) => nodeTests.some((e) => e.args.includes(id))));
+  const nodesOf = (runId: string) => (clay(f, play, "verify", ["workflows", "runs", "get", runId, "--nodes"]).json as { nodes?: RunNode[] } | undefined)?.nodes ?? [];
+  // A node test that failed counts too, against its member. Only the simulator's tests are read back (unprovenNodeTest).
+  let ended: string[] = [];
+  if (nodeTests.length && f.config.clay === "twin") {
+    try {
+      ended = [...runsOnSnapshot(f, play, wf, snap.snapshotId)];
+    } catch (e) {
+      if (e instanceof ClayUnavailableError || !(e instanceof FactoryError)) throw e;
+      return [e.message];
+    }
+  }
+  /** The members whose latest node test proves nothing, and why. */
+  const badTests = new Map(target.nodeIds.filter((id) => nodeTests.some((e) => e.args.includes(id))).flatMap((id) => {
+    const why = unprovenNodeTest(f, id, ended, nodesOf);
+    return why === undefined ? [] : [[id, why] as const];
+  }));
+  const exercised = new Set(target.nodeIds.filter((id) => !badTests.has(id) && nodeTests.some((e) => e.args.includes(id))));
   const byNode = new Map<string, Set<string>>();
+  /** For each row, the nodes it reached only past a step real Clay would fail, and why. */
+  const unproven = new Map<string, Map<string, string>>();
   const runIds = new Set<string>();
   const realRows = new Set<string>();
   const sourceOf = rowSources(f, play, wf);
@@ -433,10 +451,11 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
       const real = sourceRows.has(rowId);
       if (triggerId !== trigger || !validRuns.has(runId) || (!real && !rowless) || runIds.has(runId)) continue;
       const result = clay(f, play, "verify", ["workflows", "runs", "get", runId, "--nodes"]);
-      const run = z.object({ runId: z.literal(runId), workflow: z.object({ id: z.literal(wf) }), status: z.literal("completed"), nodes: z.array(z.object({ nodeId: z.string(), status: z.string() })) }).safeParse(result.json);
+      const run = z.object({ runId: z.literal(runId), workflow: z.object({ id: z.literal(wf) }), status: z.literal("completed"), nodes: z.array(z.object({ nodeId: z.string(), nodeName: z.string().optional().catch(undefined), status: z.string(), clayWouldFail: z.string().optional() })) }).safeParse(result.json);
       if (result.exitCode || !run.success) continue;
-      for (const n of run.data.nodes) {
-        if (n.status !== "completed") continue;
+      const { proven, unproven: beyond } = provenNodes(run.data.nodes);
+      if (beyond.size) unproven.set(rowId, beyond);
+      for (const n of proven) {
         exercised.add(n.nodeId);
         if (real) byNode.set(n.nodeId, (byNode.get(n.nodeId) ?? new Set<string>()).add(rowId));
       }
@@ -448,6 +467,8 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   // A node test's run has no ledger receipt, so a routine tested only node by node is bound to the snapshot's completed runs.
   const tested = runIds.size ? [...runIds] : rowless ? [...validRuns] : [];
   if (!tested.length || !target.nodeIds.every((id) => exercised.has(id))) {
+    const why = target.nodeIds.filter((id) => !exercised.has(id)).flatMap((id) => badTests.get(id) ?? [...unproven.values()].flatMap((m) => m.get(id) ?? []).slice(0, 1));
+    if (why.length) return [...new Set(why)].map((w) => `Verify can't count a function group member as tested: ${w}. Send the step back to Build, or test a record that holds the value`);
     return [rowless
       ? "No completed test run or node test covers every function group member on the reviewed snapshot"
       : "No completed real-source test coverage for every function group member on the reviewed snapshot"];
@@ -463,14 +484,15 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
     const verdict = report.verdicts.find((v) => v.id === a.id)!;
     const nodeId = verdict.nodeId ?? "";
     const problems = target.nodeIds.includes(nodeId)
-      ? rowlessPassErrors(a.id, check, nodeId, wf, checked)
+      ? [...(check === "node-test" && badTests.has(nodeId) ? [nodeTestError(a.id, badTests.get(nodeId)!)] : []), ...rowlessPassErrors(a.id, check, nodeId, wf, checked)]
       : [`verification.json: ${a.id} passes without rows, so its nodeId must name the function group member it checked`];
     // With a dataset, the rows it cites still prove it when the graph read is missing.
     if (problems.length && !rowless && !passingRowErrors([verdict], byNode, f.config.minRealRowsPerAssertion).length) return [];
     if (!problems.length || rowless) withoutRows.add(a.id); // otherwise the row rule below says what the rows lack too
     return problems;
   });
-  const evidence = [...rowlessErrors, ...passingRowErrors(report.verdicts.filter((v) => !withoutRows.has(v.id)), byNode, f.config.minRealRowsPerAssertion), ...holdoutGoldGaps(clientDir(f, play.client), passed)];
+  const pastFailure = report.verdicts.filter((v) => v.status === "passed" && !withoutRows.has(v.id)).flatMap((v) => unprovenRowErrors(v.id, v.rowIds ?? [], v.nodeId ? [v.nodeId] : [], byNode.get(v.nodeId ?? "") ?? new Set(), unproven));
+  const evidence = [...rowlessErrors, ...pastFailure, ...passingRowErrors(report.verdicts.filter((v) => !withoutRows.has(v.id)), byNode, f.config.minRealRowsPerAssertion), ...holdoutGoldGaps(clientDir(f, play.client), passed)];
   if (evidence.length) return evidence;
   const latest = clay(f, play, "verify", ["workflows", "snapshots", "list", wf]);
   if (latest.exitCode || (latest.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return ["The function draft changed during verification; rebuild before publishing"];

@@ -47,6 +47,8 @@ export const Step = z.object({
   route: z.string().optional(),
   /** Its answer is simulated, or it runs after a step whose answer is. */
   simulated: z.literal(true).optional(),
+  /** Real Clay would fail this step, or one inside the function it calls, and simulated Clay let it pass: why. Verify counts no such step. */
+  clayWouldFail: z.string().optional(),
   /** A Repeat step's items. */
   entries: z.array(Entry).optional(),
 });
@@ -97,7 +99,11 @@ export interface Job {
   /** What is already known: the row its trigger hands on, by the trigger's node id. */
   outputs: Record<string, unknown>;
   /** A node test: the node it starts at, which runs whatever leads to it, and `--inputs`, which replace the node's own. */
-  start?: { nodeId: string; given?: Record<string, unknown> };
+  start?: {
+    nodeId: string; given?: Record<string, unknown>;
+    /** Of `given`, what `--inputs` typed. Set when the rest is what the source run recorded for the node. */
+    typed?: Record<string, unknown>;
+  };
   /** A node test's source run: its steps, whose outputs and routes stand for the nodes this run doesn't make. */
   saved?: Step[];
 }
@@ -118,6 +124,8 @@ const NONE = "none";
 const STILL_FAILS = "onNodeFailure continue_empty does not go past this: Clay's help says missing inputs, credits, account problems, misconfigured steps and Clay errors still fail the run (ASSUMED for a failure that could be one of those)";
 
 /** On every step after a simulated one: a held company's name and size look like any other, so nothing else would say it. */
+const BAD_SOURCE = "it reads a source run that real Clay would not have finished";
+const WOULD_FAIL = "REAL CLAY WOULD FAIL THIS STEP";
 const RESTS_ON = "after a simulated step: its values may come from a search, enrichment or AI answer that is not real";
 
 export const isRepeat = (n: Record<string, unknown>) => n.listMode === true;
@@ -166,6 +174,8 @@ interface Outcome {
   route?: string;
   /** The answer stands for one that another service or a model would give. */
   simulated?: true;
+  /** Why real Clay would fail the step that simulated Clay completes. */
+  clayWouldFail?: string;
 }
 /** A node ready to run for one job (and one item of a Repeat): the inputs it resolved, and how to read more. */
 interface Call {
@@ -192,6 +202,16 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
     return { job, saved, outputs: { ...Object.fromEntries(kept), ...job.outputs } as Record<string, unknown>, steps: new Map<string, Step>(), error: undefined as string | undefined, declined: false, simulated: new Set([...saved.values()].filter((s) => s.simulated).map((s) => s.nodeId)) };
   });
   type Run = (typeof runs)[number];
+  /** Each run's saved steps that real Clay would not have completed, and why: one it would fail, and what follows from it. */
+  const unreal = new Map(runs.map((run) => {
+    const why = new Map<string, string>();
+    for (const s of run.saved.values()) {
+      const node = world.nodes.find((x) => x.id === s.nodeId);
+      const from = s.clayWouldFail ?? (node ? world.edges(node).map((e) => why.get(e.sourceNode)).find((x) => x !== undefined) : undefined);
+      if (from !== undefined) why.set(s.nodeId, from);
+    }
+    return [run, why] as const;
+  }));
 
   for (const n of order) {
     const skip = (run: Run, detail: string) =>
@@ -215,6 +235,18 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
     for (const { run, calls, items, reads } of ready) {
       const mine = outcomes.slice(at, (at += calls.length));
       const step = items ? repeated(world, n, calls, mine, items) : single(world, n, calls[0]!, mine[0]!);
+      const wouldFail = [...new Set(mine.flatMap((o) => o.clayWouldFail ?? []))];
+      // Under ignore_errors real Clay leaves out the items it fails, and the step fails only when none is left.
+      if (wouldFail.length && !(items && goesOn(n, mine))) step.clayWouldFail = wouldFail.join("; ");
+      // Inputs the source run recorded came from the same steps the node reads now.
+      const { start } = run.job;
+      if (start?.nodeId === n.id && start.typed) for (const id of prepare(world, n, run.outputs, start.typed).reads) reads.add(id);
+      const why = [...reads].map((id) => (run.steps.has(id) ? undefined : unreal.get(run)!.get(id))).find((x) => x !== undefined) ?? (start?.nodeId === n.id && reuses(n, run.saved.get(n.id), start.typed) ? unreal.get(run)!.get(n.id) : undefined);
+      const rests = why === undefined ? [] : [why.includes(BAD_SOURCE) ? why : `${BAD_SOURCE}: ${why}`];
+      if (rests.length) {
+        step.clayWouldFail = [step.clayWouldFail, ...rests].filter(Boolean).join("; ");
+        step.detail = [step.detail, ...rests].filter(Boolean).join("; ");
+      }
       const own = mine.some((o) => o.simulated);
       if (own || [...world.edges(n).map((e) => e.sourceNode), ...reads].some((id) => run.simulated.has(id))) {
         run.simulated.add(n.id);
@@ -319,7 +351,23 @@ function single(world: World, n: Node, call: Call, o: Outcome): Step {
   };
 }
 
-function repeated(world: World, n: Node, calls: Call[], outcomes: Outcome[], items: unknown[]): Step {
+/**
+ * Whether a node test takes any input as the source run recorded it, not as `--inputs` typed it. That run can be a test
+ * of the node alone, with none of the steps its values came from.
+ */
+function reuses(n: Node, recorded: Step | undefined, typed: Record<string, unknown> = {}): boolean {
+  if (!recorded) return false;
+  // An empty input isn't in the record. A tool records its fields, not its pins.
+  const pinned = ["tool", "merge"].includes(n.nodeType) ? [] : Object.entries(schemaOf(n.inputSchema).properties).flatMap(([name, field]) => (typeof field.sourceNodeId === "string" ? [name] : []));
+  return [...Object.keys(isObject(recorded.inputs) ? recorded.inputs : {}), ...pinned].some((name) => !Object.hasOwn(typed, name));
+}
+
+/** Whether a Repeat goes on without the items that fail, on real Clay too: it ignores errors, and at least one item is sound. */
+const goesOn = (n: Node, outcomes: readonly Outcome[]): boolean => n.listFailureMode === "ignore_errors" && outcomes.some((o) => o.clayWouldFail === undefined && o.error === undefined);
+
+function repeated(world: World, n: Node, calls: Call[], ran: Outcome[], items: unknown[]): Step {
+  // An item real Clay would fail is left out like any other that fails, so the next step counts what it would there.
+  const outcomes = goesOn(n, ran) ? ran.map((o) => (o.error === undefined && o.clayWouldFail !== undefined ? { ...o, output: null, error: o.clayWouldFail } : o)) : ran;
   const credits = world.creditsOf(n);
   const entries: Entry[] = outcomes.map((o, index) => ({
     index, status: o.error === undefined ? "complete" : "failed", input: { ...calls[index]!.inputs, item: items[index] },
@@ -381,7 +429,10 @@ function code(world: World, n: Node, calls: Call[]): Outcome[] {
     // run is given. The step completes, and says that Clay would refuse this output.
     const { unsupplied } = calls[i]!;
     const cause = !declared ? "the node declares no inputs, so its code reads only blanks" : unsupplied.length ? `the trigger declares ${quote(unsupplied)} but this test row does not hold ${unsupplied.length > 1 ? "them" : "it"}` : undefined;
-    if (cause && outputProblem(n.outputSchema, r.output, true) === null) return { output: r.output, notes: [...printed(r), `REAL CLAY WOULD FAIL THIS STEP: ${why}. Simulated Clay lets it pass because ${cause}`] };
+    if (cause && outputProblem(n.outputSchema, r.output, true) === null) {
+      const clayWouldFail = `${WOULD_FAIL}: ${why}. Simulated Clay lets it pass because ${cause}`;
+      return { output: r.output, notes: [...printed(r), clayWouldFail], clayWouldFail };
+    }
     return { output: r.output, error: why, notes: printed(r) };
   });
 }
@@ -600,14 +651,18 @@ function workflowFunction(world: World, id: string, calls: Call[], depth: number
   if (depth >= MAX_DEPTH) return calls.map(() => ({ error: `functions call each other more than ${MAX_DEPTH} deep` }));
   const ran = runGraph(fn.world, calls.map((c) => ({ outputs: Object.fromEntries(fn.world.triggerIds.map((t) => [t, c.inputs])) })), undefined, depth + 1);
   return ran.map(({ steps, error, declined, simulated }) => {
-    // The caller's step is all a reader sees of the function, so it carries what its simulated steps say of themselves.
-    const inside = steps.flatMap((s) => (s.simulated && s.detail && !s.detail.includes(RESTS_ON) ? [`inside the function: ${s.name}: ${s.detail}`] : []));
-    if (error !== undefined) return { error: `the function failed at ${error}`, notes: inside, ...(declined ? { declined: true as const } : {}), ...(simulated ? { simulated } : {}) };
+    // The caller's step is all a reader sees of the function, so it carries what its simulated steps say of themselves,
+    // and every step real Clay would fail.
+    const said = (s: Step, what: string | undefined) => (what ? [`inside the function: ${s.name}: ${what}`] : []);
+    const inside = steps.flatMap((s) => said(s, s.simulated && !s.detail?.includes(RESTS_ON) ? s.detail : s.clayWouldFail ?? (s.detail?.includes(WOULD_FAIL) ? s.detail : undefined)));
+    const wouldFail = steps.flatMap((s) => said(s, s.clayWouldFail)).join("; ");
+    const carried = wouldFail ? { clayWouldFail: wouldFail } : {};
+    if (error !== undefined) return { error: `the function failed at ${error}`, notes: inside, ...carried, ...(declined ? { declined: true as const } : {}), ...(simulated ? { simulated } : {}) };
     const outputs = Object.fromEntries(steps.map((s) => [s.nodeId, s.output]));
     const returned = steps.find((s) => s.status === "completed" && /return|output/i.test(s.nodeType));
     const bound = Object.entries(fn.outputs);
     const result = bound.length ? Object.fromEntries(bound.map(([k, ref]) => [k, readPath(outputs[ref.sourceNodeId], ref.path)])) : (returned?.output ?? {});
-    return { output: { success: true, result }, notes: [...(bound.length || returned ? [] : ["the function declares no outputs"]), ...inside], ...(simulated ? { simulated } : {}) };
+    return { output: { success: true, result }, notes: [...(bound.length || returned ? [] : ["the function declares no outputs"]), ...inside], ...carried, ...(simulated ? { simulated } : {}) };
   });
 }
 
