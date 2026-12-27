@@ -203,6 +203,9 @@ export function twinLifecycle(key: string, c: LifecycleContext): Result {
       if (typeof config === "string") return invalid(config);
       found.scheduleConfig = input.scheduleConfig as Record<string, unknown>;
       nextRun = config.next;
+      // Clay's help: saving a cadence with a later endDate is what revives a completed schedule.
+      const end = (found.scheduleConfig.value as { endDate?: unknown }).endDate;
+      if (found.status === "completed" && (typeof end !== "string" || Date.parse(end) > Date.parse(c.now()))) found.status = "active";
     }
     if (typeof input.name === "string") found.name = input.name;
     if (typeof input.prompt === "string") found.prompt = input.prompt;

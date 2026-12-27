@@ -37,6 +37,7 @@ import { sleepSync } from "./twin-store.ts";
 import { actionTarget, isPersonAction, personActionDenial, workflowOwner } from "./actions.ts";
 import { type LivePause, livePauseDenial } from "./live-pause.ts";
 import { loadSetup } from "../core/setup.ts";
+import { suppressionListDrift } from "../core/suppression.ts";
 import { AGENT_CONFIG_FILES, BUN_PLANT_FILES, ENGINE_OWNED_PLAY_FILES, FACTORY_FILE } from "../runner/stage-policy.ts";
 import { approvedSignalCreate, argsHash as signalArgsHash, readSignalClaim, signalClaimPath } from "../core/engine-signals.ts";
 import { z } from "zod";
@@ -81,7 +82,7 @@ export class WorkspaceSharedError extends FactoryError {
 /** Throws ClayUnavailableError when a failed call was a transport failure; returns normally for anything the caller should score as a validation problem. */
 export function throwIfClayUnavailable(r: Pick<ClayCallResult, "exitCode" | "stderr" | "classified">): void {
   const passing = clayPassing(r);
-  if (!passing && !UNAVAILABLE_EXITS.has(r.exitCode)) return;
+  if (!passing && !isClayUnavailableExit(r.exitCode)) return;
   throw new ClayUnavailableError(`clay ${r.classified.path.join(" ")} failed (exit ${r.exitCode}): ${r.stderr.trim()}`, passing);
 }
 
@@ -148,6 +149,8 @@ export interface ClayCallOptions {
   consentedAudienceUpdate?: { id: string; filter: string };
   /** How long to wait for a draft another call holds (tests set it). */
   draftWaitMs?: number;
+  /** `gw clay` checked who a person's new audience filter reaches, and asked (src/core/live-lists.ts). In-process only. */
+  audienceChecked?: true;
 }
 
 export type TestDataOperation = "add" | "delete" | "run";
@@ -1257,6 +1260,15 @@ function heldRunCount(input: Record<string, unknown> | undefined): number | unde
 }
 
 /**
+ * The two forms of a held single-node test: the key that names its node, and every key the request may hold. A held
+ * downstream test (Clay CLI 1.32 --from-here) isn't one node's run, so any other key makes it something else.
+ */
+export const SINGLE_NODE_TESTS: Readonly<Record<string, { node: string; keys: readonly string[] }>> = {
+  "workflows.run": { node: "startingNodeId", keys: ["inputs", "startingNodeId", "preserveSuppliedInputs", "sourceRunId", "seedSourceContext"] },
+  "workflows.nodes.test": { node: "nodeId", keys: ["nodeId", "inputs", "sourceRunId"] },
+};
+
+/**
  * Clay asks for approval before a test run spends credits. Only a person decides that hold
  * (`gw test-data <client>/<play> run --approve <aar_id>`), and it is priced against the play's credit ceiling
  * like any other spend. Build may approve its own pending single-node test (inside its small allowance).
@@ -1299,14 +1311,10 @@ function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typ
     }
   } else if (o.stage === "build") {
     const input = req.input?.input;
-    if (req.action === "workflows.run" && input && typeof input.startingNodeId === "string" &&
-      Object.keys(input).every((k) => ["inputs", "startingNodeId", "preserveSuppliedInputs", "sourceRunId", "seedSourceContext"].includes(k))) {
-      nodeId = input.startingNodeId;
-    } else if (req.action === "workflows.nodes.test" && input && typeof input.nodeId === "string" &&
-      Object.keys(input).every((k) => ["nodeId", "inputs", "sourceRunId"].includes(k))) {
-      // Only a single-node test's keys: a held downstream test (Clay CLI 1.32 --from-here) is not one node's run.
-      nodeId = input.nodeId;
-    }
+    // Its own keys only: an action named like a built-in property (`constructor`) is no form.
+    const form = Object.hasOwn(SINGLE_NODE_TESTS, req.action) ? SINGLE_NODE_TESTS[req.action] : undefined;
+    const named = form && input?.[form.node];
+    if (form && input && typeof named === "string" && Object.keys(input).every((k) => form.keys.includes(k))) nodeId = named;
     if (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId)) return "Build may approve only a pending single-node test";
   } else if (!TEST_RUN_ACTIONS.has(req.action)) return `approval request ${id} is ${req.action}, not a test run; a person decides it in Clay`;
   const wf = req.input?.workflowId;
@@ -2187,6 +2195,10 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
     }
   }
 
+  if (!classified.help && o.stage === "human" && command === "audiences update" && !o.consentedAudienceUpdate && !o.audienceChecked && args.some((a) => /^--(?:clear-)?filter(?:=|$)/.test(a))) {
+    return deny(EXIT_DENIED, "person_confirmation_required", "a new filter changes who live plays reach, so it is checked against their opt-out lists and a person says yes to it", { retryable: false, hint: "a person runs gw clay audiences update at their own terminal" });
+  }
+
   if (needsScope && triggerTarget) {
     for (const id of scope?.ids ?? []) {
       const response = exec(["workflows", "triggers", "list", "--workflow-id", id], o, METER_CALL_TIMEOUT_MS);
@@ -2316,6 +2328,18 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
         retryable: false,
         hint: "read the draft back with graph get and nodes get, and carry earlier verdicts forward. To test again, a person rejects Gate B to Build",
       });
+    }
+    // A test run runs the draft for real, on the opt-out lists Build put in it: the same check as at Gate B and Publish.
+    if ((o.stage === "verify" || human) && !STOPS_RUNS.has(command) && command !== "workflows code test") {
+      const old = suppressionListDrift(o.factory, o.play, snapshotOf(o.factory, o.play)?.suppressionHashes);
+      if (old.length) {
+        const ref = refString(o.play);
+        const back = human && live.stage === "gate_b" ? `gw reject ${ref} --gate B --to build --comment "rebuild with the updated ${old[0]} suppression list"` : `gw retry ${ref} --from build`;
+        return deny(EXIT_DENIED, "suppression_list_changed", `the suppression list${old.length === 1 ? "" : "s"} ${old.map((x) => `"${x}"`).join(", ")} changed after Build, and the draft still holds the earlier one: a test run could contact somebody on the new list`, {
+          retryable: false,
+          hint: `${human ? "" : "stop starting runs and record this as a blocker. "}Build puts the updated list in the draft; a person sends it back: ${back}`,
+        });
+      }
     }
     if (buildTest && workflowId && (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId))) return scopeDenied("put the node id immediately after the workflow id");
     const plan = engineSearch ? { runs: 0 } : spendPlan(command, args, classified.path.length, nodeId, human ? { runs: heldRuns, part: heldPart } : undefined, workflowId ?? "<workflowId>", () => (workflowId ? datasetTrigger(o, workflowId) : undefined));
@@ -2765,8 +2789,16 @@ function audienceUpdateDenial(o: ClayCallOptions, args: string[], help: boolean)
 }
 
 export function clayx(args: string[], o: ClayCallOptions): ClayCallResult {
-  return withSpendLease(args, o);
+  const r = withSpendLease(args, o);
+  if (r.exitCode !== 0 && (isClayUnavailableExit(r.exitCode) || clayPassing(r))) unanswered++;
+  return r;
 }
+let unanswered = 0;
+/**
+ * How many of this process's calls Clay gave no answer to. A check made of many reads says in its own words what it
+ * couldn't read; a caller that sees this go up knows that those words say nothing about the draft or the numbers.
+ */
+export const unansweredCalls = (): number => unanswered;
 
 /**
  * One spend call of a play at a time, from its check to its metering: two that both read the same room could otherwise
