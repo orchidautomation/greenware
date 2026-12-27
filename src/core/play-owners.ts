@@ -23,7 +23,9 @@ export interface PlayOwners {
   total: number;
   noOwner: number;
   beyond: number;
-  /** How many of them each owner has, by `ownerKey`. Owners with none are left out. */
+  /** People whose companies have different owners: `[GREENWARE] who gets this` holds them. One whose second owner isn't among those Clay listed isn't in here. */
+  several: number;
+  /** How many of them each owner has alone, by `ownerKey`. Owners with none are left out. With the three above, that is every record once. */
   owners: Record<string, number>;
 }
 type Counted = PlayOwners | { unknown: string };
@@ -32,8 +34,9 @@ type Counted = PlayOwners | { unknown: string };
 const SINGLY = 100;
 const TOGETHER = 25;
 
+const sum = (all: readonly number[]) => all.reduce((a, b) => a + b, 0);
 const group = (combinationMode: "And" | "Or", items: unknown[]) => ({ type: "GroupOp", combinationMode, items });
-/** A field of the company, in a companies filter and (ASSUMED) in a people one. */
+/** A field of the company, in a companies filter and in a people one, which matches when any company of the person fits. Clay took both, inside an And group with an audience's own filter, on 2026-12-27. */
 const ofCompany = (field: string, operator: string, value?: string) => ({ type: "BinOp", key: field, dataPath: ["account_entity_field_values", "field", field], operator, ...(value === undefined ? {} : { value }), entityType: "ACCOUNT" });
 
 /** The audiences a plan says it hands over from: those it creates or has a filter for by name, the client's own by ID. */
@@ -68,8 +71,9 @@ async function count(f: Factory, play: PlayState, r: RepsRecord): Promise<Counte
     if ((entity !== "companies" && entity !== "people") || (filter as { type?: unknown } | null)?.type !== "GroupOp") return { unknown: `Clay gives no filter for the audience ${name}` };
     filters.set(entity, [...(filters.get(entity) ?? []), filter]);
   }
-  const out: PlayOwners = { field: fieldSpec(from), total: 0, noOwner: 0, beyond: 0, owners: {} };
-  const has = (ids: readonly string[]) => group("Or", ids.flatMap(ownerSpellings).map((id) => ofCompany(from.field, "Equal", id)));
+  const out: PlayOwners = { field: fieldSpec(from), total: 0, noOwner: 0, beyond: 0, several: 0, owners: {} };
+  const blank = ofCompany(from.field, "Empty");
+  const has = (ids: readonly string[], ...or: unknown[]) => group("Or", [...ids.flatMap(ownerSpellings).map((id) => ofCompany(from.field, "Equal", id)), ...or]);
   for (const [entity, all] of filters) {
     // A record in two of the audiences is one record.
     const cut = all.length === 1 ? all[0] : group("Or", all);
@@ -85,19 +89,35 @@ async function count(f: Factory, play: PlayState, r: RepsRecord): Promise<Counte
       const some = await counts(parts.map(has));
       ids = some && parts.filter((_, i) => some[i]! > 0).flat();
     }
-    const n = ids && (await counts([null, ofCompany(from.field, "Empty"), ...ids.map((id) => has([id]))]));
+    const n = ids && (await counts([null, blank, ...ids.map((id) => has([id]))]));
     if (!ids || !n) return { unknown: "Clay couldn't count them" };
-    const [total, noOwner, ...each] = n as [number, number, ...number[]];
-    const theirs = each.reduce((sum, x) => sum + x, 0);
-    // Each record has one owner or none. More than all of them means that Clay read the filter another way.
-    if (theirs + noOwner > total) return { unknown: "Clay's counts don't add up" };
-    ids.forEach((id, i) => { if (each[i]) out.owners[ownerKey(id)] = (out.owners[ownerKey(id)] ?? 0) + each[i]!; });
+    const [total, empty, ...each] = n as [number, number, ...number[]];
+    let [noOwner, theirs, several, alone] = [empty, sum(each), 0, each];
+    if (entity === "people") {
+      // A person counts for each of their companies, so nothing adds up by itself. Every count from here is of people with any of some owners, each once.
+      const here = ids.filter((_, i) => each[i]);
+      const all = await counts([has(here, blank), ...(here.length ? [has(here)] : [])]);
+      if (!all) return { unknown: "Clay couldn't count them" };
+      const [known, listed = 0] = all as [number, number?];
+      if (theirs > listed) {
+        // Whoever isn't found by the other owners has this one alone.
+        const others = here.length > 1 ? await counts(here.map((id) => has(here.filter((x) => x !== id)))) : [0];
+        if (!others) return { unknown: "Clay couldn't count them" };
+        alone = ids.map((id) => (here.includes(id) ? listed - others[here.indexOf(id)]! : 0));
+      }
+      [noOwner, theirs, several] = [known - listed, listed, listed - sum(alone)];
+      if (alone.some((x, i) => x < 0 || x > each[i]!)) return { unknown: "Clay's counts don't add up" };
+    }
+    // Each record is in one of these. Anything else means that Clay read a filter another way, or that the records changed in between.
+    if (noOwner < 0 || several < 0 || theirs + noOwner > total) return { unknown: "Clay's counts don't add up" };
+    ids.forEach((id, i) => { if (alone[i]) out.owners[ownerKey(id)] = (out.owners[ownerKey(id)] ?? 0) + alone[i]!; });
     out.total += total;
     out.noOwner += noOwner;
+    out.several += several;
     out.beyond += total - theirs - noOwner;
   }
   if (!out.total) return { unknown: "those audiences are empty today" };
-  if (!Object.keys(out.owners).length) return { unknown: out.beyond ? "none of them has an owner Clay listed" : "none of them has an owner" };
+  if (!Object.keys(out.owners).length) return { unknown: out.several ? "those with an owner are people whose companies have different owners" : out.beyond ? "none of them has an owner Clay listed" : "none of them has an owner" };
   return out;
 }
 
@@ -129,6 +149,7 @@ export function playOwnersLine(f: Factory, play: PlayRef, r: RepsRecord, asks: b
   const word = ownerWord(r.found);
   if ("unknown" in c) return asks ? `Greenware can't tell which ${word}s this play's records have (${c.unknown}), so it asks about all of them` : null;
   const has = Object.keys(c.owners).length;
-  const held = [c.noOwner ? `${n(c.noOwner, "has", "have")} no owner` : "", c.beyond ? `${n(c.beyond, "has", "have")} an owner Clay didn't list` : ""].filter(Boolean);
-  return `${n(c.total, "record")} in this play's audiences ${c.total === 1 ? "has" : "have"} ${n(has, word)} today${held.length ? `. ${held.join(" and ")}: ${c.noOwner + c.beyond === 1 ? "it is" : "they are"} held` : ""}. An owner who isn't among ${has === 1 ? "them" : "those"} isn't asked about: what they own is held if a later record is theirs, until they're on the list (gw client reps ${play.client})`;
+  const held = [c.noOwner ? `${n(c.noOwner, "has", "have")} no owner` : "", c.beyond ? `${n(c.beyond, "has", "have")} no owner that Clay listed` : ""].filter(Boolean);
+  const several = c.several ? `. ${n(c.several, "is a person", "are people")} whose companies have different owners: ${c.several === 1 ? "it is" : "they are"} held, because nobody says which owner counts` : "";
+  return `${n(c.total, "record")} in this play's audiences ${c.total === 1 ? "has" : "have"} ${n(has, word)} today${held.length ? `. ${held.join(" and ")}: ${c.noOwner + c.beyond === 1 ? "it is" : "they are"} held` : ""}${several}. An owner who isn't among ${has === 1 ? "them" : "those"} isn't asked about: what they own is held if a later record is theirs, until they're on the list (gw client reps ${play.client})`;
 }

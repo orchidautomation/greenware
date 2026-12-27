@@ -95,6 +95,8 @@ export interface TwinWorld {
   strictBlanks?: true;
   /** The simulated CRM's tables, where the workspace has its own (twin-crm.ts holds the small one's). */
   crm?: Record<string, () => Record<string, Value>[]>;
+  /** More companies of a person, by the person's ID, besides the one with their domain. */
+  alsoAt?: Record<number, readonly number[]>;
 }
 export const SMALL: TwinWorld = { records: SMALL_RECORDS, dealFields: SMALL_DEAL_FIELDS, deals: smallDeals, calls: SMALL_CALLS, signals: [] };
 let world = SMALL;
@@ -175,13 +177,18 @@ const ACCOUNT_FIELD = /^account\.(\w+)$/;
 
 const NO_COMPANY: TwinRecord = { id: 0, fields: {} };
 /**
- * The company a person (by its domain) or a deal (by its id) is linked to. ASSUMED: one linked to no company reads every
- * company field as blank, and where two companies share a domain a person belongs to the older record.
+ * The companies a person (by its domain, and `alsoAt`) or the one a deal (by its id) is linked to. ASSUMED: one linked to no
+ * company reads every company field as blank, and where two companies share a domain a person belongs to the older record.
  */
-function companyOf(r: TwinRecord): TwinRecord {
+function companiesOf(r: TwinRecord): TwinRecord[] {
   const { companyId } = r as Partial<Deal>;
-  return RECORDS.companies.find((c) => (companyId === undefined ? c.fields.domain !== null && c.fields.domain === r.fields.company_domain : c.id === companyId)) ?? NO_COMPANY;
+  const own = RECORDS.companies.find((c) => (companyId === undefined ? c.fields.domain !== null && c.fields.domain === r.fields.company_domain : c.id === companyId));
+  const more = companyId === undefined ? (world.alsoAt?.[r.id] ?? []).flatMap((id) => RECORDS.companies.filter((c) => c.id === id)) : [];
+  const all = own ? [own, ...more] : more;
+  return all.length ? all : [NO_COMPANY];
 }
+/** A test of a record's company holds when any of its companies meets it, as Clay's does (seen in a people filter, 2026-12-27). */
+const ofAnyCompany = (test: (r: TwinRecord & { company: TwinRecord }) => boolean | null): Test => (r) => settle(companiesOf(r).map((company) => () => test({ ...r, company })), r, true);
 
 /** Refuses a field the workspace doesn't have, by name: a search on one is an error, never a count of 0 or of everything. */
 function assertField(scope: Scope, id: string): void {
@@ -474,9 +481,13 @@ function compileWhere(text: string, root: Scope): Test {
   const comparison = (): Test => {
     if (scope.label === "opportunities" && !(scope.account && ACCOUNT_FIELD.test(peek()?.text ?? ""))) return dealComparison();
     if (scope.label === "activities" || scope.label === "signals") return eventComparison();
-    const read = (o: Operand) => (record: TwinRecord): Value => {
+    const test = recordComparison();
+    return scope.account ? ofAnyCompany(test) : test;
+  };
+  const recordComparison = (): Test => {
+    const read = (o: Operand) => (record: TwinRecord & { company?: TwinRecord }): Value => {
       if (!("field" in o)) return "date" in o ? o.date : o.value;
-      const r = o.ofAccount ? companyOf(record) : record;
+      const r = o.ofAccount ? record.company! : record;
       return o.field === "id" ? r.id || null : (r.fields[o.field] ?? null);
     };
     const l = operand();
@@ -713,10 +724,10 @@ function filterTest(node: unknown, entity: EntityType, scope: Scope): Test {
     throw new UnmodelledScope(`${n.type} filters (collections and aggregates). Use BinOp conditions, in And and Or groups`);
   }
   if (isDealLeaf(n)) return filterTest({ type: "GroupOp", combinationMode: "And", items: [n] }, entity, scope);
-  // ASSUMED: a people filter names its linked company's field by the company leaf's own path and entityType; Clay's help shows that leaf only in a companies filter.
+  // A people filter names its linked company's field by the company leaf's own path and entityType. Clay's help shows that leaf only in a companies filter; Clay took it in a people one on 2026-12-27.
   if (scope.account && pathOf(n)[0] === OWN_ROOT.companies.path) {
     const ofCompany = filterTest(n, "companies", scope.account);
-    return (r) => ofCompany(companyOf(r));
+    return ofAnyCompany((x) => ofCompany(x.company));
   }
   const key = ownField(n, entity);
   assertField(scope, key);

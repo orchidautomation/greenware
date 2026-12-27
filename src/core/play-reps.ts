@@ -63,7 +63,7 @@ function whereOwners(r: RepsRecord, clientId: string): string {
   const open = openChoice(r);
   if (open) return `Which field holds a record's owner isn't settled: ${choiceSays(clientId, open)}. The person chooses. Plan with the one the idea names, or else the likeliest, and give it in \`ownerFrom\`: Gate A shows it beside their choice.`;
   const from = ownersFrom(r);
-  if (from) return `${whyFrom(clientId, r)}. Read a record's owner there${from.on === "companies" ? ": find the record's company and read it from that, never from a deal" : ""}, unless the idea names another field.`;
+  if (from) return `${whyFrom(clientId, r)}. Read a record's owner there${from.on === "companies" ? ": find the record's company and read it from that, never from a deal" : ""}, unless the idea names another field.${from.on === "companies" ? ` A person can have several companies. Read the owner of each one, and give steps 1 and 3 all of them as one list in \`owner_id\`: one owner among them gets the row, and several hold it. Never take the first company, and never hand the row over once for each.` : ""}`;
   return "Read the record's owner from a field this workspace has: `gw clay audiences fields list --entity-type deals`, and where no deal field holds the owner's ID, the same for `companies`.";
 }
 
@@ -116,7 +116,7 @@ export function repsPrompt(f: Factory, play: PlayState): string {
   if (!routesToReps(playDir(f, play))) return "";
   if (play.stage === "build") {
     const dir = `.greenware/context/client/${REPS_DIR}`;
-    return `\n\n## The client's sales reps\n\nBuild the steps of 07b, "The steps every handoff goes through"; the settings are printed there. \`${WHO_NODE}\` and \`${FIND_NODE}\` both hold the code in \`${dir}/${WHO_CODE}\` (in the play folder) unchanged, with this outputSchema: \`${JSON.stringify(WHO_OUTPUTS)}\`. ${ownerFieldsOf(f, play).length ? `A record's owner is in ${and(ownerFieldsOf(f, play).map(fromWords))}: read it there. ` : ""}Pin \`owner_id\` of both to the record's owner ID, and \`crm\` of \`${WHO_NODE}\` to the whole output (\`$\`) of the step that looks up \`look_up\`. A workflow with no CRM step holds \`${dir}/${WHO_CODE_NO_CRM}\` instead, with no \`crm\` and no lookup.\n\nIn every step the plan marks \`rep\` under "Who gets it", the field that says who gets it is \`{{send_to}}\` or \`{{send_to_email}}\`, pinned straight to \`${WHO_NODE}\`: no code, merge or lookup in between. A step marked otherwise keeps its own recipient: never give the rep a message meant for the prospect. The only way into a \`rep\` step, Slack messages included, is a conditional on that step with the rule \`send_to\` NotEqual \`""\`; the live-run gate may follow it. Greenware compares the code and refuses any other source for a \`rep\` step, with the step and the field.\n\nWrite these steps' files in \`build/\` like any other. gw keeps a file that holds a rep's name or address out of git by itself, so in \`build.md\`, \`build.json\` and every other step name reps by owner ID: those files are worth keeping. Write no rep's address into another step.\n`;
+    return `\n\n## The client's sales reps\n\nBuild the steps of 07b, "The steps every handoff goes through"; the settings are printed there. \`${WHO_NODE}\` and \`${FIND_NODE}\` both hold the code in \`${dir}/${WHO_CODE}\` (in the play folder) unchanged, with this outputSchema: \`${JSON.stringify(WHO_OUTPUTS)}\`. ${ownerFieldsOf(f, play).length ? `A record's owner is in ${and(ownerFieldsOf(f, play).map(fromWords))}: read it there. ` : ""}Pin \`owner_id\` of both to the record's owner ID, or for a person to the list (type \`array\`) of the owner IDs of all their companies, never the first company's, and \`crm\` of \`${WHO_NODE}\` to the whole output (\`$\`) of the step that looks up \`look_up\`. A workflow with no CRM step holds \`${dir}/${WHO_CODE_NO_CRM}\` instead, with no \`crm\` and no lookup.\n\nIn every step the plan marks \`rep\` under "Who gets it", the field that says who gets it is \`{{send_to}}\` or \`{{send_to_email}}\`, pinned straight to \`${WHO_NODE}\`: no code, merge or lookup in between. A step marked otherwise keeps its own recipient: never give the rep a message meant for the prospect. The only way into a \`rep\` step, Slack messages included, is a conditional on that step with the rule \`send_to\` NotEqual \`""\`; the live-run gate may follow it. Greenware compares the code and refuses any other source for a \`rep\` step, with the step and the field.\n\nWrite these steps' files in \`build/\` like any other. gw keeps a file that holds a rep's name or address out of git by itself, so in \`build.md\`, \`build.json\` and every other step name reps by owner ID: those files are worth keeping. Write no rep's address into another step.\n`;
   }
   if (play.stage === "verify") {
     return `\n\n## Handoffs to reps\n\nThe draft's \`${WHO_NODE}\` step holds the reps the client confirmed. By the record's owner ID:\n${expected(loadReps(f, play.client))}\n- any other owner, a record with none, and anyone the CRM doesn't call active: held, with the reason\n\nRun real rows whose owner is listed, and one row for each other case the test data has. A handoff assertion passes only on rows whose \`send_to\` isn't empty: when every row was held, it is \`unverified\`, and say that nothing was handed off. In this play's files name reps by owner ID, never by name or email: gw keeps a file that names one out of git, and the report is worth keeping there.\n`;
@@ -903,6 +903,7 @@ export function repsGraphErrors(f: Factory, play: PlayRef, graph: unknown, start
     const lookup = nodes.find((x) => x.id === pin?.sourceNodeId);
     if (!lookup || pin?.sourcePath !== "$" || actionsOf(lookup).length !== 1 || !USER_LOOKUPS.has(actionsOf(lookup)[0]!)) errors.push(`"${n.name}" doesn't get the CRM's own answer: pin its input crm to the whole output ($) of the step that looks look_up of "${FIND_NODE}" up (Salesforce: SELECT Id, IsActive FROM User WHERE Id = '{{look_up}}'; HubSpot: hubspot-find-owner), with nothing in between`);
   }
+  for (const { node, path } of firstCompanies(nodes, [...who, ...nodes.filter((x) => x.name === FIND_NODE)])) errors.push(`"${node}" takes one of a person's companies (${path}), and the row would go to whoever owns the one Clay happens to list there. Read the owner of every company in \`accounts\`, and pin owner_id of "${WHO_NODE}" and "${FIND_NODE}" to all of them as one list: they hold a person whose companies have different owners`);
   if (hashes.size > 1) errors.push(`the steps named "${WHO_NODE}" and "${FIND_NODE}" hold different versions of the client's rep list. Copy ${where} into each`);
   for (const n of nodes) {
     // The settings step holds what a person answered to a to-do, as Greenware wrote it.
@@ -914,6 +915,25 @@ export function repsGraphErrors(f: Factory, play: PlayRef, graph: unknown, start
   }
   const unseen = ownerFieldsOf(f, play).filter((x) => !nodes.some((n) => !isWho(n.name) && n.name !== FIND_NODE && namesField(n, x.field.split(".").at(-1)!)));
   return { errors, ...(hashes.size === 1 ? { hash: [...hashes][0]! } : {}), ...(usesCrm ? {} : { trustsList: true }), ...(unseen.length ? { ownerUnseen: unseen.map(fromWords) } : {}) };
+}
+
+/** One company picked by its place in the \`accounts\` that Clay's people triggers give (its reference, account-agents.md). */
+const ONE_COMPANY = /(?:^|\.)accounts(?:\[\d+\]|\.\d+)(?=\.|\[|$)/;
+/** The steps that take one of a person's companies on the way to the \`owner_id\` of these. What a step's code picks can't be seen. */
+function firstCompanies(nodes: readonly BuiltNode[], to: readonly BuiltNode[]): { node: string; path: string }[] {
+  type Pin = { sourceNodeId?: unknown; sourcePath?: unknown };
+  const pins = (n: BuiltNode, only?: string): Pin[] => Object.entries((n.raw.inputSchema as { properties?: Record<string, Pin | null> } | undefined)?.properties ?? {}).flatMap(([name, x]) => (x && (!only || name === only) ? [x] : []));
+  const seen = new Set<string>();
+  const out = new Map<string, { node: string; path: string }>();
+  const walk = (n: BuiltNode, all: readonly Pin[]): void => {
+    for (const { sourceNodeId, sourcePath } of all) {
+      if (typeof sourcePath === "string" && ONE_COMPANY.test(sourcePath)) out.set(n.id, { node: n.name, path: sourcePath });
+      const from = nodes.find((x) => x.id === sourceNodeId);
+      if (from && !seen.has(from.id)) { seen.add(from.id); walk(from, pins(from)); }
+    }
+  };
+  for (const n of to) walk(n, pins(n, "owner_id"));
+  return [...out.values()];
 }
 
 /** Whether a step names this field where it reads something: in its settings or its inputs, or in its code outside a comment. A prompt or a comment that mentions it shows nothing. */
@@ -931,6 +951,7 @@ export function ownerUnseenLine(f: Factory, play: PlayState): string | null {
 /** Why a real row was held, by how its `reason` reads. */
 const REASONS: readonly [string, RegExp, string][] = [
   ["no_owner", /has no owner$/, "the record has no owner"],
+  ["several_owners", /^held: this record's companies have \d+ owners: /, "the person's companies have different owners"],
   ["not_listed", /isn't on the client's rep list$/, "the owner isn't on the rep list"],
   ["not_a_person", /^held: (?:owner \S+ isn't a person|nobody has said whether owner \S+ is a person)$/, "the owner isn't a person, or nobody has said that it is"],
   ["left", /^held: .* left(?: and nobody|, and so did|, and nobody has said|, and owner )/, "the owner left, and nobody active takes over"],

@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runHandlers } from "../src/clay/twin-code.ts";
 import { renderReps } from "../src/cli/client-reps.ts";
 import { sheetLines } from "../src/cli/client-sheet.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
@@ -173,6 +174,57 @@ test("the default owner's companies reach nobody until a person says who they ar
   expect(readFileSync(join(t.f.root, "clients", "acme", "reps", "who.py"), "utf8")).not.toContain(DEFAULT.slice(0, 15));
 });
 
+/** An audience of people whose field holds this value. */
+const people = (name: string, field: string, operator: string, value?: string) => ({ ...CANADA, entityType: "people", name, query: "count from people", filter: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: field, dataPath: ["contact_entity_field_values", "field", field], operator, ...(value ? { value } : {}), entityType: "CONTACT" }] } });
+
+test("people with companies of different owners are counted once and said, and the owners asked about are those who get somebody", async () => {
+  const all = people("[GREENWARE] everybody", "first_name", "NotEmpty");
+  // Seven people: Riley and Sam have two each alone, two have companies of different owners, and one has a company without an owner.
+  expect(await from({ audiences: [all] }, [all.name])).toEqual([RILEY, SAM]);
+  expect(gate("A")).toContain("7 records in this play's audiences have 2 account owners today. 1 has no owner: it is held. 2 are people whose companies have different owners: they are held, because nobody says which owner counts. An owner who isn't among those isn't asked about");
+  expect(question().question).toContain(`${RILEY} (2 records in this play; `);
+  expect(question().question).not.toContain(DEFAULT);
+  expect(gate("A")).not.toContain("add up");
+  // Nobody with two owners: not a word about it. One person is at two companies of Riley's.
+  const one = people("[GREENWARE] Tomas", "first_name", "Equal", "Tomas");
+  expect(await from({ audiences: [one] }, [one.name])).toEqual([RILEY]);
+  expect(gate("A")).toContain("1 record in this play's audiences has 1 account owner today. An owner");
+  // A company without an owner names nobody, so the other one's owner gets the person.
+  const ines = people("[GREENWARE] Ines", "first_name", "Equal", "Ines");
+  expect(await from({ audiences: [ines] }, [ines.name])).toEqual([SAM]);
+  // Only people nobody gets.
+  const noor = people("[GREENWARE] Noor", "first_name", "Equal", "Noor");
+  await from({ audiences: [noor] }, [noor.name]);
+  expect(gate("A")).toContain("(those with an owner are people whose companies have different owners)");
+  // Beside companies, whose owners are counted as before.
+  expect(await from({ audiences: [all] }, [all.name, "audseg_closedwon45d"])).toEqual([RILEY, SAM]);
+  expect(gate("A")).toContain("9 records in this play's audiences have 2 account owners today");
+});
+
+test("one step decides for a person with several companies: one owner gets them, several hold them, in any order", () => {
+  type(confirmBoth);
+  const code = readFileSync(join(t.f.root, "clients", "acme", "reps", "who-no-crm.py"), "utf8");
+  const gets = (...owners: unknown[]) => runHandlers({ root: t.f.root, budget: { spent: 0 }, code, calls: owners.map((owner_id) => ({ inputs: { owner_id } })) }).map((r) => { if (!r.ok) throw new Error(r.error); const x = r.output as Record<string, string>; return x.send_to || x.reason; });
+  const two = `held: this record's companies have 2 owners: ${RILEY.slice(0, 15)}, ${SAM.slice(0, 15)}`;
+  expect(gets([RILEY], [RILEY, RILEY.slice(0, 15)], [null, "", RILEY], [[RILEY], []])).toEqual([RILEY, RILEY, RILEY, RILEY]);
+  // Sam left and Riley takes over, and still two owners: nobody guesses.
+  expect(gets([RILEY, SAM], [SAM, RILEY], [SAM, null, RILEY, SAM])).toEqual([two, two, two]);
+  expect(gets([], [null, ""])).toEqual(["held: this record has no owner", "held: this record has no owner"]);
+});
+
+test("a draft that takes the first of a person's companies is refused, wherever on the way to the rep it does", () => {
+  type(confirmBoth);
+  const code = readFileSync(join(t.f.root, "clients", "acme", "reps", "who-no-crm.py"), "utf8");
+  const pin = (sourceNodeId: string, sourcePath: string, type = "string") => ({ type, sourceNodeId, sourcePath });
+  const node = (id: string, properties: object, more: object = {}) => ({ id, name: id, nodeType: "code", inputSchema: { type: "object", properties }, code: "x", ...more });
+  const errors = (owner: object, ...nodes: object[]) => repsGraphErrors(t.f, REF, { nodes: [...nodes, node("who", { owner_id: owner }, { name: "[GREENWARE] who gets this", code })] }, new Date().toISOString()).errors;
+  const refused = (step: string, path: string) => [expect.stringContaining(`"${step}" takes one of a person's companies (${path}), and the row would go to whoever owns the one Clay happens to list there`)];
+  expect(errors(pin("trigger", "$.accounts[0].sfdc_owner_id"))).toEqual(refused("[GREENWARE] who gets this", "$.accounts[0].sfdc_owner_id"));
+  expect(errors(pin("Owner", "$.owner_id"), node("Look up", { id: pin("trigger", "$.fields.accounts[0].id") }), node("Owner", { record: pin("Look up", "$.result") }))).toEqual(refused("Look up", "$.fields.accounts[0].id"));
+  // All of them is right, and so is an account agent that looks at one company for something else.
+  expect(errors(pin("Owner", "$.owner_ids", "array"), node("Owner", { accounts: pin("trigger", "$.accounts", "array") }), node("Judge", { accountId: pin("trigger", "$.accounts[0].id", "number") }))).toEqual([]);
+});
+
 /** A play whose records are the default owner's and two others', with the two on the list. */
 const DEFAULTS = { ...CANADA, name: "[GREENWARE] theirs", query: 'count from companies where org_name contains "Account 17"', filter: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "org_name", dataPath: ["account_entity_field_values", "field", "org_name"], operator: "Contain", value: "Account 17", entityType: "ACCOUNT" }] } };
 async function onlyDefault(): Promise<void> {
@@ -234,7 +286,9 @@ function fieldErrors(...nodes: object[]): string[] {
 test("Plan and Build are told where the owner is", () => {
   const play = loadPlay(t.f, REF);
   expect(repsPrompt(t.f, { ...play, stage: "plan" })).toContain(`so the owners come from the company field sfdc_owner_id ("Salesforce Owner ID"). Read a record's owner there: find the record's company and read it from that, never from a deal`);
+  expect(repsPrompt(t.f, { ...play, stage: "plan" })).toContain("A person can have several companies. Read the owner of each one, and give steps 1 and 3 all of them as one list in `owner_id`");
   expect(repsPrompt(t.f, { ...play, stage: "build" })).toContain("A record's owner is in the company field sfdc_owner_id: read it there.");
+  expect(repsPrompt(t.f, { ...play, stage: "build" })).toContain("or for a person to the list (type `array`) of the owner IDs of all their companies, never the first company's");
 });
 
 test("words are never taken for a query: a plan's sentence, a comment in a step and an agent's prompt pass without a word", () => {
@@ -380,6 +434,23 @@ test("many owners are counted together first, and counts that don't add up name 
   expect(gate("A")).toContain("3 records in this play's audiences have 1 account owner today");
   expect(await play(2)).toHaveLength(20);
   expect(gate("A")).toContain("(Clay's counts don't add up)");
+});
+
+test("counts of people that can't be true together name nobody, and one Clay doesn't give says so", async () => {
+  const all = people("[GREENWARE] everybody", "first_name", "NotEmpty");
+  /** Riley's and Sam's people, those of either, those of either or nobody, and all. */
+  const play = async (riley: number, sam: number, listed: number, known: number, total: number, broken = "") => {
+    await live({ values: [[RILEY, 60], [SAM, 7]], counts: `case "$*" in ${broken}*${RILEY}*${SAM}*Empty*) echo '{"count":${known}}';; *${RILEY}*${SAM}*) echo '{"count":${listed}}';; *${RILEY}*) echo '{"count":${riley}}';; *${SAM}*) echo '{"count":${sam}}';; *) echo '{"count":${total}}';; esac` });
+    await from({ audiences: [all] }, [all.name]);
+    return gate("A");
+  };
+  // Forty and thirty of fifty: twenty have both, and five a company without an owner only.
+  expect(await play(40, 30, 50, 55, 60)).toContain("60 records in this play's audiences have 2 account owners today. 5 have no owner and 5 have no owner that Clay listed: they are held. 20 are people whose companies have different owners");
+  expect(question().question).toContain(`${RILEY} (20 records in this play; `);
+  expect(await play(40, 30, 80, 80, 90)).toContain("(Clay's counts don't add up)");
+  expect(await play(40, 30, 50, 45, 60)).toContain("(Clay's counts don't add up)");
+  expect(await play(40, 30, 50, 55, 54)).toContain("(Clay's counts don't add up)");
+  expect(await play(40, 30, 50, 55, 60, `*Empty*) case "$*" in *${SAM}*) exit 5;; *) echo '{"count":0}';; esac;; `)).toContain("(Clay couldn't count them)");
 });
 
 test("a count Clay doesn't give is left out and said, never shown as none", async () => {

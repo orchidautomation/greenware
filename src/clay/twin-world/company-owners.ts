@@ -4,7 +4,7 @@ import { type Deal, SMALL, type TwinWorld } from "../twin-records.ts";
  * The small workspace as a client has it whose deals say nothing of who owns them (`GW_TWIN_WORKSPACE=company-owners`,
  * ORCHID-793): the deals hold only Clay's own fields, each company has its owner's CRM ID, and no Clay user is linked to
  * the CRM. One owner has about 96% of the companies, as a CRM's default owner does; fifty others share the rest, and
- * three have none. That is the shape a real workspace with Salesforce connected had. ASSUMED: the ids of the deal fields that
+ * three have none. Four people have two companies each: two of them companies of different owners. That is the shape a real workspace with Salesforce connected had. ASSUMED: the ids of the deal fields that
  * the small workspace doesn't list.
  */
 export const COMPANY_OWNERS = "company-owners";
@@ -24,6 +24,14 @@ export const OWNER_FIELD = { id: "sfdc_owner_id", name: "Salesforce Owner ID", e
 const OWNERS: Record<number, string | null> = { 101: RILEY, 102: SAM, 103: null };
 const PROSPECTS = [["Thunderbolt", RILEY], ["Redkite", RILEY], ["Pinecrest", null], ["Larkspur Supply", null]] as const;
 
+/** Four more people, each at a second company too: owners Riley and Sam, Riley twice, Sam and nobody, Riley and the default owner. */
+const PEOPLE = [
+  { id: 104, at: "northwind.example", also: 102, name: ["Noor", "Haddad"], title: "Head of Procurement" },
+  { id: 105, at: "northwind.example", also: 104, name: ["Tomas", "Reyes"], title: "Finance Director" },
+  { id: 106, at: "globex.example", also: 103, name: ["Ines", "Holt"], title: "Operations Manager" },
+  { id: 107, at: "northwind.example", also: 1_049, name: ["Kofi", "Mensah"], title: "Chief of Staff" },
+] as const;
+
 /** The client's saved audience (audseg_closedwon45d): the two companies with a won deal, Riley's and Sam's. Its recording in the small workspace has no condition. */
 export const SOURCE_FILTER = { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "is_won", dataPath: ["opportunity", "field", "is_won"], operator: "True", entityType: "CUSTOM" }] };
 
@@ -42,7 +50,8 @@ function build(): TwinWorld {
   };
   return {
     ...SMALL,
-    records: { ...SMALL.records, companies },
+    records: { companies, people: [...SMALL.records.people, ...PEOPLE.map(({ id, at, name: [first, last], title }) => ({ id, fields: { first_name: first, last_name: last, email: `${first.toLowerCase()}@${at}`, job_title: title, company_domain: at, country: "United States" } }))] },
+    alsoAt: Object.fromEntries(PEOPLE.map((x) => [x.id, [x.also]])),
     dealFields: [
       { id: "deal_name", name: "Deal Name", dataType: "text" },
       ...SMALL.dealFields.filter((x) => x.id !== "owner_id"),

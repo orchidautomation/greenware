@@ -293,6 +293,13 @@ def _key(value):
     key = "" if value is None else str(value).strip()
     return key[:15] if key.startswith("005") and key.isalnum() and len(key) == 18 else key
 
+def _owners(value):
+    """Every owner in it, once: a person's companies can have several. A company without one adds nobody."""
+    if isinstance(value, (list, tuple)):
+        return sorted({key for x in value for key in _owners(x)})
+    key = _key(value)
+    return [key] if key else []
+
 def _active(answer, key):
     """True or False when the CRM's answer says so of this very person, else None."""
     said, rest = [], [answer]
@@ -317,8 +324,9 @@ def _get(context, name):
 
 # look_up is never empty: with nobody to ask about it is an ID that matches nobody, so the lookup finds nothing and doesn't fail.
 def handler(context):
-    key = _key(_get(context, "owner_id"))
-    to, email, name, before, reason = REPS.get(key) or ("", "", "", "", "held: owner " + key + " isn't on the client's rep list" if key else "held: this record has no owner")
+    owners = _owners(_get(context, "owner_id"))
+    key = owners[0] if len(owners) == 1 else ""
+    to, email, name, before, reason = REPS.get(key) or ("", "", "", "", "held: owner " + key + " isn't on the client's rep list" if key else "held: this record's companies have " + str(len(owners)) + " owners: " + ", ".join(owners) if owners else "held: this record has no owner")
     answer = _get(context, "crm")
     if to and CRM and answer is None:
         reason = "not decided yet: ask the CRM about owner " + to
