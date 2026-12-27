@@ -31,7 +31,7 @@ import { printable, shellArg } from "./printable.ts";
 import { oneLine } from "./reasons.ts";
 import { FactoryGit, SaveProblem } from "./safe-git.ts";
 import { FactoryConfig, type PlayState } from "./schemas.ts";
-import { mergeShared, sendLater, sendSave, signedHere } from "./send-save.ts";
+import { mergeShared, recordedHere, sendLater, sendSave, signedHere } from "./send-save.ts";
 
 export type Milestone = "idea" | "gate_a" | "gate_b" | "done" | "retired";
 
@@ -72,10 +72,10 @@ interface Kept {
 export interface Known {
   /** Per file, the version GitHub took last; for a file plays share, this play's part of it. */
   wrote: Record<string, string>;
-  /** Per file, every version gw ever sent or was about to, the newest last. "" is one gw took out. */
+  /** Per file, every version of gw's that GitHub took, the newest last. "" is one gw took out. */
   versions: Record<string, string[]>;
   /** Written down before a push, and gone once GitHub has said yes: the connection may drop after GitHub took it. */
-  pending?: { commit: string; wrote: Record<string, string> };
+  pending?: { commit: string } & Pick<Known, "wrote" | "versions">;
   /** The last commit GitHub said yes to. */
   pushed?: string;
 }
@@ -99,6 +99,8 @@ export interface Sent extends Known {
   /** Files someone changed on GitHub: left there as they are, and out of the save. */
   left?: string[];
   differs?: Record<string, Differs>;
+  /** Shared files where this play's newer recipe took the place of another play's. */
+  replaced?: string[];
   /** Pushed, and its pull request isn't done yet. */
   sending?: true;
   problem?: string;
@@ -110,6 +112,7 @@ export interface SaveRecord extends Omit<Kept, "saving" | "message" | "title" | 
   pushed?: string;
   pullRequest?: PullRequest;
   left?: string[];
+  replaced?: string[];
   /** Kept on this computer, and on its way to GitHub. Or being saved at this moment. */
   waiting?: true;
 }
@@ -220,9 +223,9 @@ export function readSave(f: Factory, ref: PlayRef): SaveRecord | null {
   if (saving) return held(f, ref) ? { ...rec, waiting: true } : { ...rec, problem: "the last save was cut short", next: again };
   if (rec.to !== "github" || rec.problem || !rec.commit) return rec;
   const sent = readSent(f, ref, rec.repository);
-  const { pushed, pullRequest, onMain, left, problem, next, sending } = sent ?? {};
+  const { pushed, pullRequest, onMain, left, replaced, problem, next, sending } = sent ?? {};
   const known = { ...rec, ...(pushed ? { pushed } : {}), ...(pullRequest ? { pullRequest } : {}) };
-  if (sent?.of === rec.commit && !sending) return { ...known, ...(onMain ? { onMain } : {}), ...(left?.length ? { left } : {}), ...(problem ? { problem, next } : {}) };
+  if (sent?.of === rec.commit && !sending) return { ...known, ...(onMain ? { onMain } : {}), ...(left?.length ? { left } : {}), ...(replaced ? { replaced } : {}), ...(problem ? { problem, next } : {}) };
   if (held(f, sendLock(ref)) || (!sending && Date.now() - Date.parse(rec.at) < STARTS_MS)) return { ...known, waiting: true };
   return { ...known, problem: "sending it to GitHub was cut short", next: again };
 }
@@ -253,7 +256,8 @@ export function saveLine(r: SaveRecord): string {
   if (r.problem) return `Not saved${r.to === "github" && r.commit ? " to GitHub" : ""} yet: ${r.problem}. ${after}`;
   if (r.waiting) return r.commit ? `Saved on this computer, and on its way to GitHub: ${pr ?? `${r.repository}, branch ${r.branch}`}` : "Being saved now";
   const where = pr ?? (r.onMain ? "in the main branch" : r.to === "github" ? `branch ${r.branch} in ${r.repository}` : `git branch ${r.branch} on this computer`);
-  return `Saved: ${where}${r.left ? `. But ${leftLine(r.left)}. To compare them and use this computer's: ${useMine(r.play)}` : ""}`;
+  const took = r.replaced ? `. An audience this play recorded later took the place of another play's in ${named(r.replaced)}` : "";
+  return `Saved: ${where}${took}${r.left ? `. But ${leftLine(r.left)}. To compare them and use this computer's: ${useMine(r.play)}` : ""}`;
 }
 
 /** What a person was told already, in .greenware/saves/told.json. Null when it can't be kept, so nothing is said over and over. */
@@ -276,13 +280,16 @@ function untold(f: Factory, now: Record<string, string>): string[] | null {
 }
 
 /**
- * Saves that didn't reach GitHub since a person was last told, one line each. The process that sends has no terminal, so
+ * Saves that didn't reach GitHub, left a file there or took another play's audience over, since a person was last told. The process that sends has no terminal, so
  * the next command says it, once.
  */
 export function newlyNotSent(f: Factory): string[] {
   if (f.config.saves?.to !== "github") return [];
-  const all = new Map(unsaved(f).filter((r) => r.commit).map((r) => [r.play, r]));
-  const news = untold(f, Object.fromEntries([...all].map(([play, r]) => [play, `${r.commit} ${r.problem ?? r.left!.join()}`])));
+  const all = new Map(playDirs(f).flatMap((ref) => {
+    const r = readSave(f, ref);
+    return r?.commit && (r.problem || r.left || r.replaced) ? [[r.play, r] as const] : [];
+  }));
+  const news = untold(f, Object.fromEntries([...all].map(([play, r]) => [play, `${r.commit} ${r.problem ?? [...(r.left ?? []), ...(r.replaced ?? [])].join()}`])));
   return (news ?? []).map((play) => `${play}  ${saveLine(all.get(play)!)}`);
 }
 
@@ -568,7 +575,7 @@ function sharedHere(f: Factory, git: FactoryGit, ref: PlayRef, start: string | n
   return sharedFiles().flatMap(([file, page]) => {
     const path = `clients/${ref.client}/${file}`;
     const { own } = partOf(file, readText(join(git.root, path)), refString(ref));
-    if (!own.length) return [];
+    if (!own.length || (file === RECIPES_FILE && !recordedHere(f, { client: ref.client, play: refString(ref) }, own))) return [];
     const had = start ? git.own(["cat-file", "blob", `${start}:${path}`]) : null;
     const before = had?.ok ? had.out : null;
     const { others } = partOf(file, before, refString(ref));
@@ -640,7 +647,7 @@ export function gateApproved(f: Factory, ref: PlayRef, gate: "A" | "B"): void {
 }
 
 /** Saves a play where it is because a person asked, all the way to GitHub. `over`: files of which they take this computer's version. Throws PlayBusyError while a stage runs. */
-export function saveNow(asked: Factory, ref: PlayRef, over?: Readonly<Record<string, string>>): SaveRecord {
+export function saveNow(asked: Factory, ref: PlayRef, over?: Readonly<Record<string, Differs>>): SaveRecord {
   const f = currentSaves(asked);
   const settings = saveSettings(f);
   if (!settings.to) throw new FactoryError("Nobody has chosen where plays are saved yet, so nothing was saved.\nnext: gw save --to github --repo <owner/name>");

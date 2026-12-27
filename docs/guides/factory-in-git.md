@@ -84,7 +84,15 @@ $ gw save acme/lookalikes-01
 ✓ acme/lookalikes-01  Saved: pull request https://github.com/acme-gtm/factory/pull/2. But someone changed plays/acme/lookalikes-01/spec.md on GitHub, so gw left that file as it is there. To compare them and use this computer's: gw save acme/lookalikes-01 --use-mine
 ```
 
-`gw` knows its own files from a person's by what it wrote down before each push, so a connection that drops halfway doesn't confuse the two. If a colleague adds commits to a play's branch, or you squash-merge it, the next save builds on that and never puts an older version back. A version that was ever in this folder's own git history counts as `gw`'s too, so you can also commit and push the folder by hand.
+`gw` knows its own files from a person's by what it wrote down before each push, so a connection that drops halfway doesn't confuse the two. If a colleague adds commits to a play's branch, or you squash-merge it, the next save builds on that and never puts an older version back. You can also commit and push the folder by hand: a commit made in this folder counts as `gw`'s too.
+
+What counts is who put the text on GitHub, not whether this folder once had the same. A line a colleague puts back stays, also when it is word for word an older version from here. So does a change you fetched or pulled: `gw` asks before it replaces it, unless your file has all of it already.
+
+**Two computers.** An audience belongs to the play that recorded it last. When the computer you save from is behind, `gw` leaves the newer audience on GitHub and names `audience-recipes.json`. It does the same when the two times are equal, or one is ahead of this computer's clock, because then it can't tell which is newer. When the play you save did record it later, its audience takes the other play's place, and `gw` says so:
+
+```text
+✓ acme/champions-02  Saved: pull request https://github.com/acme-gtm/factory/pull/3. An audience this play recorded later took the place of another play's in clients/acme/audience-recipes.json
+```
 
 Your copy here doesn't change either. You have two ways on:
 
@@ -102,7 +110,13 @@ Put this computer's version of 1 file on GitHub? [y/N] y
 ✓ GitHub has this computer's version of plays/acme/lookalikes-01/spec.md. The other one stays in the history there
 ```
 
-Without a terminal it stops after showing them, and the same command with `--confirm` is the yes. That yes is only for what was shown: if either side changes in between, `gw` shows it again. For the client's own files it is `gw save --files --use-mine`.
+Without a terminal it stops after showing them, and the same command with `--confirm` is the yes. That yes is only for what was shown: if either side changes in between, also while the question is open, `gw` replaces nothing of that file and shows it again. It shows at most 200 lines per file, and says before the question how many more there are; `--full` shows them all:
+
+```text
+  103 more lines of this file aren't shown. All of them: gw save acme/lookalikes-01 --use-mine --full
+```
+
+In `audience-recipes.json`, only this play's audiences are replaced. Those of other plays stay as `gw` last signed them, also when this computer doesn't have them. One that somebody typed in on GitHub was never signed, so it goes, and the difference shows that. For the client's own files it is `gw save --files --use-mine`.
 
 A play someone removed from GitHub whole isn't put back until you run `gw save <client>/<play>` for it.
 

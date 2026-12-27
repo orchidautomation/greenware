@@ -11,18 +11,17 @@ import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
 import type { Factory } from "../src/core/factory.ts";
 import { decideGate, loadApproval } from "../src/core/gates.ts";
-import { loadRecipes, saveRecipes } from "../src/core/audience-recipes.ts";
 import { onClientBranch } from "../src/core/git-branch.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { verifyRecord } from "../src/core/integrity.ts";
 import { acquireLease, newRunId, readLease } from "../src/core/lease.ts";
 import { clientLessons, lessonsPath, nextTimeLines, recordNextTime } from "../src/core/next-time.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, playDirs } from "../src/core/play.ts";
-import { newlyNotSent, newlyStaying, offerOnce, playBranch, readSave, saveLine, saveNow } from "../src/core/record-git.ts";
+import { newlyNotSent, newlyStaying, offerOnce, playBranch, readSave, readSent, saveLine, saveNow } from "../src/core/record-git.ts";
 import { chooseComputer, chooseGitHub, saveFactoryFiles, type Sending, sendingLines } from "../src/core/save-choice.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { factoryAtGateA, type TempFactory } from "./helpers.ts";
-import { onGitHub, PretendGitHub, reload, REPOSITORY, sent } from "./save-helpers.ts";
+import { answer, dice, onGitHub, PretendGitHub, recipe, recipesIn, reload, REPOSITORY, sent } from "./save-helpers.ts";
 
 let hub: PretendGitHub;
 let t: TempFactory;
@@ -43,15 +42,7 @@ async function approved(f: Factory): Promise<void> {
   expect((await advance(f, ref, { runner: new ScriptedRunner("lookalikes") })).stage).toBe("gate_b");
   decideGate(f, ref, { gate: "B", decision: "approved", by: "sam", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
 }
-/** Someone else's clone: change files on a branch and push them. */
-function onGitHubChange(branch: string, change: (at: string) => void): void {
-  const at = join(hub.dir, `clone-${Math.random().toString(36).slice(2)}`);
-  hub.git(["clone", "--quiet", "--branch", branch, hub.bare, at]);
-  change(at);
-  hub.git(["add", "--all"], at);
-  hub.git(["commit", "--quiet", "-m", "a colleague"], at);
-  hub.git(["push", "--quiet"], at);
-}
+const onGitHubChange = (branch: string, change: (at: string) => void) => hub.change(branch, change);
 
 beforeEach(async () => {
   hub = new PretendGitHub();
@@ -611,7 +602,7 @@ test("--use-mine shows how the files differ, and puts this computer's on GitHub 
   expect(first.code).toBe(1);
   expect(first.text).toContain("-Corrected on GitHub");
   // Only the very version that was shown is replaced, whatever GitHub has by then.
-  expect(saveNow(f, ref, { "plays/acme/p-01/ops.md": "100644 0123456789012345678901234567890123456789" }).left).toContain("plays/acme/p-01/ops.md");
+  expect(saveNow(f, ref, { "plays/acme/p-01/ops.md": { ...readSent(f, ref, REPOSITORY)!.differs!["plays/acme/p-01/ops.md"]!, there: "100644 0123456789012345678901234567890123456789" } }).left).toContain("plays/acme/p-01/ops.md");
   expect(first.text).toContain("+version 5");
   expect(first.text).toContain("It isn't on GitHub any more.");
   expect(first.text).toContain("gw save acme/p-01 --use-mine --confirm");
@@ -640,29 +631,13 @@ test("--use-mine shows how the files differ, and puts this computer's on GitHub 
   expect(hub.file("greenware-files", "clients/acme/CLAUDE.md")).toBe("# Newer here\n");
 }, 60_000);
 
+const recipesOn = (f: Factory, branch: string | null) => recipesIn(branch ? hub.file(branch, "clients/acme/audience-recipes.json") : readFileSync(join(f.root, "clients/acme/audience-recipes.json"), "utf8"));
 /** What GitHub's main branch would hold with a branch merged in, or null when the two conflict. */
 function merged(path: string, branch = BRANCH): string | null {
   const r = Bun.spawnSync(["git", "merge-tree", "--write-tree", "main", branch], { cwd: hub.bare });
   return r.exitCode === 0 ? hub.git(["show", `${r.stdout.toString().split("\n")[0]}:${path}`], hub.bare) : null;
 }
 
-const answer = (id: string, n: number) => `${JSON.stringify({ key: `crm.customer.${id}`, answer: `answer ${n}`, source: "standing", evidence: "asked", play: `acme/${id}`, at: "2026-12-27T00:00:00.000Z" })}\n`;
-/** Records a recipe as a play's Gate B does: one that is there under that key is this play's from then on. */
-function recipe(f: Factory, id: string, key: string, n: number): void {
-  const others = loadRecipes(f, "acme").recipes.filter((r) => r.key !== `audience.source.${key}`);
-  saveRecipes(f, "acme", [...others, { key: `audience.source.${key}`, name: `Cut ${n}`, audienceId: "audseg_twin1", entityType: "companies", filter: { n }, dsl: null, countAt: null, countOn: null, role: "source", standards: [], functions: [], why: "a test", play: `acme/${id}`, at: "2026-12-27T00:00:00.000Z", status: "active" }]);
-}
-/** Each recipe on a branch, or here, as `key name play`. */
-const recipesOn = (f: Factory, branch: string | null) => {
-  const text = branch ? hub.file(branch, "clients/acme/audience-recipes.json") : readFileSync(join(f.root, "clients/acme/audience-recipes.json"), "utf8");
-  return (JSON.parse(text) as { recipes: { key: string; name: string; play: string }[] }).recipes.map((r) => `${r.key} ${r.name} ${r.play}`).sort();
-};
-
-/** The same steps in the same order for a number, so a failure can be run again. */
-function dice(seed: number): (sides: number) => number {
-  let x = seed * 2654435761 >>> 0;
-  return (sides) => ((x = (Math.imul(x ^ (x >>> 15), 2246822519) + 1) >>> 0), x % sides);
-}
 const STARTS = ["an empty repository", "a folder pushed by hand", "a first push whose answer was lost"] as const;
 const SEEDS = [3, 6, 20, 47, 61, 82];
 for (const seed of SEEDS) {

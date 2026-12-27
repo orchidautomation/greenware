@@ -6,6 +6,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loadRecipes, saveRecipes } from "../src/core/audience-recipes.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import type { PlayRef } from "../src/core/play.ts";
 import { readSave, type SaveRecord } from "../src/core/record-git.ts";
@@ -26,7 +27,7 @@ export interface GitHubState {
   /** How many more times the repository is private when asked, before someone makes it public. */
   publicAfter?: number;
   repos: Record<string, { private?: boolean; visibility?: string; full_name: string; default_branch: string }>;
-  pulls: { number: number; html_url: string; state: string; merged_at: string | null; title: string; body: string; head: string; base: string; draft: boolean }[];
+  pulls: { number: number; html_url: string; state: string; merged_at: string | null; title: string; body: string; head: string; base: string; draft: boolean; sha?: string }[];
   calls: string[];
 }
 
@@ -68,7 +69,9 @@ if (method === "GET" && m[2].startsWith("collaborators")) {
 }
 if (method === "GET" && m[2].startsWith("pulls?")) {
   const head = new URLSearchParams(m[2].slice(6)).get("head").split(":")[1];
-  end(0, JSON.stringify(s.pulls.filter((p) => p.head === head)));
+  let tip = "";
+  try { tip = readFileSync(process.env.FAKE_BARE + "/refs/heads/" + head, "utf8").trim(); } catch {}
+  end(0, JSON.stringify(s.pulls.filter((p) => p.head === head).map((p) => ({ ...p, head: { ref: head, sha: p.sha || tip } }))));
 }
 if (method === "POST" && m[2] === "pulls") {
   if (body.draft && s.noDrafts) end(1, '{"message":"Validation Failed"}', "gh: Draft pull requests are not supported in this repository. (HTTP 422)");
@@ -140,6 +143,15 @@ export class PretendGitHub {
     if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
     return r.stdout.toString();
   }
+  /** Someone else's clone: change files on a branch and push them. */
+  change(branch: string, change: (at: string) => void): void {
+    const at = mkdtempSync(join(this.dir, "clone-"));
+    this.git(["clone", "--quiet", "--branch", branch, this.bare, at]);
+    change(at);
+    this.git(["add", "--all"], at);
+    this.git(["commit", "--quiet", "--allow-empty", "-m", "a colleague"], at);
+    this.git(["push", "--quiet"], at);
+  }
   /** The files a branch on GitHub holds. */
   files(branch: string): string[] {
     return this.git(["ls-tree", "-r", "--name-only", branch], this.bare).trim().split("\n");
@@ -161,8 +173,8 @@ export class PretendGitHub {
     this.git(["merge", "--quiet", "--squash", `origin/${branch}`], at);
     this.git(["commit", "--quiet", "--allow-empty", "-m", `Squash ${branch}`], at);
     this.git(["push", "--quiet", "origin", "main"], at);
+    this.closePull(branch);
     if (remove) this.git(["branch", "-D", branch], this.bare);
-    this.set((s) => s.pulls.filter((p) => p.head === branch && p.state === "open").forEach((p) => Object.assign(p, { state: "closed", merged_at: "2026-01-02T03:04:05Z" })));
   }
   /** Merges a branch into main the way a person would on GitHub. */
   merge(branch: string): void {
@@ -170,7 +182,20 @@ export class PretendGitHub {
     this.git(["clone", "--quiet", this.bare, at]);
     this.git(["merge", "--quiet", "--no-ff", "-m", `Merge ${branch}`, `origin/${branch}`], at);
     this.git(["push", "--quiet", "origin", "main"], at);
-    this.set((s) => s.pulls.filter((p) => p.head === branch && p.state === "open").forEach((p) => Object.assign(p, { state: "closed", merged_at: "2026-01-02T03:04:05Z" })));
+    this.closePull(branch);
+  }
+  /** As merged, opened by a person first when gw hadn't. GitHub goes on saying which commit it was at, also once the branch is gone. */
+  private closePull(branch: string): void {
+    const sha = this.git(["rev-parse", branch], this.bare).trim();
+    this.set((s) => {
+      const open = s.pulls.filter((p) => p.head === branch && p.state === "open");
+      if (!open.length) {
+        const number = s.pulls.length + 1;
+        s.pulls.push({ number, html_url: `https://github.com/acme-gtm/factory/pull/${number}`, state: "open", merged_at: null, title: branch, body: "", head: branch, base: "main", draft: false });
+        open.push(s.pulls.at(-1)!);
+      }
+      for (const p of open) Object.assign(p, { state: "closed", merged_at: "2026-01-02T03:04:05Z", sha });
+    });
   }
 
   close(): void {
@@ -196,3 +221,21 @@ export async function sent(f: Factory, ref: PlayRef): Promise<SaveRecord> {
 
 /** The factory as a new gw process would load it. */
 export const reload = (f: Factory): Factory => loadFactory(f.root);
+
+/** One second after the last: two things are never recorded at the same moment, unless a test says so. */
+let recorded = Date.parse("2026-01-01T00:00:00.000Z");
+export const nextAt = () => new Date((recorded += 1000)).toISOString();
+export const answer = (id: string, n: number) => `${JSON.stringify({ key: `crm.customer.${id}`, answer: `answer ${n}`, source: "standing", evidence: "asked", play: `acme/${id}`, at: nextAt() })}\n`;
+/** Records a recipe as a play's Gate B does: one that is there under that key is this play's from then on. */
+export function recipe(f: Factory, id: string, key: string, n: number, at = nextAt()): void {
+  const others = loadRecipes(f, "acme").recipes.filter((r) => r.key !== `audience.source.${key}`);
+  saveRecipes(f, "acme", [...others, { key: `audience.source.${key}`, name: `Cut ${n}`, audienceId: "audseg_twin1", entityType: "companies", filter: { n }, dsl: null, countAt: null, countOn: null, role: "source", standards: [], functions: [], why: "a test", play: `acme/${id}`, at, status: "active" }]);
+}
+/** Each recipe in a file as `key name play`. */
+export const recipesIn = (text: string): string[] => (JSON.parse(text) as { recipes: { key: string; name: string; play: string }[] }).recipes.map((r) => `${r.key} ${r.name} ${r.play}`).sort();
+
+/** The same steps in the same order for a number, so a failure can be run again. */
+export function dice(seed: number): (sides: number) => number {
+  let x = seed * 2654435761 >>> 0;
+  return (sides) => ((x = (Math.imul(x ^ (x >>> 15), 2246822519) + 1) >>> 0), x % sides);
+}

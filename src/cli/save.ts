@@ -4,7 +4,7 @@ import { type Factory, FactoryError, loadFactory } from "../core/factory.ts";
 import { type PlayRef, playDirs, refString } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
 import { refuseInStage } from "../core/questions.ts";
-import { answeredOffer, currentSaves, leftLine, newlyStaying, offerAnswered, readSave, readSent, type SaveRecord, saveLine, saveNow, saveSettings, shownBefore } from "../core/record-git.ts";
+import { answeredOffer, currentSaves, leftLine, newlyStaying, offerAnswered, type Differs, readSave, readSent, type SaveRecord, saveLine, saveNow, saveSettings, shownBefore } from "../core/record-git.ts";
 import { chooseComputer, chooseGitHub, githubLogin, NoSuchRepository, NotAgreed, originOf, parseRepository, saveAll, saveFactoryFiles, type Sending, sendingLines } from "../core/save-choice.ts";
 import { differences } from "../core/send-save.ts";
 import { UsageError } from "./args.ts";
@@ -21,6 +21,7 @@ export interface SaveFlags {
   all: boolean;
   files: boolean;
   useMine?: boolean;
+  full?: boolean;
 }
 
 const shown = (repository: string) => repository.replace(/^github\.com\//, "");
@@ -43,6 +44,7 @@ async function save(f: Factory, io: Io, o: SaveFlags): Promise<number> {
   const asked = [o.play && "a play", o.to !== undefined && "--to", o.all && "--all", o.files && "--files"].filter(Boolean);
   if (asked.length > 1) throw new UsageError(`gw save does one thing at a time, not ${asked.join(" and ")} together`);
   if (o.useMine && !o.play && !o.files) throw new UsageError("--use-mine goes with a play or --files: gw save <client>/<play> --use-mine");
+  if (o.full && !o.useMine) throw new UsageError("--full goes with --use-mine: gw save <client>/<play> --use-mine --full");
   if ((o.repo !== undefined || o.create || (o.confirm && !o.useMine)) && o.to !== "github") throw new UsageError(`${o.repo !== undefined ? "--repo" : o.create ? "--create" : "--confirm"} goes with --to github: gw save --to github --repo <owner/name>`);
   const say = (line: string) => io.json || io.print(`${green("✓")} ${line}`);
   if (o.to !== undefined) return choose(f, io, o, say);
@@ -78,6 +80,9 @@ async function askTty(question: string): Promise<boolean> {
   }
 }
 
+/** How many lines of a file's difference are printed without --full. */
+const MOST = 200;
+
 /**
  * Puts this computer's version of files someone changed on GitHub there, once the person has seen how they differ. A yes
  * is for what was shown: when either side changes after that, they are shown it again.
@@ -86,53 +91,66 @@ async function useThisComputers(f: Factory, io: Io, o: SaveFlags, say: (l: strin
   const what = o.play ? refString(o.play) : "--files";
   const command = `gw save ${what} --use-mine`;
   // Everything else is saved first, so what is left is how things are now.
-  const save = (over?: Record<string, string>) => {
+  const save = (over?: Record<string, Differs>) => {
     if (!o.play) return { save: null, differs: saveFactoryFiles(f, over).differs ?? {} };
     const r = saveNow(f, o.play, over);
     return { save: r, differs: (!r.problem && readSent(currentSaves(f), o.play, r.repository)?.differs) || {} };
   };
-  const now = save();
+  let now = save();
   if (now.save?.problem) {
     if (io.json) io.emit({ command, ok: false, saved: now.save });
     else printSave(io, now.save);
     return 1;
   }
-  const files = Object.keys(now.differs);
-  if (!files.length) {
+  if (!Object.keys(now.differs).length) {
     if (io.json) io.emit({ command, ok: true, replaced: [] });
     else say("GitHub has nothing of it that someone changed, so there is nothing to replace");
     return 0;
   }
-  const shown = differences(f, now.differs);
-  const same = shownBefore(f, what, now.differs);
-  if (!io.json) for (const x of shown) {
-    io.print(`${printable(x.file)}  (- on GitHub, + on this computer)`);
-    for (const l of x.lines) io.print(`  ${l}`);
-  }
-  if (!(o.confirm && same)) {
-    if (io.json || !process.stdin.isTTY) {
-      if (io.json) io.emit({ command, ok: false, needsConfirm: true, differences: shown, next: `${command} --confirm` });
-      else {
-        io.print(`Nothing was replaced yet. When the person has read this and wants this computer's version on GitHub:`);
-        io.print(nextLine(`${command} --confirm`));
+  const replaced = new Set<string>();
+  for (let again = false; ; again = true) {
+    const files = Object.keys(now.differs);
+    const shown = differences(f, now.differs, o.full ? Infinity : MOST);
+    const same = shownBefore(f, what, now.differs);
+    if (!io.json) {
+      if (again) io.print(yellow(`! ${files.map((x) => printable(x)).join(", ")} changed after it was shown, so that wasn't replaced. As it is now:`));
+      for (const x of shown) {
+        io.print(`${printable(x.file)}  (- on GitHub, + on this computer)`);
+        for (const l of x.lines) io.print(`  ${l}`);
+        if (x.hidden) io.print(yellow(`  ${plural(x.hidden, "more line")} of this file ${x.hidden === 1 ? "isn't" : "aren't"} shown. All of them: ${command} --full`));
       }
+    }
+    if (again || !(o.confirm && same)) {
+      if (io.json || !process.stdin.isTTY) {
+        if (io.json) io.emit({ command, ok: false, needsConfirm: true, ...(replaced.size ? { replaced: [...replaced] } : {}), differences: shown, next: `${command} --confirm`, ...(shown.some((x) => x.hidden) ? { full: `${command} --full` } : {}) });
+        else {
+          io.print(again ? "When the person has read this too and wants this computer's version on GitHub:" : "Nothing was replaced yet. When the person has read this and wants this computer's version on GitHub:");
+          io.print(nextLine(`${command} --confirm`));
+        }
+        return 1;
+      }
+      if (!(await askTty(`Put this computer's version of ${plural(files.length, "file")} on GitHub? [y/N]`))) {
+        io.print(replaced.size ? `Replaced: ${[...replaced].map((x) => printable(x)).join(", ")}. The rest stays as it is on GitHub.` : "Nothing was replaced.");
+        return 1;
+      }
+    }
+    const after = save(now.differs);
+    if (after.save?.problem) {
+      if (io.json) io.emit({ command, ok: false, replaced: [...replaced], saved: after.save });
+      else printSave(io, after.save);
       return 1;
     }
-    if (!(await askTty(`Put this computer's version of ${plural(files.length, "file")} on GitHub? [y/N]`))) {
-      io.print("Nothing was replaced.");
-      return 1;
+    for (const x of files) if (!after.differs[x]) replaced.add(x);
+    if (!Object.keys(after.differs).length) {
+      if (io.json) io.emit({ command, ok: true, replaced: [...replaced], ...(after.save ? { saved: after.save } : {}) });
+      else {
+        if (after.save) printSave(io, after.save);
+        say(`GitHub has this computer's version of ${[...replaced].map((x) => printable(x)).join(", ")}. The other one stays in the history there`);
+      }
+      return 0;
     }
+    now = after;
   }
-  const after = save(Object.fromEntries(Object.entries(now.differs).map(([path, x]) => [path, x.there])));
-  const still = Object.keys(after.differs);
-  const ok = !after.save?.problem && !still.length;
-  if (io.json) io.emit({ command, ok, replaced: after.save?.problem ? [] : files.filter((x) => !still.includes(x)), ...(after.save ? { saved: after.save } : {}) });
-  else {
-    if (after.save) printSave(io, after.save);
-    if (ok) say(`GitHub has this computer's version of ${files.map((x) => printable(x)).join(", ")}. The other one stays in the history there`);
-    else if (still.length) io.print(yellow(`! ${leftLine(still)}. It changed again meanwhile: run this once more`));
-  }
-  return ok ? 0 : 1;
 }
 
 function printSave(io: Io, r: SaveRecord): void {

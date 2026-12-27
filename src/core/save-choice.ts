@@ -355,7 +355,7 @@ function recognizeAll(f: Factory, git: FactoryGit, to: Remote): void {
   }
   const mine = factoryPaths(f);
   const had = readSentAt(filesPath(f), FILES, to.repository);
-  writeJson(filesPath(f), { play: FILES, of: "", ...at, ...recognize(git, seen(FILES_BRANCH), versionsOf(mine), (p) => mine.includes(p), had ? { wrote: had.wrote, versions: had.versions } : undefined) } satisfies Sent);
+  writeJson(filesPath(f), { play: FILES, of: "", ...at, ...recognize(git, seen(FILES_BRANCH), versionsOf(mine), (p) => mine.includes(p), had ? { wrote: had.wrote, versions: had.versions, ...(had.pending ? { pending: had.pending } : {}), ...(had.pushed ? { pushed: had.pushed } : {}) } : undefined) } satisfies Sent);
 }
 
 export interface SavedAll {
@@ -392,7 +392,7 @@ export interface FilesSaved {
 }
 
 /** The factory's own files (settings, client context, blueprints) as they are now, on one branch with one pull request. `over`: see `Parcel`. */
-export function saveFactoryFiles(f: Factory, over?: Readonly<Record<string, string>>): FilesSaved {
+export function saveFactoryFiles(f: Factory, over?: Readonly<Record<string, Differs>>): FilesSaved {
   const s = saveSettings(f);
   if (!s.to) throw new FactoryError("Nobody has chosen where plays are saved yet, so nothing was saved.\nnext: gw save --to github --repo <owner/name>");
   if (s.to === "github" && !s.chosenHere) throw new FactoryError(`factory.yaml names ${s.repository}, and nobody chose it on this computer.\nnext: gw save --to github --repo ${s.repository}`);

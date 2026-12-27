@@ -219,6 +219,30 @@ export class FactoryGit {
     return a === b || this.own(["merge-base", "--is-ancestor", a, b]).ok;
   }
 
+  private log: { made: Set<string>; start: string | null } | null = null;
+
+  /**
+   * Whether a commit was made in this folder, or was in it before its log begins (a clone, or older than git keeps the
+   * log). False for one that came with a pull, a merge or a reset: somebody else may have made that. A folder that keeps
+   * no log can't say, so there every commit in its history counts.
+   */
+  madeHere(commit: string): boolean {
+    const head = this.head();
+    if (!head || !this.isAncestor(commit, head)) return false;
+    if (!this.log) {
+      const path = join(this.at.gitDir, "logs", "HEAD");
+      const lines = existsSync(path) ? readFileSync(path, "utf8").split("\n").flatMap((l) => {
+        const m = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) [^\t]*\t?(.*)$/.exec(l);
+        return m ? [{ old: m[1]!, now: m[2]!, what: m[3]! }] : [];
+      }) : [];
+      const made = lines.filter((x) => /^(?:commit|cherry-pick|revert|am|applypatch)\b/.test(x.what) || /: Merge made /.test(x.what) || /\((?:pick|continue|squash|fixup|reword|edit)\)/.test(x.what));
+      const first = lines[0];
+      const start = !first ? head : !/^0+$/.test(first.old) ? first.old : /^(?:commit|reset)\b/.test(first.what) ? null : first.now;
+      this.log = { made: new Set(made.map((x) => x.now)), start };
+    }
+    return this.log.made.has(commit) || (this.log.start !== null && this.isAncestor(commit, this.log.start));
+  }
+
   gh(args: string[], opts: RunOptions = {}): Ran {
     return gh(args, { ...opts, timeout: Math.min(opts.timeout ?? 15_000, Math.max(1, this.left())) });
   }

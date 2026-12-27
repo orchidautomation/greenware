@@ -154,9 +154,10 @@ Run and watch
   gw save --files
       save the factory's own files (factory.yaml, blueprints, client files) as
       one pull request
-  gw save <client>/<play>|--files --use-mine [--confirm]
+  gw save <client>/<play>|--files --use-mine [--full] [--confirm]
       for files gw left because someone changed them on GitHub: show how they
       differ, ask, and put this computer's version there
+      200 lines of each file at most, and how many more there are; --full: all
       without a terminal, --confirm says yes to what was shown last
   gw brief <client>/<play> --for decision-maker|crm-admin|reps [--flow]
         [--refresh] [--json]
@@ -1446,7 +1447,7 @@ async function main(argv: string[], io: Io): Promise<number> {
     case "save": {
       // Where plays are saved, and saving one by hand (ORCHID-753).
       const { cmdSave } = await import("./save.ts");
-      return cmdSave(f, io, { play: p.positional[0] ? existingPlay(f, p.positional[0]) : undefined, to: p.str("to"), repo: p.str("repo"), create: p.bool("create"), confirm: p.bool("confirm"), all: p.bool("all"), files: p.bool("files"), useMine: p.bool("use-mine") });
+      return cmdSave(f, io, { play: p.positional[0] ? existingPlay(f, p.positional[0]) : undefined, to: p.str("to"), repo: p.str("repo"), create: p.bool("create"), confirm: p.bool("confirm"), all: p.bool("all"), files: p.bool("files"), useMine: p.bool("use-mine"), full: p.bool("full") });
     }
     case "brief": {
       // One reader's brief of a play (ORCHID-279).

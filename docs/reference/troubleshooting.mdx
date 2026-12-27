@@ -1813,7 +1813,13 @@ The play goes on. `gw` tries again at its next milestone, and `gw save <client>/
 | `someone removed … from …` | The play was deleted on GitHub, and `gw` doesn't put it back by itself. If it should be there, `gw save <client>/<play>` |
 | `this repository keeps its branches in git's newer format (reftable)` | `gw` can't save to that format yet. The play goes on, unsaved |
 
-`Saved: … But someone changed … on GitHub, so gw left that file as it is there` isn't a failure: everything else was saved. `gw save <client>/<play> --use-mine` shows how the two differ and, after your yes, puts this computer's version on GitHub. If GitHub's is the right one, make the same change here and save the play again. To keep the difference, hide it with the `gw inbox ack` line the inbox prints.
+`Saved: … But someone changed … on GitHub, so gw left that file as it is there` isn't a failure: everything else was saved. `gw save <client>/<play> --use-mine` shows how the two differ and, after your yes, puts this computer's version on GitHub. If GitHub's is the right one, make the same change here and save the play again. To keep the difference, hide it with the `gw inbox ack` line the inbox prints. When it names `audience-recipes.json`, another play may have recorded the same audience later, on another computer, or the two clocks can't say which is newer ([two computers](/guides/factory-in-git#a-change-made-on-github-stays)).
+
+`An audience this play recorded later took the place of another play's in …` is for you to know: both plays recorded the same audience, and the later one counts from now on. The older one stays in GitHub's history.
+
+`… changed after it was shown, so that wasn't replaced` comes from `gw save … --use-mine`: the file changed here or on GitHub before your yes was carried out. Read it again and answer again.
+
+`… more lines of this file aren't shown` is part of the same command: it shows at most 200 lines of each file. Run it with `--full` before you say yes.
 
 `Not saved, because Greenware didn't write it: …` names a file you or someone else put in a play's folder. It stays on this computer and nothing is wrong. `gw` says it once.
 
