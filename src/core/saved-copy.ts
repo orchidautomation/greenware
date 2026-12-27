@@ -14,7 +14,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "./factory.ts";
-import { signRecord } from "./integrity.ts";
+import { signRecord, verifyRecord } from "./integrity.ts";
 import { personsWords } from "./open-decisions.ts";
 import { loadPlay, type PlayRef, playDir, readEvents } from "./play.ts";
 import type { PlayEvent, PlayState } from "./schemas.ts";
@@ -163,16 +163,12 @@ function quietFeedback(file: string, text: string, events: readonly PlayEvent[],
 /** The to-dos gw adds to a handoff (core/owed.ts), between its two marks. */
 const OWED = /(<!-- greenware:open-todos -->\n## [^\n]*\n\n)[\s\S]*?(\n<!-- \/greenware:open-todos -->)/;
 
-/** ops.md, the README and published.json when a file they repeat was kept out only after gw had written them. */
+/** ops.md and the README when a file they repeat was kept out only after gw had written them. */
 function quietHandoff(file: string, text: string, without: Without): string {
   let out = text;
   if (without("setup.json") || without("prereqs.json") || without("plan.md")) out = out.replace(OWED, (_, open: string, close: string) => `${open}- ${AWAY}.${close}`);
   if (file === "ops.md" && without("plan.md")) out = out.replace(/^- Measured credits per run: .*$/m, () => `- Measured credits per run: ${AWAY}`);
   if (file === "ops.md" && without("golive.md")) out = out.replace(/(\n## Went live as\n\n[^\n]*):\n\n(?:- .*\n)+/, (_, said: string) => `${said}. Its edits are ${AWAY}.\n`);
-  if (file === "published.json" && without("golive.md")) {
-    const record = JSON.parse(text) as Data;
-    if (isData(record.goLive) && record.goLive.edits !== undefined) out = `${JSON.stringify({ ...record, goLive: { ...pick(record.goLive, ["testedSnapshotId"]), note: AWAY } }, null, 2)}\n`;
-  }
   return out;
 }
 
@@ -190,19 +186,31 @@ export function savedCopies(f: Factory, ref: PlayRef, files: readonly string[], 
   const put = (file: string, text: string | null) => {
     if (text !== raw(file)) copies.set(file, text);
   };
+  /** One that isn't the JSON it should be stays here whole: what it repeats can't be told. */
+  const putJson = (file: string, change: (record: Data) => string | null) => {
+    let record: unknown = null;
+    try {
+      record = JSON.parse(raw(file));
+    } catch {}
+    put(file, isData(record) ? change(record) : null);
+  };
   for (const file of files) {
     if (without(file) || !existsSync(join(dir, file))) continue;
     if (file === "state.json") put(file, json(signRecord(f.root, JSON.parse(JSON.stringify(quietState(loadPlay(f, ref), without))) as Data)));
     else if (file === "events.jsonl") put(file, events.map((e) => `${JSON.stringify(quietEvent(e, without))}\n`).join(""));
     else if (file.startsWith("feedback/")) put(file, quietFeedback(file, raw(file), events, without));
-    else if (["ops.md", "deliverables/README.md", "published.json"].includes(file)) put(file, quietHandoff(file, raw(file), without));
+    else if (file === "published.json") {
+      if (without("golive.md")) putJson(file, (r) => (isData(r.goLive) && r.goLive.edits !== undefined ? json({ ...r, goLive: { ...pick(r.goLive, ["testedSnapshotId"]), note: AWAY } }) : raw(file)));
+    } else if (file === "ops.md" || file === "deliverables/README.md") put(file, quietHandoff(file, raw(file), without));
     else if (/^approvals\/[AB]\.json$/.test(file) && (without("prereqs.json") || without("plan.md"))) {
-      const { tableConsent: _t, fieldBudgetWaiver: _b, fieldMapWaiver: _m, acknowledgedTodos: _a, ...rest } = JSON.parse(raw(file)) as Data;
-      put(file, json(signRecord(f.root, rest)));
+      // Signed again only when gw signed the one here: an approval somebody wrote or changed by hand never gets a signature.
+      putJson(file, (r) => {
+        const { tableConsent: _t, fieldBudgetWaiver: _b, fieldMapWaiver: _m, acknowledgedTodos: _a, ...rest } = r;
+        return verifyRecord(f.root, r) ? json(signRecord(f.root, rest)) : null;
+      });
     } else if (file === "contract.json" && (without("verification.json") || without("verification.md"))) {
       // Verify's evidence stands next to each assertion, for people to read. The verdict stays; no gate is bound to either.
-      const contract = JSON.parse(raw(file)) as { assertions?: Data[] };
-      if (Array.isArray(contract.assertions)) put(file, json({ ...contract, assertions: contract.assertions.map(({ verdictEvidence: _, ...a }) => a) }));
+      putJson(file, (c) => (Array.isArray(c.assertions) ? json({ ...c, assertions: c.assertions.map((a) => (isData(a) ? pick(a, Object.keys(a).filter((k) => k !== "verdictEvidence")) : a)) }) : raw(file)));
     }
   }
   return copies;

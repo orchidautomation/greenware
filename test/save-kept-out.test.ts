@@ -12,6 +12,7 @@ import { join, relative } from "node:path";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
 import type { Factory } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
+import { verifyRecord } from "../src/core/integrity.ts";
 import { neededFiles } from "../src/core/needed-files.ts";
 import { playFileKind } from "../src/core/play-files.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
@@ -446,6 +447,25 @@ cases.unshift(["with trouble, saved from the first milestone to the last: nothin
   } finally {
     t.cleanup();
   }
+}]);
+
+cases.unshift(["an approval changed by hand gets no signature from the copy git gets, and a damaged file stays here", async () => {
+  const lines = ["/prereqs.json", "/verification.json"];
+  on = await factoryAt("at Gate B", (dir) => {
+    writeFileSync(join(dir, ".gitignore"), `${lines.join("\n")}\n`);
+    const at = join(dir, "approvals/A.json");
+    writeFileSync(at, readFileSync(at, "utf8").replace(/"by": "[^"]*"/, '"by": "mallory"'));
+    writeFileSync(join(dir, "contract.json"), '{ "assertions": [ ');
+  });
+  expect(saveNow(on, ref).problem).toBeUndefined();
+  expect(hub.files(BRANCH)).toContain("plays/acme/p-01/state.json");
+  for (const x of ["approvals/A.json", "contract.json"]) expect(hub.files(BRANCH)).not.toContain(`plays/acme/p-01/${x}`);
+  // One that gw signed is there, still signed, without what it took from prereqs.json.
+  hub.close();
+  on = await factoryAt("at Gate B", (dir) => writeFileSync(join(dir, ".gitignore"), `${lines.join("\n")}\n`));
+  expect(saveNow(on, ref).problem).toBeUndefined();
+  const there = JSON.parse(hub.file(BRANCH, "plays/acme/p-01/approvals/A.json")) as Json;
+  expect([there.decision, there.acknowledgedTodos, verifyRecord(on.root, there)]).toEqual(["approved", undefined, true]);
 }]);
 
 cases.unshift(["from the first save to the last: the files gw's own texts quote are kept out", async () => {
