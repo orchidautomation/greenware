@@ -576,7 +576,10 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         for (;;) {
           const words = approvalWords(f, play, gate, typed, held, addressed());
           if (!words || !("address" in words)) return words;
-          if (!(await addressBelongs(r, words.address))) return "left" as const;
+          if (!(await addressBelongs(r, words.address))) {
+            unsent(joinWords(held?.said, typed));
+            return "left" as const;
+          }
           vouched = { ...vouched, address: [...addressed(), ...words.address.lines] };
         }
       };
