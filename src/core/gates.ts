@@ -39,10 +39,10 @@ import { applySetup, FieldBudgetError, goLiveProblem, ListChanged, loadPrereqs, 
 import { recordRecipes } from "./audience-recipes.ts";
 import { isNoReason, saysNoPastResults } from "./no-data.ts";
 import { askLines, consentAsks, coveredBy, coveredLines, coversNothing, filterMark, type GateAList, gateAList, type GateAsk, missingConsents, noteAudienceChanges, reachMark, rulingsFor, shownFields, withConsents } from "./gate-asks.ts";
-import { validateStage } from "./validate.ts";
+import { listedPlanErrors, ONE_VALUE, validateStage } from "./validate.ts";
 import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
-import { saveSegment } from "./segments.ts";
+import { saveSegment, segmentListErrors } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
 import { carryingReviews, kept as keepIfPossible, onceRefused } from "./printed.ts";
 import { type DraftSteps, draftSteps, draftStepLines, type Covered as CoveredReview, comparedSteps, lastReviewHash, neverOnAtPublish, offUnseen, openSteps, neverTurnsOn, staysOffLines } from "./gate-steps.ts";
@@ -1572,6 +1572,8 @@ function readApproval(f: Factory, state: PlayState, gate: "A" | "B", comment: st
 function refuseUnapprovable(f: Factory, state: PlayState, gate: "A" | "B"): void {
   const problem = gate === "A" ? gateAArtifactProblem(f, state, state) : gateBStandardsProblem(f, state, state);
   if (problem) throw new FactoryError(problem.message);
+  const listed = gate === "B" ? listedAfterGateA(f, state, true) : null;
+  if (listed) throw new FactoryError(`Gate B: ${listed.message}`);
 }
 
 /** How each kind of unsettled ruling is described. */
@@ -2050,6 +2052,11 @@ export interface GateAArtifactProblem {
  * (ORCHID-565). Read-only. Null when the deliverable has no such checks or they all pass.
  */
 export function gateAArtifactProblem(f: Factory, ref: PlayRef, state: PlayState): GateAArtifactProblem | null {
+  if (state.deliverable === "segment") {
+    // Counted by a gw that let a list through: whom the segment holds isn't known, so it isn't saved.
+    const checks = segmentListErrors(playDir(f, ref));
+    return checks.length ? { message: `Cannot approve the segment: ${checks.join("; ")}. To write it again: gw reject ${refString(ref)} --gate A --comment "${ONE_VALUE}"`, checks, to: "spec" } : null;
+  }
   if (!buildsFunction(state.deliverable) && state.deliverable !== "workflow") return null;
   // What the person sees at the gate can have been edited, or the client's standards changed, since the stages ran.
   const dir = playDir(f, ref);
@@ -2082,7 +2089,9 @@ export function gateAArtifactProblem(f: Factory, ref: PlayRef, state: PlayState)
   const { spec: specErrors, plan: planErrors } = gateAStageErrors(dir, f.config, refString(ref), state.deliverable);
   const errors = [...specErrors, ...planErrors];
   if (!errors.length) return null;
-  return { message: `Cannot approve the ${workflow ? "plan" : "function contract"}: ` + errors.join("; "), checks: errors, to: specErrors.length ? "spec" : "plan" };
+  // The checks are read by agents too; the command is a person's, so it is said here.
+  const again = workflow && listedPlanErrors(dir).length ? `. To plan it again: gw reject ${refString(ref)} --gate A --to ${specErrors.length ? "spec" : "plan"} --comment "${ONE_VALUE}"` : "";
+  return { message: `Cannot approve the ${workflow ? "plan" : "function contract"}: ` + errors.join("; ") + again, checks: errors, to: specErrors.length ? "spec" : "plan" };
 }
 
 /** The token of a field-map exception: this play, workspace, reviewed artifacts and exact requests. */
@@ -2410,6 +2419,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       },
     }));
   }
+  // Before anything a person could settle: Publish stops on it, so only a new plan helps.
+  if (d.gate === "B" && d.decision === "approved") refuseUnapprovable(f, state, "B");
   if (d.gate === "B" && d.decision === "approved" && state.unruled?.length) {
     // A gw accept --fix rules only on what it names: a needs-a-human finding it left is a person's to rule on before anything publishes.
     const them = state.unruled.length === 1 ? "it" : "them";
@@ -2795,7 +2806,7 @@ const FunctionJournal = z.object({ receipt: z.unknown().optional(), requestId: z
  * `maybe`: Clay was sent the conversion into a function. `unconfirmed`: one with no answer, whose way on is the person
  * looking in Clay and reopening Gate B with what it shows. A workflow's publish is asked of Clay itself (leftByPublish).
  */
-function publishSent(f: Factory, state: PlayState): "published" | "maybe" | "unconfirmed" | null {
+export function publishSent(f: Factory, state: PlayState): "published" | "maybe" | "unconfirmed" | null {
   if (state.stage === "document" || existsSync(join(playDir(f, state), "published.json"))) return "published";
   if (state.stage !== "publish") return null;
   const journal = join(f.root, ".greenware", "function-publish", state.client, `${state.id}.json`);
@@ -2841,6 +2852,20 @@ export const ENGINE = "greenware";
 export function voidGateB(f: Factory, play: PlayState, why: string): void {
   const voided = Approval.parse({ gate: "B", decision: "rejected", by: ENGINE, at: nowIso(), comment: why, artifactHash: gateHash(f, play, "B", true) });
   writeSignedRecord(f, approvalPath(f, play, "B"), "approval", voided as unknown as Record<string, unknown>);
+}
+
+/**
+ * What stops a workflow past Gate A whose plan compares with a list (validate.ts), and the command that plans it
+ * again: a gw before ORCHID-765 approved it, and nothing more is built, tested or published with it. Empty when there
+ * is none, or when the publish was already sent, since that plan can't be reopened. `own`: with the values, for what
+ * is shown and not saved.
+ */
+export function listedAfterGateA(f: Factory, play: PlayState, own = false): { errors: string[]; command: string; message: string } | null {
+  if (play.deliverable !== "workflow" || !["build", "verify", "audit", "gate_b", "publish"].includes(play.stage) || publishSent(f, play)) return null;
+  const errors = listedPlanErrors(playDir(f, play), own);
+  if (!errors.length) return null;
+  const command = `gw ${play.stage === "gate_b" ? `reject ${refString(play)} --gate B --to plan` : `reopen ${refString(play)} --gate A`} --comment "${ONE_VALUE}"`;
+  return { errors, command, message: `${errors.join("; ")}. To plan it again: ${command}` };
 }
 
 function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {

@@ -6,6 +6,7 @@ import { clayx, type ClayCallOptions, ClayUnavailableError, definitelyNotAccepte
 import { addResource, loadResources } from "../clay/resources.ts";
 import { SETTLE_S } from "./draft-lock.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
+import { listConditions, listError } from "./filter-lists.ts";
 import { badFileError, nowIso, readFile, readJson, sha256, writeJson } from "./fsutil.ts";
 import { canonical, signRecord, verifyRecord } from "./integrity.ts";
 import { acquireLease, createExclusive, holderName, newRunId } from "./lease.ts";
@@ -24,10 +25,21 @@ function readContract(dir: string) {
   }
 }
 
+/** The filter's conditions that compare with a list Clay may not read as one. `own`: with the values, for what is shown and not saved. */
+const listErrors = (dir: string, own: boolean) => listConditions(readContract(dir).contract.filter).map((c) => listError("segment.json: the filter", c, own));
+
+/** The same for a segment waiting at Gate A. A contract that can't be read has a refusal of its own when it is saved. */
+export function segmentListErrors(dir: string): string[] {
+  try {
+    return listErrors(dir, true);
+  } catch {
+    return [];
+  }
+}
+
 export function validateSegmentContract(dir: string): string[] {
   try {
-    readContract(dir);
-    return [];
+    return listErrors(dir, false);
   } catch (e) {
     return [(e as Error).message];
   }
