@@ -4,7 +4,7 @@
  * when it was recorded can only add a warning.
  */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { checkClient } from "../src/core/check.ts";
@@ -222,6 +222,23 @@ describe("whether the draft holds a value", () => {
     expect(nextStep(t.f, now()).command).toBe("gw retry acme/p");
     resetForRetry(t.f, ref);
     expect((await go()).status).toBe("done");
+  });
+
+  test("a snapshot.json of another version breaks no view, and nothing is approved or published on it", async () => {
+    await atGateB([owner], { [owner.key]: ID });
+    const wrong = () => resign("snapshot.json", (x) => (x.snapshotId = "snap_other"));
+    const views = () => [shown(), nextStep(t.f, now()), inFlightReplans(t.f, [now()]), gateBNeeds(t.f, now())];
+    const right = readFileSync(join(dir(), "snapshot.json"), "utf8");
+    wrong();
+    expect(views).not.toThrow();
+    expect(() => approveB()).toThrow("snap_other");
+    writeFileSync(join(dir(), "snapshot.json"), right);
+    record(owner.key, { noValue: true });
+    approveB();
+    wrong();
+    expect(views).not.toThrow();
+    const play = await go();
+    expect([play.stage, play.status, existsSync(join(dir(), "published.json"))]).toEqual(["publish", "blocked", false]);
   });
 
   test("one to-do open and another value late: the next step isn't an approval that would be refused", async () => {

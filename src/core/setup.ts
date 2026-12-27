@@ -25,7 +25,7 @@ import { type GateDecision, loadApproval } from "./gates.ts";
 import { CHECKED_BY, type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { pipelineFor } from "./pipeline.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, type PlayState, Prereqs, SetupRecord, type SignalPrereq, type TodoAsks } from "./schemas.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { shownSnapshot } from "./snapshot.ts";
 import { ANSWER, bringsOf, SECRET_PLACE, UNSAID } from "./todo-values.ts";
 import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
 
@@ -273,7 +273,7 @@ export function givenValues(f: Factory, ref: PlayRef): GivenValue[] {
  * counts as held (draft-values.ts). The time it was recorded can say that it came too late, never that it is there.
  */
 export function missingValues(f: Factory, ref: PlayRef): MissingValue[] {
-  const snap = snapshotOf(f, ref);
+  const snap = shownSnapshot(f, ref);
   if (!snap) return [];
   const recorded = loadSetup(f, ref)?.external ?? [];
   const todos = new Map(personTodos(f, ref).map((x) => [x.key, x]));
