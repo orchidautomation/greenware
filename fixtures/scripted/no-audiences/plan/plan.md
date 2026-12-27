@@ -16,30 +16,31 @@
 | suppression_check (`t_suppress`) | not used | it reads the customer segment, which this plan can't query; the factory's customers list replaces it |
 
 ## Primitives
-1. Trigger: csv, a weekly CSV of closed-won accounts (domain, owner AE).
-2. Tool (clay_action): find similar companies, cap 25 per seed. [verified in catalog]
-3. Code: union + dedupe on domain, drop seeds and already-surfaced.
-4. Code: [GREENWARE] suppress: customers, the handler from suppression/customers.py, verbatim.
-5. Conditional (rules): hard ICP filters. Default route → [GREENWARE] result with status rejected.
+1. Trigger: csv, a weekly CSV of closed-won accounts: `$.domain`, `$.owner`.
+2. Tool (clay_action): find similar companies, cap 25 per seed; inputs: `$.domain`; outputs: `$.result.companies`. [verified in catalog]
+3. Code: Closest company, the first one with a domain; inputs: `$.result.companies`; outputs: `$.domain`.
+4. Code: [GREENWARE] suppress: customers, the handler from suppression/customers.py, verbatim; inputs: `$.domain`; outputs: `$.clear`, `$.suppressed`, `$.reason`.
+5. Conditional (rules): `clear` is True goes on, and the default route stops at 11; then hard ICP filters. Default route → [GREENWARE] result with status rejected.
 6. Code: fit score (formula over firmographics).
 7. Conditional (rules): fit ≥ 70. Default route → [GREENWARE] result with status rejected.
 8. Tool (clay_action): find contacts by persona, max 3. [to verify]
 9. Code: review card.
 10. Code: [GREENWARE] result: domain, status, fit, buyers, reviewing AE (the run export's columns).
-11. Code: [GREENWARE] on the opt-out list: only `status: suppressed`, for an account on the list. It is not in the export.
+11. Code: [GREENWARE] stopped by the opt-out list: only why, for a company on the list or one without a domain to look up. It is not in the export.
 
 ## Graph
 
 | Node | Type | Goes to |
 |---|---|---|
 | csv_upload | trigger | Find similar companies |
-| Find similar companies | tool | [GREENWARE] suppress: customers |
+| Find similar companies | tool | Closest company |
+| Closest company | code | [GREENWARE] suppress: customers |
 | [GREENWARE] suppress: customers | code | Not suppressed, hard ICP filters, fit >= 70 |
-| Not suppressed, hard ICP filters, fit >= 70 | conditional | Find buyers by persona (max 3), [GREENWARE] on the opt-out list |
+| Not suppressed, hard ICP filters, fit >= 70 | conditional | Find buyers by persona (max 3), [GREENWARE] stopped by the opt-out list |
 | Find buyers by persona (max 3) | tool | Code: review card |
 | Code: review card | code | [GREENWARE] result |
 | [GREENWARE] result | code | — |
-| [GREENWARE] on the opt-out list | code | — |
+| [GREENWARE] stopped by the opt-out list | code | — |
 
 Linear with two rejection branches; see workflow.mmd. Approval re-entry is a second workflow (agreed at Gate A if multi-trigger isn't enabled).
 

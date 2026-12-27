@@ -11,6 +11,7 @@ import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import type { SnapshotRecord } from "./schemas.ts";
 import { loadSetup } from "./setup.ts";
 import { readSnapshot, snapshotOf } from "./snapshot.ts";
+import { calledVersions, withOutputs } from "./list-reads.ts";
 import { suppressionListDrift } from "./suppression.ts";
 import { idleLists, listEdits, listVerdicts, specLists, type StepLists, stepLists, uncheckedNow } from "./held-lists.ts";
 
@@ -171,8 +172,9 @@ export const onlyListFix = (drift: string[]): boolean => drift.length > 0 && dri
 function listsGoingLive(f: Factory, ref: PlayRef, stage: "publish" | "human", snap: SnapshotRecord, graph: unknown): string[] {
   const members = snap.functionTarget?.nodeIds;
   const edits = members ? [] : goLiveEdits(f, ref);
+  const read = reader(f, ref, stage);
   if (typeof edits === "string") return []; // Gate B and Publish both refuse those first
-  const { applied, onlyChecked } = listVerdicts(graph, edits, members, members ? specLists(f, ref).callers : []);
+  const { applied, onlyChecked } = listVerdicts(members ? withOutputs(read, snap.workflowId, graph) : graph, edits, members, members ? specLists(f, ref).callers : [], calledVersions(read));
   const lost = Object.keys(snap.appliedLists ?? {}).filter((name) => !Object.hasOwn(applied, name)).map((name) => `the opt-out list "${name}" was applied. ${onlyChecked[name]?.why ?? "No step holds it now"}. Build checks it again: ${rebuildCommand(f, ref, stage, "check the opt-out lists again")}`);
   return [...listEdits(ref, graph, edits, members), ...lost].map((why) => `${LISTS_LIVE}: ${why}`);
 }

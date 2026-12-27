@@ -73,18 +73,14 @@ const inside = (why: string): ActionReach => ({ reach: "inside", why });
 const outside = (why: string): ActionReach => ({ reach: "outside", why });
 
 /**
- * Actions outside Clay that only tell the client's own team something: a message in their Slack or Teams, a record in
- * their CRM. None of them mails, enrolls or lists a person. By package and key, each read by a person: an action that
+ * Actions outside Clay that only tell the client's own team something: a message in their Slack or Teams. A record in a
+ * CRM isn't one: it can be a campaign's member or start a sequence. By package and key, each read by a person: an action that
  * isn't here counts as one that can reach somebody (list-use.ts).
  */
 const TEAM_NOTES: Readonly<Record<string, readonly string[]>> = {
   "ad402586-6ea0-418c-8f42-3eae964728e9": ["send-message-to-channel-botname", "slack-send-for-approval-to-channel", "slack-send-message-to-dm"],
   "e0c0107d-488e-47a6-bdc6-205768e50ae1": ["microsoft-teams-send-message-to-channel"],
-  "a2584689-b965-4a25-847d-17b7abcddca3": ["hubspot-create-association", "hubspot-create-object", "hubspot-update-object"],
-  "81eed946-9158-4a39-a7da-72cd5c0b372d": ["hubspot-legacy-create-object", "hubspot-legacy-update-object"],
-  "3e6c66d3-39f4-452a-bd6a-9614a1b38155": ["pipedrive-oauth-create-organization", "pipedrive-oauth-create-person", "pipedrive-oauth-update-organization", "pipedrive-oauth-update-person"],
-  "d0c0a70d-7c1e-40de-b214-9d8d82672770": ["create-object", "update-object", "upsert-object"], // Salesforce
-  [TWIN_PACKAGE]: ["hubspot-create-association", "hubspot-create-object", "send-message-to-channel-botname", "slack-send-message-to-dm"],
+  [TWIN_PACKAGE]: ["send-message-to-channel-botname", "slack-send-message-to-dm"],
 };
 export const teamNote = (packageId: string, actionKey: string): boolean => Object.hasOwn(TEAM_NOTES, packageId) && TEAM_NOTES[packageId]!.includes(actionKey);
 

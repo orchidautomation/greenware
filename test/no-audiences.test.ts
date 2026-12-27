@@ -139,7 +139,11 @@ test("a play on a twin workspace without Audiences runs idea → done: CSV sourc
   play = await advance(t.f, ref, { runner });
   expect(play.stage).toBe("gate_b");
   // Its conditional leads whoever is on the list past the paid steps.
-  expect(gateReviewLines(t.f, play, "B").map((x) => x.text)).toContain("Opt-out lists this workflow applies: customers");
+  const lines = gateReviewLines(t.f, play, "B").map((x) => x.text);
+  expect(lines).toEqual(expect.arrayContaining([
+    "Opt-out lists this workflow applies: customers", "Rows with no domain, or one that can't be read, are stopped too",
+    "Opt-out list customers in 3 test rows: 3 cleared, 0 on the list, 0 it couldn't check", 'No test ran "[GREENWARE] stopped by the opt-out list": only people an opt-out list stops get to it',
+  ]));
   decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   play = await advance(t.f, ref, { runner });
   expect(play.status).toBe("done");
@@ -161,10 +165,17 @@ test("Build records an opt-out step whose code Clay doesn't show as not known, a
   writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\n");
   saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
   const scripted = new ScriptedRunner("no-audiences");
+  // Clay runs the step's code all the same: it only doesn't show it.
+  let code: unknown;
+  const step = (edit: (n: Record<string, unknown>) => void) => editTwin(t.f, (s) => {
+    for (const w of Object.values(s.workflows)) for (const n of w.nodes) if (n.name === "[GREENWARE] suppress: customers") edit(n);
+  });
   const runner: Runner = { name: "scripted", async runStage(ctx) {
+    if (ctx.stage === "verify") step((n) => void (n.code = code));
     const r = await scripted.runStage(ctx);
-    if (ctx.stage === "build") editTwin(t.f, (s) => {
-      for (const w of Object.values(s.workflows)) for (const n of w.nodes) if (n.name === "[GREENWARE] suppress: customers") delete n.code;
+    if (ctx.stage === "build" || ctx.stage === "verify") step((n) => {
+      code = n.code;
+      delete n.code;
     });
     return r;
   } };
@@ -352,7 +363,7 @@ test("ORCHID-249: postBuildChecks refuses altered suppression code and Gate A fl
   const buildPlay = loadPlay(t.f, ref);
   const dir = playDir(t.f, ref);
   const built = JSON.parse(readFileSync(join(dir, "build.json"), "utf8")) as { workflowId: string; nodes: Array<{ id: string; name: string }> };
-  const simNode = built.nodes.find((n) => n.name === "Find similar companies")!;
+  const simNode = built.nodes.find((n) => n.name === "Closest company")!;
   const supNode = built.nodes.find((n) => n.name === "[GREENWARE] suppress: customers")!;
   const patchFile = join(dir, "tamper-sup.json");
   writeFileSync(patchFile, JSON.stringify({ nodeType: "code", name: "[GREENWARE] suppress: customers", code: "def handler(context):\n    return {'suppressed': False, 'key': ''}\n", incomingEdges: [{ sourceNode: simNode.id }] }));

@@ -21,7 +21,9 @@ import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { ownLists, publishProblem, rebuildListsCommand, submittedProblem } from "./live-lists.ts";
 import { type BuiltLists, builtLists, specLists, stepScript } from "./held-lists.ts";
 import { rememberListCheck } from "./list-checks.ts";
-import { functionEvidenceHash, readSnapshot, snapshotOf } from "./snapshot.ts";
+import { withOutputs } from "./list-reads.ts";
+import { ListTests } from "./list-tests.ts";
+import { functionEvidenceHash, readSnapshot, snapshotOf, snapshotRecord } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
 import { builtGraph, deltaExample, deltaReasons, describeDifference, differenceLine, draftTriggerId, graphDifferences, pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePathNode, uncoveredDifferences } from "./plan-graph.ts";
@@ -253,7 +255,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
             }
           }
           if (!built.edges.some((e) => e.from === expectedName)) {
-            supErrors.push(`node "${expectedName}" has no outgoing edge: downstream steps must act on its suppressed output`);
+            supErrors.push(`node "${expectedName}" has no outgoing edge: downstream steps must act on its \`clear\` output`);
           }
         }
         if (supErrors.length) return supErrors;
@@ -310,18 +312,14 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   }
   // Every list the steps hold, planned or not: feedback at Gate B can add one that no plan names.
   let lists: BuiltLists | undefined;
+  const read = (args: string[]) => checkRead(f, play, "build", args);
   if (members || play.deliverable === "workflow") {
     if (members) {
       const graph = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
       if (graph.exitCode !== 0) return [`could not read the built function to record which opt-out lists it holds: ${errorMessage(graph.stderr)}`];
-      graphBody = graph.json;
-      // Only a function that leaves a list to its caller needs its outputs read; a Clay without them has none bound.
-      if (specLists(f, play).callers.length) {
-        const outputs = checkRead(f, play, "build", ["workflows", "get-outputs", wf]);
-        if (outputs.exitCode === 0) graphBody = { ...(graphBody as object), outputRefs: (outputs.json as { outputRefs?: unknown } | undefined)?.outputRefs };
-      }
+      graphBody = withOutputs(read, wf, graph.json);
     }
-    lists = builtLists(f, play, graphBody, members ?? undefined, goLiveChanges);
+    lists = builtLists(f, play, graphBody, read, members ?? undefined, goLiveChanges);
     if (lists.errors.length) return lists.errors;
   }
   const takenAt = nowIso();
@@ -341,7 +339,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       ...(planTriggers ? { planTriggers } : {}),
       workflowSettings: freeze.workflowSettings,
       // Recorded also when it holds none: every later check then knows Build looked.
-      ...(lists ? { suppressionHashes: lists.hashes, suppressionFrom: "steps" as const, ...(lists.unknown.length ? { uncheckedLists: lists.unknown, ...(lists.unnamed ? { uncheckedUnnamed: true as const } : {}) } : {}), ...(Object.keys(lists.onlyChecked).length ? { onlyCheckedLists: lists.onlyChecked } : {}), ...(Object.keys(lists.applied).length ? { appliedLists: lists.applied } : {}) } : {}),
+      ...(lists ? { suppressionHashes: lists.hashes, suppressionFrom: "steps" as const, ...(lists.unknown.length ? { uncheckedLists: lists.unknown, ...(lists.unnamed ? { uncheckedUnnamed: true as const } : {}) } : {}), ...(Object.keys(lists.onlyChecked).length ? { onlyCheckedLists: lists.onlyChecked } : {}), ...(Object.keys(lists.applied).length ? { appliedLists: lists.applied } : {}), ...(Object.keys(lists.steps).length ? { listSteps: lists.steps } : {}) } : {}),
       draftNodes: freeze.draftNodes,
       ...(planDiff ? { planGraph: planDiff } : {}),
       takenAt,
@@ -420,6 +418,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const byNode = new Map<string, Set<string>>();
   const runIds = new Set<string>();
   const realRows = new Set<string>();
+  const tests = new ListTests(snap);
   for (const trigger of new Set(receipts.map((r) => r.triggerId))) {
     const rows = checkRead(f, play, "verify", ["workflows", "test-data", "list", wf, "--trigger", trigger]);
     const dataset = z.object({ data: z.array(z.object({ id: z.string(), origin: z.string() })) }).safeParse(rows.json);
@@ -428,8 +427,8 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
     for (const { rowId, runId, triggerId } of receipts) {
       const real = sourceRows.has(rowId);
       if (triggerId !== trigger || !validRuns.has(runId) || (!real && !rowless) || runIds.has(runId)) continue;
-      const result = clay(f, play, "verify", ["workflows", "runs", "get", runId, "--nodes"]);
-      const run = z.object({ runId: z.literal(runId), workflow: z.object({ id: z.literal(wf) }), status: z.literal("completed"), nodes: z.array(z.object({ nodeId: z.string(), status: z.string() })) }).safeParse(result.json);
+      const result = clay(f, play, "verify", ["workflows", "runs", "get", runId, tests.detail]);
+      const run = z.object({ runId: z.literal(runId), workflow: z.object({ id: z.literal(wf) }), status: z.literal("completed"), nodes: z.array(z.object({ nodeId: z.string(), status: z.string(), outputs: z.unknown().optional() })) }).safeParse(result.json);
       if (result.exitCode || !run.success) continue;
       for (const n of run.data.nodes) {
         if (n.status !== "completed") continue;
@@ -437,6 +436,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
         if (real) byNode.set(n.nodeId, (byNode.get(n.nodeId) ?? new Set<string>()).add(rowId));
       }
       runIds.add(runId);
+      tests.add(rowId, run.data.nodes);
       if (real) realRows.add(rowId);
     }
   }
@@ -476,7 +476,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   recordRealRows(dir, realRows.size);
   const artifactsHash = functionEvidenceHash(dir);
   if (!artifactsHash) return ["The function build or verification evidence disappeared during Verify"];
-  writeSignedRecord(f, join(dir, "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, functionTarget: { ...target, tested: { runIds: tested, artifactsHash, ...(untested.length ? { untested } : {}) } } }));
+  writeSignedRecord(f, join(dir, "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, functionTarget: { ...target, tested: { runIds: tested, artifactsHash } }, ...tests.record() }));
   return [];
 }
 
@@ -594,11 +594,6 @@ export function noteCreditFindings(f: Factory, play: PlayState): void {
   for (const finding of adviseOnCredits(readJson(join(playDir(f, play), "audit.json"), AuditRecord)).downgraded) {
     appendEvent(f, play, "note", { message: `audit finding about credits kept as a suggestion (cost never blocks a play; Gate B shows what was measured): ${finding}` }, "audit");
   }
-}
-
-/** The snapshot as written: parsed first, so its defaults are what the signature covers. */
-function snapshotRecord(s: Record<string, unknown>) {
-  return SnapshotRecord.parse(s) as unknown as Record<string, unknown>;
 }
 
 const FunctionReceipt = z.object({ operation: z.literal("published"), workflow: z.object({ id: z.string().min(1), name: z.string() }) });

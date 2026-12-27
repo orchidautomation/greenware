@@ -61,7 +61,7 @@ What happens on import:
 - The list is saved to `clients/acme/suppression/<name>.csv`, with the code node it becomes (`<name>.py`) beside it. The folder is gitignored: it's client data.
 - Up to 10,000 entries per list. A code node has a 1-second limit; past that, split the list.
 
-The generated node is plain set membership, no network:
+The generated node is plain set membership, no network (shortened here):
 
 ```python
 # [GREENWARE] suppress: customers · 7 domains from suppression-customers.csv
@@ -69,9 +69,12 @@ The generated node is plain set membership, no network:
 SUPPRESSED = frozenset(["brightpath-freight.example","copperline-health.example", …])
 
 def handler(context):
-    key = _norm(context.get_input("domain"))
-    return {"suppressed": key in SUPPRESSED, "key": key}
+    key, why = _read(context.get_input("domain"))
+    listed = key in SUPPRESSED
+    return {"clear": bool(key) and not listed, "suppressed": listed, "reason": "on the list" if listed else why, "key": key}
 ```
+
+Only a company it is `clear` for goes on. One without a domain, or with something that isn't one domain, is stopped as well, and `reason` says so (`no domain`, `not one readable domain`).
 
 It matches the normalized domain exactly, so `eu.brightpath-freight.example` does not match `brightpath-freight.example`. If subdomains matter, add them to the list too. Don't ask for a step that shortens each address to a main domain: it can merge two companies that share an ending, such as `acme.asso.fr` and `other.asso.fr`.
 

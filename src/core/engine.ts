@@ -23,7 +23,7 @@ import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswer
 import { z } from "zod";
 import { BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
-import { planListsMissing } from "./suppression.ts";
+import { planListsMissing, refreshListCode } from "./suppression.ts";
 import { audienceResolutionInputs, validateStage } from "./validate.ts";
 import { completeAudienceResolution, takeBackAudienceResolution, validateAudienceResolution } from "./audience-resolution.ts";
 import {
@@ -1201,6 +1201,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       return setStatus(f, play, "blocked", missing.message);
     }
   }
+  // Build copies the saved lists into its steps: in the form this gw checks for, whichever gw saved them.
+  if (play.stage === "build") refreshListCode(f, play.client);
   if (AFTER_BUILD.has(play.stage)) {
     // Every one of these reads the draft Build recorded: another play's, or another version's, is never read for it.
     const { problem } = readSnapshot(f, play);

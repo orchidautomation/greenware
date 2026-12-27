@@ -862,20 +862,35 @@ Opt-out lists this function applies: none (saved: customers)
 
 At Gate A that is what `spec.md` promises in a line `Opt-out list: suppression/<name>`, and at Gate B what the built steps hold. If it says `none` and people must be left out, reject with the list to apply.
 
-The step that holds a list only answers whether someone is on it. A rule step after it has to send those people another way. Gate B says "applies" only when that holds on every path a run can take, from every trigger, with the changes in `golive.md` applied:
+The step that holds a list looks up one email or domain and answers `clear`: yes only when it could read the value and didn't find it on the list. A rule step after it lets only those people go on. Everyone else stops: people on the list, and people it couldn't check because the email is blank, missing, or not one readable address.
+
+Gate B says "applies" only when that holds on every path a run can take, from every trigger, with the changes in `golive.md` applied:
 
 - every path to the rule step runs the list step first;
 - every path to the list step runs the step its email or domain comes from. With two triggers, that is one step both go through;
-- the rule acts on the list step's own answer, and being on the list is enough by itself;
-- people on the list reach no step that can contact somebody, no Write to Audiences, and no `[GREENWARE] result`, which `gw export` puts in `results.csv`. In a function, they reach no result with their data in it.
+- the only route onward is the one for `clear`, and the default route stops;
+- people who weren't cleared reach no step that can contact somebody, no Write to Audiences, and no `[GREENWARE] result`, which `gw export` puts in `results.csv`. In a function, they reach no result with their data in it, and no output is bound to a step before the check;
+- every step before the check is known not to contact anyone. Greenware reads the steps of a workflow function it calls. It can't see into an agent or a function made from a Clay table.
 
-People on the list end in a step of their own: in a workflow without Audiences `[GREENWARE] on the opt-out list`, which isn't exported, and in a function a last step that returns only `suppressed: true`.
+People it stops end in a step of their own that says why: `[GREENWARE] stopped by the opt-out list` in a workflow, which isn't exported, and in a function a last step that returns `clear`, `suppressed` and `reason`.
 
-Two things don't take "applies" away, and the line names them: a step Greenware can't see inside that runs before the list step, such as a lookup function, and a note to your own team (Slack, Teams, your CRM) that only people on the list trigger:
+Under "applies", Gate B says who else is stopped and what the test rows showed:
 
 ```text
-Opt-out lists this function applies: customers from "[GREENWARE] suppress: customers" on; "resolve_company" runs before it; people on the list still reach: "Tell sales"
+Opt-out lists this workflow applies: customers
+Rows with no email, or one that can't be read, are stopped too
+Opt-out list customers in 12 test rows: 8 cleared, 1 on the list, 3 it couldn't check (no email: 3)
 ```
+
+Read the last line before you approve. When many rows couldn't be checked, the play does nothing for them: reject with "find the email before the opt-out check". The plan's cost section says how many rows it expects to arrive without one.
+
+A Slack or Teams message to your own team that only stopped people trigger doesn't take "applies" away, and the line names it. A CRM record does, because it can put somebody in a campaign:
+
+```text
+Opt-out lists this function applies: customers; people it stops still reach: "Tell sales"
+```
+
+The list compares whole addresses and domains, in any capitals, also when they are written as `Ann <ann@acme.com>`, in quotes, or as a link. It does not see that `ann+news@acme.com` is Ann, or that `mail.acme.com` belongs to `acme.com`. Add those to the list as entries of their own.
 
 For anything else, Gate B says "checks", names the step to look at, and gives the command that shows it:
 
@@ -883,29 +898,29 @@ For anything else, Gate B says "checks", names the step to look at, and gives th
 Opt-out lists this function checks: customers. Greenware can't see that "Leave them out" stops whoever is on it. Look at it: gw clay --client acme workflows nodes get wf_7f2 nd_41
 ```
 
-You get this line when a code step leaves people out, since Greenware doesn't judge what code does. You also get it when there is a way round: the line then says which step `can still run for them`, or which one can run without the step it needs before it. It is a warning, not a refusal. Look at the step. To get "applies", reject with "stop people on the list with a rule step".
+You get this line when a code step leaves people out, since Greenware doesn't judge what code does. You also get it when there is a way round: the line then says which step `can still run for them`, which one `runs before it`, or which one can run without the step it needs before it. When it ends in `Greenware can't see what it does`, that step is an agent or a function it can't read: move the check in front of it. It is a warning, not a refusal. Look at the step. To get "applies", reject with "only let people on whom the list cleared, with a rule step".
+
+A play an earlier Greenware built says "checks" too: `An earlier gw built it. Its list step lets people on when it has no email or domain to look up`. You can approve it as it is. The command in the line builds it again with the current step, and Verify then tests it once more.
 
 If Gate B says `not known`, Clay didn't show the code of some steps, so they may hold a list.
 
 A change in `golive.md` to a list step, or to the rule that acts on it, is refused by Plan or Build. Gate B and Publish read the draft in Clay again with the changes applied, and stop when a list that was applied no longer is.
 
-For a function, Verify runs ordinary rows, and those never get to the step that only people on the list reach. Gate B says so:
+Verify runs ordinary rows, and often none of them gets to the step for people the list stops. Gate B says so:
 
 ```text
-No test ran "Leave out: on the opt-out list": only people on an opt-out list get to it
+No test ran "Stopped by the opt-out list": only people an opt-out list stops get to it
 ```
 
-Some functions only answer whether somebody is on the list, and leave the rest to the workflow that calls them. Their spec says so in the same line: `Opt-out list: suppression/customers (the caller decides)`. Gate A then prints:
+Some functions only answer whether somebody is cleared, on the list or couldn't be checked, and leave the rest to the workflow that calls them. Their spec says so in the same line: `Opt-out list: suppression/customers (the caller decides)`. Gate A then prints:
 
 ```text
-Opt-out lists this function checks: customers. The caller must stop people on it: the function itself won't stop anyone
+Opt-out lists this function checks: customers. The caller must stop everyone it isn't `clear` for: the function itself won't stop anyone
 ```
 
-Gate B says `The caller must stop people on it` only when the built function gives the answer back and nothing in it can contact them first. Otherwise you get the "checks" line with the step to look at.
+Gate B says that the caller must stop them only when the built function gives the answer back and nothing in it can contact them first. Otherwise you get the "checks" line with the step to look at.
 
-Build refuses a list step that would do nothing: one with no email or domain pinned to it, and one whose answer no later step reads.
-
-Greenware reads how the steps are built, not what happens when they run. An email that is blank when the workflow runs is on no list.
+Build refuses a list step that would do nothing: one with no email or domain pinned to it, one pinned to a field its source doesn't give, and one whose answer no later step reads. Plan refuses the second kind already when the plan names the fields.
 
 A list has to be saved before Build can put it in: `gw client suppression <client> <name> --csv <file>`.
 

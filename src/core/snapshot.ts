@@ -113,3 +113,8 @@ export function functionEvidenceHash(dir: string): string | null {
     return null;
   }
 }
+
+/** The snapshot as written: parsed first, so its defaults are what the signature covers. */
+export function snapshotRecord(s: Record<string, unknown>) {
+  return SnapshotRecord.parse(s) as unknown as Record<string, unknown>;
+}

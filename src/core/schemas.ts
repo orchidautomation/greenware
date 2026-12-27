@@ -384,7 +384,7 @@ export const SnapshotRecord = z.object({
     workspaceId: z.string().min(1),
     groupId: z.string().min(1),
     nodeIds: z.array(z.string().min(1)).min(2),
-    tested: z.object({ runIds: z.array(z.string()).min(1), artifactsHash: z.string(), untested: z.array(z.string()).optional() }).optional(),
+    tested: z.object({ runIds: z.array(z.string()).min(1), artifactsHash: z.string() }).optional(),
   }).optional(),
   hash: z.string().optional(),
   /**
@@ -411,13 +411,23 @@ export const SnapshotRecord = z.object({
    * Lists whose answer a later step reads, while Greenware can't see that anything stops whoever is on them (list-use.ts):
    * Gate B says "checks", never "applies", with why, and the step to look at. `caller`: spec.md leaves it to whoever calls the function.
    */
-  onlyCheckedLists: z.record(z.string(), z.object({ why: z.string(), node: z.string(), caller: z.literal(true).optional(), before: z.array(z.string()).optional(), reaches: z.array(z.string()).optional() })).optional(),
+  onlyCheckedLists: z.record(z.string(), z.object({ why: z.string(), node: z.string(), caller: z.literal(true).optional(), reaches: z.array(z.string()).optional() })).optional(),
   /**
-   * Lists nobody on them gets past, on every path and with the go-live edits applied (list-use.ts): Gate B says "applies".
-   * `from`: the list step. `before`: steps nobody can see inside that run before it. `reaches`: steps outside Clay that
-   * people on the list still get to, which only tell the client's own team. `aside`: the ids of the steps only they get to.
+   * Lists nobody gets past whom they don't clear, on every path and with the go-live edits applied (list-use.ts): Gate B
+   * says "applies". `from`: the list step. `by`: what it looks people up by (email, domain). `reaches`: steps outside Clay
+   * that people it stops still get to, which only tell the client's own team. `aside`: the ids of the steps only they get to.
    */
-  appliedLists: z.record(z.string(), z.object({ from: z.string(), before: z.array(z.string()).optional(), reaches: z.array(z.string()).optional(), aside: z.array(z.string()).optional() })).optional(),
+  appliedLists: z.record(z.string(), z.object({ from: z.string(), by: z.array(z.string()).optional(), reaches: z.array(z.string()).optional(), aside: z.array(z.string()).optional() })).optional(),
+  /** The ids of the steps that hold each list. */
+  listSteps: z.record(z.string(), z.array(z.string())).optional(),
+  /**
+   * What Verify's runs say of each list (list-tests.ts): test rows it cleared, found, or couldn't check and why, and the
+   * ones whose answer Clay didn't show. `untested`: the ids of steps only people it stops get to, which no run got to.
+   */
+  listTests: z.object({
+    lists: z.record(z.string(), z.object({ cleared: z.number(), listed: z.number(), unread: z.number(), unchecked: z.record(z.string(), z.number()) })),
+    untested: z.array(z.string()).optional(),
+  }).optional(),
   /**
    * A fingerprint of every node and edge in the draft, so the go-live pass can be diffed against the tested draft.
    * `nodeType` and `tools` are what the node is, as Build left it: Gate B labels each go-live edit one-way or

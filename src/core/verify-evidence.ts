@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { clayx, clayxReads, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { costCap } from "./credits.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
+import { writeSignedRecord } from "./artifacts.ts";
 import { readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { type LedgerCall, readLedger, signalEventRowIds } from "./ledger.ts";
 import { playDir, refString, type PlayRef } from "./play.ts";
@@ -11,7 +12,8 @@ import { Contract, type PlayState, type SnapshotRecord, Verification } from "./s
 import { countableTriggers, holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { loadPrereqs } from "./setup.ts";
 import { draftTriggerId, type PathTarget, pathTriggers, resolvePathNode } from "./plan-graph.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { ListTests } from "./list-tests.ts";
+import { snapshotOf, snapshotRecord } from "./snapshot.ts";
 import { lacksTestDataset, NODE_TEST_TOOL, type RowlessCheck, rowlessCheck } from "./trigger-plan.ts";
 
 /** The trigger types on the tested draft, from the engine-signed snapshot. */
@@ -184,7 +186,8 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     else errors.push(`No matching test run for ${runId} on ${rowId} since the latest gate feedback or snapshot`);
   }
   const pairs = [...cited];
-  const results = await clayxReads(pairs.map(([id]) => ["workflows", "runs", "get", id, "--nodes"]), {
+  const tests = new ListTests(snap);
+  const results = await clayxReads(pairs.map(([id]) => ["workflows", "runs", "get", id, tests.detail]), {
     factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify",
   });
   for (const [i, [runId, rowId]] of pairs.entries()) {
@@ -194,7 +197,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       continue;
     }
     const result = results[i]!.json as
-      { runId?: string; workflow?: { id?: string }; startedAt?: string; status?: string; nodes?: { status?: string; nodeId?: string; nodeName?: string }[] } | undefined;
+      { runId?: string; workflow?: { id?: string }; startedAt?: string; status?: string; nodes?: { status?: string; nodeId?: string; nodeName?: string; outputs?: unknown }[] } | undefined;
     const started = Date.parse(result?.startedAt ?? "");
     if (result?.runId !== runId || result.workflow?.id !== snap.workflowId || !onTested.has(runId) || !Number.isFinite(started) || started < latest) {
       errors.push(`${runId} is stale, from another draft, or has no verifiable start time`);
@@ -209,6 +212,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       continue;
     }
     covered.add(rowId);
+    tests.add(rowId, result.nodes ?? []);
     if (!isRealOrigin(dataset.get(rowId)!) && !signalRows.has(rowId)) continue;
     real.add(rowId);
     const entered = held.rows.get(rowId)?.trigger;
@@ -269,7 +273,11 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     const rowErrors = rowless ? [] : byRows();
     if (rowless || rowErrors.length) errors.push(...new Set([...graphErrors, ...rowErrors]));
   }
-  if (!errors.length) recordRealRows(playDir(f, play), real.size);
+  if (errors.length) return errors;
+  recordRealRows(playDir(f, play), real.size);
+  // Signed beside the draft it is about: Gate B shows how many test rows each opt-out list stopped, and why.
+  const { listTests } = tests.record();
+  if (listTests) writeSignedRecord(f, join(playDir(f, play), "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, listTests }));
   return errors;
 }
 

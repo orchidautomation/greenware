@@ -1,26 +1,32 @@
 import { expect, test } from "bun:test";
 import { type ListPaths, listPaths } from "../src/core/list-use.ts";
+import { suppressionCode } from "../src/core/suppression.ts";
 
 // "Applies" at Gate B is a claim about every path of a draft (ORCHID-762). Here it is held against a walk of each path a
-// person on the list can take, written without any of the code it checks: small random graphs, every start, every way an
-// open question can go.
+// person can take whom the list step doesn't clear: on the list, or with an address that is blank, missing or unreadable.
+// The walk is written without any of the code it checks: small random graphs, every start, every way an open question can go.
 
 type Node = Record<string, unknown> & { id: string; name: string; nodeType: string; incomingEdges: Array<Record<string, unknown>> };
-type Kind = "code" | "gives" | "list" | "rule" | "maybe" | "send" | "note" | "call" | "audience";
-/** How a rule step asks about the answer, and what that is for a yes and a no; null: it also depends on something else. */
+const KINDS = ["code", "gives", "reads", "stop", "stopkey", "list", "rule", "maybe", "send", "crm", "note", "call", "inner", "outer", "deep", "agent", "audience", "result"] as const;
+type Kind = (typeof KINDS)[number];
+type Address = "email" | "email2";
+/** How a rule step asks about the answer: `yes`, `no` and `none` are what each condition is for that answer; null: nobody can tell. */
 const FORMS = {
-  True: { items: [["listed", "True"]], mode: "And", yes: true, no: false },
-  False: { items: [["listed", "False"]], mode: "And", yes: false, no: true },
-  Equal: { items: [["listed", "Equal", "true"]], mode: "And", yes: true, no: false },
-  "True and fit": { items: [["listed", "True"], ["fit", "True"]], mode: "And", yes: null, no: false },
-  "True or fit": { items: [["listed", "True"], ["fit", "True"]], mode: "Or", yes: true, no: null },
+  True: { on: "clear", items: [["listed", "True"]], mode: "And", yes: true, no: false, none: false },
+  False: { on: "clear", items: [["listed", "False"]], mode: "And", yes: false, no: true, none: null },
+  Equal: { on: "clear", items: [["listed", "Equal", "true"]], mode: "And", yes: null, no: null, none: null },
+  "True and fit": { on: "clear", items: [["listed", "True"], ["fit", "True"]], mode: "And", yes: null, no: false, none: false },
+  "True or fit": { on: "clear", items: [["listed", "True"], ["fit", "True"]], mode: "Or", yes: true, no: null, none: null },
+  // As an earlier gw had it built: somebody who couldn't be looked up isn't on the list.
+  older: { on: "suppressed", items: [["listed", "True"]], mode: "And", yes: true, no: false, none: false },
 } as const;
 interface Step {
   id: string;
   kind: Kind;
   from: Array<{ id: string; route?: "r" | "else" | "x" }>;
-  /** What the list step looks people up by, or the list step a rule reads. */
+  /** What a list step takes its address from, or the list step a rule or a stop step reads. */
   reads?: string;
+  address?: Address;
   form?: keyof typeof FORMS;
   /** Another rule, on something else, is asked first; its route is `x`. */
   first?: boolean;
@@ -29,55 +35,104 @@ interface Drawn {
   triggers: string[];
   steps: Step[];
   fn: boolean;
+  /** What a function's outputs are bound to: a step or trigger, and whether that is only a list step's answer. */
+  outputs: Array<{ from: string; answer: boolean }>;
 }
 
+/* What the list step says of each address: its own code, run. */
+
+const VALUES = { clean: "Ann <ann@new.example>", listed: "Ann <Ann@old.example>", blank: "  ", missing: null, unreadable: "ann@old.example, bob@new.example" };
+type State = keyof typeof VALUES;
+type Said = { clear: boolean; suppressed: boolean };
+const py = Bun.spawnSync(["python3", "-I", "-c", `${suppressionCode({ name: "customers", kind: "email", values: ["ann@old.example"], skipped: 0, source: "c.csv" })}\nimport json\nclass C:\n    def __init__(s, v): s.v = v\n    def get_input(s, k): return s.v\nprint(json.dumps({k: handler(C(v)) for k, v in json.loads(${JSON.stringify(JSON.stringify(VALUES))}).items()}))\n`]);
+const SAID = JSON.parse(py.stdout.toString()) as Record<State, Said>;
+
 const tool = (actionPackageId: string, actionKey: string) => ({ nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId, actionKey }] });
+const calls = (subworkflowId: string) => ({ nodeType: "subworkflow_call", subworkflowId });
+const pin = (sourceNodeId: string, sourcePath: string, type = "string") => ({ type, sourceNodeId, sourcePath });
+const HANDLER = "def handler(context):\n    return {}\n";
 const BODY: Record<Kind, (s: Step) => Record<string, unknown>> = {
-  code: () => ({ nodeType: "code", code: "" }),
-  gives: () => ({ nodeType: "code", code: "", inputSchema: { email: { type: "string", sourceNodeId: "t1", sourcePath: "$.email" } } }),
-  list: (s) => ({ nodeType: "code", code: "", inputSchema: { email: { type: "string", sourceNodeId: s.reads, sourcePath: "$.email" } } }),
-  rule: (s) => ({ nodeType: "conditional", conditionalMode: "rules", inputSchema: { listed: { type: "boolean", sourceNodeId: s.reads, sourcePath: "$.suppressed" }, fit: { type: "boolean", sourceNodeId: "t1", sourcePath: "$.fit" } },
+  code: () => ({ nodeType: "code", code: HANDLER }),
+  gives: () => ({ nodeType: "code", code: HANDLER, inputSchema: { email: pin("t1", "$.email") } }),
+  // Nothing is pinned, and Clay gives a code step what ran before it all the same.
+  reads: () => ({ nodeType: "code", code: 'def handler(context):\n    return {"who": context.get_input("email")}\n' }),
+  stop: (s) => ({ nodeType: "code", code: 'def handler(context):\n    return {"clear": False, "reason": context.get_input("reason")}\n', inputSchema: { reason: pin(s.reads!, "$.reason") } }),
+  stopkey: (s) => ({ nodeType: "code", code: 'def handler(context):\n    return {"who": context.get_input("key")}\n', inputSchema: { key: pin(s.reads!, "$.key") } }),
+  list: (s) => ({ nodeType: "code", code: "", inputSchema: { email: pin(s.reads!, `$.${s.address}`) } }),
+  rule: (s) => ({ nodeType: "conditional", conditionalMode: "rules", inputSchema: { listed: pin(s.reads!, `$.${FORMS[s.form!].on}`, "boolean"), fit: pin("t1", "$.fit", "boolean") },
     rulesConditionalConfig: { rules: [...(s.first ? [{ id: "x", condition: { type: "BinOp", dataPath: ["fit"], operator: "True" } }] : []), { id: "r", condition: { type: "GroupOp", combinationMode: FORMS[s.form!].mode, items: FORMS[s.form!].items.map(([path, operator, value]) => ({ type: "BinOp", dataPath: [path], operator, value })) } }] } }),
-  maybe: () => ({ nodeType: "conditional", conditionalMode: "rules", inputSchema: { fit: { type: "boolean", sourceNodeId: "t1", sourcePath: "$.fit" } }, rulesConditionalConfig: { rules: [{ id: "r", condition: { type: "BinOp", dataPath: ["fit"], operator: "True" } }] } }),
+  maybe: () => ({ nodeType: "conditional", conditionalMode: "rules", inputSchema: { fit: pin("t1", "$.fit", "boolean") }, rulesConditionalConfig: { rules: [{ id: "r", condition: { type: "BinOp", dataPath: ["fit"], operator: "True" } }] } }),
   send: () => tool("pkg_x", "send-email"),
+  crm: () => tool("d0c0a70d-7c1e-40de-b214-9d8d82672770", "create-object"),
   note: () => tool("pkg_clay", "slack-send-message-to-dm"),
-  call: () => ({ nodeType: "subworkflow_call", subworkflowId: "wf_lookup" }),
+  call: () => calls("wf_hidden"),
+  inner: () => calls("wf_inner"),
+  outer: () => calls("wf_outer"),
+  deep: () => calls("wf_deep"),
+  agent: () => ({ nodeType: "agent", agentPrompt: "Look the company up" }),
   audience: () => tool("b1ab3d5d-b0db-4b30-9251-3f32d8b103c1", "upsert-audiences-record"),
+  result: () => ({ nodeType: "code", code: HANDLER }),
 };
-const graphOf = (d: Drawn) => ({ nodes: d.steps.map((s): Node => ({
-  id: s.id, name: s.id, ...(BODY[s.kind](s) as { nodeType: string }),
-  incomingEdges: s.from.map(({ id, route }) => ({ sourceNode: id, ...(route === "else" ? { isDefaultRoute: true } : route ? { ruleId: route } : {}) })),
-})) });
+/** The functions whose steps can be read. `wf_hidden` can't. */
+const PUBLISHED: Record<string, unknown> = {
+  wf_inner: { nodes: [{ id: "a", name: "Tidy", nodeType: "code" }] },
+  wf_outer: { nodes: [{ id: "a", name: "Tidy", nodeType: "code" }, { id: "b", name: "Mail", ...tool("pkg_x", "send-email") }] },
+  wf_deep: { nodes: [{ id: "a", name: "Next", ...calls("wf_outer") }] },
+};
+const nameOf = (s: Step) => (s.kind === "result" ? `[GREENWARE] result ${s.id}` : s.id);
+const graphOf = (d: Drawn) => ({
+  nodes: d.steps.map((s): Node => ({
+    id: s.id, name: nameOf(s), ...(BODY[s.kind](s) as { nodeType: string }),
+    incomingEdges: s.from.map(({ id, route }) => ({ sourceNode: id, ...(route === "else" ? { isDefaultRoute: true } : route ? { ruleId: route } : {}) })),
+  })),
+  ...(d.outputs.length ? { outputRefs: Object.fromEntries(d.outputs.map((o, i) => [`out${i}`, { sourceNodeId: o.from, path: o.answer ? "$.clear" : "$.email" }])) } : {}),
+});
 
 /**
- * Every path a run can take, for a person who is on the list or not: the steps on it, in order. Only what is on the path
- * has surely run. Steps next to it may be later, so a rule whose list step isn't on the path may go either way.
+ * Every path a run can take, for a person with these two addresses: the steps on it, in order. Only what is on the path
+ * has surely run. Steps next to it may be later, so an answer that comes from one of those may be there or not.
  */
-function* walks(d: Drawn, onTheList: boolean): Generator<Set<string>> {
-  const kinds = new Map(d.steps.map((s) => [s.id, s]));
-  for (const start of d.triggers) yield* from([start]);
-  function* from(path: string[]): Generator<Set<string>> {
+function* walks(d: Drawn, person: Record<Address, State>): Generator<Set<string>> {
+  const steps = new Map(d.steps.map((s) => [s.id, s]));
+  /** What a rule can find in the field it reads: the values possible, undefined for none. */
+  const answers = (at: Step, path: string[]): Array<boolean | undefined> => {
+    const ranList = path.lastIndexOf(at.reads!);
+    const list = steps.get(at.reads!)!;
+    const of = (state: State) => SAID[state][FORMS[at.form!].on];
+    if (ranList < 0) return [of(person[list.address!]), of("missing"), undefined];
+    return path.slice(0, ranList).includes(list.reads!) ? [of(person[list.address!])] : [of(person[list.address!]), of("missing")];
+  };
+  const next = (from: string) => d.steps.flatMap((s) => s.from.filter((e) => e.id === from).map((e) => ({ to: s.id, route: e.route })));
+  for (const start of d.triggers) yield* go([start]);
+  function* go(path: string[]): Generator<Set<string>> {
     yield new Set(path);
-    const at = kinds.get(path.at(-1)!);
-    let ways: string[] = ["r", "else"];
-    if (at?.kind === "rule" && path.includes(at.reads!)) {
-      // Without the step its input comes from, the list step looks up nobody, and finds nobody.
-      const finds = onTheList && path.slice(0, path.indexOf(at.reads!)).includes(kinds.get(at.reads!)!.reads!);
-      const holds = FORMS[at.form!][finds ? "yes" : "no"];
-      if (holds !== null) ways = [holds ? "r" : "else"];
+    const at = steps.get(path.at(-1)!);
+    const ways = new Set<string>(at?.kind === "rule" ? [] : ["r", "else"]);
+    if (at?.kind === "rule") for (const a of answers(at, path)) {
+      const { yes, no, none } = FORMS[at.form!];
+      const holds = a === undefined ? none : a ? yes : no;
+      if (holds !== false) ways.add("r");
+      if (holds !== true) ways.add("else");
     }
-    if (at?.first) ways.push("x");
-    for (const s of d.steps) for (const e of s.from) if (e.id === path.at(-1) && (e.route === undefined || ways.includes(e.route))) yield* from([...path, s.id]);
+    if (at?.first) ways.add("x");
+    for (const e of next(path.at(-1)!)) {
+      // Round a loop once more at most: a second time adds nothing new.
+      if ((e.route === undefined || ways.has(e.route)) && path.filter((x) => x === e.to).length < 2) yield* go([...path, e.to]);
+    }
   }
 }
 
-/** What reaches somebody on one path, and the function results that hold the person. */
-function reached(d: Drawn, ran: Set<string>, said: Pick<ListPaths, "before" | "reaches">): string[] {
+/** Steps that hand on something of the person, when they are the last one or an output is bound to them. */
+const HOLDS: readonly Kind[] = ["gives", "reads", "stopkey", "list", "maybe", "rule"];
+const REACHES: readonly Kind[] = ["send", "crm", "call", "outer", "deep", "agent", "audience"];
+/** What reaches somebody on one path, and what gives the person back to whoever reads the results. */
+function reached(d: Drawn, ran: Set<string>, notes: readonly string[]): string[] {
+  const steps = d.steps.filter((s) => ran.has(s.id));
   const last = (s: Step) => d.fn && !d.steps.some((x) => x.from.some((e) => e.id === s.id));
-  return d.steps.filter((s) => ran.has(s.id) && (
-    s.kind === "send" || s.kind === "audience" || (s.kind === "call" && !said.before.includes(s.id)) || (s.kind === "note" && !said.reaches.includes(s.id)) ||
-    (["gives", "list", "maybe", "rule"].includes(s.kind) && last(s)) // each holds something of the person
-  )).map((s) => s.id);
+  return [
+    ...steps.filter((s) => REACHES.includes(s.kind) || (s.kind === "note" && !notes.includes(s.id)) || (s.kind === "result" && !d.fn) || (HOLDS.includes(s.kind) && last(s))).map((s) => s.id),
+    ...d.outputs.filter((o) => !o.answer && (o.from.startsWith("t") || steps.some((s) => s.id === o.from && HOLDS.includes(s.kind)))).map((o) => `output of ${o.from}`),
+  ];
 }
 
 const seeded = (seed: number) => () => {
@@ -86,57 +141,86 @@ const seeded = (seed: number) => () => {
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
+const MORE: readonly Kind[] = ["code", "code", "code", "gives", "reads", "stop", "stop", "stopkey", "maybe", "send", "send", "crm", "note", "note", "call", "inner", "inner", "outer", "deep", "agent", "audience", "result", "list", "rule"];
 function draw(random: () => number): Drawn {
   const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(random() * xs.length)]!;
   const triggers = random() < 0.3 ? ["t1", "t2"] : ["t1"];
+  const fn = random() < 0.4;
   const size = 3 + Math.floor(random() * 6);
   const steps: Step[] = [];
   const listAt = Math.floor(random() * Math.min(3, size - 2));
   const ruleAt = listAt + 1 + (random() < 0.25 ? 1 : 0);
+  // One in five looks up a second address after the first, with a rule of its own.
+  const second = random() < 0.2 ? ruleAt + 1 : NaN;
   for (let i = 0; i < size; i++) {
     const earlier = [...triggers, ...steps.map((s) => s.id)];
-    const kind: Kind = i === listAt ? "list" : i === ruleAt ? "rule" : pick(["code", "code", "gives", "maybe", "send", "send", "note", "note", "call", "audience", "list", "rule"] as const);
     const lists = steps.filter((s) => s.kind === "list").map((s) => s.id);
-    if (kind === "rule" && !lists.length) continue;
-    const reads = kind === "rule" ? pick(lists) : kind === "list" ? (random() < 0.7 ? "t1" : pick(earlier)) : undefined;
+    // Before the list step mostly what stays inside Clay: anything else decides the graph by itself.
+    const kind: Kind = i === listAt || i === second ? "list" : i === ruleAt || i === second + 1 ? "rule" : i < listAt && random() < 0.7 ? pick(["code", "gives", "inner", "maybe"] as const) : pick(MORE);
+    if (["rule", "stop", "stopkey"].includes(kind) && !lists.length) continue;
+    const reads = kind === "list" ? (random() < 0.7 ? "t1" : pick(earlier)) : ["rule", "stop", "stopkey"].includes(kind) ? (i === second + 1 ? lists.at(-1)! : pick(lists)) : undefined;
     // Mostly a chain, so that many graphs hold what they promise; sometimes a branch, a join or a second way in.
-    const from = new Set([kind === "rule" && random() < 0.8 ? reads! : random() < 0.6 ? earlier.at(-1)! : pick(earlier)]);
+    const decides = steps.filter((s) => s.kind === "rule").at(-1)?.id;
+    const from = new Set([kind === "rule" && random() < 0.8 ? reads! : ["note", "stop"].includes(kind) && decides && random() < 0.6 ? decides : random() < 0.6 ? earlier.at(-1)! : pick(earlier)]);
     while (random() < 0.25) from.add(pick(earlier));
-    steps.push({ id: `n${i}`, kind, ...(reads ? { reads } : {}), ...(kind === "rule" ? { form: random() < 0.75 ? pick(["True", "False", "Equal"] as const) : pick(Object.keys(FORMS) as Array<keyof typeof FORMS>), first: random() < 0.15 } : {}),
+    steps.push({ id: `n${i}`, kind, ...(reads ? { reads } : {}), ...(kind === "list" ? { address: random() < (i === second ? 0.2 : 0.8) ? "email" as const : "email2" as const } : {}),
+      ...(kind === "rule" ? { form: random() < 0.75 ? "True" as const : pick(Object.keys(FORMS) as Array<keyof typeof FORMS>), first: random() < 0.1 } : {}),
       from: [...from].map((id) => {
         const before = steps.find((s) => s.id === id);
-        return before && ["rule", "maybe"].includes(before.kind) && random() < 0.95 ? { id, route: before.first && random() < 0.4 ? "x" as const : pick(["r", "else"] as const) } : { id };
+        return before && ["rule", "maybe"].includes(before.kind) && random() < 0.95 ? { id, route: before.first && random() < 0.4 ? "x" as const : (kind === "note" || kind === "stop") && random() < 0.7 ? "else" as const : i === second ? "r" as const : pick(["r", "else"] as const) } : { id };
       }) });
   }
-  return { triggers, steps, fn: random() < 0.4 };
+  // Now and then a way back up.
+  if (random() < 0.05 && steps.length > 2) steps[Math.floor(random() * (steps.length - 1))]!.from.push({ id: steps.at(-1)!.id });
+  const outputs = fn && random() < 0.35 ? [...Array(1 + Math.floor(random() * 2))].map(() => {
+    const lists = steps.filter((s) => s.kind === "list").map((s) => s.id);
+    return random() < 0.5 ? { from: pick(lists), answer: true } : { from: pick([...steps.map((s) => s.id), "t1"]), answer: false };
+  }) : [];
+  return { triggers, steps, fn, outputs };
 }
 
-test("applies is never said of a random graph in which any path of a person on the list reaches somebody", () => {
+test("applies is never said of a random graph in which any path of a person the list doesn't clear reaches somebody", () => {
+  // The step's own code clears one of these people.
+  expect(Object.entries(SAID).filter(([, x]) => x.clear).map(([state]) => state)).toEqual(["clean"]);
+  expect(Object.entries(SAID).filter(([, x]) => x.suppressed).map(([state]) => state)).toEqual(["listed"]);
   const random = seeded(762);
-  const seen = { applies: 0, functions: 0, before: 0, reaches: 0, twoTriggers: 0, missed: 0, kept: 0 };
-  for (let i = 0; i < 60_000; i++) {
+  // How many of each kind of graph it was said of, and of the ones it should be, how many it was.
+  const seen = { applies: 0, functions: 0, readable: 0, reaches: 0, twoTriggers: 0, twoAddresses: 0, bound: 0, results: 0, loops: 0, missed: 0, kept: 0 };
+  for (let i = 0; i < 40_000; i++) {
     const d = draw(random);
     const lists = d.steps.filter((s) => s.kind === "list");
-    const said = listPaths(graphOf(d), lists.map((s) => ({ id: s.id, fields: ["email"] })), d.fn ? d.steps.map((s) => s.id) : undefined);
-    const theirs = [...walks(d, true)];
+    const said: ListPaths = listPaths(graphOf(d), lists.map((s) => ({ id: s.id, fields: ["email"] })), { ...(d.fn ? { members: d.steps.map((s) => s.id) } : {}), called: (id) => PUBLISHED[id] ?? null });
+    // Everyone with one address that any list step looks up and doesn't clear, whatever the other one is.
+    const bad = (["blank", "missing", "unreadable"] as const)[i % 3]!;
+    const people = [...new Set(lists.map((s) => s.address!))].flatMap((address) => (["listed", bad] as const).map((state) => ({ email: "clean" as State, email2: "clean" as State, [address]: state })));
+    const clean = { email: "clean", email2: "clean" } as const;
+    const loop = d.steps.some((s) => s.from.some((e) => d.steps.findIndex((x) => x.id === e.id) >= d.steps.indexOf(s)));
+    if (loop) seen.loops++;
     if (said.applies) {
-      const wrong = theirs.flatMap((ran) => reached(d, ran, said));
-      if (wrong.length) throw new Error(`graph ${i}: "applies", and a path of somebody on the list gets to ${[...new Set(wrong)].join(", ")}: ${JSON.stringify(d)}`);
-      // What it names is so: a call before a list step, and a note no one else's run gets to.
-      for (const id of said.before) expect([i, id, d.steps.find((s) => s.id === id)?.kind, theirs.some((ran) => lists.some((l) => [...ran].indexOf(l.id) > [...ran].indexOf(id) && ran.has(id)))]).toEqual([i, id, "call", true]);
-      const others = new Set(said.reaches.length ? [...walks(d, false)].flatMap((ran) => [...ran]) : []);
+      for (const person of people) for (const ran of walks(d, person)) {
+        const wrong = reached(d, ran, said.reaches);
+        if (wrong.length) throw new Error(`graph ${i}: "applies", and a path of ${JSON.stringify(person)} gets to ${wrong.join(", ")}: ${JSON.stringify(d)}`);
+      }
+      // A note it names is one that nobody gets to who was cleared.
+      const others = new Set(said.reaches.length ? [...walks(d, clean)].flatMap((ran) => [...ran]) : []);
       for (const id of said.reaches) expect([i, id, others.has(id)]).toEqual([i, id, false]);
       seen.applies++;
       if (d.fn) seen.functions++;
-      if (said.before.length) seen.before++;
+      if (d.steps.some((s) => s.kind === "inner")) seen.readable++;
       if (said.reaches.length) seen.reaches++;
+      if (d.outputs.length) seen.bound++;
+      if (d.steps.some((s) => s.kind === "result") && !d.fn) seen.results++;
+      if (new Set(lists.map((s) => s.address)).size > 1) seen.twoAddresses++;
       if (d.triggers.length > 1 && d.steps.some((s) => s.from.some((e) => e.id === "t2"))) seen.twoTriggers++;
     }
-    const none = { before: [], reaches: [] };
-    if (!theirs.some((ran) => reached(d, ran, none).length) && [...walks(d, false)].some((ran) => reached(d, ran, none).length)) seen[said.applies ? "kept" : "missed"]++;
+    // A list step without its address, or a rule without its list, stops people for no reason: Gate B says to look at that too.
+    const starved = loop || [...walks(d, clean)].some((ran) => d.steps.some((s) => ["list", "rule"].includes(s.kind) && ran.has(s.id) && !ran.has(s.reads!)));
+    const asked = d.steps.every((s) => s.kind !== "rule" || s.form === "True"); // the one way that also stops a missing answer
+    if (!starved && asked && !people.some((p) => [...walks(d, p)].some((ran) => reached(d, ran, []).length)) && [...walks(d, clean)].some((ran) => reached(d, ran, []).length)) seen[said.applies ? "kept" : "missed"]++;
   }
   // It isn't right by saying no to everything: of the graphs that keep them all out, and let others through, most apply.
   expect(seen.applies).toBeGreaterThan(1000);
-  expect(Math.min(seen.functions, seen.before, seen.reaches, seen.twoTriggers)).toBeGreaterThan(50);
+  expect(Math.min(seen.functions, seen.readable, seen.reaches, seen.twoTriggers, seen.bound, seen.results, seen.loops)).toBeGreaterThan(50);
+  expect(seen.twoAddresses).toBeGreaterThan(20);
   expect(seen.kept / (seen.kept + seen.missed)).toBeGreaterThan(0.95);
 }, 60_000);
