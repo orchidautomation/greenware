@@ -13,7 +13,7 @@ import { existsSync, lstatSync, readFileSync, renameSync, statSync, utimesSync }
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { filterLines, normalizeDates } from "./audience-filter.ts";
-import { debtError, owedExclusions } from "./audience-exclusions.ts";
+import { debtError, owedExclusions, refusedErrors } from "./audience-exclusions.ts";
 import { entryOf, usableEntries } from "./audience-roles.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { oneLine } from "./reasons.ts";
@@ -192,7 +192,8 @@ export const isSuppression = (role: string): boolean => role.startsWith("suppres
  */
 function exclusionErrors(facts: WorkspaceFacts, map: AudienceMap | null, roles: readonly AudienceRole[], leftIn: readonly LeftIn[]): string[] {
   const filters = roles.filter((r) => isSuppression(r.role) && r.chosen !== undefined).map((r) => ({ entityType: r.entityType, filter: r.chosen === "new" ? r.target : findAudience(facts, r.chosen!)?.audience.filter }));
-  return owedExclusions(map, { filters, lists: [], source: roles.find((r) => r.role === "source")?.mapEntry, leftIn }).map((d) => debtError(d, "research"));
+  const applied = { filters, lists: [], source: roles.find((r) => r.role === "source")?.mapEntry, leftIn };
+  return [...refusedErrors(map, applied, "audiences.json"), ...owedExclusions(map, applied).map((d) => debtError(d, "research"))];
 }
 
 /** What a role owes the client's audience map: the entry its choice came from, or the reason none fits (ORCHID-746). */

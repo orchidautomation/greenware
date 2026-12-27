@@ -575,12 +575,12 @@ describe("on a client's Clay", () => {
   test("a map of over 20,000 records says once that a swap at the same count isn't noticed", async () => {
     const { f } = await read(withFields());
     const path = join(f.root, "clients/acme/audience-map.json");
-    const said = "On a list of over 20,000 Greenware notices that the number changed, not that somebody was swapped for somebody else (never contact).";
-    expect(JSON.stringify(audiencesPart.section(f, "acme"))).not.toContain("swapped");
+    const said = "Greenware compares how many are on a list, not who: when as many people leave it as join it, nothing says so. On a list of over 20,000 that also holds between your reading this and your yes (never contact).";
+    expect(JSON.stringify(audiencesPart.section(f, "acme"))).not.toContain("over 20,000");
     const m = JSON.parse(readFileSync(path, "utf8"));
     m.entries.find((e: { key: string }) => e.key === "never_contact").cut.count = 20_001;
     writeFileSync(path, JSON.stringify(m));
-    expect(audiencesPart.section(f, "acme")!.facts.filter((x) => x.says.includes("swapped")).map((x) => x.says)).toEqual([said]);
+    expect(audiencesPart.section(f, "acme")!.facts.filter((x) => x.key === "totals").map((x) => x.says)).toEqual([said]);
   });
 });
 
@@ -887,7 +887,7 @@ describe("no reading of Clay lets anybody back in without saying so first", () =
     ["its values can't be read just now", (w) => { w.fails = ["list-values sub"]; }, 14, "couldn't be read; left out as before"],
     ["people can't be counted just now", (w) => { w.fails = ["search-count --entity-type people --filter"]; }, null, "Clay couldn't count the people who opted out"],
     ["ten people were let back in in Clay", (w) => { for (const r of w.records.people) if (r.fields.sub === "Unsubscribed") r.fields.sub = "Subscribed"; }, 4, '10 people you agreed to leave out no longer are: the field "Email Subscription Status" holds 0 now, and held 10 when it was agreed'],
-    ["Clay gives no audiences just now", (w) => { w.noAudiences = true; }, null, "Clay couldn't count the people who opted out"],
+    ["Clay gives no audiences just now", (w) => { w.noAudiences = true; }, 14, "Couldn't check whether Clay still takes what was agreed (Audiences needs a higher plan), so it stands as it was"],
   ];
   for (const from of ["text", "select"]) {
     for (const [what, edit, count, says] of WAYS) {
@@ -967,6 +967,43 @@ describe("no reading of Clay lets anybody back in without saying so first", () =
     await recheckAudienceMap(f, "acme", {});
     expect(first(f)).toContain("you agreed to leave out no longer");
     expect(first(f)).toContain('"Unsubscribed lately"');
+  });
+
+  test("a value of a list over a window is renamed for ten of its fourteen: the page and both gates say so, and one yes makes it the number to compare with", async () => {
+    const w = messyWorkspace({ audiences: [aud("un", "Unsubscribed - last 365 days", and(person("stage", "Equal", "Code 9"), { ...person("audf_last", "WithinLast", 365), timeUnit: "day" }), "people")] });
+    w.fields.people!.push({ id: "stage", name: "Lifecycle", dataType: "text" });
+    for (const r of w.records.people) r.fields.stage = r.id <= 14 ? "Code 9" : "Lead";
+    const { f, clay } = await read(w);
+    accept(f, { never_contact: "only audseg_un" });
+    expect(never(f).cut!.count).toBe(14);
+    const reads = async (edit: (x: FakeWorkspace) => void) => {
+      clay.edit(edit);
+      await recheckAudienceMap(f, "acme", {});
+      return audienceMapWarnings(map(f)).filter((x) => x.includes("you agreed to leave out"));
+    };
+    const says = '10 people you agreed to leave out no longer are: "Unsubscribed - last 365 days" holds 4 now, and held 14 when it was agreed, and fewer without its date as well: 4, and 14 then';
+    expect(await reads((x) => { for (const r of x.records.people) if (r.id <= 10) r.fields.stage = "Code nine"; })).toEqual([expect.stringContaining(says)]);
+    expect(first(f)).toContain(says);
+    accept(f, { never_contact: "right as shown" });
+    // The four are what it is measured against now: one who ages out is no news, and one whose date is cleared is.
+    expect(await reads((x) => { x.records.people[10]!.fields.audf_last = "2020-01-01"; })).toEqual([]);
+    expect(await reads((x) => { x.records.people[11]!.fields.audf_last = null; })).toEqual([expect.stringContaining("holds 2 now, and held 4 when it was agreed, and fewer of them have a date: 3, and 4 then")]);
+  });
+
+  test("a map from before a window was counted without its date can't tell who aged out, and says that", async () => {
+    const { f, clay } = await read(messyWorkspace({ audiences: [aud("un", "Unsubscribed lately", and({ ...person("audf_last", "WithinLast", 30), timeUnit: "day" }), "people")] }));
+    accept(f);
+    const path = join(f.root, "clients/acme/audience-map.json");
+    const m = JSON.parse(readFileSync(path, "utf8"));
+    for (const i of m.optOuts.settled.items) delete i.undated;
+    writeFileSync(path, JSON.stringify(m));
+    clay.edit((x) => { x.records.people[9]!.fields.audf_last = "2020-01-01"; });
+    await recheckAudienceMap(f, "acme", {});
+    expect(first(f)).toContain('"Unsubscribed lately" holds 9 now, and held 10 when it was agreed; couldn\'t check whether these only aged out');
+    accept(f, { never_contact: "right as shown" });
+    clay.edit((x) => { x.records.people[8]!.fields.audf_last = "2020-01-01"; });
+    await recheckAudienceMap(f, "acme", {});
+    expect([never(f).cut!.count, audienceMapWarnings(map(f))]).toEqual([8, []]);
   });
 
   test("a dropdown that Clay stops asking for its blanks is asked for today's values, and the line gives the answer that keeps it", async () => {
@@ -1080,7 +1117,7 @@ describe("a value added after the answer", () => {
       expect(never(f).cut!.count).toBe(14);
       expect(never(f).cut!.filter).toEqual(plan);
       expect(first(f)).toContain('a new value: "Do not call" (5); left out');
-      expect(playsWithoutOptOuts(f, "acme")).toEqual({ published: [], pastGateA: [], refused: [], today: [] });
+      expect(playsWithoutOptOuts(f, "acme")).toEqual({ published: [], pastGateA: [], refused: [], today: [], others: {} });
       for (const play of [live, built]) expect(owes(f, play)).toEqual([]);
     });
   }
@@ -1100,7 +1137,7 @@ describe("a value added after the answer", () => {
       clay.edit(dnc);
       await recheckAudienceMap(f, "acme", {});
       expect(never(f).cut!.count).toBe(14);
-      expect(playsWithoutOptOuts(f, "acme")).toEqual({ published: ["acme/p-live"], pastGateA: ["acme/p-built"], refused: [], today: [] });
+      expect(playsWithoutOptOuts(f, "acme")).toEqual({ published: ["acme/p-live"], pastGateA: ["acme/p-built"], refused: [], today: [], others: {} });
       const { text } = await printed(f);
       expect(text).toContain("Published and still sending to people who opted out, because what was published doesn't leave them all out: acme/p-live.");
       expect(text).toContain("Past Gate A with a plan that doesn't leave out everyone who opted out: acme/p-built.");
@@ -1127,7 +1164,7 @@ describe("a value added after the answer", () => {
     };
     plan("p-live", "document");
     const built = plan("p-built", "build");
-    expect(playsWithoutOptOuts(f, "acme")).toEqual({ published: [], pastGateA: [], refused: [], today: ["acme/p-live", "acme/p-built"] });
+    expect(playsWithoutOptOuts(f, "acme")).toEqual({ published: [], pastGateA: [], refused: [], today: ["acme/p-live", "acme/p-built"], others: {} });
     const { text } = await printed(f);
     expect(text).toContain("Leaving out only the values a field had when they were planned, so whoever gets one added later is contacted: acme/p-live, acme/p-built.");
     expect(text).not.toContain("still sending");

@@ -1,7 +1,7 @@
 /** `gw client audience map`: what each audience a play needs is, for one client, and a person's yes to it (ORCHID-746). */
 import { NONE, quoted } from "../core/audience-exclusions.ts";
-import { acceptCommand, type AudienceMapInputs, audienceMapPart, fieldValues, INPUTS, loadAudienceMap, OPT_OUTS_UNREAD } from "../core/audience-map.ts";
-import { optOutLost, settledSays, unshownFields } from "../core/audience-opt-outs.ts";
+import { acceptCommand, type AudienceMapInputs, audienceMapPart, fieldValues, INPUTS, loadAudienceMap, mapLost, OPT_OUTS_UNREAD } from "../core/audience-map.ts";
+import { settledSays, unshownFields } from "../core/audience-opt-outs.ts";
 import type { SheetFact } from "../core/client-facts.ts";
 import { shellArg } from "../core/printable.ts";
 import { type Factory, loadClient } from "../core/factory.ts";
@@ -113,7 +113,7 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   const waiting = (map?.examples ?? []).filter((x) => x.correction && !x.correction.filed);
   for (const key of new Set(waiting.map((x) => x.correction!.standard))) notes.push(`${waiting.filter((x) => x.correction!.standard === key).map((x) => x.name).join(", ")}: kept here until ${clientId} has the standard ${key}, whose golden records it belongs to.`);
   if (a.json) {
-    emit({ client: clientId, ...(section ?? { id: part.id, facts: [] }), setAside: map?.setAside ?? [], unread, stillSending: behind.published, pastGateA: behind.pastGateA, refusedFilter: behind.refused, onlyTodaysValues: behind.today });
+    emit({ client: clientId, ...(section ?? { id: part.id, facts: [] }), setAside: map?.setAside ?? [], unread, stillSending: behind.published, pastGateA: behind.pastGateA, refusedFilter: behind.refused, onlyTodaysValues: behind.today, savedAudienceGone: behind.others });
     return section ? 0 : 1;
   }
   const say = (text: string, paint: (s: string) => string = (s) => s) => wrapHanging(text, width).forEach((l) => console.log(paint(l)));
@@ -127,7 +127,8 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
     if (PAUSES && behind.published.length) say("To stop a published one now:");
     if (PAUSES) for (const ref of behind.published) console.log(dim(`  gw pause ${ref}`));
   };
-  const lost = map?.optOuts ? optOutLost(map.optOuts) : null;
+  // The first line that says somebody is no longer left out: the plays that concerns stand under it.
+  const lost = map && mapLost(map).length ? (map.optOuts && section.facts.find((x) => x.key === "never_contact" && x.says.includes(mapLost(map)[0]!))) || section.facts.find((x) => map.entries.some((e) => e.lost && e.key === x.key)) : null;
   const asked = section.facts.filter((x) => x.ask);
   const gaps = section.facts.filter((x) => x.state === "gap" && !x.ask).length;
   // The lines under the first one about opt-outs have nothing of their own to say yes to.
@@ -144,7 +145,7 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
     const lists = entity && map?.optOuts ? unshownFields(map.optOuts, entity).map(([line, field]): [string, string] => [line, `gw client audience map ${clientId} --values ${shellArg(field)}`]) : [];
     for (const l of factLines(x, width, a.details, lists)) console.log(l);
     // Right under who is no longer left out: the plays that concerns.
-    if (lost && x.key === "never_contact") sayPlays();
+    if (lost === x) sayPlays();
   }
   console.log("");
   // What opt-outs couldn't be read from has a line on the map.
@@ -158,12 +159,14 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
     say(`${own.key} has no recommended answer, and a plain yes leaves it open. Answer it with one of these, or name the values that are fine: "also <field> except <value>, <value>".`);
     for (const o of own.ask!.options) console.log(dim(`  ${acceptCommand(clientId, section.hash, { [own.key]: o })}`));
   }
-  const other = asked.filter((x) => x !== own).flatMap((x) => x.ask!.options.filter((o) => o !== x.ask!.recommended && o !== NONE).map((o) => ({ [x.key]: o.replace(/ \(lets [\d,]+ back in\)$/, "") })))[0];
-  if (asked.length > (own ? 1 : 0)) say(`One yes takes every recommendation.${other ? " To choose another:" : ""}`, dim);
-  if (other) {
-    // On one line, however long: a wrapped command doesn't paste.
-    console.log(dim(`  ${acceptCommand(clientId, section.hash, other)}`));
-  }
+  const choices: Record<string, string>[] = asked.filter((x) => x !== own).flatMap((x) => x.ask!.options.filter((o) => o !== x.ask!.recommended && o !== NONE).map((o) => ({ [x.key]: o.replace(/ \(lets [\d,]+ back in\)$/, "") })));
+  // One as an example, and for each group that lost somebody the one that lets them go.
+  const gone = new Set(map?.entries.filter((e) => e.lost).map((e) => e.key));
+  const letGo = choices.filter((x, i) => Object.keys(x).some((key) => gone.has(key) && !choices.slice(0, i).some((y) => Object.hasOwn(y, key))));
+  const other = letGo.length ? letGo : choices.slice(0, 1);
+  if (asked.length > (own ? 1 : 0)) say(`One yes takes every recommendation.${other.length ? " To choose another:" : ""}`, dim);
+  // On one line, however long: a wrapped command doesn't paste.
+  for (const x of other) console.log(dim(`  ${acceptCommand(clientId, section.hash, x)}`));
   if (!a.details) say("--details adds ids, dates and what was compared.", dim);
   const gap = section.facts.find((x) => x.state === "gap" && !x.ask && /^(?:customers|never_contact(?:_companies)?)$/.test(x.key));
   const others = map?.choices?.audiences ?? [];

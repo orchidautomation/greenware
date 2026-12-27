@@ -496,7 +496,8 @@ export function rereadAudiences(f: Factory, client: ClientConfig, facts: Workspa
       if (got.exitCode === 0 && filter && size !== null) {
         const { countError: _was, ...rest } = named;
         list.push({ ...rest, filter, count: size, countedAt: nowIso(), updatedAt: a.updatedAt || null });
-      } else if (notFound(got) || notFound(count)) continue;
+        // Deleted while this read. A workspace Clay can't find says the same of every audience, and then it counts nothing either.
+      } else if (notFound(got) && total !== null) continue;
       // It couldn't be read when the facts were collected either.
       else if (had && (!had.filter || typeof had.count !== "number")) list.push(named);
       // The caller knows it can't be read. A filter Clay did give is the one it has now.

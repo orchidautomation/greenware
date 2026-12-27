@@ -17,6 +17,7 @@ import { prepareStageContext } from "../src/core/context.ts";
 import { addClient, clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import type { AudienceCandidate, AudienceResolution, AudienceRole, WorkspaceAudience, WorkspaceFacts } from "../src/core/schemas.ts";
+import { cutKeys, mapIn } from "../src/core/audience-roles.ts";
 import { setStandard, standardsIn } from "../src/core/standards.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { readWorkspaceFacts, refreshWorkspace } from "../src/core/workspace.ts";
@@ -132,6 +133,18 @@ test("Research passes with a resolution that matches the inventory, and research
       "- 4. new: new audience from the target cut · expected 4,800",
     ].join("\n"),
   );
+});
+
+test("a group left out by a filter Clay refuses now fails Research, though no person has agreed to it", () => {
+  const BLOCKED = bin("blocked", "True", true);
+  const suppression: AudienceRole = { role: "suppression", entityType: "companies", target: BLOCKED, expected: 3, candidates: resolveRole(INVENTORY, [], { role: "suppression", entityType: "companies", target: BLOCKED, expected: 3 }), chosen: "new" };
+  const dir = playFolder(INVENTORY, { roles: [sourceRole(), suppression] });
+  const map = (refused: unknown[]) => writeFileSync(join(dir, ".greenware/context/client/audience-map.json"), JSON.stringify({ collectedAt: "2026-12-20T00:00:00.000Z", entries: [], setAside: [], keep: [], examples: [], unread: [], optOuts: { items: [], unread: [], totals: { people: 9, companies: 9 }, refused } }));
+  const said = () => validateAudienceResolution(dir, INVENTORY, [], mapIn(dir)).filter((e) => e.includes("Clay refuses"));
+  map([]);
+  expect(said()).toEqual([]);
+  map([{ entityType: "companies", all: cutKeys(BLOCKED) }]);
+  expect(said()).toEqual([expect.stringContaining("audiences.json leaves companies out by a filter that Clay refuses now: ")]);
 });
 
 test("a missing source resolution block fails Research", () => {

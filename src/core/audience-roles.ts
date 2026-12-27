@@ -290,6 +290,10 @@ export function asksOf(filter: unknown, entity: string, names: FieldNames): Arra
   const id = at.at(-1);
   return isGroup(filter) || id === undefined ? inside : [{ node: filter, owner, id, name: names.name(owner, id) ?? id }, ...inside];
 }
+const FIELD_ROOTS = new Set(["contact_entity_field_values", "account_entity_field_values", "opportunity"]);
+/** The fields a filter asks about, by `<whose>.<id>`, with what each is called. */
+export const usesOf = (filter: unknown, entity: string, names: FieldNames): Record<string, string> =>
+  Object.fromEntries(asksOf(filter, entity, names).filter((x) => FIELD_ROOTS.has(path(x.node)[0] ?? "")).map((x) => [`${x.owner}.${x.id}`, oneLine(x.name)]));
 export const saidIn = (n: Node): string[] => [n.values ?? n.value].flat().flatMap((v) => (v === undefined || v === null ? [] : [String(v)]));
 
 const DAYS: Record<string, number> = { day: 1, week: 7, month: 30, quarter: 91, year: 365 };
@@ -301,6 +305,33 @@ export function windowDays(filter: unknown): number | null {
     return n.operator === "WithinLast" ? [Number(n.value) * (DAYS[String(n.timeUnit ?? "day").replace(/s$/, "")] ?? Number.NaN)] : [];
   }).filter((d): d is number => d !== null && Number.isFinite(d));
   return found.length ? Math.max(...found) : null;
+}
+
+const MOVES = /^(?:Not)?Within(?:Last|Next)$/;
+/** A list over a window that moves holds other people every day by itself. */
+export const moving = (filter: unknown): boolean => isNode(filter) && (MOVES.test(String(filter.operator)) || [filter.items, filter.condition].flat().some(moving));
+/**
+ * The same filter without the dates that move (`without`), and with any date in their place (`dated`). Who ages out of the
+ * window is still held by both, so a fall in either is somebody's doing. Null when a date stands inside another condition.
+ */
+export function undated(filter: unknown): { without: unknown; dated: unknown } | null {
+  let inside = false;
+  const turned = (x: unknown, drop: boolean): unknown => {
+    if (!isNode(x)) return x;
+    if (MOVES.test(String(x.operator))) {
+      const { value: _value, values: _values, timeUnit: _unit, ...rest } = x;
+      return drop ? undefined : { ...rest, operator: "NotEmpty" };
+    }
+    if (isNode(x.condition) && moving(x.condition)) inside = true;
+    if (!isGroup(x)) return x;
+    // A date that is all a list asks for has nothing to be left without.
+    const either = mode(x) === "or";
+    const items = (x.items as unknown[]).map((i) => turned(i, drop) ?? (either ? turned(i, false) : undefined)).filter((i) => i !== undefined);
+    return items.length ? { ...x, items } : undefined;
+  };
+  const dated = turned(filter, false);
+  const without = turned(filter, true) ?? dated;
+  return inside ? null : { without, dated };
 }
 
 /** A window the name promises and the filter doesn't keep ("Last 90 Days" that looks back a year), in words, or null. */

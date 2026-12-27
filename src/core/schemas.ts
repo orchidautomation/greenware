@@ -1248,6 +1248,10 @@ const mapCut = {
   why: z.string(),
   /** For a field that is asked for everybody but its fine values: the same people by the values it has today. */
   today: z.unknown().optional(),
+  /** The fields its filter asks about, by id, as they were called then: one that is deleted since has no other name. */
+  uses: z.record(z.string(), z.string()).optional(),
+  /** The saved audience this filter was of, which is deleted or says something else since. */
+  was: z.string().optional(),
   /** How many of a recent-wins cut won new business; null when Clay's deals don't say. */
   newBusiness: z.number().int().nonnegative().nullable().optional(),
 };
@@ -1294,6 +1298,8 @@ export const AudienceMapEntry = z
     leaveOut: z.array(z.object({ entry: z.string(), count: z.number().int().nonnegative().nullable() }).strict()).optional(),
     /** An exclusion is everyone on any of these; `cut` is all of them together. */
     parts: z.array(AudienceMapPart).optional(),
+    /** What a person agreed to and Clay refuses now, so it leaves nobody out: said first until they answer. `had` is how many the entry held before. */
+    lost: z.object({ had: z.number().int().nonnegative().nullable(), parts: z.array(z.object({ cut: AudienceMapCut, why: z.string() }).strict()).min(1) }).strict().optional(),
     /** Lists a person let back in, with how many that was when they said so (`count`) and how many it is now. */
     dropped: z.array(refusedCut.extend({ now: z.number().int().nonnegative().nullable().optional() }).strict()).optional(),
     /** What a person answered "none of these" to, so it isn't offered again unless something new turns up. */
@@ -1380,8 +1386,10 @@ export const OptOutItem = z
   })
   .strict();
 export type OptOutItem = z.infer<typeof OptOutItem>;
+/** How many a list over a window that moves holds without its dates, and with any date in their place: what tells people who aged out from people somebody let back in. */
+const Undated = z.object({ without: z.number().int().nonnegative().nullable(), dated: z.number().int().nonnegative().nullable() }).strict();
 /** The same as a person answered it. `shown`: they saw every value it held, so a new one is news. `old`: who a list held before it changed or was deleted, still left out. */
-export const OptOutAnswer = OptOutItem.extend({ out: z.boolean(), old: z.boolean().optional(), shown: z.boolean().optional() }).strict();
+export const OptOutAnswer = OptOutItem.extend({ out: z.boolean(), old: z.boolean().optional(), shown: z.boolean().optional(), undated: Undated.optional() }).strict();
 export type OptOutAnswer = z.infer<typeof OptOutAnswer>;
 const OptOutSizes = z.object({ people: z.number().int().nonnegative().nullable(), companies: z.number().int().nonnegative().nullable() }).strict();
 export const RefusedCut = z.object({ entityType: z.enum(["companies", "people"]), all: z.array(z.string()).min(1) }).strict();
@@ -1400,6 +1408,8 @@ export const OptOuts = z
     last: OptOutSizes.optional(),
     /** How many a filter a person agreed to holds today, where its list or field is gone or isn't what it was. */
     still: z.record(z.string(), z.object({ count: z.number().int().nonnegative().nullable() }).strict()).optional(),
+    /** The same of a list over a window that moves and holds fewer than was agreed, as it is counted without its dates. */
+    undated: z.record(z.string(), Undated).optional(),
     /** What Clay refuses now, of all that is agreed to and all that a play leaves people out by: conditions that stand together, by their keys. One of them in a filter and Clay refuses the whole filter. */
     refused: z.array(RefusedCut).optional(),
     /** Why Clay couldn't be asked that: then what was known stands. */

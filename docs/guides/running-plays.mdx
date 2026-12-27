@@ -202,6 +202,8 @@ Audience map: 4 people you agreed to leave out no longer are: "Do not contact" (
 Audience map: Clay refuses a filter this plan leaves people out by, so it leaves nobody out by it. To plan it again without: gw reject acme/lookalikes --gate B --to plan --comment "leave out never_contact"
 ```
 
+Customers, open deals and people contacted recently work the same way. The line starts with the group, like `Audience map: Customers: 8 companies you agreed to leave out no longer are: …`, and the comment names it: `"leave out customers"`. A plan with the filters the map has now passes its check, and one that still uses the refused filter doesn't. So answer the map first, then plan again.
+
 If Clay can't be read, both gates say that Greenware couldn't check it, and nothing changes. Publish records in `published.json` whom the version it turned on leaves out, so a play that is planned again is still judged by what is live.
 
 They don't block approval.

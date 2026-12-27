@@ -4,13 +4,14 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { audienceMapCommand } from "../src/cli/audience-map.ts";
 import { audienceMapMarkdown, audiencesPart as part, loadAudienceMap, recheckAudienceMap } from "../src/core/audience-map.ts";
-import { fieldTag, markOf, optOutName } from "../src/core/audience-roles.ts";
+import { cutKeys, fieldTag, markOf, optOutName } from "../src/core/audience-roles.ts";
 import { type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import type { AudienceMap } from "../src/core/schemas.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { and, aud, company, deal, fakeWorkspace, type FakeWorkspace, messyWorkspace, person } from "./fake-workspace.ts";
+import { page, runs } from "./exclusion-cases.ts";
 import { factoryAtGateA, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(180_000);
@@ -258,9 +259,10 @@ describe("what a plan owes the map", () => {
       const path = join(dir, "plan.md");
       writeFileSync(path, readFileSync(path, "utf8").replace(/(## Audiences\n+\|.*\n\|.*\n)/, (head) => `${head}${rows.map((x) => `| suppression | ${x.name} | audience.suppression.${x.name.split(": ")[1]} | new | x | no candidate fits: none is saved |\n`).join("")}`));
     };
-    const owed = () => validateStage("plan", dir, f.config).filter((e) => e.includes("audience map"));
+    const errors = () => validateStage("plan", dir, f.config);
+    const owed = () => errors().filter((e) => e.includes("audience map"));
     const shown = () => gateReviewLines(f, loadPlay(f, ref), "A").map((l) => l.text).filter((x) => /this plan|this play may/.test(x));
-    return { f, setMap, edit, put, owed, shown };
+    return { f, setMap, edit, put, owed, errors, shown };
   }
   /** A suppression audience as a plan has to have it: in prereqs.json, and in a row of plan.md. */
   const row = (entityType: string, filter: unknown, name: string) => ({ entityType, name: `[GREENWARE] p-01: ${name}`, description: "Who this play leaves out", role: "suppression", query: `count from ${entityType}`, filter, expectedCount: "x" });
@@ -283,6 +285,20 @@ describe("what a plan owes the map", () => {
     expect([owed(), shown()]).toEqual([[], []]);
   });
 
+  test("a plan that leaves customers out by a filter Clay refuses now fails, and one with the filters the map has then passes", async () => {
+    const { setMap, put, edit, owed, errors } = await waiting();
+    const refused = () => errors().filter((e) => e.includes("Clay refuses now"));
+    setMap(MAP);
+    put(row("companies", CUST, "customers"), row("people", NEVER, "never"));
+    expect([owed(), refused()]).toEqual([[], []]);
+    const customers = MAP.entries[0]!;
+    const optOuts = { items: [], unread: [], totals: { people: 100, companies: 50 }, refused: [{ entityType: "companies" as const, all: cutKeys(CUST) }] };
+    setMap({ ...MAP, optOuts, entries: [{ ...customers, cut: null, parts: undefined, lost: { had: 40, parts: [{ cut: customers.cut!, why: "is refused by Clay now" }] } }, MAP.entries[1]!] });
+    expect([owed(), refused()]).toEqual([[], [expect.stringContaining("The plan leaves companies out by a filter that Clay refuses now: ")]]);
+    edit((p) => { p.audiences = (p.audiences as Array<{ name: string }>).filter((x) => !x.name.endsWith(": customers")); });
+    expect([owed(), refused()]).toEqual([[], []]);
+  });
+
   test("a stated reason settles it, and Gate A shows the reason with the number; a filler reason doesn't", async () => {
     const { setMap, edit, owed, shown } = await waiting();
     setMap(MAP);
@@ -302,5 +318,94 @@ describe("what a plan owes the map", () => {
     const wider = cut("people", { type: "GroupOp", combinationMode: "Or", items: [...NEVER.items, person("audf_unsub", "True")] }, 37, "on any of these");
     setMap({ ...MAP, entries: [MAP.entries[0]!, { ...confirmed("never_contact", wider), parts: [{ cut: cut("people", NEVER, 12, "Do Not Contact is true"), alone: 12 }, { cut: cut("people", and(person("audf_unsub", "True")), 25, "Unsubscribed is true"), alone: 25 }] }] });
     expect(shown()).toEqual(['Audience map: this plan doesn\'t leave out never contact: 25 people. To leave them out: gw reject acme/p-01 --gate A --to plan --comment "leave out never_contact"']);
+  });
+});
+
+describe("what Clay refuses, in any group", () => {
+  /** Customers by two lists on fields of their own, which don't say it by name. */
+  async function twoLists() {
+    const w = messyWorkspace({ audiences: [aud("a", "Paying", and(company("audf_region", "Equal", "EU"))), aud("b", "Partners", and(company("audf_arm", "Equal", "yes")))] });
+    for (const r of w.records.companies) Object.assign(r, { deals: [], fields: { ...r.fields, audf_arm: r.id > 25 ? "yes" : "no", audf_cust: false } });
+    const { f, cleanup } = tempFactory();
+    undo.push(cleanup);
+    const clay = fakeWorkspace(f.root, w);
+    process.env.GW_CLAY_BIN = clay.bin;
+    f.config.clay = "live";
+    await part.collect(f, loadClient(f, "acme"));
+    const yes = (said: Record<string, string> = {}) => part.accept(f, "acme", { expect: part.section(f, "acme")!.hash, ...said }, "dana");
+    yes({ customers: "only audseg_a; also audseg_b" });
+    const customers = () => loadAudienceMap(f, "acme")!.entries.find((e) => e.key === "customers")!;
+    const fact = () => part.section(f, "acme")!.facts.find((x) => x.key === "customers")!;
+    return { f, clay, yes, customers, fact };
+  }
+
+  test("each lost list stays named until somebody speaks of it, and one that Clay takes again is back without a question", async () => {
+    const { f, clay, yes, customers, fact } = await twoLists();
+    const held = customers().cut!.count;
+    clay.edit((w) => { w.refuses = ["audf_region", "audf_arm"]; });
+    await recheckAudienceMap(f, "acme", {});
+    expect([customers().cut, customers().lost!.parts.length, fact().state]).toEqual([null, 2, "proposed"]);
+    expect(fact().says).toContain('Accept the map again, or answer "without Paying; without Partners", only if letting them go is right');
+    yes({ customers: "without Partners" });
+    expect([customers().lost!.parts.map((p) => p.cut.source), fact().state]).toEqual([[{ kind: "audience", id: "audseg_a", name: "Paying" }], "proposed"]);
+    clay.edit((w) => { w.refuses = ["audf_arm"]; });
+    await recheckAudienceMap(f, "acme", {});
+    expect([customers().lost, customers().flag, customers().cut!.count, fact().state]).toEqual([undefined, undefined, 15, "confirmed"]);
+    expect(held).toBeGreaterThan(15);
+  });
+
+  test("a saved audience Clay refuses can't be named as the answer", async () => {
+    const { f, clay, yes } = await twoLists();
+    clay.edit((w) => { w.audiences.push(aud("c", "Resellers", and(company("nosuch", "True")))); });
+    await recheckAudienceMap(f, "acme", {});
+    expect(() => yes({ customers: "also Resellers" })).toThrow('"Resellers" can\'t be left out: Clay refuses its filter now');
+  });
+
+  test("an entry that is no group's says so too, and is no source while Clay refuses its filter", async () => {
+    const w = messyWorkspace({ audiences: [aud("wins", "Fresh logos", and(deal("is_won", "True"), deal("close_date", "WithinLast", 30, "day")))] });
+    const { f, cleanup } = tempFactory();
+    undo.push(cleanup);
+    const clay = fakeWorkspace(f.root, w);
+    process.env.GW_CLAY_BIN = clay.bin;
+    f.config.clay = "live";
+    await part.collect(f, loadClient(f, "acme"));
+    part.accept(f, "acme", { expect: part.section(f, "acme")!.hash }, "dana");
+    clay.edit((x) => { x.fields.deals = x.fields.deals!.filter((y) => y.id !== "close_date"); });
+    await recheckAudienceMap(f, "acme", {});
+    const fact = part.section(f, "acme")!.facts.find((x) => x.key === "recent_wins")!;
+    expect([fact.state, fact.says]).toEqual(["gap", 'Recent wins: can\'t be used now. Clay refuses the filter of "Fresh logos" now: "Close Date" is no longer in Clay.']);
+  });
+
+  test("two groups lost at once: each has its own first line, the command to plan again names both, and the page prints what lets each one go", async () => {
+    const w = messyWorkspace({ audiences: [] });
+    w.fields.deals = w.fields.deals!.filter((x) => x.id === "is_closed");
+    const { f, cleanup } = tempFactory();
+    undo.push(cleanup);
+    const clay = fakeWorkspace(f.root, w);
+    process.env.GW_CLAY_BIN = clay.bin;
+    f.config.clay = "live";
+    await part.collect(f, loadClient(f, "acme"));
+    part.accept(f, "acme", { expect: part.section(f, "acme")!.hash, never_contact: "none: nobody opted out" }, "dana");
+    const cuts = () => loadAudienceMap(f, "acme")!.entries.filter((e) => ["customers", "open_deals"].includes(e.key));
+    const play = createPlay(f, "acme", "x", { id: "p" });
+    savePlay(f, { ...loadPlay(f, play), deliverable: "workflow", stage: "build", status: "ready" });
+    writeFileSync(join(playDir(f, play), "plan.md"), "# Plan\n\n## Audiences\n\n| Role | Audience |\n|---|---|\n| suppression | `[GREENWARE] customers` |\n| suppression | `[GREENWARE] open_deals` |\n");
+    writeFileSync(join(playDir(f, play), "prereqs.json"), JSON.stringify({ fields: [], audiences: cuts().map((e) => ({ name: `[GREENWARE] ${e.key}`, entityType: "companies", description: "Who is left out", query: "count from companies", filter: e.cut!.filter })) }));
+    clay.edit((x) => {
+      x.fields.companies = x.fields.companies!.filter((y) => y.id !== "audf_cust");
+      x.fields.deals = [];
+    });
+    await recheckAudienceMap(f, "acme", {});
+    const lines = gateReviewLines(f, loadPlay(f, play), "B").filter((l) => l.text.startsWith("Audience map:"));
+    expect(lines.slice(0, 2).map((l) => [l.tone, l.text])).toEqual([
+      ["bad", expect.stringContaining('Audience map: Customers: 8 companies you agreed to leave out no longer are: the field "Active Customer" (8 companies) is no longer in Clay, so it leaves nobody out. ')],
+      ["bad", expect.stringContaining("Audience map: Open deals: 3 companies you agreed to leave out no longer are: ")],
+    ]);
+    expect(lines.map((l) => l.text).join("\n")).toContain('gw reject acme/p --gate B --to plan --comment "leave out customers and open_deals"');
+    const found = (await page(f)).map((l) => l.trim()).filter((l) => l.includes("--accept") && l.includes("=without "));
+    expect(["customers", "open_deals"].map((key) => found.filter((l) => l.includes(`${key}=without `)).length)).toEqual([1, 1]);
+    // One yes takes every recommendation, so it lets both go, as each line says.
+    await runs(f, found[1]!);
+    expect(cuts().map((e) => [e.lost, e.cut])).toEqual([[undefined, null], [undefined, null]]);
   });
 });

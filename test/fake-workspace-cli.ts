@@ -9,6 +9,7 @@ const flag = (name: string) => (args.includes(`--${name}`) ? args[args.indexOf(`
 const ok = (v: unknown): never => (console.log(JSON.stringify(v)), process.exit(0));
 const fail = (exit: number, code: string, message: string): never => (console.error(JSON.stringify({ error: { code, message } })), process.exit(exit));
 if (state.fails?.some((x) => args.join(" ").includes(x))) fail(5, "rate_limited", "Clay is busy");
+for (const x of state.answers ?? []) if (args.join(" ").includes(x.to)) fail(x.exit, x.code, x.message);
 if (state.down) fail(4, "network_error", "Clay can't be reached");
 
 type Node = { type: string; combinationMode?: string; items?: Node[]; dataPath?: string[]; operator?: string; value?: unknown };

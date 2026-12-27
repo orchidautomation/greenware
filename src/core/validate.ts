@@ -30,7 +30,7 @@ import type { z } from "zod";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { AUDIENCES_FILE, validateAudienceResolution } from "./audience-resolution.ts";
 import { recipeCitationErrors } from "./audience-recipes.ts";
-import { type Applied, debtError, owedExclusions } from "./audience-exclusions.ts";
+import { type Applied, debtError, owedExclusions, refusedErrors } from "./audience-exclusions.ts";
 import { mapIn } from "./audience-roles.ts";
 import { Assertion, type AudienceResolution, AudienceResolutionSchema, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification, type WorkspaceFacts } from "./schemas.ts";
 
@@ -1110,7 +1110,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       checkAudiencePlan(dir, errors, prereqs);
       if (prereqs && existsSync(join(dir, "plan.md"))) {
         const facts = readWorkspaceFacts(contextWorkspace(dir));
-        errors.push(...owedExclusions(mapIn(dir), planApplies(dir, facts, prereqs)).map((d) => debtError(d, planDescribesData(dir) ? "data plan" : "plan")));
+        const [map, applied] = [mapIn(dir), planApplies(dir, facts, prereqs)];
+        errors.push(...refusedErrors(map, applied, "The plan"), ...owedExclusions(map, applied).map((d) => debtError(d, planDescribesData(dir) ? "data plan" : "plan")));
       }
       checkInPlaceUpdates(dir, errors, prereqs);
       if (prereqs) errors.push(...sharedFilterErrors(prereqs, play), ...fieldFilterErrors(prereqs), ...checkFieldMap(dir, prereqs));

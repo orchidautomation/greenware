@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { completeAudienceResolution, takeBackAudienceResolution, validateAudienceResolution } from "../src/core/audience-resolution.ts";
-import { asideReason, covers, type FieldNames, readFilter } from "../src/core/audience-roles.ts";
+import { asideReason, covers, type FieldNames, moving, readFilter, undated } from "../src/core/audience-roles.ts";
 import type { AudienceMap, WorkspaceAudience, WorkspaceFacts } from "../src/core/schemas.ts";
 import { audienceResolutionInputs } from "../src/core/validate.ts";
 import { and, company, deal, person } from "./fake-workspace.ts";
@@ -231,4 +231,19 @@ test("a list under an operator that Clay's help gives one value is never said to
   expect(covers([email("NotEqual", "c")], both)).toBe(true);
   for (const wide of [email("Equal", ["a", "b"]), email("NotEqual", ["c"]), email("NotEqual", ["c", "d"])]) expect(covers([wide], both)).toBe(false);
   expect(covers([email("NotEmpty", undefined)], email("Equal", ["a"]))).toBe(false);
+});
+
+test("a list over a window is asked without its date and for whoever has one, and says so where a date can't be taken out", () => {
+  const p = (id: string, operator: string, value?: unknown) => ({ type: "BinOp", key: id, dataPath: ["contact_entity_field_values", "field", id], operator, ...(value === undefined ? {} : { value }) });
+  const lately = { ...p("last", "WithinLast", 365), timeUnit: "day" };
+  const some = p("last", "NotEmpty");
+  const group = (combinationMode: string, ...items: unknown[]) => ({ type: "GroupOp", combinationMode, items });
+  const code = p("stage", "Equal", "Code 9");
+  expect(undated(group("And", code, lately))).toEqual({ without: group("And", code), dated: group("And", code, some) });
+  // A date that is all there is has nothing to be left without, alone or as one of several ways in.
+  expect(undated(group("And", lately))).toEqual({ without: group("And", some), dated: group("And", some) });
+  expect(undated(group("Or", code, group("And", lately)))).toEqual({ without: group("Or", code, group("And", some)), dated: group("Or", code, group("And", some)) });
+  const activity = { type: "BinOp", dataPath: ["activities"], operator: "AnyItem", condition: group("And", { type: "BinOp", dataPath: ["activity_timestamp"], operator: "WithinLast", value: 30, timeUnit: "day" }) };
+  expect([moving(activity), undated(group("And", code, activity))]).toEqual([true, null]);
+  expect(["WithinLast", "NotWithinLast", "WithinNext", "NotWithinNext", "After", "NotEmpty"].map((x) => moving(group("And", p("last", x))))).toEqual([true, true, true, true, false, false]);
 });

@@ -8,13 +8,13 @@
  * Greenware's guess (opt-out-words.ts) orders that list and preselects from it. Until a person answers, what is preselected is
  * left out. Reading Clay is audience-map.ts's; everything here is rules.
  */
-import { type Applied, apart, exactly, noneWhy, quoted, type Reader, records, saysYes, together } from "./audience-exclusions.ts";
-import { asksOf, conjuncts, covers, type FieldNames, filterKey, optOutField, optOutName, picks, PLAIN_NO, readFilter, refuses, ROLE_TITLES, saidIn, windowMismatch } from "./audience-roles.ts";
+import { type Applied, apart, AS_SHOWN, exactly, noneWhy, quoted, type Reader, records, saysYes, together } from "./audience-exclusions.ts";
+import { asksOf, conjuncts, covers, cutKeys, disjuncts, type FieldNames, filterKey, moving, optOutField, optOutName, picks, PLAIN_NO, readFilter, refuses, ROLE_TITLES, saidIn, usesOf, windowMismatch } from "./audience-roles.ts";
 import type { FactoryError } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { saysOptOut, spaced } from "./opt-out-words.ts";
 import { oneLine } from "./reasons.ts";
-import type { AudienceMapCut, AudienceMapEntry, AudienceMapPart, OptOutAnswer, OptOutItem, OptOuts, OptOutValue, WorkspaceAudience } from "./schemas.ts";
+import type { AudienceMap, AudienceMapCut, AudienceMapEntry, AudienceMapPart, OptOutAnswer, OptOutItem, OptOuts, OptOutValue, WorkspaceAudience } from "./schemas.ts";
 
 type Entity = OptOutItem["entityType"];
 type Value = OptOutValue["value"];
@@ -69,7 +69,7 @@ export function audienceItem(a: WorkspaceAudience, entityType: Entity, names: Fi
   return {
     id: a.id, kind: "audience", entityType, name: oneLine(a.name), count: a.count ?? null, guess,
     ...(stale ? { failed: "how many are on it couldn't be read" } : {}),
-    ...(a.filter ? { filter: a.filter, says: readFilter(a.filter, entityType, names).says, uses: Object.fromEntries(asks.map((x) => [`${x.owner}.${x.id}`, oneLine(x.name)])) } : { failed: "its filter couldn't be read" }),
+    ...(a.filter ? { filter: a.filter, says: readFilter(a.filter, entityType, names).says, uses: usesOf(a.filter, entityType, names) } : { failed: "its filter couldn't be read" }),
   };
 }
 
@@ -174,8 +174,6 @@ const shown = (values: OptOutValue[], gate = false) => {
   const said = list(by.slice(0, most).map((v) => (gate ? `${cutTo(v.value, 40)} (${n(v.count)})` : valueSays(v))));
   return by.length > most ? `${said}, and ${n(by.length - most)} more${gate ? "" : ` values (${n(by.slice(most).reduce((k, v) => k + v.count, 0))})`}` : said;
 };
-/** A list over a window that moves holds other people every day by itself. */
-const moving = (filter: unknown) => /"operator":"(?:Not)?Within(?:Last|Next)"/.test(JSON.stringify(filter ?? null));
 /** Half as many again, or somebody on a list that was empty. */
 const grew = (was: number | null, now: number | null, out: boolean) => was !== null && now !== null && ((!out && was === 0 && now > 0) || (now - was >= 5 && now >= was * 1.5));
 
@@ -239,7 +237,8 @@ function changes(was: OptOutAnswer, now: OptOutItem, gate = false): { said: stri
   const renamed = was.name !== now.name;
   if (renamed) said.push(`it is called ${quoted(now.name)} now`);
   const uses = Object.entries(now.uses ?? {}).filter(([id, name]) => was.uses?.[id] !== undefined && was.uses[id] !== name);
-  for (const [id, name] of uses) said.push(`the field ${quoted(was.uses![id]!)} its filter asks about is called ${quoted(name)} now`);
+  // A field that is gone has no name any more, only its id.
+  for (const [id, name] of uses) said.push(`the field ${quoted(was.uses![id]!)} its filter asks about is ${id.slice(id.indexOf(".") + 1) === name ? "no longer in Clay" : `called ${quoted(name)} now`}`);
   // Nothing in its name makes it one, so a person mapped it (fields.yaml).
   const mapped = !was.out && now.kind === "field" && now.guess === "out" && was.guess !== "out" && optOutField(now.name) !== "yes";
   if (mapped) said.push('it is mapped to "do not contact" now');
@@ -275,10 +274,10 @@ const cutShort = (i: OptOutItem, out: boolean): boolean => Boolean(i.partly) && 
 const unreadable = (o: OptOuts, i: OptOutItem): boolean => Boolean(i.failed) || o.unread.some((l) => l.entityType === i.entityType && l.kind === i.kind);
 const listSays = (l: OptOuts["unread"][number]) => `the ${l.entityType === "people" ? "people" : "company"} ${l.kind === "field" ? "fields" : "audiences"}`;
 
-/** Whom the client leaves out now, and what a person has yet to see. `broken`: what they agreed to and Clay can't be asked for any more. */
-export function standing(o: OptOuts): { outs: Out[]; news: News[]; broken: ReadonlySet<string> } {
+/** Whom the client leaves out now, and what a person has yet to see. `broken`: what they agreed to and Clay can't be asked for any more. `fell`: the lists over a window that moves that hold fewer than was agreed. */
+export function standing(o: OptOuts): { outs: Out[]; news: News[]; broken: ReadonlySet<string>; fell: Asked[] } {
   const usable = (i: OptOutItem) => holdsNobody(i) === null;
-  if (!o.settled) return { outs: o.items.filter((i) => i.guess !== "rest" && usable(i)).map((item) => ({ item, filter: filterOf(item) })), news: [], broken: new Set() };
+  if (!o.settled) return { outs: o.items.filter((i) => i.guess !== "rest" && usable(i)).map((item) => ({ item, filter: filterOf(item) })), news: [], broken: new Set(), fell: [] };
   const outs: Out[] = [];
   const news: News[] = o.unread.map((l) => ({ key: listKey(l), says: `${listSays(l)} couldn't be read, so nothing new in them is known`, first: true, unread: true as const }));
   const was = new Map(o.settled.items.filter((s) => !s.old && (!blind(s) || o.items.some((i) => letGo(o, i) && itemKey(i) === itemKey(s)))).map((s) => [itemKey(s), s]));
@@ -287,8 +286,24 @@ export function standing(o: OptOuts): { outs: Out[]; news: News[]; broken: Reado
   const broken = new Set<string>();
   /** Each list and field that holds fewer than when it was agreed. Nobody a person agreed to leave out is let back in without a word. */
   const lost: string[] = [];
-  const holdsFewer = (s: OptOutItem, had: number | null, has: number | null) => {
-    if (had !== null && has !== null && has < had) lost.push(`${called(s)} holds ${n(has)} now, and held ${n(had)} when it was agreed`);
+  const fell: Asked[] = [];
+  /** Those of them that only have people ageing out of their window. */
+  const aged: OptOutItem[] = [];
+  const holdsFewer = (answer: OptOutAnswer, filter: unknown, has: number | null) => {
+    const had = leaves(answer);
+    if (had === null || has === null || has >= had) return;
+    const says = `${called(answer)} holds ${n(has)} now, and held ${n(had)} when it was agreed`;
+    if (!moving(filter)) return void lost.push(says);
+    const key = itemKey(answer);
+    fell.push({ key, entityType: answer.entityType, filter });
+    // Nobody left on it is told however it came about.
+    if (!has) return void lost.push(says);
+    const [was, is] = [answer.undated, o.undated?.[key]];
+    const less = (["without", "dated"] as const).map((k) => (typeof was?.[k] === "number" && typeof is?.[k] === "number" ? is[k] < was[k] : null));
+    if (less[0]) lost.push(`${says}, and fewer without its date as well: ${n(is!.without!)}, and ${n(was!.without!)} then`);
+    else if (less[1]) lost.push(`${says}, and fewer of them have a date: ${n(is!.dated!)}, and ${n(was!.dated!)} then`);
+    else if (less.includes(null)) lost.push(`${says}; couldn't check whether these only aged out`);
+    else aged.push(answer);
   };
   const nows = byKey(o);
   /** Why Clay refuses the filter of a list, where the reason can be seen: a field it asks about is gone. */
@@ -308,10 +323,12 @@ export function standing(o: OptOuts): { outs: Out[]; news: News[]; broken: Reado
     const still = o.still?.[key];
     const takes = (filter: unknown) => Boolean(filter) && !refuses(o.refused, s.entityType, filter);
     // Who a list held before it changed is an item of its own, with its own id to name it by.
-    const before = (): Out => ({ item: old ? s : { ...s, filter: agreed, id: `was-${sha256([key, filterKey(agreed)]).slice(0, 8)}` }, filter: agreed, old: true });
+    const before = (): Out => ({ item: old ? { ...s, count: still?.count ?? s.count } : { ...s, count: still?.count ?? s.count, filter: agreed, id: `was-${sha256([key, filterKey(agreed)]).slice(0, 8)}` }, filter: agreed, old: true });
     // Of a field that is gone Clay may also just say that nobody has it.
     const asBefore = needed && takes(agreed) && !(s.kind === "field" && !old && !now && (!still || still.count === 0));
     const size = leaves(s) === null ? "not counted" : records(leaves(s)!, s.entityType);
+    // A dropdown nobody has a value in any more: there is nothing to ask for, and nothing Clay refused.
+    if (s.kind === "field" && !old && now && !now.unlisted && !today && !agreed) continue;
     if (takes(today)) outs.push({ item: item!, filter: today });
     if (asBefore) outs.push(s.kind === "field" && now?.unlisted ? { item: { ...item!, ...(s.values ? { values: s.values } : {}) }, filter: agreed } : before());
     else if (!takes(today) && takes(plain)) {
@@ -324,10 +341,8 @@ export function standing(o: OptOuts): { outs: Out[]; news: News[]; broken: Reado
     } else if (needed && agreed) lost.push(`${called(s)} (${size}) can't be asked for as it was agreed, which Clay refuses now${because(s)}, so only who is on it today is left out`);
     if (broken.has(key)) continue;
     if (s.kind === "audience" && !old && (!now || holdsNobody(now)) && !now?.failed) news.push({ key, says: `${called(s)}: ${now ? holdsNobody(now) : "it is no longer in Clay"}; who it held (${sizeOf(s)}) stays left out`, first: true });
-    // Whoever ages out of a window that moves was never let back in by anybody.
-    if (moving(agreed)) continue;
     const holds = asBefore ? (still?.count ?? null) : s.kind === "audience" ? (now?.failed ? null : (now?.count ?? null)) : leaves(item ?? s);
-    holdsFewer(s, leaves(s), holds);
+    holdsFewer(answer, agreed, holds);
   }
   for (const now of o.items) {
     const key = itemKey(now);
@@ -377,19 +392,18 @@ export function standing(o: OptOuts): { outs: Out[]; news: News[]; broken: Reado
     news.push({ key: "values", fields: quiet.map((x) => x.key), first: false, says: say(quiet), short: say(quiet.map((x) => ({ name: x.name, says: x.short }))) });
   }
   // Fewer in all, whichever list or field it comes from. What is new since isn't counted in it.
-  const window = (t: Entity) => outs.some((x) => !x.fresh && x.item.entityType === t && moving(x.filter));
   const fewer = (["people", "companies"] as const).flatMap((t) => {
     const [had, has] = [(broken.size ? o.last?.[t] : null) ?? o.settled!.leaves?.[t] ?? null, o.leaves?.[t] ?? null];
-    return had !== null && has !== null && has < had && (lost.length || !window(t)) ? [{ t, by: had - has }] : [];
+    return had !== null && has !== null && has < had && (lost.length || !aged.some((x) => x.entityType === t)) ? [{ t, by: had - has }] : [];
   });
   if (lost.length || fewer.length) {
     const who = fewer.length ? `${list(fewer.map(({ t, by }) => records(by, t)))} you agreed to leave out no longer ${fewer.length === 1 && fewer[0]!.by === 1 ? "is" : "are"}` : broken.size ? "Part of what you agreed to leave out no longer works" : "Some of what you agreed to leave out holds fewer than it did";
-    news.push({ key: "lost", first: true, lost: true, says: `${who}: ${lost.length ? lost.join("; ") : "the lists and fields you agreed to hold fewer in all"}. ${broken.size ? 'To keep leaving them out, save an audience in Clay that holds them and answer "also <its name>". ' : ""}Accept the map again only if ${broken.size ? "letting them go" : "that"} is right` });
+    news.push({ key: "lost", first: true, lost: true, says: `${who}: ${lost.length ? lost.join("; ") : "the lists and fields you agreed to hold fewer in all"}${lost.length && aged.length ? `; some of these may only have aged out of ${list(aged.map(called))}` : ""}. ${broken.size ? 'To keep leaving them out, save an audience in Clay that holds them and answer "also <its name>". ' : ""}Accept the map again only if ${broken.size ? "letting them go" : "that"} is right` });
   }
   if (o.unchecked) news.push({ key: "unchecked", first: true, unread: true, says: `couldn't check whether Clay still takes what was agreed (${o.unchecked}), so it stands as it was` });
   // What can be cut to a number comes last.
   const rank = (x: News) => (x.lost ? 0 : x.key === "unchecked" ? 1 : x.first ? 2 : 3);
-  return { outs, news: news.sort((a, b) => rank(a) - rank(b)), broken };
+  return { outs, news: news.sort((a, b) => rank(a) - rank(b)), broken, fell };
 }
 
 // Whom that leaves out ------------------------------------------------------------------------------------------------------
@@ -432,7 +446,7 @@ export function optOutEntries(o: OptOuts, reader: Reader, names: FieldNames, sav
 
 // Saying it ------------------------------------------------------------------------------------------------------------------
 
-export const AS_SHOWN = "right as shown";
+export { AS_SHOWN };
 const sizeOf = (i: OptOutItem) => (i.count === null ? "not counted" : records(i.count, i.entityType));
 
 /** What it is and how many, in brackets behind its name. */
@@ -624,12 +638,27 @@ export function todayOnlySays(o: OptOuts): string[] {
 export const optOutLost = (o: OptOuts): string | null => standing(o).news.find((x) => x.lost)?.says ?? null;
 /** That Clay couldn't be asked whether it still takes what was agreed. */
 export const optOutUnchecked = (o: OptOuts): string | null => standing(o).news.find((x) => x.key === "unchecked")?.says ?? null;
-/** Whether a plan, or what was published, leaves people out by something that leaves nobody out now: a filter Clay refuses, or a saved list that is gone and that no older filter stands in for. */
-export function usesRefused(o: OptOuts | undefined, applied: Applied): boolean {
-  if (!o) return false;
+/** The map's entries whose agreed filters Clay refuses, with each of those filters and the saved audience it was of. */
+const refusedOf = (map: AudienceMap): Array<{ key: string; entityType: string; filter: unknown; id?: string }> => {
+  const o = map.optOuts;
+  if (!o) return [];
   const { broken } = standing(o);
-  const no = (x: { entityType?: string; filter?: unknown }) => Boolean(x.entityType && x.filter && refuses(o.refused, x.entityType, x.filter));
-  return applied.filters.some(no) || (applied.gone ?? []).some((x) => no(x) || (["people", "companies"] as const).some((entityType) => broken.has(itemKey({ entityType, kind: "audience", id: x.id }))));
+  const opted = filtersOf(o).filter((x) => broken.has(x.key) || refuses(o.refused, x.entityType, x.filter)).map((x) => ({ key: x.entityType === "people" ? "never_contact" : "never_contact_companies", entityType: x.entityType, filter: x.filter, id: x.key.split(":").slice(2).join(":") }));
+  return [...opted, ...map.entries.flatMap((e) => (e.lost?.parts ?? []).map(({ cut }) => ({ key: e.key, entityType: cut.entityType, filter: cut.filter, id: cut.source.kind === "audience" ? cut.source.id : cut.was })))];
+};
+/**
+ * Whether a plan, or what was published, leaves people out by something that leaves nobody out now, whatever group it is of: a
+ * filter Clay refuses, or a saved list that is gone and that no older filter stands in for. Then the groups that is, by their
+ * keys, as far as the map still has them. Null when it doesn't.
+ */
+export function usesRefused(map: AudienceMap, applied: Applied): string[] | null {
+  const refused = map.optOuts?.refused;
+  const of = refusedOf(map);
+  const no = (x: { entityType?: string; filter?: unknown }) => Boolean(x.entityType && x.filter && refuses(refused, x.entityType, x.filter));
+  const used = [...applied.filters.filter(no), ...(applied.gone ?? []).filter((x) => no(x) || of.some((y) => y.id === x.id))];
+  const parts = (y: (typeof of)[number]) => disjuncts(y.filter).filter((d) => refuses(refused, y.entityType, d)).map((d) => ({ entityType: y.entityType as Entity, all: cutKeys(d) }));
+  const shared = (x: (typeof used)[number], y: (typeof of)[number]) => (x.id !== undefined && x.id === y.id) || (x.entityType === y.entityType && refuses(parts(y), y.entityType, x.filter));
+  return used.length ? [...new Set(of.filter((y) => used.some((x) => shared(x, y))).map((y) => y.key))] : null;
 }
 const BRACKETS = "A number in brackets is how many people or companies that is.";
 

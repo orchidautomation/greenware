@@ -20,6 +20,8 @@ export interface FakeWorkspace {
   unlisted?: string[];
   /** Fields that are listed, and that Clay refuses in every filter. */
   refuses?: string[];
+  /** What Clay answers every call that has `to` in it: its exit code and its words. */
+  answers?: { to: string; exit: number; code: string; message: string }[];
   /** How Clay takes a condition that asks whether a value "isn't null", where it isn't as "is filled in". */
   notNull?: "refused" | "nobody";
 }
