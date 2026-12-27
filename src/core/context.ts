@@ -5,10 +5,10 @@ import { KNOWLEDGE_DIR } from "../runner/prompt.ts";
 import { snapshotBlueprints } from "./blueprints.ts";
 import { clayConfigHome, clientDir, type Factory, loadClient } from "./factory.ts";
 import { RECIPES_FILE, writeRecipesContext } from "./audience-recipes.ts";
-import { writeAtomic, writeJson } from "./fsutil.ts";
+import { writeJson } from "./fsutil.ts";
 import { goldIndex } from "./gold.ts";
 import { playDir } from "./play.ts";
-import { wholePlan } from "./plan-people.ts";
+import { AUDIENCES_FILE, wholeTargets } from "./audience-resolution.ts";
 import { holdsMarker } from "./private-data.ts";
 import { readWorkspaceFacts, workspaceRulesMarkdown } from "./workspace.ts";
 import type { PlayState } from "./schemas.ts";
@@ -73,8 +73,11 @@ export function prepareStageContext(f: Factory, play: PlayState, opts: { include
   const facts = readWorkspaceFacts(join(src, "workspace.json"));
   if (facts && holdsMarker(readFileSync(join(src, "workspace.json"), "utf8"))) writeJson(join(dirs.client, "workspace.json"), facts);
   writeRecipesContext(f, play.client, join(dirs.client, RECIPES_FILE));
-  // Plan reads its own files whole, in place (engine.ts).
-  if (play.stage !== "plan") for (const { name, text } of wholePlan(playDir(f, play))) writeAtomic(join(root, "plan", name), text, 0o600);
+  const { whole } = play.stage === "research" ? { whole: null } : wholeTargets(playDir(f, play));
+  if (whole) {
+    mkdirSync(join(root, "research"), { recursive: true });
+    writeJson(join(root, "research", AUDIENCES_FILE), whole);
+  }
   writeFileSync(join(dirs.client, "workspace-rules.md"), workspaceRulesMarkdown(facts, play.client));
   cpSync(KNOWLEDGE_DIR, dirs.knowledge, { recursive: true });
   const skills = opts.officialSkills ?? CLAY_SKILLS;

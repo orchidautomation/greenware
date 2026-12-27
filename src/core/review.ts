@@ -24,8 +24,8 @@ import { casesCoverSignal, personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
+import { namedIn } from "./kept-filter.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
-import { hiddenPeople, readPlan } from "./plan-people.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
@@ -101,10 +101,14 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   const lines: ReviewLine[] = [{ text: "Approving Gate A creates, in the client's Clay workspace (prereqs.json):", tone: "heading" }];
   lines.push({ text: `  ${prereqs.fields.length} field${prereqs.fields.length === 1 ? "" : "s"}${prereqs.fields.length ? `: ${names(prereqs.fields)}` : ""}` });
   lines.push({ text: `  ${prereqs.audiences.length} saved audience${prereqs.audiences.length === 1 ? "" : "s"}${prereqs.audiences.length ? `: ${prereqs.audiences.map((a) => `${a.name}${a.role ? ` (${a.role})` : ""}${a.id ? ` [existing ${a.id}: not created; changed only with --update-audience]` : ""}`).join(", ")}` : ""}` });
-  // Whole, never cut: the files count them, so this is where the person sees who the plan they approve names.
-  const people = hiddenPeople(playDir(f, play));
-  if (people.length) lines.push({ text: "  people the plan names, counted in its files because git keeps those:", tone: "heading" });
-  for (const x of people) lines.push({ text: `    ${x.file}, ${x.what}: ${x.said ?? "not on this machine, so approving is refused"}`, tone: x.said ? undefined : "bad" });
+  // Whole, never cut: approving is what reaches these people, or leaves them out.
+  for (const a of prereqs.audiences) {
+    const { reached: on, leftOut: off } = namedIn(a.filter);
+    const role = a.role ?? a.key?.split(".")[1];
+    // Who is on a suppression audience is who the play leaves out, and who is held waits.
+    const said: Array<[string, string[]]> = role === "suppression" ? [["left out", on], ["not left out by it", off]] : role === "held" ? [["held, not reached", on], ["not held", off]] : [["reached", on], ["left out", off]];
+    for (const [what, who] of said) if (who.length) lines.push({ text: `    ${a.name}${role ? ` (${role})` : ""}, ${what}: ${who.join(", ")}` });
+  }
   if (prereqs.records.length) lines.push({ text: `  reads ${prereqs.records.length} named record${prereqs.records.length === 1 ? "" : "s"}: ${prereqs.records.map((r) => `${r.key}=${r.recordId}`).join(", ")}` });
   if (prereqs.existingTables.length) {
     lines.push({ text: "  uses existing tables; each use needs the person's own OK, named exactly in --allow-table:", tone: "warn" });
@@ -202,7 +206,7 @@ function signalEventLines(f: Factory, play: PlayState): ReviewLine[] {
     { text: `  ${signalEventCommand(ref)}${required ? `   then: gw retry ${ref}` : ""}` },
     { text: `  <file> holds one event or an array: [{"fields": {"recordId": 101, "domain": "…"}, "signal": {"type": "${type}", "…": "…"}}]`, tone: "dim" },
   ];
-  const planText = existsSync(join(dir, "plan.md")) ? readPlan(join(dir, "plan.md")) : "";
+  const planText = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
   const golden = standardsIn(dir).filter((s) => s.golden.length && standardApplies(planText, s.key))
     .map((s) => `${s.golden.map((g) => `${g.entityType} ${g.recordId}`).join(", ")} (std:${s.key})`);
   if (required && golden.length) lines.push({ text: `  include an event for each golden record: ${golden.join("; ")}`, tone: "warn" });
@@ -233,7 +237,7 @@ function answerLines(f: Factory, play: PlayState): ReviewLine[] {
   const end = spec.findIndex((l, i) => i > at && /^## /.test(l));
   const assumptions = at < 0 ? [] : spec.slice(at + 1, end < 0 ? undefined : end);
   const planPath = join(playDir(f, play), "plan.md");
-  const plan = existsSync(planPath) ? readPlan(planPath).split("\n") : null;
+  const plan = existsSync(planPath) ? readFileSync(planPath, "utf8").split("\n") : null;
   const contract = readOptional(playDir(f, play), "contract.json", (raw) => Contract.parse(raw)).value;
   const ut = spec.findIndex((l) => l.trim() === ANSWERS_NOT_TESTED);
   const utEnd = spec.findIndex((l, i) => i > ut && /^## /.test(l));
@@ -297,7 +301,7 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
   if (!existsSync(plan) || !planDescribesData(dir)) return [];
   const saved = suppressionLists(f, play.client);
   if (!saved.length) return [];
-  const used = planSuppressionLists(readPlan(plan));
+  const used = planSuppressionLists(readFileSync(plan, "utf8"));
   const unused = saved.filter((n) => !used.includes(n));
   if (!unused.length) return [];
   return [{ text: `Saved suppression list${unused.length === 1 ? "" : "s"} not used by this plan: ${unused.join(", ")}${used.length ? ` (plan uses: ${used.join(", ")})` : ""}. Reject to Plan if this play should exclude them.`, tone: "warn" }];

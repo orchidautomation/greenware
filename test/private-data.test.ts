@@ -310,7 +310,7 @@ describe("a factory that is already in git", () => {
     git("add", "-A");
     const check = ignoreLinesCheck(t.f)!;
     expect(check.ok).toBe(false);
-    expect(check.detail).toContain("clients/acme/functions.md (a key)");
+    expect(check.detail).toContain("holds a key git has or would commit: clients/acme/functions.md");
     expect(check.detail).toContain("revoke it");
     expect(check.fix).toContain("by hand");
     clean(JSON.stringify(check));

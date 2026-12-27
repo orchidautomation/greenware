@@ -4,7 +4,6 @@ import { TRIGGER_TYPES } from "../clay/triggers.ts";
 import { parseMermaid } from "./briefs.ts";
 import { nodeKind as primitiveKind } from "./contract-plan.ts";
 import { foldName, saysNothing } from "./lenient.ts";
-import { readPlan } from "./plan-people.ts";
 import { primitiveNodes } from "./standard-constraints.ts";
 
 /**
@@ -120,7 +119,7 @@ export function parsePlanNodeTable(text: string): StructuralGraph | null {
 export function planGraph(dir: string): PlanGraph | null {
   const planFile = join(dir, "plan.md");
   if (!existsSync(planFile)) return null;
-  const table = parsePlanNodeTable(readPlan(planFile));
+  const table = parsePlanNodeTable(readFileSync(planFile, "utf8"));
   return table ? { source: "table", graph: table } : null;
 }
 

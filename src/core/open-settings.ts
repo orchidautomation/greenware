@@ -5,7 +5,6 @@ import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { sha256, writeAtomic } from "./fsutil.ts";
 import { GOLIVE_FILE, parseGoLive } from "./golive.ts";
 import { edgeSource, edgeTarget, nodeKind, planGraph } from "./plan-graph.ts";
-import { readPlan } from "./plan-people.ts";
 import { visible } from "./reasons.ts";
 import type { PlayState } from "./schemas.ts";
 
@@ -75,7 +74,7 @@ export function rawPrereqs(dir: string): Raw | null {
   const p = join(dir, "prereqs.json");
   if (!existsSync(p)) return null;
   try {
-    const raw: unknown = JSON.parse(readPlan(p));
+    const raw: unknown = JSON.parse(readFileSync(p, "utf8"));
     return isRecord(raw) ? raw : null;
   } catch {
     return null;
