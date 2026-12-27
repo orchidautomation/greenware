@@ -491,7 +491,7 @@ export function readWorkspaceFacts(path: string): WorkspaceFacts | null {
 }
 
 /** Why a valid workspace.json isn't this client's any more: it is of another workspace than the client is pinned to now, or doesn't say of which. */
-function readElsewhere(f: Factory, clientId: string, path: string): string | null {
+export function readElsewhere(f: Factory, clientId: string, path: string): string | null {
   const facts = readWorkspaceFacts(path);
   if (!facts || readHere(loadClient(f, clientId), facts.workspaceId ?? undefined)) return null;
   return facts.workspaceId ? "it was read from another Clay workspace than the client is pinned to now" : "it doesn't say which Clay workspace it was read from";

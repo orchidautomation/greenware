@@ -81,6 +81,7 @@ const MeaningsFile = z.object({ versions: z.array(z.object({ at: z.string(), by:
 
 /** What a play's context holds: the one version it goes by, each meaning with what gw counted since (`counted`) when it read Clay again. */
 const Counted = Meaning.pick({ seen: true, truncated: true, blank: true, leftOut: true, asOf: true });
+type Counted = z.infer<typeof Counted>;
 /** A field the client's map names for a meaning, where nobody has approved which of its values carry it. `yesNo`: whether yes or no does. */
 const Mapped = z.object({ entityType: z.enum(ENTITIES), field: FieldRef, yesNo: z.boolean() });
 export type Mapped = z.infer<typeof Mapped>;
@@ -138,8 +139,14 @@ export const MEANING_KINDS: readonly MeaningKind[] = [
   { key: "customer_value", label: "A current customer", asked: /\bcurrent customers?\b/i, held: true },
   { key: "do_not_contact_value", label: "Do not contact", asked: /\bdo[\s-]*not[\s-]*contact\b/i, held: true },
 ];
-/** A meaning with none of its counts: they are another workspace's. A field whose values weren't read is `truncated`. */
-const uncountedHere = ({ won: _, leftOut: __, workspace: ___, ...m }: Meaning): Meaning => ({ ...m, seen: [], blank: 0, truncated: !m.yesNo });
+/**
+ * A meaning with none of its counts: they are another workspace's. The names of its values stay, so a plan is held to
+ * them as before, and `counted` says that no value was counted here, so Gate A never reads that as "there are no others".
+ */
+const uncountedHere = ({ won: _, leftOut: __, workspace: ___, ...m }: Meaning): Meaning & { counted?: Counted } => {
+  const none = { seen: m.yesNo ? [] : m.seen.map(({ value }) => ({ value, count: 0 })), blank: 0 };
+  return { ...m, ...none, ...(m.yesNo ? {} : { counted: { ...none, truncated: true, asOf: m.asOf } }) };
+};
 const NOT_COUNTED_HERE = "approved before, and not counted in this Clay workspace yet";
 const kindOf = (key: string): MeaningKind => MEANING_KINDS.find((k) => k.key === key) ?? { key, label: key, asked: /(?!)/, held: false };
 
@@ -187,7 +194,7 @@ export function meaningsSnapshot(f: Factory, clientId: string, at: string): z.in
     meanings: Object.fromEntries(Object.entries(version?.meanings ?? {}).filter(([key, m]) => stillMapped(key, m, map)).map(([key, m]) => {
       const now = reading && Object.values(reading.meanings).find((x) => oneField(x, m) && !!x.yesNo === !!m.yesNo);
       // What a person approved holds in any workspace. What was counted for it holds only where it was counted.
-      if (!readHere(client, m.workspace)) return [key, now && (!m.yesNo || now.seen.length) ? { ...uncountedHere(m), ...Counted.parse(now), ...(now.won ? { won: now.won } : {}), ...readFrom(client) } : uncountedHere(m)];
+      if (!readHere(client, m.workspace)) return [key, now && (!m.yesNo || now.seen.length) ? { ...uncountedHere(m), counted: undefined, ...Counted.parse(now), ...(now.won ? { won: now.won } : {}), ...readFrom(client) } : uncountedHere(m)];
       return [key, now && now.asOf > m.asOf && (!m.yesNo || now.seen.length) ? { ...m, counted: Counted.parse(now) } : m];
     })),
   };
