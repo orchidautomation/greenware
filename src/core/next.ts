@@ -10,7 +10,7 @@ import { oneLine } from "./reasons.ts";
 import { isNumberName } from "./open-decisions.ts";
 import { SETUP_USES_IT } from "../clay/answers.ts";
 import { neverOnCommand } from "./gate-steps.ts";
-import { backToGateA, gateAArtifactProblem, gateApprovalProblem, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, listedAfterGateA, loadApproval, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
+import { backToGateA, gateAArtifactProblem, gateApprovalProblem, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, listedAfterGateA, loadApproval, NEEDS_RULING, openDecisions, pendingRulings, publishSent } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, hadGateA, replanSummary } from "./gate-replan.ts";
 import { newPlanCommand } from "./made-guard.ts";
@@ -801,6 +801,15 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         return { action: "reword", command: `gw idea ${play.client} "<new ask>"`, needsHuman: true, reason: `${cut(msg, 200)}; ask the user to reword it as a workflow` };
       }
       if (play.status === "blocked" && /Gate A approval is missing or .*changed|; review and approve Gate A again/.test(msg)) {
+        // gw reopen refuses a published play, so its files go back to what was approved.
+        if (publishSent(f, play) === "published") {
+          return {
+            action: "retry",
+            command: `gw retry ${ref}`,
+            needsHuman: true,
+            reason: `the play is already published, but its spec, contract or plan (${GATE_A_FILES.join(", ")}, prereqs.json) is no longer what Gate A approved, or can't be read: restore the changed file from git, then retry`,
+          };
+        }
         return {
           action: "approve_gate",
           command: `gw reopen ${ref} --gate A --comment "<the user's ruling>"`,

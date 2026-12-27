@@ -63,8 +63,10 @@ function onRecord(f: Factory, play: PlayState): boolean {
   const said = play.statusMessage ?? "";
   if (said.startsWith(BUILD_BLOCKED) && loadSetup(f, play)?.external.some((x) => x.status === "done" && said.startsWith(`${BUILD_BLOCKED}your to-do ${x.key}.`))) return true;
   const call = /gw client resolve-call \S+ (\S+)/.exec(said)?.[1];
-  if (!call || !didNotHappen(readLedger(f, play.client), call)) return false;
-  const began = [play.began, play.attempts.at(-1)].find((x) => x?.stage === play.stage)?.ledger;
+  // gw asks for one only where it leaves the play blocked. In any other stop the words come from elsewhere, such as a step's name.
+  if (play.status !== "blocked" || !call || !didNotHappen(readLedger(f, play.client), call)) return false;
+  // Publish has no attempts. A stage that stopped before its agent started has none either: the last work was the stage before it.
+  const began = (play.began?.stage === play.stage ? play.began : play.attempts.at(-1))?.ledger;
   const before = ledgerUntil(f, play.client, began);
   return !before || !didNotHappen(before, call);
 }

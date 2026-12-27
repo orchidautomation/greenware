@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadApproval } from "./gates.ts";
 import { measuredLine } from "./credits.ts";
+import { liveCostLinesOf } from "./gate-block.ts";
 import { writeAtomic } from "./fsutil.ts";
 import type { Factory } from "./factory.ts";
 import { firstLiveCheck } from "./gate-steps.ts";
@@ -56,6 +57,8 @@ export function writeNativeOps(f: Factory, play: PlayState): void {
       ...(routine ? [`- Routine: ${out.routineName} (${out.routineId}), registered from that function`] : []),
       `- Converted from the tested group ${out.functionGroupId} of workflow ${out.sourceWorkflowId} (snapshot ${out.testedSnapshotId}). Greenware didn't publish that source workflow.`,
       `- Measured credits per run: ${measuredLine(f, play)}`,
+      "- What it costs once live:",
+      ...liveCostLinesOf(f, play).map((l) => `  - ${l.text}`),
       `- ${approved}`,
       "",
       "## Check it",
