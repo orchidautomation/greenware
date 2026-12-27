@@ -2,18 +2,21 @@ import { afterEach, expect, test } from "bun:test";
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { previewCuts } from "../src/core/cuts.ts";
 import { advance } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { loadApproval } from "../src/core/gates.ts";
+import { decideGate, gateReview, loadApproval } from "../src/core/gates.ts";
 import { acquireLease, type Lease, leasePath, liveRuns } from "../src/core/lease.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
-import { overlapLines, overlapNote, publishInTurn } from "../src/core/overlap.ts";
+import { overlapFacts, overlapLines, overlapNote, publishInTurn } from "../src/core/overlap.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { RECORDS } from "../src/clay/twin-records.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
+import { expectedMost } from "../src/core/plan-audiences.ts";
+import { shownChanged } from "../src/core/shown.ts";
 import { decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
@@ -313,7 +316,8 @@ test("an interrupted approval is finished only while its source audience and the
       expect([back.stage, back.status]).toEqual([gate === "A" ? "gate_a" : "gate_b", "gate"]);
       expect(back.statusMessage).toContain("records in source audience audseg_closedwon45d: 3 records → 4 records; records shared with acme/p-02: 3 records → 4 records");
       expect(lineOf(f, one, two)).toContain("4 records in both");
-      // Decided again on the new numbers, and cut short again: it goes on.
+      // The review read and decided again on the new numbers, and cut short again: it goes on.
+      gateReview(f, one, gate);
       decideShown(f, one, words);
       savePlay(f, waiting);
       expect((await advance(f, one, { runner, maxSteps: 0 })).stage).toBe(gate === "A" ? "build" : "publish");
@@ -322,6 +326,62 @@ test("an interrupted approval is finished only while its source audience and the
     }
     if (gate === "A") savePlay(f, waiting);
   }
+}, 60_000);
+
+test("two plays listed as overlapping, their number not known: learned after a yes, it is asked about when it is more than the plan expected", async () => {
+  const f = await twoAtGateA();
+  const waiting = loadPlay(f, one);
+  const plan = join(playDir(f, one), "plan.md");
+  const written = readFileSync(plan, "utf8");
+  const counts = [join(f.root, ".greenware", "overlap", "acme", "p-01.json"), join(f.root, ".greenware", "overlap", "acme", "p-02.json")];
+  const was = RECORDS.companies.length;
+  const grow = (to: number) => {
+    RECORDS.companies.length = was;
+    for (let n = 3; n < to; n++) RECORDS.companies.push({ ...RECORDS.companies[0]!, id: 200_000 + n });
+  };
+  try {
+    // The plan expected "~40 seeds"; the last plan's words name no most.
+    for (const [records, expected, on] of [[5000, "~40 seeds", false], [40, "~40 seeds", true], [41, "~40 seeds", false], [40, "25 or more", false]] as const) {
+      grow(records);
+      writeFileSync(plan, written.replace("~40 seeds", expected));
+      savePlay(f, waiting);
+      previewCuts(f, one);
+      for (const file of counts) rmSync(file, { force: true });
+      expect(lineOf(f, one, two)).toContain("records in both: not known");
+      gateReview(f, one, "A");
+      decideGate(f, one, A);
+      savePlay(f, waiting);
+      const back = await advance(f, one, { runner, maxSteps: 0 });
+      const what = `${records} records, ${expected}`;
+      expect([what, back.stage]).toEqual([what, on ? "build" : "gate_a"]);
+      if (!on) expect(back.statusMessage).toContain(`records shared with acme/p-02: not known, though the two plays were listed as overlapping → ${records.toLocaleString("en-US")} records`);
+    }
+  } finally {
+    RECORDS.companies.length = was;
+  }
+}, 60_000);
+
+test("an approval's record holds no number of shared records that its list didn't print", async () => {
+  t = await factoryAtGateA();
+  const f = t.f;
+  const other = (n: number): PlayRef => ({ client: "acme", id: `q-${String(n).padStart(2, "0")}` });
+  // More than the list has lines for, and one a person stopped that shares nobody.
+  for (let n = 1; n <= 24; n++) {
+    createPlay(f, "acme", `play number ${n}`, { id: other(n).id });
+    planned(f, other(n), `Banks ${n}`, { industry: "Financial Services", org_name: `Nobody ${n}` });
+  }
+  savePlay(f, { ...createPlay(f, "acme", "lookalikes nowhere", { id: two.id }), status: "stopped" });
+  planned(f, two, "Nowhere", { country: "Nowhere", org_name: "Nobody" });
+  for (let n = 0; n < 3; n++) overlapNote(f, loadPlay(f, one));
+  const list = overlapLines(f, loadPlay(f, one)).map((l) => l.text);
+  const { shared } = overlapFacts(f, loadPlay(f, one));
+  expect(Object.keys(shared)).toHaveLength(24);
+  for (const [name, number] of Object.entries(shared)) {
+    const id = name.replace("records shared with ", "");
+    expect([id, list.find((l) => l.includes(id))]).toEqual([id, expect.stringContaining(number.startsWith("not known") ? id : number)]);
+    if (list.at(-2)!.includes(id)) expect(list.at(-2)).toContain(`${id} (${number} in both)`);
+  }
+  expect(list.at(-2)).toContain("and 4 more: 4 that overlap: ");
 }, 60_000);
 
 test("a play that creates its own audience at Gate A keeps its number of shared records, so its interrupted approval goes on", async () => {
@@ -333,7 +393,9 @@ test("a play that creates its own audience at Gate A keeps its number of shared 
   edit(f, one, (p) => p.audiences.push({ entityType: "companies", name: "[GREENWARE] US", description: "US", role: "source", key: "audience.source.us", expectedCount: "2", query: "count from companies where country = 'United States'", filter: { type: "GroupOp", combinationMode: "And", items: [item] } }));
   overlapNote(f, loadPlay(f, one));
   const waiting = loadPlay(f, one);
-  decideShown(f, one, A);
+  previewCuts(f, one); // as when a plan with both reaches the gate
+  gateReview(f, one, "A");
+  decideGate(f, one, A);
   expect(lineOf(f, one, two)).toContain("3 records in both source audiences");
   savePlay(f, waiting);
   expect((await advance(f, one, { runner, maxSteps: 0 })).stage).toBe("build");
@@ -473,4 +535,40 @@ test("a play with no plan yet is named as not compared, paused or not, and one t
     savePlay(t.f, { ...other, status });
     expect(overlapLines(t.f, loadPlay(t.f, one))).toEqual([]);
   }
+});
+
+test("with 45 plays, an interrupted approval goes on in one visit: a number nobody had is no change, unless two plays turn out to share people", async () => {
+  t = await factoryAtGateA();
+  const f = t.f;
+  const other = (n: number): PlayRef => ({ client: "acme", id: `q-${String(n).padStart(2, "0")}` });
+  // Each on an audience of its own that shares two companies with this play's, and all but the last listed for their destination.
+  for (let n = 1; n <= 45; n++) {
+    createPlay(f, "acme", `play number ${n}`, { id: other(n).id });
+    planned(f, other(n), `Banks ${n}`, { industry: "Financial Services", org_name: `Nobody ${n}` });
+    if (n < 45) cpSync(join(playDir(f, one), "breakdown.json"), join(playDir(f, other(n)), "breakdown.json"));
+  }
+  overlapNote(f, loadPlay(f, one));
+  const cut = (g: Factory) => {
+    const waiting = loadPlay(g, one);
+    decideShown(g, one, A);
+    savePlay(g, waiting);
+    return Object.entries(loadApproval(g, one, "A")!.shown!).filter(([k, v]) => k.startsWith("records shared with") && v.startsWith("not known"));
+  };
+  expect(cut(f).length).toBeGreaterThan(10);
+  const on = await advance(f, one, { runner, maxSteps: 0 });
+  expect([on.stage, on.status]).toEqual(["build", "ready"]);
+
+  const shared = (id: string) => `records shared with acme/${id}`;
+  expect(shownChanged({ [shared("q-01")]: "not known" }, { [shared("q-01")]: "0 records" }, null)).toBeNull();
+  expect(shownChanged({ [shared("q-01")]: "not known" }, { [shared("q-01")]: "2 records" }, 40)).toContain("records shared with acme/q-01: not known → 2 records");
+  expect(shownChanged({ [shared("q-01")]: "not known, though the two plays were listed as overlapping" }, { [shared("q-01")]: "at least 2 records" }, 40)).toBeNull();
+  expect(shownChanged({ [shared("q-01")]: "2 records" }, { [shared("q-01")]: "not known" }, 40)).toContain("2 records → not known");
+  const trigger = "records in the audience trigger trg_1 runs on";
+  expect(shownChanged({ [trigger]: "not known" }, { [trigger]: "40 records" }, 40)).toBeNull();
+  expect(shownChanged({ [trigger]: "40 records" }, { [trigger]: "540 records" }, 40)).toContain("40 records → 540 records");
+}, 60_000);
+
+test("the most records a plan's words allow, and none where they name no such number", () => {
+  const says: [string, number | null][] = [["~40 seeds", 40], ["40-60", 60], ["about 1,200 companies", 1200], ["1.5k to 2k", 2000], ["under 100 a week (assumed)", 100], ["0", 0], ["40", 40], ["0 → grows", null], ["25 or more rows", null], ["40+", null], ["at least 40", null], ["40%", null], ["unknown; likely 0 today", null], ["", null]];
+  expect(says.map(([words]) => [words, expectedMost(words)])).toEqual(says);
 });
