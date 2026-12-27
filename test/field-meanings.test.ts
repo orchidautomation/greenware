@@ -486,8 +486,8 @@ for (const [how, typed] of [["closed_won corrected", "closed_won=Closed Won, Pai
     expect(fact("customer_value")!.ask!.question).toContain("yes for 2 of 40 companies with a closed-won deal, and for 198 of the 960 others");
     // The answer to the old counts isn't kept: the page no longer asks. Words about another line are.
     const o = await cliApprove(t.f, "acme", { expect: buildSheet(t.f, "acme").hash, corrections: [typed, "customer_value=2", "closed_lost=Closed Lost"], width: 80 });
-    expect(o.outcome).toMatchObject({ kind: "reread", saved: [typed], kept: ["closed_lost=Closed Lost"], dropped: ["customer_value=2"] });
-    expect(o.lines.join(" ").replace(/\s+/g, " ")).toContain("Not kept: customer_value=2. It answered a question about the old counts.");
+    expect(o.outcome).toMatchObject({ kind: "reread", saved: [typed], kept: ["closed_lost=Closed Lost"], dropped: ["customer_value=No means a current customer"] });
+    expect(o.lines.join(" ").replace(/\s+/g, " ")).toContain("Not kept: customer_value=No means a current customer. It answered a question about the old counts.");
     expect(o.next).toBe(`gw client approve acme --expect ${buildSheet(t.f, "acme").hash} --correct "closed_lost=Closed Lost"`);
     expect(Object.keys(loadMeanings(t.f, "acme")!)).toEqual(["closed_won"]);
     expect(loadMeanings(t.f, "acme")!.closed_won!.values).toEqual(["Closed Won", "Paid"]);
@@ -618,7 +618,7 @@ test("counting an unclear stage as won shows what closed-won becomes, before and
   const typed = ["closed_unclear=2", "", null];
   await reviewSheet(t.f, "acme", async () => {
     if (typed.length === 2) {
-      expect(text()).toContain(`On Enter closed_unclear=2 will be saved and acme read again with it, before anything else is approved. It then says: ${becomes}`);
+      expect(text()).toContain(`On Enter closed_unclear=As closed-won will be saved and acme read again with it, before anything else is approved. It then says: ${becomes}`);
       expect(loadMeanings(t.f, "acme")).toBeNull();
     }
     return typed.shift() ?? null;

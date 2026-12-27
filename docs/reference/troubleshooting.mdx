@@ -2734,6 +2734,8 @@ With nothing read, there is no profile to show and the exit code is 1. The line 
 
 `gw client approve` takes the code of the page you read. Something on it reads differently now (a refresh moved a count, a rule somebody set, a file edited by hand), so your yes would have covered a line you never saw. The command prints each change as `was` and `now`, and ends with the same command for the page as it is, your corrections included: read the changes, then run it. "isn't the code of …'s sheet as it stands" is the same refusal for a page this factory has no record of showing; the current page is printed under it. "Nothing was approved again" means somebody already said yes to the sheet; send a correction with the new code if you still want one.
 
+`Not kept: reps.005SIM000000001AAA=Riley Novak, riley@acme.example, active. The page doesn't ask that any more, or no longer has that answer` means that the answer you picked isn't among the new page's answers, so the printed command leaves it out: answer that question again. `A number says something only on the page it was read on, and that one isn't known here` is the same for a number sent with a code this computer has no page for.
+
 ### "Nothing is saved yet. Your words would save this"
 
 A correction to the client sheet leaves something open: how many companies a new size or country matches, or whether a rep still works there. The lines under it are what gw would save. If they are right, run the command it ends with, as it is; its code says yes to exactly those lines. If not, change the words and send them with the page's code. `this isn't what you read` means that the reading differs from the one the code was printed for: read the new one.
@@ -2770,7 +2772,7 @@ The plan cuts by part of a field meaning a person approved, or counts a value th
 
 The [client sheet](/guides/onboarding#4-read-the-client-sheet-and-approve-it) asks which of yes and no a field's meaning is, because its counts disagree with yes: "OK to contact" is yes for nearly everybody, so yes can't well mean "do not contact". gw doesn't guess here. Look at the field in the CRM, then put the number in the command it prints, `--correct "fields.do_not_contact_value=2"`, or type it in `gw start`. If the field is about something else, correct which field it is: `--correct "fields.do_not_contact=<the right field, or none>"`.
 
-`Not kept: fields.customer_value=2` means that a correction in the same command changed the counts under the question. Read the new page, and answer again if it still asks.
+`Not kept: fields.customer_value=No means a current customer` means that a correction in the same command changed the counts under the question. Read the new page, and answer again if it still asks.
 
 ### "couldn't read it: acme's Clay login has expired"
 

@@ -43,6 +43,8 @@ export interface SheetFact {
   detail?: boolean;
   /** What gw counted that speaks against the line, as the evidence has it too. The page shows it whatever the line's standing. */
   against?: Against[];
+  /** Set on a rep nobody has confirmed and Clay doesn't show as active: who that is. A yes says they still work there, so the page says that beside it. */
+  stillThere?: string;
   /** The rest of a list the line shortens: every value a field holds, with its count. `--all` shows it, and the page's code covers it. */
   rest?: string;
   /**

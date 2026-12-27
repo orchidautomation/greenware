@@ -227,9 +227,9 @@ interface PageSection {
   /** `ask`: the question, or the fingerprint a log keeps of it. */
   facts: Array<Pick<SheetFact, "key" | "says" | "state" | "words"> & { ask?: SheetFact["ask"] | string }>;
 }
-/** What tells one question from another: how to answer it, and counts that move on their own, make no other question. */
+/** What tells one question from another: how to answer it, and counts that move on their own (and the order they put the options in), make no other question. */
 const askMark = (ask: PageSection["facts"][number]["ask"]): string | undefined =>
-  (ask === undefined || typeof ask === "string" ? ask : sha256([canonical([ask.counted ? "" : ask.question, ask.options, ask.recommended ?? null, ask.words ?? null])]));
+  (ask === undefined || typeof ask === "string" ? ask : sha256([canonical([ask.counted ? "" : ask.question, ask.counted ? [...ask.options].sort() : ask.options, ask.recommended ?? null, ask.words ?? null])]));
 
 /** The facts that read differently now. A section that can't be read now is no change: the page shows it as a gap. */
 export function changesSince(before: readonly PageSection[], now: readonly SheetSection[]): SheetChange[] {
@@ -263,6 +263,21 @@ function sinceApproval(f: Factory, last: SheetApproval, now: readonly SheetSecti
     .map((c) => (c.after === NOT_IN_GIT || c.before === NOT_IN_GIT ? { key: c.key, before: c.before && `something else (${NOT_IN_GIT})`, after: words.get(c.key) ?? null } : c));
 }
 
+/** Whether this page says what the last yes left, line by line, with how sure each is. */
+function asApproved(f: Factory, sheet: ClientSheet, parts: readonly ClientPart[]): boolean {
+  const last = sheetApprovals(f, sheet.client).at(-1);
+  const lines = (all: ReadonlyArray<{ id: string; facts: unknown }>) => canonical(all.map((s) => [s.id, s.facts]));
+  return !!sheet.approved?.current && !!last && lines(last.sections) === lines(sheet.sections.map((s) => logged(f, s, parts)));
+}
+
+/** The reps a yes confirmed as the page had them, as their lines read now, and who of them is said to still work there by it alone. One a person typed is under what was corrected. */
+function repsConfirmed(before: ClientSheet, after: ClientSheet, corrections: ReadonlyMap<string, unknown>): { confirmed: string[]; stillThere: string[] } {
+  const reps = (sheet: ClientSheet) => sheet.sections.filter((s) => s.id === "reps").flatMap((s) => s.facts);
+  const was = new Map(reps(before).map((x) => [x.key, x]));
+  const fresh = reps(after).filter((x) => x.state === "confirmed" && was.get(x.key)?.state !== "confirmed" && !corrections.has(`reps.${x.key}`));
+  return { confirmed: fresh.map((x) => x.says), stillThere: fresh.flatMap((x) => was.get(x.key)?.stillThere ?? []) };
+}
+
 const STATE = { confirmed: "approved", proposed: "not approved yet", gap: "not known" } as const;
 type PageFact = z.infer<typeof Fact>;
 const askText = (a: PageFact["ask"]) => (a ? [a.question, ...a.options.map((o, i) => `${i + 1}. ${o}${o === a.recommended ? " (recommended)" : ""}`)].join(" ") : "no question");
@@ -293,17 +308,52 @@ export function openQuestions(sheet: ClientSheet, typed: readonly string[] = [])
   }));
 }
 
-/** The kept corrections that still answer what the page asks: a picked option, once the question under it reads differently, answers nothing. */
-export function stillAnswers(before: ClientSheet, after: ClientSheet, kept: readonly string[]): { kept: string[]; dropped: string[] } {
-  const fact = (sheet: ClientSheet, typed: string) => {
-    const key = typed.split(/[=:]/)[0]!.trim().toLowerCase();
-    return sheet.sections.flatMap((s) => s.facts.filter((x) => [x.key, `${s.id}.${x.key}`].some((k) => k.toLowerCase() === key)))[0]?.ask;
+/** A page as far as its questions go: what a number typed for it stands for. */
+export type AskedPage = ReadonlyArray<{ id: string; facts: ReadonlyArray<{ key: string; ask?: Pick<NonNullable<SheetFact["ask"]>, "question" | "options" | "recommended" | "words" | "counted"> }> }>;
+/** `<line>=<words>` as it is typed. */
+const TYPED = /^\s*([^\s=:]+)\s*[=:]\s*([\s\S]*)$/;
+const NUMBER = /^\d{1,2}$/;
+/** A question's options are numbered on the page, so a long one needn't be typed out. */
+const optionAt = (ask: { options: readonly string[] } | undefined, said: string): string | undefined => (/^[1-9]\d?$/.test(said) ? ask?.options[Number(said) - 1] : undefined);
+const askAt = (page: AskedPage, name: string) => {
+  const own = page.flatMap((s) => s.facts.filter((x) => [x.key, `${s.id}.${x.key}`].some((k) => k.toLowerCase() === name.toLowerCase())));
+  return own.length === 1 ? own[0]!.ask : undefined;
+};
+
+/** The same words for a command that goes with a page nobody has seen yet: a number there would pick whoever stands at it then. */
+export const withoutNumbers = (typed: readonly string[]): string[] => typed.map((one) => { const m = TYPED.exec(one); return m && NUMBER.test(m[2]!.trim()) ? `${m[1]}=<your answer>` : one; });
+
+/** The page a code was given with, as this computer remembers it. */
+export const pageShown = (f: Factory, clientId: string, code: string): AskedPage | null => loadNotes(f, clientId).shown.find((x) => x.hash === code)?.sections ?? null;
+
+/**
+ * What a person typed, with the number of an answer as that answer's own words: a number means nothing on any other page
+ * than the one it was read on, where another person may stand at it. Done as soon as it is typed, and before anything is
+ * printed, kept or saved.
+ */
+export const inWords = (page: AskedPage, typed: readonly string[]): string[] => typed.map((one) => {
+  const m = TYPED.exec(one);
+  const option = m ? optionAt(askAt(page, m[1]!), m[2]!.trim()) : undefined;
+  return option === undefined ? one : `${m![1]}=${option}`;
+});
+
+/**
+ * The corrections that still mean on this page what they did on the one they were typed for (`was`; null when nobody
+ * knows it any more), in full words. A picked answer is dropped once its question asks something else or no longer has
+ * it, and a number that can't be read back always is: the person is asked again.
+ */
+export function stillAnswers(was: AskedPage | null, now: ClientSheet, typed: readonly string[]): { kept: string[]; dropped: string[] } {
+  const holds = (one: string): boolean => {
+    const m = TYPED.exec(one);
+    if (!m) return true;
+    const said = m[2]!.trim();
+    const [before, is] = [was ? askAt(was, m[1]!) : undefined, askAt(now.sections, m[1]!)];
+    if (before?.options.some((o) => o.trim() === said)) return !!is && (is.counted || before.question === is.question) && before.words === is.words && is.options.some((o) => o.trim() === said);
+    if (NUMBER.test(said)) return !!was && !before && !is;
+    return !before || before.recommended !== undefined || (before.question === is?.question && before.options.join("\n") === is.options.join("\n"));
   };
-  const holds = (typed: string) => {
-    const [was, is] = [fact(before, typed), fact(after, typed)];
-    return !was || (was.recommended !== undefined && !/[=:]\s*\d\s*$/.test(typed)) || (was.question === is?.question && was.options.join("\n") === is.options.join("\n"));
-  };
-  return { kept: kept.filter(holds), dropped: kept.filter((x) => !holds(x)) };
+  const words = was ? inWords(was, typed) : typed;
+  return { kept: words.filter(holds), dropped: words.filter((x) => !holds(x)) };
 }
 
 /** A yes to a page with a question only the person can answer. Nothing was saved. */
@@ -320,7 +370,7 @@ export function parseCorrections(sheet: ClientSheet, typed: readonly string[]): 
   }
   const out = new Map<string, { section: SheetSection["id"]; key: string; text: string }>();
   for (const one of typed) {
-    const m = /^\s*([^\s=:]+)\s*[=:]\s*([\s\S]*)$/.exec(one);
+    const m = TYPED.exec(one);
     if (!m) throw new CorrectionError(`a correction names a line of the sheet and what is right: --correct "<key>=<what is right>" (got "${shownBack(one)}")`);
     const found = names.get(m[1]!.toLowerCase()) ?? [];
     if (!found.length) {
@@ -336,8 +386,7 @@ export function parseCorrections(sheet: ClientSheet, typed: readonly string[]): 
     if (isPlaceholder(said) || (open && /^<[^<>]*>$/.test(said))) throw new CorrectionError(`${full} still has the blank ${oneLine(said)} in it: ${open ? `answer ${fact.ask!.options.map((_, i) => i + 1).join(" or ")}` : "put what is right there"}`);
     if (out.has(full)) throw new CorrectionError(`${full} is corrected twice; send one`);
     // A question's options are numbered on the sheet, so a long one needn't be typed out.
-    const option = fact.ask && /^\d$/.test(said) ? fact.ask.options[Number(said) - 1] : undefined;
-    out.set(full, { section, key: fact.key, text: option ?? said });
+    out.set(full, { section, key: fact.key, text: optionAt(fact.ask, said) ?? said });
   }
   return out;
 }
@@ -362,8 +411,8 @@ const boundToGates = (f: Factory, clientId: string) => {
 };
 
 export type SheetOutcome =
-  /** Saved. `moved`: lines nobody corrected that a correction changed (a stage that is won now is no open deal). `same`: corrected lines that say what they said before. `asksAgain`: running plays whose Gate A a changed rule or mapped field reopens. `plays`: the plays a changed rep list means something for, each told in its own log. `settled`: lines that say what Clay has otherwise and this yes settled. */
-  | { kind: "approved"; sheet: ClientSheet; corrected: SheetChange[]; moved: SheetChange[]; same: string[]; asksAgain: string[]; plays: AffectedPlay[]; settled: string[] }
+  /** Saved. `moved`: lines nobody corrected that a correction changed (a stage that is won now is no open deal). `same`: corrected lines that say what they said before. `asksAgain`: running plays whose Gate A a changed rule or mapped field reopens. `plays`: the plays a changed rep list means something for, each told in its own log. `settled`: lines that say what Clay has otherwise and this yes settled. `confirmed`: the reps' lines it confirmed. `stillThere`: those of them it alone says still work there. `already`: this very page was approved before, so nothing was saved again. */
+  | { kind: "approved"; sheet: ClientSheet; corrected: SheetChange[]; moved: SheetChange[]; same: string[]; asksAgain: string[]; plays: AffectedPlay[]; settled: string[]; confirmed: string[]; stillThere: string[]; already?: { by: string; at: string } }
   /** Something changed since the page the person read: nothing was saved. `changes` is null when that page isn't known here. */
   | { kind: "changed"; sheet: ClientSheet; changes: SheetChange[] | null }
   /**
@@ -513,6 +562,7 @@ function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetO
     const said = [...corrections.values()];
     const plays: AffectedPlay[] = [];
     const settled: string[] = [];
+    if (!typed.length && !preview && !sheet.interrupted && asApproved(f, sheet, parts)) return { kind: "approved", sheet, corrected: [], moved: [], same: [], asksAgain: [], plays, settled, confirmed: [], stillThere: [], already: { by: sheet.approved!.by, at: sheet.approved!.at } };
     // Each part gets its own section back as the page showed it, and saves nothing that isn't in it.
     const yes = (part: ClientPart, own: Array<{ key: string; text: string }>) => {
       const shown = sheet.sections.find((s) => s.id === part.id)!;
@@ -568,7 +618,7 @@ function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetO
       const corrected = changed.filter((c) => corrections.has(c.key));
       // A line with a question reads differently because the yes answered it. It moved when it doesn't read as that answer alone leaves it.
       const moved = corrections.size ? changed.filter((c) => !corrections.has(c.key) && c.before !== c.after && !(asked.has(c.key) && answered?.get(c.key) === c.after)) : [];
-      return { kind: "approved", sheet: buildSheet(f, clientId, parts), corrected, moved, same: [...corrections.keys()].filter((key) => !corrected.some((c) => c.key === key)), asksAgain: reopened(), plays, settled };
+      return { kind: "approved", sheet: buildSheet(f, clientId, parts), corrected, moved, same: [...corrections.keys()].filter((key) => !corrected.some((c) => c.key === key)), asksAgain: reopened(), plays, settled, ...repsConfirmed(sheet, after, corrections) };
     } catch (e) {
       // One yes, one change: a part that refused its correction undoes the parts before it.
       for (const [name, text] of filesOf(dir)) if (!before.has(name)) removeFile(join(dir, name));

@@ -448,13 +448,16 @@ export interface RepsSaved {
 export function saveReps(f: Factory, clientId: string, said: readonly RepSaid[], by: string, from?: string, seen?: Found): RepsSaved {
   refuseInStage("Who a client's reps are");
   loadClient(f, clientId);
-  const { record, changed } = withClientLock(f, clientId, () => {
+  const { before, record, changed } = withClientLock(f, clientId, () => {
     const before = loadReps(f, clientId);
     const record = save(f, clientId, { reps: withSaid(before.reps, before.found, said, by, seen === undefined ? before.found : seen), found: before.found }, before);
-    return { record, changed: currentRepsHash(record) !== currentRepsHash(before) };
+    return { before, record, changed: currentRepsHash(record) !== currentRepsHash(before) };
   });
   const settled = said.flatMap((s) => {
     const rep = repOf(record.reps, s.ownerId)!;
+    const was = repOf(before.reps, s.ownerId);
+    // Somebody else now, or gone: that is no keeping.
+    if (was && repLine(before.reps, was) !== repLine(record.reps, rep)) return [];
     const now = againstList(rep, record.found).filter((x) => isSettled(rep, x)).map((x) => x.c);
     return now.length ? [`Kept as you said: owner ${rep.ownerId} is ${repLine(record.reps, rep)}. Clay says ${candidatesLine(now)}. You are asked again only when more in Clay says so`] : [];
   });
@@ -625,7 +628,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
 export const HOLD_FOR_NOW = "hold for now";
 /** The same for somebody already on the list whom Clay now calls something else: the list keeps counting, and they are asked about again. */
 export const DECIDE_LATER = "decide later";
-const settlesNothing = (words: string): boolean => [HOLD_FOR_NOW, DECIDE_LATER].includes(words.trim().toLowerCase());
+const settlesNothing = (words: string): boolean => [HOLD_FOR_NOW, DECIDE_LATER].includes(words.trim().toLowerCase().replace(/\s*[.!]+$/, ""));
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 export const dealsOf = (o: Pick<FoundOwner, "won" | "open"> | undefined): string => (o ? `${o.won} won and ${plural(o.open, "open deal")}` : "no won or open deals");
@@ -712,7 +715,7 @@ function section(f: Factory, clientId: string): SheetSection | null {
         return { key, says: `${o.ownerId} isn't on the list, and ${why}: ${doubt.map(personOf).sort().join("; ")}. What they own is held`, evidence: `Clay says: ${candidatesLine(doubt)}; ${dealsOf(o)} in all`, state: "gap", asOf: r.found!.at,
           ask: { question: `Who is owner ${o.ownerId}? ${why}: ${candidatesLine(doubt)}. What they own stays held until somebody chooses. Pick one, or write ${REP_FORM}`, options: [...pickOf(o.ownerId, doubt), HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: ANSWER_FORM, meanwhile: "held", counted: true } };
       }
-      if (o.name && o.email) return { key, says: proposalLine(o), evidence: `${o.from}; ${dealsOf(o)}`, state: "proposed", asOf: r.found!.at };
+      if (o.name && o.email) return { key, says: proposalLine(o), evidence: `${o.from}; ${dealsOf(o)}`, state: "proposed", asOf: r.found!.at, ...(o.active ? {} : { stillThere: `${o.name} (${o.ownerId})` }) };
       const said = candidatesOf(o);
       return { key, says: `${o.ownerId} isn't on the list, so what they own is held`, evidence: `${said.length ? `Clay says only: ${candidatesLine(said)}` : "Clay doesn't say who it is"}; ${dealsOf(o)}`, state: "gap", asOf: r.found!.at, ask: { question: `Who is owner ${o.ownerId}? Write ${REP_FORM}`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: ANSWER_FORM, meanwhile: "held" } };
     }),

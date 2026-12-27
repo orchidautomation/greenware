@@ -2046,7 +2046,7 @@ async function sheetSince(f: Factory, cid: string): Promise<void> {
     }
     return;
   }
-  const { changeLines, openLine, sinceLines, yesCommand } = await import("./client-sheet.ts");
+  const { changeLines, sinceLines, yesCommand, yesLines } = await import("./client-sheet.ts");
   for (const g of unread) console.log(dim(wrapHanging(`${g.title}: ${g.why}. What was approved stands.`, termWidth()).join("\n")));
   if (!changes?.length && !grown.length) {
     console.log(wrapHanging(`Nothing changed on the client's sheet since ${sheet.approved!.by} approved it on ${sheet.approved!.at.slice(0, 10)}.`, termWidth()).join("\n"));
@@ -2064,7 +2064,7 @@ async function sheetSince(f: Factory, cid: string): Promise<void> {
   }
   out.push(dim(`Other counts that moved aren't listed: gw client sheet ${cid} --all`));
   out.push(dim(`To fix one while approving, add --correct "${(changes?.[0] ?? grown[0])!.key}=<what is right>"`));
-  out.push(...openLine(sheet), nextCommand(yesCommand(sheet)));
+  out.push(...yesLines(sheet), nextCommand(yesCommand(sheet)));
   await printToEnd(cid, out);
 }
 
@@ -2335,12 +2335,13 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "approve") {
     const { approve, approveCommand } = await import("./client-sheet.ts");
+    const { withoutNumbers } = await import("../core/client-sheet.ts");
     const corrections = p.list("correct");
     const vouched = vouchedWords(p, argv.slice(2), { subject: cid });
     const expect = p.str("expect");
     if (!expect) {
       for (const c of corrections) refuseSecrets(c, "This correction", vouched);
-      throw new UsageError(`Approving takes the code of the sheet you read, so nobody approves a line they didn't see. gw client sheet ${cid} prints it.\n${corrections.length ? `Then send your words again: ${approveCommand(cid, "<code>", corrections, vouched?.notASecret, onBranch)}\n` : ""}next: gw client sheet ${cid}`);
+      throw new UsageError(`Approving takes the code of the sheet you read, so nobody approves a line they didn't see. gw client sheet ${cid} prints it.\n${corrections.length ? `Then send your words again: ${approveCommand(cid, "<code>", withoutNumbers(corrections), vouched?.notASecret, onBranch)}\n` : ""}next: gw client sheet ${cid}`);
     }
     const done = await approve(f, cid, { expect, corrections, vouched, branch: onBranch });
     const ok = done.outcome.kind === "approved";
@@ -2350,7 +2351,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     else if (ok) for (const line of [...done.lines, nextCommand(done.next)]) console.log(line);
     else {
       const o = done.outcome;
-      const words = o.kind === "reread" ? o.kept : o.kind === "read" ? o.corrections : corrections;
+      const words = o.kind === "read" ? o.corrections : o.kind === "approved" ? [] : o.kept;
       await printToEnd(cid, [...done.lines, nextCommand(done.next)], words.length ? approveCommand(cid, "<code>", words, vouched?.notASecret, onBranch) : null);
     }
     return ok ? 0 : 1;

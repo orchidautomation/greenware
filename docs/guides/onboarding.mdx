@@ -225,7 +225,13 @@ next: gw client approve acme --expect 55fd02aac545
   ```
 
 - **A rep you confirmed whom Clay now calls someone else** is asked about too, with `decide later` recommended. The rep on your list keeps getting the work until you choose.
-- A **guess** has its evidence under it. Read these. A rep with `not known whether they still work there` is one Clay doesn't show as an active user: approving says that they do.
+- **A number means the answer you saw at it.** gw turns it into that answer's own words as soon as it reads it. If the page changed before your yes, the command it prints has the person's name in it, never the number. When the new page no longer has that answer, gw says `Not kept`, and you answer again.
+- A **guess** has its evidence under it. Read these. A rep with `not known whether they still work there` is one Clay doesn't show as an active user: approving says that they do, and they get the work. The page names all of them again beside the approve command, `gw start` counts them where you press Enter, and the result says who they were:
+
+  ```txt
+  Approving says this rep still works there and gives them the work they own: Sam
+  Idris (005SIM000000002AAA). If one left, correct that line instead.
+  ```
 - A **known** line is one a person approved, or one every record agrees on (here, "Is Won" is on for every deal in that stage and for no other). One deal that disagrees, or that the flag is blank on, makes it a guess with its counts. So does a won flag that is on for no deal at all: nobody keeps it, so the stages' names are what is left to go by.
 - A stage is an open one only when the CRM's closed flag is off for every deal in it. Any other that neither its name nor the won flag explains is a question that names it with its deals: `"Signed" (9 deals) is closed, and nothing says whether those deals were won or lost. How do they count?`, or `Nothing says for every deal at "Signed" (40 deals, 39 closed) whether it is open, won or lost.` The recommended answer counts it as none of these, and from then on every play that keeps won deals out names that stage at Gate A. Answer `2` for won, `3` for lost or, where some deals aren't closed, `4` for open. When several stages differ, put each in the line it belongs to: `--correct "fields.closed_won=Closed Won, Signed"`. The ones you don't name stay unclear, also when you answer `none`, and the output says which. You can still count all of those as open later: `--correct "fields.closed_unclear=As open"` (or `As closed-won`, `As closed-lost`).
 - When every deal at a stage you approved as lost or open has since been won, or every one at an open stage has been closed, the next refresh asks how that stage counts now.
