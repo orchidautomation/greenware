@@ -2779,7 +2779,7 @@ build/graph.json names the client's reps, and Greenware couldn't keep it out of 
 
 `build/graph.json` is Greenware's record of what was built, and the factory's `.gitignore` lets it in. When a step's name or description names a rep, Greenware lists it in the play folder's own `.gitignore`, and here it couldn't write that file: a folder or a read-only disk is in the way, say. The play goes on. Make the file writable and run `gw show <client>/<play>`: the message is gone once the file is on the list. Until then, `git add` would take it. With saving to git on, `gw` doesn't save the play until then, and the message says that too.
 
-`Greenware can't tell whether build/graph.json names the client's reps` means that it couldn't read the client's rep list. The reason follows. Put the list right, then run `gw show <client>/<play>`. With `a step in it can't be read`, the file itself is damaged. Greenware keeps it out of git, and Build writes it again the next time it runs.
+`Greenware can't tell whether build/graph.json names the client's reps` means that it couldn't read the client's rep list. The reason follows. Put the list right, then run `gw show <client>/<play>`. With `a step in it can't be read`, the file itself is damaged. Greenware keeps it out of git (when git has it already, the message gives the command that takes it out), and Build writes it again the next time it runs.
 
 A name next to an address that was taken out of the file counts too, because the address may have been that person's. If it was somebody else's, delete the file's line in the play's `.gitignore`.
 

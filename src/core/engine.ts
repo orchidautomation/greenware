@@ -85,7 +85,7 @@ import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSetting
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
 import { asidePrompt, decisionErrors, decisionsFile, gateDecisions, PLANNER_FILE, plannerWrote, putAside, putBackDecisions, renderDecisions } from "./gate-decisions.ts";
 import { beforeRun } from "./kept-out.ts";
-import { askForReps, keepRepsOut, leadPlan, repsMissing, repsPlanErrors, repsPrompt, repsUnread, takeOffNeeded } from "./play-reps.ts";
+import { askForReps, keepRepsOut, leadPlan, noteList, repsMissing, repsPlanErrors, repsPrompt, repsUnread, takeOffNeeded } from "./play-reps.ts";
 import { loginLinkErrors } from "./login-links.ts";
 import { openPlanErrors, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
 import { plannedUnder } from "./gate-replan.ts";
@@ -1710,6 +1710,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   agentRan = !recheck;
   const filesBefore = beforeRun(ctx.dir);
+  noteList(f, play, filesBefore.kept);
   // A run that was killed left files nobody looked at.
   const killed = play.attempts.slice(0, -1).reverse();
   const unseen = killed.slice(0, Math.max(0, killed.findIndex((a) => a.outcome !== "interrupted"))).at(-1)?.startedAt;

@@ -14,6 +14,7 @@ import { advance } from "../src/core/engine.ts";
 import { askLines, gateAList } from "../src/core/gate-asks.ts";
 import { decisionErrors } from "../src/core/gate-decisions.ts";
 import { approvalWords, approveWith, decideGate, gateReview, holdRulings, gateArtifacts, holdWords, loadApproval, reopenGate, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
+import { leasePath } from "../src/core/lease.ts";
 import { appendEvent, createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { askForReps, nothingHandedOff, keepGraphOut, readRepAnswer, repsUnread, repsChangedLine, repsDecision, repsGraphErrors, keepRepsOut, keptRepsLine, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION, noteHandoffs, takeOffNeeded, whoGotRows } from "../src/core/play-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
@@ -696,6 +697,21 @@ test("a step in the record of what was built that can't be read keeps the file o
   }
 });
 
+test("a damaged record of what was built that git has already comes with the command that takes it out", () => {
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  record("The West");
+  expect(inGit()).toBe(true);
+  git("-c", "user.name=dana", "-c", "user.email=dana@agency.example", "commit", "-qm", "all of it");
+  writeFileSync(graphFile(), "{ cut short");
+  const can = "Greenware can't tell whether build/graph.json names the client's reps: a step in it can't be read. ";
+  const line = "To commit it anyway, delete its line in plays/acme/p-01/.gitignore";
+  const said = () => keptRepsLine(t.f, loadPlay(t.f, REF));
+  const command = `git -C "${dir()}" rm --cached -- "build/graph.json"`;
+  expect(said()).toBe(`${can}${line}. Git has build/graph.json already, so it is still in the repository, on GitHub too if it was pushed. Taking it out deletes the copy on disk at the next pull, on this computer too once the commit is merged. Copy the file first, then run: ${command}`);
+  expect(spawnSync("sh", ["-c", command], { encoding: "utf8" }).status).toBe(0);
+  expect([said(), inGit(), existsSync(graphFile())]).toEqual([`${can}So it keeps that file out of git. ${line}`, false, true]);
+});
+
 test("a line that an agent takes away before Build is there again at Gate A", async () => {
   process.env.TEST_OWNER = RILEY;
   approve(`1: Riley Novak, ${EMAIL}, active`);
@@ -708,6 +724,47 @@ test("a line that an agent takes away before Build is there again at Gate A", as
   const play = await advance(t.f, REF, { runner: emptying });
   expect([play.stage, play.status, seen]).toEqual(["gate_a", "gate", ["plan"]]);
   expect([keptOutOfGit(dir()).includes("build/graph.json"), inGit()]).toEqual([true, false]);
+});
+
+test("a line that an agent takes away before gw is killed is put back when the play is shown or goes on, once", async () => {
+  process.env.TEST_OWNER = RILEY;
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  await toGateB();
+  record("The West");
+  decideShown(t.f, REF, { gate: "B", decision: "rejected", by: "dana", comment: "plan the West again", to: "plan" });
+  const real = runner();
+  // The factory as a gw that was killed right then leaves it: nothing more runs, and its process is gone.
+  const killed: Factory[] = [];
+  const emptying: Runner = { name: real.name, runStage: async (ctx) => {
+    // Another gw puts the file on the list while the stage runs.
+    writeFileSync(graphFile(), JSON.stringify({ ...JSON.parse(readFileSync(graphFile(), "utf8")), namesReps: true }));
+    takeOffNeeded(t.f, loadPlay(t.f, REF));
+    expect(keptOutOfGit(dir())).toContain("build/graph.json");
+    writeFileSync(join(ctx.dir, ".gitignore"), "");
+    for (const _ of [1, 2]) {
+      const root = mkdtempSync(join(tmpdir(), "gw-killed-"));
+      roots.push(root);
+      cpSync(t.f.root, root, { recursive: true });
+      const f = loadFactory(root);
+      const lease = JSON.parse(readFileSync(leasePath(f, REF), "utf8")) as object;
+      writeFileSync(leasePath(f, REF), JSON.stringify({ ...lease, pid: spawnSync("true").pid }));
+      killed.push(f);
+    }
+    return real.runStage(ctx);
+  } };
+  await advance(t.f, REF, { runner: emptying });
+  const [shown, resumed] = killed as [Factory, Factory];
+  const kept = (f: Factory) => keptOutOfGit(playDir(f, REF)).includes("build/graph.json");
+  expect([kept(shown), kept(resumed)]).toEqual([false, false]);
+  takeOffNeeded(shown, loadPlay(shown, REF));
+  expect(kept(shown)).toBe(true);
+  // A person takes the line away after that, and it stays away.
+  const at = join(playDir(shown, REF), ".gitignore");
+  writeFileSync(at, readFileSync(at, "utf8").replace("/build/graph.json\n", ""));
+  takeOffNeeded(shown, loadPlay(shown, REF));
+  expect(kept(shown)).toBe(false);
+  const play = await advance(resumed, REF, { runner: runner() });
+  expect([play.stage, play.status, kept(resumed)]).toEqual(["gate_a", "gate", true]);
 });
 
 test("what gw puts on the list while a stage runs is still there when the stage ends", () => {

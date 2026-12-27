@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { clayxReads } from "../clay/clayx.ts";
@@ -6,13 +6,14 @@ import { ENGINE_OWNED_PLAY_FILES } from "../runner/stage-policy.ts";
 import { codeReads, draftRoutes, fixedInputOf, routeTests, rulesInOrder } from "./draft-reach.ts";
 import { loadClient, type Factory, FactoryError } from "./factory.ts";
 import { writeArtifact } from "./artifacts.ts";
-import { sha256, writeAtomic } from "./fsutil.ts";
+import { sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { BUILT_GRAPH } from "./built-graph.ts";
-import { type Before, gitSays, keepOutOfGit, keptOutOfGit, neverInGit, putOn, SCREEN_WAIT, takeOff, writtenSince } from "./kept-out.ts";
+import { type Before, gitSays, keepOutOfGit, keptOutOfGit, listNow, neverInGit, putBack, putOn, SCREEN_WAIT, takeOff, writtenSince } from "./kept-out.ts";
 import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, SETTINGS_NODE } from "./open-settings.ts";
 import { type GraphEdge, nodeKind, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import { playFileKind } from "./play-files.ts";
+import { inspectRun } from "./lease.ts";
 import { appendEvent, listPlays, type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { goLiveEdits } from "./golive.ts";
 import { neededFiles } from "./needed-files.ts";
@@ -114,6 +115,23 @@ function wordsOf(dir: string, text: string, list: RepsRecord): string[] {
 /** Line breaks, also as JSON writes them, are spaces here. */
 const inOneLine = (text: string) => text.replace(/\\[nrt]/g, " ").replace(/\s+/g, " ");
 
+/** The list as it was when a stage's agent started, for as long as nobody looked at what that run left. The folder is one no agent may write to. */
+const listAtStart = (f: Factory, ref: PlayRef) => join(f.root, ".greenware", "kept-out", ref.client, `${ref.id}.json`);
+export function noteList(f: Factory, ref: PlayRef, kept: readonly string[]): void {
+  try {
+    writeJson(listAtStart(f, ref), kept);
+  } catch { /* then a run that is killed can lose a line, and nothing else */ }
+}
+/** Put back what the agent of a killed run took off the list. Once, so that a person can take a line away after it. */
+function putListBack(f: Factory, play: PlayState): void {
+  const path = listAtStart(f, play);
+  try {
+    if (!existsSync(path)) return;
+    putBack(playDir(f, play), JSON.parse(readFileSync(path, "utf8")) as string[]);
+    if (inspectRun(f, play, { ps: false }).state !== "live") rmSync(path, { force: true });
+  } catch { /* a list that can't be read or written stops no play */ }
+}
+
 /**
  * Keep each file that an agent just wrote and that names a rep out of git (kept-out.ts). It guards privacy in the
  * person's own repository, and no words show for sure whom a name means, so it never fails a stage, stops a play or
@@ -129,6 +147,7 @@ export function keepRepsOut(f: Factory, play: PlayState, before: Before, from?: 
     const graph = keptOutOfGit(dir).filter((x) => x === BUILT_GRAPH);
     // Whatever the stage, only a person takes a line away.
     keepOutOfGit(dir, before, [...needed], graph);
+    rmSync(listAtStart(f, play), { force: true });
     if (STAGES.indexOf(play.stage) < STAGES.indexOf("build") || !usesReps(f, play)) return;
     const list = readable(f, play.client);
     if (typeof list === "string") return;
@@ -209,16 +228,24 @@ export function keepGraphOut(f: Factory, play: PlayState, when: { written?: bool
   const dir = playDir(f, play);
   const until = `${f.config.saves ? "So gw doesn't save this play to git. " : ""}Leave it out of what you commit. Greenware tries again whenever the play goes on or is shown`;
   let names: GraphNames | null = null;
+  putListBack(f, play);
   try {
     names = graphNames(f, play);
     if (when.written && !names) takeOff(dir, [BUILT_GRAPH]);
     if (!names) return null;
-    const kept = names.broken ? `${graphUnsure(names.why!)}. So it keeps that file out of git${f.config.saves ? ", and doesn't save this play" : ""}. To commit it anyway, delete its line in ${relative(f.root, join(dir, ".gitignore"))}` : null;
-    if (!graphLoose(f, play, when)) return kept && keptOutOfGit(dir, when.wait).includes(BUILT_GRAPH) ? kept : null;
+    const { broken, why } = names;
+    const kept = (): string | null => {
+      if (!broken || !keptOutOfGit(dir, when.wait).includes(BUILT_GRAPH)) return null;
+      const had = gitSays(dir, [BUILT_GRAPH], when.wait).had.has(BUILT_GRAPH);
+      const so = [...(had ? [] : ["keeps that file out of git"]), ...(f.config.saves ? ["doesn't save this play to git"] : [])].join(", and ");
+      return `${graphUnsure(why!)}. ${so ? `So it ${so}. ` : ""}To commit it anyway, delete its line in ${relative(f.root, join(dir, ".gitignore"))}${had && !f.config.saves ? `. ${hadLine(dir, [BUILT_GRAPH])}` : ""}`;
+    };
+    if (!graphLoose(f, play, when)) return kept();
     if (names.why && !names.broken) return `${graphSaid(f, play, names)}. ${until}`;
     putOn(dir, [BUILT_GRAPH]);
     appendEvent(f, play, "note", { message: `Greenware keeps ${BUILT_GRAPH} out of git: ${names.broken ? "it can't tell whether that names" : "it names"} the client's reps`, keptOut: names.hash }, play.stage);
-    return kept;
+    if (existsSync(listAtStart(f, play))) noteList(f, play, listNow(dir));
+    return kept();
   } catch {
     // It stops no play.
     return names && `${graphSaid(f, play, names)}. ${until}`;
@@ -270,8 +297,13 @@ export function keptRepsLine(f: Factory, play: PlayState): string | null {
   const isSaved = (x: string) => !!f.config.saves && playFileKind(x) === "saved";
   const had = files.filter((x) => git.had.has(x) && !isSaved(x));
   return `Greenware keeps ${listed(files.length, "file")} of this play out of git, because ${files.length === 1 ? "it names" : "they name"} the client's reps: ${each.join("; ")}${files.length > 10 ? `; and ${files.length - 10} more` : ""}. ${goesIn ? `${goesIn}. ` : ""}${files.some(isSaved) ? "So gw doesn't save this play to git (gw show says how to change that)" : "Nothing else changes"}. To commit one anyway, delete its line in ${ignore}` +
-    (had.length ? `. Git has ${had.map(oneLine).join(", ")} already, so ${had.length === 1 ? "it is" : "they are"} still in the repository, on GitHub too if it was pushed. Taking ${it(had)} out deletes ${had.length === 1 ? "the copy" : "the copies"} on disk at the next pull, on this computer too once the commit is merged. Copy ${had.length === 1 ? "the file" : "the files"} first, then run: git -C ${quoteArg(dir)} rm --cached -- ${had.map((x) => quoteArg(x)).join(" ")}` : "");
+    (had.length ? `. ${hadLine(dir, had)}` : "");
 }
+/** What an ignore line can't do for files that git has already, and the command that does. */
+const hadLine = (dir: string, had: readonly string[]): string => {
+  const one = had.length === 1;
+  return `Git has ${had.map(oneLine).join(", ")} already, so ${one ? "it is" : "they are"} still in the repository, on GitHub too if it was pushed. Taking ${one ? "it" : "them"} out deletes ${one ? "the copy" : "the copies"} on disk at the next pull, on this computer too once the commit is merged. Copy ${one ? "the file" : "the files"} first, then run: git -C ${quoteArg(dir)} rm --cached -- ${had.map((x) => quoteArg(x)).join(" ")}`;
+};
 
 /** Files of the play a person may commit, which Plan writes. */
 const PLAN_FILES = ["plan.md", "prereqs.json", "contract.json", "golive.md"];

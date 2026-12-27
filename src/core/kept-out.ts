@@ -164,3 +164,9 @@ export const takeOff = (dir: string, files: readonly string[]): void => keepOutO
 
 /** Put these files on the list, whoever wrote them. */
 export const putOn = (dir: string, files: readonly string[]): void => keepOutOfGit(dir, { stamps: new Map(), kept: read(dir).kept }, [], files);
+
+/** The lines of the list as they are. */
+export const listNow = (dir: string): readonly string[] => read(dir).kept;
+
+/** Put these lines of an earlier list back beside the ones that are there. */
+export const putBack = (dir: string, lines: readonly string[]): void => keepOutOfGit(dir, { stamps: new Map(), kept: [...read(dir).kept, ...lines] }, [], []);
