@@ -95,7 +95,7 @@ test("gw resume and an open window finish it too, but not one given more than a 
   approveShown(t.f, ref);
   savePlay(t.f, before);
   const mine = () => deadRuns(t.f).find((x) => x.play.id === ref.id)!;
-  expect(mine()).toMatchObject({ resume: true, why: "Greenware was stopped before it applied what was decided" });
+  expect(mine()).toMatchObject({ resume: true, why: "it was stopped before what was decided was applied" });
   const old = { ...loadApproval(t.f, ref, "A")!, mac: undefined, at: new Date(Date.now() - 25 * 3600_000).toISOString() };
   writeSignedRecord(t.f, approvalPath(t.f, ref, "A"), "approval", old as unknown as Record<string, unknown>);
   savePlay(t.f, { ...before, attempts: before.attempts.map((a) => ({ ...a, startedAt: old.at, endedAt: old.at })) });

@@ -39,7 +39,7 @@ function judge(f: Factory, play: PlayState): { resume: boolean; why: string } {
     return leave(!pid ? "another gw process is running it" : host === hostName() ? `pid ${pid} is running it` : `${host} runs it (last heartbeat ${heartbeatAt})`);
   }
   // Killed after a decision or the last answer was recorded, before the play moved. Everything it was given on is checked again.
-  if (play.status !== "ready" && goesOnUnasked(f, play)) return { resume: true, why: "Greenware was stopped before it applied what was decided" };
+  if (play.status !== "ready" && goesOnUnasked(f, play)) return { resume: true, why: "it was stopped before what was decided was applied" };
   switch (play.status) {
     case "running":
       // `gw resume` also runs after a reboot with nobody there, so it keeps the limit gw run and the board have.

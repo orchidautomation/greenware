@@ -2,7 +2,7 @@
  * An open window costs next to nothing while nothing changes (ORCHID-742): the play window and the board read no file
  * and draw nothing until a file moves, then show the change on their next look. Counted, not timed.
  */
-import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { afterAll, afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -25,6 +25,8 @@ let t: TempFactory;
 let setup: Awaited<ReturnType<typeof testRender>> | undefined;
 const realRead = fs.readFileSync;
 const reads = spyOn(fs, "readFileSync");
+// Every file of a test group shares one process: a spy left on would be the next file's "original", and call itself.
+afterAll(() => reads.mockRestore());
 afterEach(() => {
   setup?.renderer.destroy();
   setup = undefined;
