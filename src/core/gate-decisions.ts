@@ -261,7 +261,7 @@ export const SAYS_NO = /^\W*(?:no|nope|none|not|never|nobody|nothing|do not|don\
 export const yesIsPlain = (o: DecisionOption): boolean => Boolean(o.yes && o.recommended) && !SAYS_NO.test(o.what);
 
 /** What stands before an option at Gate A: which answer it is, and what picking it does. */
-function label(o: DecisionOption, recommended: DecisionOption | null, follow: boolean): string {
+export function optionLabel(o: DecisionOption, recommended: DecisionOption | null, follow: boolean): string {
   const does = o.action === "later" && !o.gives ? "can't be picked: the recommendation doesn't work in this version" : `${PICKING[o.action]}${o.doubted && o.action === "approve" ? ", whatever its text says" : ""}`;
   return `${o === recommended ? (follow ? "Recommended" : "Recommended, but it needs your own answer") : o.action === "approve" ? "Or" : o.action === "later" ? "Later" : "Instead"} (${does}${o.yes ? "; a plain yes picks it" : ""})`;
 }
@@ -312,7 +312,7 @@ export function quotedAside(aside: string, indent = ""): string {
 
 /** The decisions as the person reads them, on every surface, with the planner's own text (`aside`) under its question. Written from the data each time it is shown. */
 export function decisionsText(all: readonly GateDecision[], aside?: string): string {
-  const option = (o: DecisionOption, d: GateDecision) => `   - ${label(o, d.pick, d.follow)}: ${o.id ? `\`${o.id}\` ` : ""}${o.what}`;
+  const option = (o: DecisionOption, d: GateDecision) => `   - ${optionLabel(o, d.pick, d.follow)}: ${o.id ? `\`${o.id}\` ` : ""}${o.what}`;
   const example = all.find((d) => d.pick?.id && d.follow);
   const lines = all.map((d) =>
     d.planners ? `${d.name}. ${ASIDE} ${asideAsks(all.length - 1)}\n${quotedAside(aside ?? "", "   ")}` : [

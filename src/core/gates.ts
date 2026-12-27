@@ -22,14 +22,15 @@ import { constraintDecisionsIn, constraintFingerprint, type HoldoutsDecision, HO
 import { type FieldMap, fieldMapFingerprint, fieldMapIn, loadFieldMap } from "./fields.ts";
 import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
-import { assertionsWithoutPathNode } from "./upgrade.ts";
+import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { addReadingQuestion, advisedAnswers, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, questionsMayChange, questionsPrint, type ReadFrom, refuseInStage, refuseUnseenAnswers, rejectPlaceholderAnswers, withLeaseToChange, wordsAgain } from "./questions.ts";
 import { bare, bareId, REPS_DECISION, clarifyBasis, type DecisionAction, decisionsText, type DecisionOption, earlierAnswer, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, isPlainYes, SAYS_NO, settledInClarify, yesIsPlain } from "./gate-decisions.ts";
 import { planRisks } from "./plan-risks.ts";
 import { askedIn, type Decision, feedbackText, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, setsCondition, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isPlaceholder, isYes, linesOf, oneLine, quoteArg, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, wordsSetAside, WHAT_IS_WRONG } from "./reasons.ts";
 export { setAside } from "./reasons.ts";
-import { gateReviewLines } from "./review.ts";
+import { marked } from "./gate-block.ts";
+import { gateReviewLines, type ReviewLine } from "./review.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError, unansweredCalls } from "../clay/clayx.ts";
 import { playDamage } from "./inbox.ts";
@@ -37,7 +38,7 @@ import { ledgerNotes } from "./ledger-notes.ts";
 import { keepSpent, lostLines } from "./spent-record.ts";
 import { withPlayLease } from "./lease.ts";
 import { clearUntold, refuseWhileOpen } from "./wait-out.ts";
-import { ackableTodos, checkOwedTodos, owedTodos } from "./owed.ts";
+import { ackableTodos, checkOwedTodos, owedTodos, readDraftValues } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, ListChanged, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
 import { saysNoPastResults, saysToGoOn } from "./no-data.ts";
@@ -229,6 +230,9 @@ function previews(f: Factory, ref: PlayRef, gate: "A" | "B"): GatePreview[] {
     return [];
   }
 }
+
+/** Whether a review of this play's Gate A that a person was shown had this file. */
+export const wasReviewed = (f: Factory, ref: PlayRef, file: string): boolean => previews(f, ref, "A").some((x) => file in x.files);
 
 const UNSEEN = "Gate B: nothing was approved, because you haven't been shown this review yet.";
 /** Which review an approval without a hash was about. */
@@ -456,14 +460,18 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
   const where = refString(ref);
   const file = `approvals/${gate}.json`;
   const p = approvalPath(f, ref, gate);
-  if (!existsSync(p)) return `Gate ${gate} isn't approved (no ${file}); review and approve it`;
+  // Without the factory's secret the play can't be read either, and the missing secret is what to say.
+  const at = hasFactorySecret(f.root) ? loadPlay(f, ref).stage : null;
+  // Said with its command: a retry finds the same approval, so it only stops there again.
+  const reopen = `: ${at === "gate_b" ? `gw reject ${where} --gate B --to ${gate === "A" ? "plan" : "build"}` : `gw reopen ${where} --gate ${gate}`} --comment "<what to re-check>"`;
+  if (!existsSync(p)) return `Gate ${gate} isn't approved (no ${file}); review and approve it${reopen}`;
   const raw = readRecord(p);
   if (!raw) {
     return `${where}: ${file} is empty, cut short or not JSON, so Gate ${gate} counts as not approved. Restore the file from git, then gw retry ${where}; or review and approve again: gw reopen ${where} --gate ${gate} --comment "approve again, ${file} was damaged"`;
   }
   if (!verifyRecord(f.root, raw)) {
     return `${unverifiedRecordProblem(f.root, file)}, so the engine ignores it and Gate ${gate} no longer counts. ${
-      hasFactorySecret(f.root) ? `Undo the edit (restore what was changed), then gw retry ${where}; or review and approve Gate ${gate} again` : `Copy the original .greenware/secret in (see above), then gw retry ${where}`
+      hasFactorySecret(f.root) ? `Undo the edit (restore what was changed), then gw retry ${where}; or review and approve Gate ${gate} again${reopen}` : `Copy the original .greenware/secret in (see above), then gw retry ${where}`
     }`;
   }
   const workflowA = gate === "A" && loadPlay(f, ref).deliverable === "workflow";
@@ -476,7 +484,7 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
     if (!snap || typeof snap !== "object" || Array.isArray(snap) || !verifyRecord(f.root, snap as Record<string, unknown>)) {
       return `${unverifiedRecordProblem(f.root, "snapshot.json")}, so the engine ignores it and Gate B no longer counts. ${
         hasFactorySecret(f.root)
-          ? `Undo the edit (restore what was changed), then gw retry ${where}; or reopen Gate B (gw reopen ${where} --gate B) so Build records it again`
+          ? `Undo the edit (restore what was changed), then gw retry ${where}; or have Build record it again${reopen}`
           : `Copy the original .greenware/secret in (see above), then gw retry ${where}`
       }`;
     }
@@ -486,8 +494,8 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
   const setup = workflowA ? setupProblem(f, ref) : null;
   if (setup) return `${setup}, so the engine ignores it and Gate A no longer counts. ${hasFactorySecret(f.root) ? SETUP_REPAIR(where, setup) : `Copy the original .greenware/secret in (see above), then gw retry ${where}`}`;
   const a = Approval.safeParse(raw);
-  if (!a.success || a.data.gate !== gate) return `${file} isn't a Gate ${gate} approval this version of gw reads; review and approve Gate ${gate} again`;
-  if (a.data.decision !== "approved") return `Gate ${gate} was ${a.data.decision === "rejected" ? "rejected" : "not approved"}; review and approve it`;
+  if (!a.success || a.data.gate !== gate) return `${file} isn't a Gate ${gate} approval this version of gw reads; review and approve Gate ${gate} again${reopen}`;
+  if (a.data.decision !== "approved") return `Gate ${gate} was ${a.data.decision === "rejected" ? "rejected" : "not approved"}; review and approve it${reopen}`;
   let changed = true;
   try {
     changed = a.data.artifactHash !== gateHash(f, ref, gate);
@@ -506,21 +514,21 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
     if (gate === "B") {
       const changedLists = suppressionListDrift(f, ref, snapshotOf(f, ref)?.suppressionHashes);
       if (changedLists.length) {
-        return `Suppression list${changedLists.length === 1 ? "" : "s"} changed after Build (${changedLists.join(", ")}), so Gate B's approval no longer counts. Reject to Build to rebuild with the updated list: gw reject ${where} --gate B --to build --comment "rebuild with updated suppression list"`;
+        return `Suppression list${changedLists.length === 1 ? "" : "s"} changed after Build (${changedLists.join(", ")}), so Gate B's approval no longer counts. Rebuild with the updated list: ${at === "gate_b" ? `gw reject ${where} --gate B --to build` : `gw reopen ${where} --gate B`} --comment "rebuild with updated suppression list"`;
       }
     }
     return gate === "A"
-      ? "Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again"
-      : "Gate B is not approved for the current artifacts (the verified artifacts changed after approval); review and approve again";
+      ? `Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again${reopen}`
+      : `Gate B is not approved for the current artifacts (the verified artifacts changed after approval); review and approve again${reopen}`;
   }
   if (workflowA) {
     const s = loadSetup(f, ref);
-    if (!s) return `setup.json is missing, so Gate A's prerequisites aren't recorded; review and approve Gate A again`;
+    if (!s) return `setup.json is missing, so Gate A's prerequisites aren't recorded; review and approve Gate A again${reopen}`;
     if (s.mode !== f.config.clay || (s.workspaceId ?? null) !== (loadClient(f, ref.client).clayWorkspaceId ?? null)) {
-      return `Gate A was approved under another Clay mode or workspace (setup.json: ${s.mode ?? "?"}, ${s.workspaceId ?? "no workspace"}); review and approve Gate A again`;
+      return `Gate A was approved under another Clay mode or workspace (setup.json: ${s.mode ?? "?"}, ${s.workspaceId ?? "no workspace"}); review and approve Gate A again${reopen}`;
     }
   }
-  return `Gate ${gate}'s approval no longer covers this play (its table consent or Clay workspace changed); review and approve Gate ${gate} again`;
+  return `Gate ${gate}'s approval no longer covers this play (its table consent or Clay workspace changed); review and approve Gate ${gate} again${reopen}`;
 }
 
 /** True only when the gate was approved AND the reviewed artifacts are unchanged since. */
@@ -1992,11 +2000,14 @@ function refuseIfMoved(f: Factory, state: PlayState, d: GateDecision, asksAgain 
     const review = reviewInRefusal(f, state, "B");
     const standards = noStandards(f, state, d);
     const command = approveCommand(f, state, "B", { ...d, ...standards.flags, expectedArtifactHash: review.hash }, d.comment, d.asIs === true);
-    throw new ListChanged(why, [why, ...standards.also, "Nothing was approved. The review now:", ...gateReviewLines(f, state, "B", review).map((l) => l.text), `If you want it live as it is${count ? ", without that decision in it" : ""}: ${command}`].join("\n"), command);
+    throw new ListChanged(why, [why, ...standards.also, "Nothing was approved. The review now:", ...asOnScreen(gateReviewLines(f, state, "B", review)), `If you want it live as it is${count ? ", without that decision in it" : ""}: ${command}`].join("\n"), command);
   }
   if (d.gate === "B" || gateAArtifactProblem(f, state, state)) throw new ListChanged(why, [`${why} ${again}`, ...notSaved(d)].join("\n"));
   throw gateANow(f, state, d, why, [], `${why} ${again} Nothing was approved.`);
 }
+
+/** A review printed in a refusal counts as shown, so it has the marks every screen gives its lines. */
+const asOnScreen = (lines: readonly ReviewLine[]): string[] => lines.map((l) => marked(l).text);
 
 /** Gate A refused, with `news` and all it needs now, and the command that approves that. */
 function gateANow(f: Factory, state: PlayState, d: GateDecision, why: string, news: string[], whole = why): ListChanged {
@@ -2120,7 +2131,7 @@ function gateBNow(f: Factory, state: PlayState, d: GateDecision): { covers?: Cov
         ...compared.changed.map((x) => `- ${x}`),
         ...noStandards(f, state, d).also,
         "The review now:",
-        ...(compared.first ? gateReviewLines(f, state, "B", { steps: compared.list }) : [...staysOffLines(compared.list), ...draftStepLines(compared.list)]).map((l) => l.text),
+        ...asOnScreen(compared.first ? gateReviewLines(f, state, "B", { steps: compared.list }) : [...staysOffLines(compared.list), ...draftStepLines(compared.list).map((l) => ({ text: l.text, tone: l.heading ? undefined : "warn" as const }))]),
       ],
     };
   }
@@ -2129,7 +2140,7 @@ function gateBNow(f: Factory, state: PlayState, d: GateDecision): { covers?: Cov
   const last = previews(f, state, "B")[0];
   if ((last?.bound ?? last?.hash) === readGate(f, state, "B").hash) return { covers: { hash: last!.hash, at: last!.at } };
   const { hash } = reviewInRefusal(f, state, "B");
-  return { hash, lines: [last ? "Gate B: nothing was approved, because it changed since the review last shown." : UNSEEN, ...noStandards(f, state, d).also, "The review now:", ...gateReviewLines(f, state, "B").map((l) => l.text)] };
+  return { hash, lines: [last ? "Gate B: nothing was approved, because it changed since the review last shown." : UNSEEN, ...noStandards(f, state, d).also, "The review now:", ...asOnScreen(gateReviewLines(f, state, "B"))] };
 }
 
 /** What an approval's words do once it is recorded, in the words every surface shows. */
@@ -2890,7 +2901,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     // Read again: something they connected since the play got here needs no word from them.
     checkOwedTodos(f, state);
     acknowledgedTodos = publishWithout(f, ref, d.ackTodos ?? []);
-    const owed = goLiveProblem(f, ref, snapshotOf(f, ref)?.takenAt ?? nowIso(), `run gw reject ${refString(ref)} --gate B --to build${goOnWords(d.vouched?.typed)} --comment "use the values I supplied": Build puts them in, and Verify tests that draft`, { acked: acknowledgedTodos });
+    const unread = readDraftValues(f, state, "human");
+    const owed = goLiveProblem(f, ref, `run gw reject ${refString(ref)} --gate B --to build${goOnWords(d.vouched?.typed)} --comment "use the values I supplied": Build puts them in, and Verify tests that draft`, { acked: acknowledgedTodos, read: unread });
     if (owed) throw new FactoryError(`Gate B: ${owed}.`);
     if (typeof edits === "string") throw new FactoryError(`Gate B: ${edits}. Reject to Plan so it is rewritten: gw reject ${refString(ref)} --gate B --to plan${goOnWords(d.vouched?.typed)} --comment "rewrite golive.md as edits Publish can apply"`);
   }
@@ -3192,7 +3204,9 @@ export interface ReopenDecision {
 export function reopenGate(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   refuseInStage("Reopening a gate");
   refuseSecrets(d.comment, "--comment", d.vouched);
-  hidingAddresses(f, ref, [d.comment], () => withLeaseToChange(f, ref, d.comment, { answers: rulingAnswers(d.comment).answers.length > 0, typed: d.vouched?.typed, from: d.readFrom, check: () => refuseUnseenReopening(f, ref, d) }, () => reopenGateLocked(f, ref, d)), d.gate === "A");
+  // Stopping it and going back to Gate A, the way on for other changes, would end the plan's approval for nothing.
+  const busy = d.gate === "B" ? `Wait until it stops (gw wait ${refString(ref)}), then run this again` : undefined;
+  hidingAddresses(f, ref, [d.comment], () => withLeaseToChange(f, ref, d.comment, { answers: rulingAnswers(d.comment).answers.length > 0, typed: d.vouched?.typed, from: d.readFrom, busy, check: () => refuseUnseenReopening(f, ref, d) }, () => reopenGateLocked(f, ref, d)), d.gate === "A");
 }
 
 /** What is missing, and what it would have proven: a reason given for one check says nothing about another with its id and file. */
@@ -3353,7 +3367,10 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   if (sent === "unconfirmed" && d.gate === "A") {
     throw new FactoryError(`${ref.client}/${ref.id} may already be published: Clay never confirmed the conversion. Look at the function in Clay, then: gw reopen ${refString(ref)} --gate B${goOn} --comment "<what Clay shows>"`);
   }
-  if (!["blocked", "manual", "stopped"].includes(state.status) && !(legacy && (state.status === "gate" || state.status === "ready"))) {
+  // A play an upgrade finds ready can need the gate before it runs again: Publish would only stop to say so. The lease
+  // held here keeps a run from starting meanwhile, and one that was just started reads the play as this leaves it.
+  const asked = state.status === "ready" && (d.gate === "B" ? state.stage === "publish" : !isGateApproved(f, ref, "A") || goLiveNeedsReplan(f, state) !== null || listedAfterGateA(f, state) !== null);
+  if (!["blocked", "manual", "stopped"].includes(state.status) && !asked && !(legacy && (state.status === "gate" || state.status === "ready"))) {
     throw new FactoryError(`${ref.client}/${ref.id} is ${whereNow(state)}; reopen is for blocked, manual or stopped plays. ${instead()}`);
   }
   if (!order.includes(gateStage) || order.indexOf(state.stage) <= order.indexOf(gateStage)) {
@@ -3364,6 +3381,9 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   refuseAddresses(f, state, addressRule(f, state, d.gate === "A"), [d.comment], { nothing: `Gate ${d.gate} wasn't reopened`, again: sameCommand("reopen", ref, `${typedFlags(d.gate, d.vouched, [...(d.approve ? [["approve"] as const] : [])])}${d.asIs ? " --as-is" : ""}`), vouched: d.vouched });
   requireSubstance(d.comment, "A reopen comment");
   requireSpecific(d.comment, sayWhatIsWrong("reopen", ref, d.gate, d.vouched?.typed));
+  // Build reads that file, so it would only stop there, with Gate B's approval gone for nothing.
+  const setup = d.gate === "B" && state.deliverable === "workflow" ? setupProblem(f, ref) : null;
+  if (setup) throw new FactoryError(`Nothing was changed: ${setup}. ${hasFactorySecret(f.root) ? "Undo the edit (restore what was changed), then run this again" : "Copy the original .greenware/secret in (see above), then run this again"}.`);
   refuseWhileOpen(f, state, d.looked);
   const priorGateAApproval = d.gate === "A" ? loadApproval(f, ref, "A") : null;
   if (d.approve) {

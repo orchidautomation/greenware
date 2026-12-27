@@ -579,9 +579,12 @@ function builtSends(snap: ReturnType<typeof shownSnapshot>): Known[] {
 /** The one place that says who gets what, for both gates. Steps nobody gets anything from, as far as anyone can tell, share a line. */
 export function linesOf(known: readonly Known[]): SendLine[] {
   const silent = known.filter((x) => x.says && readGets(x.says)?.kind === "nobody" && !x.but && !x.built?.uses.length);
+  // A plan written before it had to say: one line, with every step in it.
+  const unsaid = known.filter((x) => !x.says && !x.but && !x.built);
   const [these, only] = silent.length === 1 ? ["this", "reads or saves"] : ["these", "read or save"];
   return [
-    ...known.filter((x) => !silent.includes(x)).map(lineOf),
+    ...known.filter((x) => !silent.includes(x) && (unsaid.length < 2 || !unsaid.includes(x))).map(lineOf),
+    ...(unsaid.length > 1 ? [{ text: `${unsaid.map((x) => x.step).join(", ")} → may send or write. The plan doesn't say who gets it, and Greenware didn't check it.`, tone: "warn" as const }] : []),
     // At Gate B only the steps Greenware can't see into are left here, and only the plan says that they send nothing.
     // Short, because on the board each wrapped row pushes Verify's verdict further down the panel. What to do comes first, because the watch pane cuts a line at its edge.
     ...(silent.length ? [silent.some((x) => x.built)

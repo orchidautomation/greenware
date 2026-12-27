@@ -63,39 +63,155 @@ export function hideFilter<T>(filter: T, root: string | null = null): T {
   return visit(hideClay(filter), false) as T;
 }
 
-/** Where a query says `not`, up to the next `and` or `or` of its own level: `not email in (…)`, `not (email in (…) or domain = "…")`. */
-function negatedIn(query: string): Array<[from: number, to: number]> {
-  const all = [...query.matchAll(/"[^"]*"|'[^']*'|[\w.]+|[()]/g)];
-  return all.flatMap((t, i): Array<[number, number]> => {
-    if (!/^not$/i.test(t[0])) return [];
-    let depth = 0;
-    const end = all.slice(i + 1).find(({ 0: x }) => {
-      if (x === "(") depth++;
-      return (x === ")" && --depth < 0) || (depth === 0 && /^(?:and|or)$/i.test(x));
-    });
-    return [[t.index, end?.index ?? query.length]];
-  });
+interface Part {
+  kind: "text" | "word" | "number" | "op" | "(" | ")" | ",";
+  text: string;
+  at: number;
+  end: number;
+}
+/** Quotes that aren't the query's own, a backslash outside a text and a comment: what follows one can't be told for certain. */
+const UNSURE = /[\\“”„‟‘’‚‛«»‹›＂＇]|--|\/\*/y;
+const PART = /(?<word>[\p{L}_][\p{L}\p{N}_-]*(?:\.[\p{L}_][\p{L}\p{N}_-]*)*)|(?<number>\d[\w.:-]*)|(?<mark>[(),])|(?<op>[!<>=~≠]+|.)/uy;
+
+/** A query in its parts. Null: where a value starts or ends can't be told for certain. */
+function partsOf(query: string): Part[] | null {
+  const out: Part[] = [];
+  for (let at = 0; at < query.length; ) {
+    const c = query[at]!;
+    if (/\s/.test(c)) { at++; continue; }
+    if (c === '"' || c === "'") {
+      let end = at + 1;
+      while (end < query.length && query[end] !== c) end += query[end] === "\\" ? 2 : 1;
+      // `"a\" and name != "Northwind"`: the text after a quote that isn't the end of the value stands right beside it.
+      if (end >= query.length || /[\p{L}\p{N}_\\"']/u.test(`${query[at - 1] ?? " "}${query[end + 1] ?? " "}`)) return null;
+      out.push({ kind: "text", text: query.slice(at + 1, end), at, end: end + 1 });
+      at = end + 1;
+      continue;
+    }
+    UNSURE.lastIndex = PART.lastIndex = at;
+    if (UNSURE.test(query)) return null;
+    const g = PART.exec(query)!.groups!;
+    const text = (g.word ?? g.number ?? g.mark ?? g.op)!;
+    out.push({ kind: g.word ? "word" : g.number ? "number" : g.mark ? (text as ",") : "op", text, at, end: at + text.length });
+    at += text.length;
+  }
+  return out;
 }
 
-/** The same for a DSL count query: `email not_in ("…", "…")`, `not (email in ("…"))`, `domain != "…"`. */
-export function hideQuery(query: string, root: string | null = null): string {
-  const mark = (all: string, start: string, field: string, value: string, end = "") => {
-    const items = [...value.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2] ?? "");
-    const safe = hideValues(items, true, field, root);
-    return safe === items ? all : `${start}"${(safe as string[])[0]}"${end}`;
+/** Words that compare, and words that stand for a value without being a name. */
+const COMPARES = /^(?:not|is|in|contains?|i?like|equals?|(?:starts|ends|begins)_?with|(?:not|does_not|is)_\w+)$/i;
+const LITERAL = /^(?:true|false|null|empty|today|now|and|or|asc|desc)$/i;
+const SAYS_NOT = /(?:^| )(?:not|none|nin|neq?|exclud\w*|without|except)(?: |$)/i;
+/** How deep a query's brackets go before gw doesn't read it. */
+const DEEPEST = 200;
+
+/** `query` with the names in what it leaves out hidden. Null: it can't be read for certain. */
+function withoutNames(query: string, root: string | null): string | null {
+  const parts = partsOf(query);
+  if (!parts) return null;
+  const closes: number[] = [];
+  const open: number[] = [];
+  for (const [i, x] of parts.entries()) {
+    if (x.kind === "(" && open.push(i) > DEEPEST) return null;
+    if (x.kind === ")") {
+      if (!open.length) return null;
+      closes[open.pop()!] = i;
+    }
+  }
+  if (open.length) return null;
+  const is = (i: number, re: RegExp) => parts[i]?.kind === "word" && re.test(parts[i]!.text);
+  const past = (i: number) => (parts[i]!.kind === "(" ? closes[i]! : i) + 1;
+  const marks: Array<{ at: number; end: number; mark: string }> = [];
+  let sure = true;
+
+  /** The conditions between two parts, each up to the next `and` or `or` of its own level. */
+  const level = (from: number, to: number, leavesOut: boolean, outer: string): void => {
+    let start = from;
+    let between = false;
+    for (let i = from; i < to; i = past(i)) {
+      if (is(i, /^between$/i)) between = true;
+      else if (between && is(i, /^and$/i)) between = false;
+      else if (is(i, /^(?:and|or|where)$/i) || (is(i, /^(?:order|group)$/i) && is(i + 1, /^by$/i)) || (is(i, /^limit$/i) && parts[i + 1]?.kind === "number")) {
+        condition(start, i, leavesOut, outer);
+        start = i + 1;
+      }
+    }
+    condition(start, to, leavesOut, outer);
   };
-  /** What a comparison lists where a `not` around it leaves those values out. */
-  const inside = (text: string, re: RegExp) => {
-    const spans = negatedIn(text);
-    return text.replace(re, (all: string, start: string, field: string, value: string, end: string, at: number) => (spans.some(([a, b]) => at >= a && at < b) ? mark(all, start, field, value, end) : all));
+
+  const condition = (from: number, to: number, leavesOut: boolean, outer: string): void => {
+    const own: number[] = [];
+    const lists: Array<[from: number, to: number]> = [];
+    const nested: Array<[from: number, to: number]> = [];
+    for (let i = from; i < to; i = past(i)) {
+      if (parts[i]!.kind !== "(") { own.push(i); continue; }
+      const end = closes[i]!;
+      let conditions = false;
+      for (let k = i + 1; k < end && !conditions; k = past(k)) conditions = parts[k]!.kind === "op" ? /[!<>=~≠]/.test(parts[k]!.text) : parts[k]!.kind === "(" || is(k, /^(?:and|or|not|in|not_in|select)$/i);
+      (conditions ? nested : lists).push([i + 1, end]);
+    }
+    /** `"org_name" != "x"`: the first is the field, where something to compare it with follows. */
+    const isName = (i: number) => {
+      if (parts[i + 1]?.text === "." || parts[i - 1]?.text === ".") return true;
+      let k = i + 1;
+      while (k < to && (parts[k]!.kind === "op" || is(k, COMPARES))) k++;
+      return k > i + 1 && k < to && (["text", "number", "("].includes(parts[k]!.kind) || is(k, LITERAL));
+    };
+    const texts = own.filter((i) => parts[i]!.kind === "text" && !isName(i));
+    const first = own.find((i) => parts[i]!.kind === "word" && !/^not$/i.test(parts[i]!.text));
+    const negated = leavesOut || own.some((i) => {
+      const { kind, text } = parts[i]!;
+      if (kind === "op") return /[!≠]|<>/.test(text);
+      // `do_not_contact = "x"` starts with a field's name, `not_in(name, "x")` and `name.not_in("x")` with what is asked.
+      return kind === "word" && (i !== first || parts[i + 1]?.kind === "(") && SAYS_NOT.test(words(text.split(".").at(-1)));
+    });
+    const named = [...own.filter((i) => !texts.includes(i)), ...lists.flatMap(([a, b]) => Array.from({ length: b - a }, (_, k) => a + k).filter((i) => parts[i]!.kind === "word"))];
+    const field = named.filter((i) => parts[i]!.kind !== "op" && parts[i]!.kind !== ",").map((i) => parts[i]!.text).join(" ") || outer;
+    for (const [a, b] of nested) level(a, b, negated, field);
+    if (!negated) return;
+    // A name without quotes (`org_name != Northwind`) can't be told from another field.
+    const bare = (i: number) => parts[i]!.kind === "word" && !LITERAL.test(parts[i]!.text) && parts[i + 1]?.kind !== "(";
+    if (own.some((i) => bare(i) && !COMPARES.test(parts[i]!.text) && i > from && (/[<>=~≠]/.test(parts[i - 1]!.kind === "op" ? parts[i - 1]!.text : "") || is(i - 1, /^(?:not_)?(?:in|contains?|i?like|equals?)$/i)))) sure = false;
+    if (lists.some(([a, b]) => Array.from({ length: b - a }, (_, k) => a + k).some((i) => bare(i) && (i > a || (a - 2 !== first && is(a - 2, COMPARES)))))) sure = false;
+    /** Without a plain field's name to go by, a value is taken for a person's or a company's. */
+    const who = /^[\p{L}\p{N}_ .:-]+$/u.test(field) ? field : "name";
+    const hide = (list: readonly number[]) => {
+      if (!list.length) return;
+      const items = list.map((i) => parts[i]!.text);
+      const safe = hideValues(items, true, who, root);
+      if (safe !== items) marks.push({ at: parts[list[0]!]!.at, end: parts[list.at(-1)!]!.end, mark: (safe as string[])[0]! });
+    };
+    for (const i of texts) hide([i]);
+    for (const [a, b] of lists) hide(Array.from({ length: b - a }, (_, k) => a + k).filter((i) => parts[i]!.kind === "text"));
   };
-  const negated = inside(inside(query, /(([\w.]{1,80})\s{1,8}(?:in|contains|like)\s{0,8}\()([^()]{1,200000})(\))/gi), /(([\w.]{1,80})\s{0,8}(?:=|\b(?:contains|i?like|starts_with|ends_with)\b)\s{0,8})("[^"]{0,2000}"|'[^']{0,2000}')()/gi);
-  return hidePeople(
-    negated
-      .replace(/(([\w.]{1,80})\s{1,8}(?:not_in|not\s{1,8}(?:in|contains|like))\s{0,8}\()([^()]{1,200000})(\))/gi, (all, start: string, field: string, value: string, end: string) => mark(all, start, field, value, end))
-      .replace(/(([\w.]{1,80})\s{0,8}(?:!=|<>|\bnot\s{1,8}(?:contains|like)\b)\s{0,8})("[^"]{0,2000}"|'[^']{0,2000}')/gi, (all, start: string, field: string, value: string) => mark(all, start, field, value)),
-  );
+  level(0, parts.length, false, "");
+  if (!sure) return null;
+  let out = "";
+  let at = 0;
+  for (const m of marks.sort((a, b) => a.at - b.at)) {
+    out += `${query.slice(at, m.at)}"${m.mark}"`;
+    at = m.end;
+  }
+  return out + query.slice(at);
 }
+
+/**
+ * The same for a DSL count query: `email not_in ("…", "…")`, `not (email in ("…"))`, `domain != "…"`. One gw can't read
+ * for certain (a quote that never closes, curly quotes, a name without quotes) is hidden whole, but for what it counts.
+ */
+export function hideQuery(query: string, root: string | null = null): string {
+  const shown = withoutNames(query, root);
+  if (shown !== null) return hidePeople(shown);
+  const start = /^\s*(?:count|select)\s+from\s+[a-z]{1,40}\s+where\s/i.exec(query)?.[0] ?? "";
+  return `${start}"${marker("a query gw could not read", root === null ? "" : (keyedHash(root, canonical(query)) ?? "").slice(0, 16))}"`;
+}
+
+const TEXT = String.raw`"(?:[^"\\\n]|\\.){0,2000}"|'(?:[^'\\\n]|\\.){0,2000}'`;
+const LIST = String.raw`\((?:[^()"'\n]|${TEXT}){1,100000}\)`;
+/** A condition that leaves something out, as plan.md and the like write one between their own words. */
+const CONDITION = new RegExp(String.raw`\bnot\s{0,8}\((?:[^()"'\n]|${TEXT}|${LIST}){1,2000}\)|(?:\bnot\s{1,8})?[\w."]{1,80}\s{0,8}(?:(?:!=|<>|=)|\b(?:not_in|(?:not\s{1,8})?(?:in|contains|i?like))\b)\s{0,8}(?:${LIST}|${TEXT})`, "gi");
+/** Whether a text a person reads holds a condition that names who is left out. */
+export const namesLeftOut = (text: string): boolean => [...text.matchAll(CONDITION)].some(([x]) => (withoutNames(x, null) ?? x) !== x);
 
 export interface Kept<T> {
   shown: T;

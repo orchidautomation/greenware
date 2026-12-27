@@ -145,7 +145,7 @@ Saving a change lists the plays it touches and what happens to each:
 
 `gw show` says it too. Some drafts can't be published until they are rebuilt: one that still hands work to someone who has left since, or uses a name, an address or a takeover that you corrected since.
 
-The list is in `clients/<id>/reps/`, which git ignores: it holds staff contact details. When a stage's agent writes a play file that names a rep, such as the code of the step that decides who gets a row, gw keeps that one file out of git (`.gitignore` in the play's folder) and goes on. A report that a gate or a later stage needs is committed all the same, and the gate says when it names a rep. The gates and `gw show` say which files and which words. What you wrote yourself, such as your test rows or an answer to a to-do, is left as it is and can be committed. A clone of the factory on another computer has neither: a play that hands work to a rep stops there before Build until you copy the list or confirm the reps again, and one already built can't be published from there. Greenware signs it, so change it with the command, never by hand.
+The list is in `clients/<id>/reps/`, which git ignores: it holds staff contact details. When a stage's agent writes a play file that names a rep, such as the code of the step that decides who gets a row, gw keeps that one file out of git (`.gitignore` in the play's folder) and goes on. A report that a gate or a later stage needs isn't kept out of git, and the gate says when it names a rep. The gates and `gw show` say which files and which words. What you wrote yourself, such as your idea or an answer to a to-do, is left as it is and can be committed. Your test rows stay out of git. A clone of the factory on another computer has neither the list nor the files kept out: a play that hands work to a rep stops there before Build until you copy the list or confirm the reps again, and one already built can't be published from there. Greenware signs it, so change it with the command, never by hand.
 
 ## What only you can answer
 
@@ -188,7 +188,7 @@ The graph below is the part that finds each record's owner. In a play that hands
 3. **`[GREENWARE] who gets this`** holds the client's list and reads the CRM's answer. It gives `send_to` (their CRM owner ID) and `send_to_email`, or leaves both empty and gives the reason.
 4. **A check** lets a row through only when `send_to` isn't empty. The others end held, with the reason.
 
-The plan says for every step who gets what it sends or writes outside Clay, and Gate A shows it:
+The plan says for every step who gets what it sends or writes outside Clay, and Gate A shows it under `WHO`:
 
 ```txt
 Once live, this acts outside Clay:

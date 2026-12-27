@@ -140,7 +140,7 @@ test("a play on a twin workspace without Audiences runs idea → done: CSV sourc
   play = await advance(t.f, ref, { runner });
   expect(play.stage).toBe("gate_b");
   // Its conditional leads whoever is on the list past the paid steps.
-  const lines = gateReviewLines(t.f, play, "B").map((x) => x.text);
+  const lines = gateReviewLines(t.f, play, "B").map((x) => x.text.trim());
   expect(lines).toEqual(expect.arrayContaining([
     'Opt-out lists this workflow applies: customers, by $.domain of "Closest company"', "Rows with no domain, or one that can't be read, are stopped too",
     "Opt-out list customers in 3 test rows: 3 cleared, 0 on the list, 0 it couldn't check", 'No test ran "[GREENWARE] stopped by the opt-out list": only people an opt-out list stops get to it',

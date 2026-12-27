@@ -6,20 +6,20 @@ import { termWidth, wrapColumns } from "./format.ts";
  * page by page and says whether its end was shown. A yes counts only then.
  */
 
-/** A line to show: how its rows are painted, and how far the rows after its first hang in. */
-export interface ReadLine { text: string; style?: (row: string) => string; indent?: number }
+/** A line to show: how its rows are painted, how far the rows after its first hang in, and what its first row starts with in place of its spaces. */
+export interface ReadLine { text: string; style?: (row: string) => string; indent?: number; lead?: string; /** So many of its first characters stay as they are (wrapColumns). */ kept?: number }
 
 /** Fewer rows than this can't be read as a list, so nothing counts as shown. */
 export const LEAST_ROWS = 3;
 
 /** The lines as the rows they take on a screen this wide. */
 export const rowsOf = (lines: readonly ReadLine[], columns: number): string[] =>
-  lines.flatMap(({ text, style = (x: string) => x, indent = 0 }) => text.split("\n").flatMap((l) => wrapColumns(l, columns, indent).map(style)));
+  lines.flatMap(({ text, style = (x: string) => x, indent = 0, lead = "", kept }) => text.split("\n").flatMap((l) => wrapColumns(l, columns, indent, kept)).map((row, i) => style(i ? row : lead + row.slice(lead.length))));
 
-export interface Page { rows: string[]; from: number; of: number; end: boolean }
+export interface Page<T = string> { rows: T[]; from: number; of: number; end: boolean }
 
 /** The screenful of `rows` that starts at row `from`, in `room` rows. Empty, and never the end, when there is no room to read. */
-export function pageOf(rows: readonly string[], room: number, from = 0): Page {
+export function pageOf<T = string>(rows: readonly T[], room: number, from = 0): Page<T> {
   const fits = rows.length <= room;
   const at = fits ? 0 : Math.max(0, Math.min(rows.length - room, from));
   const shown = fits ? rows.slice() : room >= LEAST_ROWS ? rows.slice(at, at + room) : [];
@@ -35,7 +35,7 @@ export interface Screen {
 }
 
 /** Rows a page leaves free: a header above the first one, and the question under each. */
-const KEPT_FREE = 4;
+export const KEPT_FREE = 4;
 
 /** Print the lines, a screenful at a time. Whether the end was shown: false when the person stopped before it, or the terminal is too small. */
 export async function showToEnd(lines: readonly ReadLine[], screen: Screen): Promise<boolean> {

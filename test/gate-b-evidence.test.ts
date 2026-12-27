@@ -267,15 +267,13 @@ describe("function and routine plays take the same evidence rules (D8)", () => {
 describe("both gates print the Clay mode and the workspace (deferred from M3)", () => {
   test("Gate A and Gate B reviews lead with the mode and the pinned workspace", async () => {
     const ref = await toGateA({ gold: true });
-    // Gate B says what was confirmed on real records before anything else (ORCHID-782).
-    const first = (gate: "A" | "B") => gateReviewLines(t.f, loadPlay(t.f, ref), gate)[gate === "B" ? confirmedLines(t.f, loadPlay(t.f, ref)).length : 0]!.text;
-    expect(first("A")).toContain("Clay: twin");
+    const first = (gate: "A" | "B") => gateReviewLines(t.f, loadPlay(t.f, ref), gate)[1]!.text;
+    expect(first("A")).toStartWith("Simulated Clay: nothing reaches a real workspace");
     expect(first("A")).toContain("workspace ws_demo");
     await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
-    expect(first("B")).toContain("Clay: twin");
+    expect(first("B")).toStartWith("Simulated Clay: nothing reaches a real workspace");
     expect(first("B")).toContain("workspace ws_demo");
     t.f.config.clay = "live";
-    expect(first("B")).toContain("Clay: live");
-    expect(first("B")).toContain("real workspace");
+    expect(first("B")).toStartWith("Live Clay: writes reach the client's real workspace");
   }, 60_000);
 });
