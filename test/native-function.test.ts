@@ -333,7 +333,7 @@ test("a dataset-backed function passes a graph check on the graph, and any other
   expect((await runCurrentStage(t.f, ref, { runner: verify })).stage).toBe("gate_b");
 }, 60_000);
 
-test("a function's rows from a file nobody can vouch for aren't real records, and a failed run its report leaves out is said (ORCHID-782)", async () => {
+for (const skips of [false, true]) test(`a function's rows from a file nobody can vouch for aren't real records, and a failed run its report leaves out is said${skips ? ", also when the row's later run skipped that step" : ""} (ORCHID-782)`, async () => {
   t = tempFactory({ gold: true });
   const ref = await atBuild();
   expect((await runCurrentStage(t.f, ref, { runner })).stage).toBe("verify");
@@ -343,13 +343,14 @@ test("a function's rows from a file nobody can vouch for aren't real records, an
     return r.json as any;
   };
   const exec = ClayTwin.prototype.exec;
-  let failed = "";
+  let failed = "", skipped = "";
   ClayTwin.prototype.exec = function (this: ClayTwin, ...a: Parameters<ClayTwin["exec"]>) {
     const r = exec.call(this, ...a);
     const command = a[0].slice(0, 3).join(" ");
-    if (!r || r.exitCode || !(command === "workflows test-data list" || (command === "workflows runs get" && a[0].includes(failed)))) return r;
+    if (!r || r.exitCode || !(command === "workflows test-data list" || (command === "workflows runs get" && (a[0].includes(failed) || a[0].includes(skipped))))) return r;
     const json = JSON.parse(r.stdout);
     if (command === "workflows test-data list") for (const row of json.data) row.origin = "csv";
+    else if (a[0].includes(skipped)) json.nodes[0].status = "skipped";
     else {
       Object.assign(json, { status: "failed", error: "no owner" });
       Object.assign(json.nodes[0], { status: "failed", errors: ["no owner"] });
@@ -364,9 +365,10 @@ test("a function's rows from a file nobody can vouch for aren't real records, an
       const rows = (held.length ? held : call("workflows", "test-data", "seed", snap.workflowId).data as { id: string }[]).slice(0, 3).map((r) => r.id);
       const runs = (ids: string[]) => call("workflows", "test-data", "run", snap.workflowId, "--rows", ids.join(","));
       failed = JSON.stringify(runs([rows[0]!])).match(/wfr_\w+/)![0];
-      runs(rows);
+      const [later] = JSON.stringify(runs(rows)).match(/wfr_\w+/)!; // the first row's
+      if (skips) skipped = later!;
       writeFileSync(file(ref, "verification.json"), JSON.stringify({ snapshotId: snap.snapshotId, realRecordsTested: 3, verdicts: [
-        { id: "A1", status: "passed", nodeId: snap.functionTarget.nodeIds[0], rowIds: rows, evidence: "three rows" },
+        { id: "A1", status: skips ? "unverified" : "passed", nodeId: snap.functionTarget.nodeIds[0], rowIds: rows, evidence: "three rows" },
         { id: "A2", status: "passed", nodeId: snap.functionTarget.nodeIds[0], evidence: "graph read-back" },
         { id: "A3", status: "unverified", evidence: "No holdout" },
       ] }));
@@ -381,10 +383,14 @@ test("a function's rows from a file nobody can vouch for aren't real records, an
     expect(play.stage).toBe("gate_b");
     const report = json(ref, "verification.json");
     expect(report).toMatchObject({ realRecordsTested: 0, csvRows: { rows: 3 }, stopped: { rows: 1, of: 3, kind: "other", error: "no owner" } });
-    expect(report.verdicts[0]).toMatchObject({ id: "A1", status: "passed", confirmedBy: "file" });
     const [first, warning] = confirmedOpening(t.f, play);
+    if (skips) {
+      expect(warning).toMatch(/^It stopped at ("[^"]+").*: 1 of the 3 test rows that were run failed there \(no owner\)\. In a later run it didn't reach \1\.$/);
+      return;
+    }
+    expect(report.verdicts[0]).toMatchObject({ id: "A1", status: "passed", confirmedBy: "file" });
     expect(first).toContain("1 check passed on a file Greenware can't show is the client's own");
-    expect(warning).toContain("1 of the 3 test rows that were run failed there (no owner).");
+    expect(warning).toEndWith("1 of the 3 test rows that were run failed there (no owner). It passed in a later run.");
   } finally {
     ClayTwin.prototype.exec = exec;
   }
