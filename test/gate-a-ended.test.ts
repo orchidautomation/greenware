@@ -137,11 +137,13 @@ for (const [what, by] of [["edited", (t: string) => t.replace(/"appliedAt": *"20
     const before = readFileSync(file(f, "setup.json"), "utf8");
     change("setup.json", by)(f);
     expect(readFileSync(file(f, "setup.json"), "utf8")).not.toBe(before);
-    expect(() => approveB(f, "workflow")).toThrow(/^Gate B: nothing was approved, because acme\/p is damaged .*Restore it from git.*next: gw doctor$/s);
+    expect(() => approveB(f, "workflow")).toThrow(/^Gate B: nothing was approved, because acme\/p is damaged .*Nothing is approved or created until that is settled.*next: gw doctor$/s);
     expect(loadApproval(f, ref, "B")).toBeNull();
     expect(soundStep(f, loadPlay(f, ref))).toMatchObject({ action: "repair", command: "gw doctor", needsHuman: true });
     expect(inFlightReplans(f, listPlays(f))).toMatchObject([{ ref: "acme/p", damaged: true, command: "gw doctor", checks: [expect.stringContaining("Nothing is approved or created until that is settled")] }]);
     expect(playDamage(f, loadPlay(f, ref))?.file).toBe("plays/acme/p/setup.json");
+    const doctor = Bun.spawnSync(["bun", MAIN, "doctor"], { env: { ...process.env, GW_HOME: f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", NO_COLOR: "1", COLUMNS: "400" } });
+    expect(doctor.stdout.toString().replace(/\s+/g, " ")).toContain("restore plays/acme/p/setup.json from git");
 
     writeFileSync(file(f, "setup.json"), before);
     expect(nextStep(f, loadPlay(f, ref)).action).toBe("approve_gate");
