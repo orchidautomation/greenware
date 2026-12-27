@@ -1,11 +1,12 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { factorySecretCheck } from "../src/cli/doctor.ts";
 import { fixDamagedKey } from "../src/core/damaged-key.ts";
 import { type Factory, PACKAGE_ROOT } from "../src/core/factory.ts";
-import { hasFactorySecret, secretHint, signRecord, verifyRecord } from "../src/core/integrity.ts";
+import { ensureSigningKey, hasFactorySecret, secretHint, signRecord, verifyRecord } from "../src/core/integrity.ts";
 import { createPlay, listPlaysWithProblems, loadPlay } from "../src/core/play.ts";
 import catalog from "../src/clay/commands.json" with { type: "json" };
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
@@ -103,6 +104,39 @@ console.log(signRecord(process.argv[2]!, { a: 1 }).mac);
     expect(new Set(macs).size).toBe(1);
     expect(verifyRecord(factory, { a: 1, mac: macs[0]!.trim() })).toBe(true);
   }
+});
+
+test("a key another gw makes at any moment is the one used, never called damaged", () => {
+  t = tempFactory();
+  const read = fs.readFileSync;
+  const theirs = "ab".repeat(32);
+  let orders = 0;
+  for (let nth = 0, made = true; made; nth++) {
+    const f = clone();
+    mkdirSync(join(f.root, ".greenware"), { recursive: true });
+    made = false;
+    let looks = 0;
+    // The other gw's key lands just after this one's nth look found none.
+    const looking = spyOn(fs, "readFileSync").mockImplementation(((path: string, ...rest: []) => {
+      try {
+        return read(path, ...rest);
+      } catch (e) {
+        if (path === secret(f) && looks++ === nth) {
+          writeFileSync(path, theirs, { mode: 0o600 });
+          made = true;
+        }
+        throw e;
+      }
+    }) as typeof fs.readFileSync);
+    try {
+      const key = ensureSigningKey(f.root).toString("hex");
+      if (made) expect(key, `after look ${nth}`).toBe(theirs);
+    } finally {
+      looking.mockRestore();
+    }
+    if (made) orders++;
+  }
+  expect(orders).toBeGreaterThan(2);
 });
 
 test("an empty or cut-short key is refused, not signed with, and never written over", () => {
@@ -283,6 +317,27 @@ test("no new key is made while anything signed is left, though no play is", () =
     createPlay(copy, "acme", "route demo requests to reps");
     expect(existsSync(secret(copy))).toBe(true);
   }
+});
+
+test("another tool's state.json is no reason to refuse a factory its first play; a play put aside is", () => {
+  t = tempFactory();
+  const put = (path: string, text: string) => {
+    mkdirSync(join(t.f.root, path, ".."), { recursive: true });
+    writeFileSync(join(t.f.root, path), text);
+  };
+  put("other-tool/state.json", '{"v":1}');
+  put("infra/state.json", "not JSON at all");
+  expect(factorySecretCheck(t.f)).toBeNull();
+  // Whole, and cut short before its signature.
+  const play = JSON.stringify({ schema: "greenware.play/v1", id: "p1", mac: "a".repeat(64) });
+  for (const text of [play, play.slice(0, 40)]) {
+    put("old/acme/p1/state.json", text);
+    expect(() => createPlay(t.f, "acme", "lookalikes off closed-won")).toThrow("old/acme/p1/state.json was signed with it");
+    expect(existsSync(secret(t.f))).toBe(false);
+  }
+  rmSync(join(t.f.root, "old"), { recursive: true });
+  createPlay(t.f, "acme", "lookalikes off closed-won");
+  expect(existsSync(secret(t.f))).toBe(true);
 });
 
 test("a folder gw can't look into stops a new key, and the message names it", () => {

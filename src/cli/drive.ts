@@ -9,7 +9,8 @@ import { join } from "node:path";
 import { clayBinEnv } from "../clay/bin.ts";
 import { advance, interruptCurrentRun, PlayBusyError, type RunStageOptions } from "../core/engine.ts";
 import { BUN_RUN_FLAGS, type Factory, FactoryError, playConfigFile, playConfigMessage } from "../core/factory.ts";
-import { attemptChild, inspectRun, killGroupSync, openAttempt } from "../core/lease.ts";
+import { playDamage } from "../core/inbox.ts";
+import { attemptChild, inspectRun, killGroupSync, knownPid, openAttempt } from "../core/lease.ts";
 import { type Next, nextStep, renderNext, showFirst } from "../core/next.ts";
 import { tellAboutWait } from "../core/notices.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -20,7 +21,7 @@ import { loadPlay, type PlayRef, playDir, readEvents, refString } from "../core/
 import type { PlayState } from "../core/schemas.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
 import { forReader } from "./next-words.ts";
-import { playExitCode, playLine, runJson, runLines } from "./views.ts";
+import { playExitCode, playLine, repairStep, runJson, runLines } from "./views.ts";
 
 /** Where output goes: text lines, or (with --json) one JSON object on stdout. */
 export interface Io {
@@ -58,11 +59,11 @@ export interface Landing {
   created?: boolean;
   /** When the command started (attempts started since then are what it ran). */
   t0: string;
-  detached?: { pid: number; log: string };
+  detached?: { pid: number | null; log: string };
   /** Extra JSON fields and the text lines printed before the play line. */
   extra?: Record<string, unknown>;
   /** The command's own text after it ran (src/cli/decide.ts), in place of the play line and next step. JSON is unaffected. */
-  text?: (play: PlayState, next: Next, detached?: { pid: number; log: string }) => string[];
+  text?: (play: PlayState, next: Next, detached?: { pid: number | null; log: string }) => string[];
 }
 
 /** Where a play landed after a command: the play line and next step (text), or the result object (--json). */
@@ -75,15 +76,17 @@ export function landing(f: Factory, l: Landing): Result {
     const next: Next = { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: "running in the background; wait for it (exit 124 means still running: wait again)" };
     return {
       code: 0,
-      text: l.text ? l.text(play, next, l.detached) : [`started ${ref} (pid ${l.detached.pid}) · log ${l.detached.log}`, renderNext(next)],
+      text: l.text ? l.text(play, next, l.detached) : [`started ${ref}${l.detached.pid ? ` (pid ${l.detached.pid})` : ""} · log ${l.detached.log}`, renderNext(next)],
       json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, detached: l.detached, ...l.extra, next },
     };
   }
-  const next = nextStep(f, play, run);
+  // Nothing goes on while a file of it can't be read, so no other step is offered, and a script hears of it (3).
+  const damage = playDamage(f, play);
+  const next = damage ? repairStep(damage) : nextStep(f, play, run);
   return {
-    code: playExitCode(f, play, run),
+    code: damage ? 3 : playExitCode(f, play, run),
     text: l.text ? l.text(play, next) : [playLine(play), ...(play.status === "running" ? runLines(play, run) : []), ...nextLines(f, play, next)],
-    json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, ...l.extra, next },
+    json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, ...l.extra, ...(damage ? { damaged: damage.problem } : {}), next },
   };
 }
 
@@ -261,7 +264,7 @@ export function startGw(f: Factory, args: string[], log: string, ref?: PlayRef, 
  * wait up to `ms` for it to take the play's run lease. If the run already finished in that window, the
  * play it left is returned with `started: false`.
  */
-export async function detachRun(f: Factory, ref: PlayRef, ms = 3_000): Promise<{ pid: number; log: string; play: PlayState; started: boolean }> {
+export async function detachRun(f: Factory, ref: PlayRef, ms = 3_000): Promise<{ pid: number | null; log: string; play: PlayState; started: boolean }> {
   const { child, log } = spawnRun(f, ref);
   let exited: number | null = null;
   child.on("exit", (code, sig) => {
@@ -270,7 +273,7 @@ export async function detachRun(f: Factory, ref: PlayRef, ms = 3_000): Promise<{
   child.on("error", () => {
     exited ??= 1;
   });
-  const pid = child.pid ?? 0;
+  const pid = knownPid(child.pid);
   const until = Date.now() + ms;
   for (;;) {
     const gone = exited !== null;
@@ -341,7 +344,8 @@ export async function carryOn(
   say(opts.lines);
   const runnable = play.status === "ready" || (play.status === "running" && run.state === "stale");
   if (!opts.noRun && play.status === "running" && run.state === "live" && l.command === "run") throw new PlayBusyError(l.ref, run.lease!);
-  if (opts.noRun || !runnable) return emit(io, landing(f, { ...l, play }));
+  // A damaged play isn't started: its stage would stop at its first Clay call, with an attempt spent.
+  if (opts.noRun || !runnable || playDamage(f, play)) return emit(io, landing(f, { ...l, play }));
   if (usingHerdr(f)) {
     if (opts.herdrOpen) {
       const { herdrFor } = await import("../herdr/layout.ts");

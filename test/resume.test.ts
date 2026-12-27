@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { stopPlay } from "../src/core/engine.ts";
 import { bootId, hostName, inspectRun, leasePath, STALE_MS } from "../src/core/lease.ts";
@@ -154,4 +154,18 @@ test("a stage's agent can't resume other plays", async () => {
   const p = Bun.spawnSync([process.execPath, MAIN, "resume"], { env: { ...process.env, GW_HOME: t.f.root, GW_STAGE: "build" }, stdout: "pipe", stderr: "pipe" });
   expect(p.exitCode).toBe(1);
   expect(loadPlay(t.f, ref).status).toBe("running");
+});
+
+test("a play whose ledger can't be read is not started, and no attempt is spent", async () => {
+  t = tempFactory();
+  const ref = play("dead", interrupted("the gw process (pid 1) stopped"));
+  const ledger = join(t.f.root, "clients", "acme", "ledger.jsonl");
+  rmSync(ledger, { force: true });
+  symlinkSync("gone.jsonl", ledger);
+  const r = await resume();
+  expect(r.code).toBe(3);
+  expect(r.out).toMatch(/^not resumed acme\/dead \(Decompose\): it can't be read/m);
+  expect(r.out).toContain("→ gw doctor");
+  expect(r.out).not.toContain("resuming ");
+  expect(loadPlay(t.f, ref)).toMatchObject({ status: "ready", attempts: [] });
 });

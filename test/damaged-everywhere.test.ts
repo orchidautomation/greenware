@@ -136,7 +136,7 @@ test("gw inbox, status, show, approve and the board agree, and none of them prin
   expect(refusal.all.match(/^.*next: .*$/gm)).toEqual([expect.stringMatching(/^gw: Gate A: nothing was approved, .*clients\/acme\/ledger\.jsonl.* next: gw doctor$/)]);
   const doctor = gw("doctor").all.replace(/\s+/g, " ");
   expect([refusal.all, doctor].join(" ")).not.toMatch(/from git/); // a ledger is never in git, so that would lead nowhere
-  expect(doctor).toMatch(/play acme\/p-01 .*fix clients\/acme\/ledger\.jsonl by hand or put a backup of it there/);
+  expect(doctor).toMatch(/play acme\/p-01 .*look in the folder that stands at clients\/acme\/ledger\.jsonl.* then put a backup of the ledger at clients\/acme\/ledger\.jsonl/);
 });
 
 describe("the way out: what gw doctor says to do about the ledger works, and then the same approval goes through", () => {
@@ -149,7 +149,7 @@ describe("the way out: what gw doctor says to do about the ledger works, and the
       expect(Bun.spawnSync(["sh", "-c", command]).exitCode).toBe(0);
     }, process.getuid?.() === 0 ? test.skip : test],
     ["a folder in its place: a backup put there", () => unreadable(ledger()), (doctor) => {
-      expect(doctor).toContain("fix clients/acme/ledger.jsonl by hand or put a backup of it there");
+      expect(doctor).toContain("then put a backup of the ledger at clients/acme/ledger.jsonl");
       fs.rmdirSync(ledger());
       fs.writeFileSync(ledger(), SPENT);
     }, test],

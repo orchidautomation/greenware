@@ -35,7 +35,7 @@ function judge(f: Factory, play: PlayState): { resume: boolean; why: string } {
   const leave = (why: string) => ({ resume: false, why });
   if (run.state === "live") {
     const { pid, host, heartbeatAt } = run.lease!;
-    return leave(host === hostName() ? `pid ${pid} is running it` : `${host} runs it (last heartbeat ${heartbeatAt})`);
+    return leave(!pid ? "another gw process is running it" : host === hostName() ? `pid ${pid} is running it` : `${host} runs it (last heartbeat ${heartbeatAt})`);
   }
   switch (play.status) {
     case "running":
