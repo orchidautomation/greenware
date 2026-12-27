@@ -464,7 +464,9 @@ Clay
         -- <clay command and arguments>
       run a gated Clay action as a person
       a supported action, in the play's pinned workspace, on resources that play
-      owns (--acknowledge-unowned <id> for an id no play owns); new signals
+      owns (--acknowledge-unowned <id> for an id no play owns). One that could
+      start a play is checked against its opt-out lists, and what can't be
+      checked is asked at the terminal: no flag answers it. New signals
       start paused and new schedules are paused right after creation. The action
       is recorded in your name
   gw retire <client>/<play> [--confirm]
@@ -902,9 +904,10 @@ async function main(argv: string[], io: Io): Promise<number> {
   // `gw clay [--client <id>] …` passes the rest through untouched. Which client, stage and play it runs as
   // comes from GW_PLAY/GW_STAGE/GW_CLIENT or --client; an ambiguous factory is refused, never guessed.
   if (cmd === "clay") {
-    const r = gwClay(rest);
-    printRaw(r);
-    return r.exitCode;
+    const { asPerson } = await import("./person.ts");
+    const r = await asPerson((agreed) => gwClay(rest, agreed));
+    if (r) printRaw(r);
+    return r?.exitCode ?? 1;
   }
   if (cmd === "clay-read") {
     const separator = rest.indexOf("--");
@@ -1761,9 +1764,11 @@ async function main(argv: string[], io: Io): Promise<number> {
         throw new UsageError("Use gw action <client>/<play> --confirm -- <clay command and arguments>");
       }
       const { runPersonAction } = await import("../core/actions.ts");
-      const r = runPersonAction(f, existingPlay(f, need(p.positional[0], "play")), args, p.bool("confirm"), { acknowledgeUnowned: p.list("acknowledge-unowned") });
-      printRaw(shownAnswer(r));
-      return r.exitCode;
+      const { asPerson } = await import("./person.ts");
+      const ref = existingPlay(f, need(p.positional[0], "play"));
+      const r = await asPerson((agreed) => runPersonAction(f, ref, args, p.bool("confirm"), { acknowledgeUnowned: p.list("acknowledge-unowned"), agreed, say: (l) => console.error(l) }));
+      if (r) printRaw(shownAnswer(r));
+      return r?.exitCode ?? 1;
     }
     case "approve":
     case "reject": {

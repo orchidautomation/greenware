@@ -438,6 +438,9 @@ function keepPublished(wf: Wf): void {
   if (wf.publishedSnapshotId) wf.publishedGraphs[wf.publishedSnapshotId] = structuredClone({ nodes: wf.nodes, triggers: wf.triggers.map((t) => ({ ...t, testRows: [] })) });
 }
 
+/** Clay's trigger lists leave out which signal a trigger listens to (clay workflows triggers list --help); `triggers get` has it. */
+const listedSettings = ({ signalId: _signalId, ...settings }: Record<string, unknown>) => settings;
+
 /** `triggers list --scope live`: published settings, draft-deleted triggers included, draft-only ones left out. */
 function liveTriggers(wf: Wf): Array<z.infer<typeof Trigger> & { edited: boolean }> | null {
   if (!wf.publishedSnapshotId) return [];
@@ -1652,7 +1655,7 @@ export class ClayTwin {
           const each = (one ? [one] : Object.values(s.workflows)).map((w) => ({ w, live: liveTriggers(w) }));
           if (each.some((x) => !x.live)) return null;
           return ok({ scope: "live", data: each.flatMap(({ w, live }) => live!.map((t) => ({
-            id: t.id, triggerType: t.triggerType, status: t.status, settings: { triggerType: t.triggerType, ...t.settings }, reactionSettings: { workflowId: w.id, ...(t.pinnedSnapshotId ? { snapshotId: t.pinnedSnapshotId } : {}) },
+            id: t.id, triggerType: t.triggerType, status: t.status, settings: { triggerType: t.triggerType, ...listedSettings(t.settings) }, reactionSettings: { workflowId: w.id, ...(t.pinnedSnapshotId ? { snapshotId: t.pinnedSnapshotId } : {}) },
             hasUnpublishedChanges: t.edited, liveVersionId: w.publishedSnapshotId, isSystemGenerated: false,
           }))) });
         }
@@ -1662,7 +1665,7 @@ export class ClayTwin {
           nodeId: t.nodeId,
           triggerType: t.triggerType,
           status: t.status,
-          settings: { ...t.settings },
+          settings: listedSettings(t.settings),
           reactionSettings: { workflowId: w.id },
           scope: "workflow",
           hasUnpublishedChanges: false,

@@ -921,10 +921,14 @@ export const Verification = z.object({
    * Written by the engine from every test run it has a receipt for on this draft, cited by Verify or not: the step where the
    * most rows failed (empty when Clay named none), and `failed` when more failed elsewhere. `kind: other`: not real records.
    * `others`: the other test rows, when real records failed. `first`: no row got past the first step, so none was tested.
+   * `passedLater`: how many of `rows` completed every step they failed at, in a run that finished after their last failure;
+   * `morePassedLater`, of the ones that failed elsewhere. `notReached`: how many of `rows` had later runs, none of which reached `step`.
    */
   stopped: z.object({
     step: z.string(), rows: z.number().int().positive(), of: z.number().int().positive(), first: z.boolean(), error: z.string().optional(),
-    failed: z.number().int().positive().optional(), kind: z.literal("other").optional(), others: z.object({ rows: z.number().int().positive(), of: z.number().int().positive() }).optional(),
+    failed: z.number().int().positive().optional(), kind: z.literal("other").optional(),
+    passedLater: z.number().int().positive().optional(), notReached: z.number().int().positive().optional(), morePassedLater: z.number().int().positive().optional(),
+    others: z.object({ rows: z.number().int().positive(), of: z.number().int().positive(), passedLater: z.number().int().positive().optional() }).optional(),
   }).optional().catch(undefined),
   /** Written by the engine: how many of those runs it couldn't read, or hadn't finished. */
   runsUnread: z.number().int().positive().optional().catch(undefined),
@@ -960,7 +964,7 @@ export const Covered = z.object({
   settled: z.array(z.string()),
   accepts: z.array(AcceptedByYes),
   kept: z.array(z.object({ kind: z.enum(["gold", "todo", "table"]), key: z.string(), text: z.string() })),
-  audiences: z.array(z.object({ id: z.string(), saved: z.string(), reviewed: z.string() })),
+  audiences: z.array(z.object({ id: z.string(), saved: z.string(), reviewed: z.string(), reach: z.string().optional() })),
 });
 export type Covered = z.infer<typeof Covered>;
 
