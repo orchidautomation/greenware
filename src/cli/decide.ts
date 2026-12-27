@@ -140,10 +140,10 @@ export function detailLines(play: PlayState, width = termWidth(), max = 5): stri
 }
 
 /** The lines after the `✓` line: where the play is now, any secondary detail (dimmed), and `next:`. */
-export function landedText(play: PlayState, n: Next, opts: { detached?: { pid: number; log: string }; width?: number } = {}): string[] {
+export function landedText(play: PlayState, n: Next, opts: { detached?: { pid: number | null; log: string }; width?: number } = {}): string[] {
   const width = opts.width ?? termWidth();
   if (opts.detached) {
-    return [`${refString(play)} is running in the background ${dim(`(pid ${opts.detached.pid})`)}`, dim(truncate(`log: ${opts.detached.log}`, width)), nextLine(`gw wait ${refString(play)}`)];
+    return [`${refString(play)} is running in the background${opts.detached.pid ? ` ${dim(`(pid ${opts.detached.pid})`)}` : ""}`, dim(truncate(`log: ${opts.detached.log}`, width)), nextLine(`gw wait ${refString(play)}`)];
   }
   return [whereLine(play, n, width), ...detailLines(play, width), nextFor(play, n, width)];
 }

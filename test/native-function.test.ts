@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, resetForRetry, runCurrentStage } from "../src/core/engine.ts";
@@ -407,4 +408,96 @@ test("function-verify allows workflows nodes test and workflows code test on the
   };
   await runCurrentStage(t.f, ref, { runner: probe });
   expect(ran).toBe(true);
+}, 60_000);
+
+test("a function's Verify can't pass on a member real Clay would fail, by its rows or by its node test (ORCHID-782)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  // The first member no longer declares the input it reads, so its required output is empty.
+  const blind: Runner = { name: "blind member", async runStage(ctx) {
+    const built = await runner.runStage(ctx);
+    const b = json(ref, "build.json");
+    const o = { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin" as const, stage: "build" as const, play: ref };
+    const code = 'def handler(context):\n    return {"domain": (context.get_input("domain") or "").strip().lower() or None}';
+    expect(clayx(["workflows", "nodes", "update", b.workflowId, b.nodes[0].id, "--input", JSON.stringify({ code, inputSchema: null })], o)).toMatchObject({ exitCode: 0 });
+    expect(clayx(["workflows", "nodes", "get", b.workflowId, b.nodes[0].id], o).exitCode).toBe(0);
+    return built;
+  } };
+  expect((await runCurrentStage(t.f, ref, { runner: blind })).stage).toBe("verify");
+  const refused = await runCurrentStage(t.f, ref, { runner });
+  expect(refused.stage).toBe("verify");
+  expect(refused.attempts.at(-1)!.errors.join(" ")).toMatch(/only simulated Clay completed "Normalize domain"\. REAL CLAY WOULD FAIL THIS STEP/);
+
+  // Started by hand, node tests alone count its members as tested, and the graph check itself would pass.
+  startedByHand(ref);
+  const byNodeTest: Runner = { name: "node tests", async runStage(ctx) {
+    const done = await graphCheckVerify(ref, ["--mode", "full"]).runStage(ctx);
+    const b = json(ref, "build.json");
+    for (const n of b.nodes) expect(clayx(["workflows", "nodes", "test", b.workflowId, n.id, "--inputs", "{}"], { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin", stage: "verify", play: ref }).exitCode).toBe(0);
+    return done;
+  } };
+  const again = await runCurrentStage(t.f, ref, { runner: byNodeTest });
+  expect(again.stage).toBe("verify");
+  expect(again.attempts.at(-1)!.errors.join(" ")).toMatch(/^Verify can't count a function group member as tested: .*REAL CLAY WOULD FAIL THIS STEP/);
+}, 60_000);
+
+test("a function can't leave Build with a record's link on Salesforce's sign-in address (ORCHID-782)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  const links: Runner = { name: "sign-in links", async runStage(ctx) {
+    const built = await runner.runStage(ctx);
+    const b = json(ref, "build.json");
+    const code = 'def handler(context):\n    return {"domain": (context.get_input("crm") or "https://login.salesforce.com") + "/" + context.get_input("domain")}';
+    for (const args of [["update", b.workflowId, b.nodes[0].id, "--input", JSON.stringify({ code })], ["get", b.workflowId, b.nodes[0].id]]) expect(clayx(["workflows", "nodes", ...args], { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin", stage: "build", play: ref }).exitCode).toBe(0);
+    return built;
+  } };
+  const p = await runCurrentStage(t.f, ref, { runner: links });
+  expect(p.stage).toBe("build");
+  expect(p.attempts.at(-1)!.errors).toEqual([expect.stringMatching(/^"Normalize domain" makes a record's link on Salesforce's sign-in address/)]);
+}, 60_000);
+
+test("a function member whose latest node test failed isn't tested, though an earlier one passed (ORCHID-782)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  expect((await runCurrentStage(t.f, ref, { runner })).stage).toBe("verify");
+  startedByHand(ref);
+  const tests = (...domains: unknown[]): Runner => ({ name: "node tests", async runStage() {
+    const b = json(ref, "build.json");
+    const call = (...args: string[]) => expect(clayx(["workflows", ...args], { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin", stage: "verify", play: ref }).exitCode).toBe(0);
+    call("graph", "get", b.workflowId, "--mode", "full");
+    call("nodes", "test", b.workflowId, b.nodes[1].id, "--inputs", '{"domain":"acme.com"}');
+    for (const domain of domains) call("nodes", "test", b.workflowId, b.nodes[0].id, "--inputs", JSON.stringify({ domain }));
+    const verdict = { status: "passed", nodeId: b.nodes[0].id, evidence: "graph read-back" };
+    writeFileSync(file(ref, "verification.json"), JSON.stringify({ snapshotId: json(ref, "snapshot.json").snapshotId, realRecordsTested: 0, verdicts: [{ id: "A1", ...verdict }, { id: "A2", ...verdict }, { id: "A3", status: "unverified", evidence: "No holdout" }] }));
+    writeFileSync(file(ref, "verification.md"), "## Summary\nx\n## Assertions\nx\n## Real records tested\nx\n## Cost observed\nx\n## Fix list\nnone\n");
+    return { ok: true };
+  } });
+  const refused = await runCurrentStage(t.f, ref, { runner: tests("acme.com", 5) });
+  expect(refused.stage).toBe("verify");
+  expect(refused.attempts.at(-1)!.errors.join(" ")).toMatch(/^Verify can't count a function group member as tested: its latest node test on this draft failed/);
+  // The failed test is on the second page of the snapshot's runs.
+  const b = json(ref, "build.json");
+  const crowded: Runner = { name: "many tests", async runStage(ctx) {
+    const done = await tests("acme.com", 5).runStage(ctx);
+    // A hundred newer runs of the draft that never reach the member, written as simulated Clay keeps them.
+    const at = join(t.f.root, ".greenware/twin/state.json");
+    const state = JSON.parse(readFileSync(at, "utf8"));
+    const last = Object.values(state.runs as Record<string, { workflowId: string }>).filter((r) => r.workflowId === b.workflowId).at(-1)!;
+    for (let i = 0; i < 100; i++) state.runs[`wfr_later${i}`] = { ...last, id: `wfr_later${i}`, startedAt: new Date(Date.now() + i).toISOString() };
+    writeFileSync(at, JSON.stringify(state));
+    return done;
+  } };
+  expect((await runCurrentStage(t.f, ref, { runner: crowded })).attempts.at(-1)!.errors.join(" ")).toContain("its latest node test on this draft failed");
+  resetForRetry(t.f, ref);
+  // A run that can't be read may hold the failed test, so it is never taken for one that reached nothing.
+  const unreadable: Runner = { name: "unreadable run", async runStage(ctx) {
+    const done = await tests(5, "acme.com").runStage(ctx);
+    injectFault(t.f.root, { command: "workflows runs get", kind: "error", exitCode: 6, code: "not_found", message: "No run", times: 99 });
+    return done;
+  } };
+  const unread = await runCurrentStage(t.f, ref, { runner: unreadable });
+  expect(unread.stage).toBe("verify");
+  expect(unread.attempts.at(-1)!.errors.join(" ")).toMatch(/Cannot read run wfr_\w+: gw clay workflows runs get wfr_\w+ --nodes \(exit 6\)/);
+  clearFaults(t.f.root);
+  expect((await runCurrentStage(t.f, ref, { runner: tests(5, "acme.com") })).stage).toBe("gate_b");
 }, 60_000);

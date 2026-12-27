@@ -20,7 +20,7 @@ import { SLACK_ENV } from "./notice-channels.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { isHeld, movingFrom, refuseWhileMoving, stoppedWhileHeld, unfinishedMove } from "./hold.ts";
 import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, recordCreated, refString, savePlay, setStatus } from "./play.ts";
-import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
+import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, questionsWaiting, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
 import { z } from "zod";
 import { BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
@@ -67,6 +67,7 @@ import { writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { VERSION } from "../version.ts";
 import { SHARED_ARTIFACTS, type SharedArtifact, sharedArtifactStamps, stageArtifactErrors } from "./artifacts.ts";
+import { rawIdErrors, sentBackForIds } from "./raw-ids.ts";
 import { requireSubstance } from "./reasons.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
 import { hasFactorySecret, secretHelp, signRecord, verifyRecord } from "./integrity.ts";
@@ -75,6 +76,7 @@ import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSetting
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
 import { asidePrompt, decisionErrors, decisionsFile, gateDecisions, PLANNER_FILE, plannerWrote, putAside, putBackDecisions, renderDecisions } from "./gate-decisions.ts";
 import { askForReps, leadPlan, repsMissing, repsPlanErrors, repsPrompt, repsUnread } from "./play-reps.ts";
+import { loginLinkErrors } from "./login-links.ts";
 import { openPlanErrors, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
 import { plannedUnder } from "./gate-replan.ts";
 import { oldRowsPrompt, settleOldRows } from "./old-rows.ts";
@@ -838,12 +840,8 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   if (play.stage === "clarify") {
     syncQuestionsMd(f, play);
     play = savePlay(f, { ...play, clarifyRounds: play.clarifyRounds + 1 });
-    const open = openQuestions(loadQuestions(f, play));
-    if (open.length > 0) {
-      const max = f.config.maxClarifyRounds;
-      const last = play.clarifyRounds >= max ? ", the last: Research starts once they're answered" : "";
-      return setStatus(f, play, "waiting_human", `${open.length} question${open.length === 1 ? "" : "s"} waiting for you (Clarify round ${play.clarifyRounds} of ${max}${last})`);
-    }
+    const q = loadQuestions(f, play);
+    if (openQuestions(q).length > 0) return setStatus(f, play, "waiting_human", questionsWaiting(f, play, q));
   }
   if (play.stage === "research") {
     renderRequirementsFiles(dir);
@@ -1304,10 +1302,11 @@ function testRowsPrompt(files: readonly TestRowFile[], stage: "build" | "verify"
 /**
  * What Build left undone, read from the draft in Clay: every value a person owes is an empty, held setting
  * (settingsGraphErrors), every step known to write or send is held off in a test (ungatedWrites), and golive.md opens
- * every live-run gate (neverLiveErrors).
+ * every live-run gate (neverLiveErrors). In a function too, no step makes a record's link on Salesforce's sign-in page
+ * (loginLinkErrors).
  */
 function draftErrors(f: Factory, play: PlayState): string[] {
-  const workflowId = play.deliverable === "workflow" ? snapshotOf(f, play)?.workflowId : undefined;
+  const workflowId = play.deliverable === "workflow" || buildsFunction(play.deliverable) ? snapshotOf(f, play)?.workflowId : undefined;
   if (!workflowId) return [];
   const settings = playSettings(f, play);
   const read = (args: string[]) => clayx(args, { factory: f, client: loadClient(f, play.client), stage: "build", play, mode: f.config.clay });
@@ -1316,13 +1315,15 @@ function draftErrors(f: Factory, play: PlayState): string[] {
     throwIfClayUnavailable(graph);
     return [`Greenware could not read the draft's graph to check what a test of it would write (exit ${graph.exitCode})`];
   }
+  const links = loginLinkErrors(graph.json);
+  if (play.deliverable !== "workflow") return links;
   const facts = draftFacts(f, play, (args) => {
     const r = read(args);
     return answerOf(r);
   });
   const edits = goLiveEdits(f, play);
   const planned = typeof edits === "string" ? [] : edits; // a golive.md that can't be read has its own error
-  return [...(settings.length ? settingsGraphErrors(graph.json, settings) : []), ...ungatedWrites(graph.json, facts, listensToSignal(f, play), planned), ...neverLiveErrors(graph.json, facts, planned)];
+  return [...links, ...(settings.length ? settingsGraphErrors(graph.json, settings) : []), ...ungatedWrites(graph.json, facts, listensToSignal(f, play), planned), ...neverLiveErrors(graph.json, facts, planned)];
 }
 
 /** A passing verdict can't rest on rows Greenware invented, however they reached Clay (a CSV upload would make them look real). */
@@ -1674,7 +1675,14 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...decisionErrors(ctx.dir, play.deliverable), ...riskErrors(ctx.dir), ...testCaseErrors(ctx.dir), ...repsPlanErrors(f, play)];
     if (!errors.length && play.stage === "spec" && buildsFunction(play.deliverable)) errors = decisionErrors(ctx.dir, play.deliverable);
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = untrueReasons(f, play);
-    // Beside whatever else is wrong, so one more attempt can settle all of it.
+    // Beside whatever else is wrong, so one more attempt can settle all of it. Sent back once, while an attempt is left: a
+    // question asked badly is still one the person can answer, so it never stops the play.
+    if (play.stage === "clarify" && existsSync(join(ctx.dir, "questions.json"))) {
+      const before = { ...play, attempts: play.attempts.slice(0, -1) };
+      const flawed = trailingFlawed(before);
+      const told = flawed > 0 && before.attempts.filter((a) => a.stage === "clarify" && a.outcome === "flawed").slice(-flawed).some((a) => sentBackForIds(a.errors));
+      if (!told && flawed + 1 < f.config.maxStageAttempts) errors = [...errors, ...rawIdErrors(safeQuestions(f, play)?.questions ?? [])];
+    }
     if (wroteItself) errors = [...errors, plannerWrote(play.deliverable)];
     if (!errors.length && play.deliverable === "segment" && play.stage === "spec") errors = checkSegmentCount(f, play);
     if (!errors.length && play.deliverable === "one_off_search" && play.stage === "spec") errors = sizeSearch(f, play);
@@ -2107,5 +2115,6 @@ function resumeStopped(f: Factory, play: PlayState): PlayState {
   if (from === "waiting_human" && clarifyAnswered(f, play)) return setStatus(f, play, "ready", "All questions answered");
   // Stopped while it waited by itself: a person says go now, and the count of tries starts again.
   if (from === "ready" && play.wait) return setStatus(f, { ...play, wait: undefined }, "ready", `Resumed ${stageDef(play.stage).title}`);
-  return setStatus(f, play, from, stop?.message ?? `Resumed ${stageDef(play.stage).title}`);
+  const asks = from === "waiting_human" && play.stage === "clarify" ? questionsWaiting(f, play, loadQuestions(f, play)) : undefined;
+  return setStatus(f, play, from, asks ?? stop?.message ?? `Resumed ${stageDef(play.stage).title}`);
 }

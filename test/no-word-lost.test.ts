@@ -599,6 +599,12 @@ test("what people write about emails with merge tags in them is never taken for 
     expect([text, numberedBlank(text)]).toEqual([text, expect.stringContaining("<")]);
     expect(() => rejecting(text).refuseBlanks()).toThrow("must be real text");
   }
+  // An email schedule: what the message says to do is taken. gw's own blank is only ever filled in.
+  const schedule = "The schedule is off:\nD1: <First name>";
+  expect(() => rejecting(schedule).refuseBlanks()).toThrow(/Replace <First name> with .*, or add words after it\./);
+  expect(() => rejectPlaceholderAnswers(schedule)).toThrow("or add words after it");
+  expect(() => rejecting(`${schedule}, then the offer`).refuseBlanks()).not.toThrow();
+  expect(message(() => rejecting("D1: “<your ruling>”").refuseBlanks())).not.toContain("add words after it");
 });
 
 test("every blank gw's help shows is one it knows when it comes back", () => {

@@ -17,14 +17,15 @@ import { gateReviewLines, laterLines, repsChangedLines } from "../core/review.ts
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
-import { inspectRun } from "../core/lease.ts";
+import { holderName, inspectRun, knownPid } from "../core/lease.ts";
 import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
 import { boundTo, nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { BUILT_GRAPH } from "../core/built-graph.ts";
-import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
+import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
+import { currentReading } from "../core/reading.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
@@ -50,7 +51,7 @@ import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, 
 import { printRaw } from "./raw-output.ts";
 import { bunProcess, carryOn, detachRun, emit, type Io, KEEP_WAITING, landing, leaveWaiting, nextLines, runHere, waitFor } from "./drive.ts";
 import { awaitsClayLogin, diedLongAgo, goesOnByItself, longDead, loginWait, pendingWait, stillGoesOn } from "../core/wait-out.ts";
-import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
+import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, soundStep, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, otherWordCommand, removesClient, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 import { gwClay, shownAnswer } from "./gw-clay.ts";
@@ -632,7 +633,7 @@ function stageArg(v: string | undefined): StageId | undefined {
  */
 const cleanFields = (pairs: Array<[string, string | null | undefined]>, width: number) => fields(pairs.map(([k, v]) => [oneLine(k), v && oneLine(v)]), width);
 /** "does: finds lookalikes" as a label and its value. */
-const readingPairs = (r: NonNullable<ReturnType<typeof loadReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
+const readingPairs = (r: NonNullable<ReturnType<typeof currentReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
 
 function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const play = loadPlay(f, ref);
@@ -701,7 +702,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     for (const c of replan.checks) say(red(block(`- ${c}`, "  ")));
     say(dim(block(`replan: ${forPerson(replan.command)}  (back to ${stageDef(replan.to).title}; put any rulings you've already made in --comment)`, "")));
   }
-  const reading = loadReading(f, ref);
+  const reading = currentReading(f, ref);
   if (reading) {
     say(`\n${bold("reading:")}\n${cleanFields(readingPairs(reading), width - 2).replace(/^/gm, "  ")}`);
   }
@@ -1139,7 +1140,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         let code = results.length ? 3 : 0;
         for (const x of active) {
           if (p.positional[0]) releaseHold(f, x);
-          openPlay(f, x);
+          if (!playDamage(f, x)) openPlay(f, x);
           const r = landing(f, { command: "run", ref: x, play: loadPlay(f, x), from: playState(x), t0: nowIso() });
           if (!io.json) for (const l of r.text) io.print(l);
           results.push(r.json);
@@ -1163,10 +1164,10 @@ async function main(argv: string[], io: Io): Promise<number> {
       const plays = listPlays(f).filter(sound);
       const ready = plays.filter((x) => (pendingWait(x) || x.status !== "ready" ? goesOnByItself(f, x) : true));
       /** The plays another gw has in hand: said, and no failure, so a scheduled gw run beside others ends well. Not in `results`, which is what this run did. */
-      const alreadyRunning: { ref: string; lease: PlayBusyError["lease"] }[] = [];
+      const alreadyRunning: { ref: string; lease: Omit<PlayBusyError["lease"], "pid"> & { pid: number | null } }[] = [];
       const leave = (x: PlayRef, lease: PlayBusyError["lease"]) => {
-        if (!io.json) io.print(`${refString(x)}: another gw already has it (pid ${lease.pid} on ${lease.host}), so this one leaves it alone.`);
-        alreadyRunning.push({ ref: refString(x), lease });
+        if (!io.json) io.print(`${refString(x)} is already being run by ${holderName(lease)}, so this gw run leaves it alone.`);
+        alreadyRunning.push({ ref: refString(x), lease: { ...lease, pid: knownPid(lease.pid) } });
       };
       for (const x of plays.filter((p) => p.status === "running" && !ready.includes(p) && !isHeld(p))) {
         const run = inspectRun(f, x);
@@ -1559,13 +1560,13 @@ async function main(argv: string[], io: Io): Promise<number> {
       const r = refString(ref);
       if (!q) {
         io.print(`No questions yet for ${r}.`);
-        const step = humanNext(play, nextStep(f, play));
+        const step = humanNext(play, soundStep(f, play));
         if (step) io.print(fittedNext(step, width));
         return 0;
       }
       const open = openQuestions(q);
       io.print(bold(open.length ? `${r}: ${open.length} question${open.length === 1 ? "" : "s"} waiting on you${q.round ? ` (Clarify round ${q.round})` : ""}` : `${r}: every question is answered`));
-      const reading = loadReading(f, ref);
+      const reading = currentReading(f, ref);
       if (reading) {
         io.print(`\nHow the agent read your idea:\n${cleanFields(readingPairs(reading), width - 2).replace(/^/gm, "  ")}`);
         io.print(dim(`  wrong? gw answer ${r} reading "what it should be"`));
@@ -1578,11 +1579,11 @@ async function main(argv: string[], io: Io): Promise<number> {
         for (const h of x.history ?? []) io.print(dim(wrap(oneLine(`replaced: ${h.answer} (${h.answeredBy})`), width, "    ").join("\n")));
       }
       io.print("");
-      if (open.length) {
+      if (open.length && soundStep(f, play).action !== "repair") {
         io.print(dim(`  or take every default: gw answer ${r} --defaults`));
         io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"` }, width));
       } else {
-        const step = humanNext(play, nextStep(f, play));
+        const step = humanNext(play, soundStep(f, play));
         if (step) io.print(fittedNext(step, width));
       }
       return 0;
@@ -1817,7 +1818,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         const said = done(`${key} will be created again, paused${was.gone ? `: Clay no longer has ${was.gone}` : ""}`);
         if (stopped) return carryOn(f, io, { command: "todo recreate", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { detach: p.bool("detach"), herdrOpen: true, lines: [said] });
         const play = loadPlay(f, ref);
-        const n = nextStep(f, play);
+        const n = soundStep(f, play);
         if (io.json) {
           io.emit({ command: "todo recreate", ref: refString(ref), signal: was, play: playState(play), next: n });
           return 0;
@@ -1838,7 +1839,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       recordVouched(ref);
       const play = loadPlay(f, ref);
-      const n = nextStep(f, play);
+      const n = soundStep(f, play);
       if (io.json) {
         io.emit({ command: "todo done", ref: refString(ref), todo: rec, play: playState(play), next: n });
         return 0;
@@ -2121,7 +2122,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const { ttyAsker } = await import("./tty.ts");
     const asker = process.stdin.isTTY ? ttyAsker() : undefined;
     try {
-      await clientLogin(f, cid, { workspace: p.str("workspace"), yes: p.bool("yes"), ask: asker?.question });
+      await clientLogin(f, cid, { workspace: p.str("workspace"), yes: p.bool("yes"), ask: asker && ((q) => asker.question(q)) });
     } finally {
       asker?.close();
     }
@@ -2768,7 +2769,7 @@ const NOT_FOUND = /^(No play|Unknown client|No factory|no client|No questions)/i
  */
 function classify(e: unknown): { exit: number; code: string; message: string; details?: Record<string, unknown> } {
   if (e instanceof UsageError) return { exit: 2, code: "usage", message: e.message };
-  if (e instanceof PlayBusyError) return { exit: 4, code: e.code, message: e.message, details: { lease: e.lease } };
+  if (e instanceof PlayBusyError) return { exit: 4, code: e.code, message: e.message, details: { lease: { ...e.lease, pid: knownPid(e.lease.pid) } } };
   if (e instanceof FactoryError) {
     const code = (e as { code?: unknown }).code;
     return { exit: 1, code: typeof code === "string" ? code : NOT_FOUND.test(e.message) ? "not_found" : "refused", message: e.message };
@@ -2789,7 +2790,7 @@ function reportError(e: unknown, io: Io): number {
   c.message = withoutTypedSecrets(c.message, argv);
   const docs = docsFor(c.message, c.code);
   // Added here, not in the message, which other lines quote mid-sentence.
-  if (c.exit === 1 && LOST_FILE.test(c.message) && !c.message.includes("\nnext: ")) c.message += "\nnext: gw doctor";
+  if (c.exit === 1 && LOST_FILE.test(c.message) && !/\bnext: gw /.test(c.message)) c.message += "\nnext: gw doctor";
   if (c.exit === 2 && !io.json) {
     const [line, ...rest] = usageErrorLines(HELP, c.message, argv, subcommands, knownClients);
     console.error([`gw: ${line}`, ...rest, `docs: ${docs}`].join("\n"));

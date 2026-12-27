@@ -2340,6 +2340,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   });
   let approval: Approval;
   try {
+    if (d.decision === "approved") refuseDamaged(f, state, d.gate); // again: what is above can take minutes in Clay
     approval = recorded();
     // Before the approval, so Build never starts on a list without them. If the approval then fails, what the person said about their reps still holds.
     repsSaid?.save().forEach((line) => d.report?.(line));

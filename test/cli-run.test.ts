@@ -126,7 +126,7 @@ test("a bare gw run leaves plays another gw already has, says so, and exits 0; t
   mkdirSync(join(root, ".greenware", "locks"), { recursive: true });
   const now = new Date().toISOString();
   writeFileSync(join(root, ".greenware", "locks", "acme--p-01.lock"), JSON.stringify({ pid: process.pid, host: hostname(), runId: "run-test", startedAt: now, heartbeatAt: now }));
-  const said = `${ref}: another gw already has it (pid ${process.pid} on ${hostname()}), so this one leaves it alone.`;
+  const said = `${ref} is already being run by pid ${process.pid} on ${hostname()}, so this gw run leaves it alone.`;
   // Taken after gw run listed it as ready.
   const one = gw("run");
   expect([one.code, one.out.trim(), one.err.trim()]).toEqual([0, said, ""]);
@@ -154,6 +154,22 @@ test("three gw run at once: the play runs once, and none of them fails", async (
   expect(play.attempts.filter((a: { stage: string }) => a.stage === "decompose")).toHaveLength(1);
   expect(json(gw("show", ref, "--json").out).status).toBe("waiting_human");
 }, 60_000);
+
+test("a run whose process isn't known is never pid 0 in --json: `kill 0` would signal the caller's own process group", () => {
+  const ref = queued();
+  mkdirSync(join(root, ".greenware", "locks"), { recursive: true });
+  writeFileSync(join(root, ".greenware", "locks", "acme--p-01.lock"), '{"pid":'); // cut short: it names nobody
+  const busy = gw("run", ref, "--json");
+  expect(busy.code).toBe(4);
+  expect(json(busy.out).error).toMatchObject({ code: "play_busy", lease: { pid: null } });
+  const shown = gw("show", ref, "--json");
+  expect(json(shown.out).run).toMatchObject({ state: "live", pid: null });
+  const bare = [gw("run"), gw("run", "--json")] as const;
+  expect(bare.map((r) => r.code)).toEqual([0, 0]);
+  expect(bare[0].out).toContain(`${ref} is already being run by another gw process, so this gw run leaves it alone.`);
+  expect(json(bare[1].out).alreadyRunning).toEqual([{ ref, lease: expect.objectContaining({ pid: null }) }]);
+  for (const said of [bare[0].out, bare[1].out, busy.out, shown.out, gw("run", ref).err, gw("show", ref).out, gw("status").out]) expect(said).not.toMatch(/"pid":0|pid (?:0|null)\b/);
+}, 30_000);
 
 test("status --json is a compact array with next steps; --full keeps the full play states", () => {
   const ref = queued();
