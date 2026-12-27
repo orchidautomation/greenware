@@ -8,7 +8,6 @@ import { ClayTwin } from "../src/clay/twin.ts";
 import { confirmedOpening } from "../src/core/confirmed.ts";
 import { advance, resetForRetry, runCurrentStage } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { gateReplan, replanLines } from "../src/core/gate-replan.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents } from "../src/core/play.ts";
@@ -18,7 +17,7 @@ import { saveSuppressionList, suppressionListHash } from "../src/core/suppressio
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { callRecord, decideShown, tempFactory, type TempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, callRecord, decideShown, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 const runner = new ScriptedRunner("function");

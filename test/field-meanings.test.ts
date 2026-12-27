@@ -227,7 +227,7 @@ test("a corrected concept goes to fields.yaml, its one home", async () => {
   await collectSheet(t.f, "acme");
   expect(fact("customer")).toMatchObject({ says: 'The customer field is the company field "Active Customer".', evidence: "audf_customer, boolean; on for 0 of 3 companies" });
   // On for nobody at all: that says how well it is kept, not which way it goes.
-  expect(fact("customer_value")).toMatchObject({ says: 'In the company field "Active Customer", yes means a current customer.', evidence: expect.stringContaining("off for 2 of 2 companies with a closed-won deal") });
+  expect(fact("customer_value")).toMatchObject({ says: 'In the company field "Active Customer", yes means a current customer.', evidence: expect.stringContaining("no, or not filled in, for 2 of 2 companies with a closed-won deal") });
   expect(fact("customer_value")!.ask).toBeUndefined();
   // Another field is saved alone and the client read again: its counts, and what its values mean, are the new field's.
   expect(approveSheet(t.f, "acme", { expect: buildSheet(t.f, "acme").hash, corrections: ["customer=Old Customer"] })).toMatchObject({ kind: "reread", saved: ["customer=Old Customer"] });
@@ -279,19 +279,19 @@ test("the sheet says which way a yes/no field goes, with both counts, and a pers
   askedToContact("OK to contact", 15);
   await collectSheet(t.f, "acme");
   // Nothing is guessed from the name: every field starts the same way, and the page says so where a person reads it.
-  expect(fact("do_not_contact_value")).toMatchObject({ says: 'In the person field "OK to contact", yes means do not contact.', evidence: 'yes on 15 people, no on 20, blank on 895; if no means it, correct this line to "no"', state: "proposed" });
+  expect(fact("do_not_contact_value")).toMatchObject({ says: 'In the person field "OK to contact", yes means do not contact.', evidence: 'yes on 15 people; no, or not filled in, on 915; if no means it, correct this line to "no"', state: "proposed" });
   expect(page()).toContain("yes means do not contact");
-  expect(page()).toContain("yes on 15 people, no on 20");
+  expect(page()).toContain("yes on 15 people; no, or not filled in, on 915");
   for (const wrong of ["maybe", "none", "no means a customer", "OK to contact"]) expect(() => approve(`do_not_contact_value=${wrong}`)).toThrow("say yes or no, whichever of the two means do not contact");
   expect(loadMeanings(t.f, "acme")).toBeNull();
   approve("do_not_contact_value=no");
-  expect(loadMeanings(t.f, "acme")!.do_not_contact_value).toMatchObject({ yesNo: true, values: ["false"], blank: 895 });
-  expect(fact("do_not_contact_value")).toMatchObject({ says: 'In the person field "OK to contact", no means do not contact.', state: "confirmed" });
-  expect(clientFactsMarkdown(t.f, "acme", "9999")).toContain('In the person field "OK to contact", no means do not contact.');
+  expect(loadMeanings(t.f, "acme")!.do_not_contact_value).toMatchObject({ yesNo: true, values: ["false"], blank: 0 });
+  expect(fact("do_not_contact_value")).toMatchObject({ says: 'In the person field "OK to contact", no, or not filled in, means do not contact.', state: "confirmed" });
+  expect(clientFactsMarkdown(t.f, "acme", "9999")).toContain('In the person field "OK to contact", no, or not filled in, means do not contact.');
   // Reading Clay again moves the counts and never the answer.
   askedToContact("OK to contact", 700);
   await collectSheet(t.f, "acme");
-  expect(fact("do_not_contact_value")).toMatchObject({ says: 'In the person field "OK to contact", no means do not contact.', evidence: "yes on 700 people, no on 20, blank on 210", state: "confirmed" });
+  expect(fact("do_not_contact_value")).toMatchObject({ says: 'In the person field "OK to contact", no, or not filled in, means do not contact.', evidence: "yes on 700 people; no, or not filled in, on 230", state: "confirmed" });
   // The play is held to it: the right cut is silent, and the one that reads right for an opt-out field isn't.
   const { dir } = play("ok");
   const people = (query: string) => { writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ audiences: [{ name: "a", role: "source", query: `count from people where ${query}` }] })); return meaningLines(dir).join("\n"); };
@@ -306,8 +306,8 @@ const page = () => sheetLines(t.f, buildSheet(t.f, "acme"), 80).join(" ").replac
 test("when most people would be do-not-contact, the page asks which way the field goes, recommends nothing, and no yes goes through without an answer", async () => {
   askedToContact();
   await collectSheet(t.f, "acme");
-  const [yes, no] = ["Yes means do not contact", "No means do not contact"];
-  const asked = 'In the person field "OK to contact", does yes or no mean do not contact? It is yes on 900 people, no on 20, blank on 10.';
+  const [yes, no] = ["Yes means do not contact", "No, or not filled in, means do not contact"];
+  const asked = 'In the person field "OK to contact", does yes or no mean do not contact? It is yes on 900 people; no, or not filled in, on 30.';
   expect(fact("do_not_contact_value")).toMatchObject({ says: 'In the person field "OK to contact", nobody has said whether yes or no means do not contact.', state: "proposed" });
   expect(fact("do_not_contact_value")!.ask).toEqual({ question: asked, options: [yes, no] });
   expect(page()).toContain(`1. ${yes} 2. ${no} To answer:`);
@@ -328,7 +328,7 @@ test("when most people would be do-not-contact, the page asks which way the fiel
   // Settled the unlikely way, nothing asks again, and the line keeps saying what speaks against it.
   approve("do_not_contact_value=yes");
   expect(fact("do_not_contact_value")!.ask).toBeUndefined();
-  expect(page()).toContain("yes means do not contact. fields.do_not_contact_value; yes on 900 people, no on 20, blank on 10");
+  expect(page()).toContain("yes means do not contact. fields.do_not_contact_value; yes on 900 people; no, or not filled in, on 30");
 });
 
 test("in setup, Enter and a bare yes or no approve nothing while a question needs an answer, and 1 or 2 answers it", async () => {
@@ -347,7 +347,7 @@ test("in setup, Enter and a bare yes or no approve nothing while a question need
   const stopped = await run("fields.do_not_contact=none", "n");
   expect(stopped.said).toContain('--correct "fields.do_not_contact=none"');
   const fixed = await run("2", "");
-  expect(fixed.said).toContain("now: In the person field \"OK to contact\", no means do not contact.");
+  expect(fixed.said).toContain("now: In the person field \"OK to contact\", no, or not filled in, means do not contact.");
   expect(fixed.done).toBe(true);
   expect(loadMeanings(t.f, "acme")!.do_not_contact_value!.values).toEqual(["false"]);
 });
@@ -421,7 +421,7 @@ function wonCompanies(): void {
   *) echo '{"count":100}';; esac;;`);
 }
 const mapped = (id: string, name: string, file = "fields.yaml") => writeFileSync(join(clientDir(t.f, "acme"), file), `fields:\n  customer:\n    entityType: companies\n    id: ${id}\n    name: ${name}\n    dataType: boolean\n`);
-const MISSED = "off for 12 of 40 companies with a closed-won deal";
+const MISSED = "no, or not filled in, for 12 of 40 companies with a closed-won deal";
 
 test("the won customers a customer field misses are on the page, before and after a yes, with a field from fields.yaml", async () => {
   wonCompanies();
@@ -447,7 +447,7 @@ test("a field corrected in setup is read again, and the page says which won cust
     expect(done).toBe(false);
     expect(said.join(" ").replace(/\s+/g, " ")).toContain(says);
   }
-  expect(fact("customer_value")!.ask!.options).toEqual(["Yes means a current customer", "No means a current customer"]);
+  expect(fact("customer_value")!.ask!.options).toEqual(["Yes means a current customer", "No, or not filled in, means a current customer"]);
 });
 
 test("a field mapped after the client was read is counted before the page is shown", async () => {
@@ -486,13 +486,13 @@ for (const [how, typed] of [["closed_won corrected", "closed_won=Closed Won, Pai
     expect(fact("customer_value")!.ask!.question).toContain("yes for 2 of 40 companies with a closed-won deal, and for 198 of the 960 others");
     // The answer to the old counts isn't kept: the page no longer asks. Words about another line are.
     const o = await cliApprove(t.f, "acme", { expect: buildSheet(t.f, "acme").hash, corrections: [typed, "customer_value=2", "closed_lost=Closed Lost"], width: 80 });
-    expect(o.outcome).toMatchObject({ kind: "reread", saved: [typed], kept: ["closed_lost=Closed Lost"], dropped: ["customer_value=No means a current customer"] });
-    expect(o.lines.join(" ").replace(/\s+/g, " ")).toContain("Not kept: customer_value=No means a current customer. It answered a question about the old counts.");
+    expect(o.outcome).toMatchObject({ kind: "reread", saved: [typed], kept: ["closed_lost=Closed Lost"], dropped: ["customer_value=No, or not filled in, means a current customer"] });
+    expect(o.lines.join(" ").replace(/\s+/g, " ")).toContain("Not kept: customer_value=No, or not filled in, means a current customer. It answered a question about the old counts.");
     expect(o.next).toBe(`gw client approve acme --expect ${buildSheet(t.f, "acme").hash} --correct "closed_lost=Closed Lost"`);
     expect(Object.keys(loadMeanings(t.f, "acme")!)).toEqual(["closed_won"]);
     expect(loadMeanings(t.f, "acme")!.closed_won!.values).toEqual(["Closed Won", "Paid"]);
     expect(fact("customer_value")!.ask).toBeUndefined();
-    expect(page()).toContain("off for 10 of 100 companies with a closed-won deal");
+    expect(page()).toContain("no, or not filled in, for 10 of 100 companies with a closed-won deal");
     approve();
     expect(loadMeanings(t.f, "acme")!.customer_value!.values).toEqual(["true"]);
   });
@@ -650,7 +650,7 @@ test("in setup, another closed-won is read again on Enter, though the page has a
   const said: string[] = [];
   const typed = ["closed_won=Closed Won, Paid", "", ""];
   expect(await reviewSheet(t.f, "acme", async () => typed.shift() ?? null, (l) => said.push(l))).toBe(true);
-  expect(said.join(" ").replace(/\s+/g, " ")).toContain("off for 10 of 100 companies with a closed-won deal");
+  expect(said.join(" ").replace(/\s+/g, " ")).toContain("no, or not filled in, for 10 of 100 companies with a closed-won deal");
   expect(loadMeanings(t.f, "acme")!.customer_value!.values).toEqual(["true"]);
 });
 
@@ -670,7 +670,7 @@ test("the next page counts again by itself when closed-won changed since, and on
   delete json.versions.at(-1).meanings.closed_unclear;
   writeFileSync(file, JSON.stringify(json));
   await showSheet(t.f, "acme");
-  expect(page()).toContain("off for 10 of 100 companies with a closed-won deal");
+  expect(page()).toContain("no, or not filled in, for 10 of 100 companies with a closed-won deal");
 });
 
 test("refresh names a count against a line that is new or has grown, and not one that fell or was approved so", async () => {
@@ -681,7 +681,7 @@ test("refresh names a count against a line that is new or has grown, and not one
   approve();
   const grown = async (missed: number) => { twoWonStages({ missed }); return refreshSheet(t.f, "acme"); };
   expect((await grown(0)).grown).toEqual([]);
-  const [first, more, less] = ["off for 12 of 100 companies with a closed-won deal", "off for 20 of 100 companies with a closed-won deal", 11];
+  const [first, more, less] = ["no, or not filled in, for 12 of 100 companies with a closed-won deal", "no, or not filled in, for 20 of 100 companies with a closed-won deal", 11];
   expect(await grown(12)).toMatchObject({ changes: [], grown: [{ key: "fields.customer_value", before: null, after: first }] });
   // The line still holds for plays; approving it again settles the count.
   expect(buildSheet(t.f, "acme").approved!.current).toBe(true);
@@ -692,10 +692,10 @@ test("refresh names a count against a line that is new or has grown, and not one
 });
 
 test("one count that fails is named, and the next page asks Clay again", async () => {
-  twoWonStages({ fails: "audf_customer = false" });
+  twoWonStages({ fails: "audf_customer = true" });
   await showSheet(t.f, "acme");
   const unread = () => buildSheet(t.f, "acme").unread.filter((x) => x.id === "fields").map((x) => x.why);
-  expect(unread()).toEqual(['couldn\'t read how many companies "Active Customer" is yes and no for']);
+  expect(unread()).toEqual(['couldn\'t read how many companies "Active Customer" is yes for']);
   expect(fact("customer_value")!.ask).toBeUndefined();
   twoWonStages();
   await showSheet(t.f, "acme");
@@ -732,7 +732,7 @@ test("a field that held text and holds yes or no now is asked about again", asyn
   Object.assign(m, { values: ["Never"], seen: [{ value: "Never", count: 20 }, { value: "OK", count: 900 }] });
   writeFileSync(path, JSON.stringify(file));
   await collectSheet(t.f, "acme");
-  expect(fact("do_not_contact_value")).toMatchObject({ state: "proposed", says: 'In the person field "Contact status", nobody has said whether yes or no means do not contact.', ask: { options: ["Yes means do not contact", "No means do not contact"] }, evidence: expect.stringContaining('"Contact status" holds yes or no now, so say again what it means; yes on 900 people') });
+  expect(fact("do_not_contact_value")).toMatchObject({ state: "proposed", says: 'In the person field "Contact status", nobody has said whether yes or no means do not contact.', ask: { options: ["Yes means do not contact", "No, or not filled in, means do not contact"] }, evidence: expect.stringContaining('"Contact status" holds yes or no now, so say again what it means; yes on 900 people') });
 });
 
 test("a field that couldn't be read is named, and a workspace without deals is only a gap", async () => {

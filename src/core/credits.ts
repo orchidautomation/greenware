@@ -119,13 +119,25 @@ export function creditEstimate(f: Factory, ref: PlayRef): CreditEstimate | null 
 
 const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
+/** That nobody knows what a run costs, and why: each place gw looks for a figure, and what it found there. */
+export function unknownCost(f: Factory, ref: PlayRef, e: CreditEstimate | null = creditEstimate(f, ref)): string {
+  if (e?.problem) return creditsShort(e);
+  const why = [
+    "no whole test run has finished",
+    readSnapshot(f, ref).snap ? (e?.source === "draft" ? "Clay's estimate of the draft leaves out its data credits" : "Clay gave no estimate of the draft") : "there is no draft yet for Clay to estimate",
+    planText(f, ref).trim() ? "the plan gives no figure" : "there is no plan yet",
+  ];
+  return `cost per run not known: ${why.slice(0, -1).join(", ")}, and ${why.at(-1)}`;
+}
+
 /** `18.2/run measured (7.2 data + 11 action, 5 runs)`, `~18/run (7 data + 11 action)` or `~40/run planned`; "?" for an unknown part. */
 export function creditsShort(e: CreditEstimate | null): string {
-  if (!e) return "~?/run";
-  if (e.problem) return `~?/run (${e.problem})`;
+  if (!e) return "cost per run not known";
+  if (e.problem) return `cost per run not known (${e.problem})`;
   const parts = `${e.data ?? "?"} data + ${e.action === null ? "no" : e.action} action`;
   if (e.source === "measured") return `${e.total}/run measured (${parts}, ${plural(e.runs ?? 0, "run")})`;
-  const lead = `${e.atLeast ? "at least " : ""}~${e.total ?? "?"}/run`;
+  if (e.total === null) return `cost per run not known (${parts})`;
+  const lead = `${e.atLeast ? "at least " : ""}~${e.total}/run`;
   if (e.source === "plan") return `${lead} planned`;
   return `${lead} (${parts}${e.atLeast ? "; per-item floor, the graph fans out" : ""})`;
 }

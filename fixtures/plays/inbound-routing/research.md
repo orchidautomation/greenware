@@ -15,7 +15,7 @@ Workspace `ws_demo` reports itself as "acme (twin)", a **simulated Clay**. "Veri
 |---|---|---|
 | `count from companies` | 3 | ids 101 Northwind, 102 Globex, 103 Initech |
 | `count from companies where audf_customer = true` | **0** | no saved audience for customers |
-| `count from companies where audf_customer = false` | 0 | so the field is blank on all 3 (inferred; `is null` is rejected) |
+| `count from companies where audf_customer = false` | 3 | no, or not filled in, on all 3 |
 | `count from companies where opportunities.exists(is_closed = false)` | 0 | no open opportunity to test with |
 | `count from companies where not opportunities.exists(is_closed = false)` | 3 | |
 | `count from companies where opportunities.exists(is_won = true)` | 2 | ids 101, 102; neither is flagged customer |
@@ -32,7 +32,7 @@ Workspace `ws_demo` reports itself as "acme (twin)", a **simulated Clay**. "Veri
 ## Decision field profiles
 | Field / predicate | Command | Distribution |
 |---|---|---|
-| `audf_customer` (boolean) | `fields list-values audf_customer --entity-type companies`: **not modelled** (`twin_unsupported`) | DSL: true 0, false 0 |
+| `audf_customer` (boolean) | `fields list-values audf_customer --entity-type companies`: **not modelled** (`twin_unsupported`) | DSL: true 0; false or blank 3 |
 | deal `is_closed` (boolean) | `fields list-values is_closed --entity-type deals`: `validation_error` (booleans unsupported) | companies with a closed deal 2, with an open deal 0 |
 | deal `is_won` (boolean, not used for routing) | DSL only | companies with a won deal 2, with a not-won deal 1 |
 | deal `owner_id` | `fields list-values owner_id --entity-type deals` (not truncated) | `owner_demo` 2, null 1. Companies with an `owner_demo` deal: 101, 102. Within the open-opp cut: none |

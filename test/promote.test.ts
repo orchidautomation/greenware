@@ -4,12 +4,11 @@ import { join, resolve } from "node:path";
 import { resolveBlueprints } from "../src/core/blueprints.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient, saveClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { DRAFT_FILE, draftBlueprint, findLeaks, promoteRefusal, REPORT_FILE, saveDraft, scrubTerms } from "../src/core/promote.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 const MAIN = resolve(import.meta.dir, "..", "src", "cli", "main.ts");
 const SHIPPED_LOOKALIKES = resolve(import.meta.dir, "..", "blueprints", "lookalikes");

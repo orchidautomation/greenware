@@ -15,7 +15,7 @@ import { argsHash, createApprovedSignals, ENGINE_SIGNAL_BY, engineSignalLines, r
 import { clientDir, loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
-import { approvalPath, decideGate, gateHash, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { approvalPath, gateHash, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
@@ -25,7 +25,7 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { loadSetup, personTodos, recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { callRecord, decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, callRecord, decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(30_000);
 
