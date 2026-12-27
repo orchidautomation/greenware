@@ -205,7 +205,7 @@ export function plannedSteps({ plan, sends, functions = new Map(), twin = false 
   return rows.map((row, r): PlannedStep => {
     const item = items[sentence.get(r) ?? -1];
     // A tool step whose cell says that a Clay user gets it is a rep task: Clay has no other step that does that.
-    const fine = (/\ba clay user\b/i.test(("gets" in row && row.gets) || "") ? "rep_task" : fineRow(row.type, row.name)) ?? (item ? fineItem(item.text) : null);
+    const fine = (/\ba clay user\b/i.test("gets" in row && typeof row.gets === "string" ? row.gets : "") ? "rep_task" : fineRow(row.type, row.name)) ?? (item ? fineItem(item.text) : null);
     const n = item?.n ?? "";
     const step = item && [sends.outside, sends.reps, sends.audiences, sends.unknown, sends.inside].map((x) => found(n, x)).find(Boolean);
     const text = `${row.name}. ${step?.whole ?? ""}`;
