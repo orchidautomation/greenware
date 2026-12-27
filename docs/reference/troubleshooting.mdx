@@ -2312,13 +2312,20 @@ gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with
 
 `The plan's audiences hold another number of records: …` appears at Gate B: they were counted again after the review you read. The message shows both numbers, then the review as it is now and the command that approves it. See [What approving Gate B checks](/guides/running-plays#what-approving-gate-b-checks).
 
-### "Left out of the rejection: your answer about who the client's reps are"
+### "Left out of the rejection, because it only says who a rep is"
 
 ```txt
-Left out of the rejection: your answer about who the client's reps are. It isn't saved anywhere. Who the client's reps are goes on their own private list: gw client reps acme
+Left out of the rejection, because it only says who a rep is: "2: Riley Novak, riley@acme.example, active". It isn't saved anywhere
+Who the client's reps are goes on their own private list: gw client reps acme
 ```
 
-The comment of `gw reject` is kept in the play's files, which are committed, so names and emails of the client's reps don't belong there. The rest of your comment is kept, and the play goes back with it. Put the reps on [the client's list](/cookbook/route-to-reps#the-clients-rep-list). When the comment said nothing else, nothing is rejected (`Nothing was rejected: that only says who the client's reps are …`): say what is wrong with the plan.
+The comment of `gw reject` is kept in the play's files, which are committed, so names and emails of the client's reps don't belong there. A line is left out only when all of it is such an answer: an owner ID or the question's number, then a name, a work email, `active` or `left`, and who takes over. Every other line is kept as you typed it, and the play goes back with it. Put the reps on [the client's list](/cookbook/route-to-reps#the-clients-rep-list).
+
+`Nothing was rejected: "2: Riley Novak, …" only says who the client's reps are …` means the comment held nothing else: say what is wrong with the plan.
+
+`Nothing was rejected, and nothing was saved: "2: Riley Novak, riley@acme.example, active. The wait is too long" says who a rep is and something else …` means one line held both, or a name with nothing to show that it is a rep's. Nothing is dropped from it without your say. The message ends with the command that sends the play back with your reason alone. Run that, or write the reason on a line of its own.
+
+A name inside a sentence of yours ("Casey Doe shouldn't get these") is part of your reason, so it is kept, and committed with the play.
 
 ### "NOT IN THIS PLAY: the client's decision …"
 

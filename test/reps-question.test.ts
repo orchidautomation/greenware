@@ -3,6 +3,8 @@ import { spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { testRender } from "@opentui/solid";
+import { createComponent } from "solid-js";
 import { renderReps } from "../src/cli/client-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { BUILT_GRAPH, writeBuiltGraph } from "../src/core/built-graph.ts";
@@ -10,7 +12,7 @@ import { advance } from "../src/core/engine.ts";
 import { clientDir, type Factory, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { gateAList, noteAudienceChanges } from "../src/core/gate-asks.ts";
 import { decisionErrors, gateDecisions } from "../src/core/gate-decisions.ts";
-import { decideGate, type GateDecision, gateHash, loadApproval, reviewGate, ruledAtGateA } from "../src/core/gates.ts";
+import { decideGate, GATE_ARTIFACTS, type GateDecision, gateHash, loadApproval, reviewGate, ruledAtGateA } from "../src/core/gates.ts";
 import { leasePath } from "../src/core/lease.ts";
 import { appendEvent, createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { repsBasis, repsGateLines, repsGraphErrors } from "../src/core/play-reps.ts";
@@ -19,6 +21,7 @@ import { followReps } from "../src/core/reps-question.ts";
 import { FIND_NODE, type FoundOwner, loadReps, namelessLine, readRep, type RepsRecord, saveReps, WHO_NODE, whoCode } from "../src/core/reps.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
+import { App } from "../src/tui/App.tsx";
 import { handoffPlay } from "./handoff-play.ts";
 import { approveShown, cutShort, readBy, tempFactory, type TempFactory } from "./helpers.ts";
 
@@ -253,25 +256,95 @@ const committed = () => {
   return files.map((p) => readFileSync(p, "utf8")).join("\n");
 };
 
-test("a rejection keeps the reason, and leaves out who the reps are", () => {
-  const told: string[] = [];
-  const who = [`2: ${OWNERS.map((o, i) => `${o} = ${active(i)}`).join(" | ")}`, `${OWNERS[0]} = Zoe Quist, zoe@acme.example, active`, "2: Zoe Quist, left"];
-  const refused = saysOf(() => approve({ comment: `${who[0]}; the wait is too long` }));
-  for (const [, back] of refused.matchAll(/(gw (?:reject|stop) [^\n]*)/g)) expect(back).not.toMatch(/Novak|@acme/);
-  decideGate(t.f, REF, { gate: "A", decision: "rejected", by: "dana", comment: [...who, "The wait between the steps is too long"].join("\n"), report: (l) => void told.push(l) });
-  expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "rejected", comment: "The wait between the steps is too long" });
-  expect(committed()).toContain("The wait between the steps is too long");
-  expect(committed()).not.toMatch(/Zoe|Novak|@acme\.example/);
-  expect(told.join("\n")).toContain("Left out of the rejection: your answer about who the client's reps are. It isn't saved anywhere. Who the client's reps are goes on their own private list: gw client reps acme");
-});
+/** The board, with these words typed into its box for a rejection. */
+async function boardRejects(gate: "A" | "B", words: string): Promise<string> {
+  const s = await testRender(() => createComponent(App, { factory: t.f, refreshMs: 60_000, links: false, actions: { kick: () => {}, retry: () => {}, quit: () => {} } } as never), { width: 230, height: 90 });
+  const draw = async () => { for (let i = 0; i < 3; i++) await s.renderOnce(); return s.captureCharFrame(); };
+  try {
+    await draw();
+    s.mockInput.pressKey("x");
+    expect(await draw()).toContain(`Gate ${gate}`);
+    await s.mockInput.typeText(words);
+    s.mockInput.pressEnter();
+    return (await draw()).replace(/[│┃]/g, " ").replace(/\s+/g, " ");
+  } finally {
+    s.renderer.destroy();
+  }
+}
+/** A rejection typed on each of the three surfaces, and what it printed there. */
+const REJECTS: Record<string, (gate: "A" | "B", words: string) => Promise<string> | string> = {
+  "gw reject": (gate, words) => type(`gw reject acme/p-01 --gate ${gate} --no-run --comment '${words}'`).replace(/\s+/g, " "),
+  popup: (gate, words) => popup(["reject", words, gate === "A" ? "n" : "build"]),
+  board: boardRejects,
+};
+const RILEY = `${OWNERS[0]} = Riley Novak, riley@acme.example, active`;
+const LONG = "The wait between the steps is too long, cut it to 3 days";
+/** Everything the play keeps, its scratch included. */
+const kept = () => spawnSync("grep", ["-rl", "Riley Novak", dir()], { encoding: "utf8" }).stdout;
 
-test("a rejection with nothing but reps in it is refused, and one that picks an option or gives a reason isn't touched", () => {
-  const reject = (comment: string) => saysOf(() => decideGate(t.f, REF, { gate: "A", decision: "rejected", by: "dana", comment }));
-  expect(reject(`2: ${active(0)}`)).toContain("Nothing was rejected: that only says who the client's reps are");
-  expect(play()).toMatchObject({ stage: "gate_a", status: "gate" });
-  const words = "2: ask about fewer owners, the first two are enough\n1: champions";
-  reject(words);
-  expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "rejected", comment: words });
+for (const [surface, reject] of Object.entries(REJECTS)) {
+  test(`${surface}: a rejection keeps every reason, whoever it is about, and never drops a word unsaid`, async () => {
+    const fresh = readFileSync(join(dir(), "state.json"), "utf8");
+    // Each is the person's reason, though it starts like an answer about a rep.
+    for (const [gate, words] of [
+      ["A", `${OWNERS[0]}: leave this owner out, it is a house account; Make the message shorter`],
+      ["A", `${OWNERS[0]}: leave this owner out, it is a house account`],
+      ["A", "2: Use Account Owner, not deal owner"],
+      ["B", `${OWNERS[0]}: these rows were held, though this owner is on the list; Test more rows`],
+    ] as const) {
+      writeFileSync(join(dir(), "state.json"), fresh);
+      if (gate === "B") {
+        // A rejection reads none of them: they only have to be there.
+        for (const x of GATE_ARTIFACTS.B) writeFileSync(join(dir(), x), x.endsWith(".json") ? "{}\n" : "# Checked\n");
+        savePlay(t.f, { ...play(), stage: "gate_b" });
+      }
+      const said = await reject(gate, words);
+      expect([words, said.includes("Left out"), loadApproval(t.f, REF, gate)?.comment.split(/\n|; /)]).toEqual([words, false, words.split("; ")]);
+      for (const w of words.split("; ")) expect(committed()).toContain(w);
+    }
+
+    // An answer and a reason in one line: nothing is recorded, the line is shown, and the command it prints keeps the reason alone.
+    writeFileSync(join(dir(), "state.json"), fresh);
+    rmSync(join(dir(), "approvals"), { recursive: true, force: true });
+    const said = await reject("A", `2: ${RILEY}. ${LONG}`);
+    for (const x of ["Nothing was rejected, and nothing was saved", `"2: ${RILEY}. ${LONG}" says who a rep is and something else, as far as Greenware can tell`, "Give the reason on a line of its own"]) expect(said).toContain(x);
+    expect([loadApproval(t.f, REF, "A"), play().stage, kept()]).toEqual([null, "gate_a", ""]);
+    // The board breaks its lines inside a word at a hyphen, so spaces don't count.
+    const command = `gw reject acme/p-01 --gate A${surface === "gw reject" ? " --no-run" : ""} --comment "${LONG}"`;
+    expect(said.replace(/\s/g, "")).toContain(command.replace(/\s/g, ""));
+    // Without --no-run it would go on to Plan, which writes another plan.
+    type(surface === "gw reject" ? command : `${command} --no-run`);
+    expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "rejected", comment: LONG });
+
+    // Nothing but an answer is left out, and shown whole, on the screen alone.
+    writeFileSync(join(dir(), "state.json"), fresh);
+    const left = await reject("A", `2: ${RILEY}; ${LONG}`);
+    expect(left.replace(/\s/g, "")).toContain(`Left out of the rejection, because it only says who a rep is: "2: ${RILEY}". It isn't saved anywhere`.replace(/\s/g, ""));
+    expect([loadApproval(t.f, REF, "A")?.comment, kept()]).toEqual([LONG, ""]);
+  });
+}
+
+test("a rejection leaves out each way to say who a rep is, and asks where only the person can tell", () => {
+  const told: string[] = [];
+  const reject = (comment: string) => saysOf(() => decideGate(t.f, REF, { gate: "A", decision: "rejected", by: "dana", comment, report: (l) => void told.push(l) }));
+  const refused = saysOf(() => approve({ comment: `2: ${OWNERS.map((o, i) => `${o} = ${active(i)}`).join(" | ")}; the wait is too long` }));
+  for (const [, back] of refused.matchAll(/(gw (?:reject|stop) [^\n]*)/g)) expect(back).not.toMatch(/Novak|@acme/);
+  for (const [words, command] of [
+    [`${LONG}. ${RILEY}`, `${LONG}.`], [`2: ${RILEY} and ${LONG}`, LONG], ["2: Zoe Quist, left. Ask for fewer owners", "Ask for fewer owners"],
+    [`2: ${RILEY} | ${OWNERS[1]} = Zoe Quist, left. ${LONG}`, LONG], ["2: Casey Doe; Make it shorter", "Make it shorter"],
+  ]) {
+    const said = reject(words!);
+    expect(said).toContain("Nothing was rejected, and nothing was saved");
+    expect(said).toEndWith(`gw reject acme/p-01 --gate A --comment "${command}"`);
+  }
+  expect(reject(`2: ${active(0)}`)).toContain(`Nothing was rejected: "2: ${active(0)}" only says who the client's reps are`);
+  expect([play().stage, told]).toEqual(["gate_a", []]);
+  const who = [`2: ${OWNERS.map((o, i) => `${o} = ${active(i)}`).join(" | ")}`, `${OWNERS[0]} = Zoe Quist, zoe@acme.example, active`, "2: Zoe Quist, left", `${OWNERS[1]}: left, Zoe Quist takes over`, "2: Casey Doe | Dana Fox"];
+  reject([...who, LONG, "2: ask about fewer owners, the first two are enough"].join("\n"));
+  expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "rejected", comment: `${LONG}\n2: ask about fewer owners, the first two are enough` });
+  expect(committed()).not.toMatch(/Zoe|Novak|Casey|@acme\.example/);
+  for (const line of who) expect(told.join("\n")).toContain(`"${line}"`);
+  expect(told.at(-1)).toBe("Who the client's reps are goes on their own private list: gw client reps acme");
 });
 
 test("an answer to another question never lands on the reps, or the other way round", () => {

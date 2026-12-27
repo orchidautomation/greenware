@@ -125,7 +125,7 @@ To have those accounts split like the ones nobody owns, change the list or the p
 
 The names and emails go to the client's list and nowhere else. The approval on record says only `1: use-the-list`.
 
-A rejection saves nobody on the list, and its comment is kept in the play, which is committed. So `gw reject` leaves out an answer that says who the reps are, says so, and keeps your reason. The `gw reject` command a refusal prints never has the names in it.
+A rejection saves nobody on the list, and its comment is kept in the play, which is committed. So `gw reject` leaves out a line that only says who a rep is, shows you that line, and keeps every other one. When one line says who a rep is and something else, nothing is rejected: you get a command that keeps the reason alone. A name in a sentence of yours stays in it. The `gw reject` command a refusal prints never has the names in it.
 
 ### When the list changes later
 

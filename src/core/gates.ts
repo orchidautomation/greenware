@@ -8,7 +8,7 @@ import { nowIso, readJson, sha256, writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
-import { HOLD_ALL, NO_REPS, noteApprovedList, nothingHandedOff, repsBasis, repsReadBack, repsRuling, repsAsShown, repsMovedSincePlan, takeOffNeeded, withoutRepAnswers, withoutReps } from "./play-reps.ts";
+import { HOLD_ALL, NO_REPS, noteApprovedList, nothingHandedOff, repsBasis, repsReadBack, repsRuling, repsAsShown, repsMovedSincePlan, type RejectionWords, takeOffNeeded, withoutRepAnswers, withoutReps } from "./play-reps.ts";
 import { followReps } from "./reps-question.ts";
 import { clayList } from "./fix-list.ts";
 import { revertGoLive, untestedValues } from "./golive-publish.ts";
@@ -2207,7 +2207,7 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
 }
 
 /** The words of a rejection without what they say about who the client's reps are: a rejection keeps its words in the play, and saves nobody on the list. */
-function sentBack(f: Factory, state: PlayState, gate: "A" | "B", words: string): { comment: string; left: boolean } {
+function sentBack(f: Factory, state: PlayState, gate: "A" | "B", words: string): RejectionWords {
   let read: ((text: string) => string[]) | null = null;
   if (gate === "A" && state.stage === "gate_a") {
     try {
@@ -2224,11 +2224,20 @@ function sentBack(f: Factory, state: PlayState, gate: "A" | "B", words: string):
 }
 
 function withoutRepsInRejection(f: Factory, ref: PlayRef, d: GateDecision): GateDecision {
-  const { comment, left } = sentBack(f, loadPlay(f, ref), d.gate, d.comment ?? "");
-  if (!left) return d;
+  const { comment, left, mixed } = sentBack(f, loadPlay(f, ref), d.gate, d.comment ?? "");
+  if (!left.length && !mixed.length) return d;
+  const quoted = (lines: readonly string[]) => lines.map((x) => `"${x}"`).join(", ");
   const list = `Who the client's reps are goes on their own private list: gw client reps ${ref.client}`;
-  if (!comment.trim()) throw new FactoryError(`Nothing was rejected: that only says who the client's reps are, and a rejection keeps its words in the play. ${list}. To send the plan back, say what is wrong with it: gw reject ${refString(ref)} --gate ${d.gate} --comment "<what is wrong>"`);
-  d.report?.(`Left out of the rejection: your answer about who the client's reps are. It isn't saved anywhere. ${list}`);
+  const again = `gw reject ${refString(ref)} --gate ${d.gate}${d.to ? ` --to ${d.to}` : ""}${d.rows?.length ? ` --rows ${quoteArg(d.rows.join(","))}` : ""}${d.approveReplan ? " --approve" : ""}${d.asIs === true ? " --as-is" : ""}`;
+  const command = comment.trim() ? `${again}${goOnWords(d.vouched?.typed, comment)} --comment ${quoteArg(asTyped(comment))}` : "";
+  // The lines themselves are for the person's screen alone: nothing here is written to the play or its log.
+  if (mixed.length) {
+    const one = mixed.length === 1;
+    throw new FactoryError(`Nothing was rejected, and nothing was saved: ${quoted(mixed)} ${one ? "says" : "say"} who a rep is and something else, as far as Greenware can tell. A rejection keeps its words in the play, where nobody's name belongs. ${list}. Give the reason on a line of its own. ${command ? `With ${left.length || one ? "that" : "those"} left out: ${command}` : `Then: ${again} --comment "<what is wrong>"`}`);
+  }
+  if (!comment.trim()) throw new FactoryError(`Nothing was rejected: ${quoted(left)} only ${left.length === 1 ? "says" : "say"} who the client's reps are, and a rejection keeps its words in the play. ${list}. To send the plan back, say what is wrong with it: ${again} --comment "<what is wrong>"`);
+  for (const line of left) d.report?.(`Left out of the rejection, because it only says who a rep is: "${line}". It isn't saved anywhere`);
+  d.report?.(list);
   return { ...d, comment };
 }
 
