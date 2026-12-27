@@ -2254,6 +2254,9 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
   );
 }
 
+/** A line with an address, also as it reads with a plain number: `**2:**`, `Q2`, `, 2 Riley` and a full-width colon mean question 2 too. */
+const asNumbered = (line: string): string[] => (/[@＠]/.test(line) ? [line, line.normalize("NFKC").replace(/[*`]/g, "").replace(/\bQ(?=\d)/gi, "").replace(/([,;]\s*\d+)\s+(?=\p{L})/gu, "$1: ")] : [line]);
+
 /** The words of a rejection without what they say about who the client's reps are: a rejection keeps its words in the play, and saves nobody on the list. */
 function sentBack(f: Factory, state: PlayState, gate: "A" | "B", words: string): RejectionWords {
   let read: ((text: string) => string[]) | null = null;
@@ -2262,10 +2265,10 @@ function sentBack(f: Factory, state: PlayState, gate: "A" | "B", words: string):
       const pending = pendingRulings(f, state);
       const open = openDecisions(f, state, pending);
       const said = readerOf(state, pending, open);
-      read = (text) => said(text)?.names ?? [];
+      read = (line) => asNumbered(line).flatMap((x) => answersIn(x, open)).flatMap((x) => said(x)?.names ?? []);
     } catch {
       // A plan that can't be read is what they reject: its question's number still says which line is about the reps.
-      read = (text) => { const n = numberedAs(text); return n ? idsIn(n.ids) : []; };
+      read = (line) => asNumbered(line).flatMap((x) => answersIn(x, [])).flatMap((x) => { const n = numberedAs(x); return n ? idsIn(n.ids) : []; });
     }
   }
   return withoutRepAnswers(f, state, words, (line, name) => read?.(line).includes(name) ?? false);
@@ -2287,7 +2290,7 @@ function withoutRepsInRejection(f: Factory, ref: PlayRef, d: GateDecision): Gate
   // The lines themselves are for the person's screen alone: nothing here is written to the play or its log.
   if (mixed.length) {
     const one = mixed.length === 1;
-    throw new FactoryError(`Nothing was rejected, and nothing was saved: ${quoted(mixed)} ${one ? "says" : "say"} who a rep is and something else, as far as Greenware can tell. A rejection keeps its words in the play, where nobody's name belongs. ${list}. Give the reason on a line of its own. ${command ? `With ${left.length || one ? "that" : "those"} left out: ${command}${asks}` : `Then: ${again} --comment "<what is wrong>"`}`);
+    throw new FactoryError(`Nothing was rejected, and nothing was saved: ${quoted(mixed)} ${one ? "says" : "say"} who a rep is and something else, as far as Greenware can tell. A rejection keeps its words in the play, where nobody's name belongs. ${list}. Give the reason on a line of its own. If ${one ? "it names" : "they name"} no rep, leave out the number or the owner ID in front, and the words are kept. ${command ? `With ${left.length || one ? "that" : "those"} left out: ${command}${asks}` : `Then: ${again} --comment "<what is wrong>"`}`);
   }
   if (!comment.trim()) throw new FactoryError(`Nothing was rejected: ${quoted(left)} only ${left.length === 1 ? "says" : "say"} who the client's reps are, and a rejection keeps its words in the play. ${list}. To send the plan back, say what is wrong with it: ${again} --comment "<what is wrong>"`);
   for (const line of left) d.report?.(`Left out of the rejection, because it only says who a rep is: "${line}". It isn't saved anywhere`);
