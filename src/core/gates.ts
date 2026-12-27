@@ -47,7 +47,8 @@ import { saveSegment, segmentListErrors } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
 import { carryingReviews, kept as keepIfPossible, onceRefused } from "./printed.ts";
 import { type DraftSteps, draftSteps, draftStepLines, type Covered as CoveredReview, comparedSteps, lastReviewHash, neverOnAtPublish, offUnseen, openSteps, neverTurnsOn, staysOffLines } from "./gate-steps.ts";
-import { draftDrift, onlyCutDrift } from "./freeze.ts";
+import { draftDrift, DraftUnread, unknownLists, onlyCutDrift, onlyListFix, rebuildCommand } from "./freeze.ts";
+import { approveGoingLive, publishProblem } from "./live-lists.ts";
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
@@ -56,7 +57,7 @@ import { decidedChanges, decidedKeys, decidedNow, decidedSinceLines, decidedSinc
 import { numbersAtGateB } from "./plan-audiences.ts";
 import { CUT_COUNTS, type CutCount, cutLine, emptyCuts, expectsNone, loadCutCounts, missingAudiences, previewCuts, utc } from "./cuts.ts";
 import { planSuppressionHashes, suppressionListDrift } from "./suppression.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { readSnapshot, snapshotMismatch, snapshotOf } from "./snapshot.ts";
 import { refuseSecrets, type Vouched, shownBack } from "./secrets.ts";
 import { flagWords, goOnWords, keptFlags, type TypedFlag } from "./typed-flags.ts";
 
@@ -128,8 +129,9 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
     return [part];
   });
   if (gate === "B" && deliverable === "workflow") {
-    // In the form the snapshot records them, so an approval made on an older snapshot still stands.
-    for (const [name, hash] of Object.entries(planSuppressionHashes(f, ref, snapshotOf(f, ref)?.suppressionHashes ?? {}))) {
+    // In the form the snapshot records them, so an approval made on an older snapshot still stands. One that isn't the play's
+    // own is refused by decideGate and by an approval's own check, so a review of it can still be shown.
+    for (const [name, hash] of Object.entries(planSuppressionHashes(f, ref, readSnapshot(f, ref).snap?.suppressionHashes ?? {}))) {
       files[`suppression/${name}`] = hash;
       parts.push(`suppression/${name}\n${hash}`);
     }
@@ -454,6 +456,8 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
           : `Copy the original .greenware/secret in (see above), then gw retry ${where}`
       }`;
     }
+    const { problem } = readSnapshot(f, ref);
+    if (problem) return snapshotMismatch(f, ref, problem);
   }
   const setup = workflowA ? setupProblem(f, ref) : null;
   if (setup) return `${setup}, so the engine ignores it and Gate A no longer counts. ${hasFactorySecret(f.root) ? SETUP_REPAIR(where) : `Copy the original .greenware/secret in (see above), then gw retry ${where}`}`;
@@ -523,6 +527,8 @@ export interface GateDecision {
   acceptFailed?: string;
   /** Gate B approval only: workflow ids the person knows stay published next to this play's. */
   ackLive?: string[];
+  /** Gate B approval only: `PersonNeeded.shown`, once a person at a terminal said yes to the opt-out lists nobody could check. */
+  agreed?: string;
   /** Gate B workflow approval only: acknowledge publishing with zero applied client standards (ORCHID-439). */
   ackNoStandards?: boolean;
   /** Set by a standing `--approve` ruling: the ruling is already in feedback/, so it isn't written there again. */
@@ -2068,6 +2074,8 @@ export interface GateAArtifactProblem {
   checks: string[];
   /** The earliest stage a rejection must go back to so the artifacts are written again under today's checks. */
   to: "spec" | "plan";
+  /** The command that sends it there; `<their …>` is the person's words. */
+  command: string;
 }
 
 /**
@@ -2077,10 +2085,20 @@ export interface GateAArtifactProblem {
  * (ORCHID-565). Read-only. Null when the deliverable has no such checks or they all pass.
  */
 export function gateAArtifactProblem(f: Factory, ref: PlayRef, state: PlayState): GateAArtifactProblem | null {
+  const found = artifactProblem(f, ref, state);
+  if (!found) return null;
+  // A problem that names what to write in the comment ends its message with that command, and it is the only one.
+  if (found.command) return { ...found, command: found.command };
+  const command = `gw reject ${refString(ref)} --gate A${state.deliverable === "workflow" ? ` --to ${found.to}` : ""} --comment "<their rulings for the replan>"`;
+  return { ...found, message: `${found.message.replace(/[.\s]+$/, "")}. This sends it back: ${command}`, command };
+}
+
+function artifactProblem(f: Factory, ref: PlayRef, state: PlayState): (Omit<GateAArtifactProblem, "command"> & { command?: string }) | null {
   if (state.deliverable === "segment") {
     // Counted by a gw that let a list through: whom the segment holds isn't known, so it isn't saved.
     const checks = segmentListErrors(playDir(f, ref));
-    return checks.length ? { message: `Cannot approve the segment: ${checks.join("; ")}. To write it again: gw reject ${refString(ref)} --gate A --comment '${ONE_VALUE}'`, checks, to: "spec" } : null;
+    const command = `gw reject ${refString(ref)} --gate A --comment '${ONE_VALUE}'`;
+    return checks.length ? { message: `Cannot approve the segment: ${checks.join("; ")}. To write it again: ${command}`, checks, to: "spec", command } : null;
   }
   if (!buildsFunction(state.deliverable) && state.deliverable !== "workflow") return null;
   // What the person sees at the gate can have been edited, or the client's standards changed, since the stages ran.
@@ -2115,8 +2133,8 @@ export function gateAArtifactProblem(f: Factory, ref: PlayRef, state: PlayState)
   const errors = [...specErrors, ...planErrors];
   if (!errors.length) return null;
   // The checks are read by agents too; the command is a person's, so it is said here.
-  const again = workflow && listedPlanErrors(dir).length ? `. To plan it again: gw reject ${refString(ref)} --gate A --to ${specErrors.length ? "spec" : "plan"} --comment '${ONE_VALUE}'` : "";
-  return { message: `Cannot approve the ${workflow ? "plan" : "function contract"}: ` + errors.join("; ") + again, checks: errors, to: specErrors.length ? "spec" : "plan" };
+  const command = workflow && listedPlanErrors(dir).length ? `gw reject ${refString(ref)} --gate A --to ${specErrors.length ? "spec" : "plan"} --comment '${ONE_VALUE}'` : undefined;
+  return { message: `Cannot approve the ${workflow ? "plan" : "function contract"}: ` + errors.join("; ") + (command ? `. To plan it again: ${command}` : ""), checks: errors, to: specErrors.length ? "spec" : "plan", ...(command ? { command } : {}) };
 }
 
 /** The token of a field-map exception: this play, workspace, reviewed artifacts and exact requests. */
@@ -2177,6 +2195,15 @@ const KEPT_WORDS = [
   ["waiveFieldMap", "--waive-field-map"],
 ] as const;
 
+/** A read Clay didn't answer stops the approval, and says to try again: rejecting to Build puts nothing right. */
+function atGateB<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (e) {
+    throw e instanceof DraftUnread ? new DraftUnread(`Gate B: ${e.message}`) : e;
+  }
+}
+
 export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   // A standing --approve is the person's own earlier decision, applied by the engine.
   if (!d.byRuling) refuseInStage(d.decision === "approved" ? "Approving a gate" : "Rejecting a gate");
@@ -2215,7 +2242,7 @@ function refuseDamaged(f: Factory, play: PlayState, gate: "A" | "B"): void {
 /** Puts a signed decision in the play's history, once: gw may have been stopped between recording it and saying so. */
 export function tellDecision(f: Factory, ref: PlayRef, a: Approval, said: { ledger?: string[]; asIs?: boolean; to?: string; rows?: string[] } = {}): void {
   if (readEvents(f, ref).some((e) => e.type === "gate.decided" && e.ts >= a.at && e.data.gate === a.gate && e.data.decision === a.decision)) return;
-  appendEvent(f, ref, "gate.decided", { gate: a.gate, decision: a.decision, comment: a.comment, ...said, waiveGold: a.waiveGold, acceptedByYes: a.acceptedByYes, holdoutsDecision: a.holdoutsDecision, acceptUnverified: a.acceptUnverified, acceptFailed: a.acceptFailed, acknowledgedLive: a.acknowledgedLive?.map((x) => x.id), acknowledgedNoStandards: a.acknowledgedNoStandards, acknowledgedTodos: a.acknowledgedTodos }, a.gate === "A" ? "gate_a" : "gate_b");
+  appendEvent(f, ref, "gate.decided", { gate: a.gate, decision: a.decision, comment: a.comment, ...said, waiveGold: a.waiveGold, acceptedByYes: a.acceptedByYes, holdoutsDecision: a.holdoutsDecision, acceptUnverified: a.acceptUnverified, acceptFailed: a.acceptFailed, acknowledgedLive: a.acknowledgedLive?.map((x) => x.id), uncheckedCalls: a.uncheckedCalls?.map((x) => x.id), acknowledgedNoStandards: a.acknowledgedNoStandards, acknowledgedTodos: a.acknowledgedTodos }, a.gate === "A" ? "gate_a" : "gate_b");
 }
 
 /** The same for an approval that ended before it was applied: that it was given, then why it no longer counts. */
@@ -2461,6 +2488,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       },
     }));
   }
+  // First: every check below reads the draft from snapshot.json, so one that isn't this play's is the reason to give.
+  if (d.gate === "B" && d.decision === "approved") snapshotOf(f, ref);
   // Before anything a person could settle: Publish stops on it, so only a new plan helps.
   if (d.gate === "B" && d.decision === "approved") refuseUnapprovable(f, state, "B");
   if (d.gate === "B" && d.decision === "approved" && state.unruled?.length) {
@@ -2512,11 +2541,18 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   if (d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
     const asked = unansweredCalls();
-    const drift = draftDrift(f, ref, "human");
+    const away = (why: string) => new ClayUnavailableError(`Clay is unavailable, so Gate B can't compare the draft with what Build recorded and Gate A approved: ${why}. Nothing was approved. Approve again once Clay answers.`);
+    let drift: string[];
+    try {
+      drift = atGateB(() => draftDrift(f, ref, "human"));
+    } catch (e) {
+      throw e instanceof DraftUnread && unansweredCalls() > asked ? away(e.message) : e;
+    }
     // What couldn't be read is no difference, and rejecting to Build would settle nothing.
-    if (drift.length && unansweredCalls() > asked) throw new ClayUnavailableError(`Clay is unavailable, so Gate B can't compare the draft with what Build recorded and Gate A approved: ${drift.join("; ")}. Nothing was approved. Approve again once Clay answers.`);
+    if (drift.length && unansweredCalls() > asked) throw away(drift.join("; "));
     if (drift.length) {
       const found = drift.join("; ").replace(/gw (?:reject|reopen) \S+ --gate [AB](?: --to build)?/g, (command) => `${command}${goOnWords(d.vouched?.typed)}`);
+      if (onlyListFix(drift)) throw new FactoryError(`Gate B: ${found}.`);
       throw new FactoryError(onlyCutDrift(drift)
         ? `Gate B: ${found}. Restore it and approve again: a changed Gate A cut is a person's to restore, never by Build, so rejecting to Build would only spend another Build and Verify.`
         : `Gate B: the draft no longer matches what Build recorded and Gate A approved: ${found}. Reject to Build to fix or re-record it; a changed Gate A cut among them is restored by a person as above, never by Build.`);
@@ -2584,6 +2620,23 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       return undefined;
     }
   };
+  // Last, because it may ask: every other reason not to approve has been given by now.
+  let uncheckedCalls: Approval["uncheckedCalls"];
+  if (d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
+    const edits = state.deliverable === "workflow" ? goLiveEdits(f, ref) : [];
+    const snap = snapshotOf(f, ref);
+    if (!snap) throw new FactoryError("Gate B: snapshot.json is missing or was not written by the engine");
+    const going = { workflowId: snap.workflowId, version: snap.snapshotId, edits: typeof edits === "string" ? [] : edits, unknown: atGateB(() => unknownLists(f, ref, "human", snap)), back: (comment: string) => rebuildCommand(f, ref, "human", comment) };
+    if (d.recorded) {
+      // One being finished has its yes already: it holds for what it named, and nobody is asked again.
+      const open = publishProblem(f, ref, going, d.recorded.uncheckedCalls);
+      if (open) throw new FactoryError(`Gate B: your approval doesn't cover this: ${open}`);
+      uncheckedCalls = d.recorded.uncheckedCalls;
+    } else {
+      const open = approveGoingLive(f, ref, going, d.agreed);
+      if (open.length) uncheckedCalls = open;
+    }
+  }
   const recorded = () => Approval.parse({
     gate: d.gate,
     decision: d.decision,
@@ -2602,6 +2655,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     acceptUnverified: d.acceptUnverified?.trim(),
     acceptFailed: d.acceptFailed?.trim(),
     acknowledgedLive,
+    uncheckedCalls,
     acknowledgedNoStandards: d.ackNoStandards ? true : undefined,
     tableConsent,
     review: d.recorded?.review ?? (covers?.at || covers?.hash ? covers : undefined),

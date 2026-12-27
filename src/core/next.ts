@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
+import { buildFixableFindings, fixableFindings, noBuildLoopLeft, stoppedOn } from "./checks.ts";
+import { readSnapshot } from "./snapshot.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { confirmedOpening } from "./confirmed.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
@@ -138,13 +139,7 @@ function verifiedReport(f: Factory, play: PlayState): boolean {
   }
 }
 
-function snapshotId(f: Factory, play: PlayState): string {
-  try {
-    return snapshotOf(f, play)?.snapshotId ?? "?";
-  } catch {
-    return "?";
-  }
-}
+const snapshotId = (f: Factory, play: PlayState): string => readSnapshot(f, play).snap?.snapshotId ?? "?";
 
 /** Steps that go on to call Clay, so an expired login stops them. */
 const CALLS_CLAY: ReadonlySet<NextAction> = new Set(["approve_gate", "rule", "run", "open_tab"]);
@@ -401,6 +396,16 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
               ? "the user wants changes: back to Spec by default; --to decompose when the reading of the idea is wrong"
               : "the user wants changes: back to Build",
       };
+      const notOwn = gate === "B" ? readSnapshot(f, play).problem : undefined;
+      if (notOwn) {
+        return {
+          action: "reject_gate",
+          command: `gw reject ${ref} --gate B --comment "build it again and record the draft"`,
+          needsHuman: true,
+          reason: `Gate B can't be approved: ${notOwn}. Rejecting sends the play back to Build, which records its own draft again`,
+          review: gateReviewFiles(f, play, "B"),
+        };
+      }
       // A gate its approval would refuse on the artifacts alone (often a play planned under an older gw, whose
       // checks have since tightened): lead with the replan, before the person spends a review on it (ORCHID-565).
       const replan = gateReplan(f, play);
