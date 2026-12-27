@@ -13,10 +13,10 @@ import { cutLine, loadCounts, utc } from "../core/cuts.ts";
 import { type ApprovalComment, decideGate, gateACommand, isGateApproved, pendingRulings, tryReview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
+import { printable } from "../core/printable.ts";
 import { readinessWarning } from "../core/readiness.ts";
 import { takeOffNeeded } from "../core/play-reps.ts";
 import { gateReviewLines, laterLines, repsChangedLines } from "../core/review.ts";
-import { printable } from "../core/printable.ts";
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
@@ -31,7 +31,8 @@ import { BUILT_GRAPH } from "../core/built-graph.ts";
 import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
-import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, markShown, openQuestions, takesDefault } from "../core/questions.ts";
+import { ADVISED, splitAdvice } from "../core/advice.ts";
+import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, expectFlag, loadQuestions, markShown, openQuestions, type ReadFrom, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
 import { hideSecrets, refuseSecrets, refuseSplitSecret, shownBack, type Vouched, withoutTypedSecrets } from "../core/secrets.ts";
@@ -174,11 +175,12 @@ Decide
       and on every command that keeps your words): you read what gw took for a
       password, and it isn't one; a known key is always refused. An answer to a
       question that changed since gw last showed it is refused, with the new
-      question and the --expect that answers it. A dash-leading
-      answer goes after --:
+      question and the --expect that answers it. Once the play's idea was read
+      again, every answer needs --expect: gw questions prints it. A
+      dash-leading answer goes after --:
       gw answer <ref> Q2 -- '-5 only'
   gw answer <client>/<play> reading '<what it should be>'
-        [--not-a-secret] [--no-run | --detach] [--json]
+        [--expect <print>] [--not-a-secret] [--no-run | --detach] [--json]
       correct how the agent read your idea
       (while Clarify waits on you, or at Gate A): Decompose runs again, in the
       background, so the deliverable, blueprint and destinations are recomputed.
@@ -216,18 +218,21 @@ Decide
       Without it, B counts the last review somebody opened, and refuses once,
       showing it, if nobody did
   gw reject <client>/<play> --gate A|B --comment 'what to change'
-        [--approve [--as-is] | --to <stage>] [--rows <ids>]
+        [--approve [--as-is] | --to <stage>] [--rows <ids>] [--expect <print>]
         [--not-a-secret] [--no-run | --detach] [--json]
       send a gate back with what to change
       To Plan (workflow A), Spec (segment/function A) or Build (B). --to picks
       the stage: A decompose|research|spec|plan (native routes: decompose|spec),
       B spec|plan|build|verify (workflows). At A, "Qn: <answer>" lines in the
-      comment replace the assumed answers they name. --rows <ids> (B, to build
-      or verify): test rows Verify must re-run, checked against the draft's test
-      dataset; ids typed in the comment are only words. --approve (workflow A)
-      takes a "Plan limit: cap 25 -> 10" comment line and covers that replan
-      only, never a prose ruling or a validation retry. Any other line is
-      refused with it, unless --as-is leaves it on record, changing nothing
+      comment replace the assumed answers they name; once the play's idea was
+      read again they need --expect <print>, which the refusal and gw show give.
+      --rows <ids> (B, to build or verify): test rows Verify must re-run,
+      checked against the draft's test dataset; ids typed in the comment are
+      only words.
+      --approve (workflow A) takes a "Plan limit: cap 25 -> 10" comment line and
+      covers that replan only, never a prose ruling or a validation retry. Any
+      other line is refused with it, unless --as-is leaves it on record,
+      changing nothing
   gw accept <client>/<play> --comment '...' [--fix all|<ids>]
         [--not-a-secret] [--no-run | --detach] [--json]
       rule on what Verify or Audit stopped on
@@ -244,7 +249,8 @@ Decide
       shows which were accepted, which were sent to Build, and which a later
       passing run confirmed fixed
   gw reopen <client>/<play> --gate A|B --comment '...'
-        [--approve [--as-is]] [--not-a-secret] [--no-run | --detach] [--json]
+        [--approve [--as-is]] [--expect <print>] [--not-a-secret]
+        [--no-run | --detach] [--json]
       void a passed gate from a blocked, manual or stopped play
       Back to the revision stage with your rulings as feedback. --approve
       (workflow A): your ruling approves an in-scope replan only, never a
@@ -608,12 +614,12 @@ function runFlags(p: Parsed): { noRun: boolean; detach: boolean } {
 }
 
 /** A person's words as gw saved them, by the flag they came with. */
-type Words = Partial<Record<"answer" | "correction" | "comment" | "waiveGold" | "acceptUnverified" | "acceptFailed" | "value", string>>;
+type Words = Partial<Record<"answer" | "correction" | "comment" | "advice" | "waiveGold" | "acceptUnverified" | "acceptFailed" | "value", string>>;
 
 /** They are read back whole, line by line, because a shell changes some characters before gw runs ("$50M" in double quotes). */
 const wordLines = (w: Words): string[] =>
   Object.entries(w).map(([k, v]) => {
-    const label = `  ${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}: `;
+    const label = `  ${k === "advice" ? `advice (${ADVISED})` : k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}: `;
     return dim(label) + v.split("\n").map(printable).filter(Boolean).join(`\n${" ".repeat(label.length)}`);
   });
 
@@ -623,7 +629,9 @@ const wordsJson = (w: Words): { words?: Words } => (Object.keys(w).length ? { wo
 function savedWords(f: Factory, ref: PlayRef, type: string, pick: (data: Record<string, unknown>) => Record<string, unknown> | null): Words {
   for (const e of readEvents(f, ref).reverse()) {
     const found = e.type === type ? pick(e.data) : null;
-    if (found) return Object.fromEntries(Object.entries(found).filter(([, v]) => typeof v === "string" && v.trim())) as Words;
+    if (!found) continue;
+    const { words, advice } = splitAdvice(typeof found.comment === "string" ? found.comment : "");
+    return Object.fromEntries(Object.entries({ ...found, ...(advice === null ? {} : { comment: words, advice }) }).filter(([, v]) => typeof v === "string" && v.trim())) as Words;
   }
   return {};
 }
@@ -638,6 +646,14 @@ function vouchedWords(p: Parsed, args: readonly string[], known: KnownArgs, used
 }
 
 /** The ids of the play's questions; none when it has none, or when they can't be read. */
+/** `--expect` on gw reject and gw reopen: the print of the questions the comment's answers were read from. Approve's is a gate hash, which looks the same to a person. */
+function readFrom(expect: string | undefined, gate: "A" | "B"): ReadFrom | undefined {
+  if (expect === undefined) return undefined;
+  if (gate === "B") throw new UsageError("--expect goes with answers to a play's questions, which only Gate A takes. A Gate B rejection needs none.");
+  if (!/^[0-9a-f]{10}$/.test(expect)) throw new UsageError("--expect here is the print of the play's questions: 10 characters, `print` in gw questions --json. The gate hash goes with gw approve.");
+  return { print: expect, named: true };
+}
+
 function questionIds(f: Factory, ref: PlayRef): string[] {
   try {
     return loadQuestions(f, ref)?.questions.map((q) => q.id) ?? [];
@@ -752,7 +768,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const open = openQuestions(loadQuestions(f, ref));
   if (open.length) say(`\n${yellow(`open questions: ${open.map((q) => q.id).join(", ")}`)}  ${dim(`(gw questions ${refString(ref)})`)}`);
   const assumed = assumedAnswers(loadQuestions(f, ref));
-  const change = changeAssumed(play);
+  const change = changeAssumed(f, play);
   if (assumed.length && change) {
     say(`\n${bold("assumed answers")} ${dim("(defaults and the agent's own answers; you typed none of these):")}`);
     for (const x of assumed) say(block(assumedLine(x), "  "));
@@ -1640,8 +1656,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       markShown(f, ref, q.questions);
       io.print("");
       if (open.length && soundStep(f, play).action !== "repair") {
-        io.print(dim(`  or take every default: gw answer ${r} --defaults`));
-        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"` }, width));
+        io.print(dim(`  or take every default: gw answer ${r} --defaults${expectFlag(f, ref, q)}`));
+        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"${expectFlag(f, ref, q)}` }, width));
       } else {
         const step = humanNext(play, soundStep(f, play));
         if (step) io.print(fittedNext(step, width));
@@ -1667,12 +1683,12 @@ async function main(argv: string[], io: Io): Promise<number> {
             throw new UsageError(`--defaults takes every open question's default, so it takes no question or answer (got ${hideSecrets(p.positional).slice(1).map((x) => JSON.stringify(x === null ? "…" : shownBack(x))).join(" ")}). One question: gw answer ${refString(ref)} ${questionIds(f, ref).find((q) => q === p.positional[1]!.toUpperCase()) ?? "<Qn>"} -`);
           }
           recorded = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
-          acceptAllDefaults(f, ref);
+          acceptAllDefaults(f, ref, expect === undefined ? undefined : { print: expect, named: true }, p.typed);
           said = recorded.length ? done(`Took the defaults for ${recorded.join(", ")} on ${name}`) : `No open questions on ${name}.`;
         } else if (p.positional[1]?.toLowerCase() === "reading") {
           const { correctReading, ReadingConfirmed } = await import("../core/gates.ts");
           try {
-            correctReading(f, ref, need(p.text() || undefined, "the correction"), vouched(ref));
+            correctReading(f, ref, need(p.text() || undefined, "the correction"), vouched(ref), expect === undefined ? undefined : { print: expect, named: true });
             said = done(`Recorded your correction of how the agent read ${name}`);
             kept = { correction: p.text().trim() };
             then = "Decompose reads the idea again with it, in the background. Clarify may then ask other questions: read them before you answer any.";
@@ -1783,6 +1799,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           answered: (a) => void (answers = a),
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
           expectedArtifactHash: cmd === "approve" ? p.str("expect") : undefined,
+          readFrom: cmd === "reject" ? readFrom(p.str("expect"), gate) : undefined,
         });
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
@@ -1829,7 +1846,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const comment = need(p.str("comment"), '--comment "<rulings>"');
       let answers: AnswerRuling[] | undefined;
       try {
-        reopenGate(f, ref, { gate, comment, vouched: vouched(ref), approve: p.bool("approve"), asIs: p.bool("as-is"), answered: (a) => void (answers = a) });
+        reopenGate(f, ref, { gate, comment, vouched: vouched(ref), readFrom: readFrom(p.str("expect"), gate), approve: p.bool("approve"), asIs: p.bool("as-is"), answered: (a) => void (answers = a) });
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
