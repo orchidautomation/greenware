@@ -42,6 +42,7 @@ bun scripts/release-checks.ts b --client <client>
 1. Type `yes` to see which workspace opens. Check its name, then type the client's name.
 2. Before the first Salesforce query it shows the price. **If that isn't 0, or Clay gives none,** type `no` to every Salesforce query.
 3. Type `yes` to the rest. B9 shows up to three lists and asks if each matches what you know of this client.
+4. B12 may list a few yes/no fields. Type the number of any one of them.
 
 ## 4. Live Clay, in the test workspace (about 15 minutes)
 
@@ -117,6 +118,7 @@ You can run any step again. New results replace the old ones.
 | B8 | The steps of a published function | `gw` can see whether a test would send something (#343) |
 | B9 | This build's own reading commands | Reps, audience map and sheet match what you know (#369, #355, #359) |
 | B11 | Whether not in counts records with a blank field | A cut by `not in` keeps the blank ones (#359) |
+| B12 | Which filters count a record whose field is blank | Counts and warnings about who gets contacted are right in live Clay (#355, #359) |
 | B10 | The credit balance, before and after Part B | Step 3 was free |
 | C1 | What Clay shows of a held test | `gw` can recognise its own test and find its run (#340, #347) |
 | C2 | Whether sourceRunId is ever null | `gw` knows everything in a held step test (#340, #343, #368, #369) |

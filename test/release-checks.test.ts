@@ -10,7 +10,7 @@ import { addClient, initFactory } from "../src/core/factory.ts";
 import { main, parseArgs } from "../scripts/release-checks.ts";
 import { Made, refusal, shown } from "../scripts/release-checks/clay.ts";
 import { CHECKS_A, CRON_MARK, cronLines, notThisBuild, sleepMeter, withoutOurs } from "../scripts/release-checks/part-a.ts";
-import { CHECKS_B, price } from "../scripts/release-checks/part-b.ts";
+import { CHECKS_B, price, yesNoPattern } from "../scripts/release-checks/part-b.ts";
 import { CHECKS_C, handedOn, MOST_CREDITS, type Waits, whereIs } from "../scripts/release-checks/part-c.ts";
 import { exitCode, type Io, type Report, scrub, shape } from "../scripts/release-checks/record.ts";
 
@@ -112,15 +112,16 @@ test("nothing is sent until a person types the client's name, and never to anoth
 test("Part B on a Clay that behaves: every check settles, only reads are sent, and no name or record is kept", async () => {
   clay({ others: 1 });
   const { code, io } = await go("b");
-  expect(verdicts()).toEqual({ B1: "pass", B2: "pass", B3: "pass", B4: "pass", B5: "pass", B6: "pass", B7: "pass", B8: "pass", B9: verdicts().B9!, B10: "pass", B11: "pass" });
+  expect(verdicts()).toEqual({ B1: "pass", B2: "pass", B3: "pass", B4: "pass", B5: "pass", B6: "pass", B7: "pass", B8: "pass", B9: verdicts().B9!, B10: "pass", B11: "pass", B12: "pass" });
   expect(why("B11")).toBe("Blanks match not in: all 10 companies counted, 3 of them with the field blank.");
   expect(code).toBe(verdicts().B9 === "pass" ? 0 : 3);
   for (const word of ["create", "update", "publish", "delete", "approve"]) expect(sent(word)).toEqual([]);
   const file = readFileSync(join(out, "results.json"), "utf8");
   for (const secret of ["Robin", "Quill", "robin@", "Ptarmigan", "ptarmigan", "Kestrel", "kestrel", "005SIM", "006SIM", "8801", "aa_9z8y7", "tier", WS, "Freight_New"]) expect([secret, file.includes(secret)]).toEqual([secret, false]);
   expect(statSync(join(out, "results.json")).mode & 0o777).toBe(0o600);
-  // Each command is on screen, whole, before the question that sends it.
-  for (const call of read().calls as string[][]) expect(io.screen).toContain(`$ ${shown(call)}`);
+  // Each command of the script's is on screen, whole, before the question that sends it.
+  const byGw = (read().byGw ?? []) as string[];
+  for (const call of (read().calls as string[][]).filter((c) => !byGw.includes(JSON.stringify(c)))) expect(io.screen).toContain(`$ ${shown(call)}`);
 });
 
 test("Part B says what a different Clay means: blank IDs empty the answer, and queries that cost are seen", async () => {
@@ -137,6 +138,66 @@ test("Part B says so when not in loses the records with a blank field", async ()
   clay({ blanksLeftOut: true });
   await go("b", person([[/soql_query|app-accounts|users|claygents|functions/, "no"]]));
   expect([verdicts().B11, why("B11")]).toEqual(["fail", "Blanks do NOT match not in: 7 of 10 companies counted, without the 3 whose field is blank."]);
+});
+
+/** Part B with a yes to nothing but its counts. */
+const counts = (pick: string | null = "") => {
+  const io = person([[/soql_query|app-accounts|users|claygents|functions|client reps/, "no"]]);
+  const { ask } = io;
+  io.ask = async (question) => (/Type its number/.test(question) ? ((io.screen += question), pick) : ask(question));
+  return go("b", io);
+};
+const AGREE = 'On a yes/no field, blank counted by = true: no, = false: no, != true: yes, is empty: yes. On a text field, blank counted by != "x": yes, is empty: yes.';
+
+test("B12 says whether live Clay counts blanks as simulated Clay does, and names the filter that differs", async () => {
+  clay();
+  const { io } = await counts();
+  expect([verdicts().B12, why("B12")]).toEqual(["pass", `Live and simulated Clay agree on which filters count a blank field. ${AGREE}`]);
+  // The counts are for the person: the file holds the pattern, and neither a field's name nor a count.
+  expect(io.screen).toContain("Yes/no field: 10 companies, = true 3, = false 5, != true 7, is empty 2");
+  const kept = JSON.stringify(saved().results.find((r) => r.id === "B12")!.ran);
+  expect(kept).toContain("where <field> is_null and <field> = true");
+  for (const secret of ["audf_vip1", "kestrel_tier", "first_name", "VIP", '\\"count\\":1', '\\"count\\":2', '\\"count\\":3']) expect([secret, kept.includes(secret)]).toEqual([secret, false]);
+
+  const differs = {
+    "= false": ["= false on a yes/no field: live Clay counts the blank records, simulated Clay leaves them out", true],
+    "= true": ["= true on a yes/no field: live Clay counts the blank records, simulated Clay leaves them out", true],
+    "!= true": ["!= true on a yes/no field: live Clay leaves out the blank records, simulated Clay counts them", false],
+    "!=": ['!= "x" on a text field: live Clay leaves out the blank records, simulated Clay counts them', false],
+  } as const;
+  for (const [filter, [says, live]] of Object.entries(differs)) {
+    clay({ blanks: { [filter]: live } });
+    await counts();
+    expect([filter, verdicts().B12, why("B12").startsWith(`Live and simulated Clay differ on ${says}. `)]).toEqual([filter, "fail", true]);
+  }
+  clay({ refuses: "!= true" });
+  await counts();
+  expect([verdicts().B12, why("B12")]).toEqual(["fail", expect.stringContaining("differ on != true on a yes/no field: live Clay refuses it (exit 2 validation_error), simulated Clay takes it.")]);
+});
+
+test("B12 settles nothing without a field that is blank on some records, or when the counts move", async () => {
+  for (const flags of [{}, { audf_a: 0 }, { audf_a: 10 }]) {
+    clay({ flags });
+    await counts();
+    expect([verdicts().B12, why("B12")]).toEqual(["couldn't tell", expect.stringContaining("not everything was: no yes/no field was found that is blank on some records")]);
+  }
+  clay({ moving: true });
+  await counts();
+  expect([verdicts().B12, why("B12")]).toEqual(["couldn't tell", expect.stringContaining("the counts don't add up")]);
+  // Counts that fit no way of treating a blank.
+  expect([yesNoPattern({ all: 10, blank: 2, yes: 3, no: 6, notYes: 7, both: 0 }), yesNoPattern({ all: 10, blank: 2, yes: 3, no: 5, notYes: 7, both: 1 })]).toEqual([null, null]);
+});
+
+test("B12 lets the person pick among several yes/no fields, and Enter picks none", async () => {
+  clay({ flags: { audf_a: 0, audf_b: 1, audf_c: 4 } });
+  const { io } = await counts("2");
+  expect(io.screen).toContain('2. "VIP Kestrel" on companies: 4 of 10 blank');
+  expect([verdicts().B12, sent("audf_c = false").length, sent("audf_b = false").length]).toEqual(["pass", 1, 0]);
+  for (const pick of ["", "9", null]) {
+    clay({ flags: { audf_b: 1, audf_c: 4 } });
+    await counts(pick);
+    expect([pick, verdicts().B12, why("B12").includes("you picked no yes/no field"), sent("audf_c = false").length + sent("audf_b = false").length]).toEqual([pick, "couldn't tell", true, 0]);
+  }
 });
 
 test("Part C on a Clay that behaves and asks: every check passes, and everything it made is gone", async () => {

@@ -1,5 +1,6 @@
 /** Part B: live Clay, read only. Each check settles something an open pull request had to guess. */
 import catalog from "../../src/clay/action-catalog.json" with { type: "json" };
+import { runQuery } from "../../src/clay/twin-records.ts";
 import { type Answer, type Clay, data, list, need, type Obj, obj, refusedBy, said, SOQL, within } from "./clay.ts";
 import { type Check, NotRun, type Outcome, type Ran, type Recorder, saw } from "./record.ts";
 
@@ -44,6 +45,10 @@ export const CHECKS_B = {
     id: "B11", title: "Whether not in counts records with a blank field", settles: "#359: gw tells people that a cut by not in keeps the records whose field is blank",
     otherwise: "Every list cut by not in loses the records with a blank field, without a word. Make a blank count as false for not in (outcome in src/core/cut-query.ts, #359), and have plans add `or <field> is_null`.",
   },
+  empty: {
+    id: "B12", title: "Which filters count a record whose field is blank", settles: "#355 and #359: = false, != true and != on a blank field count in live Clay as they do in simulated Clay, which the counts and warnings about who gets contacted rest on",
+    otherwise: "Make simulated Clay count blanks as live Clay does (src/clay/twin-records.ts), then recheck every count and warning about who gets contacted that uses the filter named here (outcome in src/core/cut-query.ts).",
+  },
   credits: {
     id: "B10", title: "The credit balance, before and after Part B", settles: "Part B cost nothing, and Clay reports data credits and action credits apart",
     otherwise: "Tell the maintainers which part spent: a check that says it is free isn't.",
@@ -65,6 +70,29 @@ export function price(action: Obj | undefined): number | null {
 }
 
 const id = (x: Obj) => String(x.id ?? "");
+const counted = (a: Answer | undefined) => (a?.exitCode === 0 ? Number(obj(a.json).count) : NaN);
+
+/**
+ * Whether simulated Clay counts a record whose field is blank: asked of its small workspace, with a field that none of
+ * its people hold. Its realistic workspace refuses the negative filters on a blank instead of answering.
+ */
+const simulatedCounts = (type: "boolean" | "text", test: string): boolean =>
+  runQuery(`select from people where release_check_blank ${test}`, () => new Map([["release_check_blank", type]])).ids.length > 0;
+
+/** Whether `count` holds the blank records on top of the filled ones that match. Null when it fits neither. */
+const withBlanks = (count: number, filled: number, blank: number): boolean | null => (count === filled + blank ? true : count === filled ? false : null);
+
+/**
+ * Which filters on a yes/no field count its blank records. `both` is how many are blank and `= true` at once: it tells
+ * a blank that counts as true from one that counts as false. Null when the counts don't add up.
+ */
+export function yesNoPattern(n: { all: number; blank: number; yes: number; no: number; notYes: number; both: number }): Record<string, boolean> | null {
+  const asYes = withBlanks(n.both, 0, n.blank);
+  if (asYes === null || !(n.blank > 0)) return null;
+  const no = n.all - n.blank - (n.yes - (asYes ? n.blank : 0));
+  const [asNo, asNotYes] = [withBlanks(n.no, no, n.blank), withBlanks(n.notYes, no, n.blank)];
+  return no < 0 || asNo === null || asNotYes === null ? null : { "= true": asYes, "= false": asNo, "!= true": asNotYes, "is empty": true };
+}
 const words = (s: unknown) => String(s ?? "").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[\W_]+/g, " ").trim().toLowerCase();
 const DAY = 86_400_000;
 
@@ -269,6 +297,78 @@ export async function partB(rec: Recorder, clay: Clay, before: Answer, gw: (args
     if (matched === total) return { verdict: "pass", why: `Blanks match not in: all ${total} companies counted, ${blank} of them with the field blank.` };
     if (matched === total - blank) return { verdict: "fail", why: `Blanks do NOT match not in: ${matched} of ${total} companies counted, without the ${blank} whose field is blank.` };
     return { verdict: "couldn't tell", why: `${matched} of ${total} companies counted with ${blank} blank, which fits neither answer. The records may have changed in between.` };
+  });
+
+  await rec.run(C.empty, async (ran): Promise<Outcome> => {
+    const MOST = 8;
+    const entities = ["people", "companies"];
+    const lists = await clay.asked(ran, entities.map((e) => ["audiences", "fields", "list", "--entity-type", e, "--include-system"]), { rows: true });
+    const fields = lists.flatMap((a, i) => data(need(a, `list the fields of ${entities[i]}`)).filter((f) => /^[A-Za-z]\w*$/.test(id(f))).map((f) => ({ entity: entities[i]!, id: id(f), name: String(f.name ?? ""), type: String(f.dataType), own: !f.isSystemField })));
+    // The client's own fields first: those are blank more often than Clay's.
+    const some = (type: string) => fields.filter((f) => f.type === type).sort((a, b) => Number(b.own) - Number(a.own)).slice(0, MOST);
+    const looked = [...some("boolean"), ...some("text")];
+    if (!looked.length) return { verdict: "couldn't tell", why: "People and companies have no yes/no field and no text field here." };
+    const count = (entity: string, where = "") => ["audiences", "records", "search-count", "--query", `count from ${entity}${where && ` where ${where}`}`];
+    const first = await clay.asked(ran, [...entities.map((e) => count(e)), ...looked.map((f) => count(f.entity, `${f.id} is_null`))], { rows: true, note: "Which of these fields are blank on some records and not on others:" });
+    const total = Object.fromEntries(entities.map((e, i) => [e, counted(need(first[i]!, `count the ${e}`))]));
+    const no = refusedBy(first);
+    const blanks = looked.map((f, i) => ({ ...f, blank: counted(first[entities.length + i]) })).filter((f) => f.blank > 0 && f.blank < total[f.entity]!);
+    const flags = blanks.filter((f) => f.type === "boolean");
+    const text = blanks.find((f) => f.type === "text");
+    let flag = flags[0];
+    if (flags.length > 1) {
+      clay.io.say("\n  These yes/no fields are blank on some records:");
+      flags.forEach((f, i) => clay.io.say(`  ${i + 1}. ${JSON.stringify(f.name)} on ${f.entity}: ${f.blank} of ${total[f.entity]} blank`));
+      flag = flags[Number(((await clay.io.ask("  Which one shall be counted? Any will do. Type its number: ")) ?? "").trim() || NaN) - 1];
+    }
+    const open: string[] = [];
+    const none = `field was found that is blank on some records and filled on others${no ? `, and Clay refused is_null on one (${said(no)})` : ""}`;
+    if (!flag) open.push(flags.length ? "you picked no yes/no field" : `no yes/no ${none}`);
+    if (!text) open.push(`no text ${none}`);
+    const NOBODY = '!= "greenware-check-held-by-nobody"';
+    // Each ends with the counts it began with, so a record that changed in between shows.
+    const ofFlag = flag ? [...["= true", "= false", "!= true", `is_null and ${flag.id} = true`, "is_null"].map((t) => count(flag.entity, `${flag.id} ${t}`)), count(flag.entity)] : [];
+    const ofText = text ? [count(text.entity, `${text.id} ${NOBODY}`), count(text.entity, `${text.id} is_null`), count(text.entity)] : [];
+    const answers = flag || text ? await clay.asked(ran, [...ofFlag, ...ofText], { rows: true, note: "The same records, by each filter:" }) : [];
+    refusedBy(answers);
+    const [f, t] = [answers.slice(0, ofFlag.length), answers.slice(ofFlag.length)];
+    const wrong: string[] = [];
+    const pattern: string[] = [];
+    const compare = (type: "boolean" | "text", live: Record<string, boolean>) => {
+      const kind = type === "boolean" ? "yes/no" : "text";
+      for (const [filter, counts] of Object.entries(live)) {
+        const simulated = simulatedCounts(type, filter === "is empty" ? "is_null" : filter === '!= "x"' ? NOBODY : filter);
+        if (counts !== simulated) wrong.push(`${filter} on a ${kind} field: live Clay ${counts ? "counts" : "leaves out"} the blank records, simulated Clay ${simulated ? "counts them" : "leaves them out"}`);
+      }
+      pattern.push(`On a ${kind} field, blank counted by ${Object.entries(live).map(([k, v]) => `${k}: ${v ? "yes" : "no"}`).join(", ")}.`);
+    };
+    const refused = (part: Answer[], filters: string[]): boolean => {
+      const at = part.findIndex((a) => a.exitCode !== 0);
+      if (at < 0) return false;
+      // Only a filter gw itself writes says something by being refused.
+      if (filters[at]) wrong.push(`${filters[at]}: live Clay refuses it (${said(part[at]!)}), simulated Clay takes it`);
+      else open.push(`Clay refused a count needed to compare (${said(part[at]!)})`);
+      return true;
+    };
+    const moved = "the counts don't add up, so records may have changed in between: run this part again";
+    if (flag && !refused(f, ["= true on a yes/no field", "= false on a yes/no field", "!= true on a yes/no field"])) {
+      const [yes, no, notYes, both, blank, all] = f.map(counted) as [number, number, number, number, number, number];
+      clay.io.say(`  Yes/no field: ${all} ${flag.entity}, = true ${yes}, = false ${no}, != true ${notYes}, is empty ${blank}`);
+      const live = blank === flag.blank && all === total[flag.entity] ? yesNoPattern({ all, blank, yes, no, notYes, both }) : null;
+      if (live) compare("boolean", live);
+      else open.push(`on the yes/no field ${moved}`);
+    }
+    if (text && !refused(t, ['!= "x" on a text field'])) {
+      const [not, blank, all] = t.map(counted) as [number, number, number];
+      clay.io.say(`  Text field: ${all} ${text.entity}, != "x" ${not}, is empty ${blank}`);
+      const live = blank === text.blank && all === total[text.entity] ? withBlanks(not, all - blank, blank) : null;
+      if (live !== null) compare("text", { '!= "x"': live, "is empty": true });
+      else open.push(`on the text field ${moved}`);
+    }
+    const seen = pattern.length ? ` ${pattern.join(" ")}` : "";
+    if (wrong.length) return { verdict: "fail", why: `Live and simulated Clay differ on ${wrong.join("; and on ")}.${seen}${open.length ? ` Not compared: ${open.join("; ")}.` : ""}` };
+    if (open.length) return { verdict: "couldn't tell", why: `${pattern.length ? "What was compared agrees, but not everything was" : "Nothing was compared"}: ${open.join("; ")}.${seen}` };
+    return { verdict: "pass", why: `Live and simulated Clay agree on which filters count a blank field.${seen}` };
   });
 
   await rec.run(C.credits, async (ran): Promise<Outcome> => {

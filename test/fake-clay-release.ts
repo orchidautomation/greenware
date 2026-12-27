@@ -9,6 +9,8 @@
 //   codeCost: what each code step is priced at and charges                 chargesMore: what a run charges on top of its price
 //   codeAt: where a snapshot keeps a step's code ("nowhere": it doesn't)   hidesTests: step tests aren't on the run list
 //   repeatGives: "empty" hands a failed item on as null, "failed" fails the whole Repeat; without it the item is left out
+//   blanks: which filters count a record whose field is blank, where that isn't what simulated Clay does: { "= true", "= false", "!= true", "!=" }
+//   flags: the yes/no fields of companies and how many are blank          refuses: a filter it doesn't take     moving: a record is added at each count
 //   blanksLeftOut: `not in` doesn't count a record whose field is blank
 //   moveAfter: after this many calls the login opens another workspace     queryCost: what one Salesforce query takes off the balance
 // What goes wrong:
@@ -32,6 +34,8 @@ const path = join(process.env.CLAY_CONFIG_HOME!, "fake.json");
 const s = JSON.parse(readFileSync(path, "utf8"));
 const args = process.argv.slice(2);
 s.calls.push(args);
+// What a gw command of B9 asks for itself: the script starts gw with GW_HOME set, and Clay without.
+if (process.env.GW_HOME) (s.byGw ??= []).push(JSON.stringify(args));
 const save = () => writeFileSync(path, JSON.stringify(s));
 const ok = (v: unknown): never => (save(), process.stdout.write(`${JSON.stringify(v)}\n`), process.exit(0));
 const fail = (exit: number, code: string, message: string, details?: unknown): never => (save(), process.stderr.write(`${JSON.stringify({ error: { code, message, details } })}\n`), process.exit(exit));
@@ -197,12 +201,26 @@ if (two === "audiences create") {
 if (two === "audiences get") ok(s.audiences.find((a: any) => a.id === args[2]) ?? fail(6, "not_found", "No audience"));
 if (two === "audiences archive") { s.audiences = s.audiences.filter((a: any) => a.id !== args[2]); ok({ ok: true }); }
 if (two === "audiences list") ok({ data: s.audiences });
-if (three === "audiences fields list") ok({ data: flag("--entity-type") === "deals" ? [{ id: "sfdc_owner_id", name: "Owner ID", dataType: "text" }] : [{ id: "org_name", name: "Name", dataType: "text", isSystemField: true }, { id: "kestrel_tier", name: "Kestrel tier", dataType: "text" }, { id: "audf_vip1", name: "VIP Kestrel", dataType: "boolean" }, { id: "audf_staff1", name: "Staff", dataType: "number" }, { id: "audf_since1", name: "Customer since", dataType: "date" }] });
+if (three === "audiences fields list") ok({ data: flag("--entity-type") === "people" ? [{ id: "first_name", name: "First name", dataType: "text", isSystemField: true }] : flag("--entity-type") === "deals" ? [{ id: "sfdc_owner_id", name: "Owner ID", dataType: "text" }] : [{ id: "org_name", name: "Name", dataType: "text", isSystemField: true }, { id: "kestrel_tier", name: "Kestrel tier", dataType: "text" }, ...Object.keys(s.is.flags ?? { audf_vip1: 2 }).map((f) => ({ id: f, name: "VIP Kestrel", dataType: "boolean" })), { id: "audf_staff1", name: "Staff", dataType: "number" }, { id: "audf_since1", name: "Customer since", dataType: "date" }] });
 if (three === "audiences records search-count" && flag("--query")) {
   // Ten companies; three have no tier.
   const q = flag("--query")!;
+  if (s.is.refuses && q.includes(s.is.refuses)) fail(2, "validation_error", "unsupported operator");
+  const [, entity, field, test = ""] = /^count from (\w+)(?: where (\w+) (.*))?$/.exec(q) ?? [];
+  const flags: Record<string, number> = s.is.flags ?? { audf_vip1: 2 };
+  const counts = (f: string, usually: boolean) => (s.is.blanks?.[f] ?? usually);
+  if (s.is.moving) s.added = (s.added ?? 0) + 1;
+  // Of the filled ones, three are a yes.
+  if (field && field in flags) {
+    const [blank, no] = [flags[field]!, 10 - flags[field]! - 3];
+    if (test === "is_null") ok({ count: blank });
+    if (test.startsWith("is_null and")) ok({ count: counts("= true", false) ? blank : 0 });
+    ok({ count: (test === "= true" ? 3 : no) + (counts(test, test === "!= true") ? blank : 0) });
+  }
+  if (entity === "people") ok({ count: 4 + (s.added ?? 0) });
+  if (field === "kestrel_tier" && test.startsWith("!=")) ok({ count: counts("!=", true) ? 10 : 7 });
   if (!q.startsWith("count from companies")) fail(2, "validation_error", "unknown query");
-  ok({ count: q.includes("kestrel_tier is_null") ? 3 : q.includes("is_null") ? 0 : q.includes("not in") && s.is.blanksLeftOut ? 7 : 10 });
+  ok({ count: q.includes("kestrel_tier is_null") ? 3 : q.includes("is_null") ? 0 : q.includes("not in") && s.is.blanksLeftOut ? 7 : 10 + (s.added ?? 0) });
 }
 if (three === "audiences records search-count") {
   const op = flag("--filter") ? JSON.parse(flag("--filter")!).items[0].operator : "all";
