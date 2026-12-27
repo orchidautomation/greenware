@@ -10,7 +10,7 @@ import known from "../src/clay/commands.json" with { type: "json" };
 export interface FakeWorkspace {
   audiences: { id: string; name: string; entityType: "companies" | "people"; filter: unknown; updatedAt: string }[];
   fields: Record<string, { id: string; name: string; dataType: string }[]>;
-  records: Record<"companies" | "people", { id: number; fields: Record<string, unknown>; deals?: Record<string, unknown>[] }[]>;
+  records: Record<"companies" | "people", { id: number; fields: Record<string, unknown>; deals?: Record<string, unknown>[]; /** A person's company. Null: none, and then no condition on a company field holds, "is empty" and "isn't empty" included, as in live Clay. */ company?: Record<string, unknown> | null }[]>;
   tables?: { id: string; name: string; rows: number; columns: string[] }[];
   noAudiences?: boolean;
   down?: boolean;

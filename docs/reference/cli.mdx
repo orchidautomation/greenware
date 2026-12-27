@@ -465,6 +465,16 @@ For the other three, lists are compared by how many each adds. After your yes, n
 
 Greenware compares how many are on a list, not who. When as many people leave a list as join it, nothing says so, and the map has a line that tells you that. Between the map you read and your `--accept`, it does compare who, on lists of up to 20,000 records.
 
+Clay links some people to no company. A condition on a company field never holds them, not "is empty" and not "isn't empty" either. So when a people list asks what somebody's company *isn't*, the map says how many people have no company and names the lists that miss them:
+
+```text
+• 3 people have no company in Clay. This list asks what somebody's company isn't, and never holds or counts somebody without one: "Not at a VIP".
+```
+
+If Clay can't count them, the line says that instead. Gate A shows it too.
+
+The map belongs to the Clay workspace it was read from. After you pin the client to another workspace, the old map isn't shown or used, and this command reads a new one.
+
 An answer in `--set` is one of these:
 
 - for `never_contact`: `yes` for what is shown as left out; `without <name>`; `also <name>`; `without the rest` for everything Greenware can't tell of, but the lists of over a tenth; `also <field> except <value>, <value>` when those values are fine, or `also <field> when <value>` when only those of today's values mean it (in a field with over 100 values, those alone count from then on); `only <name>`; or `none: <why nobody opted out>`. Of a yes/no field only the yes can say it: `except yes` is refused, because Clay counts a "no" and an empty field as one, and leaving out the "no" would leave out everybody it isn't filled in for. Put a value with a comma or a `;` in double quotes. The printed `(lets 30 back in)` and `(leaves out 40 of 40 people)` can stay in

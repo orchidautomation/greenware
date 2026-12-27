@@ -324,6 +324,10 @@ export function asksOf(filter: unknown, entity: string, names: FieldNames): Arra
   const id = at.at(-1);
   return isGroup(filter) || id === undefined ? inside : [{ node: filter, owner, id, name: names.name(owner, id) ?? id }, ...inside];
 }
+const ISNT = /^(?:Not(?!Empty$)|DoesNot|Empty$|False$)/;
+/** The first company field that a filter on people asks what it isn't, or whether it is empty. Clay holds somebody with no company in none of these, and not in "isn't empty" either. */
+export const isntOnCompany = (filter: unknown): Node | undefined =>
+  asksOf(filter, "people", { name: () => null, concept: () => null }).find(({ node, owner }) => owner === "companies" && (node.operator === "NotEqual" ? node.value !== null : ISNT.test(String(node.operator)) || (node.operator === "Equal" && node.value === null)))?.node;
 const FIELD_ROOTS = new Set(["contact_entity_field_values", "account_entity_field_values", "opportunity"]);
 /** The fields a filter asks about, by `<whose>.<id>`, with what each is called. */
 export const usesOf = (filter: unknown, entity: string, names: FieldNames): Record<string, string> =>

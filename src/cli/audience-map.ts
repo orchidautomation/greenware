@@ -1,6 +1,6 @@
 /** `gw client audience map`: what each audience a play needs is, for one client, and a person's yes to it (ORCHID-746). */
 import { NONE, quoted } from "../core/audience-exclusions.ts";
-import { acceptCommand, type AudienceMapInputs, audienceMapPart, fieldValues, INPUTS, loadAudienceMap, mapLost, OPT_OUTS_UNREAD } from "../core/audience-map.ts";
+import { acceptCommand, type AudienceMapInputs, audienceMapPart, fieldValues, INPUTS, loadAudienceMap, mapElsewhere, mapLost, OPT_OUTS_UNREAD } from "../core/audience-map.ts";
 import { settledSays, unshownFields } from "../core/audience-opt-outs.ts";
 import type { SheetFact } from "../core/client-facts.ts";
 import { shellArg } from "../core/printable.ts";
@@ -105,6 +105,8 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
     if (changed.length) notes.push(`Added to the golden records of ${changed.join(", ")}: every later play is checked against them.`);
     if (redo.length) notes.push(`${redo.join(", ")} ${redo.length === 1 ? "waits" : "wait"} at Gate A with a plan written under older standards, so ${redo.length === 1 ? "it needs" : "they need"} planning again: ${redo.map((ref) => `gw reject ${ref} --gate A --to plan --comment "the client's standards changed"`).join(" && ")}`);
   } else if (a.refresh || !loadAudienceMap(f, clientId)) {
+    const elsewhere = mapElsewhere(f, clientId);
+    if (elsewhere) process.stderr.write(`${elsewhere.replace(/^t/, "T")}. Reading a new one.\n`);
     unread = await showReading(`${clientId}'s Clay`, () => part.collect(f, client));
   }
   const section = part.section(f, clientId);

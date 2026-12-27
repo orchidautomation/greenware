@@ -43,7 +43,7 @@ const test = (held: unknown, x: Node): boolean => {
   return fail(2, "validation_error", `the fixture has no operator ${x.operator}`);
 };
 const matches = (r: FakeWorkspace["records"]["companies"][number], x: Node): boolean => {
-  if (x.type !== "GroupOp") return x.dataPath![0] === "opportunity" ? (r.deals ?? []).some((d) => test(d[x.dataPath![2]!], x)) : test(r.fields[x.dataPath![2]!], x);
+  if (x.type !== "GroupOp") return x.dataPath![0] === "opportunity" ? (r.deals ?? []).some((d) => test(d[x.dataPath![2]!], x)) : r.company === null && x.dataPath![0] === "account_entity_field_values" ? false : test({ ...r.fields, ...r.company }[x.dataPath![2]!], x);
   const items = x.items ?? [];
   if (x.combinationMode === "Or") return items.some((i) => matches(r, i));
   // One And group's deal conditions hold on the same deal, as in Clay.

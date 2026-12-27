@@ -1521,6 +1521,8 @@ export type OptOuts = z.infer<typeof OptOuts>;
 export const AudienceMapSchema = z
   .object({
     collectedAt: z.string().min(1),
+    /** The Clay workspace it was read from. */
+    workspace: z.string().optional(),
     entries: z.array(AudienceMapEntry),
     /** What `never_contact` and `never_contact_companies` are made from, where the client has Audiences. */
     optOuts: OptOuts.optional(),
@@ -1530,6 +1532,8 @@ export const AudienceMapSchema = z
     examples: z.array(AudienceMapExample).default([]),
     /** What the last read couldn't tell, in plain words. */
     unread: z.array(z.string()).default([]),
+    /** The people lists that ask what somebody's company isn't, and how many people Clay links to no company: such a list never holds them. Null: it can't be told. */
+    noCompany: z.object({ people: z.number().int().positive().nullable(), lists: z.array(z.string()).min(1) }).strict().optional(),
     /** Set in the file git takes, where opt-out values are counted and not listed: which map in `.greenware/audience-maps/` has them. */
     kept: z.uuid().optional(),
     /** The saved audiences offered for a required entry nothing establishes. */

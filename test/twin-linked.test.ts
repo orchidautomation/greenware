@@ -38,8 +38,8 @@ const contact = (id: string, operator: string, value?: unknown) => ({ type: "Bin
 
 // Ada (101) is at Northwind, 180 people; Ravi (102) at Globex, 420, Canada; Mia (103) at Initech, 65. No company has audf_customer set.
 const PEOPLE: [where: string, filter: object, ids: number[]][] = [
-  ["account.country is_not_null", all("And", account("country", "NotEmpty")), [101, 102, 103]],
-  ["account.country is_null", all("And", account("country", "Empty")), []],
+  ["account.audf_customer is_not_null", all("And", account("audf_customer", "NotEmpty")), []],
+  ["account.audf_customer is_null", all("And", account("audf_customer", "Empty")), [101, 102, 103]],
   ["account.audf_customer = true", all("And", account("audf_customer", "True")), []],
   ["account.employees >= 180", all("And", account("employees", "GreaterThanOrEqual", 180)), [101, 102]],
   ['account.industry = "Financial Services" and first_name = "Mia"', all("And", account("industry", "Equal", "Financial Services"), contact("first_name", "Equal", "Mia")), [103]],
@@ -79,15 +79,6 @@ test("other relationship spellings stay not modelled", () => {
   }
 });
 
-test("a filter operator Clay doesn't list for the field's type is refused, and one it lists is not", () => {
-  for (const [key, operator, value] of [["audf_customer", "NotEmpty"], ["audf_customer", "Empty"], ["audf_customer", "Contain", "t"], ["audf_customer", "Empty", null], ["employees", "Contain", "1"], ["country", "GreaterThan", "A"]] as const) {
-    const refused = byFilter(all("And", account(key, operator, value)));
-    expect(refused.json?.data).toBeUndefined();
-    expect(refused.error?.message).toContain(`the ${operator} operator on the`);
-  }
-  for (const [key, operator, value] of [["audf_customer", "True"], ["employees", "NotEmpty"], ["country", "Contain", "an"]] as const) expect(byFilter(all("And", account(key, operator, value))).json?.data).toBeDefined();
-});
-
 test("Gate A counts, saves and proves an audience of people cut by their company's fields", async () => {
   const scripted = new ScriptedRunner("lookalikes");
   const ref = createPlay(t.f, "acme", "champions who changed jobs", { id: "champions" });
@@ -99,8 +90,8 @@ test("Gate A counts, saves and proves an audience of people cut by their company
   const prereqs = JSON.parse(readFileSync(path, "utf8"));
   const cut = (name: string, where: string, filter: object) => ({ entityType: "people", name, description: "Champions to watch", role: "source", expectedCount: "a few", query: `count from people where ${where}`, filter });
   prereqs.audiences.push(
-    cut("[GREENWARE] Champions at larger accounts", "account.country is_not_null and account.employees >= 180", all("And", account("country", "NotEmpty"), account("employees", "GreaterThanOrEqual", 180))),
-    cut("[GREENWARE] Champions at customers", "account.audf_customer = true", all("And", account("audf_customer", "True"))),
+    cut("[GREENWARE] Champions at larger accounts", "account.audf_customer is_null and account.employees >= 180", all("And", account("audf_customer", "Empty"), account("employees", "GreaterThanOrEqual", 180))),
+    cut("[GREENWARE] Champions at customers", "account.audf_customer is_not_null", all("And", account("audf_customer", "NotEmpty"))),
   );
   writeFileSync(path, JSON.stringify(prereqs));
 

@@ -18,7 +18,7 @@ import { type AudienceMap, AuditRecord, Contract, type PlayState, Verification }
 import { cutId, type Debt, howMany, notApplied, titleOf } from "./audience-exclusions.ts";
 import { exclusionOf } from "./audience-roles.ts";
 import { withoutAddresses } from "./audience-map-hidden.ts";
-import { audienceMapNotes, audienceMapWarnings, groupsChanged, loadAudienceMap, mapLost, readAt } from "./audience-map.ts";
+import { audienceMapNotes, audienceMapWarnings, groupsChanged, loadAudienceMap, mapElsewhere, mapLost, readAt } from "./audience-map.ts";
 import { neverKey, optOutUnchecked, standing, todayOnlySays, usesRefused } from "./audience-opt-outs.ts";
 import { overlapLines } from "./overlap.ts";
 import { readinessWarning } from "./readiness.ts";
@@ -535,7 +535,8 @@ export function notLeftOutLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   const line = (text: string, tone: "warn" | "dim" | "bad" = "warn"): ReviewLine => ({ text: `Audience map: ${text}`, tone });
   try {
     const map = loadAudienceMap(f, play.client);
-    if (!map) return [];
+    const elsewhere = map ? null : mapElsewhere(f, play.client);
+    if (!map) return elsewhere ? [line(`${elsewhere} (gw client audience map ${play.client})`)] : [];
     const o = map.optOuts;
     const [lost, ...others] = mapLost(map);
     // What a new reading of Clay found, before anybody has answered it.
@@ -570,7 +571,8 @@ function audienceMapLines(f: Factory, play: PlayState): ReviewLine[] {
         ...audienceMapNotes(map).map((text): ReviewLine => ({ text: `Audience map: ${text}`, tone: "dim" })),
       ]);
     }
-    said = f.config.clay === "live" ? ["Who is already a customer and who must never be contacted aren't confirmed: this client has no audience map"] : [];
+    const elsewhere = mapElsewhere(f, play.client);
+    said = elsewhere ? [elsewhere] : f.config.clay === "live" ? ["Who is already a customer and who must never be contacted aren't confirmed: this client has no audience map"] : [];
   } catch (e) {
     said = [(e as Error).message];
   }
