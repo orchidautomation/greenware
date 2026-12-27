@@ -13,15 +13,17 @@
 //   moveAfter: after this many calls the login opens another workspace     queryCost: what one Salesforce query takes off the balance
 // What goes wrong:
 //   create: how the first create goes wrong though it worked: "exit 1", "exit 5", "cut" (Ctrl-C). It didn't work: "held", "lost"
+//   elsewhere: the action somebody approves in Clay itself, the moment it is held
 //   listedMs: that workflow is on the list only after this long           role: the login's role
-//   loginEnds: after this many calls, or a command with this word, the login is over                     budgetsFail: the budgets can't be listed
+//   loginEnds: after this many calls, or a command with this word, the login is over                     budgetsFail: the code the budget list fails with
 //   lateCost: { ms, credits }: what a run costs shows this long after it, or with { after } once a command with that word came
 //   neverEnds: runs stay running
 //   publishAnswer: { status, code } of an approved publish                 callsValid: Clay calls every draft valid
 //   request: how a held test's request shows less or more: "no rows", "no input", "strange key", "other step"
 //   http: { draft, paused, live }: the webhook's own answers, which then start nothing
 //   runLateMs: { <row>: ms }: that post's run is listed late               resumeRuns: resuming runs what was posted while paused
-//   noSteps: the posts whose run shows no steps
+//   noSteps: the posts whose run shows no steps                             blankMs: { <row>: ms }: that post's run shows blank steps at first
+//   lostRun: the test run of a row starts nothing, and its answer is lost  approveFails: approving a publish does nothing, with exit 1
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -43,7 +45,7 @@ const trigger = (x: string) => s.workflows.flatMap((w: any) => w.triggers).find(
 const hold = (action: string, workflowId: string, inner: object, then: string[], draft?: unknown): never => {
   const step = action === "workflows.nodes.test";
   const shows: any = { "no rows": step ? inner : { triggerId: "trg_1a2b3" }, "no input": {}, "strange key": { ...inner, fromHere: true }, "other step": step ? { ...inner, nodeId: "wfn_other1" } : inner }[s.is.request as string] ?? inner;
-  const r = { id: id("aar"), action, input: { workflowId, input: shows }, display: null, offeredRule: { scopeType: "cli_user" }, decision: null, result: null, then, draft };
+  const r = { id: id("aar"), action, input: { workflowId, input: shows }, display: null, offeredRule: { scopeType: "cli_user" }, decision: s.is.elsewhere === action ? "approved" : null, result: null, then, draft };
   s.requests.push(r);
   return fail(1, "approval_required", "Approval required for this action.", { mode: "auto", actionApprovalRequestId: r.id });
 };
@@ -87,7 +89,7 @@ const three = args.slice(0, 3).join(" ");
 if (args[0] === "whoami" && s.is.loginEnds && (typeof s.is.loginEnds === "number" ? s.calls.length > s.is.loginEnds : s.calls.some((c: string[]) => c.join(" ").includes(s.is.loginEnds)))) fail(3, "auth_invalid", "This login is over");
 if (args[0] === "whoami") ok({ user: { id: "7", name: "Robin Quill", email: "robin@client.example", role: s.is.role ?? "workspace-admin" }, workspace: { id: s.is.moveAfter && s.calls.length > s.is.moveAfter ? "ws_other1" : s.workspace, name: "Kestrel Freight" } });
 if (two === "credits balance") ok({ balance: s.balance, actionExecutionBalance: 900, user: { id: "7", name: "Robin Quill", email: "robin@client.example" } });
-if (two === "budgets list" && s.is.budgetsFail) fail(1, "server_error", "The plan of Ptarmigan Ltd has no budgets");
+if (two === "budgets list" && s.is.budgetsFail) fail(1, s.is.budgetsFail, "The plan of Ptarmigan Ltd has no budgets");
 if (two === "budgets list") ok({ data: [{ id: "budget_1a2b3", name: "Kestrel tests" }] });
 
 if (two === "workflows list") ok({ data: s.workflows.filter((w: any) => !(w.listedAt > Date.now())).map(({ id, name }: any) => ({ id, name })) });
@@ -95,7 +97,10 @@ if (two === "workflows create") {
   const wrong = s.lost ? undefined : s.is.create;
   s.lost = true;
   if (wrong === "lost") fail(5, "network_error", "socket hang up");
-  if (wrong === "held") hold("workflows.create", "", {}, ["nothing"]);
+  if (wrong === "held") {
+    if (s.is.elsewhere === "workflows.create") s.workflows.push({ id: id("wf"), name: flag("--name"), publishedSnapshotId: null, triggers: [], nodes: [], rows: [], runs: [], snapshots: {} });
+    hold("workflows.create", "", {}, ["nothing"]);
+  }
   const w = { id: id("wf"), name: flag("--name"), publishedSnapshotId: null, triggers: [], nodes: [], rows: [], runs: [], snapshots: {} };
   s.workflows.push(w);
   if (wrong && s.is.listedMs) (w as any).listedAt = Date.now() + s.is.listedMs;
@@ -155,6 +160,7 @@ if (three === "workflows triggers update") {
 if (three === "workflows test-data add") { const w = wf(args[3]!); w.rows.push({ id: id("wfts"), ...JSON.parse(flag("--rows")!)[0] }); ok({ data: w.rows }); }
 if (three === "workflows test-data list") ok({ data: wf(args[3]!).rows });
 if (three === "workflows test-data run") {
+  if (s.is.lostRun) fail(5, "network_error", "socket hang up");
   const w = wf(args[3]!);
   const job = { inputs: w.rows.find((r: any) => r.id === flag("--rows")).inputs };
   if (s.is.hold) hold("workflows.test-data.run", w.id, { triggerId: flag("--trigger"), rowIds: flag("--rows")!.split(",") }, ["run", w.id, job]);
@@ -162,7 +168,7 @@ if (three === "workflows test-data run") {
 }
 if (three === "workflows runs list") ok({ data: wf(args[3]!).runs.filter((r: any) => !r.hidden && !(r.listedAt > Date.now())).map(({ steps: _, hidden: _h, ...r }: any) => r) });
 const run = (x: string) => s.workflows.flatMap((w: any) => w.runs).find((r: any) => r.runId === x) ?? fail(6, "not_found", `No run ${x}`);
-if (three === "workflows runs steps") ok({ data: run(args[4]!).steps });
+if (three === "workflows runs steps") { const r = run(args[4]!); ok({ data: r.blankUntil > Date.now() ? r.steps.map((x: any) => ({ ...x, status: "pending", stepInputs: null, stepOutputs: null })) : r.steps }); }
 if (three === "workflows runs get") {
   const r = run(args[3]!);
   ok({ runId: r.runId, status: r.status ?? "completed", dataCreditsUsed: 0, actionCreditsUsed: (r.actionCreditsUsed ?? 0) + (s.is.lateCost && (s.is.lateCost.after ? s.calls.some((c: string[]) => c.join(" ").includes(s.is.lateCost.after)) : Date.now() - Date.parse(r.createdAt) >= s.is.lateCost.ms) ? s.is.lateCost.credits : 0), nodes: (r.steps ?? []).map(({ stepInputs: _i, stepOutputs: _o, ...x }: any) => x) });
@@ -172,6 +178,7 @@ if (args[0] === "approvals") {
   const r = s.requests.find((x: any) => x.id === args[2]) ?? fail(6, "not_found", "No request");
   const { then, draft, ...shown } = r;
   if (args[1] === "get") ok(shown);
+  if (args[1] === "approve" && s.is.approveFails && r.action === "workflows.publish") fail(1, "server_error", "Ptarmigan Ltd is busy");
   if (r.decision) fail(1, "conflict", "This approval request already has a decision.");
   if (args[1] === "deny") { r.decision = "denied"; ok({ ...shown, decision: "denied" }); }
   r.decision = "approved";
@@ -208,7 +215,7 @@ if (two === "users list") ok({ data: [{ id: "7", name: "Robin Quill", email: "ro
 if (two === "users external-ids") ok({ identities: [{ source: "salesforce", externalId: "005SIM000000001AAA" }] });
 if (two === "app-accounts list") ok({ data: [{ id: "aa_9z8y7", name: "Kestrel CRM", type: "salesforce", isClayManaged: false }] });
 if (two === "claygents list") ok({ data: [{ id: "c_1a2b3", name: "Ptarmigan researcher" }] });
-if (two === "claygents get") ok({ id: "c_1a2b3", name: "Ptarmigan researcher", prompt: "Find Ptarmigan Ltd's buyer", tools: [{ type: "integration", key: "salesforce-lookup-via-soql", appAccount: { id: "aa_9z8y7" } }] });
+if (two === "claygents get") ok({ id: "c_1a2b3", name: "Ptarmigan researcher", prompt: "Find Ptarmigan Ltd's buyer", tools: [{ type: "integration", key: "salesforce-lookup-via-soql", appAccount: { id: "aa_9z8y7" }, config: { status: "Ptarmigan", ptarmigan_region: "x" } }, { type: "mcp", key: "ptarmigan-crm" }] });
 if (two === "functions list") ok({ data: [{ id: "workflow:wf_theirs1", kind: "workflow_function", name: "Ptarmigan check" }] });
 if (three === "workflows actions list") ok({ data: [{ packageId: "d0c0a70d-7c1e-40de-b214-9d8d82672770", actionKey: "salesforce-lookup-via-soql", creditCost: s.is.queryCost ?? 0 }] });
 if (three === "workflows actions test") {

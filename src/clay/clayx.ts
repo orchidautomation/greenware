@@ -1055,6 +1055,15 @@ function heldRunCount(input: Record<string, unknown> | undefined): number | unde
 }
 
 /**
+ * The two forms of a held single-node test: the key that names its node, and every key the request may hold. A held
+ * downstream test (Clay CLI 1.32 --from-here) isn't one node's run, so any other key makes it something else.
+ */
+export const SINGLE_NODE_TESTS: Readonly<Record<string, { node: string; keys: readonly string[] }>> = {
+  "workflows.run": { node: "startingNodeId", keys: ["inputs", "startingNodeId", "preserveSuppliedInputs", "sourceRunId", "seedSourceContext"] },
+  "workflows.nodes.test": { node: "nodeId", keys: ["nodeId", "inputs", "sourceRunId"] },
+};
+
+/**
  * Clay asks for approval before a test run spends credits. Only a person decides that hold
  * (`gw test-data <client>/<play> run --approve <aar_id>`), and it is priced against the play's credit ceiling
  * like any other spend. Build may approve its own pending single-node test (inside its small allowance).
@@ -1093,14 +1102,9 @@ function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typ
     }
   } else if (o.stage === "build") {
     const input = req.input?.input;
-    if (req.action === "workflows.run" && input && typeof input.startingNodeId === "string" &&
-      Object.keys(input).every((k) => ["inputs", "startingNodeId", "preserveSuppliedInputs", "sourceRunId", "seedSourceContext"].includes(k))) {
-      nodeId = input.startingNodeId;
-    } else if (req.action === "workflows.nodes.test" && input && typeof input.nodeId === "string" &&
-      Object.keys(input).every((k) => ["nodeId", "inputs", "sourceRunId"].includes(k))) {
-      // Only a single-node test's keys: a held downstream test (Clay CLI 1.32 --from-here) is not one node's run.
-      nodeId = input.nodeId;
-    }
+    const form = SINGLE_NODE_TESTS[req.action];
+    const named = form && input?.[form.node];
+    if (form && input && typeof named === "string" && Object.keys(input).every((k) => form.keys.includes(k))) nodeId = named;
     if (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId)) return "Build may approve only a pending single-node test";
     // A held test that reuses a source run may be a Clay CLI 1.32 --from-here (node + downstream path), and Clay's record
     // of one isn't known to carry a marker. Treat it as one: the outside-write check covers every node downstream.

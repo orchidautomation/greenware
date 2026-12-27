@@ -2,7 +2,7 @@
 
 About 40 minutes, on your Mac. You need three things: this repository, a Clay client with Salesforce connected (step 3), and a Clay client whose workspace is only for tests, where you are an admin (step 4).
 
-**What it costs.** Steps 2 and 3 should cost nothing. Step 4 should cost nothing either, and it starts no run that could take it past 6 credits by Clay's own prices. If Clay charges a run more than its price, that shows only afterwards: then step 4 can end above 6, and it starts no more runs once it sees that.
+**What it costs.** Steps 2 and 3 should cost nothing. Step 4 should cost nothing either, and it starts no run that could take it past 6 credits by Clay's own prices. If Clay charges a run more than its price, that shows only afterwards: then step 4 can end above 6, and it starts no more runs once it sees that. If the workspace has no budgets, it says so: then Clay's own spending limit isn't in place, and only the script's count holds.
 
 Every command is shown before it is sent. Type `yes` to run it. Enter alone means no, and only skips that one check.
 
@@ -45,11 +45,23 @@ bun scripts/release-checks.ts b --client <client>
 
 ## 4. Live Clay, in the test workspace (about 15 minutes)
 
+**The first time only,** add the test client, and sign in to the test workspace in the browser:
+
 ```sh
-bun scripts/release-checks.ts c --client <test client>
+gw client add release-test --name "Release test" --domain example.com
+gw client login release-test
 ```
 
-1. Type `yes`, check that it is the test workspace, then type the client's name.
+- **If it lists several workspaces,** type the number of the test one.
+- **If it asks to pin one that may not be the client's,** check that it is the test one, then type `y`.
+
+Then, and every time after:
+
+```sh
+bun scripts/release-checks.ts c --client release-test
+```
+
+1. Type `yes`, check that it is the test workspace, then type the client's name (`Release test`).
 2. **If it says the workspace holds other workflows,** you are probably in the wrong one: type `no`.
 3. Type `yes` to each check. Clay asks you to approve some of them; the script shows that too, and waits for another `yes`.
 4. It sometimes waits a minute, until Clay's charge for a run is final.
@@ -70,10 +82,11 @@ Give `.agent-artifacts/release-checks/results.json` to an agent. Names, emails, 
 
 ## If something goes wrong
 
-- **You pressed Ctrl-C, or the login ended in step 4.** It lists what may still be in Clay. Sign in again if it asks (`gw client login <test client>`), then run step 4 again: it removes that first, and counts the credits already used.
+- **You pressed Ctrl-C, or the login ended in step 4.** It lists what may still be in Clay. Sign in again if it asks (`gw client login release-test`), then run step 4 again: it removes that first, and counts the credits already used.
 - **C9 says something is still there.** Run step 4 again and type `yes` to the clean-up. Or delete it in Clay: every name starts with `[GREENWARE CHECK]`.
-- **C9 couldn't tell.** Clay never said whether it made something. Run step 4 again after ten minutes.
-- **It asks to allow 6 new credits.** An earlier run used some. `yes` starts a new count; `no` goes on with what is left.
+- **C9 couldn't tell.** Clay never said whether it made something. Run step 4 again after ten minutes. If Clay still doesn't list it, the script names it: look for that name in Clay, delete it if it's there, then type `gone`.
+- **It asks to allow 6 new credits.** An earlier run used some. `yes` starts a new count; `no` goes on with what is left. If it says the record is missing, up to 6 may already be spent, and `no` stops.
+- **It says a file is damaged.** It names the file and runs nothing. Rename that file and run step 4 again. If it was the list of what the script made, first delete everything in Clay that starts with `[GREENWARE CHECK]`.
 - **It stops before writing anything.** It says why: you aren't an admin, the login opens another workspace, or an earlier clean-up didn't finish.
 - **It says no client or factory is found.** Add `--factory <folder>`.
 - **A check fails.** Go on with the rest. The result file tells the agent what to do.

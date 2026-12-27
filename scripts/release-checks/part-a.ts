@@ -1,7 +1,7 @@
 /** Part A: what only a Mac can show. No Clay login, no model calls: simulated Clay and a stand-in for Claude, in temp folders. */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { VERSION } from "../../src/version.ts";
 import { type Check, type Io, NotRun, type Outcome, type Ran, type Recorder, saw, yes } from "./record.ts";
@@ -310,7 +310,7 @@ async function noticeByHand(work: string, io: Io): Promise<Outcome> {
 export const CRON_MARK = "# greenware-release-check";
 /** A crontab without this script's own lines; every other line stays as it is. */
 export const withoutOurs = (tab: string): string => tab.split("\n").filter((l) => !l.endsWith(CRON_MARK)).join("\n");
-const crontab = () => spawnSync("crontab", ["-l"], { encoding: "utf8", timeout: 15_000 });
+const crontab = (args = ["-l"], input?: string) => spawnSync("crontab", args, { encoding: "utf8", input, timeout: input === undefined ? 15_000 : 60_000 });
 /** The person's own lines. Anything but a crontab or a plain "no crontab" stops here: writing after it could lose them. */
 export function cronLines(r: { status: number | null; stdout?: string; stderr?: string }): string {
   if (r.status === 0) return withoutOurs(r.stdout ?? "").trimEnd();
@@ -318,7 +318,7 @@ export function cronLines(r: { status: number | null; stdout?: string; stderr?: 
   throw new NotRun("Your crontab couldn't be read, so nothing was added to it.");
 }
 function writeCrontab(tab: string): void {
-  const r = spawnSync("crontab", tab.trim() ? ["-"] : ["-r"], { encoding: "utf8", input: tab, timeout: 60_000 });
+  const r = crontab(tab.trim() ? ["-"] : ["-r"], tab);
   if (r.status !== 0) throw new Error(`crontab couldn't be changed: ${tail(r.stderr ?? "", 150)}`);
 }
 /** Takes this script's line out again, also one an interrupted run left. */
@@ -411,7 +411,7 @@ async function herdr(work: string, io: Io, ran: Ran[], has: (command: string) =>
     if (r.code !== 0) throw new Error(`gw idea failed: ${tail(r.output)}`);
   }
   await gwHere(["answer", "acme/check-02", "--defaults"], { cwd: f.root, env: f.env });
-  const theirs = spawnSync("gw", ["--version"], { encoding: "utf8", timeout: 20_000 });
+  const theirs = spawnSync("gw", ["--version"], { cwd: tmpdir(), encoding: "utf8", timeout: 20_000 });
   const installed = theirs.status === 0 ? theirs.stdout.trim() : "none";
   ran.push({ command: "gw --version", exitCode: theirs.status ?? -1, answer: installed });
   io.say(`  In another terminal, open a session of its own on a throwaway factory:\n\n    GW_HOME='${f.root}' GW_TWIN_WORKSPACE=seeded herdr --session gw-check\n`);

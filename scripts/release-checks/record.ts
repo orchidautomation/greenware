@@ -1,6 +1,8 @@
 /** What the release checks share: the one result file, what may be written to it, and how a person is asked. */
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { z } from "zod";
+import catalog from "../../src/clay/action-catalog.json" with { type: "json" };
 
 export type Verdict = "pass" | "fail" | "couldn't tell";
 
@@ -131,10 +133,27 @@ export function scrub(text: string, known: readonly string[] = []): string {
 /** Clay's messages quote what the person wrote or a record holds. */
 const unquoted = (s: string) => s.replace(/"[^"]{1,200}"/g, '"<text>"').replace(/'[^']{2,200}'/g, "'<text>'");
 
+/**
+ * Clay's own words: every key and word of its CLI's reference, the keys of a held request, and its catalog's actions.
+ * Whatever else an answer holds may be the client's, so it isn't kept.
+ */
+const clays = (() => {
+  let found: { keys: Set<string>; words: Set<string>; actions: Set<string> } | undefined;
+  return () => {
+    if (!found) {
+      const reference = readFileSync(join(import.meta.dir, "..", "..", "fixtures", "clay-cli", "cli-reference-1.39.0.md"), "utf8");
+      const more = ["rowIds", "rows", "recordIds", "triggerId", "launchSequences", "startingNodeId", "preserveSuppliedInputs", "seedSourceContext", "incomingEdges", "webhookUrl", "listMode", "creditCost", "toolType", "snapshotId"];
+      found = { keys: new Set([...more, ...[...reference.matchAll(/"([A-Za-z]\w*)"\s*:/g)].map((m) => m[1]!)]), words: new Set(reference.match(/[A-Za-z][\w-]*/g)), actions: new Set((catalog.actions as { key: string }[]).map((a) => a.key)) };
+    }
+    return found;
+  };
+})();
+const isWord = (key: string, v: string) => (key === "key" || key === "actionKey" ? clays().actions.has(v) : v.split(/[.:]/).every((w) => clays().words.has(w)));
+
 const WORD_KEYS = new Set(["status", "action", "decision", "code", "kind", "type", "nodeType", "triggerType", "dataType", "operator", "operation", "entityType", "combinationMode", "tier", "scopeType", "recurrenceType", "periodUnit", "timeUnit", "mode", "waitStatus", "role", "key", "actionKey"]);
 const NUMBER_KEYS = new Set(["count", "balance", "actionExecutionBalance", "limit", "number", "data", "action", "dataCreditsUsed", "actionCreditsUsed", "status", "nodeCount", "basic", "actionExecution"]);
 /** Objects whose keys, all the way down, are the client's own field and input names. */
-const NAMED_BY_CLIENT = new Set(["properties", "inputs", "values", "fields", "inputMappingConfig", "inputOverrides", "inputSchema", "outputSchema", "mappedParameters"]);
+const NAMED_BY_CLIENT = new Set(["properties", "inputs", "values", "fields", "inputMappingConfig", "inputOverrides", "inputSchema", "outputSchema", "mappedParameters", "nodeConfig", "config"]);
 
 function textShape(key: string, v: string): string {
   if (/^\d{4}-\d{2}-\d{2}T[\d:]+(\.\d+)?/.test(v)) return /\.\d+/.test(v) ? "<date with milliseconds>" : "<date>";
@@ -143,7 +162,7 @@ function textShape(key: string, v: string): string {
   if (/@/.test(v)) return "<email>";
   const id = /^([a-z]{1,12})_[A-Za-z0-9]{3,}$/.exec(v);
   if (id && /\d/.test(v)) return `<${id[1]} id>`;
-  if (WORD_KEYS.has(key) && /^[A-Za-z][\w.:-]{0,40}$/.test(v)) return v;
+  if (WORD_KEYS.has(key) && /^[A-Za-z][\w.:-]{0,40}$/.test(v) && isWord(key, v)) return v;
   return v === "" ? "" : "<text>";
 }
 
@@ -154,9 +173,11 @@ interface Hide {
   filter?: boolean;
   /** Inside an object the client named the keys of. */
   named?: boolean;
+  /** For the person's own screen, which may show a key Clay's reference doesn't have. */
+  screen?: boolean;
 }
 
-/** The shape of Clay's answer: every key and type, and no value that belongs to the client. */
+/** The shape of Clay's answer: every key Clay's reference knows, every type, and no value that belongs to the client. */
 export function shape(v: unknown, o: Hide = {}, key = "", depth = 0): unknown {
   if (v === null || typeof v === "boolean") return v;
   if (typeof v === "number") return !o.rows && NUMBER_KEYS.has(key) ? v : "<number>";
@@ -164,8 +185,12 @@ export function shape(v: unknown, o: Hide = {}, key = "", depth = 0): unknown {
   if (Array.isArray(v)) return depth > 9 ? "<list>" : [...v.slice(0, 2).map((x) => shape(x, o, key, depth + 1)), ...(v.length > 2 ? [`… ${v.length - 2} more`] : [])];
   if (typeof v !== "object") return "<unknown>";
   if (depth > 9) return "<object>";
-  const inside = { ...o, filter: o.filter || key === "filter", named: o.named || NAMED_BY_CLIENT.has(key) };
-  return Object.fromEntries(Object.entries(v).map(([k, x], i) => [!inside.named && /^[A-Za-z][A-Za-z_|]{0,39}$/.test(k) ? k : `<key ${i + 1}>`, shape(x, inside, inside.named ? "" : k, depth + 1)]));
+  const named = o.named || NAMED_BY_CLIENT.has(key);
+  return Object.fromEntries(Object.entries(v).map(([k, x], i) => {
+    const known = !named && (o.screen ? /^[A-Za-z][A-Za-z_|]{0,39}$/.test(k) : clays().keys.has(k));
+    // Under a key that isn't Clay's, nothing is.
+    return [known ? k : `<key ${i + 1}>`, shape(x, { ...o, filter: o.filter || key === "filter", named: !known }, known ? k : "", depth + 1)];
+  }));
 }
 
 const MOST_KEPT = 1_800;
@@ -201,6 +226,22 @@ export function writePrivate(path: string, value: unknown): void {
   const part = `${path}.${process.pid}.part`;
   writeFileSync(part, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   renameSync(part, path);
+}
+
+/** One of the files kept outside the checkout can't be read, so what it knew is unknown. */
+export class Damaged extends Error {
+  constructor(readonly path: string) {
+    super(`${path} is damaged`);
+  }
+}
+/** What was kept there, or null when there is no such file. */
+export function readKept<T>(path: string, as: z.ZodType<T>): T | null {
+  if (!existsSync(path)) return null;
+  try {
+    return as.parse(JSON.parse(readFileSync(path, "utf8")));
+  } catch {
+    throw new Damaged(path);
+  }
 }
 
 export class Recorder {

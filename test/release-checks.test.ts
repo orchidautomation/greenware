@@ -26,7 +26,7 @@ const read = () => JSON.parse(readFileSync(state, "utf8"));
 /** A new Clay, as `is` in test/fake-clay-release.ts explains it, and nothing remembered of the last one. */
 function clay(is: Record<string, unknown> = {}): void {
   rmSync(join(dir, "keep"), { recursive: true, force: true });
-  const others = Array.from({ length: Number(is.others ?? 0) }, (_, i) => ({ id: `wf_theirs${i + 1}`, name: "Ptarmigan nurture", publishedSnapshotId: "snap_theirs1", triggers: [], nodes: [], runs: [], rows: [], snapshots: { snap_theirs1: [{ id: "wfn_1", name: "Look up", nodeType: "tool", tools: [{ toolType: "clay_action", actionKey: "salesforce-lookup-via-soql" }] }] } }));
+  const others = Array.from({ length: Number(is.others ?? 0) }, (_, i) => ({ id: `wf_theirs${i + 1}`, name: "Ptarmigan nurture", publishedSnapshotId: "snap_theirs1", triggers: [], nodes: [], runs: [], rows: [], snapshots: { snap_theirs1: [{ id: "wfn_1", name: "Look up", nodeType: "tool", tools: [{ toolType: "clay_action", actionKey: "salesforce-lookup-via-soql" }], nodeConfig: { ptarmigan_tier: { mode: "Ptarmigan" } } }] } }));
   writeFileSync(state, JSON.stringify({ workspace: WS, seq: 0, balance: 500, calls: [], workflows: others, requests: [], audiences: [], server: `http://127.0.0.1:${server.port}`, is }));
 }
 
@@ -48,7 +48,7 @@ beforeEach(() => {
       const status = w.triggers[0].status;
       const { check } = (await req.json()) as { check: string };
       const answer = s.is.http?.[status];
-      const run = { runId: `wfr_hook${++s.seq}`, status: "completed", createdAt: new Date().toISOString(), actionCreditsUsed: s.is.chargesMore ?? s.is.codeCost ?? 0, steps: s.is.noSteps?.includes(check.split("-")[0]) ? [] : [{ stepId: "wfrs_1a2b", nodeId: "wfn_hook1", status: "completed", stepOutputs: { check } }], listedAt: Date.now() + (s.is.runLateMs?.[check.split("-")[0]!] ?? 0) };
+      const run = { runId: `wfr_hook${++s.seq}`, status: "completed", createdAt: new Date().toISOString(), actionCreditsUsed: s.is.chargesMore ?? s.is.codeCost ?? 0, steps: s.is.noSteps?.includes(check.split("-")[0]) ? [] : [{ stepId: "wfrs_1a2b", nodeId: "wfn_hook1", status: "completed", stepOutputs: { check } }], listedAt: Date.now() + (s.is.runLateMs?.[check.split("-")[0]!] ?? 0), blankUntil: Date.now() + (s.is.blankMs?.[check.split("-")[0]!] ?? 0) };
       if (answer) return new Response(null, { status: answer, headers: { location: "https://login.example" } });
       if (status === "live" || (status === "paused" && s.is.runsPaused) || (status === "draft" && s.is.runsDrafts)) w.runs.unshift(run);
       else if (status === "paused" && s.is.resumeRuns) (w.queued ??= []).push(run);
@@ -117,7 +117,7 @@ test("Part B on a Clay that behaves: every check settles, only reads are sent, a
   expect(code).toBe(verdicts().B9 === "pass" ? 0 : 3);
   for (const word of ["create", "update", "publish", "delete", "approve"]) expect(sent(word)).toEqual([]);
   const file = readFileSync(join(out, "results.json"), "utf8");
-  for (const secret of ["Robin", "Quill", "robin@", "Ptarmigan", "Kestrel", "kestrel", "005SIM", "006SIM", "8801", "aa_9z8y7", "tier", WS, "Freight_New"]) expect([secret, file.includes(secret)]).toEqual([secret, false]);
+  for (const secret of ["Robin", "Quill", "robin@", "Ptarmigan", "ptarmigan", "Kestrel", "kestrel", "005SIM", "006SIM", "8801", "aa_9z8y7", "tier", WS, "Freight_New"]) expect([secret, file.includes(secret)]).toEqual([secret, false]);
   expect(statSync(join(out, "results.json")).mode & 0o777).toBe(0o600);
   // Each command is on screen, whole, before the question that sends it.
   for (const call of read().calls as string[][]) expect(io.screen).toContain(`$ ${shown(call)}`);
@@ -286,15 +286,34 @@ test("a workflow Clay lists late is never taken for gone: C9 can't tell, and the
   expect([read().workflows, verdicts().C9]).toEqual([[], "pass"]);
 });
 
-test("one Clay never made leaves the list only at a later start, ten minutes on", async () => {
-  clay({ create: "lost" });
+test("one Clay never lists keeps C9 from passing until a person looked in Clay", async () => {
+  // It was made, its answer was lost, and Clay never lists it.
+  clay({ create: "exit 5", listedMs: 1e9 });
   await go("c");
   expect(verdicts().C9).toBe("couldn't tell");
-  await go("c", only(/nothing else/));
-  expect(verdicts().C9).toBe("couldn't tell");
   writeFileSync(join(dir, "keep", "made.json"), JSON.stringify(made().map((t) => ({ ...t, at: "2026-01-01T00:00:00.000Z" }))));
-  await go("c", only(/nothing else/));
-  expect([verdicts().C9, made()[0]!.gone]).toEqual(["pass", true]);
+  const { io } = await go("c", only(/nothing else/));
+  expect([verdicts().C9, why("C9"), made()[0]!.gone]).toEqual(["couldn't tell", expect.stringMatching(/^Clay never listed "\[GREENWARE CHECK\] refused .*\. If you see it in Clay, delete it\./), undefined]);
+  expect(io.screen).toContain("Look for that name in Clay yourself");
+  await go("c", person([[/type gone/, "gone"], [/two throwaway workflows/, "no"]]));
+  expect([verdicts().C9, why("C9").includes("that is what you saw in Clay"), made()[0]!.gone]).toEqual(["pass", true, true]);
+});
+
+test("a held create somebody approves before it is denied is found and removed", async () => {
+  clay({ create: "held", elsewhere: "workflows.create" });
+  await go("c");
+  expect([sent("workflows delete").length, read().workflows, verdicts().C9]).toEqual([1, [], "pass"]);
+  // The same, but Clay doesn't list it yet: it stays on the list.
+  clay({ create: "held", elsewhere: "workflows.create" });
+  const s = read();
+  const io = person();
+  const say = io.say.bind(io);
+  io.say = (line) => {
+    if (line?.includes("Looking for its name")) writeFileSync(state, JSON.stringify({ ...read(), workflows: [] }));
+    say(line);
+  };
+  await go("c", io);
+  expect([s.workflows, verdicts().C9, made()[0]!.gone]).toEqual([[], "couldn't tell", undefined]);
 });
 
 test("a charge that shows up late is waited for, and nothing starts after it", async () => {
@@ -350,6 +369,49 @@ test("a held run counts nothing once its request is denied, and stays counted wh
   expect(saved().creditsUsed!.counted).toBe(1);
 });
 
+test("a lost credit record asks before it counts again, and a damaged one stops with what is left", async () => {
+  const record = join(dir, "keep", "credits.json");
+  clay({ chargesMore: 4, loginEnds: "test-data run" });
+  await go("c", only(/test-data/));
+  writeFileSync(state, JSON.stringify({ ...read(), is: { chargesMore: 4 } }));
+  const before = runsMade();
+
+  writeFileSync(record, "{ half a fi");
+  const damaged = await go("c");
+  expect([damaged.code, runsMade(), damaged.io.screen.includes(record)]).toEqual([2, before, true]);
+  expect(damaged.io.screen.split("Still in Clay")[1]).toContain("workflow wf_live");
+
+  rmSync(record);
+  const no = await go("c", person([[/Allow 6 new/, "no"]]));
+  expect([no.code, runsMade(), no.io.screen.includes("the record of what it used is missing")]).toEqual([2, before, true]);
+  // Asked again, until it is answered: a record without an answer is still a lost one.
+  const yes = await go("c");
+  expect([runsMade(), yes.io.screen.includes("Allow 6 new credits?")]).toEqual([before + 1, true]);
+
+  writeFileSync(join(dir, "keep", "made.json"), "[{}]");
+  const list = await go("c");
+  expect([list.code, list.io.screen.includes("Look in Clay for names that start with [GREENWARE CHECK]")]).toEqual([2, true]);
+});
+
+test("a run whose steps are still blank is never taken for a lost one", async () => {
+  for (const [is, id] of [[{ runsPaused: true, blankMs: { paused: 700 } }, "C6"], [{ runsDrafts: true, blankMs: { unpublished: 700 } }, "C4"]] as const) {
+    clay({ ...is, lostRun: true });
+    await go("c", only(/test-data|webhook|publish/), { absent: 1_200 });
+    expect([id, verdicts()[id]]).toEqual([id, "fail"]);
+  }
+  // Still blank when the watch ends: that settles nothing, and is no pass.
+  clay({ runsPaused: true, blankMs: { paused: 60_000 }, lostRun: true });
+  await go("c", only(/test-data|webhook|publish/));
+  expect(verdicts().C6).toBe("couldn't tell");
+});
+
+test("a workspace without budgets is used without one, and the screen says what that means", async () => {
+  clay({ budgetsFail: "plan_upgrade_required" });
+  const { io } = await go("c", only(/publish/));
+  expect([sent("--budget-id"), sent("workflows create").length > 1, verdicts().C3]).toEqual([[], true, "pass"]);
+  expect(io.screen).toContain("Clay's own spending limit isn't in place here");
+});
+
 test("a run that never ends counts at the most it can cost, and nothing starts beside it", async () => {
   clay({ neverEnds: true });
   const { io } = await go("c", person(), { appear: 400 });
@@ -363,6 +425,9 @@ test("C5 passes on Clay's own code for a changed draft, and on no other error", 
     await go("c", only(/publish/));
     expect([verdicts().C5, why("C5").includes(`status ${status}, ${code}`)]).toEqual([verdict, true]);
   }
+  clay({ hold: true, approveFails: true });
+  await go("c", only(/publish/));
+  expect([verdicts().C5, why("C5").includes("exit 1 server_error")]).toEqual(["couldn't tell", true]);
   expect(readFileSync(join(out, "results.json"), "utf8")).not.toContain("Ptarmigan");
 });
 
@@ -418,7 +483,7 @@ test("Part C makes nothing without the admin role, without the budgets, or befor
   const member = await go("c");
   expect([member.code, sent("create"), member.io.screen.includes('is "workspace-member"')]).toEqual([2, [], true]);
 
-  clay({ budgetsFail: true });
+  clay({ budgetsFail: "server_error" });
   await go("c");
   expect([sent("create"), why("C1")]).toEqual([[], expect.stringContaining("exit 1 server_error")]);
   expect(readFileSync(join(out, "results.json"), "utf8")).not.toContain("Ptarmigan");
@@ -473,11 +538,11 @@ test("only listed commands may be sent, and changes only to what the script made
 });
 
 test("what is kept has every key and no value of the client's", () => {
-  expect(shape({ id: "wf_a1b2c3", status: "live", name: "Ptarmigan", owner: { email: "a@b.example" }, inputs: { "Jo's note": "x" }, at: "2026-01-31T23:59:59.999Z", n: 41, count: 3, ok: null, data: [1, 2, 3] }))
-    .toEqual({ id: "<wf id>", status: "live", name: "<text>", owner: { email: "<email>" }, inputs: { "<key 1>": "<text>" }, at: "<date with milliseconds>", n: "<number>", count: 3, ok: null, data: [1, 2, "… 1 more"] });
+  expect(shape({ id: "wf_a1b2c3", status: "live", name: "Ptarmigan", owner: { email: "a@b.example" }, inputs: { "Jo's note": "x" }, createdAt: "2026-01-31T23:59:59.999Z", limitations: 41, count: 3, ok: null, data: [1, 2, 3] }))
+    .toEqual({ id: "<wf id>", status: "live", name: "<text>", owner: { email: "<email>" }, inputs: { "<key 1>": "<text>" }, createdAt: "<date with milliseconds>", "<key 7>": "<number>", count: 3, ok: null, data: [1, 2, "… 1 more"] });
   // A client's field can be called anything, also a word that is kept elsewhere.
-  expect(shape({ filter: { type: "BinOp", key: "kestrel_tier" }, tools: [{ key: "slack-send" }], outputSchema: { status: { type: "Ptarmigan" } } }))
-    .toEqual({ filter: { type: "BinOp", key: "<text>" }, tools: [{ key: "slack-send" }], outputSchema: { "<key 1>": { "<key 1>": "<text>" } } });
+  expect(shape({ filter: { type: "BinOp", key: "kestrel_tier" }, tools: [{ key: "salesforce-lookup-via-soql" }, { key: "ptarmigan-crm" }], outputSchema: { status: { type: "Ptarmigan" } }, ptarmigan: { status: "live" }, status: "Ptarmigan" }))
+    .toEqual({ filter: { type: "BinOp", key: "<text>" }, tools: [{ key: "salesforce-lookup-via-soql" }, { key: "<text>" }], outputSchema: { "<key 1>": { "<key 1>": "<text>" } }, "<key 4>": { "<key 1>": "<text>" }, status: "<text>" });
   expect(shape({ status: "live", count: 3 }, { rows: true })).toEqual({ status: "<text>", count: "<number>" });
   expect(scrub("Jo Reed (jo@x.example, +1 415 555 0134) of Acme sent wf_a1b2c3 with 005SIM000000001AAA to https://x.example/hook/9 key sk9f8e7d6c5b4a3f2e1d0c", ["Acme", "Jo Reed"]))
     .toBe("<name> (<email>, <number>) of <name> sent <wf id> with <id> to <url> key <key>");

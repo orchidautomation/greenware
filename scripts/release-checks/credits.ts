@@ -1,36 +1,44 @@
 /** What Part C's runs may have cost, kept per workspace beside the list of made things, so starting again never forgets it. */
-import { existsSync, readFileSync } from "node:fs";
-import { writePrivate } from "./record.ts";
+import { z } from "zod";
+import { readKept, writePrivate } from "./record.ts";
 
-export interface Run {
-  what: string;
-  workflow: string;
+const Run = z.object({
+  what: z.string(),
+  workflow: z.string(),
+  /** The value it was started with, by which its run is told from the others. */
+  value: z.string(),
   /** The most it can cost by Clay's own price. It counts at this until Clay's charge for it is final. */
-  most: number;
-  at: string;
-  id?: string;
+  most: z.number(),
+  at: z.string(),
+  id: z.string().optional(),
   /** The approval request Clay holds it for: nothing runs until that is approved. */
-  held?: string;
-  /** The value it was posted with, by which its run is told from the others. */
-  posted?: string;
+  held: z.string().optional(),
   /** When it was first seen ended. A charge can show up later than the end. */
-  ended?: string;
-  charged?: number;
-  settled?: true;
-}
+  ended: z.string().optional(),
+  charged: z.number().optional(),
+  settled: z.literal(true).optional(),
+});
+export type Run = z.infer<typeof Run>;
 
-interface Account {
-  since: string;
+const Account = z.object({
+  since: z.string(),
   /** The part came to its end: only then may a person allow it new credits. */
-  finished?: true;
-  runs: Run[];
-}
+  finished: z.literal(true).optional(),
+  /** Part C ran here before, and the record of what it used is gone. */
+  lost: z.literal(true).optional(),
+  runs: z.array(Run),
+});
+type Account = z.infer<typeof Account>;
 
 export class Credits {
   private readonly all: Record<string, Account>;
-  constructor(private readonly path: string, private readonly workspace: string) {
-    this.all = existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, Account>) : {};
-    this.all[workspace] ??= { since: new Date().toISOString(), runs: [] };
+  /** `before`: the list of made things knows this workspace, so a record that isn't there was lost. */
+  constructor(private readonly path: string, private readonly workspace: string, before: boolean) {
+    this.all = readKept(path, z.record(z.string(), Account)) ?? {};
+    this.all[workspace] ??= { since: new Date().toISOString(), runs: [], ...(before ? { lost: true as const } : {}) };
+  }
+  get lost(): boolean {
+    return !!this.mine.lost;
   }
   private get mine(): Account {
     return this.all[this.workspace]!;

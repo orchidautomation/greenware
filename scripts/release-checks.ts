@@ -15,8 +15,8 @@ import { type Answer, Clay, Made } from "./release-checks/clay.ts";
 import { Credits } from "./release-checks/credits.ts";
 import { CHECKS_A, cleanCrontab, gwHere, partA, REPO, stopIn } from "./release-checks/part-a.ts";
 import { CHECKS_B, partB } from "./release-checks/part-b.ts";
-import { CHECKS_C, MOST_CREDITS, MOST_RUNS, PartC, type Waits } from "./release-checks/part-c.ts";
-import { exitCode, type Io, mark, onlyOne, type Ran, readReport, Recorder, StopPart, terminalIo } from "./release-checks/record.ts";
+import { CHECKS_C, MOST_CREDITS, MOST_RUNS, PartC, type Waits, where } from "./release-checks/part-c.ts";
+import { Damaged, exitCode, type Io, mark, onlyOne, type Ran, readReport, Recorder, StopPart, terminalIo } from "./release-checks/record.ts";
 
 export const USAGE = `usage: bun scripts/release-checks.ts <a|b|c|show> [options]
 
@@ -109,6 +109,19 @@ async function openClient(part: "b" | "c", f: Factory, clientId: string, made: M
   return { clay, balance: clay.run(ran, ["credits", "balance"]), role: who.role };
 }
 
+/** What Part C used here before. A damaged record stops it, because what is left of the credits is unknown then. */
+function openCredits(path: string, made: Made, workspace: string, io: Io): Credits {
+  try {
+    return new Credits(path, workspace, made.knows(workspace));
+  } catch (e) {
+    if (!(e instanceof Damaged)) throw e;
+    const left = made.left(workspace).filter((t) => t.kind !== "trigger");
+    io.say(left.length ? "\nStill in Clay, as far as this script knows:" : "\nAs far as this script knows, nothing of it is left in Clay.");
+    for (const t of left) io.say(`  ${where(t)}`);
+    throw new StopPart(`The record of what Part C used is damaged: ${path}\nNothing was run. Rename that file, then run Part C again. It first removes what is left in Clay, then asks whether to allow ${MOST_CREDITS} new credits.`);
+  }
+}
+
 export async function main(argv: string[], s: Setting): Promise<number> {
   const { io } = s;
   if (argv.includes("--help") || argv.includes("-h")) {
@@ -152,7 +165,7 @@ export async function main(argv: string[], s: Setting): Promise<number> {
       const has = commands();
       await partB(rec, clay, balance, (args) => gwHere(args, { cwd: f.root, env: { ...(process.env as Record<string, string>), GW_HOME: f.root } }), has);
     } else {
-      const credits = new Credits(join(s.keep, simulated ? "credits-rehearsal.json" : "credits.json"), clay.workspace);
+      const credits = openCredits(join(s.keep, simulated ? "credits-rehearsal.json" : "credits.json"), made, clay.workspace, io);
       const c = new PartC(rec, clay, credits, s.waits ?? { appear: 60_000, absent: 20_000, every: 2_000, settle: simulated ? 0 : 60_000 });
       // However it ends, it says what it left in Clay.
       putAway = () => c.leave();
@@ -161,7 +174,7 @@ export async function main(argv: string[], s: Setting): Promise<number> {
     }
     return end(rec, io);
   } catch (e) {
-    io.say(`\nrelease-checks: ${e instanceof Error ? e.message : String(e)}`);
+    io.say(`\nrelease-checks: ${e instanceof Damaged ? `The list of what Part C made is damaged: ${e.path}\nNothing was run. Look in Clay for names that start with [GREENWARE CHECK] and delete them. Then rename that file, and run this again.` : e instanceof Error ? e.message : String(e)}`);
     return 2;
   } finally {
     putAway();

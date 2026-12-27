@@ -1,12 +1,12 @@
 /** The way to Clay the release checks use: what may run in each part, on what, and whether the login is still the same. */
-import { existsSync, readFileSync } from "node:fs";
+import { z } from "zod";
 import { classify } from "../../src/clay/classes.ts";
 import { argParts, clayx } from "../../src/clay/clayx.ts";
 import { ClayTwin } from "../../src/clay/twin.ts";
 import { runClay } from "../../src/cli/claycli.ts";
 import { clayConfigHome, type Factory } from "../../src/core/factory.ts";
 import type { ClientConfig } from "../../src/core/schemas.ts";
-import { type Io, kept, NotRun, type Ran, shape, StopPart, writePrivate, yes } from "./record.ts";
+import { type Io, kept, NotRun, type Ran, readKept, shape, StopPart, writePrivate, yes } from "./record.ts";
 
 export const SOQL = { package: "d0c0a70d-7c1e-40de-b214-9d8d82672770", key: "salesforce-lookup-via-soql" } as const;
 
@@ -18,23 +18,30 @@ export interface Answer {
 
 // What this script made --------------------------------------------------------------------------------------------------
 
-export interface MadeThing {
-  kind: "workflow" | "trigger" | "audience" | "request";
+const MadeThing = z.object({
+  kind: z.enum(["workflow", "trigger", "audience", "request"]),
   /** Null while Clay hasn't said: the call was sent, and the name finds it again. */
-  id: string | null;
-  name: string;
-  workspace: string;
-  at: string;
-  gone?: true;
+  id: z.string().nullable(),
+  name: z.string(),
+  workspace: z.string(),
+  at: z.string(),
+  gone: z.literal(true).optional(),
+  /** The request Clay held its making for: until that is really denied, somebody may approve it. */
+  held: z.string().optional(),
   /** A request this script said no to, so what it held never ran. */
-  denied?: true;
-}
+  denied: z.literal(true).optional(),
+});
+export type MadeThing = z.infer<typeof MadeThing>;
 
 /** Every thing the script made, written down before Clay is asked to make it, so a run that is cut off can be cleaned up. */
 export class Made {
   readonly things: MadeThing[];
   constructor(private readonly path: string) {
-    this.things = existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as MadeThing[]) : [];
+    this.things = readKept(path, z.array(MadeThing)) ?? [];
+  }
+  /** Something was made in this workspace before, gone or not. */
+  knows(workspace: string): boolean {
+    return this.things.some((t) => t.workspace === workspace);
   }
   save(): void {
     writePrivate(this.path, this.things);
@@ -145,6 +152,8 @@ export class Clay {
   known: string[] = [];
   workspace = "";
   timeout = 60_000;
+  /** Things Clay never listed, which the person looked for in Clay and didn't see. */
+  looked = 0;
 
   constructor(
     readonly factory: Factory,
