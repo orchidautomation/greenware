@@ -223,13 +223,16 @@ acme/lookalikes-01  Gate A · gate · Gate A: review spec, contract and plan, th
 next: Review plays/acme/lookalikes-01/plan.md, then: gw approve acme/lookalikes-01 --gate A
 ```
 
-When the client has an [approved customer profile](/guides/onboarding), `gw show` also says when the play leaves it. gw compares the plan's own source filter or search first, then every size and country the play's answer names:
+When the client has an [approved customer profile](/guides/onboarding), `gw show` always has one line about it, from the filters and searches the play's records come from:
 
 ```txt
-This play departs from acme's approved customer profile (51–2,000 employees; United States): it aims at Germany; its source filter sets no size limit that gw can read
+Inside the approved profile (51–2,000 employees; United States): every source of this play keeps to it
+Departs from the approved profile (51–2,000 employees; United States): it aims at Germany
+May depart from the approved profile (51–2,000 employees; United States): its answer says "Germany"
+Not fully checked against the approved profile (51–2,000 employees; United States): audience "Closed-won accounts (audseg_8f2k1)": no size or country limit gw can read
 ```
 
-It never blocks the approval. "gw couldn't check this play against the approved profile" means neither the filter nor the answer says which companies the play takes, so look at the plan's source yourself.
+Only "departs" and "may depart" are warnings, and none of them blocks the approval. "Not fully checked" is common: a list of past customers sets no size or country. Look at those sources yourself. What counts as a source is in [Concepts](/concepts).
 
 Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming both hashes and the changed files; the Herdr popup passes the hash it displayed for you. Approving without `--expect` still works.
 

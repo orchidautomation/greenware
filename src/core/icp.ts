@@ -23,7 +23,7 @@ import { loadRequirements } from "./requirements.ts";
 import type { ClientConfig, PlayState } from "./schemas.ts";
 import { stageDef } from "./pipeline.ts";
 import { refuseSecrets, secretKinds } from "./secrets.ts";
-import { departureOf } from "./icp-aim.ts";
+import { standingLine, standingOf } from "./icp-aim.ts";
 import { ClientFileError, howToApply, ICP_FILTER, ICP_HOW, loadStandards, parseClientJson, ProposedStandards, setStandard, shownRule, type Standard, standardMapping, standardsIn, withClientLock } from "./standards.ts";
 import { section as markdownSection } from "./validate.ts";
 
@@ -162,7 +162,7 @@ const Approved = z.object({
   /** What the person agreed the rule's own words mean, where gw can't tell from them alone, so it isn't asked again. */
   settled: z.array(SettledSchema).default([]),
   /** The company field each part is read from, so a play's own filter can be compared with it. */
-  fields: z.object({ size: z.string(), countries: z.string(), industries: z.string() }).partial(),
+  fields: z.object({ size: z.string(), countries: z.string(), industries: z.string() }).partial().default({}),
   cut: CheckedCut,
   /** The reading it was approved on, and how many won and lost companies it held there. Null once corrected: that rule was never measured. */
   readAt: z.string(),
@@ -1629,27 +1629,31 @@ function readJsonFile(path: string): unknown {
 }
 
 /**
- * One line for Gate A when a play leaves the approved profile: its own reason when its plan maps the standard as n/a, or
- * what it aims at when that reaches outside (icp-aim.ts), or that nothing tells what it aims at. Null when it stays
- * inside, or no profile is approved. It reads the snapshot the play was planned from.
+ * Gate A's one line about the approved profile, whenever the client has one (icp-aim.ts): inside, departs, may depart, or
+ * not fully checked and why. A plan that maps the standard as n/a departs for the reason it gives. It compares the
+ * play with the copy it was planned from, so it says so when that is missing or no longer the profile in force.
  */
-export function profileDeparture(f: Factory, play: PlayState): string | null {
+export function profileLine(f: Factory, play: PlayState): { text: string; warn: boolean } | null {
+  const unchecked = (why: string) => ({ text: `Not fully checked against the approved profile: ${why}`, warn: false });
+  const again = `approve the profile again (gw client icp ${play.client}), then have this play replanned`;
   const dir = playDir(f, play);
   const copy = join(".greenware", "context", "client", APPROVED_FILE);
-  if (!existsSync(join(dir, copy))) return null;
-  const read = Approved.safeParse(readJsonFile(join(dir, copy)));
-  // The play's own copy, which a replan writes again: the client's file is not the damaged one, and the rest of the review stands.
-  if (!read.success) return `Nobody can say whether this play departs from ${play.client}'s approved customer profile, because its copy is damaged: ${join(refString(play), copy)}. A replan writes it again`;
-  const a = inForce(read.data, standardsIn(dir));
-  if (!a) return null;
-  const profile = `${play.client}'s approved customer profile (${limitWords(a.rule, a.labels)})`;
+  let now: ApprovedProfile | null;
+  try {
+    now = approvedProfile(f, play.client);
+  } catch (e) {
+    if (!(e instanceof ClientFileError)) throw e;
+    return unchecked(`clients/${play.client}/${e.file} can't be read: line ${e.line} ${e.problem}`);
+  }
+  const read = existsSync(join(dir, copy)) ? Approved.safeParse(readJsonFile(join(dir, copy))) : null;
+  if (read && !read.success) return unchecked(`this play's copy of it can't be read (${join(refString(play), copy)}), so ${now ? "have this play replanned" : again}`);
+  if (!now) return null;
+  const a = inForce(read?.data ?? null, standardsIn(dir));
+  if (a?.sentence !== now.sentence || a.how !== now.how || canonical(a.cut.filter) !== canonical(now.cut.filter)) return unchecked("this play was planned before the profile was last approved, so have it replanned");
+  const limits = limitWords(a.rule, a.labels);
   const planFile = join(dir, play.deliverable === "workflow" ? "plan.md" : "spec.md");
   const mapping = existsSync(planFile) ? standardMapping(readFileSync(planFile, "utf8"), ICP_STANDARD) : undefined;
-  if (mapping?.notApplicable) return `This play departs from ${profile}: ${mapping.reason.trim() || "its plan gives no reason"}`;
+  if (mapping?.notApplicable) return { text: `Departs from the approved profile (${limits}): ${mapping.reason.trim() || "its plan gives no reason"}`, warn: true };
   const answer = loadRequirements(dir)?.requirements.find((x) => x.key === ICP_STANDARD)?.answer ?? "";
-  const { aims, may, unread } = departureOf(dir, planFile, answer, a.rule, a.fields);
-  if (aims.length) return `This play departs from ${profile}: ${[`it aims at ${aims.join(", and at ")}`, ...may].join("; ")}`;
-  if (may.length) return `This play may depart from ${profile}: ${may.join("; ")}`;
-  if (unread.length) return `Look at who this play reaches: gw couldn't check this play against the approved profile (${limitWords(a.rule, a.labels)}), because neither its source filter nor its answer gives ${orList(unread.map((x) => `${x === "industry" ? "an" : "a"} ${x}`))}`;
-  return null;
+  return standingLine(standingOf(dir, planFile, play.deliverable, answer, a.rule, a.fields), limits);
 }

@@ -225,19 +225,26 @@ A block in doubt is in doubt as a whole: none of its markets is a target, nothin
 
 **What is saved.** The rule in a sentence, and as a filter a play can run, with its count and date. What no filter can check is kept in the client's own words, in full; past 4,000 characters gw refuses rather than shorten it. Those words can still hold a number you corrected, so the rule says that its limits win over any other target or number in them, and that whatever they rule out stays ruled out. An exclusion the filter doesn't keep out is listed as something gw can't check. What the standard already said about applying the rule follows the filter. Clay counts the filter twice, as a filter and as a query, and gw proposes it only when both agree. `clients/<id>/icp.proposed.json` holds the last reading and no stage sees it; `icp.json` holds the approved profile. Both hold counts, never a company or a person. The approval lasts until someone changes the `icp.company.default` standard's rule, its filter or how it is applied by hand, and gw says when that ended it. Adopting research's proposed standards later keeps it.
 
-**What plays do with it.** Every stage reads it with the client's other standards, and every plan already has to map each standard. A play that leaves the approved profile, or whose plan marks it as not applying, shows one line at Gate A:
+**What plays do with it.** Every stage reads it with the client's other standards, and every plan already has to map each standard. When the client has an approved profile, Gate A always has exactly one line about it:
+
+| The line starts | When | A warning |
+|---|---|---|
+| `Inside the approved profile` | gw found and read every source of the play, and each limit of the profile is matched by a limit in every one of them | no |
+| `Departs from the approved profile` | a source's filter or search points outside it, or the plan marks the profile as not applying | yes |
+| `May depart from the approved profile` | only the play's answer names a size or country outside it | yes |
+| `Not fully checked against the approved profile` | anything else: the line names each source gw couldn't check, and what is missing | no |
 
 ```text
-This play departs from acme's approved customer profile (51–2,000 employees; United States): it aims at 10–1,000 employees, and at Germany
+Departs from the approved profile (51–2,000 employees; United States): it aims at Germany. Not fully checked: audience "Old customers (audseg_8f2k1)": no size limit gw can read
 ```
 
-gw compares the filters and searches the play's records come from: the source audience in `prereqs.json` or its saved filter in Clay, `segment.json`, `search.json`, and any search query the plan quotes. They decide who the play reaches. It reads their sizes, countries and industries. What the play says it aims at only adds to that: gw picks out every size and country it names, whatever the sentence, so a country it says it leaves out is listed too:
+A source is every `source` row in the plan's Audiences table, every source in `prereqs.json` and `audiences.json`, `segment.json`, `search.json`, and every query the plan quotes. A source is read from its filter or query: sizes, countries and industries. What gw can't follow is never taken for a limit: a negation ("not Germany"), an unknown kind of group, a part match, a list that arrives as a CSV or by webhook, a net-new search whose query isn't in its own row.
+
+The play's answer can only warn, and is quoted as it stands. Whatever the sentence, each size and country it names counts, so "not in Germany" shows too:
 
 ```text
-This play may depart from acme's approved customer profile (51–2,000 employees; United States): its answer names Germany
+May depart from the approved profile (51–2,000 employees; United States): its answer says "Germany"
 ```
-
-The same line says when the source filter sets no size, country or industry limit that gw can read, though the profile has one. When neither the filter nor the answer tells, the line says that gw couldn't check this play against the approved profile. No line means what gw read stays inside.
 
 It is a line to read, not a refusal.
 

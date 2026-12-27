@@ -1681,13 +1681,16 @@ Your correction targets a country, industry or size that the client's own words 
 
 Someone changed the rule, the filter or the "how to apply it" text of the `icp.company.default` standard after a profile was approved. Plays follow the standard as it is now, without the approval behind it, and Gate A no longer compares them with a profile. Run `gw client icp <id>` and approve one again.
 
-### "Nobody can say whether this play departs from …'s approved customer profile"
+### "Not fully checked against the approved profile"
 
-The play's own copy of the approved profile, which the line names, is damaged. The client's profile is fine, and the rest of the Gate A review stands. A replan (`gw reject <client>/<play> --gate A --comment "…"`) writes the copy again.
+A line at Gate A, not a warning. gw couldn't tell for every source of the play whether it keeps to the client's approved customer profile, and the line says why:
 
-### "gw couldn't check this play against the approved profile"
-
-A line at Gate A. The client's approved customer profile limits size, country or industry, and neither the play's source filter or search nor its own answer gives one that gw can read. Most often the source is a list such as past customers, or the plan names the profile without saying which companies it takes. The play isn't refused: open `plan.md` and see who it reaches. To have the plan say it, reject with what to change: `gw reject <client>/<play> --gate A --comment "source only companies inside the approved profile"`.
+- `audience "…": no size limit gw can read`: that source's filter or search doesn't limit the part, or limits it in a way gw can't follow (a negation, a part match). Look at the source in `plan.md` yourself.
+- `no source found to check`: a function or routine takes whatever it is called with, so there is no filter to compare.
+- `audience "…": no filter gw can read`: gw has no filter for that source: a CSV, a webhook, a table, a net-new search whose query isn't in its row, or a saved audience that `gw client refresh <id>` hasn't read.
+- `this play was planned before the profile was last approved`: it was planned under another profile, or none. Have it replanned: `gw reject <client>/<play> --gate A --comment "…"`.
+- `this play's copy of it can't be read`: the play's own copy of the profile, which the line names, is damaged or from an older Greenware. A replan writes it again. If the line says to approve the profile again, do that first with `gw client icp <id>`.
+- `clients/<id>/icp.json can't be read`: the client's own file is damaged at the line it names. Fix that line, or restore the file from git.
 
 ### `gw client icp`: "Not saved: a play couldn't run this profile"
 
