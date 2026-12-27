@@ -3191,15 +3191,21 @@ The same message can name another play of the same client: approving would chang
 ### "is live and has no setup.json"
 
 ```txt
-gw: acme/news-lookalikes-01 is live and has no setup.json, so gw can't tell which of acme/watch-01's audiences and fields it uses: restore plays/acme/news-lookalikes-01/setup.json from git, then run this again. Without a copy, look in Clay which audiences and fields acme/news-lookalikes-01 uses before you archive or hide any there yourself.
+gw: acme/news-lookalikes-01 is live and has no setup.json, so gw can't tell which of acme/watch-01's audiences and fields it uses: restore plays/acme/news-lookalikes-01/setup.json from git, then run this again. Without a copy, look in Clay which audiences and fields acme/news-lookalikes-01 uses before you archive or hide any there yourself. If acme/news-lookalikes-01 shouldn't run any more: Unpublish workflow wf_abc123 in Clay first: the Clay CLI has no unpublish command. Never delete it as a substitute. Then run this again.
 ```
 
 `gw retire` and `gw action` archive a play's audiences and hide or delete its fields, but keep what another play uses. `setup.json` says what that is, and the named play's is gone. Nothing was changed. Restore it from git: `git checkout <commit> -- plays/<client>/<play>/setup.json`, then run the command again. Without a copy:
 
-- **`is live and has no setup.json`:** `gw` goes on refusing while that play is live, also when it is `stopped` in Greenware, because its workflow still runs. Look in Clay which audiences and fields the workflow uses, and archive or hide the others there yourself. Leave the play you wanted to retire `stopped`, and pause its signals with `gw action <client>/<play> --confirm -- signals pause <signal>`. Once the live play is itself unpublished and retired, `gw` stops refusing.
+- **`is live and has no setup.json`:** `gw` goes on refusing while that play is live, also when it is `stopped` in Greenware, because its workflow still runs. Look in Clay which audiences and fields the workflow uses, and archive or hide the others there yourself. Leave the play you wanted to retire `stopped`, and pause its signals with `gw action <client>/<play> --confirm -- signals pause <signal>`. If the live play shouldn't run any more, unpublish its workflow in Clay, or delete it there, and pause its triggers. `gw` asks Clay each time, so it stops refusing at once, and two finished plays that both lost the file can then be retired one after the other.
+- **`may still run in Clay (…) and has no setup.json`:** the workflow is unpublished, and something can still start it: a trigger that Clay's draft calls live, a live workflow that calls it, a Clay schedule or a routine. The brackets name it. Pause it, or take the call out of the other workflow and publish that again, then run the command again.
+- **`was published and has no setup.json, and gw couldn't read in Clay whether it still runs`:** the brackets say what Clay answered. `gw` treats the play as live until Clay shows that its workflow is unpublished and that nothing live starts it. Settle what went wrong (a login, a network error) and run the command again.
+- **`was published and has no setup.json, and gw can't tell whether it still runs`:** Clay has no such workflow in the workspace and mode `gw` reads now. That counts as deleted only when `resources.json` says `gw` made it in that same workspace and mode. When it was made in another one, the message says where: put `clayWorkspaceId` in `client.yaml` (or `clay:` in `factory.yaml`) back, and run the command again. When nothing says where it was made, only a restored `setup.json` settles it; otherwise clean up in Clay yourself.
+- **`was published, has no setup.json, and its state.json can't be read`:** restore that play's `state.json` from git first (`git checkout <commit> -- plays/<client>/<play>/state.json`) and run the command again. `gw` can then ask Clay about it.
 - **`is past Gate A and has no setup.json`:** the play is still in flight. Have Gate A write the file again, with [these steps](#setupjson-isnt-valid-json). If that play isn't going on, stop it: `gw stop <client>/<play> --comment '<why>'`.
 
 `Cannot verify setup.json for …` is the same stop for a play whose file was edited: restore it, or undo the edit.
+
+One of these can also come up halfway, because `gw retire` asks Clay again before each change: `Retirement stopped at audiences archive <audience>: …`. What it had archived by then stays archived, and the play is already `retired`. Settle what the message names, then run `gw retire <client>/<play>` again and the command it prints: it goes on with what is left.
 
 ### "Verify needs an engine-signed snapshot"
 
