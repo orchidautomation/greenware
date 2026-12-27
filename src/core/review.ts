@@ -25,7 +25,7 @@ import { casesCoverSignal, personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
-import { audienceLines } from "./filter-words.ts";
+import { audienceLines, namesNobody } from "./filter-words.ts";
 import { recipeReviewEntries, rowAudienceIds } from "./audience-recipes.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
@@ -296,7 +296,7 @@ export function clayTarget(f: Factory, play: PlayState): string {
 function audienceReview(f: Factory, play: PlayState, prereqs: NonNullable<ReturnType<typeof loadPrereqs>>): ReviewLine[] {
   const facts = readWorkspaceFacts(join(clientDir(f, play.client), "workspace.json"));
   const names = new Map(Object.values(facts?.fields ?? {}).flat().map((x) => [x.id, x.name]));
-  const say = (who: string, role: string | undefined, filter: unknown): ReviewLine[] => audienceLines(`${who}${role ? ` (${role})` : ""}`, role, filter, (id) => names.get(id)).map((text) => ({ text: `    ${text}` }));
+  const say = (who: string, role: string | undefined, filter: unknown): ReviewLine[] => (namesNobody(filter) ? [] : audienceLines(`${who}${role ? ` (${role})` : ""}`, role, filter, (id) => names.get(id)).map((text) => ({ text: `    ${text}` })));
   const lines = prereqs.audiences.flatMap((a) => say(a.name, a.role ?? a.key?.split(".")[1], a.filter));
   let reused: typeof prereqs.audiences = [];
   try {

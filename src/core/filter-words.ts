@@ -51,6 +51,9 @@ export function filterWords(filter: unknown, name: FieldName = () => undefined):
   return `${called && called !== field ? `${called} [${field}]` : field} ${operator}${value}${filter.condition === undefined ? "" : ` (${filterWords(filter.condition, name)})`}`;
 }
 
+/** A filter with no value of the client's in it: every record, or the ones Greenware's own field marks. */
+export const namesNobody = (filter: unknown): boolean => (typeof filter === "string" ? /^field:\[GREENWARE\] /.test(filter) : isGroup(filter) && ONLY(filter, "combinationMode", "items") && !filter.items.length);
+
 /** Fields that are who a record is. An owner's email is on many records, so it isn't one. */
 const WHO_IT_IS = /^(?:(?:work|business|primary|company|account|contact|full) )?(?:name|e ?mail|email address|domain|website|linkedin url|phone|phone number|company|account)$/;
 const ADDRESS = /^(?:https?:\/\/)?(?:[\p{L}\p{N}-]{1,63}\.){1,6}\p{L}{2,24}(?:[/?#]\S{0,400})?$/iu;
