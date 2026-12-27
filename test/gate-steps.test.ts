@@ -66,11 +66,14 @@ async function gateB(at: { before?: Partial<Record<string, () => void>>; build?:
   return ref;
 }
 const lines = (ref: Play) => gateBLines(gateBReport(t.f, loadPlay(t.f, ref))).map((l) => l.text);
-/** What Gate B says about steps under "when you approve": from the first that changed, or their heading, to the section after it. */
+/** What Gate B says about the steps no test proved: from the first that changed, or their heading, to the next section, then the line on the play's own saves. */
 const stepLines = (ref: Play) => {
   const all = lines(ref).map((l) => l.trim());
-  const from = all.findIndex((l) => /^(?:Changed since it was tested|Not proven by a test|Writes to real records in Clay's own Audiences)/.test(l));
-  return from < 0 ? [] : all.slice(from, all.findIndex((l, i) => i > from && /^[A-Z][A-Z ,]+$/.test(l)));
+  const from = all.findIndex((l) => /^(?:Changed since it was tested|Not proven by a test)/.test(l));
+  const listed = from < 0 ? [] : all.slice(from, all.findIndex((l, i) => i > from && /^[A-Z][A-Z ,]+$/.test(l)));
+  const saves = all.filter((l) => l.startsWith("Writes to real records in Clay's own Audiences"));
+  // Which of them the plan didn't have is said after it, with Build's reason.
+  return [...listed, ...saves.map((l) => l.replace(/\. Not in the plan you approved: .*$/, ""))];
 };
 /** The same lines once a person opens the review, which reads the draft in Clay again. */
 const opened = (ref: Play) => {
@@ -237,5 +240,8 @@ test("an agent that first shows up in Build, and that Clay doesn't show: Gate A 
     add("Partner skipped", { nodeType: "code", code: "def handler(context):\n    return {}\n" }, check, { isDefaultRoute: true });
   } });
   // The switch isn't one golive.md turns. Greenware can't judge the agent, so it comes after what is known to write.
-  expect(stepLines(ref).at(-2)).toBe('"Partner check": is an agent (c_partner) whose tools Clay didn\'t show, so it counts as a write. If it only reads, say so with gw client read-only acme c_partner --play gates. Nothing turns it on at go-live, so it won\'t act on real people');
+  expect(stepLines(ref).at(-2)).toBe('"Partner check": is an agent (c_partner) whose tools Clay didn\'t show, so it counts as a write. If it only reads, say so with gw client read-only acme c_partner --play gates. Stays off after publishing');
+  // Nobody planned it. Then why it stays off and how to turn it on, and the list further down doesn't mark the step again.
+  const lines = gateBLines(gateBReport(t.f, loadPlay(t.f, ref)));
+  expect(lines.filter((l) => l.tone === "warn").map((l) => l.text.trim())[1]).toBe('"Partner check" stays off after publishing: `partners` is "off" and the step needs "on". To turn it on later, in Clay set `partners` to "on" in "Partner settings", then publish there.');
 });

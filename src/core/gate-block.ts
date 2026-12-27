@@ -8,7 +8,7 @@ import { engineSignalLines } from "./engine-signals.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { type GateAList, gateAList } from "./gate-asks.ts";
 import { optionLabel } from "./gate-decisions.ts";
-import { type DraftSteps, draftStepLines, stepLine } from "./gate-steps.ts";
+import { type DraftSteps, draftStepLines, staysOffLines, stepLine } from "./gate-steps.ts";
 import { holdoutsCoveredByDecision, openDecisions, ownNumbers, pendingRulings, type OpenDecision, notCheckedLine, wasReviewed } from "./gates.ts";
 import { GOLIVE_FILE, type GoLiveView, goLiveLines, loadGoLive } from "./golive.ts";
 import { type GoLiveChange, goLiveChange } from "./golive-changes.ts";
@@ -539,6 +539,9 @@ function verdict(x: GateBFacts): BlockLine[] {
 /** The draft's steps that may act outside Clay once live, by what they are built to do. */
 const letsOut = (r: GateBReport) => (r.draftSteps?.steps ?? []).filter((s) => s.why && !s.audiences && !s.gone);
 
+/** Those of them that publishing sets going: one that stays off sends nothing until a person turns it on. */
+const goesOn = (r: GateBReport) => letsOut(r).filter((s) => !s.off && (s.live !== false || r.draftSteps?.function));
+
 /** Saves to Clay's own Audiences that start nothing else and that nothing changed: what every play does. */
 const ownSaves = (r: GateBReport) => (r.draftSteps?.steps ?? []).filter((s) => s.audiences && !s.starts && !s.moved && !s.changed && !s.began && !s.ran && !s.gone && s.live !== null);
 
@@ -548,7 +551,7 @@ function actsAtB(x: GateBFacts, above: ReadonlySet<string>): BlockLine[] {
   const d: DraftSteps | undefined = r.draftSteps;
   const calm = ownSaves(r);
   const loud = (d?.steps ?? []).filter((s) => !calm.includes(s));
-  const outside = letsOut(r);
+  const outside = goesOn(r);
   const lines: BlockLine[] = [
     ...(x.isFunction ? [line("Whatever live calls this function uses this version from then on")] : []),
     ...(x.siblings ?? []).map((s) => line(`${s.id} "${s.name}" is live already, with the same ${s.reasons.join(" and ")}. It stays published next to this one, and Greenware can't unpublish it: do that in Clay first to replace it`, "warn")),
@@ -651,7 +654,7 @@ const AGREED = /\b(?:you|your|yours|agreed|approved|sign(?:ed|s)?[ -]?off|gate a
 
 /**
  * How the draft differs from the plan a person approved, by weight. First, one mark each: steps nobody approved that
- * send, write or can't be judged, then approved steps that act or wait for a person and weren't built. The rest is said
+ * send, write or can't be judged, then steps that stay off, then approved steps that act or wait for a person and weren't built. The rest is said
  * plainly further down, by name and with Build's reasons. A step's planned type and what the draft builds decide which
  * is which; Build's reason never does.
  */
@@ -683,7 +686,9 @@ function againstPlan(x: GateBFacts, differences: readonly string[]): { first: Bl
     const name = (plus ?? retyped)![1]!;
     const reason = (plus ? plus[2] : retyped![4]) ?? "";
     const acts = (r.draftSteps?.steps ?? []).filter((s) => s.name === name && !s.gone);
-    const does = acts.length ? acts[0]!.why ?? "may send or write" : unread ? "Greenware couldn't read what it does" : r.builtSteps.includes(name) ? null : "Greenware can't find it in the draft to say what it does";
+    // The draft's own step does nothing now, and the function it calls holds a sender that is switched off.
+    const asleep = (r.draftSteps?.off ?? []).filter((s) => s.inside === name).map((s) => s.name);
+    const does = acts.length ? acts[0]!.why ?? "may send or write" : asleep.length ? `calls a function with ${asleep.length === 1 ? "a step" : "steps"} that may send or write: ${quoted(asleep)}` : unread ? "Greenware couldn't read what it does" : r.builtSteps.includes(name) ? null : "Greenware can't find it in the draft to say what it does";
     if (does === null) {
       if (plus) calm.push(name);
       else other++;
@@ -691,9 +696,10 @@ function againstPlan(x: GateBFacts, differences: readonly string[]): { first: Bl
     else {
       above.add(name);
       const kind = retyped ? `Not as you approved it: "${name}" is a ${retyped[2]}, and the plan had a ${retyped[3]}` : `Not in the plan you approved: "${name}"`;
-      added.push([acts.length ? 0 : 1, line(`${kind}. ${acts.length ? `It ${does}` : does}. ${says(reason)}`, "warn")]);
+      added.push([acts.length || asleep.length ? 0 : 1, line(`${kind}. ${acts.length || asleep.length ? `It ${does}` : does}. ${says(reason)}`, "warn")]);
     }
   }
+  for (const s of r.draftSteps?.off ?? []) if (!s.inside) above.add(s.name);
   const dropped = differences.flatMap((d) => { const m = DROPPED.exec(d); return m ? [{ name: m[1]!, reason: m[2] ?? "" }] : []; });
   const act = (name: string) => !x.acting || x.acting.includes(name);
   // One that asks for a person's word is what kept the others from acting.
@@ -702,6 +708,7 @@ function againstPlan(x: GateBFacts, differences: readonly string[]): { first: Bl
   const first = [
     ...added.sort((a, b) => a[0] - b[0]).map((a) => a[1]),
     ...taken(x.notLeftOut ?? []),
+    ...taken(staysOffLines(r.draftSteps ?? {})),
     ...heavy.flatMap((d) => [line(`Not built, though you approved it: "${d.name}". ${says(d.reason)}`, "warn"), ...under(d.reason)]),
   ];
   const reasons = [...new Set(light.map((d) => d.reason))];
@@ -795,7 +802,9 @@ function blockB(x: GateBFacts): GateBlock {
       ]),
   ];
   const doors = r.goLive?.doors.filter((d) => d.door === "one-way").length ?? 0;
-  const yes = outside.length ? `Can't be taken back once live: what ${quotedOnce(outside)} ${outside.length === 1 ? "sends or writes" : "send or write"}`
+  const on = goesOn(r).map((s) => s.name);
+  const yes = on.length ? `Can't be taken back once live: what ${quotedOnce(on)} ${on.length === 1 ? "sends or writes" : "send or write"}`
+    : r.draftSteps?.off?.length && r.draftSteps.idle?.length === 0 ? "Nothing will be sent or written after publishing"
     : doors ? `Can't be undone once live: ${plural(doors, "change")} at go-live`
     : r.goLive && !r.goLive.edits.length && !r.goLive.problem && !x.goLive.missing ? "Nothing changes at go-live: the tested draft goes live as it is" : null;
   return {

@@ -649,7 +649,7 @@ def handler(context):
     return {"task_release": "live"}
 ```
 
-**The gate has to open at go-live.** Build also fails when a step would still be shut off after `golive.md`'s edits, because it would never run and nobody would notice. A switch a person turns later, like a kill switch, isn't an error: Gate B says `Stays off after go-live` with its name.
+**The gate has to open at go-live.** Build also fails when a check of the run mode would still shut a step off after `golive.md`'s edits: nobody can mean that, and the step would never run. A run mode of its own, such as `backfill`, is fine as long as other steps in the play send or write. Gate B and Publish read the draft for the same thing, and [refuse a step that writes or sends and would stay off](/reference/troubleshooting#would-stay-off-after-go-live-at-gate-b-or-publish). Any other switch may be one you turn on later, such as a kill switch, a pilot that only logs, a true/false `go_live` or an `outreach` that waits for `live`. It is never an error, whatever it's called or asks for: Gate B [shows what it keeps off](#steps-that-stay-off-after-publishing), and you decide.
 
 **A lookup Greenware can't judge needs no gate.** A lookup at a web address, a Use AI step with tools and an action missing from Clay's catalog all pass Build and go live as they are. One that sends or changes something gets the gate, like any other: the plan decides that, because Greenware can't tell. No test runs through such a step, on a real record either, because a test runs a step for real. Never have a gate added just to get a lookup tested. For a table function, a Claygent or a `GET` to a fixed address, you can say that it only looks things up ([`gw client read-only`](/reference/cli#gw-client-read-only)), and then tests run through it. Any other lookup at a web address, and a Use AI step with tools, stays not tested. Gate B lists it [with the other steps no test proves](#steps-no-test-proves), and nothing stops for it.
 
@@ -1229,7 +1229,7 @@ MORE  Only in the details: checks that passed; what goes live, setting by settin
 
 | Part | What it answers |
 |---|---|
-| `READ THIS FIRST` | A line of the spending record that can't be read, and a record that is missing or damaged (`snapshot.json`, `audience-counts.json`) with what can't be shown for it. Then every step nobody planned that sends, writes or can't be judged, and every planned step that sends or waits for a person and wasn't built, each with a `!` and Build's reason as Build's own words. "You agreed to this" in that reason is still only what Build says: right under it stands what you typed at Gate A, or that you left no comment |
+| `READ THIS FIRST` | A line of the spending record that can't be read, and a record that is missing or damaged (`snapshot.json`, `audience-counts.json`) with what can't be shown for it. Then every step nobody planned that sends, writes or can't be judged, every step that [stays off after publishing](#steps-that-stay-off-after-publishing), and every planned step that sends or waits for a person and wasn't built, each with a `!` and Build's reason as Build's own words. "You agreed to this" in that reason is still only what Build says: right under it stands what you typed at Gate A, or that you left no comment |
 | `DOES` | Your idea as you typed it, right above what was built: what starts it, and its steps by name |
 | `VERDICT` | What failed or wasn't proven, by id, how many real records were tested, and the audit's answer |
 | `WHEN YOU APPROVE, THIS GOES LIVE` | Each go-live edit with its field, its old and its new value, what it turns on and whether it can be undone. The ones that can't be come first, then what makes a run do or cost more. Then every step no test proves |
@@ -1370,6 +1370,29 @@ gw reopen acme/lookalikes-01 --gate A --comment 'rewrite golive.md as edits'
 
 Plan rewrites `golive.md` as edits and the play comes back to Gate A. See [the troubleshooting entry](/reference/troubleshooting#a-play-past-gate-a-is-blocked-golivemd-cant-be-applied-as-written--no-stage-ran) for the full message.
 
+#### Steps that stay off after publishing
+
+Some workflows go live with a switch still off: a kill switch, a pilot that only logs, a second phase. When a step that writes or sends would stay off, or one Greenware can't judge, Gate B says so under `READ THIS FIRST`, one line for each step. Only a step nobody planned stands above it:
+
+```txt
+READ THIS FIRST
+  ! "Tell the account owner" stays off after publishing: `live_sends` is "off" and the step needs
+    "on". To turn it on later, in Clay set `live_sends` to "on" in "Play settings", then publish
+    there.
+```
+
+If you want that, approve. If you don't, reject to Plan and say which switch should be on at go-live. When everything that sends or writes stays off, the first of these lines is `Nothing will be sent or written after publishing.`
+
+Two kinds of line don't tell you to turn anything on. A step that `golive.md` switches off `runs only in tests`. A step for a run mode of its own `runs only while run_mode is "backfill"`, and the steps that need `live` don't run then.
+
+A workflow function that the play calls can hold one of its own steps off. Gate B names that step too, and turning it on means changing and publishing the function:
+
+```txt
+"Post the alert", in the function "Alert the team" calls, stays off after publishing: `alerts` is "off" and the step needs "on". To turn it on later, in Clay set `alerts` to "on" in "Alert settings" of the function "Alert the team" calls, then publish there.
+```
+
+Your approval records the steps you were shown. Publish reads the draft again. If another step would stay off, or one of those would run after all, it publishes nothing and the play [goes back to Gate B](/reference/troubleshooting#publish-came-back-and-published-nothing). Once it's live, `gw show` and `ops.md` keep saying which steps are off and how to turn them on.
+
 #### Steps no test proves
 
 A test can't take back a message or a CRM record, so Greenware never runs a step from a test that can send or write outside Clay, or one it can't judge. Verify tests everything before it and checks the message or record it would receive. `gw show` lists each such step once at Gate B, because approving is the first time it runs. The list is what Clay shows of the draft at that moment, with `golive.md`'s edits in. Steps that send, enroll or write outside Clay come first, then those that save to Audiences, then those Greenware can't judge. Each line says why the step is there and what happens once the play is live:
@@ -1377,7 +1400,7 @@ A test can't take back a message or a CRM record, so Greenware never runs a step
 ```txt
 Not proven by a test: 3 steps that send or write, or that Greenware can't judge. Check each before you approve; after publishing, ops.md says how to try them on a few records first:
   ! "Create account task": writes or sends outside Clay (create-object). Once live, it acts on real people
-  ! "Tell the team": writes or sends outside Clay (send-message-to-channel-botname). Stays off after go-live: kill_switch is "off" and "Kill switch" asks for "on", and golive.md doesn't change that
+  ! "Tell the team": writes or sends outside Clay (send-message-to-channel-botname). Stays off after publishing
   ! "Look up the domain": calls a web address (GET https://api.example.com/v1/…), and Greenware can't prove that it only reads. Once live, it runs for real people, whatever it does
 Writes to real records in Clay's own Audiences: "Save the result". No test ran that write
 ```
