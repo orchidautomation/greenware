@@ -160,7 +160,7 @@ describe("the reps", () => {
     expect(sheet().approved!.current).toBe(false);
     // Anybody's address is still refused on every other line.
     setStandard(t.f, "acme", { key: "customer.definition", rule: "Active" });
-    expect(() => yes(["customer.definition=ask pat@buyer.example"])).toThrow("somebody's contact detail");
+    expect(() => yes(["customer.definition=ask pat@buyer.example"])).toThrow("Reps go on the rep list");
   });
 
   test("a list that changed after the page was read isn't approved", () => {

@@ -1,4 +1,4 @@
-import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import type { Factory } from "../src/core/factory.ts";
@@ -189,6 +189,11 @@ export function clonePlay(f: Factory, of: PlayRef, id: string, after = 1000): { 
     s.workflows[workflowId] = renamed;
   });
   signSnapshot(f, ref, (s) => Object.assign(s, JSON.parse(JSON.stringify({ ...s, play: `${ref.client}/${id}`, workflowId }).replaceAll("trg_twin", `trg_${id}`))));
+  const setup = join(playDir(f, ref), "setup.json");
+  if (existsSync(setup)) {
+    const { mac: _, ...record } = JSON.parse(readFileSync(setup, "utf8")) as Record<string, unknown>;
+    writeFileSync(setup, JSON.stringify(signRecord(f.root, { ...record, play: `${ref.client}/${id}` })));
+  }
   writeFileSync(join(playDir(f, ref), "published.json"), JSON.stringify({ ...from, workflowId, publishedAt: new Date(Date.parse(from.publishedAt) + after).toISOString() }));
   return { ref, workflowId };
 }

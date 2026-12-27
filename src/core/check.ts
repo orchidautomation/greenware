@@ -20,6 +20,7 @@ import { type Factory, listClients } from "./factory.ts";
 import { writeJson } from "./fsutil.ts";
 import type { InboxItem } from "./inbox.ts";
 import { activeAck, itemFacts, loadAcks } from "./inbox-acks.ts";
+import { damageFrom } from "./gate-replan.ts";
 import { overlapItems, type Writes, writesOf } from "./live-overlap.ts";
 import type { StepLists } from "./held-lists.ts";
 import { heldNow, liveNow } from "./live-lists.ts";
@@ -540,7 +541,10 @@ export function checkClient(f: Factory, client: string, opts: { now?: Date } = {
       plays.push(check);
       if (got.running) running.push({ live, snapshotId: got.running, check });
     } catch (e) {
-      plays.push({ play: live.ref, workflowId: live.workflowId, items: [], error: (e as Error).message });
+      const lost = setupLoss(f, live);
+      // Left out of the comparison below, where silence would read as "writes nowhere another play does".
+      const overlaps = lost && lives.length > 1 ? { unread: [lost] } : {};
+      plays.push({ play: live.ref, workflowId: live.workflowId, items: [], error: (e as Error).message.replaceAll(`${f.root}/`, ""), ...overlaps });
     }
   }
   // A play whose own state can't be read may still run in Clay: named here, or nobody would know it isn't watched.
@@ -572,12 +576,29 @@ function waiting(f: Factory, client: string, plays: PlayCheck[], now: Date): Pic
   return { ...(Object.keys(found).length ? { found } : {}), ...(cannot ? { unreadSince: before?.unreadSince ?? now.toISOString() } : {}) };
 }
 
+/** That a live play's overlaps can't be told, because its setup.json, which names the fields it writes, can't be read; null when it can, or there is none. The file comes first: a terminal cuts the line. */
+function setupLoss(f: Factory, live: LivePlay): string | null {
+  try {
+    loadSetup(f, live.play);
+    return null;
+  } catch (e) {
+    const { file, problem } = damageFrom(f, live.play, e);
+    return `${file} can't be read, so its overlaps with the client's other live plays couldn't be checked: ${problem.replace(`${file} `, "it ")}. Restore it from git`;
+  }
+}
+
 /** Compare where the plays that are running write. One alone has nothing to overlap with, so nothing is read for it. */
 function addOverlaps(f: Factory, read: ReadJson, running: Array<{ live: LivePlay; snapshotId: string; check: PlayCheck }>): void {
   if (running.length < 2) return;
-  const fields = new Map(running.flatMap(({ live }) => Object.entries(loadSetup(f, live.play)?.fields ?? {}).map(([name, id]) => [id, name] as const)));
+  const lost = new Map(running.map(({ live }) => [live.ref, setupLoss(f, live)]));
+  const fields = new Map(running.flatMap(({ live }) => (lost.get(live.ref) ? [] : Object.entries(loadSetup(f, live.play)?.fields ?? {}).map(([name, id]) => [id, name] as const))));
   const writes: Writes[] = [];
   for (const { live, snapshotId, check } of running) {
+    const unreadable = lost.get(live.ref);
+    if (unreadable) {
+      check.unread = [...(check.unread ?? []), unreadable];
+      continue;
+    }
     try {
       writes.push({ ref: live.ref, publishedAt: live.publishedAt, to: writesOf(readSnapshotGraph(read, live.workflowId, snapshotId).nodes, fields) });
     } catch (e) {

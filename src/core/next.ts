@@ -35,7 +35,7 @@ import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
 import { SECRET_PLACE } from "./todo-values.ts";
 import { gateBNeeds, owedSummary, owedTodos } from "./owed.ts";
-import { draftLacks, loadPrereqs, loadSetup, missingWords, NOT_JSON, notNeededWhen, pendingBuildTodos, personTodos, type PublishStop, publishStop, SETUP_WITHOUT_COPY, OWED_STOP } from "./setup.ts";
+import { draftLacks, loadPrereqs, loadSetup, missingWords, notNeededWhen, pendingBuildTodos, personTodos, type PublishStop, publishStop, setupLost, SETUP_WITHOUT_COPY, OWED_STOP } from "./setup.ts";
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { STILL_PUBLISHING, WENT_LIVE } from "./live-version.ts";
@@ -727,7 +727,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           review: existing(f, play, GATE_A_FILES),
         };
       }
-      if (play.status === "blocked" && msg.includes(NOT_JSON)) {
+      if (play.status === "blocked" && setupLost(msg)) {
         return {
           action: "retry",
           command: `gw retry ${ref}`,
