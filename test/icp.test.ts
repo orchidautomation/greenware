@@ -493,9 +493,13 @@ test("Gate A always has one line about the approved profile: starts inside, depa
   expect(lines()[0]!.text).toEndWith('Also not checked: "exclude agencies" and "Never resellers".');
   writeFileSync(join(dir, "plan.md"), plan);
   expect(line("100-1,000 employees, US", FROM!, TO!, US!)).toEqual([['Starts inside the approved limits (51–2,000 employees; United States). Also not checked: "exclude agencies" and "Never resellers".', undefined]]);
+  // More than fit: what it rules out comes first, wherever it stands.
+  await collect(f);
+  yes(f, { also: "Target: buys tools online; Target: runs three depots; Target: hires drivers; exclude agencies; never resellers", how: "none" });
+  expect(lines()[0]!.text).toEndWith('Also not checked: "exclude agencies", "never resellers", "Target: buys tools online" and 2 more (all of it: clients/acme/standards.md).');
   // One nobody can read is named with its line, and the rest of the review stands.
   writeFileSync(approved, "{ half");
-  expect(lines()).toEqual([{ text: "Not fully checked against the approved profile: clients/acme/icp.json can't be read: line 1 isn't valid JSON", tone: undefined }]);
+  expect(lines()).toEqual([{ text: `${FOUND}Not fully checked against the approved profile: clients/acme/icp.json can't be read: line 1 isn't valid JSON. Also not checked: what the profile rules out.`, tone: undefined }]);
 });
 
 test("gw client icp shows one decision with whole commands, and saves only what was read", async () => {
@@ -792,7 +796,7 @@ test("a play's damaged copy of the profile is one line at Gate A that names it, 
   writeFileSync(join(playDir(t.f, play), ".greenware", "context", "client", "icp.json"), "{ half");
   const lines = gateReviewLines(t.f, play, "A").map((l) => l.text);
   expect(lines.length).toBe(before_ + 1);
-  expect(lines.filter((l) => l.includes("approved profile"))).toEqual(["Not checked: any companies the workflow finds itself. Not fully checked against the approved profile: this play's copy of it can't be read (acme/p-01/.greenware/context/client/icp.json), so approve the profile again (gw client icp acme), then have this play replanned."]);
+  expect(lines.filter((l) => l.includes("approved profile"))).toEqual(["Not checked: any companies the workflow finds itself. Not fully checked against the approved profile: this play's copy of it can't be read (acme/p-01/.greenware/context/client/icp.json), so approve the profile again (gw client icp acme), then have this play replanned. Also not checked: what the profile rules out."]);
 });
 
 test("a yes saves the data its page was made from, whatever the files hold by then", async () => {

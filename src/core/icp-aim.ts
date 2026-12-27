@@ -345,11 +345,9 @@ function stepsOf(plan: string): Array<Step & { from: "graph" | "list" }> {
   ];
 }
 const FINDS = /\blook-?\s?alikes?\b|\bsimilar (?:compan|people|account|firm)|\b(?:find|search|sourc|discover|scrap|prospect)\w*\b.{0,30}\b(?:compan|account|people|person|contact|buyer|lead|prospect|firm|decision)\w*/i;
-/** Steps that work on the record they are given. */
-const WORKS_ON_ONE = /^(?:enrich|look ?up|(?:check )?suppress|write|upsert|update|send|verify|validate|audiences?:|rep task|slack|email|find (?:work |personal )?(?:email|phone|mobile)|create (?:\w+ )?(?:task|record|note))/i;
+/** Such a step can fetch companies too, but its name is no proof of it. */
 const WITHIN = /^(?:code|conditional|merge|delay|message|rep task)$/;
-const GIVEN = /\b(?:audience_(?:segment|scheduled|manual)|csv(?:_upload)?|webhook|manual|clay_table|ad_lead_form|reps_sequence)\b/i;
-/** Whether the workflow finds companies or people beyond its sources. "Maybe" wherever the plan doesn't rule it out. */
+/** Whether the play finds companies or people beyond its sources. No step's name proves that a workflow doesn't: "Look up competitors" does. */
 export function findsMore(dir: string, planFile: string, deliverable: Deliverable): "yes" | "maybe" | "no" {
   // These are their own source: nothing runs after it.
   if (deliverable === "segment" || deliverable === "one_off_search") return "no";
@@ -360,9 +358,7 @@ export function findsMore(dir: string, planFile: string, deliverable: Deliverabl
   const triggers = json(dir, "prereqs.json");
   const types = [...steps.filter((x) => x.kind === "trigger" && x.from === "graph").map((x) => x.text), ...(triggers !== "bad" && Array.isArray(triggers?.triggers) ? triggers.triggers.map((x) => String(record(x)?.type)) : [])];
   if (steps.some((x) => x.kind !== "trigger" && !WITHIN.test(x.kind) && FINDS.test(x.text)) || types.some((x) => /\baction_source_scheduled\b/.test(x)) || origins.some((x) => /^(?:net-new|search)\b/i.test(x))) return "yes";
-  const graph = steps.filter((x) => x.from === "graph");
-  const sure = (x: Step) => (x.kind === "trigger" ? GIVEN.test(x.text) : (WITHIN.test(x.kind) && !FINDS.test(x.text)) || (x.kind === "tool" && WORKS_ON_ONE.test(x.text)));
-  return graph.length > 0 && graph.every(sure) && types.every((x) => GIVEN.test(x)) ? "no" : "maybe";
+  return "maybe";
 }
 
 /** What a play says it aims at, with the answers it points to: "the answer to Q1". */
@@ -443,13 +439,14 @@ const LONG = 100;
 const FOUND = "any companies the workflow finds itself";
 /**
  * A line with what nobody compared, by name. `where`: the file that holds all of the profile's words. Whom a play finds
- * matters more than the list it starts from, so that comes first when it surely finds some.
+ * matters more than the list it starts from, so that comes first when it surely finds some. `words` null: the file they
+ * are in can't be read.
  */
-export function withRest(line: string, words: readonly string[], finds: Standing["finds"], where: string): string {
-  const some = words.slice(0, SHOWN).map((x) => x.replace(/\s+/g, " ")).map((x) => (x.length > LONG ? `"${x.slice(0, LONG)}…"` : `"${x}"`));
-  const more = words.length - some.length;
+export function withRest(line: string, words: readonly string[] | null, finds: Standing["finds"], where: string): string {
+  const some = (words ?? []).slice(0, SHOWN).map((x) => x.replace(/\s+/g, " ")).map((x) => (x.length > LONG ? `"${x.slice(0, LONG)}…"` : `"${x}"`));
+  const more = (words?.length ?? 0) - some.length;
   const cut = more > 0 || some.some((x) => x.endsWith('…"'));
-  const said = some.length ? `${more > 0 ? `${some.join(", ")} and ${more} more` : andList(some)}${cut ? ` (all of it: ${where})` : ""}` : "";
+  const said = some.length ? `${more > 0 ? `${some.join(", ")} and ${more} more` : andList(some)}${cut ? ` (all of it: ${where})` : ""}` : words ? "" : "what the profile rules out";
   const all = [said, ...(finds === "maybe" ? [FOUND] : [])].filter(Boolean);
   const first = finds === "yes";
   return `${first ? `Not checked: ${FOUND}. ` : ""}${line}${all.length ? ` ${first ? "Also not" : "Not"} checked: ${all.join(", and ")}.` : ""}`;

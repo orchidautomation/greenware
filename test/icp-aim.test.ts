@@ -140,7 +140,7 @@ test("each row of the plan's Audiences table has to have a filter gw can read", 
   expect(plan([row("Builders (audseg_in)"), row("Old ones (audseg_out)")], saved)).toEqual({ ...open('audience "Old ones"', "size"), departs: ["it aims at Germany"] });
   expect(plan([row("Builders (audseg_in)"), row("Lost (audseg_gone)"), row("Bare (audseg_bare)")], saved)).toEqual({ ...open('audience "Lost"', "size", "countries"), look: ['audience "Lost"', 'audience "Bare"'] });
   // Two lists in one row are one place to look.
-  expect(line({ "plan.md": table(row("Lost (audseg_g1, audseg_g2)")) + ONE }, { rule: NARROW, deliverable: "workflow" })).toContain("in plan.md yourself. gw can't see which sizes or countries it takes.");
+  expect(line({ "plan.md": table(row("Lost (audseg_g1, audseg_g2)")) }, { rule: NARROW, deliverable: "workflow" })).toContain("in plan.md yourself. gw can't see which sizes or countries it takes.");
   // A source is found by the name it has in both files, and one that arrives with the run has no filter.
   const made = { "prereqs.json": { audiences: [{ name: "[GREENWARE] p: builders", role: "source", filter: cut }] } };
   expect(plan([row("`[GREENWARE] p: builders`", "new")], made)).toEqual(INSIDE);
@@ -173,10 +173,10 @@ test("the play's words only warn: they are quoted as they stand, and never prove
 test("a source beside an inside one is never passed over, whichever file it is in", () => {
   const cut = group("And", SIZE, MOST, US);
   const german = { [WORKSPACE]: facts({ id: "audseg_de", filter: group("And", SIZE, MOST, DE) }) };
-  const at = (rows: string[], files: Record<string, unknown>) => line({ "plan.md": table(...rows) + ONE, ...files }, { answer: "100-1,000 employees, US", rule: NARROW, deliverable: "workflow" });
+  const at = (rows: string[], files: Record<string, unknown>) => line({ "plan.md": table(...rows), ...files }, { answer: "100-1,000 employees, US", rule: NARROW, deliverable: "workflow" });
   const made = (filter: unknown) => ({ name: "New", role: "source", filter });
   const [NEW, OLD] = ["| source | New | audience.source.n | new | 10 | x |", "| source | Germans (audseg_de) | audience.source.g | existing | 10 | x |"];
-  const [OUT, LOOK] = ["Departs from the approved profile (x): it aims at Germany.", (name: string) => `Not fully checked against the approved profile (x): look at audience "${name}" in plan.md yourself. gw can't see which sizes or countries it takes.`];
+  const [OUT, LOOK] = ["Departs from the approved profile (x): it aims at Germany. Not checked: any companies the workflow finds itself.", (name: string) => `Not fully checked against the approved profile (x): look at audience "${name}" in plan.md yourself. gw can't see which sizes or countries it takes. Not checked: any companies the workflow finds itself.`];
   const READ = " Saved audiences as gw read them on 2026-12-01.";
   expect(at([NEW, OLD], { ...german, "prereqs.json": { audiences: [made(cut)] } })).toBe(OUT + READ);
   expect(at([OLD], { ...german, "audiences.json": { roles: [{ role: "source", target: cut }] } })).toBe(OUT + READ);
@@ -188,10 +188,9 @@ test("a source beside an inside one is never passed over, whichever file it is i
   for (const name of ["Closed-won", "Closed-won (audseg_w)", "`audseg_w` (Closed-won)"]) for (const id of [{ id: "audseg_w" }, {}])
     expect(at([`| source | ${name.includes("audseg") ? name : `${name} (audseg_w)`} | audience.source.w | existing | 10 | x |`], { ...again, [WORKSPACE]: facts({ id: "audseg_w", filter: leads }), "prereqs.json": { audiences: [{ ...made(leads), ...id, name }] } })).toBe(LOOK("Closed-won") + READ);
 });
-const ONE = "\n## Graph\n\n| Node | Type | Goes to |\n|---|---|---|\n| audience_scheduled | trigger | Score |\n| Score | code | — |\n";
 
 test("a trigger that names an audience the table doesn't is a source nobody described", () => {
-  const files = (trigger: string, more: Record<string, unknown> = {}) => ({ "plan.md": `${table("| source | Closed-won (audseg_in) | audience.source.w | existing | 10 | x |", "| held | On hold (audseg_h) | audience.held.h | existing | 10 | x |")}\n## Primitives\n\n1. ${trigger}\n2. Code: score.\n${ONE}`, [WORKSPACE]: facts({ id: "audseg_in", filter: group("And", SIZE, MOST, US) }), ...more });
+  const files = (trigger: string, more: Record<string, unknown> = {}) => ({ "plan.md": `${table("| source | Closed-won (audseg_in) | audience.source.w | existing | 10 | x |", "| held | On hold (audseg_h) | audience.held.h | existing | 10 | x |")}\n## Primitives\n\n1. ${trigger}\n2. Code: score.\n`, [WORKSPACE]: facts({ id: "audseg_in", filter: group("And", SIZE, MOST, US) }), ...more });
   const at = (...x: Parameters<typeof files>) => stands(files(...x), { rule: NARROW, deliverable: "workflow" });
   for (const known of ['Trigger: audience_scheduled, weekly, segment "Closed-won".', "Trigger: audience_scheduled on `audseg_in`.", 'Trigger: audience_segment, segment "On hold".', "Trigger: manual."]) expect([known, at(known)]).toEqual([known, INSIDE]);
   for (const [text, name] of [['Trigger: audience_scheduled, weekly, segment "Old leads".', "Old leads"], ["Trigger (audience_segment): `audseg_other`.", "audseg_other"]] as const) expect([text, at(text)]).toEqual([text, open(`audience "${name}", which only a trigger names,`, "size", "countries")]);
@@ -200,6 +199,9 @@ test("a trigger that names an audience the table doesn't is a source nobody desc
 
 const FOUND = "any companies the workflow finds itself";
 const graph = (...steps: Array<[string, string]>) => `\n## Graph\n\n| Node | Type | Goes to |\n|---|---|---|\n${steps.map(([name, kind]) => `| ${name} | ${kind} | — |`).join("\n")}\n`;
+
+/** Steps whose names don't say that they find companies. The first ones do find them. */
+const STEP_NAMES: Array<[string, string]> = [["Look up competitors", "tool"], ["Enrich: top 5 competitors", "tool"], ["Expand seeds", "code"], ["Fetch 25 neighbours per seed over HTTP", "code"], ["Find work email", "tool"], ["Enrich company", "tool"], ["Update account", "tool"], ["Check suppression", "tool"], ["Fit?", "conditional"], ["Rep task: AE", "rep task"]];
 
 test("a play that finds companies itself says first that nobody checked those, and one that may says it too", () => {
   const cut = group("And", SIZE, MOST, US);
@@ -212,12 +214,13 @@ test("a play that finds companies itself says first that nobody checked those, a
   expect(at(graph(["action_source_scheduled", "trigger"], ["Score", "code"]))).toBe(YES);
   expect(at(graph(START, ["Score", "code"]), { origin: "net-new — why not CRM: x" })).toBe(YES);
   // Nothing says so, and nothing rules it out.
-  for (const more of ["", graph(["audience_signal", "trigger"], ["Score", "code"]), graph(START, ["Label it", "agent"]), graph(START, ["route", "subworkflow"]), graph(START, ["Ask the catalog", "tool"]), graph(START, ["Find companies by API", "code"])]) expect([more, at(more)]).toEqual([more, MAYBE]);
+  for (const more of ["", graph(START, ["Score", "code"]), graph(["audience_signal", "trigger"], ["Score", "code"]), graph(START, ["Label it", "agent"]), graph(START, ["route", "subworkflow"]), graph(START, ["Ask the catalog", "tool"]), graph(START, ["Find companies by API", "code"])]) expect([more, at(more)]).toEqual([more, MAYBE]);
   expect(at(graph(START, ["Score", "code"]), { prereqs: { triggers: [{ name: "x", type: "audience_signal" }] } })).toBe(MAYBE);
   for (const deliverable of ["function", "routine"] as const) expect([deliverable, at(graph(START, ["Score", "code"]), { deliverable })]).toEqual([deliverable, MAYBE]);
-  // Every step works on the record it is given; a segment runs nothing at all.
-  expect(at(graph(START, ["Enrich company", "tool"], ["Suppression check", "tool"], ["Find work email", "tool"], ["Fit?", "conditional"], ["Rep task: AE", "rep task"]))).toBe(NO);
-  expect(at("", { deliverable: "segment" })).toBe(NO);
+  // No name proves that a step finds nobody: "Look up competitors" gave the top 5 of each seed.
+  for (const step of STEP_NAMES) expect([step, at(graph(START, step)), at(`\n## Primitives\n\n1. Trigger: manual.\n2. ${step[1] === "code" ? "Code" : "Tool (clay_action)"}: ${step[0]}.\n`)]).toEqual([step, MAYBE, MAYBE]);
+  // Only a segment or a search on its own runs no step at all.
+  for (const deliverable of ["segment", "one_off_search"] as const) expect([deliverable, at("", { deliverable })]).toEqual([deliverable, NO]);
 });
 
 test("what the profile rules out is named in every line, and a source filter that names it departs", () => {
@@ -275,9 +278,9 @@ test("one line: it starts inside only when every source does, warns only when so
     }
     // The table names one source at least; here it is always one inside.
     if (!rows.length) rows.push("| source | Base (audseg_base) | audience.source.base | existing | 10 | x |"), saved.push({ id: "audseg_base", filter: cut.inside });
-    return { ...files, "plan.md": table(...rows) + STEPS[turn % 3], "prereqs.json": { audiences }, [WORKSPACE]: facts(...saved) };
+    return { ...files, "plan.md": table(...rows) + (turn % 3 === 2 ? graph(START, ["Find similar companies", "tool"]) : turn % 3 ? graph(START, STEP_NAMES[turn % STEP_NAMES.length]!) : ""), "prereqs.json": { audiences }, [WORKSPACE]: facts(...saved) };
   };
-  const STEPS = ["", graph(["audience_scheduled", "trigger"], ["Score", "code"]), graph(["audience_scheduled", "trigger"], ["Find similar companies", "tool"])];
+  const START: [string, string] = ["audience_scheduled", "trigger"];
   const ALSO = [[], ["exclude Retail"], ["no a", "no b", "no c", "no d"]];
   const mixes = (length: number): Kind[][] => (length ? mixes(length - 1).flatMap((x) => KINDS.map((k) => [...x, k])) : [[]]);
   const tally: Record<string, number> = {};
@@ -292,8 +295,8 @@ test("one line: it starts inside only when every source does, warns only when so
       const is = /^(?:Starts inside the approved limits|Departs from|May depart from|Not fully checked against)/.exec(main)?.[0] ?? text;
       const checked = kinds.every((k) => k === "inside" || k === "outside");
       const want = kinds.includes("outside") ? "Departs from" : said === "outside" ? "May depart from" : kinds.every((k) => k === "inside") ? "Starts inside the approved limits" : "Not fully checked against";
-      const finds = turn % 3 === 2 || files["plan.md"].includes("net-new") ? "yes" : turn % 3 === 0 ? "maybe" : "no";
-      const named = first === (finds === "yes") && text.includes(FOUND) === (finds !== "no") && also.slice(0, 3).every((x) => text.includes(`"${x}"`)) && text.includes("1 more (all of it: s.md)") === also.length > 3;
+      const finds = turn % 3 === 2 || files["plan.md"].includes("net-new") ? "yes" : "maybe";
+      const named = first === (finds === "yes") && text.includes(FOUND) && also.slice(0, 3).every((x) => text.includes(`"${x}"`)) && text.includes("1 more (all of it: s.md)") === also.length > 3;
       if (is !== want || !named || warn !== (want === "Departs from" || want === "May depart from") || text.toLowerCase().includes("not fully checked") === checked) wrong.push([kinds, said, text]);
       tally[want] = (tally[want] ?? 0) + 1;
     }
@@ -301,5 +304,5 @@ test("one line: it starts inside only when every source does, warns only when so
   expect(wrong).toEqual([]);
   expect(tally).toEqual({ "Starts inside the approved limits": 8, "Departs from": 1320, "May depart from": 340, "Not fully checked against": 672 });
   // A long list is cut, never the count of it.
-  expect(line({ "plan.md": table(...["a", "b", "c", "d", "e"].map((x) => `| source | ${x} | audience.source.${x} | csv: x | 10 | x |`)) + ONE }, { rule: NARROW, deliverable: "workflow" })).toBe('Not fully checked against the approved profile (x): look at audience "a", audience "b" and audience "c" in plan.md and 2 more yourself. gw can\'t see which sizes or countries they take.');
+  expect(line({ "plan.md": table(...["a", "b", "c", "d", "e"].map((x) => `| source | ${x} | audience.source.${x} | csv: x | 10 | x |`)) }, { rule: NARROW, deliverable: "workflow" })).toBe('Not fully checked against the approved profile (x): look at audience "a", audience "b" and audience "c" in plan.md and 2 more yourself. gw can\'t see which sizes or countries they take. Not checked: any companies the workflow finds itself.');
 }, 60_000);

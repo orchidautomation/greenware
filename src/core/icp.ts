@@ -1635,26 +1635,26 @@ function readJsonFile(path: string): unknown {
  * missing or no longer the profile in force.
  */
 export function profileLine(f: Factory, play: PlayState): { text: string; warn: boolean } | null {
-  const unchecked = (why: string) => ({ text: `Not fully checked against the approved profile: ${why}`, warn: false });
   const again = `approve the profile again (gw client icp ${play.client}), then have this play replanned`;
   const dir = playDir(f, play);
   const copy = join(".greenware", "context", "client", APPROVED_FILE);
+  const planFile = join(dir, play.deliverable === "workflow" ? "plan.md" : "spec.md");
+  const where = `clients/${play.client}/standards.md`;
+  /** What the profile says in words, with what it rules out first. */
+  const beyond = (x: ApprovedProfile) => ((all: string[], no: (w: string) => boolean) => [...all.filter(no), ...all.filter((w) => !no(w))])([...new Set([...x.rule.also, ...exclusionsIn(x.how)])], (w) => saysNo(w, x.settled));
+  const uncompared = (why: string, by: ApprovedProfile | null) => ({ text: withRest(`Not fully checked against the approved profile: ${why}.`, by && beyond(by), findsMore(dir, planFile, play.deliverable), where), warn: false });
   let now: ApprovedProfile | null;
   try {
     now = approvedProfile(f, play.client);
   } catch (e) {
     if (!(e instanceof ClientFileError)) throw e;
-    return unchecked(`clients/${play.client}/${e.file} can't be read: line ${e.line} ${e.problem}`);
+    return uncompared(`clients/${play.client}/${e.file} can't be read: line ${e.line} ${e.problem}`.replace(/\.$/, ""), null);
   }
   const read = existsSync(join(dir, copy)) ? Approved.safeParse(readJsonFile(join(dir, copy))) : null;
-  const planFile = join(dir, play.deliverable === "workflow" ? "plan.md" : "spec.md");
-  const where = `clients/${play.client}/standards.md`;
-  const beyond = (x: ApprovedProfile) => [...new Set([...x.rule.also, ...exclusionsIn(x.how)])];
-  const uncompared = (why: string) => ({ text: withRest(`${unchecked(why).text}.`, now ? beyond(now) : [], findsMore(dir, planFile, play.deliverable), where), warn: false });
-  if (read && !read.success) return uncompared(`this play's copy of it can't be read (${join(refString(play), copy)}), so ${now ? "have this play replanned" : again}`);
+  if (read && !read.success) return uncompared(`this play's copy of it can't be read (${join(refString(play), copy)}), so ${now ? "have this play replanned" : again}`, now);
   if (!now) return null;
   const a = inForce(read?.data ?? null, standardsIn(dir));
-  if (a?.sentence !== now.sentence || a.how !== now.how || canonical(a.cut.filter) !== canonical(now.cut.filter)) return uncompared("this play was planned before the profile was last approved, so have it replanned");
+  if (a?.sentence !== now.sentence || a.how !== now.how || canonical(a.cut.filter) !== canonical(now.cut.filter)) return uncompared("this play was planned before the profile was last approved, so have it replanned", now);
   const limits = limitWords(a.rule, a.labels);
   const mapping = existsSync(planFile) ? standardMapping(readFileSync(planFile, "utf8"), ICP_STANDARD) : undefined;
   const answer = loadRequirements(dir)?.requirements.find((x) => x.key === ICP_STANDARD)?.answer ?? "";
