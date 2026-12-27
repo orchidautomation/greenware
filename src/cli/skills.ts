@@ -156,13 +156,24 @@ export function unlinkSkills(o: Pick<SkillFolders, "target">): string[] {
   return names;
 }
 
-const neverLinked = (links: SkillLink[]): boolean => links.every((l) => l.state === "missing" || l.state === "conflict");
+/** Something else's link with a skill's name, to a folder that no longer exists: nobody's own skill, so never fine to keep. */
+function leadsNowhere(l: SkillLink): boolean {
+  if (l.state !== "conflict") return false;
+  try {
+    statSync(l.path);
+    return false;
+  } catch (e) {
+    return errno(e) === "ENOENT";
+  }
+}
+
+const neverLinked = (links: SkillLink[]): boolean => links.every((l) => l.state === "missing" || (l.state === "conflict" && !leadsNowhere(l)));
 const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /**
  * The skill links as one check, for `gw doctor` and `gw skills status`. Never having linked is a note. So is a
- * conflict by itself in `gw doctor`, since a person may keep their own skill there; `gw skills status` passes
- * `conflict: false`, because the skills agents see then aren't all this gw's.
+ * conflict by itself in `gw doctor`, since a person may keep their own skill there, unless it is a link to nothing;
+ * `gw skills status` passes `conflict: false`, because the skills agents see then aren't all this gw's.
  */
 export function skillLinksCheck(o: SkillFolders = skillFolders(), conflict: false | null = null): Check {
   const name = "skills (Codex, OpenCode)";
@@ -175,18 +186,25 @@ export function skillLinksCheck(o: SkillFolders = skillFolders(), conflict: fals
   if (!links.length) return { name, ok: false, detail: `this gw has no skills in ${o.source}`, fix: commented("gw update", "reinstalls Greenware") };
   if (neverLinked(links)) return { name, ok: null, detail: "not linked (optional: only Codex and OpenCode need it)", fix: "gw skills link" };
   const of = (state: SkillLinkState) => links.filter((l) => l.state === state).map((l) => l.name);
-  const conflicts = of("conflict");
-  const yours = conflicts.length ? `${conflicts.join(", ")} in ${o.target} ${conflicts.length === 1 ? "isn't Greenware's, so agents don't see Greenware's skill of that name" : "aren't Greenware's, so agents don't see Greenware's skills of those names"}` : "";
-  // Linking never replaces what is there, so with one in the way it is no fix by itself.
-  const fix = yours ? commented("gw skills link", "after you move or rename what is there") : "gw skills link";
+  const lost = links.filter(leadsNowhere).map((l) => l.name);
+  const own = of("conflict").filter((x) => !lost.includes(x));
+  const one = (names: string[], singular: string, plural: string) => (names.length ? [`${names.join(", ")} in ${o.target} ${names.length === 1 ? singular : plural}`] : []);
+  const taken = [
+    ...one(lost, "is a link to a folder that no longer exists, so agents find no skill of that name", "are links to folders that no longer exist, so agents find no skills of those names"),
+    ...one(own, "isn't Greenware's, so agents don't see Greenware's skill of that name", "aren't Greenware's, so agents don't see Greenware's skills of those names"),
+  ];
   const wrong = [
     [of("missing"), "missing"],
     [of("broken"), "broken"],
     [of("other-install"), "from another Greenware install"],
   ] as const;
   const problems = wrong.filter(([names]) => names.length).map(([names, what]) => `${names.length} ${what} (${names.join(", ")})`);
-  if (problems.length) return { name, ok: false, detail: `${o.target} doesn't match this gw: ${[...problems, yours].filter(Boolean).join("; ")}`, fix };
-  if (yours) return { name, ok: conflict, detail: yours, fix };
+  if (problems.length) {
+    // Linking repairs these right away, and leaves a taken name as it is.
+    const first = taken.length ? `. To use Greenware's version of ${[...lost, ...own].join(", ")} too, move ${lost.length ? "what is there" : "yours"} first` : "";
+    return { name, ok: false, detail: `${o.target} doesn't match this gw: ${[...problems, ...taken].join("; ")}${first}`, fix: "gw skills link" };
+  }
+  if (taken.length) return { name, ok: lost.length ? false : conflict, detail: taken.join("; "), fix: commented("gw skills link", "after you move or rename what is there") };
   return { name, ok: true, detail: `${count(links.length, "skill")} linked in ${o.target}` };
 }
 

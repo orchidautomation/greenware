@@ -128,6 +128,8 @@ gw client refresh acme                       # reads the saved audience
 gw retry acme/lookalikes-01                  # plans again, stops at Gate A
 ```
 
+If Gate A says `plan.md reuses audseg_closedwon45d, which Clay doesn't have in this workspace`, the export is missing in this terminal: export it and approve again ([troubleshooting](/reference/troubleshooting#the-twin-sample-play-is-missing-its-closed-won-audience)).
+
 The twin factory has no holdout data. Gate A lists that, and approving with the command it prints accepts it. Gate B then asks for `--accept-unverified` with a reason, because that holdout never passed. With a real client, import the holdout with `gw client gold` instead.
 
 `gw status` at the end:

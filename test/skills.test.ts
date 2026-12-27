@@ -29,6 +29,12 @@ test("the docs' table of what each skill runs without asking is each skill's own
   }
 });
 
+test("the two skills that work on a client's CLAUDE.md say the same about editing it", () => {
+  const rule = (skill: string) => /Edit `clients\/<id>\/CLAUDE\.md` only for .*? never an edit to this file\./.exec(readFileSync(join(SKILLS, skill, "SKILL.md"), "utf8"))?.[0];
+  expect(rule("greenware-client")).toBeString();
+  expect(rule("greenware-guide")).toBe(rule("greenware-client")!);
+});
+
 test("no skill pre-approves a person-only confirmation: gw client login, suppression or any gw client wildcard", () => {
   for (const skill of readdirSync(SKILLS)) {
     for (const pattern of allowedTools(skill)) {

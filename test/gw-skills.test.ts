@@ -177,13 +177,50 @@ test("a name the user took is a problem for gw skills status once the rest is li
   const { code, json } = gwSkills(["status", "--json"]);
   expect(code).toBe(1);
   expect(json).toMatchObject({ ok: false, linked: true, problems: [{ detail: expect.stringContaining("greenware-idea"), fix }] });
-  // With another one missing too, linking alone doesn't settle it.
+  // With another one missing too, linking repairs that one right away, and the text says how to have both.
   rmSync(join(o.target, "greenware"));
-  expect(skillLinksCheck(o)).toMatchObject({ ok: false, fix });
+  const both = skillLinksCheck(o);
+  expect(both).toMatchObject({ ok: false, fix: "gw skills link" });
+  expect(both.detail).toContain("1 missing (greenware); greenware-idea in ");
+  expect(both.detail).toEndWith(". To use Greenware's version of greenware-idea too, move yours first");
+  expect(gwSkills(["link"]).code).toBe(1);
+  expect(states()).toEqual({ greenware: "linked", "greenware-idea": "conflict", "greenware-inbox": "linked" });
+  expect(skillLinksCheck(o)).toMatchObject({ ok: null, fix });
   // Moved away and linked again, as it says.
   rmSync(join(o.target, "greenware-idea"), { recursive: true });
   expect(gwSkills(["link"]).code).toBe(0);
   expect(gwSkills(["status"]).code).toBe(0);
+});
+
+test("someone else's link to a folder that no longer exists is a failure for gw doctor too, and link leaves it", () => {
+  mkdirSync(join(home, "mine"));
+  mkdirSync(o.target, { recursive: true });
+  symlinkSync(join(home, "mine"), join(o.target, "greenware-idea"));
+  linkSkills(o);
+  expect(skillLinksCheck(o).ok).toBeNull(); // the folder is there: theirs to keep
+  rmSync(join(home, "mine"), { recursive: true });
+  const fix = "gw skills link   # after you move or rename what is there";
+  const check = skillLinksCheck(o);
+  expect(check).toMatchObject({ ok: false, fix });
+  expect(check.detail).toBe(`greenware-idea in ${o.target} is a link to a folder that no longer exists, so agents find no skill of that name`);
+  expect(gwSkills(["status", "--json"])).toMatchObject({ code: 1, json: { ok: false, problems: [{ fix }] } });
+  expect(gwSkills(["link"]).code).toBe(1);
+  expect(readlinkSync(join(o.target, "greenware-idea"))).toBe(join(home, "mine"));
+  // Beside someone's own skill, and beside a missing one.
+  rmSync(join(o.target, "greenware-inbox"));
+  mkdirSync(join(o.target, "greenware-inbox"));
+  expect(skillLinksCheck(o)).toMatchObject({ ok: false, fix });
+  rmSync(join(o.target, "greenware"));
+  expect(skillLinksCheck(o)).toMatchObject({ ok: false, fix: "gw skills link" });
+  expect(skillLinksCheck(o).detail).toEndWith(". To use Greenware's version of greenware-idea, greenware-inbox too, move what is there first");
+  // It fails with none of Greenware's linked as well.
+  unlinkSkills(o);
+  expect(skillLinksCheck(o).ok).toBe(false);
+  // Moved away and linked again, as it says.
+  rmSync(join(o.target, "greenware-idea"));
+  rmSync(join(o.target, "greenware-inbox"), { recursive: true });
+  expect(gwSkills(["link"]).code).toBe(0);
+  expect(skillLinksCheck(o).ok).toBe(true);
 });
 
 test("never having linked is optional, and status --json says every state", () => {

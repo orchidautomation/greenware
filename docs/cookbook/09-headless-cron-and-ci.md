@@ -191,5 +191,5 @@ It can't run your real plays (no secret, no Clay logins, no Claude Code login), 
 | A play says `interrupted · … stopped partway` (`status: running`, `run.state: stale` in `--json`) | The run was killed (reboot, killed job) | Nothing: the next `gw run` goes on with it. `gw resume` does it now for every such play, `gw retry <client>/<play>` for one |
 | `gw run <client>/<play>` exits 4 | Another process (Herdr, a detached run, another cron) is running that play | Wait for it: `gw wait <client>/<play>` |
 | `the factory's signing secret (.greenware/secret) is missing` | A fresh clone of the factory repo | Copy the original secret in, or run from the factory's own machine |
-| `state.json was modified outside the engine (signature mismatch)` | A hand edit of `state.json`, or a clone that made its own secret | Never hand-edit play state; put the original secret in place |
+| `state.json was modified outside the engine, or this factory's .greenware/secret isn't the one that signed it (signature mismatch)` | A hand edit of `state.json`, or a clone that made its own secret | Never hand-edit play state; put the original secret in place |
 | `factory.yaml in … is invalid: runner: Invalid option …` | A hand edit broke a setting; the message names it | Fix that setting, or restore the file from git. Samples are in `~/.greenware/app/examples/factory/` |
