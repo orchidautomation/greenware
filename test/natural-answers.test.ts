@@ -155,7 +155,7 @@ describe("nothing is guessed", () => {
   test("on the plan's options, only a recommendation that is the question's own yes goes through without the plan saying so", () => {
     const one = (question: string, what: string, other = "Something else") => [decision("the-one", question, undefined, ["first-one", what], ["other-one", other])];
     for (const [question, what] of [
-      ["Skip personal emails?", "Skip them"], ["Should we skip personal emails?", "Skip them."], ["Exclude existing customers?", "Exclude them"], ["Hold the sends for review?", "Hold the sends for review"], ["Keep competitors out?", "Keep competitors out"], ["Post it in Slack?", "Yes, in #sales"],
+      ["Skip personal emails?", "Skip them"], ["Should we skip personal emails?", "Skip them."], ["Exclude existing customers?", "Exclude them"], ["Hold the sends for review?", "Hold the sends for review"], ["Keep competitors out?", "Keep competitors out"], ["Skip excluding customers?", "Skip excluding customers"], ["Should we remove blocked domains?", "Remove blocked domains"], ["Post it in Slack?", "Yes, in #sales"],
     ] as const) for (const words of ["yes to all", "1 yes"]) expect([question, words, say(words, one(question, what))]).toEqual([question, words, [`as recommended: ${what}`]]);
     for (const [question, what] of [
       // The opposite of the yes, and it does more.
@@ -163,8 +163,11 @@ describe("nothing is guessed", () => {
       // The verb repeats, and what limits it doesn't.
       ["Email customers only after they opt in?", "Email them"], ["Email customers without consent?", "Email them"], ["Email customers, or skip them?", "Email them"], ["Exclude nobody?", "Exclude them"], ["Exclude customers or partners?", "Exclude them"], ["Don't email customers?", "Email them"], ["Why not email customers?", "Email them"], ["Skip customers? We email 5,000 today.", "Skip them"],
       ["Email fewer contacts?", "Email them"], ["Email less often?", "Email them"], ["Email customers weekly?", "Email them"], ["Email every customer?", "Email them"], ["Email 25 contacts?", "Email them"], ["Email more partners?", "Email them"],
+      // What it is done to already leaves something out.
+      ...["Skip excluding customers?", "Skip the exclusion list?", "Remove suppressed contacts?", "Drop the suppression list?", "Remove skipped accounts?", "Block stopped sequences?", "Remove blocked domains?", "Include opt-outs?", "Email opted-out contacts?"].map((q) => [q, `${q.split(" ")[0]} them`] as const),
+      ["Email contacts outside Europe?", "Email them"], ["Email contacts other than customers?", "Email them"], ["Email contacts apart from customers?", "Email them"], ["Email contacts excluding customers?", "Email them"],
       // A yes with a condition is less than one.
-      ["Skip personal emails?", "Yes, but keep Gmail"], ["Email customers?", "Yes, except in the EU"], ["Email customers?", "Yes, only the US ones"], ["Email customers?", "Yes, if they opted in"], ["Email customers?", "Yes, once legal signs"],
+      ["Skip personal emails?", "Yes, but keep Gmail"], ["Email customers?", "Yes, except in the EU"], ["Email customers?", "Yes, only the US ones"], ["Email customers?", "Yes, excluding the EU"], ["Email customers?", "Yes, outside the EU"], ["Email customers?", "Yes, other than partners"], ["Email customers?", "Yes, apart from partners"], ["Email customers?", "Yes, if they opted in"], ["Email customers?", "Yes, once legal signs"],
       // What a question starts with never spares the look.
       ["What do you think about leaving existing customers out?", "Email all 5,000 customers"], ["How do you feel about leaving existing customers out?", "Email all 5,000 customers"], ["Where do you stand on leaving existing customers out?", "Email all 5,000 customers"], ["What would you say to a cap?", "No limit on sends"],
       ["Which contacts should we leave out?", "Only the opt-outs"], ["Which time zone?", "UTC"], ["To whom does it go?", "The seed AE"], ["How often should it run?", "Daily"],
