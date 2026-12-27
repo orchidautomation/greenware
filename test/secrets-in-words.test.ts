@@ -13,7 +13,7 @@ import { sameWordsAgain } from "../src/cli/shell.ts";
 import { decide } from "../src/core/decisions.ts";
 import { acceptFindings, advance, stopPlay } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory } from "../src/core/factory.ts";
-import { approvalWords, holdRulings, correctReading, decideGate, reopenGate } from "../src/core/gates.ts";
+import { approvalWords, holdRulings, correctReading, reopenGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { SecretError } from "../src/core/secrets.ts";
@@ -24,7 +24,7 @@ import { resolveInterruptedCall } from "../src/core/ledger.ts";
 import { acceptProposedStandards, loadStandards, setStandard } from "../src/core/standards.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, factoryAtGateA } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, factoryAtGateA } from "./helpers.ts";
 
 setDefaultTimeout(90_000);
 
@@ -376,7 +376,9 @@ test("the real commands, on a play that waits for answers and at a gate: nothing
   expect(gw("approve", "acme/p-01", "--gate", "A", "--waive-gold", "<the same words>", "--no-run", "--not-a-secret").code).toBe(1);
   expect(loadPlay(f, { client: "acme", id: "p-01" }).status).toBe("gate");
   told("approve", "acme/p-01", "--gate", "A", "--waive-gold", `${odd} ${KEY}`, "--not-a-secret");
-  expect(gw("approve", "acme/p-01", "--gate", "A", "--waive-gold", odd, "--no-run", "--not-a-secret").said).toContain("Approved Gate A");
+  const again = ["approve", "acme/p-01", "--gate", "A", "--waive-gold", odd, "--no-run", "--not-a-secret"];
+  const yes = /--expect [0-9a-f]{64} --confirm \w+/.exec(gw(...again).said)![0].split(" ");
+  expect(gw(...again, ...yes).said).toContain("Approved Gate A");
   told("stop", "acme/p-01", "--comment", `password: ${PASSWORD}`);
   expect([...holding(f.root, PASSWORD), ...holding(f.root, KEY)]).toEqual([]);
 });

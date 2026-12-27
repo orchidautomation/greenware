@@ -15,7 +15,7 @@ import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { decide } from "../src/core/decisions.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { approvalPath, decideGate, gateReview, isGateApproved, loadApproval, NEEDS_RULING, reopenGate, reviewGate } from "../src/core/gates.ts";
+import { approvalPath, gateReview, isGateApproved, loadApproval, NEEDS_RULING, reopenGate, reviewGate } from "../src/core/gates.ts";
 import { draftSteps } from "../src/core/gate-steps.ts";
 import { inspectRun } from "../src/core/lease.ts";
 import { resolveInterruptedCall } from "../src/core/ledger.ts";
@@ -26,7 +26,7 @@ import { acceptAllDefaults, answerQuestion, loadQuestions, openQuestions } from 
 import type { PlayState } from "../src/core/schemas.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, tempFactory } from "./helpers.ts";
 
 const runner = new ScriptedRunner("lookalikes");
 const ref: PlayRef = { client: "acme", id: "p-01" };

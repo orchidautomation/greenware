@@ -12,7 +12,7 @@ import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, init
 import { cutLine, loadCounts, utc } from "../core/cuts.ts";
 import { type ApprovalComment, decideGate, gateACommand, isGateApproved, pendingRulings, tryReview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
-import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
+import { creditEstimate, creditsShort, othersLine, spentCredits, unknownCost } from "../core/credits.ts";
 import { printable } from "../core/printable.ts";
 import { readinessWarning } from "../core/readiness.ts";
 import { takeOffNeeded } from "../core/play-reps.ts";
@@ -23,17 +23,18 @@ import { nowIso } from "../core/fsutil.ts";
 import { holderName, inspectRun, knownPid, looksSilent } from "../core/lease.ts";
 import type { SilentRun } from "../core/silent.ts";
 import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
-import { boundTo, nextStep } from "../core/next.ts";
+import { boundTo, nextStep, waysOf } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { goesOn, goesOnInTime } from "../core/pick-up.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { resultsLine } from "../core/gate-b-ways.ts";
 import { gateBNeeds, notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { BUILT_GRAPH } from "../core/built-graph.ts";
 import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
 import { ADVISED, splitAdvice } from "../core/advice.ts";
-import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, expectFlag, loadQuestions, markShown, openQuestions, type ReadFrom, takesDefault } from "../core/questions.ts";
+import { acceptAllDefaults, acceptedDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, assumedTitle, changeAssumed, expectFlag, loadQuestions, markShown, openQuestions, type ReadFrom, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
 import { hideSecrets, refuseSecrets, refuseSplitSecret, shownBack, type Vouched, withoutTypedSecrets } from "../core/secrets.ts";
@@ -58,7 +59,7 @@ import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, 
 import { printLine, printRaw, wasRead } from "./raw-output.ts";
 import { bunProcess, carryOn, detachRun, emit, type Io, KEEP_WAITING, landing, leaveWaiting, nextLines, runHere, waitFor } from "./drive.ts";
 import { awaitsClayLogin, diedLongAgo, goesOnByItself, longDead, loginWait, pendingWait, stillInTurn } from "../core/wait-out.ts";
-import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, soundStep, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
+import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, soundStep, runLines, showHeadline, waysLines, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, otherWordCommand, removesClient, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 import { gwClay, shownAnswer } from "./gw-clay.ts";
@@ -192,7 +193,7 @@ Decide
         [--waive-field-budget <token>] [--waive-field-map <token>]
         [--waive-gold '<reason>' | --reuse-waive-gold |
         --accept-unverified '<reason>' | --accept-failed '<reason>']
-        [--ack-no-standards]
+        [--confirm <code>] [--ack-no-standards]
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
         [--expect <gate hash>] [--not-a-secret] [--no-run | --detach] [--json]
       approve a gate (A: plan, B: publishing)
@@ -200,8 +201,11 @@ Decide
       "ship it"), or, at A, rulings on what is open. Anything else approves
       nothing and prints two commands to choose from
       --as-is: approve exactly what the gate shows, now; the words in --comment
-      and the reasons go on record and change nothing. A person's to add, never
-      an agent's
+      go on record and change nothing. A person's to add, never an agent's
+      A reason in your own words limits and delays nothing. It approves nothing
+      the first time: gw shows it back with the command that is your yes to
+      exactly those words, which holds --confirm <code>. The reason in a command
+      gw prints needs no second yes
       When the planner asked for rulings (needs-ruling.md) or a requirement is
       blocked, --comment '<your rulings>' is required and goes to Build: one
       per line (or ; between them), each starting with its number or key
@@ -722,16 +726,17 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const gateA = play.stage === "gate_a" ? tryReview(f, ref, "A") : null;
   const gateB = play.stage === "gate_b" ? tryReview(f, ref, "B") : null;
   const found = boundTo(forReader(nextStep(f, play, run)), (gateA ?? gateB)?.hash);
-  const next = !replan && gateA?.list && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(play, gateA.list.asks, gateA.hash) } : found;
+  const next = !replan && gateA?.list && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(f, play, gateA.list.asks, gateA.hash) } : found;
   say(bold(oneLine(showHeadline(play, width, replan, run, gateBNeeds(f, play)?.short))));
   // What was confirmed on real records, before anything else about a play at Gate B (ORCHID-782).
   const confirmed = play.stage === "gate_b" ? confirmedOpening(f, play) : [];
   if (confirmed.length) say(yellow(block(confirmed.join(" "), "")));
   say("");
   // The next step's own approval, with every flag this gate asks for: a bare one would be refused as pasted.
-  const approval = [next, ...(next.alternatives ?? [])].find((n) => n.command?.startsWith("gw approve "))?.command;
+  const approval = next.command?.startsWith("gw approve ") ? next.command : undefined;
+  const ways = waysOf(next);
   const priced = creditEstimate(f, play);
-  const estimate = priced?.source === "draft" ? `${creditsShort(priced)} estimated` : creditsShort(priced);
+  const estimate = priced?.total == null ? unknownCost(f, play, priced) : priced.source === "draft" ? `${creditsShort(priced)} estimated` : creditsShort(priced);
   const spent = spentCredits(f, play);
   const others = othersLine(f, play);
   const stamp = builtByStamp(play);
@@ -781,8 +786,9 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const assumed = assumedAnswers(loadQuestions(f, ref));
   const change = changeAssumed(f, play);
   if (assumed.length && change) {
-    say(`\n${bold("assumed answers")} ${dim("(defaults and the agent's own answers; you typed none of these):")}`);
-    for (const x of assumed) say(block(assumedLine(x), "  "));
+    const took = acceptedDefaults(f, ref);
+    say(`\n${bold("assumed answers")} ${dim(`(${assumedTitle(took)}):`)}`);
+    for (const x of assumed) say(block(assumedLine(x, took), "  "));
     markShown(f, ref, assumed);
     say(dim(`  change one: ${change}`));
   }
@@ -811,6 +817,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     if (gateB) {
       say(dim(`gate B hash ${gateB.hash}`));
       if (!replan && approval) say(dim(`approve with: ${forPerson(approval)}`));
+      if (!replan && ways.length) for (const l of waysLines(ways, width, "to approve:")) say(dim(l));
     }
     for (const l of gateReviewLines(f, play, "B", gateB)) say(block(l.text, "  "));
   } else if (existsSync(join(playDir(f, ref), "published.json"))) {
@@ -818,6 +825,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     const owed = [...owedLines(f, play), ...laterLines(f, play)];
     if (owed.length) say("");
     for (const l of owed) say(block(l.text, l.tone === "heading" ? "" : "  "));
+    if (play.status === "done") for (const c of next.results ?? []) say(`\n${resultsLine(c, true)}`);
   }
   if (play.stage !== "gate_b") for (const l of repsChangedLines(f, play)) say(`\n${yellow(block(l.text, ""))}`);
   // The detail: the engine's full words (status, validator errors, why this next step), for reading, not scanning.
@@ -831,11 +839,12 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     for (const e of last.errors) detail.push(...wrap(oneLine(`error: ${e}`), width, "    "));
   }
   if (next.reason) detail.push(...wrap(oneLine(`why this next step: ${next.reason}`), width, "  "));
-  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
+  for (const a of next.alternatives ?? []) if (a.command && !ways.includes(a)) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
   if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
   if (next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
   const step = humanNext(play, next, "review");
   if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
+  if (ways.length) for (const l of waysLines(ways, width)) say(l);
   // Last: only a review that was printed to its end counts as shown.
   if (wasRead(1)) (gateA ?? gateB)?.printed();
   return 0;
@@ -1703,8 +1712,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       markShown(f, ref, q.questions);
       io.print("");
       if (open.length && soundStep(f, play).action !== "repair") {
-        io.print(dim(`  or take every default: gw answer ${r} --defaults${expectFlag(f, ref, q)}`));
-        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"${expectFlag(f, ref, q)}` }, width));
+        // The command that settles the visit; one question at a time is the other way (ORCHID-793).
+        const [each, id] = open.length === 1 ? ["it", open[0]!.id] : ["each", "<Qn>"];
+        io.print(dim(`  answer ${each} in your own words: gw answer ${r} ${id} "<your answer>"${expectFlag(f, ref, q)}`));
+        io.print(dim("  or take every default:"));
+        io.print(fittedNext({ command: `gw answer ${r} --defaults${expectFlag(f, ref, q)}` }, width));
       } else {
         const step = humanNext(play, soundStep(f, play));
         if (step) io.print(fittedNext(step, width));
@@ -1819,9 +1831,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       let covered: string | undefined;
       let ledger: string[] | undefined;
       try {
-        const { asPerson } = await import("./person.ts");
-        const decided = await asPerson((agreed) => decideGate(f, ref, {
-          agreed,
+        const { asPerson, withReason } = await import("./person.ts");
+        const decided = await withReason((yes) => asPerson((agreed) => decideGate(f, ref, {
           gate,
           decision: cmd === "approve" ? "approved" : "rejected",
           comment: p.str("comment"),
@@ -1830,6 +1841,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           waiveFieldMap: cmd === "approve" ? p.str("waive-field-map") : undefined,
           approveReplan: cmd === "reject" && p.bool("approve"),
           asIs: p.bool("as-is"),
+          confirmed: cmd === "approve" ? p.str("confirm") : undefined,
           to: cmd === "reject" ? p.str("to") : undefined,
           rows: cmd === "reject" && p.str("rows") !== undefined ? p.str("rows")!.split(",").map((x) => x.trim()) : undefined,
           waiveGold: cmd === "approve" ? (p.bool("reuse-waive-gold") ? "" : p.str("waive-gold")) : undefined,
@@ -1850,7 +1862,9 @@ async function main(argv: string[], io: Io): Promise<number> {
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
           expectedArtifactHash: cmd === "approve" ? p.str("expect") : undefined,
           readFrom: cmd === "reject" ? readFrom(p.str("expect"), gate) : undefined,
-        }));
+          ...yes,
+          agreed,
+        })));
         if (!decided) return 1;
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
@@ -2127,7 +2141,8 @@ async function printToEnd(client: string, lines: readonly string[], send: string
 async function sheetSince(f: Factory, cid: string): Promise<void> {
   const { cutShortSays, offerSheetOnce, recordShown, refreshSheet } = await import("../core/client-sheet.ts");
   const { dim, nextCommand, termWidth } = await import("./format.ts");
-  const { sheet, changes, grown } = await refreshSheet(f, cid);
+  const { showReading } = await import("./progress.ts");
+  const { sheet, changes, grown } = await showReading(`${cid}'s Clay`, () => refreshSheet(f, cid));
   const unread = [...sheet.gaps, ...sheet.unread].filter((g) => g.why.includes("couldn't read"));
   if (sheet.interrupted) {
     console.log(wrapHanging(`! ${cutShortSays(sheet.interrupted)}`, termWidth()).join("\n"));
@@ -2403,7 +2418,8 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "refresh") {
     const { audiencesNote, refreshWorkspace } = await import("../core/workspace.ts");
-    const w = await refreshWorkspace(f, cid);
+    const { showReading } = await import("./progress.ts");
+    const w = await showReading(`${cid}'s Clay`, () => refreshWorkspace(f, cid));
     const n = (o: Record<string, unknown[]>) => Object.values(o).reduce((a, x) => a + x.length, 0);
     const note = audiencesNote(w);
     if (note) {

@@ -33,6 +33,8 @@ const REASONS: readonly [RegExp, string][] = [
   [/^if they have one: /, "if you have one: "],
   [/: show the user both \(gw show\), and run this only if they keep the old one for this plan\. To have the new one created instead, they delete the old one \(/, ": look at both (gw show), and run this only to keep the old one for this plan. To have the new one created instead, delete the old one ("],
   [/^tell the user what still needs them, because /, "what still needs you, because "],
+  [/, and which one is the user's choice: gw recommends neither$/, ", and which one is your choice: gw recommends neither"],
+  [/: the user gives the value of each, and then Build/, ": give the value of each, and then Build"],
   [/Gate B is the user's decision \((.*?)\): show them the engine's verdicts/, "Gate B is your decision ($1): review the engine's verdicts"],
   [/; tell them (.*?) didn't stop the play because an earlier ruling of theirs covers (\S+) \(gw show has each with that ruling\), and ask whether it still holds/, "; $1 didn't stop the play because an earlier ruling of yours covers $2 (gw show has each with that ruling): check that it still holds"],
   [/^only if the user says to publish without /, "only to publish without "],
@@ -42,7 +44,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/\. Gate B can't be approved on this draft: with the user's OK, Build puts (.*?) in and Verify tests /, ". Gate B can't be approved on this draft: this has Build put $1 in and Verify test "],
   [/; the plan doesn't say whether it brings a value back, so ask them: --value '<their answer>' if it does/g, "; the plan doesn't say whether it brings a value back: add --value '<your answer>' if it does"],
   [/publishing requires the user's explicit --ack-no-standards/, "publishing requires your explicit --ack-no-standards"],
-  [/; also tell them (.*?) stays published next to the new workflow \(Greenware can't unpublish\): they unpublish in Clay first, or name it in --ack-live \(never on their behalf\)/, "; $1 stays published next to the new workflow (Greenware can't unpublish): unpublish it in Clay first, or name it in --ack-live to keep it"],
+  [/; also tell them (.*?) stays published next to the new workflow \(Greenware can't unpublish\): they unpublish in Clay first, or keep it, which --ack-live records \(never on their behalf\)/, "; $1 stays published next to the new workflow (Greenware can't unpublish): unpublish it in Clay first, or keep it, which --ack-live records"],
   [/^revise the contract with their ruling/, "revise the contract with your ruling"],
   [/\. The user decides whether to give Build/, ". You decide whether to give Build"],
   [/^the user rules that every needs-a-human finding must be fixed/, "rule that every needs-a-human finding must be fixed"],
@@ -83,7 +85,6 @@ const COMMANDS: readonly [RegExp, string][] = [
   [/<the user's>/g, "<yours>"],
   [/, only if the user approved it>/g, ", only if you approve it>"],
   [/, once the user has seen it>/g, ", once you have read it>"],
-  [/, only if the user keeps it live>/g, ", only if you keep it live>"],
 ];
 
 const reword = (text: string, rules: readonly [RegExp, string][]) => rules.reduce((t, [from, to]) => t.replace(from, to), text);

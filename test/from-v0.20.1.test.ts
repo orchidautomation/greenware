@@ -15,7 +15,7 @@ import { FIX_DOES, printDoctor } from "../src/cli/doctor.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { inFlightReplans, planNeverLive } from "../src/core/gate-replan.ts";
-import { decideGate, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { loadApproval, reopenGate } from "../src/core/gates.ts";
 import { nextStep, waysNamed } from "../src/core/next.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -24,7 +24,7 @@ import { publishStop, recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { StageContext } from "../src/runner/types.ts";
 import { loadBoard } from "../src/tui/model.ts";
-import { approveShown, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, approveShown, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 import { olderPlan } from "./settings-play.ts";
 
 setDefaultTimeout(60_000);
@@ -143,13 +143,14 @@ describe("approved at Gate B with a to-do for launch still open", () => {
   test("Publish waits, names only commands that work there, and publishes once the to-do is done", async () => {
     await approvedWith(channel);
     expect(recheck()).toEqual([{ ref: "acme/old", where: "ready at Publish", summary: "still needs you before it publishes", command: "gw todo done acme/old slack.channel", todo: true, checks: [expect.stringContaining("slack.channel (Create the Slack channel the summary goes to; the plan doesn't say whether it brings a value back")] }]);
-    for (const _ of [1, 2]) {
+    for (const time of [1, 2]) {
       const said = await stop();
       expect(said).toContain("gw todo done acme/old slack.channel. Then gw retry acme/old. To publish without slack.channel instead, go back to Gate B and approve there with --ack-todo slack.channel: " + WITHOUT);
       expect(said).not.toContain("or publish without it: --ack-todo");
       const next = nextStep(t.f, now());
       expect(next).toMatchObject({ action: "record_todo", command: "gw todo done acme/old slack.channel", needsHuman: true });
-      expect(next.alternatives!.map((a) => a.command)).toEqual(["gw retry acme/old", WITHOUT]);
+      // Stopped the same way again, it can also be left there (same-stop.ts).
+      expect(next.alternatives!.map((a) => a.command)).toEqual(["gw retry acme/old", WITHOUT, ...(time === 2 ? ['gw stop acme/old --comment "<why>"'] : [])]);
       resetForRetry(t.f, ref); // a retry stops there again, and says the same
     }
     await stop();

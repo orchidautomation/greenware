@@ -532,13 +532,25 @@ test("a lookalike play that reads its size band and countries off the companies 
   expect([wider.missed, wider.wrong.filter((w) => ["off_profile", "unrelated"].includes(w.reason))]).toEqual([[], []]);
 });
 
-test("a condition whose answer turns on blanks is refused with a way to say which is meant, and answered once it does", () => {
+test("a blank text field counts as another value in each spelling live Clay takes, and `not in (…)` is refused in Clay's own words", () => {
   const all = total("companies");
   const blank = where("companies", "audf_experiment is_null").length;
   const control = where("companies", 'audf_experiment = "control"').length;
-  const people = 'account.audf_experiment != "control"';
-  for (const [entity, condition] of [["companies", 'audf_experiment != "control"'], ["companies", 'audf_experiment not in ("control")'], ["companies", 'not audf_experiment = "control"'], ["companies", 'not (country = "Germany" or audf_experiment = "control")'], ["people", people]] as const) {
-    const r = clay("audiences", "records", "search-count", "--query", `count from ${entity} where ${condition}`);
+  expect(blank).toBeGreaterThan(0);
+  for (const condition of ['audf_experiment != "control"', 'audf_experiment not_in ("control")', 'not (audf_experiment in ("control"))', 'not audf_experiment in ("control")', 'not audf_experiment = "control"']) {
+    expect([condition, count("companies", condition)]).toEqual([condition, all - control]);
+    expect([condition, where("companies", condition).length]).toEqual([condition, all - control]);
+  }
+  expect(count("people", 'account.audf_experiment != "control"')).toBe(total("people") - count("people", 'account.audf_experiment = "control"'));
+  // Seen in live Clay (CLI 1.39.0): exit 2, validation_error and these words, with the place of the NOT.
+  for (const [command, query, col] of [["search-count", 'count from companies where industry not in ("x")', 37], ["search-ids", 'select from companies where country = "Germany" and audf_experiment not in ("control")', 69]] as const) {
+    const r = clay("audiences", "records", command, "--query", query);
+    expect([r.code, r.error?.code, r.error?.message]).toEqual([2, "validation_error", `Search DSL parse error: Expected comparison operator but got NOT (at line 1, col ${col})`]);
+  }
+  expect(clay("audiences", "records", "search-count", "--query", 'count from companies\nwhere opportunities.exists(stage not in ("x"))').error?.message).toContain("got NOT (at line 2, col 34)");
+  // What wasn't checked in live Clay stays refused, with a way to say which is meant.
+  for (const condition of ['not audf_experiment contains "cont"', 'not (country = "Germany" or audf_experiment starts_with "cont")']) {
+    const r = clay("audiences", "records", "search-count", "--query", `count from companies where ${condition}`);
     expect([condition, r.code, r.error?.message.includes("audf_experiment is_null or"), r.error?.message.includes("is blank on")]).toEqual([condition, 80, true, true]);
   }
   expect(count("companies", 'audf_experiment is_null or audf_experiment != "control"')).toBe(all - control);
@@ -551,6 +563,36 @@ test("a condition whose answer turns on blanks is refused with a way to say whic
   for (const operator of ["NotEqual", "NotContain"]) expect(filtered("And", leaf(operator, "control")).error?.code).toBe("twin_unsupported");
   expect(filtered("Or", leaf("Empty"), leaf("NotEqual", "control")).json.count).toBe(all - control);
   expect(filtered("And", leaf("NotEmpty"), leaf("NotEqual", "control")).json.count).toBe(all - control - blank);
+});
+
+test("on a yes/no field a stored no and a blank are one, in counts, ids, saved audiences and filters, as in live Clay", () => {
+  const { people } = realisticWorld().records;
+  const stored = (v: unknown) => people.filter((p) => (p.fields.audf_opt_out ?? null) === v).map((p) => p.id);
+  const [yes, no, none] = [stored(true), stored(false), stored(null)];
+  for (const x of [yes, no, none]) expect(x.length).toBeGreaterThan(0);
+  const rest = people.map((p) => p.id).filter((id) => !yes.includes(id));
+  for (const condition of ["audf_opt_out = false", "audf_opt_out != true", "audf_opt_out is_null", "not audf_opt_out = true", "not audf_opt_out is_not_null"]) expect([condition, where("people", condition), count("people", condition)]).toEqual([condition, rest, rest.length]);
+  for (const condition of ["audf_opt_out = true", "audf_opt_out is_not_null", "audf_opt_out != false", "not audf_opt_out = false"]) expect([condition, where("people", condition)]).toEqual([condition, yes]);
+  // Records hold a stored no, and "a no that is filled in" finds none of them.
+  expect(count("people", "audf_opt_out = false and audf_opt_out is_not_null")).toBe(0);
+  const flag = (operator: string, more: object = {}) => ({ type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "audf_opt_out", dataPath: ["contact_entity_field_values", "field", "audf_opt_out"], operator, entityType: "CONTACT", ...more }] });
+  const filtered = (filter: object) => clay("audiences", "records", "search-ids", "--entity-type", "people", "--limit", "10000", "--filter", JSON.stringify(filter)).json.data;
+  for (const [ids, ...filters] of [[yes, flag("True"), flag("NotEmpty"), flag("Equal", { value: true }), flag("NotEqual", { value: null })], [rest, flag("False"), flag("Empty"), flag("NotEqual", { value: true }), flag("Equal", { value: null })]] as const) for (const f of filters) expect([f, filtered(f)]).toEqual([f, [...ids]]);
+  const saved = clay("audiences", "create", "--name", "[GREENWARE] not opted out", "--entity-type", "people", "--filter", JSON.stringify(flag("False"))).json;
+  const kept = clay("audiences", "get", saved.id).json.filter;
+  expect(clay("audiences", "records", "search-count", "--entity-type", "people", "--filter", JSON.stringify(kept)).json.count).toBe(rest.length);
+  // The CRM's own flags on a deal are yes/no fields too.
+  expect(count("opportunities", "is_won = false")).toBe(count("opportunities", "is_won is_null"));
+  expect(count("opportunities", "is_won = false and is_won is_not_null")).toBe(0);
+});
+
+test("a date filter leaves the blank ones to Empty: After and Before add up to NotEmpty", () => {
+  const { people } = realisticWorld().records;
+  const by = (operator: string, value?: string) => clay("audiences", "records", "search-count", "--entity-type", "people", "--filter", JSON.stringify({ type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "audf_requested", dataPath: ["contact_entity_field_values", "field", "audf_requested"], operator, ...(value ? { value } : {}), entityType: "CONTACT" }] })).json.count as number;
+  const day = "2020-01-01T00:00:01Z";
+  expect(by("After", day) + by("Before", day)).toBe(by("NotEmpty"));
+  expect(by("NotEmpty") + by("Empty")).toBe(people.length);
+  expect(by("Empty")).toBeGreaterThan(0);
 });
 
 test("comparing a field with a value of another type is refused, never a silent zero", () => {
@@ -597,17 +639,18 @@ test("a damaged state file stops the calls that read it, and no other", () => {
 test("a negative condition on a deal field that is blank on some deals is answered in the forms its refusal names", () => {
   const lost = 'stage = "Closed Lost" and opportunity_type = "New Business"';
   const deals = (condition: string) => count("opportunities", condition);
-  const refusal = clay("audiences", "records", "search-count", "--query", 'count from companies where opportunities.exists(loss_reason != "Company closed down")').error?.message;
+  const refusal = clay("audiences", "records", "search-count", "--query", 'count from companies where opportunities.exists(not loss_reason contains "Company closed down")').error?.message;
   expect(refusal).toMatch(/"loss_reason" is blank on some records.*\(loss_reason is_null or …\).*\(loss_reason is_not_null and …\).*inside the same exists/);
-  const all = deals("is_closed is_not_null");
+  const all = clay("audiences", "records", "search-count", "--query", "count from opportunities").json.count as number;
   const gone = deals('loss_reason = "Company closed down"');
   const none = deals("loss_reason is_null");
   expect(gone * none).toBeGreaterThan(0);
   expect(deals('loss_reason is_null or loss_reason != "Company closed down"')).toBe(all - gone);
   expect(deals('loss_reason is_not_null and loss_reason != "Company closed down"')).toBe(all - gone - none);
   expect(deals('loss_reason is_not_null and not loss_reason = "Company closed down"')).toBe(all - gone - none);
-  expect(deals('loss_reason is_not_null and loss_reason not in ("Company closed down")')).toBe(all - gone - none);
-  for (const condition of ['loss_reason != "x"', 'not loss_reason = "x"', 'loss_reason not in ("x")']) expect([condition, clay("audiences", "records", "search-count", "--query", `count from opportunities where ${condition}`).code]).toEqual([condition, 80]);
+  expect(deals('loss_reason is_not_null and loss_reason not_in ("Company closed down")')).toBe(all - gone - none);
+  for (const condition of ['loss_reason != "Company closed down"', 'not loss_reason = "Company closed down"', 'loss_reason not_in ("Company closed down")', 'not (loss_reason in ("Company closed down"))']) expect([condition, deals(condition)]).toEqual([condition, all - gone]);
+  expect(clay("audiences", "records", "search-count", "--query", 'count from opportunities where not loss_reason contains "x"').code).toBe(80);
 
   const leaf = (key: string, operator: string, value?: string) => ({ type: "BinOp", key, dataPath: ["opportunity", "field", key], operator, ...(value ? { value } : {}), entityType: "CUSTOM" });
   const filtered = (combinationMode: string, ...items: object[]) => clay("audiences", "records", "search-ids", "--entity-type", "companies", "--limit", "10000", "--filter", JSON.stringify({ type: "GroupOp", combinationMode, items }));
