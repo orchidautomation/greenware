@@ -62,6 +62,8 @@ const REASONS: readonly [RegExp, string][] = [
   [/\. Only the user can decide it, in Clay: once they have, retry goes on/, ". Only you can decide it, in Clay: once you have, retry goes on"],
   [/: the user fixes that in Clay first, then retry publishes/, ": fix that in Clay first, then retry publishes"],
   [/, and the user is asked at Gate B again/, ", and you're asked at Gate B again"],
+  [/and a retry stops here again: the user reopens Gate B, and /, "and a retry stops here again: reopen Gate B, and "],
+  [/: once the user knows it no longer runs, they delete (\S+), then retry publishes/, ": once you know it no longer runs, delete $1, then retry publishes"],
   [/; starting a fresh loop budget is the user's call/, "; starting a fresh loop budget is your call"],
   [/: ask which client it is for before running it$/, ": settle which client it is for"],
   [/^a person stopped it /, "it was stopped "],

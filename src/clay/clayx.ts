@@ -82,7 +82,7 @@ export class WorkspaceSharedError extends FactoryError {
 /** Throws ClayUnavailableError when a failed call was a transport failure; returns normally for anything the caller should score as a validation problem. */
 export function throwIfClayUnavailable(r: Pick<ClayCallResult, "exitCode" | "stderr" | "classified">): void {
   const passing = clayPassing(r);
-  if (!passing && !UNAVAILABLE_EXITS.has(r.exitCode)) return;
+  if (!passing && !isClayUnavailableExit(r.exitCode)) return;
   throw new ClayUnavailableError(`clay ${r.classified.path.join(" ")} failed (exit ${r.exitCode}): ${r.stderr.trim()}`, passing);
 }
 
@@ -2814,8 +2814,16 @@ function audienceUpdateDenial(o: ClayCallOptions, args: string[], help: boolean)
 }
 
 export function clayx(args: string[], o: ClayCallOptions): ClayCallResult {
-  return withSpendLease(args, o);
+  const r = withSpendLease(args, o);
+  if (r.exitCode !== 0 && (isClayUnavailableExit(r.exitCode) || clayPassing(r))) unanswered++;
+  return r;
 }
+let unanswered = 0;
+/**
+ * How many of this process's calls Clay gave no answer to. A check made of many reads says in its own words what it
+ * couldn't read; a caller that sees this go up knows that those words say nothing about the draft or the numbers.
+ */
+export const unansweredCalls = (): number => unanswered;
 
 /**
  * One spend call of a play at a time, from its check to its metering: two that both read the same room could otherwise
