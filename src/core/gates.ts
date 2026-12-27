@@ -620,7 +620,8 @@ export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings 
     ...data.map((d): OpenDecision => ({
       name: d.name,
       question: `${short(d.question)}${d.settles ? ` (settles ${d.settles.key}: ${short(d.settles.need)})` : ""}`,
-      recommendation: d.pick && short(d.pick.what),
+      // Never cut short: `all as recommended` on this list says yes to exactly this text.
+      recommendation: d.pick && d.pick.what,
       follow: d.follow,
       asked: true,
       keys: [...(d.id && d.typed && canName(d.id) ? [d.id] : []), ...(d.settles ? [d.settles.key] : [])],
@@ -1302,6 +1303,8 @@ function readerOf(state: PlayState, pending: PendingRulings, open: OpenDecision[
 
 /** `all as recommended` answers every decision with a recommendation; `rest as recommended` only what has no answer of its own. */
 const REST_ONLY = /\b(?:rest|others?|else)\b/i;
+/** The words gw's own command takes every recommendation with (rulingsFor). */
+const AS_PRINTED = /^(?:all|rest) as recommended$/i;
 /** The decisions a text answers, each by one name: a question and the blocked requirement it is about are the same one. */
 function answersFor(said: Said | null, open: OpenDecision[]): string[] {
   if (!said) return [];
@@ -1341,9 +1344,10 @@ function clashes(typed: { text: string; said: Said | null }[], open: OpenDecisio
  * `rest`, never a guess. So is a ruling that asks for a wait ("1: yes, once legal signs"), which no approval can keep,
  * unless the person said `--as-is`. So is one that settles nothing ("1: ?", "1: ask the client"), or two that differ on
  * one decision, whatever they said: `--as-is` answers nothing that is open. `signed`: words an approval already holds,
- * where the last answer is the one it was given on.
+ * where the last answer is the one it was given on. `onReview`: the approval names the review it is for (`--expect`), which
+ * shows each recommendation whole, so taking all of them in gw's own words is a yes to those texts, whatever they say.
  */
-function sortWords(state: PlayState, words: string, pending: PendingRulings, open: OpenDecision[], asIs: GateDecision["asIs"] = false, signed = false): SortedWords {
+function sortWords(state: PlayState, words: string, pending: PendingRulings, open: OpenDecision[], asIs: GateDecision["asIs"] = false, signed = false, onReview = false): SortedWords {
   const byName = new Map(open.map((d) => [d.name, d]));
   const read = readerOf(state, pending, open);
   const every = linesOf(words).flatMap((line) => answersIn(line, open).map((text) => ({ text, said: read(text), stands: letStand(asIs, line), plain: plainAnswer(line, open) !== null })));
@@ -1453,7 +1457,7 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
         showBack(`${d.name} as recommended`, [d.name]);
         continue;
       }
-      const to = given[restAt]!.stands || !d.options ? null : answerTo(d, open, "as recommended");
+      const to = given[restAt]!.stands || !d.options || (onReview && AS_PRINTED.test(given[restAt]!.text)) ? null : answerTo(d, open, "as recommended");
       if (typeof to === "object" && to && "pick" in to && to.unsure) showBack(`${d.name} as recommended`, [d.name]);
       else (holder.set(d.name, restAt), given[restAt]!.names.push(d.name));
     }
@@ -1532,13 +1536,14 @@ function besideGold(f: Factory, state: PlayState, gate: "A" | "B", e: WordsRefus
   const commands = e.message.slice(e.why.length + 1);
   if (without.length) return new WordsRefused(e.why, commands, typed, e.canStand, { ...e.parts, settled: [...without, ...e.parts.settled], means: [goldMeans(ids), ...e.parts.means] }, e.isReason);
   if (!ids.length || flags.waiveGold || holdoutsDecision(f, state.client)) return e;
+  // Said only beside words that are neither a yes nor a ruling: those could be about this data, and others are not.
+  const about = e.parts.left.filter((line) => !numberedAs(line));
+  if (!about.length || about.length < e.parts.left.length || e.parts.asked.length) return e;
   const parts = { ...e.parts, noGold: true };
   const why = `${e.why}${e.why.endsWith("\n") ? "" : " "}${aboutGold(ids)}`;
-  // Words that are, or could be, a ruling are not about this data.
-  const about = e.parts.left.filter((line) => !numberedAs(line));
-  if (!about.length || about.length < e.parts.left.length || e.parts.asked.length) return new WordsRefused(why, commands, e.words, e.canStand, parts, e.isReason);
   const open = openDecisions(f, state).filter((d) => e.parts.open.includes(d.name));
-  const comment = [...e.parts.settled, ...open.map((d) => `${d.name}: ${d.follow ? "as recommended" : "<your ruling>"}`)].join("\n");
+  const own = open.filter((d) => !d.follow).map((d) => `${d.name}: <your ruling>`);
+  const comment = [...e.parts.settled, ...own, ...(open.length > own.length ? [`${e.parts.settled.length || own.length ? "rest" : "all"} as recommended`] : [])].join("\n");
   const go = approveCommand(f, state, "A", { ...withMissingConsents(f, state, "A", flags).flags, waiveGold: WITHOUT_RESULTS }, comment || undefined, flags.asIs === true);
   return new WordsRefused(why, `${commands} If you have no past results to check the play against, this goes ahead without them: ${go}`, e.words, e.canStand, parts, e.isReason);
 }
@@ -1558,7 +1563,7 @@ function readApproval(f: Factory, state: PlayState, gate: "A" | "B", comment: st
   const yes = !words || isGateYes(words, gate);
   const sort = (pending: PendingRulings, maybe: OpenDecision[] = []): SortedWords & { open: OpenDecision[] } => {
     const open = gate === "A" ? [...openDecisions(f, state, pending), ...maybe] : [];
-    const sorted = sortWords(state, yes ? "" : words, pending, open, flags.asIs);
+    const sorted = sortWords(state, yes ? "" : words, pending, open, flags.asIs, false, flags.expectedArtifactHash !== undefined);
     if (sorted.unsettled.length || sorted.refused.length) throw besideGold(f, state, gate, wordsRefused(f, state, gate, words, sorted, open, pending, flags), typed, without, flags);
     return { ...sorted, open };
   };

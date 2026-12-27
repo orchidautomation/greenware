@@ -2233,7 +2233,7 @@ Your answer to one of the plan's decisions isn't an option's name or `as recomme
 
 `yes → "…" (the recommended option …)` or `(not the recommended option …)` is the same for a plain yes. It goes through at once only when the plan says a yes means the option it recommends. Otherwise the option can say the opposite of what you meant. Read it, then run the command, or type the name of the one you want.
 
-`(this builds this version, whatever its text says)` means the option you picked, or the recommendation you took, has a text that could mean a no, a wait or a condition. Picking it starts Build all the same. If the text only describes what the workflow does ("Send only after the lead has a verified email"), run the command. If you meant to wait, leave the gate open.
+`(this builds this version, whatever its text says)` means the option you picked, or the recommendation you took, has a text that could mean a no, a wait or a condition. Picking it starts Build all the same. If the text only describes what the workflow does ("Send only after the lead has a verified email"), run the command. If you meant to wait, leave the gate open. The command `gw show` prints, with `--comment 'all as recommended'` and its `--expect`, goes through at once: the screen it stands under shows every recommendation in full.
 
 The command ends in `--expect <hash> --as-is`. If it says `Gate A changed since you reviewed it`, the plan changed in between: read it again with `gw show`.
 

@@ -286,7 +286,7 @@ test("a live play with a damaged state.json or prereqs.json is named as not comp
         return "";
       };
       expect(refused()).not.toContain("The whole command");
-      expect(refused([live])).toMatch(new RegExp(`The whole command: gw approve acme/p-02 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards(?: --ack-live (?:${live}|wf_other)){2} --expect [0-9a-f]{64}$`));
+      expect(refused([live])).toMatch(new RegExp(`The whole command: gw approve acme/p-02 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards(?: --ack-live (?:${live}|wf_other)){2} --expect [0-9a-f]{64} --confirm [0-9a-f]{12}$`));
     } finally {
       rmSync(both, { recursive: true, force: true });
     }

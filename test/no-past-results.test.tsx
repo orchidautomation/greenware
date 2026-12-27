@@ -139,7 +139,7 @@ test("beside a decision that is still open, the reason is kept and the decision 
   expect(e).toContain("Still open: 1.");
   // Not taken: the command keeps what was ruled on, and gives gw's own reason.
   expect(printedGo(refusal({ comment: "1: ten; we can't share this" }))).toMatchObject({ comment: "1: ten", waiveGold: "Going ahead without past results" });
-  expect(printedGo(refusal({ comment: "we can't share this" }))).toMatchObject({ comment: "1: as recommended", waiveGold: "Going ahead without past results" });
+  expect(printedGo(refusal({ comment: "we can't share this" }))).toMatchObject({ comment: "all as recommended", waiveGold: "Going ahead without past results" });
   expect(approve({ comment: "1: ten; we have no past results" })).toMatchObject({ waiveGold: "we have no past results", comment: "1: ten" });
 });
 
