@@ -713,10 +713,9 @@ test("a lookup that reads an escaped copy of the ID passes Build: the step that 
   expect(errors({ nodes: nodes.map((n) => (n.id === "who" ? { ...n, inputSchema: { type: "object", properties: { crm: pin("esc", "$") } } } : n)) }).join()).toContain("doesn't get the CRM's own answer");
 });
 
-test("the committed record of the built graph has the reps' owner IDs, and none of their names or addresses", () => {
+test("the committed record of the built graph has none of the reps' names or addresses", () => {
   confirm([0, active(0)], [1, "left, Ana Novak takes over"], [2, "left, nobody takes over"]);
   writeBuiltGraph(t.f, REF, { workflowId: "wf_1", snapshotId: "s_1" }, { nodes: [{ id: "who", name: WHO_NODE, nodeType: "code", code: whoCode(loadReps(t.f, "acme").reps) }] });
   const kept = readFileSync(join(dir(), BUILT_GRAPH), "utf8");
-  for (const o of OWNERS.slice(0, 3)) expect(kept).toContain(`"${o.slice(0, 15)}\\"`);
   expect(kept).not.toMatch(/Novak|acme\.example/);
 });

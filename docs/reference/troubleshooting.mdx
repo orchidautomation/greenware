@@ -171,7 +171,7 @@ Then restart Claude Code or run `/reload-plugins`. From then on `gw upgrade` upd
 
 ### `gw skills link` says "the name is taken"
 
-`~/.agents/skills` has a file, folder or link with a Greenware skill's name that `gw` didn't create. It's left as it is, the other skills are linked, and the command exits 1. Look at what's there, move or rename it, then run `gw skills link` again. To keep yours, do nothing: `gw doctor` shows it as a note.
+`~/.agents/skills` has a file, folder or link with a Greenware skill's name that `gw` didn't create. It's left as it is, the other skills are linked, and the command exits 1. Look at what's there, move or rename it, then run `gw skills link` again. Until you do, `gw skills status` lists it as a problem and exits 1. You can also keep yours: Codex and OpenCode then use it instead of Greenware's skill of that name, and `gw doctor` shows it as a note, which alone doesn't make it exit 1. A link to a folder that no longer exists is a problem in both: it is nobody's skill.
 
 ### "Can't link the skills into … "
 
@@ -591,7 +591,7 @@ gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen 
 | `Clay lists N runs that call <id> may have started` | It can't be recorded as `did-not-happen`: a run that may be its own is in Clay and counts at its real cost. If the run is yours, raise `maxCreditsPerPlay` by what it cost, then record the call as `happened` |
 | `Call <id> has an answer from Clay` | The call finished after all, or Clay refused it; there is nothing to resolve. One that timed out, or failed without a clear answer (exit `1`, `5` or `81`), can be answered |
 | `Call <id> is still running` | The `gw` that made it is alive (or another machine's call is before its deadline). Wait, then try again |
-| `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands. A second one is taken only when Clay shows nothing that a call recorded as `happened` made, or several it could have made |
+| `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands. A second one is taken only when Clay shows nothing that a call recorded as `happened` made, or several it could have made. The same answer again succeeds and changes nothing |
 | `is for a person who has checked Clay` (exit 2) | `GW_STAGE` or `GW_STAGE_PROOF` is set. Stage agents never answer: run it from your own shell |
 
 ### `workspace_unpinned`
@@ -2135,11 +2135,39 @@ Unconfirmed signal create named "Funding rounds": it holds "Funding rounds" (sig
 
 A create of a field, a signal, a schedule, an alert, a routine, a workflow or an audience got no clear answer, and Clay now shows one of that name. Greenware takes it for the play's own only when Clay made it while the call could have been running, two minutes either way. The message says what doesn't fit: Clay doesn't say when it was created, it was created after the call had ended, or Greenware has no record of when the call was sent. Otherwise it may be yours, and `gw retire` would hide or pause it. Look at it in Clay, run the command that fits, then run the first command again. After `did-not-happen` it stays as it is, and the play makes its own if it still needs one.
 
-`--use` looks the id up in Clay first. "the create asked for one named …" or "Clay lists no … with the id" means that you named something else, so nothing was recorded.
+`--use` looks the id up in Clay first. "the create asked for one named …" or "Clay lists no … with the id" means that you named something else, so nothing was recorded. If it is the right one and somebody renamed it, give it the first name again in Clay, then run the command again.
+
+When Clay holds several of that name, the message prints a `--use` command for each and `did-not-happen` for none of them. Nothing has to be removed in Clay.
+
+### "Greenware judged … to be this play's own"
+
+`gw retire` found something with the name of a create that got no clear answer, made while that create could have been running. Nobody has confirmed it, so look at it in Clay. If it isn't the play's, run the `did-not-happen` command from the message: `gw` then leaves it alone. If it is, confirm with the command the preview prints: `--confirm` without its `--shown` code is refused while something is unconfirmed.
+
+"An earlier Greenware took … without noting for which create" is the same for an entry of an older version. "can't tell whether call … made it" is what `did-not-happen` then answers, with nothing recorded: if the item isn't the play's, don't confirm `gw retire` while its preview names it.
+
+### "couldn't bring resources.json in line with that"
+
+Your answer to `gw client resolve-call` is saved in the ledger, and `resources.json` doesn't say the same yet, because another `gw` holds it or the file can't be written. Nothing in Clay is changed until it does. Run the same command again in a moment; the message says what is in the way.
+
+### "Look in Clay for a … that was named …"
+
+An earlier create got no clear answer, and Greenware stopped looking for what it made when nothing in Clay had that name any more. The play may have made a second one since. If somebody renamed the first, it may still be running: look for it in Clay and pause it there. If the create made nothing, record `did-not-happen`, and `gw retire` no longer mentions it.
+
+### "has changed something in Clay with … since"
+
+You answered `did-not-happen`, or named another one with `--use`, after the play had already changed something in Clay with what Greenware took for the call. Nothing was recorded, because that can't be undone by an answer. If it isn't the play's, put it back in Clay yourself, and don't confirm `gw retire` for this play while it would archive, hide or pause it.
+
+When the answer was already on record, it can't be carried out any more either. Greenware then leaves the item as it is and says so. `gw retire` goes on with the rest once you confirm with the code from its preview. Build and Publish don't start: stop the play with `gw stop <client>/<play>` and give the idea to a new one.
+
+### "What Clay shows isn't what the preview showed you"
+
+Between the preview of `gw retire` and `--confirm`, something was renamed, added or removed in Clay. Nothing was changed. Run `gw retire <client>/<play>` again, check the names, and run the command it prints.
+
+"Clay calls … now, and Greenware recorded it as …" says the same of a `--confirm` without the code from the preview.
 
 ### "Greenware couldn't read what Clay calls … now"
 
-`gw retire` shows each thing under the name it has in Clay now, and next to it the one Greenware recorded when they differ. Clay didn't answer for this one, so nothing was changed. Run `gw retire <client>/<play>` again when Clay answers, and check the names before you add `--confirm`.
+`gw retire` shows each thing under the name it has in Clay now, and next to it the one Greenware recorded when they differ. Clay didn't answer for this one, so nothing was changed. Run `gw retire <client>/<play>` again when Clay answers, check the names, and run the command it prints.
 
 An entry with no call to record says to give that one another name in Clay, if it isn't the play's.
 
@@ -2812,6 +2840,18 @@ Nothing is wrong, and nothing stopped. After each stage from Build on, gw looks 
 A file that a gate or a later stage needs always goes into git, or the play would be stuck on the next computer: the spec and the plan, `verification.md`, `audit.md`, `build.md`, `snapshot.json`, `deliverables/README.md` and the like. When one that an agent wrote names a rep, the plan's files included, the line says so: `verification.md (riley@acme.example) names the client's reps and is saved to git all the same`. That is one more reason to keep the factory's repository private. A line of your own in the play's `.gitignore` still counts, and then the message says so: `Your own line /verification.md in plays/acme/p-01/.gitignore keeps verification.md (riley@acme.example) out of git, and this play can't go on from another computer without it`. Delete that line if you want to go on somewhere else.
 
 It isn't exact. A name without an owner ID nearby isn't noticed, and neither is one that is escaped or encoded, such as `\u0040` for the `@`, `%40` in a link, or base64. Files that you or Greenware wrote aren't looked at: your idea, answers and test rows, `settings.py`, `setup.json`, `ops.md` and the approvals. When git had the file before, an ignore line doesn't take it out: it is still in the repository, on GitHub too if it was pushed. The message then ends with the `git … rm --cached` command that takes it out. **Copy the file first.** The command leaves it on disk, but once you commit that, the next pull deletes it from every computer that had it from git, and from this one too when the commit is merged. It also stays in the history. The command is never printed for a file that a gate or a later stage needs.
+
+### "build/graph.json names the client's reps, and Greenware couldn't keep it out of git"
+
+```txt
+build/graph.json names the client's reps, and Greenware couldn't keep it out of git, because it can't write plays/acme/p-01/.gitignore. Leave it out of what you commit. Greenware tries again whenever the play goes on or is shown
+```
+
+`build/graph.json` is Greenware's record of what was built, and the factory's `.gitignore` lets it in. When a step's name or description names a rep, Greenware lists it in the play folder's own `.gitignore`, and here it couldn't write that file: a folder or a read-only disk is in the way, say. The play goes on. Make the file writable and run `gw show <client>/<play>`: the message is gone once the file is on the list. Until then, `git add` would take it.
+
+`Greenware can't tell whether build/graph.json names the client's reps` means that it couldn't read the client's rep list. The reason follows. Put the list right, then run `gw show <client>/<play>`. With `a step in it can't be read`, the file itself is damaged. Greenware keeps it out of git, and Build writes it again the next time it runs.
+
+A name next to an address that was taken out of the file counts too, because the address may have been that person's. If it was somebody else's, delete the file's line in the play's `.gitignore`.
 
 ### "reps.json was edited by hand or isn't this factory's"
 
