@@ -2160,6 +2160,18 @@ Then gw retry acme/news-lookalikes-01.
 
 The `greenware` Claude Code plugin denied a write to an engine file (see [the Claude Code guide](/guides/claude-code#engine-files-are-off-limits)). Nothing was changed. Use the command it names. Reading the file, copying it elsewhere and running `gw` are still allowed.
 
+### "could be about more than one thing here. Which do you mean?"
+
+```txt
+gw: Nothing was approved yet: "Go ahead without it" could be about more than one thing here. Which do you mean?
+- the past results to check the play against (A2): type "go ahead without past results"
+- 1. Keep the cap of 25 per seed? (recommended: Keep 25): type "1: as recommended"
+The past results: gw approve acme/lookalikes-01 --gate A --comment "1: as recommended" --waive-gold "Go ahead without it" --expect 4bdb7d13…
+…
+```
+
+You said to go on without something, and Gate A's list has more than one thing it could be. Greenware never picks one for you. In the popup or on the board, type the words in quotes for the one you mean. In a terminal, run the command beside it. To have the plan written without one of the things, reject and name it.
+
 ### "Gate A needs gold data"
 
 ```txt

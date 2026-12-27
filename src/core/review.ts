@@ -4,7 +4,7 @@ import { adviseOnCredits, costCapWarnings, creditEstimate, creditLines, creditsS
 import { type Factory, loadClient } from "./factory.ts";
 import { askLines, gateAList, riskLines } from "./gate-asks.ts";
 import { planRisks } from "./plan-risks.ts";
-import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, keptTables, keptTodos, keptWaiver, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
+import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, keptTables, keptTodos, keptWaiver, loadApproval, notCheckedLine, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
@@ -551,7 +551,7 @@ export interface GateBReport {
   builtSteps: string[];
   /** Rulings made about earlier drafts, no longer shown as applying. */
   otherRulings: number;
-  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; unverifiedHoldouts: Array<{ id: string; evidence: string }>; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
+  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; notChecked?: { ids: string[]; because: string }; unverifiedHoldouts: Array<{ id: string; evidence: string }>; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
   /** Where the agent's prose (verification.md, audit.md) or contract.json disagrees with the engine's records. */
   mismatches: string[];
   /** Records that are missing or unreadable. */
@@ -621,7 +621,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   if (verification.value && play && (play.deliverable === "workflow" || buildsFunction(play.deliverable))) {
     try {
       const c = gateBCoverage(f, ref);
-      coverage = { requiresAcceptance: c.requiresAcceptance, requiresFailedAcceptance: c.requiresFailedAcceptance, unverifiedIds: c.unverifiedIds, failedIds: c.failedIds, waivedHoldoutIds: c.waivedHoldoutIds, unverifiedHoldouts: c.unverifiedHoldouts, total: c.total, excusedHoldoutIds: c.excusedHoldoutIds, holdoutsDecision: c.holdoutsDecision ? holdoutsDecisionLine(c.holdoutsDecision) : null };
+      coverage = { requiresAcceptance: c.requiresAcceptance, requiresFailedAcceptance: c.requiresFailedAcceptance, unverifiedIds: c.unverifiedIds, failedIds: c.failedIds, waivedHoldoutIds: c.waivedHoldoutIds, ...(c.notChecked ? { notChecked: c.notChecked } : {}), unverifiedHoldouts: c.unverifiedHoldouts, total: c.total, excusedHoldoutIds: c.excusedHoldoutIds, holdoutsDecision: c.holdoutsDecision ? holdoutsDecisionLine(c.holdoutsDecision) : null };
     } catch {
       coverage = null;
     }
@@ -720,6 +720,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     if (r.madeEventsNote) lines.push({ text: `  ${r.madeEventsNote.text}`, tone: r.madeEventsNote.fix ? "warn" : undefined });
     if (r.madeEventsNote?.fix) lines.push({ text: `  To have it tested before you publish: ${r.madeEventsNote.fix}`, tone: "dim" });
     if (r.coverage?.holdoutsDecision) lines.push({ text: `  ${r.coverage.holdoutsDecision} (holdout ${r.coverage.excusedHoldoutIds.join(", ")} not passed)`, tone: "warn" });
+    if (r.coverage?.notChecked) lines.push({ text: `  ${notCheckedLine(r.coverage.notChecked)}`, tone: "warn" });
     if (r.coverage?.requiresFailedAcceptance) lines.push({ text: `  ${r.coverage.failedIds.length}/${r.coverage.total} assertions FAILED (${r.coverage.failedIds.join(", ")}): publishing needs --accept-failed "<reason>"`, tone: "bad" });
     if (r.coverage?.requiresAcceptance) {
       const why = [

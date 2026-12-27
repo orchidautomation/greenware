@@ -265,6 +265,15 @@ Read each line before you run it. A decision takes the plan's recommendation (`-
 
 Your approval also accepts three things without a flag, once the list has shown them: missing gold data, more new fields than the factory's limit, and an audience cut with no records when the plan expected `0`. The signed decision records them as accepted by your approval, not as something you said. Gate B still asks why there is no gold data, and its command has the place for the reason.
 
+**No past results?** Gold data is a list of past results the play can check itself against, such as closed-won deals. Most clients don't have one. Say so in your own words, in the popup, on the board or in `--comment`:
+
+```txt
+$ gw approve acme/lookalikes-01 --gate A --comment "We have no checked list of past results"
+Goes ahead without past results, in your words: "We have no checked list of past results". Gate B shows this and asks you for a reason before it publishes.
+```
+
+"Go ahead without it", "we don't have that list" and "no past results" work too. Your sentence is kept as you typed it, and Gate B shows `Not checked against past results, because "We have no checked list of past results" (A2)`. When Gate A's list has more than the past results on it, "go ahead without it" could mean any of them, so Greenware asks which one, and says what to type for each. A question ("what list?"), a wait or a condition ("without it once legal signs") approves nothing.
+
 If something is missing, nothing is approved, and one message names all of it:
 
 ```txt
@@ -733,7 +742,7 @@ Approved as shown. These words are on record and change nothing: "Bob in finance
 ✓ Approved Gate A for acme/lookalikes-01
 ```
 
-**Reasons** (`--accept-unverified`, `--accept-failed`) are free text, so they can't be on a list of yeses. One that could mean a wait, a limit or a no ("once Sam is back", "only the US accounts") is refused the same way. Give a plain reason ("Pilot without a backtest"), or add `--as-is` if that reason is what you mean. A `--waive-gold` reason ("No past closed-won list to hand") is taken as you type it and kept word for word: Gate A goes ahead without gold data either way, and Gate B asks again.
+**Reasons** (`--accept-unverified`, `--accept-failed`) are free text, so they can't be on a list of yeses. One that could mean a wait, a limit or a no ("once Sam is back", "only the US accounts") is refused the same way. Give a plain reason ("Pilot without a backtest"), or add `--as-is` if that reason is what you mean. A `--waive-gold` reason ("No past closed-won list to hand") is taken as you type it and kept word for word, unless it asks something or says no or wait: Gate A goes ahead without gold data either way, and Gate B asks again.
 
 **In the board and the gates popup** only the word `approve` approves. If you type anything else, your words stay on screen and you choose: `as is` approves what the gate shows with your words on record, `reject` sends it back with them, and `cancel` leaves the gate open. If you type `approve` instead, the record says your words were set aside. The popup asks again when you type anything else, `yes` included. Words that leave a decision open can only be sent back or cancelled.
 

@@ -227,7 +227,7 @@ async function chooseFor(r: Asker, e: WordsRefused, { settled, means, replaced, 
     ...(waiting.length ? [wrapped(`Your words: "${oneLine(waiting.join("; "))}"`, bold)] : []),
   ];
   // What is still open is asked for on its own: the rulings that hold don't have to be typed again.
-  const again = !rejection && (open.length > 0 || asked.length > 0);
+  const again = !rejection && (open.length > 0 || asked.length > 0 || Boolean(e.parts.which));
   const rule = open.length && !rejection ? [`type your ruling on ${open.join(", ")} (${open[0]}: …), or rest as recommended`] : [];
   const back = rejection ? "[r]eject and review the replan yourself" : "[r]eject with your words";
   const stand = rejection ? "type as is to pre-approve the limit, your other words on record" : e.isReason ? "type as is to approve with exactly these words" : "type as is to approve what this gate shows, your words on record";
@@ -239,7 +239,7 @@ async function chooseFor(r: Asker, e: WordsRefused, { settled, means, replaced, 
     "c: leave the gate open.",
     ...(rule.length ? [`${open[0]}: …: your ruling on it.`] : again ? ["Another answer to it replaces this one."] : []),
   ].join(" ");
-  const long = `${[...(e.canStand ? [stand] : []), ...rule, back, "[c]ancel"].join(" · ")} › `;
+  const long = `${[...(e.parts.which && !rule.length ? ["say which you mean"] : []), ...(e.canStand ? [stand] : []), ...rule, back, "[c]ancel"].join(" · ")} › `;
   const short = `${[...(e.canStand ? ["as is"] : []), ...(canSetAside ? ["approve"] : []), ...(rule.length ? [`${open[0]}: …`] : []), "[r]eject", "[c]ancel"].join(" · ")} › `;
   // In a small pane each choice is explained first, so that what is approved is right beside a short prompt.
   let small = paneRows() > 0 && rowsOf([...(review ?? []).flatMap((x) => x()), long]) > paneRows();
