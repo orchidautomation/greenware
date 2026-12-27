@@ -44,7 +44,7 @@ import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { diskProblem } from "../core/disk.ts";
 import { damageFrom, gateReplan, inFlightReplans, type PlayDamage, uncheckedReplan } from "../core/gate-replan.ts";
-import { loadSetup, SETUP_WITHOUT_COPY } from "../core/setup.ts";
+import { loadSetup, setupProblem, SETUP_WITHOUT_COPY } from "../core/setup.ts";
 import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { commandOf, type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageError, withoutOwnComment } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
@@ -802,6 +802,9 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     for (const l of settleLines(held)) say(`  ${l}`);
     return 0;
   }
+  // No run stops on it any more, so nothing else would say that what the file holds isn't counted.
+  const edited = play.status === "done" || play.status === "retired" ? setupProblem(f, play) : null;
+  if (edited) say(`\n${yellow(block(`${edited}, so gw ignores it and the to-dos recorded in it: restore it from git or undo the edit.`, ""))}`);
   const orphaned = unreferencedBuildEvidence(f, ref);
   if (orphaned.length) say(`\n${dim(`note: unreferenced files in build/ or evidence/: ${orphaned.map(oneLine).join(", ")}`)}`);
   const gate = stageDef(play.stage).gate;

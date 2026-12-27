@@ -2917,11 +2917,13 @@ The file was damaged after it was written (a disk error, a bad merge, a hand edi
 
 `setup.json isn't a setup record this version of gw reads (external.0.value: Invalid input: expected string, received number)` means that `gw` signed the file, but something in it has a type this version doesn't take. The brackets name the entry. If a teammate or another computer runs a newer `gw` on this factory, run `gw update` here first. Otherwise the steps are the same.
 
-`setup.json is another play's record (acme/other)` means that the file was copied from the play it names. Since Gate A writes the play's name into the file, `gw` refuses it in any other play's folder, where it would build on the other play's fields and audiences. A file from before that holds no name and stays valid. Restore this play's own file, with the same steps.
+`setup.json is another play's record (acme/other)` means that the file was copied from the play it names. Since Gate A writes the play's name into the file, `gw` refuses it in any other play's folder, where it would build on the other play's fields and audiences. A file from before that holds no name and stays valid, so a mix-up with it isn't noticed until Gate A is approved again and writes the name. Restore this play's own file, with the same steps.
 
 `gw status`, `gw inbox`, `gw recheck` and the board show your other plays as usual and list this one as damaged, with its file. `gw show <client>/<play>` still shows the play: its stage, idea and files, and which file is damaged.
 
-Without a copy, have the file written again. First know what is lost with it:
+**A play that is live or finished:** restore the file from git. `gw reopen` refuses a finished play, so the steps below are only for a play that is still in flight. The workflow goes on running in Clay without the file, but `gw` no longer knows which audiences and fields it uses. Without a copy, look in Clay which ones those are before you retire another play of the client: retiring archives that play's audiences and hides its fields, and the live play may use them. If the damaged file is still there, leave it, because `gw` refuses to retire the neighbours while it is.
+
+For a play in flight without a copy, have the file written again. First know what is lost with it:
 
 - **Lost:** which signals you made yourself, and the to-dos you recorded with `gw todo done`, with their values. The steps below have you give both again.
 - **Kept:** your spec, contract and plan, and what the play made in Clay. The fields and audiences are found again by their names.
@@ -2937,6 +2939,16 @@ Then settle by hand what `gw` can't know:
 6. `gw run <client>/<play>`.
 
 The same message can name another play of the same client: approving would change a saved audience's filter, and that play may run on it. Nothing was approved. Settle that play's file first, then approve again.
+
+### "is live and has no setup.json"
+
+```txt
+gw: acme/news-lookalikes-01 is live and has no setup.json, so gw can't tell which of acme/watch-01's audiences and fields it uses: restore plays/acme/news-lookalikes-01/setup.json from git, then run this again. Without a copy, look in Clay which audiences and fields acme/news-lookalikes-01 uses before you archive or hide any there yourself.
+```
+
+`gw retire` and `gw action` archive a play's audiences and hide or delete its fields, but keep what another play uses. `setup.json` says what that is, and the live play's is gone. Nothing was changed. Restore it from git: `git checkout <commit> -- plays/<client>/<play>/setup.json`, then run the command again. Without a copy, `gw` goes on refusing while that play is live. Look in Clay which audiences and fields its workflow uses, and archive or hide the others there yourself. Once the live play is itself unpublished and retired, `gw` stops refusing.
+
+`Cannot verify setup.json for …` is the same stop for a play whose file was edited: restore it, or undo the edit.
 
 ### "Verify needs an engine-signed snapshot"
 

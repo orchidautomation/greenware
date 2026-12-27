@@ -212,6 +212,12 @@ test("a setup.json that is cut short, edited, another play's, or holds a to-do o
       expect({ status, code: show.code, out: flat(show.out) }).toEqual({ status, code: 0, out: expect.stringContaining(`plays/acme/p-01/${says}`) });
       expect(show.out).toContain("next: gw doctor");
     }
+    if (!says.includes("signature")) continue;
+    // Finished, no run stops on it: its page is whole, and one line says the file isn't counted.
+    savePlay(t.f, { ...loadPlay(t.f, P), stage: "document", status: "done", statusMessage: undefined });
+    const show = gw("show", "acme/p-01");
+    expect({ code: show.code, out: flat(show.out) }).toEqual({ code: 0, out: expect.stringContaining(`${says}, so gw ignores it and the to-dos recorded in it: restore it from git or undo the edit.`) });
+    expect(show.out).toContain("credits");
   }
 });
 

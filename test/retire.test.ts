@@ -1,8 +1,9 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ownedResources } from "../src/clay/actions.ts";
 import { clayx } from "../src/clay/clayx.ts";
-import { addResource, type ResourceKind } from "../src/clay/resources.ts";
+import { addResource, loadResources, type ResourceKind } from "../src/clay/resources.ts";
 import { retirePlay, runPersonAction } from "../src/core/actions.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
@@ -110,7 +111,31 @@ test("neither single-action cleanup nor bulk retirement may touch shared, reused
     lock.release();
   }
   writeFileSync(join(playDir(f, other), "setup.json"), "{}");
-  expect(() => retirePlay(f, play, true)).toThrow("Cannot verify setup.json");
+  expect(() => retirePlay(f, play, true)).toThrow(
+    "Cannot verify setup.json for acme/other, so gw can't tell which audiences and fields it uses: restore plays/acme/other/setup.json from git or undo the edit, then run this again.",
+  );
+});
+
+test("a live play without its setup.json stops a neighbour's cleanup, which could take what the live one uses (ORCHID-787)", () => {
+  const { f, play, other, client, privateAudience, privateField } = setup();
+  setStatus(f, play, "stopped");
+  const record = join(playDir(f, other), "setup.json");
+  const was = readFileSync(record, "utf8");
+  rmSync(record);
+  // Not live yet: nothing runs on what it reuses, and Gate A writes the file.
+  expect(ownedResources(f, play).find(({ resource: r }) => r.id === "fld_reused")?.keep).toBeNull();
+  writeJson(join(playDir(f, other), "published.json"), { workflowId: "wf_other", publishedAt: "2026-01-03T00:00:00.000Z" });
+  const says = /acme\/other is live and has no setup\.json, so gw can't tell which of acme\/watch's audiences and fields it uses: restore plays\/acme\/other\/setup\.json from git, then run this again\. Without a copy, look in Clay/;
+  for (const confirm of [false, true]) expect(() => retirePlay(f, play, confirm)).toThrow(says);
+  expect(() => runPersonAction(f, play, ["audiences", "archive", privateAudience], true)).toThrow(says);
+  expect(() => runPersonAction(f, play, ["audiences", "fields", "delete", privateField, "--entity-type", "companies"], true)).toThrow(says);
+  expect(loadResources(f, client).filter((r) => r.retiredAt)).toEqual([]);
+  // Back in its place, it says what the live play reuses; and a retired play uses nothing any more.
+  writeFileSync(record, was);
+  expect(ownedResources(f, play).find(({ resource: r }) => r.id === "fld_reused")?.keep).toContain("used by another play (acme/other)");
+  rmSync(record);
+  setStatus(f, other, "retired");
+  expect(() => ownedResources(f, play)).not.toThrow();
 });
 
 test("published or unknown publication status blocks every cleanup write; no substitute delete", () => {

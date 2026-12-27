@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { isSharedLedgerField } from "../core/field-budget.ts";
+import { livePlays } from "../core/live-plays.ts";
 import { playDir, playDirs, type PlayRef, refString } from "../core/play.ts";
 import { loadSetup } from "../core/setup.ts";
 import { recipeAudienceKeep } from "../core/audience-recipes.ts";
@@ -53,11 +54,11 @@ export function ownedResources(f: Factory, ref: PlayRef, also: FactoryResource[]
   for (const other of playDirs(f, ref.client)) {
     if (other.id === ref.id || !existsSync(join(playDir(f, other), "setup.json"))) continue;
     const setup = loadSetup(f, other);
-    if (!setup) throw new FactoryError(`Cannot verify setup.json for ${refString(other)}; check which resources it uses before cleanup.`);
+    if (!setup) throw new FactoryError(`Cannot verify setup.json for ${refString(other)}, so gw can't tell which audiences and fields it uses: restore plays/${refString(other)}/setup.json from git or undo the edit, then run this again.`);
     for (const id of Object.values(setup.fields)) reused.set(`field:${id}`, refString(other));
     for (const id of [...Object.values(setup.audiences), ...setup.existingAudiences]) reused.set(`audience:${id}`, refString(other));
   }
-  return [...resourcesNow(f, client), ...also].filter((r) => r.play === refString(ref)).map((r) => {
+  const owned = [...resourcesNow(f, client), ...also].filter((r) => r.play === refString(ref)).map((r) => {
     if ((r.workspaceId && r.workspaceId !== client.clayWorkspaceId) || (r.mode && r.mode !== f.config.clay)) {
       throw new FactoryError(`${r.kind} ${r.id} was created in a different workspace or Clay mode; check the client's pin and mode.`);
     }
@@ -67,6 +68,19 @@ export function ownedResources(f: Factory, ref: PlayRef, also: FactoryResource[]
       : r.kind === "audience" ? recipeAudienceKeep(f, ref.client, r.id, ref) : null;
     return { resource: r, keep };
   });
+  const unknown = owned.some(({ resource: r, keep }) => !keep && !r.retiredAt && (r.kind === "audience" || r.kind === "field")) ? liveWithoutSetup(f, ref) : null;
+  if (unknown) {
+    throw new FactoryError(
+      `${unknown} is live and has no setup.json, so gw can't tell which of ${refString(ref)}'s audiences and fields it uses: restore plays/${unknown}/setup.json from git, then run this again. Without a copy, look in Clay which audiences and fields ${unknown} uses before you archive or hide any there yourself.`,
+    );
+  }
+  return owned;
+}
+
+/** Another live workflow play of the client whose record of what it uses is gone. One Gate A never wrote has nothing live. */
+function liveWithoutSetup(f: Factory, ref: PlayRef): string | null {
+  const found = livePlays(f, ref.client).find(({ play }) => play.id !== ref.id && play.deliverable === "workflow" && play.status !== "retired" && !existsSync(join(playDir(f, play), "setup.json")));
+  return found?.ref ?? null;
 }
 
 /** Whose a target is: this play's, another play's (`play` names it), or nobody's the factory knows. */
