@@ -2276,7 +2276,31 @@ An earlier create got no clear answer, and Greenware stopped looking for what it
 
 You answered `did-not-happen`, or named another one with `--use`, after the play had already changed something in Clay with what Greenware took for the call. Nothing was recorded, because that can't be undone by an answer. If it isn't the play's, put it back in Clay yourself, and don't confirm `gw retire` for this play while it would archive, hide or pause it.
 
-When the answer was already on record, it can't be carried out any more either. Greenware then leaves the item as it is and says so. `gw retire` goes on with the rest once you confirm with the code from its preview. Build and Publish don't start: stop the play with `gw stop <client>/<play>` and give the idea to a new one.
+When the answer was already on record, it can't be carried out any more either. Greenware then leaves the item as it is and says so. The preview of `gw retire` gives its name in Clay and whether it runs, so you can find it there. Plain `--confirm` stops while something is left alone like this: `gw retire` goes on with the rest once you confirm with the code from its preview. Build and Publish don't start: stop the play with `gw stop <client>/<play>` and give the idea to a new one.
+
+### "Clay's own answer to that call named …"
+
+```txt
+pat recorded on 2026-12-27 that call 69dd3e97-aa77-42ff-a420-f71809631a3a made nothing, but Clay's own answer to that call named the signal sig_abc123, so it is this play's and may still be in use or running. Look at it in Clay before you confirm.
+```
+
+A `did-not-happen` is on record for a call that did make something: Clay named it in its answer. Greenware keeps it on record for the play, so that `gw retire` still cleans it up. Look at it in Clay, then confirm with the command the preview prints. Plain `--confirm` is refused.
+
+### "isn't this play's, as a person recorded"
+
+```txt
+Clay's field "Tier" (audf_abc123) isn't this play's, as a person recorded with gw client resolve-call. So Gate A doesn't use it for the field of that name in the plan. No prerequisites were created. Have Plan use another name: gw reject acme/watch-01 --gate A --to plan --comment "give the field another name"
+```
+
+The plan asks for a field or an audience by a name that Clay already has, and you answered `did-not-happen` for a create of that name. Using it would let the play write into something that isn't its own. Run the command: Plan picks another name, and you review Gate A again.
+
+- "was there when a person recorded that an earlier create of that name made nothing" is the same for an answer that doesn't say what Clay showed. It covers what was made from that create until the answer, and anything Clay gives no time for.
+- "The approved setup uses it" means that you answered after Gate A, about a field or an audience. Build, Verify and Publish don't start until you run the `gw reopen` command from the message, which `gw retry` prints as the next step too.
+- An older answer that doesn't say what Clay showed is only checked at Gate A. If you gave one after Gate A was approved, look in the play's `setup.json`, which lists the fields and audiences it uses with their ids in Clay. If one isn't the play's, run `gw reopen <client>/<play> --gate A` with a comment that asks for another name.
+- "setup.json isn't valid JSON" means that the play's own `setup.json` is damaged, so Greenware can't tell what the play uses. Restore it from git, then run `gw retry <client>/<play>`. Without a copy, follow [these steps](#setupjson-isnt-valid-json).
+- An audience that the plan names by its id isn't held up: it was chosen as it is, and you review it at Gate A.
+
+"Refusing to change signal sig_abc123: a person recorded that it isn't acme/watch-01's" comes from `gw action` and `gw retire` for the same reason. "may not be acme/watch-01's" is the same for an older answer that doesn't say what Clay showed. Nothing was changed. After `gw retire`, preview again: it goes on with the rest. If you have checked in Clay that it's the client's and you do mean to change it, `gw action` takes [`--acknowledge-unowned <id>`](/reference/cli#gw-action).
 
 ### "What Clay shows isn't what the preview showed you"
 
@@ -2826,11 +2850,19 @@ gw: Gate A: nothing was approved, because acme/news-lookalikes-01 is damaged (pl
 
 The file was damaged after it was written (a disk error, a bad merge, a hand edit). At Gate A the same stop and the same steps hold for a file that is valid JSON but not what `gw` signed (`{}`, `null`, a hand edit): the message then says `setup.json failed signature verification (edited by hand?)` or `isn't a setup record (edited by hand?)`. It is the only place that says which signals you made yourself and which to-dos you recorded with `gw todo done`, so the play stops, at either gate and before any stage. Gate A isn't opened over it, because approving could make a second signal beside yours. Restore it from git: `git checkout <commit> -- plays/<client>/<play>/setup.json`, then `gw retry <client>/<play>`, or approve if the play waits at a gate.
 
-Without a copy, settle by hand what `gw` can't know:
+`gw show <client>/<play>` still shows the play: its stage, idea and files, and which file is damaged.
+
+Without a copy, have the file written again. First know what is lost with it:
+
+- **Lost:** which signals you made yourself, and the to-dos you recorded with `gw todo done`, with their values. The steps below have you give both again.
+- **Kept:** your spec, contract and plan, and what the play made in Clay. The fields and audiences are found again by their names.
+- **Still counts:** every answer you gave with `gw client resolve-call`. They are in the client's ledger, so Gate A still doesn't use something you said isn't the play's.
+
+Then settle by hand what `gw` can't know:
 
 1. Look in Clay for signals this play already has: `gw clay signals list`. Note the `sig_` id of each.
 2. Move `setup.json` out of the play's folder. `gw` then knows nothing of your signals and to-dos until you name them again.
-3. Bring the play back to Gate A. If it waits at Gate A, it is there. At Gate B: `gw reject <client>/<play> --gate B --to plan --comment 'approve again, setup.json was damaged'`. Blocked at Plan: `gw retry <client>/<play>`. Blocked at a later stage: `gw reopen <client>/<play> --gate A --comment 'approve again, setup.json was damaged'`.
+3. Bring the play back to Gate A. If it waits at Gate A, it is there. At Gate B: `gw reject <client>/<play> --gate B --to plan --comment 'approve again, setup.json was damaged'`. Blocked at Plan: `gw retry <client>/<play>`. Blocked at a later stage: `gw reopen <client>/<play> --gate A --comment 'approve again, setup.json was damaged'`. `ready` at a later stage: stop it first, with `gw stop <client>/<play> --comment 'setup.json was damaged'`, then run that `gw reopen`.
 4. Approve without running on: `gw approve <client>/<play> --gate A --no-run`. `gw` finds the fields and audiences it already made and writes the file again.
 5. Name each signal from step 1, and record your other to-dos: `gw todo done <client>/<play> <key> --value '<its sig_ id>'`. Skip this and the next step makes a second signal.
 6. `gw run <client>/<play>`.

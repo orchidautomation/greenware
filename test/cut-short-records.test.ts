@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { soundStep } from "../src/cli/views.ts";
 import { loadResources } from "../src/clay/resources.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
-import { loadClient } from "../src/core/factory.ts";
+import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { decideGate, isGateApproved, reopenGate } from "../src/core/gates.ts";
 import { playDamage } from "../src/core/inbox.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -75,6 +75,43 @@ test("a cut-short setup.json before Build: nothing runs, retry is the step, and 
 
   writeFileSync(at("setup.json"), whole);
   resetForRetry(t.f, ref);
+  expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
+});
+
+test("a cut-short setup.json with no copy: gw show shows the play and names the file, and the written steps take it back through Gate A (ORCHID-787)", async () => {
+  from("approved");
+  cut(at("setup.json"));
+  const made = madeNow();
+  const gw = (...args: string[]) => {
+    const r = Bun.spawnSync(["bun", join(PACKAGE_ROOT, "src", "cli", "main.ts"), ...args], { env: { ...process.env, GW_HOME: t.f.root, GW_CLAY: "twin", GW_RUNNER: "scripted", GW_NO_UPDATE_CHECK: "1", GW_NO_NOTICES: "1" } });
+    return { code: r.exitCode, out: r.stdout.toString(), text: `${r.stdout}${r.stderr}`.replace(/\s+/g, " ") };
+  };
+  expect((await advance(t.f, ref, { runner, maxSteps: 1 })).status).toBe("blocked");
+
+  const shown = gw("show", "acme/la-01");
+  expect(shown.code).toBe(0);
+  for (const said of [
+    "acme/la-01 is at Build, and its setup.json is damaged", "Build · blocked", "Find lookalikes of recent wins",
+    "plays/acme/la-01/setup.json isn't valid JSON (cut short, or edited by hand?)", "Restore it from git. Without a copy, a person first looks in Clay",
+    "what was recorded with gw todo done are lost with the file (answers given with gw client resolve-call are in the ledger and still count)", "next: gw doctor",
+  ]) expect(shown.text).toContain(said);
+  expect(shown.text).not.toMatch(/internal error|JSON Parse error/);
+  const json = gw("show", "acme/la-01", "--json");
+  expect(json.code).toBe(0);
+  expect(JSON.parse(json.out)).toMatchObject({ ref: "acme/la-01", stage: "build", status: "blocked", idea: "Find lookalikes of recent wins", damaged: { file: "plays/acme/la-01/setup.json" }, next: { command: "gw doctor" } });
+
+  // Sent back with the file still there: Plan doesn't start, and the file is named.
+  const early = gw("reopen", "acme/la-01", "--gate", "A", "--comment", "approve again, setup.json was damaged");
+  expect(early.text).toContain("plays/acme/la-01/setup.json isn't valid JSON");
+  expect(early.text).not.toContain("JSON Parse error");
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "plan", status: "ready" });
+
+  // The file out of the way, as the written steps have it: Plan and Gate A go on, and what the play has in Clay is used again.
+  rmSync(at("setup.json"));
+  expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_a", status: "gate" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  expect(loadSetup(t.f, ref)).not.toBeNull();
+  expect(madeNow()).toEqual(made);
   expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
 });
 
