@@ -3489,6 +3489,10 @@ The workflow the play built is gone from Clay. Run the reopen in the message: Bu
 gw reopen acme/lookalikes-01 --gate B --comment 'The workflow was deleted in Clay: build it again'
 ```
 
+"This play was published, and nothing of it is live any more" is the same after go-live: the workflow was deleted before the operator docs were written. Greenware takes back its record that the play is live. Run the same reopen, or end the play with the `gw stop` in the message when nothing should run in its place.
+
+When the workflow is deleted while the play waits at Gate B, the approval is refused. Reject to Build with `gw reject <client>/<play> --gate B --comment '<why>'`: Build is told that the workflow is gone and makes a new one.
+
 "can't be reopened yet: Clay didn't say whether … is still there" means that Clay gave no answer. Nothing changed on the play: run the same `gw reopen` again.
 
 ### "The tested function group isn't in … any more as it was approved"
@@ -3545,7 +3549,7 @@ An earlier conversion of this play made a function, and Build has made the teste
 
 A function or routine play made its function, or may have, and Clay doesn't show that it is exactly what you approved. The message says why:
 
-- "was edited after the tested snapshot … and before … was made from it": the function holds a step nobody approved.
+- "was edited after the tested snapshot … and before … was made from it": the function named there is live with an edit nobody approved.
 - "was changed and published again after it was made": the function runs a later version than the one the conversion made. A routine isn't registered for it.
 - "was there before the conversion was sent": the source workflow calls an older function, which this play didn't make.
 - "gives a version of function … no number": Clay lists the function's versions and doesn't number one of them, so Greenware can't tell whether the function runs the version the conversion made.

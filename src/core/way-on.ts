@@ -40,6 +40,9 @@ export const DELETED = "was deleted in Clay, so there is nothing to publish";
 export const buildAgain = (play: PlayState): string => `gw reopen ${refString(play)} --gate B --comment "The workflow was deleted in Clay: build it again"`;
 export const deletedInClay = (play: PlayState, workflowId: string): string => `${workflowId} ${DELETED}. ${buildAgain(play)} has Build make it again, and asks you at Gate B`;
 
+/** The same once it had gone live: Document finds nothing left to describe. */
+export const deletedOnceLive = (play: PlayState, workflowId: string): string => `This play was published, and nothing of it is live any more: ${deletedInClay(play, workflowId)}. To leave it at that, end the play: ${endPlay(play)}`;
+
 /** How a stop says that nothing gw can do finishes this play (next.ts reads it). */
 export const CANT_FINISH = "This play can't finish";
 export const endPlay = (play: PlayState): string => `gw stop ${refString(play)} --comment "<what Clay shows>"`;
@@ -47,7 +50,7 @@ export const cantFinish = (play: PlayState): string =>
   `Nothing was recorded, and nothing is sent again. ${CANT_FINISH}: look at it in Clay, and delete there what shouldn't be used. Then end the play: ${endPlay(play)}. To have it built again, start a new play: gw idea ${play.client} "change ${refString(play)}: <what to change>"`;
 
 /** Whether Clay says this workflow doesn't exist. `unread`: it said neither, and that is never taken for an answer. */
-export function isDeleted(f: Factory, play: PlayState, workflowId: string, stage: "human" | "publish"): boolean | { unread: string } {
+export function isDeleted(f: Factory, play: PlayState, workflowId: string, stage: "human" | "publish" | "document"): boolean | { unread: string } {
   try {
     const r = clayx(["workflows", "get", workflowId], { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay });
     if (notFound(r)) return true;

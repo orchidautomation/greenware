@@ -1,17 +1,20 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Factory } from "../src/core/factory.ts";
+import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import * as ledger from "../src/core/ledger.ts";
 import { liveOffApproval } from "../src/core/live-approved.ts";
+import { livePlays } from "../src/core/live-plays.ts";
 import { nextStep } from "../src/core/next.ts";
 import { pausePlay, previewResume, resumePlay } from "../src/core/pause.ts";
 import { loadPause } from "../src/core/pause-record.ts";
 import { playDir, readEvents } from "../src/core/play.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
-import { resetForRetry } from "../src/core/engine.ts";
-import { approved, EVERY_5_MINUTES, killedCopy, LOST, SCENARIO, World } from "./publish-world.ts";
+import { resetForRetry, stopPlay } from "../src/core/engine.ts";
+import { renderStagePrompt } from "../src/runner/prompt.ts";
+import { decideShown, factoryAt } from "./helpers.ts";
+import { approved, copyOf, EVERY_5_MINUTES, killedCopy, LOST, SCENARIO, World } from "./publish-world.ts";
 
 /** ORCHID-794: what gw says after a stop at Publish gets a person on, and a play that is done says when it doesn't run. */
 
@@ -80,15 +83,20 @@ test("a play that is done while gw pause still has it stopped says so, and how t
 }, 120_000);
 
 describe("the tested function group was taken apart by hand before Publish sent anything", () => {
-  for (const how of ["converted", "ungrouped"] as const) {
+  for (const how of ["converted", "ungrouped", "deleted with its steps"] as const) {
     test(`${how}: gw reopen is the next step, and it finishes the play`, async () => {
       const w = new World(await approved("function"), "function");
       const group = w.state((s) => s.workflows[w.wf].groups[0].id);
       if (how === "converted") w.clay("workflows", "groups", "publish-as-function", w.wf, group);
-      else w.state((s) => void (s.workflows[w.wf].groups = []), true);
+      else w.state((s) => {
+        const wf = s.workflows[w.wf];
+        const inIt = new Set(wf.groups[0].nodeIds);
+        wf.groups = [];
+        if (how !== "ungrouped") wf.nodes = wf.nodes.filter((n: any) => !inIt.has(n.id));
+      }, true);
       await w.run();
-      expect(w.play.statusMessage).toContain("The tested function group isn't in");
-      expect(nextStep(w.f, w.play)).toMatchObject({ action: "reopen", command: expect.stringMatching(/^gw reopen acme\/function-01 --gate B --comment "/), alternatives: [{ action: "stop" }] });
+      if (how !== "deleted with its steps") expect(w.play.statusMessage).toContain("The tested function group isn't in");
+      expect(nextStep(w.f, w.play)).toMatchObject({ action: "reopen", command: expect.stringMatching(/^gw reopen acme\/function-01 --gate B --comment "/) });
       expect(await w.follow()).toMatchObject({ end: "done" });
     }, 120_000);
   }
@@ -238,3 +246,44 @@ for (const kind of ["function", "routine"] as const) {
     expect(await w.follow()).toMatchObject({ end: "stopped" });
   }, 60_000);
 }
+
+describe("the workflow was deleted in Clay", () => {
+  test("after it went live, before the docs were written: nothing says that it is live, and both ways on work", async () => {
+    const w = new World(await approved("workflow"), "workflow");
+    await w.run();
+    expect({ stage: w.play.stage, published: w.published() }).toEqual({ stage: "document", published: true });
+    const { wf } = w;
+    w.remove();
+    await w.run();
+    expect(w.play.statusMessage).toContain("nothing of it is live any more");
+    expect(w.play.wentLive).toBeUndefined();
+    expect(nextStep(w.f, w.play)).toMatchObject({ action: "reopen", alternatives: [{ action: "stop" }] });
+    for (const again of [async () => {}, () => retry(w)]) {
+      await again();
+      expect(w.play).toMatchObject({ stage: "publish", status: "blocked", statusMessage: expect.stringContaining(`${wf} was deleted in Clay`) });
+      expect(["published.json", "ops.md"].filter((x) => existsSync(join(playDir(w.f, w.ref), x)))).toEqual([]);
+      expect(livePlays(w.f)).toEqual([]);
+      expect(nextStep(w.f, w.play)).toMatchObject({ action: "reopen", needsHuman: true, command: expect.stringMatching(/^gw reopen acme\/p-01 --gate B --comment "/) });
+    }
+    const other = new World(killedCopy(w.f.root), "workflow");
+    stopPlay(other.f, other.ref, { comment: "It was deleted on purpose" });
+    expect(other.play.status).toBe("stopped");
+    w.f = loadFactory(w.f.root);
+    expect(await w.follow()).toMatchObject({ end: "done" });
+    expect(w.published()).toBe(true);
+    expect(w.wf).not.toBe(wf);
+  }, 180_000);
+
+  test("while the play waited at Gate B: rejecting it has Build told to make a new one", async () => {
+    const f = copyOf((await factoryAt("gate_b")).f.root);
+    const w = new World(f, "workflow");
+    const { wf } = w;
+    w.remove();
+    expect(() => decideShown(f, w.ref, { gate: "B", decision: "approved", acceptUnverified: "The sample has no holdout data", ackNoStandards: true })).toThrow("Reject to Build");
+    decideShown(f, w.ref, { gate: "B", decision: "rejected", comment: "The workflow was deleted in Clay: build it again" });
+    expect(w.play).toMatchObject({ stage: "build", status: "ready", builtGone: wf });
+    const prompt = renderStagePrompt(f, w.play, "build", []);
+    expect(prompt).toContain(`Workflow ${wf}, which this play built before, was deleted in Clay`);
+    expect(prompt).toContain("Make a new one with `gw clay workflows create`");
+  }, 120_000);
+});

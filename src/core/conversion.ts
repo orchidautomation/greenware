@@ -121,7 +121,7 @@ export function lookForFunction(f: Factory, play: PlayState, snap: SnapshotRecor
   const next = read(["workflows", "snapshots", "get", wf, ids[at - 1]!]);
   const after = z.object({ nodes: SourceGraph.shape.nodes }).safeParse(next.json);
   if (next.exitCode !== 0 || !after.success) return { unread: `it didn't show snapshot ${ids[at - 1]} (exit ${next.exitCode})` };
-  return after.data.nodes.some((n) => calledBy(n) === id) && !left(after.data.nodes).length ? found : { other: `${wf} was edited after the tested snapshot ${snap.snapshotId} and before ${id} was made from it` };
+  return after.data.nodes.some((n) => calledBy(n) === id) && !left(after.data.nodes).length ? found : { other: `${wf} was edited after the tested snapshot ${snap.snapshotId} and before ${id} was made from it. Function ${id} is live with that edit, which nobody approved` };
 }
 
 /**

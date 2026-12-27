@@ -2789,10 +2789,12 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (back === "decompose") clearRounds(playDir(f, ref));
     const autoApprove = standing ? { gate: d.gate, by: approval.by, at: approval.at, ...standing, decided: decidedAsShown(f, state) } : undefined;
     const loops = state.buildLoops + (d.gate === "B" && !exhausted ? 1 : 0);
+    const gone = d.gate === "B" ? deletedWhileWaiting(f, state) : undefined;
     // The stage and its status in one write: a kill between two would leave the play at a stage that waits for no one.
     setStatus(f, {
       ...state,
       ...decidedSince(state),
+      ...(gone ? { builtGone: gone } : {}),
       stage: back,
       autoApprove,
       goLive: undefined,
@@ -2804,7 +2806,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       // A re-read starts Clarify afresh: its old "waiting on answers" outcome must not skip it.
       ...(back === "decompose" ? { clarifyRounds: 0, attempts: state.attempts.filter((a) => a.outcome !== "needs_clarification") } : {}),
     }, exhausted ? "manual" : "ready", `Rejected at Gate ${d.gate}: back to ${stageDef(back, state.deliverable).title} with feedback${exhausted ? ` · no build loop left (${loops} of ${f.config.maxBuildLoops} used); gw retry ${refString(state)} --from ${back} for a fresh loop budget` : ""}`);
-    for (const name of settled) rmSync(join(playDir(f, ref), name), { force: true });
+    for (const name of gone ? [...settled, "snapshot.json"] : settled) rmSync(join(playDir(f, ref), name), { force: true });
     return approval;
   }
 
@@ -3099,6 +3101,12 @@ const builtIsDeleted = (f: Factory, state: PlayState): string | undefined => {
   if (typeof gone === "object") throw new FactoryError(`${refString(state)} can't be reopened yet: Clay didn't say whether ${built} is still there (${gone.unread}). Nothing was changed on the play. Try again.`);
   return gone ? built : undefined;
 };
+
+/** The same for a play sent back at Gate B. Clay not answering is no reason to refuse that: Build then finds out itself. */
+function deletedWhileWaiting(f: Factory, state: PlayState): string | undefined {
+  const built = state.deliverable === "workflow" || buildsFunction(state.deliverable) ? readSnapshot(f, state).snap?.workflowId : undefined;
+  return built && isDeleted(f, state, built, "human") === true ? built : undefined;
+}
 
 /** Thrown when what was typed as a correction confirms the reading ("yes", "looks right"): nothing was wrong, so nothing changed. */
 export class ReadingConfirmed extends FactoryError {}

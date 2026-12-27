@@ -245,7 +245,7 @@ function wayOnStep(f: Factory, play: PlayState, msg: string): Next | null {
   const said = msg.replace(/^Publish: /, "");
   if (msg.includes(DELETED)) {
     const workflow = said.slice(0, said.indexOf(` ${DELETED}`));
-    return { action: "reopen", command: buildAgain(play), needsHuman: true, reason: `${workflow} ${DELETED}: the user reopens Gate B, Build makes it again, and they approve again` };
+    return { action: "reopen", command: buildAgain(play), needsHuman: true, reason: `${workflow} ${DELETED}: the user reopens Gate B, Build makes it again, and they approve again`, ...(msg.includes(endPlay(play)) ? { alternatives: [{ action: "stop" as const, command: endPlay(play), needsHuman: true, reason: "when nothing should run in its place: it ends the play" }] } : {}) };
   }
   const made = msg.includes(CANT_TELL) && /gw client resolve-call \S+ \S+ happened/.exec(msg)?.[0];
   if (made) {

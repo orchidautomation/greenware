@@ -67,7 +67,7 @@ import { isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGo
 import { clayList, LOOP_FROM, writeList } from "./fix-list.ts";
 import { capReasons, changedSinceRefused, type DraftRefusal, GO_LIVE_REFUSED, refusedDraft, reopenForDraft, SAME_REFUSAL, sameReason } from "./publish-refusal.ts";
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
-import { withWayOn } from "./way-on.ts";
+import { deletedOnceLive, isDeleted, withWayOn } from "./way-on.ts";
 import { overlapNote, publishInTurn } from "./overlap.ts";
 import { asksAgain, answered as clarifyAnswered, countAtGateB, endUnapplied, pickUp, voidApproval, wordsOf } from "./pick-up.ts";
 import { decidedSinceApproval } from "./shown.ts";
@@ -1438,6 +1438,12 @@ function inventedRowErrors(f: Factory, play: PlayState): string[] {
 /** The stages that work on the draft Build recorded in snapshot.json. */
 const AFTER_BUILD: ReadonlySet<StageId> = new Set(["verify", "audit", "publish", "document"]);
 
+/** Document found the published workflow deleted in Clay: the record that it is live goes, and the play waits at Publish for a person. */
+function unpublishDeleted(f: Factory, play: PlayState, workflowId: string): PlayState {
+  for (const file of ["published.json", "ops.md"]) rmSync(join(playDir(f, play), file), { force: true });
+  return setStatus(f, { ...play, stage: "publish", wentLive: undefined }, "blocked", deletedOnceLive(play, workflowId));
+}
+
 async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run: Run): Promise<PlayState> {
   let play = tryNow(f, loadPlay(f, ref));
   const held = holdLegacyContract(f, play) ?? holdOldGoLive(f, play);
@@ -1676,6 +1682,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (why && passing) return waitOut(passing, why);
     if (why) {
       play = finishAttempt(f, ref, run, key, "blocked", [why]);
+      if (snap && isDeleted(f, play, snap.workflowId, "document") === true) return unpublishDeleted(f, play, snap.workflowId);
       return setStatus(f, play, "blocked", `${why}. Check Clay is reachable, then gw retry ${refString(play)}`);
     }
   }
