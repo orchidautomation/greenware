@@ -1,12 +1,16 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { actionTarget, workflowOwner } from "../clay/actions.ts";
+import { classify } from "../clay/classes.ts";
+import { argParts } from "../clay/clayx.ts";
 import { type Factory, FactoryError } from "./factory.ts";
+import { sha256 } from "./fsutil.ts";
+import { canonical } from "./integrity.ts";
 import { isUnread, livePlays, targetOf } from "./live-plays.ts";
-import { type LiveMap, mentions, pages, reachedFrom, readMapSync, Reads, says } from "./live-starts.ts";
+import { type LiveMap, mentions, pages, reachedFrom, readMapSync, Reads, says, startedBy, strings } from "./live-starts.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { listPlays, listPlaysWithProblems, playDir, type PlayRef, refString } from "./play.ts";
-import { quoted, shellArg } from "./printable.ts";
+import { quoted } from "./printable.ts";
 import { visible } from "./reasons.ts";
 import type { PlayState } from "./schemas.ts";
 import { playSnapshot } from "./snapshot.ts";
@@ -14,9 +18,10 @@ import { planSuppressionHashes, suppressionListDrift } from "./suppression.ts";
 
 /**
  * The one check that nothing starts on an old opt-out list (ORCHID-762). Everything in gw that starts a workflow by
- * something other than Publish asks it: `gw resume`, and the `gw action` commands that start one (startDenial). It
- * looks at every workflow that would run, not only the play named: what a schedule's instructions name, and what each
- * of those calls. Publish has its own check, bound to Gate B (gates.ts, freeze.ts).
+ * something other than Publish asks it: `gw resume`, every `gw action` (startsAfter says what each one can start), and
+ * a new filter for a saved audience a live play uses. It looks at every workflow that would run, not only the play
+ * named: what a schedule's instructions name, and what each of those calls. Publish has its own check, bound to Gate B
+ * (gates.ts, freeze.ts), and so have a play's test runs (clayx).
  */
 
 /** Why nothing may start: a list that changed, or one nobody can date. There is no override. */
@@ -30,7 +35,6 @@ export interface Block {
 
 /** Something that would run, and whose lists nobody can check here: a person decides. */
 export interface Unchecked {
-  /** What `--acknowledge-unowned` takes. */
   id: string;
   why: string;
 }
@@ -123,8 +127,8 @@ export class ListGuard {
   named(text: string): { ids: string[]; unknown: string[] } {
     const known = new Set([...this.map.live.map((w) => w.id), ...this.claims.byId.keys()]);
     const ids = new Set([...known].filter((id) => mentions(text, id)));
-    // One name too many only means one more play to check.
-    for (const w of this.map.live) if (says(text, w.name, 3)) ids.add(w.id);
+    // One name too many only means one more play to check. A play's workflow counts though Clay calls it unpublished.
+    for (const [id, name] of this.map.names) if (known.has(id) && says(text, name, 3)) ids.add(id);
     for (const [id, plays] of this.claims.byId) if (plays.some((p) => mentions(text, refString(p)))) ids.add(id);
     const tokens = new Set((text.match(/\b(?:wf_|function:)[A-Za-z0-9_-]*[A-Za-z0-9]/g) ?? []));
     return { ids: [...ids], unknown: [...tokens].filter((x) => !ids.has(x) && !ids.has(x.replace(/^function:/, ""))) };
@@ -137,6 +141,19 @@ export class ListGuard {
     for (const id of unknown) run.unchecked.push({ id, why: `the Clay schedule "${schedule.name}" names ${id}, which no play here made` });
     if (!ids.length && !unknown.length) run.unchecked.push({ id: schedule.id, why: `the Clay schedule "${schedule.name}" names no workflow Greenware knows, so what it runs isn't known` });
     return run;
+  }
+
+  /** What a command nobody here knows may start: any play that went live. */
+  anything(command: string): WouldRun {
+    return { ids: new Set(this.claims.byId.keys()), direct: new Set(), unread: new Set(), unchecked: [{ id: command, why: `Greenware doesn't know what \`clay ${command}\` starts` }] };
+  }
+
+  /** Everything a start runs, by its play or its name in Clay. */
+  names(run: WouldRun): string[] {
+    return [...run.ids].flatMap((id) => {
+      const plays = this.claims.byId.get(id) ?? [];
+      return plays.length ? plays.map(refString) : [`"${this.map.names.get(id) ?? id}" (${id})`];
+    });
   }
 
   check(run: WouldRun): ListCheck {
@@ -164,7 +181,7 @@ export class ListGuard {
   }
 
   private whose(id: string): string {
-    const name = this.map.live.find((w) => w.id === id)?.name ?? id;
+    const name = this.map.names.get(id) ?? id;
     let play: string | null = null;
     try {
       play = workflowOwner(this.f, this.client, id);
@@ -189,81 +206,188 @@ function inputOf(args: readonly string[], from: number): { body: Record<string, 
   try {
     body = JSON.parse(/^[{[]/.test(text) ? text : readFileSync(text, "utf8"));
   } catch (e) {
-    throw new FactoryError(`Can't read the schedule's --input to check what it would start: ${(e as Error).message}. Pass inline JSON or a readable file. No action was performed.`);
+    throw new StartRefused(`Can't read the schedule's --input to check what it would start: ${(e as Error).message}. Pass inline JSON or a readable file. No action was performed.`);
   }
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw new FactoryError("The schedule's --input isn't a JSON object. No action was performed.");
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new StartRefused("The schedule's --input isn't a JSON object. No action was performed.");
   // Sent as it was read: a file changed in between can't carry something nobody checked.
   return { body: body as Record<string, unknown>, args: [...rest, "--input", JSON.stringify(body)] };
 }
 
-/** `gw action` commands after which something may start that didn't before. */
-export const STARTS = new Set(["schedules create", "schedules update", "routines create", "workflows groups publish-as-function", "signals resume"]);
+/** A command that may start something was refused before it was sent. */
+export class StartRefused extends FactoryError {}
+
+/** What a person has to answer at a terminal first. No flag answers it: a script could repeat a flag it read in the refusal. */
+export class PersonNeeded extends StartRefused {
+  constructor(readonly lines: string[], readonly questions: string[], /** Fingerprint of what was shown, so a yes covers only that. */ readonly shown: string) {
+    super(visible(`${lines.length ? `${lines.join(" ")} ` : ""}A person says yes to this at a terminal: ask the user to run the command in their own terminal and answer there. No action was performed.`));
+  }
+}
+
+/** Commands after which no play runs that couldn't before, and none reaches anyone new; and why. Every other command is checked. */
+export const STARTS_NOTHING: Readonly<Record<string, string>> = {
+  "signals create": "made paused: --activate is refused",
+  "signals pause": "stops it",
+  "signals delete": "stops it",
+  "schedules delete": "stops it",
+  "workflows alerts create": "an alert only tells people about runs",
+  "workflows alerts update": "an alert only tells people about runs",
+  "workflows alerts delete": "an alert only tells people about runs",
+  "workflows alerts subscribe": "an alert only tells people about runs",
+  "workflows nodes delete": "only in an unpublished draft (clayx)",
+  "workflows ensure-audience-writeback": "changes the draft only",
+  "routines update": "renames or describes it",
+  "audiences archive": "refused while anything uses it",
+  "audiences fields delete": "refused while a saved audience filters on it",
+};
+/** Options that only name, describe or place something: a command with nothing else starts nothing. */
+const ONLY_NAMES: Readonly<Record<string, readonly string[]>> = {
+  "signals update": ["--name", "--intent"],
+  "audiences update": ["--name", "--description", "--intent"],
+  "audiences fields update": ["--entity-type", "--name", "--description", "--hidden", "--order", "--intent"],
+};
+
+/** Whether a command changes nothing about who runs or who is reached, by its words alone. */
+export function startsNothing(path: readonly string[], args: readonly string[]): boolean {
+  const command = path.join(" ");
+  if (Object.hasOwn(STARTS_NOTHING, command) || classify([...args]).help) return true;
+  const only = Object.hasOwn(ONLY_NAMES, command) ? ONLY_NAMES[command]! : null;
+  return !!only && argParts([...args], path.length).given.every(([flag]) => only.includes(flag));
+}
 
 /**
- * Holds a `gw action` that starts something to the same check as `gw resume`: refused while a play it would run holds
- * an old opt-out list, with no override. What nobody can check needs its id acknowledged. Returns the arguments to send.
+ * The one answer to "after this command, which plays can run that couldn't before, or whom can they now reach?". Null:
+ * none. A command it doesn't know may start any of them. `send`: the arguments the answer is about.
  */
-export function checkedStart(f: Factory, ref: PlayRef, path: readonly string[], args: string[], acknowledged: readonly string[] = []): string[] {
+function startsAfter(s: Reads, guard: ListGuard, map: LiveMap, path: readonly string[], args: string[]): { send: string[]; run: WouldRun } | null {
+  if (startsNothing(path, args)) return null;
   const command = path.join(" ");
-  if (!STARTS.has(command) || args.some((a) => a === "--help" || a === "-h")) return args;
-  const s = new Reads(f, ref, "gw action");
-  const must = <T>(what: string, fn: () => T): T => {
-    try {
-      return fn();
-    } catch (e) {
-      throw new FactoryError(`Couldn't read ${what}, so nobody can tell which opt-out lists would be used: ${(e as Error).message}. No action was performed.`);
-    }
-  };
   const id = args[path.length] ?? "";
-  // Without a play on an old list there is nothing to hold back, and nothing to read Clay for. Only a schedule's
-  // instructions can name something no play here made.
-  const held = listPlays(f, ref.client).filter((p) => {
-    const at = playSnapshot(f, p);
-    return (at.snap || at.problem) && listBlock(f, p, at.snap?.workflowId ?? "");
-  });
-  const none = !held.length && !lostPlays(f, ref.client).length;
-  let send = args;
-  let run: (guard: ListGuard) => WouldRun;
-  if (path[0] === "schedules") {
-    const input = inputOf(args, path.length);
-    if (!input) return args; // Clay refuses it: there is nothing to change.
-    send = input.args;
-    let was: Record<string, unknown> = { status: "active" };
-    if (command === "schedules update") {
-      if (input.body.status === "paused") return send;
-      const found = must("the Clay schedules", () => pages(s.clay.read, ["schedules", "list"]).rows).find((x) => x.id === id);
-      if (!found) throw new FactoryError(`Clay lists no schedule ${id} for this login, so what it would start can't be checked. No action was performed.`);
-      was = found;
+  const reach = (ids: Iterable<string>) => {
+    const all = [...ids];
+    return all.length ? { send: args, run: guard.reach(all) } : null;
+  };
+  switch (command) {
+    case "schedules create":
+    case "schedules update": {
+      const input = inputOf(args, path.length);
+      if (!input) return null; // Clay refuses it: there is nothing to change.
+      const { body, args: send } = input;
+      let was: Record<string, unknown> = {};
+      if (command === "schedules update") {
+        if (body.status === "paused") return null;
+        // Only what this command itself ends is over: a later end date runs a completed schedule again.
+        if (body.status === "completed" && body.scheduleConfig === undefined) return null;
+        const found = pages(s.clay.read, ["schedules", "list"]).rows.find((x) => x.id === id);
+        if (!found) throw new StartRefused(`Clay lists no schedule ${id} for this login, so what it would start can't be checked. No action was performed.`);
+        if (found.status === "paused" && body.status === undefined && body.scheduleConfig === undefined) return null;
+        was = found;
+      }
+      const next = { ...was, ...body } as { name?: unknown; prompt?: unknown };
+      return { send, run: guard.schedule({ id: id && !id.startsWith("-") ? id : "(new)", name: String(next.name ?? "new schedule"), prompt: String(next.prompt ?? "") }) };
     }
-    else if (none) return send;
-    const next = { ...was, ...input.body } as { status?: unknown; name?: unknown; prompt?: unknown };
-    if (next.status === "paused" || next.status === "completed") return send;
-    run = (guard) => guard.schedule({ id: id || "(new)", name: String(next.name ?? "new schedule"), prompt: String(next.prompt ?? "") });
-  } else {
-    if (none) return args;
-    if (command === "signals resume") {
-      const rows = must("the client's signals", () => pages(s.clay.read, ["signals", "list"]).rows);
-      const watch = (rows.find((x) => x.id === id)?.signal as { id?: unknown } | undefined)?.id;
-      const ids = [id, ...(typeof watch === "string" ? [watch] : [])];
-      const listens = held.flatMap((p) => {
-        const snap = playSnapshot(f, p).snap;
-        return snap && ids.some((x) => mentions(JSON.stringify(snap.triggerSettings ?? {}), x)) ? [snap.workflowId] : [];
-      });
-      if (!listens.length) return args;
-      run = (guard) => guard.reach(listens);
-    } else {
+    case "signals resume":
+    case "signals update": {
+      const signal = s.clay.read(["signals", "get", id]) as { runStatus?: unknown; signal?: { id?: unknown } } | undefined;
+      const watch = signal?.signal?.id;
+      if (typeof watch !== "string" || !watch) throw new FactoryError(`Clay doesn't say which events the signal ${id} sends`);
+      if (command === "signals update" && signal?.runStatus === "Paused") return null;
+      return reach(startedBy(s, watch, "signal"));
+    }
+    case "audiences update": {
+      const target = argParts(args, path.length).positionals[0];
+      if (!target) return null; // refused for want of an id
+      const ids = startedBy(s, target, "audience");
+      // A step can read an audience too, and a signal that watches one starts what listens to the signal.
+      for (const [wf, graphs] of map.graphs) if (strings(graphs).some((x) => mentions(x, target))) ids.add(wf);
+      for (const x of pages(s.clay.read, ["signals", "list"]).rows) {
+        if (x.runStatus === "Paused" || !strings(x.input).includes(target)) continue;
+        const watch = (x.signal as { id?: unknown } | undefined)?.id;
+        if (typeof watch !== "string" || !watch) throw new FactoryError(`Clay doesn't say which events the signal ${String(x.id)} sends`);
+        for (const wf of startedBy(s, watch, "signal")) ids.add(wf);
+      }
+      return reach(ids);
+    }
+    case "routines create":
+    case "workflows groups publish-as-function": {
       const target = actionTarget([...path], args)?.id;
-      if (!target) return args; // refused below for want of an id
-      run = (guard) => guard.reach([target]);
+      return reach(target ? [target] : []); // without an id clayx refuses it
     }
+    default:
+      return { send: args, run: guard.anything(command) };
   }
-  const map = readMapSync(s);
-  if (s.unread.length) throw new FactoryError(`${visible(s.unread[0]!)}. So nobody can tell which opt-out lists would be used. No action was performed.`);
-  const guard = new ListGuard(f, ref.client, map);
-  const { blocked, unchecked } = guard.check(run(guard));
-  if (blocked.length) throw new FactoryError(visible(`${blocked.map((x) => `${x.ref}: ${x.why}${x.next ? `. Fix it: ${x.next}` : ""}`).join("; ")}. No action was performed.`));
-  // A new schedule is paused as soon as it is made, so only a play on an old list holds it back.
-  const ask = command === "schedules create" ? [] : unchecked.filter((x) => !acknowledged.includes(x.id));
-  if (ask.length) throw new FactoryError(visible(`Opt-out lists not checked: ${ask.map((x) => x.why).join("; ")}. If you checked them yourself, repeat with ${unchecked.map((x) => `--acknowledge-unowned ${shellArg(x.id)}`).join(" ")} before the --. No action was performed.`));
-  return send;
+}
+
+export interface StartAnswer {
+  /** Ids given with `--acknowledge-unowned`. */
+  acknowledged?: readonly string[];
+  /** `PersonNeeded.shown`, once a person said yes to each of its questions. */
+  agreed?: string;
+  /** Prints what is said without a question. */
+  say?: (line: string) => void;
+}
+
+/** What a command would start, checked: blocked ones are refused here, and the rest is for the caller to say or ask. */
+function checkedReach(f: Factory, client: string, who: string, path: readonly string[], args: string[]): { send: string[]; unchecked: Unchecked[]; runs: string[] } | null {
+  if (startsNothing(path, args)) return null;
+  const s = new Reads(f, { client, id: "-" }, who);
+  const unread = (why: string) => new StartRefused(visible(`Couldn't read what \`clay ${path.join(" ")}\` would start, so nobody can tell which opt-out lists would be used: ${why}. No action was performed.`));
+  let after: ReturnType<typeof startsAfter>;
+  let guard: ListGuard;
+  try {
+    const map = readMapSync(s);
+    guard = new ListGuard(f, client, map);
+    after = startsAfter(s, guard, map, path, args);
+  } catch (e) {
+    throw e instanceof StartRefused ? e : unread((e as Error).message);
+  }
+  if (!after) return null;
+  if (s.unread.length) throw unread(s.unread[0]!);
+  const { blocked, unchecked } = guard.check(after.run);
+  if (blocked.length) throw new StartRefused(visible(`${blocked.map((x) => `${x.ref}: ${x.why}${x.next ? `. Fix it: ${x.next}` : ""}`).join("; ")}. No action was performed.`));
+  return { send: after.send, unchecked, runs: guard.names(after.run) };
+}
+
+const notChecked = (list: Unchecked[]) => (list.length ? [`Opt-out lists not checked: ${list.map((x) => x.why).join("; ")}.`] : []);
+
+function ask(lines: string[], questions: string[], about: unknown, agreed: string | undefined): void {
+  if (!questions.length) return;
+  const shown = sha256([canonical({ lines, questions, about })]);
+  if (agreed !== shown) throw new PersonNeeded(lines, questions, shown);
+}
+
+/**
+ * Holds every `gw action` to the same check as `gw resume`: refused while a play that could run holds an old opt-out
+ * list, with no override. Whose a thing is, and whether an unchecked list is fine, are two questions, and only a person
+ * at a terminal answers them. Returns the arguments to send.
+ */
+export function checkedStart(f: Factory, ref: PlayRef, path: readonly string[], args: string[], answer: StartAnswer = {}): string[] {
+  const got = checkedReach(f, ref.client, "gw action", path, args);
+  if (!got) return args;
+  const lines = notChecked(got.unchecked);
+  // A new schedule is paused as soon as it is made: starting it later asks.
+  if (path.join(" ") === "schedules create") {
+    for (const l of lines) answer.say?.(visible(l));
+    return got.send;
+  }
+  const ids = answer.acknowledged ?? [];
+  ask(lines, [
+    ...(ids.length ? [`Did you check in Clay that ${ids.map(visible).join(", ")} ${ids.length === 1 ? "is" : "are"} the client's, and do you mean to change ${ids.length === 1 ? "it" : "them"}?`] : []),
+    ...(lines.length ? ["Did you check those opt-out lists yourself, and start it?"] : []),
+  ], got.send, answer.agreed);
+  return got.send;
+}
+
+/** What a person is told before the filter of a saved audience changes under live plays. Throws while one of them holds an old opt-out list. */
+export function audienceReach(f: Factory, client: string, who: string, args: string[]): string[] {
+  const got = checkedReach(f, client, who, ["audiences", "update"], args);
+  return got ? [`Live plays and workflows this audience starts or feeds, which would reach whoever it now holds: ${got.runs.join(", ")}.`, ...notChecked(got.unchecked)] : [];
+}
+
+/** `gw clay audiences update` by a person: free to do while nothing live uses the audience; otherwise checked, and asked. */
+export function checkedAudienceUpdate(f: Factory, client: string, args: string[], agreed?: string): void {
+  const lines = audienceReach(f, client, "gw clay", args);
+  ask(lines, [
+    ...(lines.length ? ["Change who they reach?"] : []),
+    ...(lines.length > 1 ? ["Did you check those opt-out lists yourself?"] : []),
+  ], args, agreed);
 }

@@ -29,6 +29,7 @@ import { sleepSync } from "./twin-store.ts";
 import { actionTarget, isPersonAction, personActionDenial, workflowOwner } from "./actions.ts";
 import { type LivePause, livePauseDenial } from "./live-pause.ts";
 import { loadSetup } from "../core/setup.ts";
+import { suppressionListDrift } from "../core/suppression.ts";
 import { AGENT_CONFIG_FILES, BUN_PLANT_FILES, ENGINE_OWNED_PLAY_FILES, FACTORY_FILE } from "../runner/stage-policy.ts";
 import { approvedSignalCreate, argsHash as signalArgsHash, readSignalClaim, signalClaimPath } from "../core/engine-signals.ts";
 import { z } from "zod";
@@ -133,6 +134,8 @@ export interface ClayCallOptions {
    * factory didn't create. In-process only: `gw clay` never sets it.
    */
   consentedAudienceUpdate?: { id: string; filter: string };
+  /** `gw clay` checked who a person's new audience filter reaches, and asked (src/core/live-lists.ts). In-process only. */
+  audienceChecked?: true;
 }
 
 export type TestDataOperation = "add" | "delete" | "run";
@@ -1794,6 +1797,10 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     }
   }
 
+  if (!classified.help && o.stage === "human" && command === "audiences update" && !o.consentedAudienceUpdate && !o.audienceChecked && args.some((a) => /^--(?:clear-)?filter(?:=|$)/.test(a))) {
+    return deny(EXIT_DENIED, "person_confirmation_required", "a new filter changes who live plays reach, so it is checked against their opt-out lists and a person says yes to it", { retryable: false, hint: "a person runs gw clay audiences update at their own terminal" });
+  }
+
   if (needsScope && triggerTarget) {
     for (const id of scope?.ids ?? []) {
       const response = exec(["workflows", "triggers", "list", "--workflow-id", id], o, METER_CALL_TIMEOUT_MS);
@@ -1923,6 +1930,18 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
         retryable: false,
         hint: "read the draft back with graph get and nodes get, and carry earlier verdicts forward. To test again, a person rejects Gate B to Build",
       });
+    }
+    // A test run runs the draft for real, on the opt-out lists Build put in it: the same check as at Gate B and Publish.
+    if ((o.stage === "verify" || human) && !STOPS_RUNS.has(command) && command !== "workflows code test") {
+      const old = suppressionListDrift(o.factory, o.play, snapshotOf(o.factory, o.play)?.suppressionHashes);
+      if (old.length) {
+        const ref = refString(o.play);
+        const back = human && live.stage === "gate_b" ? `gw reject ${ref} --gate B --to build --comment "rebuild with the updated ${old[0]} suppression list"` : `gw retry ${ref} --from build`;
+        return deny(EXIT_DENIED, "suppression_list_changed", `the suppression list${old.length === 1 ? "" : "s"} ${old.map((x) => `"${x}"`).join(", ")} changed after Build, and the draft still holds the earlier one: a test run could contact somebody on the new list`, {
+          retryable: false,
+          hint: `${human ? "" : "stop starting runs and record this as a blocker. "}Build puts the updated list in the draft; a person sends it back: ${back}`,
+        });
+      }
     }
     if (buildTest && workflowId && (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId))) return scopeDenied("put the node id immediately after the workflow id");
     const plan = engineSearch ? { runs: 0 } : spendPlan(command, args, classified.path.length, nodeId, human ? { runs: heldRuns, part: heldPart } : undefined, heldFromSource, workflowId ?? "<workflowId>", () => (workflowId ? datasetTrigger(o, workflowId) : undefined));

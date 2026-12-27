@@ -1,3 +1,4 @@
+import { PersonNeeded } from "../src/core/live-lists.ts";
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,6 +76,19 @@ esac
   );
   chmodSync(bin, 0o755);
   return bin;
+}
+
+/** A fake Clay's answers for a workspace with nothing live in it: what `gw action` reads before a command that may start something. */
+export const NOTHING_LIVE = `"workflows list"|"functions list"|"schedules list"|"signals list"|"workflows triggers") echo '{"data":[]}';;`;
+
+/** What `run` does once a person at the terminal says yes to everything it asks. */
+export function agreeing<T>(run: (agreed?: string) => T): T {
+  try {
+    return run();
+  } catch (e) {
+    if (!(e instanceof PersonNeeded)) throw e;
+    return run(e.shown);
+  }
 }
 
 /** A schema-valid workspace.json body (what gw writes), with `over` laid on top. Fixtures use this, never a hand-rolled shape. */

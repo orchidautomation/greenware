@@ -10,6 +10,7 @@ import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, readJson, sha256 } from "./fsutil.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
+import { audienceReach } from "./live-lists.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { planListsMissing } from "./suppression.ts";
@@ -639,6 +640,7 @@ export function applySetup(
       `audience ${JSON.stringify(c.name)} (${c.id}, ${c.entityType}): saved ${savedCount.toLocaleString("en-US")} → reviewed ${reviewedCount.toLocaleString("en-US")} records`,
       ...filterDiff(c.saved, c.reviewed),
       ...(others.length ? [`  also used by ${others.join(", ")}: the change reaches ${others.length === 1 ? "it" : "them"} too`] : []),
+      ...audienceReach(f, ref.client, "Gate A", ["audiences", "update", c.id, "--filter", JSON.stringify(c.reviewed)]).map((l) => `  ${l}`),
     ];
     return { ...c, savedCount, reviewedCount, lines };
   });

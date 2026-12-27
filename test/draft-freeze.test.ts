@@ -232,7 +232,7 @@ describe("Gate A's audience filters are frozen (GREE-16 #4)", () => {
     const { ref } = await toGateB();
     const [key, id] = Object.entries(loadSetup(t.f, ref)!.audiences)[0]!;
     expect(loadSetup(t.f, ref)!.audienceFilters[key]).toBeDefined();
-    expect(clayx(["audiences", "update", id, "--filter", everything], opts(ref, "human")).exitCode).toBe(0);
+    expect(clayx(["audiences", "update", id, "--filter", everything], { ...opts(ref, "human"), audienceChecked: true }).exitCode).toBe(0);
     expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true })).toThrow(/filter of .* no longer matches the cut Gate A approved/);
     // ORCHID-231: Build may not change a Gate A cut, so the refusal hands the person the command that restores it,
     // and following it is enough: no Gate B rejection (and no second Build and Verify spend) is needed.
@@ -245,7 +245,7 @@ describe("Gate A's audience filters are frozen (GREE-16 #4)", () => {
     expect(message).toContain("never by Build");
     const restore = new RegExp(`\`gw clay --client acme audiences update ${id} --filter '([^']+)'\``).exec(message);
     expect(restore).not.toBeNull();
-    expect(clayx(["audiences", "update", id, "--filter", restore![1]!], opts(ref, "human")).exitCode).toBe(0);
+    expect(clayx(["audiences", "update", id, "--filter", restore![1]!], { ...opts(ref, "human"), audienceChecked: true }).exitCode).toBe(0);
     expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true })).not.toThrow();
   }, 60_000);
 
@@ -254,7 +254,7 @@ describe("Gate A's audience filters are frozen (GREE-16 #4)", () => {
     const { ref } = await toGateB();
     const id = Object.values(loadSetup(t.f, ref)!.audiences)[0]!;
     decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
-    clayx(["audiences", "update", id, "--filter", everything], opts(ref, "human"));
+    clayx(["audiences", "update", id, "--filter", everything], { ...opts(ref, "human"), audienceChecked: true });
     const play = await advance(t.f, ref, { runner: scripted });
     expect(play.status).toBe("blocked");
     expect(play.statusMessage).toContain("no longer matches the cut Gate A approved");

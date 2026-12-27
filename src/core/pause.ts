@@ -71,6 +71,8 @@ export interface PauseResult {
   url: string;
   /** Nothing that could be paused is still live, and nothing else Greenware knows of can start it. */
   proven: boolean;
+  /** Why there was nothing to pause: Clay no longer has the workflow. */
+  gone?: string;
   /** Stopped by this run. */
   stopped: Start[];
   /** Found paused already. `ours` ones are an earlier gw pause's. */
@@ -129,9 +131,10 @@ function locked<T>(f: Factory, ref: PlayRef, fn: () => Promise<T>): Promise<T> {
   return fn().finally(() => lease.release());
 }
 
-/** `"Nightly batch" (wf_x), the play acme/nightly`. */
+/** `"Nightly batch" (wf_x), the play acme/nightly`, or `The Clay schedule "Mondays" (id), which acme/nightly made`. */
 export function alsoName(x: Pick<AlsoStarts, "kind" | "id" | "name" | "play">): string {
-  return visible(`${x.kind === "schedule" ? "Clay schedule " : ""}"${x.name}" (${x.id}), ${x.play ? `the play ${x.play}` : "which no play here made"}`);
+  const whose = !x.play ? "which no play here made" : x.kind === "schedule" ? `which ${x.play} made` : `the play ${x.play}`;
+  return visible(`${x.kind === "schedule" ? "The Clay schedule " : ""}"${x.name}" (${x.id}), ${whose}`);
 }
 
 function workflowAlso(s: Session, w: Caller, starts: Start[]): AlsoStarts {
@@ -183,7 +186,20 @@ export async function pausePlay(f: Factory, ref: PlayRef, opts: PauseOptions = {
     const s = new Session(f, ref, "gw pause");
     const workspaceId = s.confirmWorkspace();
     const wf = s.clay.tryRead(["workflows", "get", target.workflowId]) as { name?: unknown; url?: unknown; publishedSnapshotId?: unknown } | null;
-    if (!wf) throw new FactoryError(`Clay has no workflow ${target.workflowId} for ${s.ref} any more, so there is nothing to pause`);
+    if (!wf) {
+      const gone = `Clay has no workflow ${target.workflowId} for ${s.ref} any more, so there is nothing to pause`;
+      let damaged = false;
+      try {
+        loadPause(f, ref);
+      } catch {
+        damaged = true;
+      }
+      if (!damaged) throw new FactoryError(gone);
+      if (target.unsigned && opts.workflow !== target.workflowId) throw new FactoryError(`${gone}. Only published.json says that is its workflow, because ${target.unsigned}. If you know it is: gw pause ${s.ref} --workflow ${shellArg(target.workflowId)}`);
+      // This is what the damaged record's own message asks for: without it, that record would hold other plays up for good.
+      const path = setPauseAside(f, ref);
+      return clean({ ref: s.ref, workflowId: target.workflowId, name: target.workflowId, url: workflowUrl(target.workflowId), proven: true, gone, stopped: [], already: [], problems: [], still: [], also: [], alsoCommand: null, unused: [], setAside: `Its earlier pause record couldn't be used, so it was set aside: it no longer holds up another play. It is kept at ${path}` });
+    }
     const own: Touched = { id: target.workflowId, name: String(wf.name ?? target.workflowId), own: true, fn: target.kind === "function" };
     confirmTarget(f, ref, target, own.name, opts.workflow);
     const touched: Touched[] = [own];
@@ -290,7 +306,7 @@ export async function pausePlay(f: Factory, ref: PlayRef, opts: PauseOptions = {
       s.problems.push(waits ? `${startName(x)} is still live: Clay holds the pause for approval (${waits}). Approve it in Clay, then run gw pause ${s.ref} again`
         : `${startName(x)} is still live${r && r.exitCode !== 0 ? `: Clay refused to pause it (${reason(r)})` : r ? ": Clay accepted the pause but still shows it live" : ": it started while this ran"}. Pause it in Clay: ${workflowUrl(x.workflowId ?? own.id)}`);
     }
-    for (const x of result.also) s.problems.push(`${alsoName(x)}, is still live and can start it: ${x.starts.map((y) => (y.kind === "schedule" ? "it is active" : `${y.label} trigger ${y.id}`)).join(", ")}`);
+    for (const x of result.also) s.problems.push(x.kind === "schedule" ? `${alsoName(x)}, is still active and can start it` : `${alsoName(x)}, is still live and can start it: ${x.starts.map((y) => `${y.label} trigger ${y.id}`).join(", ")}`);
     const down = (x: Start) => !live.some((y) => y.id === x.id);
     result.stopped = ((record as PauseRecord | null)?.starts ?? []).filter((x) => held.has(x.id) && down(x));
 
@@ -439,9 +455,19 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
   const map = await readMap(s);
   const guard = new ListGuard(f, ref.client, map);
   const retired = loadPlay(f, ref).status === "retired" && map.whole && !map.live.some((w) => w.id === record.workflowId);
-  const others = otherPauses(f, ref);
+  // A pause whose record can't be used still holds what leads to its workflow; it says nothing about any other start.
+  const others = otherPauses(f, ref).map((o) => {
+    if (o.record) return { ref: o.ref, ids: new Set(o.record.starts.map((x) => x.id)), workflowId: o.record.workflowId as string | null, problem: null };
+    let workflowId: string | null = null;
+    try {
+      const target = pauseTarget(f, loadPlay(f, o.ref));
+      if (typeof target !== "string") workflowId = target.workflowId;
+    } catch {}
+    return { ref: o.ref, ids: new Set<string>(), workflowId, problem: o.problem ?? null };
+  });
   const starts: Start[] = [];
   const left: ResumePreview["left"] = [];
+  const held = new Map<string, Block>();
   let run: WouldRun | undefined;
   for (const x of wanted) {
     const status = x.kind === "schedule" ? schedules.get(x.id)?.status : states.get(x.workflowId!)?.triggers.find((t) => t.id === x.id)?.status;
@@ -450,10 +476,16 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
     const seeds = [x.workflowId!, ...(told ? guard.named(String(told.prompt ?? "")).ids : [])];
     const runs = new Set(seeds.flatMap((id) => [...reachedFrom(map, id).ids]));
     // Another play a person paused stays paused, whether its own pause found this start or this start only leads to it.
-    const shared = others.find((o) => o.record.starts.some((y) => y.id === x.id) || runs.has(o.record.workflowId));
+    // Which workflow a damaged pause was of may not be known either: then it may be any of them.
+    const shared = others.find((o) => o.ids.has(x.id) || (o.workflowId === null ? !!o.problem : runs.has(o.workflowId)));
     if (status === undefined) left.push({ start: x, why: "it no longer exists in Clay" });
     else if (status !== "paused") left.push({ start: x, why: status === "live" || status === "active" ? "it already runs again in Clay" : `it is "${String(status)}" in Clay now` });
     else if (x.sent) left.push({ start: x, why: "an earlier gw resume started it and couldn't read it back, so someone may have paused it since. Start it in Clay if it should run" });
+    else if (shared?.problem) {
+      // Not left out of this pause's record: nothing says which pause it would then belong to.
+      starts.push(x);
+      held.set(refString(shared.ref), { ref: refString(shared.ref), why: `${startName(x)} ${shared.workflowId ? "starts" : "may start"} it too, and ${shared.problem}`, next: `gw pause ${refString(shared.ref)}` });
+    }
     else if (shared) left.push({ start: x, why: `it also starts ${refString(shared.ref)}, which is still paused; gw resume ${refString(shared.ref)} starts it`, keptFor: shared.ref });
     else if (retired && x.kind === "trigger" && x.own) left.push({ start: x, why: "the play is retired and unpublished, so its own trigger stays paused" });
     else {
@@ -465,7 +497,8 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
     }
   }
   const lists = run ? guard.check(run) : { blocked: [], unchecked: [] };
-  const blocked = !run ? [] : [
+  const blocked = !run ? [...held.values()] : [
+    ...held.values(),
     ...lists.blocked,
     ...[...run.unread].map((name) => ({ ref: s.ref, why: `the steps of the live workflow "${name}", which would run too, couldn't be read, so nobody can tell which plays start with it. Try again in a minute`, next: null })),
     ...(map.whole ? [] : [{ ref: s.ref, why: `which plays would start with it couldn't be read: ${s.unread[0]}. Try again in a minute`, next: null }]),
