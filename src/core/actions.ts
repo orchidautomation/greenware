@@ -3,6 +3,7 @@ import { clayReads, clayx, type ClayCallResult, errorEnvelope, lookAtPending, na
 import { DESTRUCTIVE_ACTIONS, ownedResources, personActionDenial } from "../clay/actions.ts";
 import { carryOut, contradicted, followed, lateLine } from "../clay/answers.ts";
 import { classify } from "../clay/classes.ts";
+import { workflowLiveness } from "../clay/liveness.ts";
 import { foundLine } from "../clay/made-by.ts";
 import { type FactoryResource, loadResources, markResourceRetired, workflowScope } from "../clay/resources.ts";
 import { sha256 } from "./fsutil.ts";
@@ -13,7 +14,6 @@ import { checkedStart } from "./live-lists.ts";
 import { ownJudgment } from "./said-done.ts";
 import { readLedger } from "./ledger.ts";
 import { appendEvent, loadPlay, type PlayRef, readEvents, refString, setStatus } from "./play.ts";
-import type { ClientConfig } from "./schemas.ts";
 
 export interface PersonActionOptions {
   /** Ids the person acknowledged the factory doesn't own (`gw action --acknowledge-unowned <id>`). */
@@ -22,26 +22,6 @@ export interface PersonActionOptions {
   agreed?: string;
   /** Prints what is said without a question. */
   say?: (line: string) => void;
-}
-
-/**
- * Whether Clay still serves a workflow: published, or with live trigger assignments. Reads Clay; throws
- * when either answer can't be verified. `consequence` ends the message: what was not done.
- */
-function workflowLiveness(f: Factory, ref: PlayRef, client: ClientConfig, id: string, consequence: string): { blocker?: string } {
-  const read = { factory: f, client, stage: "human" as const, play: ref, mode: f.config.clay };
-  const result = clayx(["workflows", "get", id], read);
-  const wf = result.json as { id?: string; publishedSnapshotId?: string | null } | undefined;
-  if (result.exitCode !== 0 || wf?.id !== id || wf.publishedSnapshotId === undefined) {
-    throw new FactoryError(`Cannot verify publication status for owned workflow ${id}. ${consequence} ${result.stderr.trim()}`);
-  }
-  if (wf.publishedSnapshotId !== null) return { blocker: `Unpublish workflow ${id} in Clay first: the Clay CLI has no unpublish command. Never delete it as a substitute.` };
-  const triggers = clayx(["workflows", "triggers", "list", "--workflow-id", id, "--scope", "live"], read);
-  const live = triggers.json as { scope?: string; data?: unknown[] } | undefined;
-  if (triggers.exitCode !== 0 || live?.scope !== "live" || !Array.isArray(live.data)) {
-    throw new FactoryError(`Cannot verify live trigger assignments for ${id}. ${consequence} ${triggers.stderr.trim()}`);
-  }
-  return live.data.length ? { blocker: `Remove the live trigger assignments for workflow ${id} in Clay first.` } : {};
 }
 
 function failure(args: string[], result: ClayCallResult, exitCode: number, code: string, message: string): ClayCallResult {
@@ -205,6 +185,7 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean, shown?: s
     if (play.status !== "stopped" && play.status !== "done" && play.status !== "retired") blockers.push("Stop this play with gw stop before retiring its resources.");
     const done = resources.filter(({ resource: r }) => r.retiredAt).length;
     if (done) lines.push(`Already retired: ${done} resource(s).`);
+    const deleted = new Set<string | undefined>();
     for (const { resource: r, keep } of resources) {
       if (r.retiredAt) continue;
       const against = contradicted(f, client, r);
@@ -213,10 +194,15 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean, shown?: s
       if (judged && !confirm) lines.push(judged);
       if (keep) lines.push(`Keep ${r.kind} ${r.id}${called(r)}: ${keep}.`);
       else if (r.kind === "workflow") {
-        const { blocker } = workflowLiveness(f, ref, client, r.id, "No cleanup was performed.");
+        const { blocker, gone } = workflowLiveness(f, ref, client, r.id, "No cleanup was performed.");
         if (blocker) blockers.push(blocker);
+        else if (gone) {
+          deleted.add(r.id);
+          lines.push(`Workflow ${r.id}${r.name ? ` (${plain(r.name)})` : ""} was deleted in Clay: nothing to do there.`);
+        }
         else lines.push(`Keep unpublished workflow ${r.id}${called(r)}.`);
-      } else if (r.kind === "node-group") lines.push(`Keep node group ${r.id}${called(r)} with its workflow ${r.workflowId ?? "(unknown)"}.`);
+      } else if ((r.kind === "node-group" || r.kind === "alert") && deleted.has(r.workflowId)) lines.push(`${r.kind === "alert" ? "Alert" : "Node group"} ${r.id}${r.name ? ` (${plain(r.name)})` : ""} went with its workflow ${r.workflowId}.`);
+      else if (r.kind === "node-group") lines.push(`Keep node group ${r.id}${called(r)} with its workflow ${r.workflowId ?? "(unknown)"}.`);
       else if (r.kind === "alert") lines.push(`Keep alert ${r.id}${called(r)} with its workflow ${r.workflowId ?? "(unknown)"}.`);
       else if (r.kind === "audience") {
         lines.push(`Archive audience ${r.id}${called(r, true)}.`);
@@ -249,12 +235,19 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean, shown?: s
       play = setStatus(f, play, "retired", `Retired by ${by}: cleaning up its Clay resources`);
     }
     for (const w of writes) {
-      const result = performAction(f, ref, w.args, { liveChecked: true });
-      if (result.exitCode === 0 || notFound(result)) {
-        markResourceRetired(f, client, w.kind, w.id);
-        continue;
+      let why: string;
+      try {
+        const result = performAction(f, ref, w.args, { liveChecked: true });
+        if (result.exitCode === 0 || notFound(result)) {
+          markResourceRetired(f, client, w.kind, w.id);
+          continue;
+        }
+        why = result.stderr.trim() || `Clay exit ${result.exitCode}`;
+      } catch (e) {
+        // Clay is asked again before each change, also about the client's other plays, and that read can fail halfway.
+        why = (e as Error).message;
       }
-      throw new FactoryError(`Retirement stopped at ${w.args.join(" ")}: ${result.stderr.trim() || `Clay exit ${result.exitCode}`}. Earlier successful actions are in the ledger. Inspect Clay, then run ${command} again and the command it prints to resume; finished resources are skipped.`);
+      throw new FactoryError(`Retirement stopped at ${w.args.join(" ")}: ${why.replace(/\.$/, "")}. Earlier successful actions are in the ledger. Inspect Clay, then run ${command} again and the command it prints to resume; finished resources are skipped.`);
     }
     setStatus(f, play, "retired", `Retired by ${by}${left.length ? `; ${left.length} resource(s) left in Clay` : ""}`);
     appendEvent(f, ref, "note", { retirement: { confirmedBy: by, actions: writes.map((w) => w.args) } });
