@@ -1348,7 +1348,7 @@ Verify tests [a sample of the source](/guides/running-plays#a-sample-of-the-sour
 
 ### Gate B: "A4 failed in an earlier test, and no test has shown it working since"
 
-The latest report calls the check unverified, but an earlier one on this play said it failed. Greenware keeps that until a report proves the check, whether you tested again with `gw test-more`, retried Verify, or had Build repair the draft. Test it again with `gw test-more <client>/<play>`, send it back with `gw reject`, or approve with `--accept-unverified "<reason>"` knowing that it failed. A check that a new plan words otherwise starts over.
+The latest report calls the check unverified, but an earlier one on this play said it failed. Greenware keeps that until a report proves the check, whether you tested again with `gw test-more`, retried Verify, or had Build repair the draft. Test it again with `gw test-more <client>/<play>`, send it back with `gw reject`, or approve with `--accept-unverified '<reason>'` knowing that it failed. A check that a new plan words otherwise starts over.
 
 ### `gw test-more` says the play isn't waiting at Gate B
 
