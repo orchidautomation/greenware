@@ -325,6 +325,15 @@ export function checkPlay(f: Factory, live: LivePlay, now: Date = new Date(), re
   return done(state.publishedSnapshotId, [...drift.notes, ...drift.unread], drift.unread);
 }
 
+/** When a schedule starts, or null without a date. One with no offset is in the schedule's own zone, so it counts from when that hour has come everywhere. */
+function scheduleStart(config: unknown): number | null {
+  const start = (config as { value?: { startDate?: unknown } } | null)?.value?.startDate;
+  if (typeof start !== "string") return null;
+  const zoned = /(?:Z|[+-]\d\d:?\d\d)$/i.test(start) && start.includes("T");
+  const at = Date.parse(zoned ? start : `${start.includes("T") ? start : `${start}T00:00:00`}Z`);
+  return Number.isNaN(at) ? null : zoned ? at : at + 12 * HOUR;
+}
+
 /** A schedule that should have run and didn't, or one that has ended. */
 function quietItem(live: LivePlay, state: LiveState, runs: Run[], now: Date): Pick<InboxItem, "title" | "facts" | "since"> | null {
   const scheduled = state.triggers.filter((t) => t.status === "live" && schedulePeriodHours(t.settings.scheduleConfig) !== null);
@@ -336,13 +345,20 @@ function quietItem(live: LivePlay, state: LiveState, runs: Run[], now: Date): Pi
     const end = ended.map((t) => String(endOf(t))).sort().at(-1)!;
     return { title: `its schedule ended on ${day(end)}, so nothing starts it on time any more`, facts: `ended:${end}`, since: end };
   }
-  const period = Math.min(...scheduled.filter((t) => !ended.includes(t)).map((t) => schedulePeriodHours(t.settings.scheduleConfig)!));
   const last = runs[0]?.createdAt ?? null;
-  const from = last ?? live.publishedAt;
-  if (now.getTime() - Date.parse(from) <= period * HOUR * QUIET_PERIODS + HOUR) return null;
+  // Each schedule is late by its own clock: from its last run, or from its start date when that is later (ORCHID-793).
+  const [late] = scheduled.filter((t) => !ended.includes(t)).map((t) => {
+    const period = schedulePeriodHours(t.settings.scheduleConfig)!;
+    const start = scheduleStart(t.settings.scheduleConfig);
+    const from = last ?? live.publishedAt;
+    const starts = start !== null && start > Date.parse(from);
+    return { period, from: starts ? new Date(start).toISOString() : from, starts };
+  }).filter((x) => now.getTime() - Date.parse(x.from) > x.period * HOUR * QUIET_PERIODS + HOUR).sort((x, y) => x.period - y.period);
+  if (!late) return null;
+  const { period, from, starts } = late;
   return {
     since: from, facts: runs[0]?.runId ?? "none",
-    title: last ? `no run since ${day(last)}; it runs ${periodWords(period)}` : `no run since it was published on ${day(live.publishedAt)}; it runs ${periodWords(period)}`,
+    title: `no run since ${starts ? `its schedule started on ${day(from)}` : last ? day(last) : `it was published on ${day(live.publishedAt)}`}; it runs ${periodWords(period)}`,
   };
 }
 

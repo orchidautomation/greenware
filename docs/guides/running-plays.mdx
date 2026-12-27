@@ -2138,7 +2138,7 @@ waiting  acme/heat-01        Clarify: 2 questions waiting · 5 hours
 | `drift` | what runs in Clay isn't what Gate B approved: a step, a trigger or its schedule, an audience filter, the budget; or something can still start it after `gw pause`; or a workflow function it calls returns fields its published contract doesn't list (or lists fields it no longer returns) |
 | `spend` | the runs of the last 30 days cost 1.5× or more over what the tests measured |
 | `overlap` | another live play writes to the same campaign, list or field |
-| `quiet` | a scheduled trigger has missed 2 of its periods, or its schedule ended |
+| `quiet` | a scheduled trigger has missed 2 of its periods, counted from its start date when that is later than the publish or its last run, or its schedule ended |
 | `stopped`, `waiting` | a play in progress needs you (questions, a gate, a stop) |
 | `stale` | a brief was written before the workflow, plan, standards or decisions changed |
 

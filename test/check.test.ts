@@ -159,6 +159,26 @@ test("quiet: a weekly schedule that hasn't run for weeks", () => {
   expect(kinds()).toEqual([]);
 });
 
+test("quiet: a schedule counts from its start date, and nothing is said before it (ORCHID-793)", () => {
+  const at = (days: number) => new Date(Date.now() + days * 86_400_000);
+  const start = at(30).toISOString();
+  schedule(t.f, wf, "weekly", { startDate: start });
+  for (const days of [15, 29, 31, 43]) {
+    checkClient(t.f, "acme", { now: at(days) });
+    expect([days, kinds()]).toEqual([days, []]);
+  }
+  checkClient(t.f, "acme", { now: at(46) });
+  expect(listInbox(t.f)[0]).toMatchObject({ kind: "quiet", title: `no run since its schedule started on ${start.slice(0, 10)}; it runs weekly` });
+  // A date alone is a day in the schedule's own zone, which can come half a day after it does in UTC.
+  schedule(t.f, wf, "hourly", { startDate: at(30).toISOString().slice(0, 10), timezone: "Pacific/Honolulu" });
+  checkClient(t.f, "acme", { now: new Date(`${at(30).toISOString().slice(0, 10)}T09:00:00Z`) });
+  expect(kinds()).toEqual([]);
+  // A run of its own counts from then on, as before.
+  schedule(t.f, wf, "weekly", { startDate: "2026-11-01" });
+  checkClient(t.f, "acme", { now: at(15) });
+  expect(listInbox(t.f)[0]!.title).toStartWith("no run since it was published on");
+});
+
 test("a read that fails leaves the play 'could not check', never clean", () => {
   injectFault(t.root, { command: "workflows runs list", kind: "error", message: "Clay is down" });
   const r = checkClient(t.f, "acme");
