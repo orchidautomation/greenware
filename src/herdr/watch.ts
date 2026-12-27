@@ -12,7 +12,8 @@ import { join, relative } from "node:path";
 import { type Factory, PACKAGE_ROOT, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { tellAboutWait } from "../core/notices.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { appendEvent, loadPlay, loadReading, playDir, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
+import { appendEvent, loadPlay, playDir, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
+import { currentReading } from "../core/reading.ts";
 import { FactoryError } from "../core/fsutil.ts";
 import { askingNow, assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
@@ -270,7 +271,7 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
     q.push(...withCommand("all of them, with defaults:", `gw questions ${ref}`).map((l) => `${c.dim}${l}${c.reset}`));
     if (assumed.length && change) q.push(...withCommand("change an assumed one:", change).map((l) => `${c.dim}${l}${c.reset}`));
     sections.push({ lines: q, more: `gw questions ${ref}`, unit: "line" });
-    const reading = loadReading(f, play);
+    const reading = currentReading(f, play);
     if (reading) sections.push({ lines: ["", `${c.bold}How the agent read your idea${c.reset}`, ...readingLines(reading).flatMap((l) => hang("  ", l.trim()))], more: `gw show ${ref}`, unit: "line" });
   }
   const stopped = stoppedOn(f, play);

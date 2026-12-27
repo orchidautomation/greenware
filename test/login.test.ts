@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clientLogin, researchClient } from "../src/cli/client-setup.ts";
 import { addClient, loadClient } from "../src/core/factory.ts";
@@ -96,6 +97,79 @@ test("a yes pins the workspace the question named, not one signed in to while it
   await expect(clientLogin(t.f, "initech", { log: () => {}, ask })).rejects.toThrow("signed in to another Clay workspace while this question was open, so nothing was pinned");
   expect(loadClient(t.f, "initech").clayWorkspaceId).toBeNull();
 });
+
+test("only the workspace picked from the list is pinned, when the login moves while the list is open (ORCHID-757)", async () => {
+  for (const pick of ["1", "", "ws_a"]) {
+    signedIn({ ws_a: "Initech", ws_b: "Initech Labs" });
+    const ask = async () => {
+      writeFileSync(join(t.f.root, "active-ws"), "ws_b");
+      return pick;
+    };
+    await expect(clientLogin(t.f, "initech", { log: () => {}, ask })).rejects.toThrow("signed in to another Clay workspace while this question was open, so nothing was pinned");
+    expect(loadClient(t.f, "initech").clayWorkspaceId).toBeNull();
+    t.cleanup();
+  }
+  // The one they pick is switched to, wherever the login is by then.
+  signedIn({ ws_a: "Initech", ws_b: "Initech Labs", ws_c: "Initech Old" });
+  const ask = async () => {
+    writeFileSync(join(t.f.root, "active-ws"), "ws_c");
+    return "2";
+  };
+  await clientLogin(t.f, "initech", { log: () => {}, ask });
+  expect(loadClient(t.f, "initech").clayWorkspaceId).toBe("ws_b");
+});
+
+test("no answer to the list (Ctrl-D, Esc, a closed window) pins nothing and starts nothing (ORCHID-757)", async () => {
+  const s = signedIn({ ws_a: "Initech", ws_b: "Initech Labs" });
+  await expect(clientLogin(t.f, "initech", { log: () => {}, ask: async () => null })).rejects.toThrow("No workspace was chosen. Nothing was pinned.");
+  // The same in the onboarding popup: it ends there, before any research.
+  const { clientPopup } = await import("../src/herdr/interactive.ts");
+  const said: string[] = [];
+  const log = console.log;
+  console.log = (...a: unknown[]) => void said.push(a.join(" "));
+  try {
+    const typed = ["initech.com", "initech"];
+    expect(await clientPopup(t.f, { asker: { question: async () => typed.shift() ?? null, close() {} }, login: () => true })).toBe(1);
+  } finally {
+    console.log = log;
+  }
+  expect(said.at(-1)).toContain("Nothing was pinned");
+  expect(loadClient(t.f, "initech").clayWorkspaceId).toBeNull();
+  expect(s.calls().filter((x) => !x.startsWith("whoami"))).toEqual([]);
+});
+
+/** `gw client login initech` as a person runs it, on a terminal of its own (a pty): `keys` are typed at each question in turn. */
+async function atTerminal(steps: [question: string, keys: string][]): Promise<{ code: number; screen: string }> {
+  let screen = "";
+  const home = mkdtempSync(join(tmpdir(), "gw-login-"));
+  const env = { PATH: `${join(process.execPath, "..")}:/usr/bin:/bin`, HOME: home, TERM: "xterm-256color", GW_HOME: t.f.root, GREENWARE_STATE_DIR: join(home, "state"), GW_RUNNER: "scripted", GW_CLAY: "live", GW_CLAY_BIN: process.env.GW_CLAY_BIN!, GW_NO_UPDATE_CHECK: "1" };
+  const main = join(import.meta.dir, "..", "src", "cli", "main.ts");
+  const child = Bun.spawn(["bun", main, "client", "login", "initech"], { env, terminal: { cols: 200, rows: 50, data: (_: unknown, d: Uint8Array) => void (screen += Buffer.from(d).toString("utf8")) } } as Parameters<typeof Bun.spawn>[1]);
+  const { terminal } = child as unknown as { terminal: { write(s: string): void; close(): void } };
+  try {
+    for (const [question, keys] of steps) {
+      for (let i = 0; i < 750 && !screen.includes(question) && child.exitCode === null; i++) await Bun.sleep(20);
+      if (!screen.includes(question)) throw new Error(`gw client login never asked ${JSON.stringify(question)}:\n${screen}`);
+      terminal.write(keys);
+    }
+    return { code: await child.exited, screen };
+  } finally {
+    child.kill("SIGKILL");
+    terminal.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+test("gw client login at a real terminal asks its questions and takes what is typed (ORCHID-757)", async () => {
+  const LIST = "Which one is Initech's? [1]";
+  signedIn({ ws_a: "Initech", ws_b: "Globex Corporation" });
+  const cancelled = await atTerminal([[LIST, "\u0004"]]);
+  expect([cancelled.code === 0, cancelled.screen]).toEqual([false, expect.stringContaining("Nothing was pinned")]);
+  expect(loadClient(t.f, "initech").clayWorkspaceId).toBeNull();
+  const picked = await atTerminal([[LIST, "2\r"], ["Pin it to initech anyway? [y/N]", "y\r"]]);
+  expect([picked.code, picked.screen]).toEqual([0, expect.stringContaining("✓ initech → Clay workspace ws_b")]);
+  expect(loadClient(t.f, "initech")).toMatchObject({ clayWorkspaceId: "ws_b", clayWorkspaceConfirmed: true });
+}, 60_000);
 
 test("gw client pin and the first research run apply login's name check: a mismatched workspace is never pinned", async () => {
   signedIn({ ws_other: "Globex Corporation" });

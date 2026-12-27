@@ -24,7 +24,8 @@ import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { BUILT_GRAPH } from "../core/built-graph.ts";
-import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
+import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
+import { currentReading } from "../core/reading.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
@@ -632,7 +633,7 @@ function stageArg(v: string | undefined): StageId | undefined {
  */
 const cleanFields = (pairs: Array<[string, string | null | undefined]>, width: number) => fields(pairs.map(([k, v]) => [oneLine(k), v && oneLine(v)]), width);
 /** "does: finds lookalikes" as a label and its value. */
-const readingPairs = (r: NonNullable<ReturnType<typeof loadReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
+const readingPairs = (r: NonNullable<ReturnType<typeof currentReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
 
 function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const play = loadPlay(f, ref);
@@ -701,7 +702,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     for (const c of replan.checks) say(red(block(`- ${c}`, "  ")));
     say(dim(block(`replan: ${forPerson(replan.command)}  (back to ${stageDef(replan.to).title}; put any rulings you've already made in --comment)`, "")));
   }
-  const reading = loadReading(f, ref);
+  const reading = currentReading(f, ref);
   if (reading) {
     say(`\n${bold("reading:")}\n${cleanFields(readingPairs(reading), width - 2).replace(/^/gm, "  ")}`);
   }
@@ -1551,7 +1552,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const open = openQuestions(q);
       io.print(bold(open.length ? `${r}: ${open.length} question${open.length === 1 ? "" : "s"} waiting on you${q.round ? ` (Clarify round ${q.round})` : ""}` : `${r}: every question is answered`));
-      const reading = loadReading(f, ref);
+      const reading = currentReading(f, ref);
       if (reading) {
         io.print(`\nHow the agent read your idea:\n${cleanFields(readingPairs(reading), width - 2).replace(/^/gm, "  ")}`);
         io.print(dim(`  wrong? gw answer ${r} reading "what it should be"`));
@@ -2107,7 +2108,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const { ttyAsker } = await import("./tty.ts");
     const asker = process.stdin.isTTY ? ttyAsker() : undefined;
     try {
-      await clientLogin(f, cid, { workspace: p.str("workspace"), yes: p.bool("yes"), ask: asker?.question });
+      await clientLogin(f, cid, { workspace: p.str("workspace"), yes: p.bool("yes"), ask: asker && ((q) => asker.question(q)) });
     } finally {
       asker?.close();
     }

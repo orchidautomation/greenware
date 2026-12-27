@@ -124,6 +124,15 @@ export function rejectPlaceholder(text: string | undefined, what: string, by = "
   if (text !== undefined && isPlaceholder(text)) throw new WordsError(`${what} must be real text, so nothing was recorded. Replace ${oneLine(text)} with ${by}.`);
 }
 
+/**
+ * Refuses a question or decision answered with only a blank (numberedBlank). `D1: <First name>` can also be the first
+ * email of a schedule somebody quotes, and with words after it gw knows it for theirs.
+ */
+export function rejectNumberedBlank(text: string, what: string, by = "your reason", asked = false): void {
+  const blank = numberedBlank(text, asked);
+  rejectPlaceholder(blank, what, blank && !ownBlank(blank) ? `${by}, or add words after it` : by);
+}
+
 /** Refuses a person's justification that is only an acknowledgement or an unfilled placeholder. `what` names the flag or field for the message. */
 export function requireSubstance(text: string, what: string): void {
   rejectPlaceholder(text, what);
