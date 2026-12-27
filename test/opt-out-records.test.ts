@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AUDIENCE_LOOKUP } from "../src/clay/audience-lookup.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
@@ -90,6 +90,11 @@ test("simulated Clay's lookup takes the inputs Clay's schema has: 5 records with
   expect(schema.inputParameters.map((p: Json) => [p.name, p.type, p.required === true])).toEqual([["entityType", "select", true], ["fields", "dynamic-fields", false], ["segmentFilters", "dynamic-fields", false], ["signalDaysLookback", "number", false], ["dataToInclude", "select", false], ["limit", "number", false]]);
   expect([schema.inputParameters.at(-1).typeSettings, schema.outputParameters]).toEqual([{ type: "number", constant: true, min: 1, max: 50, defaultValue: 5 }, []]);
 
+  // gw writes these out: a copy of its source alone, as install.test.ts packs, has no fixtures to import.
+  const recorded = JSON.parse(readFileSync(join(PACKAGE_ROOT, "fixtures", "twin", "recorded-handoff-actions.json"), "utf8")).actions as Json[];
+  expect(recorded.filter((a) => a.actionKey === AUDIENCE_LOOKUP.key).map((a) => a.packageId)).toEqual([AUDIENCE_LOOKUP.packageId]);
+  expect([...new Bun.Glob("**/*.{ts,tsx}").scanSync(join(PACKAGE_ROOT, "src"))].filter((x) => /(?:from|import)\s*\(?\s*["'][^"']*fixtures\//.test(readFileSync(join(PACKAGE_ROOT, "src", x), "utf8")))).toEqual([]);
+
   const wf = clay("workflows", "create", "--name", "Lookups").id as string;
   const trigger = clay("workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: "manual", inputSchema: inputs({ country: { type: "string" }, nowhere: { type: "string" }, many: { type: "number" } }) }));
   const from = trigger.workflowNodeId as string;
@@ -158,6 +163,7 @@ const PLAN = `# Plan
 ## Gates
 Check person runs first.
 `;
+const member = (value: string) => ({ type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["segments"], operator: "NotContain", value }] });
 const SECOND = "Greenware hasn't confirmed that a second record with the same email is checked too.";
 const CANT_TELL = "Greenware can't tell which opt-out field or list this play uses, or whether it uses one.";
 const NOR = "Nor has it confirmed that a second record with the same email is checked.";
@@ -247,8 +253,28 @@ test("a saved audience counts by whom it leaves out, and only one that a step or
     record(but(none, g.draft, change));
     expect(gateLines(play, "B")[1]).toEqual(unused);
   }
-  record(but(none, g.lookup, (n) => { n.tools[0].inputMappingConfig["segmentFilters|in"] = lit(outs); }));
+  const sends = (text: string) => (n: Json) => { n.nodeType = "tool"; n.tools = [{ toolType: "clay_action", actionPackageId: "pkg_slack", actionKey: "send-message", inputMappingConfig: { text: lit(text) } }]; };
+  record(but(none, g.draft, sends(`Nobody checked ${outs}`)));
+  expect(gateLines(play, "B")[1]).toEqual(unused);
+  record(none, [], { t1: { triggerType: "manual", name: `Without ${outs}`, description: outs } });
+  expect(gateLines(play, "B")[1]).toEqual(unused);
+  // Used, whole, inside a query, or in a rule.
+  for (const [id, change] of [
+    [g.lookup, (n: Json) => { n.tools[0].inputMappingConfig["segmentFilters|in"] = lit(outs); }],
+    [g.lookup, (n: Json) => { n.tools[0].inputMappingConfig.query = lit(`count from people where segment = "${outs}"`); }],
+    [g.gate, (n: Json) => { n.rulesConditionalConfig.rules[0].condition.items.push({ type: "BinOp", dataPath: ["segments"], operator: "NotContain", value: outs }); }],
+  ] as const) {
+    record(but(none, id, change));
+    expect(gateLines(play, "B")).toHaveLength(1);
+  }
+  record(but(none, g.gate, (n) => { n.rulesConditionalConfig.rules[0].name = `Not in ${outs}`; }));
+  expect(gateLines(play, "B")[1]).toEqual(unused);
+  // In the filter of the saved audience it starts from, whose members it leaves out.
+  const from = (other: string) => record(none, [], trigger("audseg_from1"), (args) => (args[1] === "get" && args[2] === "audseg_from1" ? { exitCode: 0, json: { filter: member(other) }, stderr: "" } : exec(args)));
+  expect(from(outs).text).toContain(`this play reads ${FIELD}.`);
   expect(gateLines(play, "B")).toHaveLength(1);
+  from("audseg_other1");
+  expect(gateLines(play, "B")[1]).toEqual(unused);
 });
 
 test("Gate A names the field the plan's steps are given, and an audience no step is given", () => {
@@ -269,7 +295,22 @@ test("Gate A names the field the plan's steps are given, and an audience no step
 
   expect(plan("1. Code: Check person; inputs: ", "1. Code: Check person; inputs: Email opt-outs, ")).toHaveLength(1);
   expect(plan("1. Code: Check person; inputs: ", "1. Trigger: audience_scheduled on Champions, without audseg_84cojy\n2. Code: Check person; inputs: ")).toHaveLength(1);
-  for (const [from, to] of [["inputs: `$.audf_opt_out`;", "inputs: `$.audf_opt_out`, audseg_84cojy2;"], ["Check person runs first.", "It runs against audseg_84cojy.\n\n## Risks\nEmail opt-outs (audseg_84cojy) may be stale."], ["outputs: `$.ok`", "outputs: `$.ok`. Leaves out Email opt-outs (audseg_84cojy)."], ["inputs: `$.audf_opt_out`;", "inputs: `$.audf_opt_out`; not checked against audseg_84cojy;"], ["1. Code:", "1. Trigger: weekly. Email opt-outs (audseg_84cojy) are left in.\n2. Code:"]] as const) expect(plan(from, to)[1]).toEqual(unused);
+  // However a used audience is written, it isn't called unused.
+  for (const [from, to] of [
+    ["inputs: `$.audf_opt_out`;", "inputs: `$.audf_opt_out`,\n   and the members of audseg_84cojy;"], ["inputs: `$.audf_opt_out`;", "inputs:\n   - `$.audf_opt_out`\n   - `audseg_84cojy`\n   outputs:"], ["inputs: `$.audf_opt_out`;", "inputs: `$.audf_opt_out`. The audience audseg_84cojy;"],
+    ["1. Code:", "1. Trigger: audience_scheduled, weekly. It leaves out Email opt-outs (audseg_84cojy).\n2. Code:"], ["1. Code:", "1. Tool (clay_action): `lookup-in-audiences` in audseg_84cojy; outputs: `$.result`\n2. Code:"], ["1. Code:", "1. Look up in Audiences: is the person in audseg_84cojy?\n2. Code:"],
+  ] as const) expect([to, plan(from, to).length]).toEqual([to, 1]);
+  // A saved source whose own filter leaves them out.
+  const facts2 = (value: string) => writeFileSync(join(clientDir(t.f, "acme"), "workspace.json"), JSON.stringify({ collectedAt: "2026-12-27T00:00:00Z", workspaceId: null, recordCounts: {}, audiences: { people: [{ id: "audseg_moved1", name: "Champions who moved", description: null, count: 16, filter: member(value) }] }, fields: { people: [{ id: "audf_opt_out", name: "Email Opt-Out", dataType: "boolean" }] }, audiencesAvailable: true }));
+  // A damaged prereqs.json is another line's to say, and stops no page.
+  writeFileSync(join(dir, "prereqs.json"), '{"audiences":[{"name":"x"}]}');
+  expect(plan("", "").map((l) => l.text)).toEqual([expect.stringContaining("Opt-outs: "), unused.text]);
+  rmSync(join(dir, "prereqs.json"));
+  facts2("audseg_84cojy");
+  expect(plan("", "")).toEqual([{ text: reads() }]);
+  facts2("audseg_other");
+  expect(plan("", "")).toEqual([{ text: reads() }, unused]);
+  for (const [from, to] of [["inputs: `$.audf_opt_out`;", "inputs: `$.audf_opt_out`, audseg_84cojy2;"], ["Check person runs first.", "It runs against audseg_84cojy.\n\n## Risks\nEmail opt-outs (audseg_84cojy) may be stale."], ["outputs: `$.ok`", "outputs: `$.ok`. Leaves out Email opt-outs (audseg_84cojy)."], ["inputs: `$.audf_opt_out`;", "inputs: `$.audf_opt_out`; not checked against audseg_84cojy;"], ["2. Agent: Write the email;", "2. Agent: Write the email, never to audseg_84cojy;"], ["2. Agent:", "2. Tool (clay_action): `salesforce-lookup-by-id`, nothing to do with audseg_84cojy\n3. Agent:"]] as const) expect(plan(from, to)[1]).toEqual(unused);
 });
 
 test("a plan has the line unless every step of it surely reaches nobody, judged by what the step is", () => {

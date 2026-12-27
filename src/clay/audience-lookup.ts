@@ -1,15 +1,10 @@
-import recording from "../../fixtures/twin/recorded-handoff-actions.json" with { type: "json" };
-
-/** Clay's own Look up in Audiences, as recorded from its live schema. */
-const KEY = "lookup-in-audiences";
-const action = recording.actions.find((a) => a.actionKey === KEY)!;
-
+/**
+ * Clay's own Look up in Audiences. Written out here, so that gw starts without `fixtures/`: only simulated Clay reads
+ * those, when it runs. A test holds this to the recording (fixtures/twin/recorded-handoff-actions.json).
+ */
 export const AUDIENCE_LOOKUP = {
-  key: KEY,
-  packageId: action.packageId,
-  /** The most records it returns, and what it returns without a limit. */
-  max: (action.inputParameters.find((p) => p.name === "limit")!.typeSettings as { max: number }).max,
-  byDefault: (action.inputParameters.find((p) => p.name === "limit")!.typeSettings as { defaultValue: number }).defaultValue,
+  key: "lookup-in-audiences",
+  packageId: "b1ab3d5d-b0db-4b30-9251-3f32d8b103c1",
   /** The input that names the fields to look records up by. A field's own input, `fields|<id>`, is there only once it is named here. */
   by: "fields|fieldsToFilterBy",
 } as const;

@@ -48,7 +48,8 @@ const filtered = (filter: unknown): string[] => [...objects(filter)].flatMap((x)
 const properties = (n: Raw): Raw => (isRecord(n.inputSchema) && isRecord(n.inputSchema.properties) ? n.inputSchema.properties : {});
 const toolsOf = (n: Raw): Raw[] => list(n.tools).filter(isRecord);
 const inputsOf = (t: Raw): Raw => (isRecord(t.inputMappingConfig) ? t.inputMappingConfig : {});
-const AUDIENCE_ID = /^(?:audseg|seg)_\w+$/;
+/** Every saved audience a value names, whole or inside a query. */
+const audienceIds = (v: unknown): string[] => strings(v).flatMap((x) => x.match(/(?<![A-Za-z0-9_])(?:audseg|seg)_[A-Za-z0-9_]+/g) ?? []);
 
 const uncommented = (code: string) => code.replace(/("""|''')[\s\S]*?\1/g, "").replace(/^((?:[^"'#\n]|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')*)#.*$/gm, "$1");
 /** What a code step looks up by name: `row["x"]` and `.get("x")`, but not `out["x"] = …`. */
@@ -72,7 +73,7 @@ interface Reads {
 }
 
 function draftReads(nodes: readonly Raw[], triggers: readonly Raw[]): Reads {
-  const out: Reads = { names: triggers.flatMap(filtered), said: [], audiences: triggers.flatMap(strings).filter((x) => AUDIENCE_ID.test(x)), lists: [] };
+  const out: Reads = { names: triggers.flatMap(filtered), said: [], audiences: triggers.flatMap(({ name: _, description: __, ...set }) => audienceIds(set)), lists: [] };
   const byId = new Map(nodes.map((n) => [idOf(n), n]));
   /** Whether a step hands on a record's own fields. Any other step's output only has names that look like one. */
   const holdsRecord = (id: unknown) => {
@@ -89,11 +90,16 @@ function draftReads(nodes: readonly Raw[], triggers: readonly Raw[]): Reads {
     for (const x of objects(body)) if (x.sourceNodeId && holdsRecord(x.sourceNodeId)) out.names.push(...segments(str(x.sourcePath ?? x.path)));
     out.names.push(...Object.keys(props).filter((name) => !pinned.has(name)));
     for (const text of strings(body)) for (const m of text.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)) out.names.push(...own(segments(m[1]!)));
-    for (const x of objects(n.rulesConditionalConfig)) out.names.push(...own(list(x.dataPath).map(String)));
+    for (const x of objects(n.rulesConditionalConfig)) {
+      out.names.push(...own(list(x.dataPath).map(String)));
+      out.audiences.push(...audienceIds(x.condition));
+    }
     for (const t of toolsOf(n)) {
       if (writesAudiences(str(t.actionPackageId), str(t.actionKey))) continue; // it sets the field
       const given = inputsOf(t);
-      out.audiences.push(...strings(given).filter((x) => AUDIENCE_ID.test(x)));
+      // What acts outside Clay can't look into an audience: an id in a message it sends is only text.
+      const acts = t.toolType === "clay_action" && !nodeReach("tool", nodeFacts({ nodeType: "tool", tools: [t] }).tools).inside;
+      out.audiences.push(...(acts ? strings(given).filter((x) => audienceIds(x)[0] === x) : audienceIds(given)));
       if (/audiences/.test(str(t.actionKey))) out.names.push(...Object.keys(given).flatMap((k) => k.split("|").slice(1)), ...filtered(given));
     }
     for (const raw of new Set([code, isRecord(n.nodeConfig) ? n.nodeConfig.code : undefined].map(str))) {
@@ -142,18 +148,20 @@ export function builtOptOuts(f: Factory, play: PlayRef, draft: { graph: unknown;
   const r = readWorkspaceFacts(join(clientDir(f, play.client), "workspace.json"))?.audiencesAvailable === false ? null : read(["audiences", "fields", "list", "--entity-type", "people"]);
   const data = r?.exitCode === 0 && isRecord(r.json) && Array.isArray(r.json.data) ? r.json.data.filter(isRecord) : null;
   const people = data?.map((x) => ({ id: str(x.id), name: str(x.name), dataType: str(x.dataType) })) ?? null;
-  const saved = new Map<string, string[]>();
-  /** The fields a saved audience is cut by. */
-  const cutBy = (id: string) => {
+  const saved = new Map<string, unknown>();
+  const filterOf = (id: string) => {
     if (!saved.has(id)) {
       const a = read(["audiences", "get", id]);
-      saved.set(id, a.exitCode === 0 && isRecord(a.json) ? filtered(a.json.filter) : []);
+      saved.set(id, a.exitCode === 0 && isRecord(a.json) ? a.json.filter : null);
     }
-    return saved.get(id)!;
+    return saved.get(id);
   };
   const used = (of: readonly Raw[], triggers: readonly Raw[]) => {
     const reads = draftReads(of, triggers);
-    return { reads, use: optOutUse({ ...reads, names: [...reads.names, ...reads.audiences.flatMap(cutBy)] }, people, dir) };
+    // An audience can leave out the members of another.
+    const audiences = new Set(reads.audiences);
+    for (const id of audiences) for (const x of audienceIds(filterOf(id))) audiences.add(x);
+    return { audiences, use: optOutUse({ ...reads, names: [...reads.names, ...[...audiences].flatMap((id) => filtered(filterOf(id)))] }, people, dir) };
   };
   const tested = used(nodes, Object.values(draft.rawTriggers));
   const live = !edits.length ? tested : used(
@@ -168,8 +176,8 @@ export function builtOptOuts(f: Factory, play: PlayRef, draft: { graph: unknown;
     goLiveTriggers({ triggerSettings: draft.rawTriggers } as SnapshotRecord, [...edits], names).map((t) => t.settings),
   );
   const planText = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
-  const cuts = (loadPrereqs(dir)?.audiences ?? []).filter((a) => a.role !== "suppression").flatMap((a) => strings(a.filter));
-  const unused = unusedSuppressions(planText, loadSetup(f, play)?.audiences ?? {}, new Set([...live.reads.audiences, ...cuts]));
+  const cuts = (loadPrereqs(dir)?.audiences ?? []).filter((a) => a.role !== "suppression").flatMap((a) => audienceIds(a.filter));
+  const unused = unusedSuppressions(planText, loadSetup(f, play)?.audiences ?? {}, new Set([...live.audiences, ...cuts]));
   return { optOuts: { tested: tested.use, live: live.use }, ...(unused.length ? { unusedSuppressions: unused } : {}) };
 }
 
@@ -195,23 +203,48 @@ export function planReaches(planText: string): boolean {
   });
 }
 
-/** What the plan's steps say they are given: their `inputs:`, and how a trigger starts. Nothing else they say is a use. */
+/** The fields a plan's steps say they are given: each `inputs:`, over as many lines as it has, up to the end of its sentence. */
 function planGiven(planText: string): string {
   return primitiveNodes(planText).flatMap(({ text }) => [
-    ...[...text.matchAll(/\binputs?\s*:\s*([\s\S]*?)(?=\boutputs?\s*:|;|\.(?:\s|$)|\n|$)/gi)].map((m) => m[1]!),
+    ...[...text.matchAll(/\binputs?\s*:\s*([\s\S]*?)(?=\boutputs?\s*:|;|\.(?:\s|$)|$)/gi)].map((m) => m[1]!),
     ...(stepType(text) === "trigger" ? [text.split(/\.\s|\n/)[0]!] : []),
   ]).join("\n");
 }
+
+/**
+ * Where a plan's steps can name an audience they use: all of a trigger, all of an `inputs:` up to the outputs, and all
+ * of a lookup in Audiences that lists no inputs. Wider than {@link planGiven}, because a warning that a used audience is
+ * unused teaches people to pass over the true one.
+ */
+function planAudienceUses(planText: string): string {
+  return primitiveNodes(planText).flatMap(({ text }) => {
+    const type = stepType(text);
+    if (type === "trigger") return [text];
+    const inputs = [...text.matchAll(/\binputs?\s*:\s*([\s\S]*?)(?=\boutputs?\s*:|;|$)/gi)].map((m) => m[1]!);
+    const looksUp = type === "look up in audiences" || (type === "tool" && /audiences/.test(actionOf(text) ?? ""));
+    return inputs.length || !looksUp ? inputs : [text.split(/\boutputs?\s*:/i)[0]!];
+  }).join("\n");
+}
+
+/** The plan's prerequisites, or none when the file is damaged: the gate's own lines say that. */
+const planPrereqs = (dir: string) => {
+  try {
+    return loadPrereqs(dir);
+  } catch {
+    return null;
+  }
+};
 
 function planUse(f: Factory, play: PlayState, planText: string): OptOutUse {
   const dir = playDir(f, play);
   const facts = readWorkspaceFacts(join(clientDir(f, play.client), "workspace.json"));
   const given = planGiven(planText);
+  const uses = planAudienceUses(planText);
   const table = audienceTable(section(planText, "## Audiences")).rows;
   const sources = new Set(table.filter((r) => /^source$/i.test(r.role.trim())).flatMap(rowAudienceIds));
   const filters = [
-    ...(loadPrereqs(dir)?.audiences ?? []).filter((a) => a.role === "source" || (a.id && sources.has(a.id)) || mentions(given, [a.id ?? a.name])).map((a) => a.filter),
-    ...Object.values(facts?.audiences ?? {}).flat().filter((a) => sources.has(a.id) || mentions(given, [a.id])).map((a) => a.filter),
+    ...(planPrereqs(dir)?.audiences ?? []).filter((a) => a.role === "source" || (a.id && sources.has(a.id)) || mentions(uses, [a.id ?? a.name])).map((a) => a.filter),
+    ...Object.values(facts?.audiences ?? {}).flat().filter((a) => sources.has(a.id) || mentions(uses, [a.id])).map((a) => a.filter),
   ];
   const lists = primitiveNodes(planText).filter((n) => stepType(n.text) === "code").flatMap(({ text }) => /suppress: ([a-z0-9-]+)/.exec(text)?.[1] ?? SUPPRESSION_REF.exec(text)?.[1] ?? []);
   const names = [...given.matchAll(/`([^`\n]+)`/g)].flatMap((m) => (m[1]!.startsWith("$") ? segments(m[1]!) : [m[1]!]));
@@ -287,10 +320,17 @@ export function unusedSuppressions(planText: string, ids: Readonly<Record<string
   });
 }
 
-/** The same at Gate A, from the plan alone. */
+/** The same at Gate A, from the plan, its prerequisites and the saved audiences it starts from. */
 export function planUnusedSuppressions(f: Factory, play: PlayState, planText: string): string[] {
-  const cuts = (loadPrereqs(playDir(f, play))?.audiences ?? []).filter((a) => a.role !== "suppression").flatMap((a) => strings(a.filter));
-  return unusedSuppressions(planText, {}, [planGiven(planText), ...cuts].join("\n"));
+  const facts = readWorkspaceFacts(join(clientDir(f, play.client), "workspace.json"));
+  const uses = planAudienceUses(planText);
+  const rows = audienceTable(section(planText, "## Audiences")).rows.filter((r) => !/^suppression$/i.test(r.role.trim()));
+  const from = new Set([...rows.flatMap(rowAudienceIds), ...audienceIds(uses)]);
+  const cuts = [
+    ...(planPrereqs(playDir(f, play))?.audiences ?? []).filter((a) => a.role !== "suppression"),
+    ...Object.values(facts?.audiences ?? {}).flat().filter((a) => from.has(a.id)),
+  ].flatMap((a) => audienceIds(a.filter));
+  return unusedSuppressions(planText, {}, [uses, ...cuts].join("\n"));
 }
 
 const draftReaches = (snap: SnapshotRecord | null): boolean => {
