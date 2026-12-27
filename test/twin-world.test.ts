@@ -266,7 +266,7 @@ test("the planner and Gate A are told what the client's own workspace can answer
 
   const ref = createPlay(t.f, "acme", "lookalikes off closed-won");
   writeFileSync(join(playDir(t.f, ref), "plan.md"), "## Primitives\n1. Tool (clay_action): Find won deals, `salesforce-lookup-via-soql`; one query; outputs: `$`\n   - `SELECT Id FROM User WHERE Title = 'Account Executive'`\n\n## Graph\n");
-  const told = () => [/User \([^)]*\bTitle\b/.test(renderStagePrompt(t.f, ref, "plan", [])), gateReviewLines(t.f, ref, "A").some((l) => l.text.startsWith("Simulated Clay can't answer the field Title on User"))];
+  const told = () => [/User \([^)]*\bTitle\b/.test(renderStagePrompt(t.f, ref, "plan", [])), gateReviewLines(t.f, ref, "A").some((l) => l.text.trim().startsWith("Simulated Clay can't answer the field Title on User"))];
   expect(told()).toEqual([true, false]);
   process.env.GW_TWIN_WORKSPACE = "seeded";
   expect(told()).toEqual([false, true]);

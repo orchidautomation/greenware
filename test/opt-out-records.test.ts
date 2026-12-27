@@ -8,9 +8,11 @@ import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { clientDir, PACKAGE_ROOT } from "../src/core/factory.ts";
 import type { GoLiveEdit } from "../src/core/golive.ts";
 import { builtOptOuts, planReaches, unusedSuppressions } from "../src/core/opt-out-records.ts";
-import { createPlay, playDir } from "../src/core/play.ts";
+import { gateBlock } from "../src/core/gate-block.ts";
+import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { suppressionCode } from "../src/core/suppression.ts";
+import { detailLines } from "../src/tui/model.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /** Someone who opted out on one record is not contacted through another with the same email (ORCHID-792). */
@@ -168,7 +170,9 @@ const SECOND = "Greenware hasn't confirmed that a second record with the same em
 const CANT_TELL = "Greenware can't tell which opt-out field or list this play uses, or whether it uses one.";
 const NOR = "Nor has it confirmed that a second record with the same email is checked.";
 const FIELD = "the opt-out field Email Opt-Out (audf_opt_out)";
-const gateLines = (play: Parameters<typeof gateReviewLines>[1], gate: "A" | "B") => gateReviewLines(t.f, play, gate).filter((l) => /^Opt-outs:|as a suppression/.test(l.text));
+/** What the gate says of opt-outs: first the field or list, then each audience the plan lists and doesn't surely use. */
+const gateLines = (play: Parameters<typeof gateReviewLines>[1], gate: "A" | "B") => gateReviewLines(t.f, play, gate).map((l) => ({ ...l, text: l.text.trim() }))
+  .filter((l) => /^Opt-outs:|as a suppression|^The plan names /.test(l.text)).sort((a, b) => Number(b.text.startsWith("Opt-outs:")) - Number(a.text.startsWith("Opt-outs:")));
 /** A play whose signed snapshot is what Build records of a draft. */
 function played(plan = PLAN) {
   const play = createPlay(t.f, "acme", "Reach out to champions who changed jobs", { id: "p" });
@@ -258,6 +262,29 @@ test("a saved audience counts by whom it leaves out, and only one that a step or
   expect(gateLines(play, "B")[1]).toEqual(unused);
   record(none, [], { t1: { triggerType: "manual", name: `Without ${outs}`, description: outs } });
   expect(gateLines(play, "B")[1]).toEqual(unused);
+  // Nor inside a longer text: only a lookup in Audiences, a rule and a saved filter go by one.
+  const given = (tool: Json) => (n: Json) => { n.nodeType = "tool"; n.tools = [tool]; };
+  for (const change of [
+    given({ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "use-ai", inputMappingConfig: { prompt: lit(`Say no for anyone in ${outs}`) } }),
+    given({ toolType: "function", functionId: "fn_1", inputMappingConfig: { note: lit(`skip ${outs}`) } }),
+    (n: Json) => { n.tools = [{ toolType: "function", functionId: "fn_1", inputMappingConfig: { note: lit(`skip ${outs}`) } }]; },
+  ]) {
+    record(but(none, g.draft, change));
+    expect(gateLines(play, "B")[1]).toEqual(unused);
+  }
+  record(but(none, g.lookup, (n) => { n.tools[0].inputMappingConfig.email = { ...ref("{{email}}"), description: `Not checked against ${outs}` }; }));
+  expect(gateLines(play, "B")[1]).toEqual(unused);
+  for (const text of [`not checked against ${outs}`, outs]) {
+    record(none, [], { t1: { triggerType: "manual", inputSchema: inputs({ email: { type: "string", description: text } }) } });
+    expect(gateLines(play, "B")[1]).toEqual(unused);
+  }
+  record(none, [], { t1: { triggerType: "manual", note: `without ${outs}` } });
+  expect(gateLines(play, "B")[1]).toEqual(unused);
+  // Set as the whole value, it counts in any step, and in a trigger's own settings however deep.
+  record(but(none, g.draft, given({ toolType: "function", functionId: "fn_1", inputMappingConfig: { leave_out: lit(outs) } })));
+  expect(gateLines(play, "B")).toHaveLength(1);
+  record(none, [], { t1: { triggerType: "audience_scheduled", filters: { not: [{ segment: outs }] } } });
+  expect(gateLines(play, "B")).toHaveLength(1);
   // Used, whole, inside a query, or in a rule.
   for (const [id, change] of [
     [g.lookup, (n: Json) => { n.tools[0].inputMappingConfig["segmentFilters|in"] = lit(outs); }],
@@ -293,13 +320,21 @@ test("Gate A names the field the plan's steps are given, and an audience no step
   facts([]);
   expect(plan("", "")[0]!.text).toContain("Clay has no field audf_opt_out on people.");
 
-  expect(plan("1. Code: Check person; inputs: ", "1. Code: Check person; inputs: Email opt-outs, ")).toHaveLength(1);
-  expect(plan("1. Code: Check person; inputs: ", "1. Trigger: audience_scheduled on Champions, without audseg_84cojy\n2. Code: Check person; inputs: ")).toHaveLength(1);
-  // However a used audience is written, it isn't called unused.
+  // A list of names is what a step is given.
   for (const [from, to] of [
-    ["inputs: `$.audf_opt_out`;", "inputs: `$.audf_opt_out`,\n   and the members of audseg_84cojy;"], ["inputs: `$.audf_opt_out`;", "inputs:\n   - `$.audf_opt_out`\n   - `audseg_84cojy`\n   outputs:"], ["inputs: `$.audf_opt_out`;", "inputs: `$.audf_opt_out`. The audience audseg_84cojy;"],
-    ["1. Code:", "1. Trigger: audience_scheduled, weekly. It leaves out Email opt-outs (audseg_84cojy).\n2. Code:"], ["1. Code:", "1. Tool (clay_action): `lookup-in-audiences` in audseg_84cojy; outputs: `$.result`\n2. Code:"], ["1. Code:", "1. Look up in Audiences: is the person in audseg_84cojy?\n2. Code:"],
+    ["inputs: `$.audf_opt_out`", "inputs: Email opt-outs, `$.audf_opt_out`"], ["inputs: `$.audf_opt_out`", "inputs: `$.audf_opt_out`, `audseg_84cojy`"], ["inputs: `$.audf_opt_out`", "inputs: `$.audf_opt_out` and Email opt-outs (`audseg_84cojy`)"],
+    ["inputs: `$.audf_opt_out`;", "inputs:\n   - `$.audf_opt_out`\n   - `audience.suppression.opt-outs`\n   outputs:"], ["1. Code:", "1. Tool (clay_action): `lookup-in-audiences`; inputs: `audseg_84cojy`; outputs: `$.result`\n2. Code:"],
   ] as const) expect([to, plan(from, to).length]).toEqual([to, 1]);
+  // A sentence can say either, so it never keeps the gate quiet.
+  const cannot = (steps: string, those = "that step leaves") => ({ text: `The plan names Email opt-outs (audseg_84cojy) in ${steps}, and Greenware can't tell whether ${those} those people out.`, tone: "warn" as const });
+  for (const [from, to] of [
+    ["1. Code:", "1. Trigger: audience_scheduled, weekly. It doesn't use audseg_84cojy.\n2. Code:"], ["1. Code:", "1. Trigger: audience_scheduled on Champions. Email opt-outs are removed later, in step 4.\n2. Code:"],
+    ["1. Code:", "1. Trigger: audience_scheduled on Champions, without audseg_84cojy\n2. Code:"], ["1. Code:", "1. Look up in Audiences: is the person in audseg_84cojy?\n2. Code:"],
+    ["inputs: `$.audf_opt_out`;", "inputs: `$.audf_opt_out`. audseg_84cojy is not applied anywhere;"], ["inputs: `$.audf_opt_out`;", "inputs: `$.audf_opt_out`, audseg_84cojy, which is not applied anywhere;"], ["inputs: `$.audf_opt_out`;", "inputs: `$.audf_opt_out` but not `audseg_84cojy`;"],
+    ["inputs: `$.audf_opt_out`;", "inputs: `$.audf_opt_out`; not checked against audseg_84cojy;"], ["outputs: `$.ok`", "outputs: `$.ok`. Leaves out Email opt-outs (audseg_84cojy)."],
+  ] as const) expect([to, plan(from, to)[1]]).toEqual([to, cannot("step 1")]);
+  expect(plan("2. Agent: Write the email;", "2. Agent: Write the email, never to audseg_84cojy;")[1]).toEqual(cannot("step 2"));
+  expect(plan("1. Code: Check person; inputs: `$.audf_opt_out`; outputs: `$.ok`\n2. Agent: Write the email;", "1. Code: Check person, not in audseg_84cojy\n2. Agent: Write the email, never to audseg_84cojy;")[1]).toEqual(cannot("steps 1 and 2", "those steps leave"));
   // A saved source whose own filter leaves them out.
   const facts2 = (value: string) => writeFileSync(join(clientDir(t.f, "acme"), "workspace.json"), JSON.stringify({ collectedAt: "2026-12-27T00:00:00Z", workspaceId: null, recordCounts: {}, audiences: { people: [{ id: "audseg_moved1", name: "Champions who moved", description: null, count: 16, filter: member(value) }] }, fields: { people: [{ id: "audf_opt_out", name: "Email Opt-Out", dataType: "boolean" }] }, audiencesAvailable: true }));
   // A damaged prereqs.json is another line's to say, and stops no page.
@@ -310,7 +345,44 @@ test("Gate A names the field the plan's steps are given, and an audience no step
   expect(plan("", "")).toEqual([{ text: reads() }]);
   facts2("audseg_other");
   expect(plan("", "")).toEqual([{ text: reads() }, unused]);
-  for (const [from, to] of [["inputs: `$.audf_opt_out`;", "inputs: `$.audf_opt_out`, audseg_84cojy2;"], ["Check person runs first.", "It runs against audseg_84cojy.\n\n## Risks\nEmail opt-outs (audseg_84cojy) may be stale."], ["outputs: `$.ok`", "outputs: `$.ok`. Leaves out Email opt-outs (audseg_84cojy)."], ["inputs: `$.audf_opt_out`;", "inputs: `$.audf_opt_out`; not checked against audseg_84cojy;"], ["2. Agent: Write the email;", "2. Agent: Write the email, never to audseg_84cojy;"], ["2. Agent:", "2. Tool (clay_action): `salesforce-lookup-by-id`, nothing to do with audseg_84cojy\n3. Agent:"]] as const) expect(plan(from, to)[1]).toEqual(unused);
+  for (const [from, to] of [["inputs: `$.audf_opt_out`;", "inputs: `$.audf_opt_out`, audseg_84cojy2;"], ["Check person runs first.", "It runs against audseg_84cojy.\n\n## Risks\nEmail opt-outs (audseg_84cojy) may be stale."]] as const) expect(plan(from, to)[1]).toEqual(unused);
+  // Nor is a field read because a sentence names a saved audience that compares it.
+  const other = "1. Trigger: audience_scheduled on Champions. It doesn't use audseg_other2.\n2. Code: Check person; inputs: `$.email`;";
+  writeFileSync(join(clientDir(t.f, "acme"), "workspace.json"), JSON.stringify({ collectedAt: "2026-12-27T00:00:00Z", workspaceId: null, recordCounts: {}, audiences: { people: [{ id: "audseg_other2", name: "Others", description: null, count: 1, filter: { type: "BinOp", dataPath: ["audf_opt_out"], operator: "True" } }] }, fields: { people: [{ id: "audf_opt_out", name: "Email Opt-Out", dataType: "boolean" }] }, audiencesAvailable: true }));
+  expect(plan("1. Code: Check person; inputs: `$.audf_opt_out`;", other)[0]!.text).toContain(CANT_TELL);
+  expect(plan("1. Code: Check person; inputs: `$.audf_opt_out`;", other.replace("inputs: `$.email`", "inputs: `$.email`, `audseg_other2`"))[0]!.text).toBe(reads());
+  // The same for an audience the plan itself wants made.
+  writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ audiences: [{ role: "suppression", name: "[GREENWARE] p: others", description: "Others", entityType: "people", query: 'count from people where audf_opt_out = true', filter: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["audf_opt_out"], operator: "True" }] } }] }));
+  expect(plan("1. Code: Check person; inputs: `$.audf_opt_out`;", other.replace("audseg_other2", "[GREENWARE] p: others"))[0]!.text).toContain(CANT_TELL);
+  expect(plan("1. Code: Check person; inputs: `$.audf_opt_out`;", other.replace("inputs: `$.email`", "inputs: `$.email`, `[GREENWARE] p: others`"))[0]!.text).toBe(reads());
+});
+
+test("both gates draw the opt-out line under WHO and an unused audience first, on the command line and on the board", () => {
+  const { play, sign, dir } = played();
+  const shown = (stage: "gate_a" | "gate_b") => {
+    savePlay(t.f, { ...loadPlay(t.f, play), stage, status: "gate" });
+    const now = loadPlay(t.f, play);
+    const cli = Bun.spawnSync(["bun", join(PACKAGE_ROOT, "src", "cli", "main.ts"), "show", "acme/p"], { env: { ...process.env, GW_HOME: t.f.root, GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", COLUMNS: "100", NO_COLOR: "1" } });
+    const flat = (text: string) => text.replace(/\s+/g, " ");
+    return { block: gateBlock(t.f, now, stage === "gate_a" ? "A" : "B").sections, cli: flat(cli.stdout.toString()), board: flat(detailLines(t.f, now, "Now", 100).map((l) => l.text).join("\n")) };
+  };
+  const has = (x: ReturnType<typeof shown>, field: { text: string; severity: string }, audience: string) => {
+    expect(x.block.find((s) => s.id === "who")!.lines).toContainEqual(field as never);
+    expect(x.block.find((s) => s.id === "first")!.lines).toContainEqual({ text: audience, severity: "warn" });
+    for (const drawn of [x.cli, x.board]) for (const text of [field.text, `! ${audience}`]) expect(drawn).toContain(text);
+  };
+  const plain = (what: string) => ({ text: `Opt-outs: this play reads ${what}. ${SECOND}`, severity: "info" });
+  const lists = (where: string) => `The plan lists Email opt-outs (audseg_84cojy) as a suppression, and ${where}. Unless something else leaves the same people out, they can still be contacted.`;
+  writeFileSync(join(clientDir(t.f, "acme"), "workspace.json"), JSON.stringify({ collectedAt: "2026-12-27T00:00:00Z", workspaceId: null, recordCounts: {}, audiences: {}, fields: { people: [{ id: "audf_opt_out", name: "Email Opt-Out", dataType: "boolean" }] }, audiencesAvailable: true }));
+  has(shown("gate_a"), plain(FIELD), lists("no step of the plan is given it"));
+  writeFileSync(join(dir, "plan.md"), PLAN.replace("inputs: `$.audf_opt_out`", "for all but audseg_84cojy; inputs: `$.email`"));
+  has(shown("gate_a"), { text: `Opt-outs: ${CANT_TELL} ${NOR}`, severity: "warn" }, "The plan names Email opt-outs (audseg_84cojy) in step 1, and Greenware can't tell whether that step leaves those people out.");
+
+  const reads = { fields: [{ id: "audf_opt_out", name: "Email Opt-Out" }], lists: [] };
+  sign({ optOuts: { tested: reads, live: reads }, unusedSuppressions: ["Email opt-outs (audseg_84cojy)"] });
+  has(shown("gate_b"), plain(FIELD), lists("nothing that goes live uses it"));
+  sign({ unusedSuppressions: ["Email opt-outs (audseg_84cojy)"] });
+  has(shown("gate_b"), { text: `Opt-outs: ${CANT_TELL} ${NOR}`, severity: "warn" }, lists("nothing that goes live uses it"));
 });
 
 test("a plan has the line unless every step of it surely reaches nobody, judged by what the step is", () => {

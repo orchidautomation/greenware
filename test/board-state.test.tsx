@@ -135,7 +135,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     const lines = nowLines(t.f, loadPlay(t.f, ref));
     expect(lines[0]).toMatchObject({ text: "⛨ Gate A: review the plan and its cost, then approve or reject.", tone: "warn" });
     expect(text(lines)).toMatch(/credits/i);
-    expect(text(lines)).toMatch(/^Approving builds on \d+ assumed answers\.$/m);
+    expect(text(lines)).toMatch(/^Approving keeps these \d+ answers, which you didn't type:$/m);
     expect(text(lines)).toContain("Press a to approve (you type approve to confirm), x to reject with a comment.");
     expect(last(lines)).toBe(`next: gw approve acme/la-01 --gate A --expect ${reviewGate(t.f, ref, "A").hash}`);
   });
@@ -160,7 +160,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     const ref = await atGateB();
     const lines = nowLines(t.f, loadPlay(t.f, ref));
     expect(lines[0]!.text).toBe("⛨ Gate B: review what was built and verified, then approve or reject.");
-    expect(text(lines)).toContain("Verification (verification.json)");
+    expect(text(lines)).toContain("VERDICT");
     expect(text(lines)).toContain("confirmed on real records");
     expect(last(lines)).toBe("next: gw show acme/la-01 (prints the approve command with its hash)");
     // An approval without the hash of a review is about whichever was opened last, so no command without one is shown.
@@ -208,7 +208,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
   });
 });
 
-test.each([30, 38])("the board renders within 100×%i: the Now panel's state shows, nothing runs off, and its next line is whole or a scroll away", async (height) => {
+test.each([30, 130])("the board renders within 100×%i: the Now panel's state shows, nothing runs off, and its next line is whole or a scroll away", async (height) => {
   t = tempFactory({ gold: true });
   const ref = await atGateA();
   setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 100, height });
@@ -224,7 +224,8 @@ test.each([30, 38])("the board renders within 100×%i: the Now panel's state sho
   expect(frame).toContain("Gate A: review the plan");
   expect(frame).toContain("acme/la-01");
   // The hash of what was shown is this run's own.
-  expect(frame.replace(/(?<=[│ ])[0-9a-f]{8,}(?=[ │])/g, (hash) => "#".repeat(hash.length))).toMatchSnapshot();
+  // Neither the hash nor when Clay was asked is the same in two runs.
+  expect(frame.replace(/(?<=[│ ])[0-9a-f]{8,}(?=[ │])/g, (hash) => "#".repeat(hash.length)).replace(/\d{4}-\d\d-\d\d \d\d:\d\d(?= UTC)/g, "YYYY-MM-DD hh:mm")).toMatchSnapshot();
 });
 
 test("what to do next stays on screen at every size, at both gates, however much there is to read", async () => {

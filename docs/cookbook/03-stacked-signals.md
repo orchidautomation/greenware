@@ -80,7 +80,7 @@ Check:
 - **Every new signal is listed, and starts paused.** Gate A names each signal the plan needs. Your approval lets Greenware create them in Clay just before Build, paused, so they spend nothing. You turn one on yourself after Gate B: `gw show acme/heat-01` prints the command. Clay shows a signal's price only once it exists, so read it there first.
 - **No duplicate signals on the same records.** Two plays watching the same segment for the same signal pay twice.
 - **Contact finding and the Claygent are past the threshold.** Everything before the threshold is a lookup or a code node.
-- **Opt-outs are looked up by email, on every record**, after the email waterfall and before the draft ([why](/guides/running-plays#opt-outs-on-a-persons-other-records)).
+- **Opt-outs are looked up by email, on up to 50 records with that email; not proven on real Clay**, after the email waterfall and before the draft ([why](/guides/running-plays#opt-outs-on-a-persons-other-records)).
 - **The writeback stamps `last_play_at` on every path except hard disqualifications**, so the cooldown works next time.
 
 **The cost.** Signal billing is the line to watch. `JobPost`, `NewHire` and the intent types charge per record checked × cadence. `News` charges per result. So narrow the watched segment before you slow the cadence: 4,000 accounts checked daily costs ten times 400. Everything per account past the threshold (contacts, waterfall, Claygent) multiplies only the 5–10 a week that cross it.

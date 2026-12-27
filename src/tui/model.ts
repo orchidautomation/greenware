@@ -4,19 +4,20 @@ import { boardOrder, stageCells } from "../cli/board.ts";
 import type { Factory } from "../core/factory.ts";
 import { inspectRun, unrun } from "../core/lease.ts";
 import { readJson } from "../core/fsutil.ts";
-import { damageFrom, type PlayDamage } from "../core/gate-replan.ts";
+import { damageFrom, type GateReplan, gateReplan, type PlayDamage } from "../core/gate-replan.ts";
 import { inOnePass, isHeld } from "../core/hold.ts";
 import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { loadQuestions, openQuestions } from "../core/questions.ts";
-import { creditEstimate, creditsShort, spentCredits, spentLine, unknownCost } from "../core/credits.ts";
+import { costDrivers, creditEstimate, measuredCredits, spentCredits, spentLine, unknownCost } from "../core/credits.ts";
+import { runCost } from "../core/run-cost.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { readSnapshot } from "../core/snapshot.ts";
 import { Contract, type PlayState, type Question } from "../core/schemas.ts";
 import { graphFit } from "./graph.ts";
 import { fitTables } from "./markdown.ts";
-import { type NowOptions, nowLines, stoppedBanner } from "./now.ts";
+import { gateDetail, type NowOptions, nowLines, stoppedBanner } from "./now.ts";
 import { localClock, localDay, localDayKey, zoneName } from "./time.ts";
 
 /** The board's view model: plain data derived from play files. Components only render this. */
@@ -25,12 +26,14 @@ export interface BoardRow {
   ref: string;
   play: PlayState;
   cells: string[];
+  /** Set when approving its gate would be refused until it is planned again. */
+  replan: GateReplan | null;
   /** Its state says running, but the process that ran it is gone (its tab was closed, Herdr was stopped): it stopped. */
   dead: boolean;
   /** Minutes the play has been waiting on a human (questions, gate, manual, blocked, a run that died), else null. */
   waitingMin: number | null;
   /** What the play costs and has spent. */
-  credits: { perRun: number; atLeast: boolean; spent: number };
+  credits: { perRun: number | null; /** The average of its tests, and not an estimate. */ tested: boolean; atLeast: boolean; spent: number };
 }
 
 export interface BoardModel {
@@ -39,10 +42,8 @@ export interface BoardModel {
   counts: { running: number; questions: number; gates: number; stopped: number; done: number };
   oldestWaitMin: number | null;
   creditsSpent: number;
-  /** Sum of the plays' per-run credits: measured where a test run completed, else estimated. Plays with neither add nothing. */
-  creditsEstimatedPerRun: number;
-  /** A fan-out play with nothing measured is in the sum: its estimate is a per-item floor, so the total is "at least". */
-  creditsAtLeast: boolean;
+  /** What a run of each play costs, added up: the average of its tests, else the estimate. In words, null while no play has a figure. */
+  creditsPerRun: string | null;
   /** Plays a file keeps gw from showing. They have no row: the board names them, and gw doctor says what to do. */
   damaged: PlayDamage[];
 }
@@ -67,9 +68,19 @@ function boardRow(f: Factory, play: PlayState, now = Date.now()): BoardRow {
     play,
     dead,
     cells: stageCells(play, dead),
+    replan: gateReplan(f, play),
     waitingMin: since ? Math.max(0, Math.round((now - Date.parse(since)) / 60000)) : null,
-    credits: { perRun: estimate?.total ?? 0, atLeast: Boolean(estimate?.atLeast), spent: spentCredits(f, play).total },
+    credits: { perRun: estimate?.total ?? null, tested: estimate?.source === "measured", atLeast: Boolean(estimate?.atLeast), spent: spentCredits(f, play).total },
   };
+}
+
+/** `at least ~14 cr/run, average of the tests`: what the sum is made of, and that it is only the least when a play has no figure, or only a floor. */
+function perRunOf(credits: BoardRow["credits"][], total: number): string | null {
+  const known = credits.filter((c) => c.perRun !== null);
+  if (!known.length) return null;
+  const tested = known.filter((c) => c.tested).length;
+  const least = known.length < credits.length || known.some((c) => c.atLeast);
+  return `${least ? "at least " : ""}~${total} cr/run, ${tested === known.length ? "average of the tests" : tested ? "tests and estimates" : "estimated"}`;
 }
 
 /** The board's totals over its rows. */
@@ -83,8 +94,7 @@ function boardModel(rows: BoardRow[], questions: number, damaged: PlayDamage[]):
     counts: { running: by("running", "ready"), questions, gates: by("gate"), stopped: by("manual", "blocked", "stopped") + rows.filter((r) => r.dead).length, done: by("done") },
     oldestWaitMin: waits.length ? Math.max(...waits) : null,
     creditsSpent: sum((c) => c.spent),
-    creditsEstimatedPerRun: sum((c) => c.perRun),
-    creditsAtLeast: rows.some((r) => r.credits.atLeast),
+    creditsPerRun: perRunOf(rows.map((r) => r.credits), sum((c) => c.perRun ?? 0)),
   };
 }
 
@@ -265,7 +275,7 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
     case "Review": {
       const g = play.status === "gate" ? stageDef(play.stage).gate : null;
       if (!g) return [{ text: "Nothing to review: this play is not waiting at a gate.", tone: "dim" }];
-      return [{ text: `Gate ${g}: what you are approving (the engine's records, not the agents' prose)`, tone: "heading" }, ...gateReviewLines(f, play, g)];
+      return [{ text: `Gate ${g}: what you are approving (the engine's records, not the agents' prose)`, tone: "heading" }, ...gateReviewLines(f, play, g).map(gateDetail)];
     }
     case "Log": {
       // Local time, the same clock as Now, with a heading naming the day and zone whenever the day changes,
@@ -297,15 +307,14 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
     case "Cost": {
       const lines: DetailLine[] = [
         { text: "Credits", tone: "heading" },
-        { text: `Per run:           ${creditEstimate(f, play)?.total == null ? unknownCost(f, play) : creditsShort(creditEstimate(f, play))}` },
+        { text: `Per run:           ${runCost(creditEstimate(f, play)) ?? unknownCost(f, play)}` },
         { text: `Spent in tests:    ${spentLine(f, play)}  (${spentCredits(f, play).metered} metered runs)` },
         { text: `Build loops:       ${play.buildLoops} of ${f.config.maxBuildLoops}` },
       ];
       const { snap, problem } = readSnapshot(f, play);
       if (snap || problem) lines.push({ text: "" }, { text: "Draft under review", tone: "heading" }, { text: snap ? `${snap.workflowId} @ ${snap.snapshotId}` : `not known: ${problem}` });
-      const plan = read(dir, "plan.md");
-      const m = plan ? /^## Cost estimate\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(plan) : null;
-      if (m) lines.push({ text: "" }, { text: "What the plan says drives cost", tone: "heading" }, markdownBlock(m[1]!, width));
+      const drivers = costDrivers(read(dir, "plan.md") ?? "", !!measuredCredits(f, play));
+      if (drivers) lines.push({ text: "" }, { text: "What the plan says drives cost", tone: "heading" }, markdownBlock(drivers, width));
       return lines;
     }
   }

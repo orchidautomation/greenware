@@ -48,8 +48,13 @@ const filtered = (filter: unknown): string[] => [...objects(filter)].flatMap((x)
 const properties = (n: Raw): Raw => (isRecord(n.inputSchema) && isRecord(n.inputSchema.properties) ? n.inputSchema.properties : {});
 const toolsOf = (n: Raw): Raw[] => list(n.tools).filter(isRecord);
 const inputsOf = (t: Raw): Raw => (isRecord(t.inputMappingConfig) ? t.inputMappingConfig : {});
-/** Every saved audience a value names, whole or inside a query. */
+/** Every saved audience a value names, whole or inside a query: for a filter, a rule or a lookup, where the text is what Clay goes by. */
 const audienceIds = (v: unknown): string[] => strings(v).flatMap((x) => x.match(/(?<![A-Za-z0-9_])(?:audseg|seg)_[A-Za-z0-9_]+/g) ?? []);
+/** A value without what only people read: every text called a name or a description, however deep. */
+const settings = (v: unknown): unknown => (Array.isArray(v) ? v.map(settings)
+  : isRecord(v) ? Object.fromEntries(Object.entries(v).filter(([k, x]) => !(typeof x === "string" && /^(?:name|description)$/.test(k))).map(([k, x]) => [k, settings(x)])) : v);
+/** The saved audiences a value is set to. One inside a longer text isn't: a mention in a prompt or a note shows nobody who is in it. */
+const audiencesSet = (v: unknown): string[] => strings(settings(v)).filter((x) => /^(?:audseg|seg)_[A-Za-z0-9_]+$/.test(x));
 
 const uncommented = (code: string) => code.replace(/("""|''')[\s\S]*?\1/g, "").replace(/^((?:[^"'#\n]|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')*)#.*$/gm, "$1");
 /** What a code step looks up by name: `row["x"]` and `.get("x")`, but not `out["x"] = …`. */
@@ -73,7 +78,7 @@ interface Reads {
 }
 
 function draftReads(nodes: readonly Raw[], triggers: readonly Raw[]): Reads {
-  const out: Reads = { names: triggers.flatMap(filtered), said: [], audiences: triggers.flatMap(({ name: _, description: __, ...set }) => audienceIds(set)), lists: [] };
+  const out: Reads = { names: triggers.flatMap(filtered), said: [], audiences: triggers.flatMap(audiencesSet), lists: [] };
   const byId = new Map(nodes.map((n) => [idOf(n), n]));
   /** Whether a step hands on a record's own fields. Any other step's output only has names that look like one. */
   const holdsRecord = (id: unknown) => {
@@ -97,10 +102,9 @@ function draftReads(nodes: readonly Raw[], triggers: readonly Raw[]): Reads {
     for (const t of toolsOf(n)) {
       if (writesAudiences(str(t.actionPackageId), str(t.actionKey))) continue; // it sets the field
       const given = inputsOf(t);
-      // What acts outside Clay can't look into an audience: an id in a message it sends is only text.
-      const acts = t.toolType === "clay_action" && !nodeReach("tool", nodeFacts({ nodeType: "tool", tools: [t] }).tools).inside;
-      out.audiences.push(...(acts ? strings(given).filter((x) => audienceIds(x)[0] === x) : audienceIds(given)));
-      if (/audiences/.test(str(t.actionKey))) out.names.push(...Object.keys(given).flatMap((k) => k.split("|").slice(1)), ...filtered(given));
+      const looksUp = /audiences/.test(str(t.actionKey));
+      out.audiences.push(...(looksUp ? audienceIds(settings(given)) : audiencesSet(given)));
+      if (looksUp) out.names.push(...Object.keys(given).flatMap((k) => k.split("|").slice(1)), ...filtered(given));
     }
     for (const raw of new Set([code, isRecord(n.nodeConfig) ? n.nodeConfig.code : undefined].map(str))) {
       const list = emailList(raw);
@@ -211,19 +215,19 @@ function planGiven(planText: string): string {
   ]).join("\n");
 }
 
+/** What an audience is called in a plan: its ids, its key and its name. */
+const named = (words: readonly string[], flags: string) => new RegExp(`(?<![A-Za-z0-9_])(?:${[...words].sort((a, b) => b.length - a.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![A-Za-z0-9_])`, flags);
+
 /**
- * Where a plan's steps can name an audience they use: all of a trigger, all of an `inputs:` up to the outputs, and all
- * of a lookup in Audiences that lists no inputs. Wider than {@link planGiven}, because a warning that a used audience is
- * unused teaches people to pass over the true one.
+ * Whether a step of the plan is given an audience: it stands in an `inputs:` that is only a list of names. One with other
+ * words in it can say the opposite ("everyone but X", "X, not applied yet"), and Greenware doesn't read sentences.
  */
-function planAudienceUses(planText: string): string {
-  return primitiveNodes(planText).flatMap(({ text }) => {
-    const type = stepType(text);
-    if (type === "trigger") return [text];
-    const inputs = [...text.matchAll(/\binputs?\s*:\s*([\s\S]*?)(?=\boutputs?\s*:|;|$)/gi)].map((m) => m[1]!);
-    const looksUp = type === "look up in audiences" || (type === "tool" && /audiences/.test(actionOf(text) ?? ""));
-    return inputs.length || !looksUp ? inputs : [text.split(/\boutputs?\s*:/i)[0]!];
-  }).join("\n");
+function isGiven(planText: string, words: readonly string[]): boolean {
+  if (!words.length) return false;
+  return primitiveNodes(planText).some(({ text }) => [...text.matchAll(/\binputs?\s*:\s*([\s\S]*?)(?=\boutputs?\s*:|;|\.(?:\s|$)|$)/gi)].some((m) => {
+    const list = m[1]!.replace(named(words, "gi"), "\0").replace(/`\0`/g, "\0").replace(/`[^`\n]*`/g, "");
+    return list.includes("\0") && /^(?:[\s,*()\0-]|\band\b)*$/.test(list);
+  }));
 }
 
 /** The plan's prerequisites, or none when the file is damaged: the gate's own lines say that. */
@@ -239,12 +243,11 @@ function planUse(f: Factory, play: PlayState, planText: string): OptOutUse {
   const dir = playDir(f, play);
   const facts = readWorkspaceFacts(join(clientDir(f, play.client), "workspace.json"));
   const given = planGiven(planText);
-  const uses = planAudienceUses(planText);
   const table = audienceTable(section(planText, "## Audiences")).rows;
   const sources = new Set(table.filter((r) => /^source$/i.test(r.role.trim())).flatMap(rowAudienceIds));
   const filters = [
-    ...(planPrereqs(dir)?.audiences ?? []).filter((a) => a.role === "source" || (a.id && sources.has(a.id)) || mentions(uses, [a.id ?? a.name])).map((a) => a.filter),
-    ...Object.values(facts?.audiences ?? {}).flat().filter((a) => sources.has(a.id) || mentions(uses, [a.id])).map((a) => a.filter),
+    ...(planPrereqs(dir)?.audiences ?? []).filter((a) => a.role === "source" || (a.id && sources.has(a.id)) || isGiven(planText, [a.id ?? a.name])).map((a) => a.filter),
+    ...Object.values(facts?.audiences ?? {}).flat().filter((a) => sources.has(a.id) || isGiven(planText, [a.id])).map((a) => a.filter),
   ];
   const lists = primitiveNodes(planText).filter((n) => stepType(n.text) === "code").flatMap(({ text }) => /suppress: ([a-z0-9-]+)/.exec(text)?.[1] ?? SUPPRESSION_REF.exec(text)?.[1] ?? []);
   const names = [...given.matchAll(/`([^`\n]+)`/g)].flatMap((m) => (m[1]!.startsWith("$") ? segments(m[1]!) : [m[1]!]));
@@ -299,14 +302,8 @@ export function recordsLine(f: Factory, play: PlayState, gate: "A" | "B"): { tex
   return { warn: Boolean(was || problems.length), text: `Opt-outs: ${once}this ${kind} reads ${now}.${was}${problems.join("")} Greenware hasn't confirmed ${SECOND}` };
 }
 
-const mentions = (text: string, words: readonly string[]) => words.some((w) => new RegExp(`(?<![A-Za-z0-9_])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_])`, "i").test(text));
-
-/**
- * Audiences the plan leaves people out by that nothing uses: a plan can list an opt-out audience and then use it
- * nowhere. At Gate A `used` is what the plan's steps are given, where a name will do; after Build it is the ids that
- * the steps and triggers going live are set to.
- */
-export function unusedSuppressions(planText: string, ids: Readonly<Record<string, string>>, used: string | ReadonlySet<string>): string[] {
+/** The audiences a plan lists to leave people out by, with every id each has: `ids` are those Gate A gave the new ones. */
+function suppressionRows(planText: string, ids: Readonly<Record<string, string>>): { name: string; ids: string[]; words: string[] }[] {
   const rows = audienceTable(section(planText, "## Audiences")).rows.filter((r) => /^suppression$/i.test(r.role.trim()) && !SUPPRESSION_REF.test(r.cells.join(" ")));
   return rows.flatMap((r) => {
     const name = r.audience.replace(/[`*]/g, "").trim();
@@ -315,22 +312,27 @@ export function unusedSuppressions(planText: string, ids: Readonly<Record<string
     if (!saved.length && !own && !/^[\s`*]*new\b/i.test(r.origin)) return []; // delivered with the run, or a table
     const known = [...saved, ...(own ? [own] : [])];
     const bare = name.replace(/\(?\b(?:audseg|seg)_\w+\)?/g, "").trim();
-    if (typeof used === "string" ? mentions(used, [...known, ...(r.key ? [r.key] : []), ...(bare.length > 3 ? [bare] : [])]) : known.some((id) => used.has(id))) return [];
-    return [known.length && !name.includes(known[0]!) ? `${name} (${known[0]})` : name];
+    return [{ name: known.length && !name.includes(known[0]!) ? `${name} (${known[0]})` : name, ids: known, words: [...known, ...(r.key ? [r.key] : []), ...(bare.length > 3 ? [bare] : [])] }];
   });
 }
 
-/** The same at Gate A, from the plan, its prerequisites and the saved audiences it starts from. */
-export function planUnusedSuppressions(f: Factory, play: PlayState, planText: string): string[] {
+/** After Build, the ones that no step or trigger going live is set to: a plan can list an opt-out audience and then use it nowhere. */
+export const unusedSuppressions = (planText: string, ids: Readonly<Record<string, string>>, used: ReadonlySet<string>): string[] =>
+  suppressionRows(planText, ids).filter((r) => !r.ids.some((id) => used.has(id))).map((r) => r.name);
+
+/**
+ * The same at Gate A: the ones that no step is given and no audience it starts from leaves out by its own filter.
+ * `steps`: the numbers of those that only name it in words, which can mean either.
+ */
+export function planUnusedSuppressions(f: Factory, play: PlayState, planText: string): { name: string; steps: string[] }[] {
   const facts = readWorkspaceFacts(join(clientDir(f, play.client), "workspace.json"));
-  const uses = planAudienceUses(planText);
-  const rows = audienceTable(section(planText, "## Audiences")).rows.filter((r) => !/^suppression$/i.test(r.role.trim()));
-  const from = new Set([...rows.flatMap(rowAudienceIds), ...audienceIds(uses)]);
-  const cuts = [
+  const from = new Set(audienceTable(section(planText, "## Audiences")).rows.filter((r) => !/^suppression$/i.test(r.role.trim())).flatMap(rowAudienceIds));
+  const cuts = new Set([
     ...(planPrereqs(playDir(f, play))?.audiences ?? []).filter((a) => a.role !== "suppression"),
-    ...Object.values(facts?.audiences ?? {}).flat().filter((a) => from.has(a.id)),
-  ].flatMap((a) => audienceIds(a.filter));
-  return unusedSuppressions(planText, {}, [uses, ...cuts].join("\n"));
+    ...Object.values(facts?.audiences ?? {}).flat().filter((a) => from.has(a.id) || isGiven(planText, [a.id])),
+  ].flatMap((a) => audienceIds(a.filter)));
+  return suppressionRows(planText, {}).filter((r) => !r.ids.some((id) => cuts.has(id)) && !isGiven(planText, r.words))
+    .map((r) => ({ name: r.name, steps: r.words.length ? primitiveNodes(planText).filter(({ text }) => named(r.words, "i").test(text)).map(({ n }) => n) : [] }));
 }
 
 const draftReaches = (snap: SnapshotRecord | null): boolean => {
