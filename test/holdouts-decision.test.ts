@@ -12,7 +12,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { decideShown, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { approveShown, decideShown, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 /**
  * ORCHID-281: a client's standing "no holdouts" decision (gw client decide <id> verify.holdouts "none: <reason>")
@@ -113,7 +113,7 @@ test("revoking the decision makes the gates ask again", async () => {
   expect(missingGold(t.f, ref)).toHaveLength(1);
 }, 60_000);
 
-test("without the decision, a plain approval goes ahead as shown, on record as not the person's words, and Gate B asks for a reason", async () => {
+test("without the decision, an approval of the list as shown goes ahead, on record as not the person's words, and Gate B asks for a reason", async () => {
   const ref = await atGateA();
   expect(missingGold(t.f, ref)).toHaveLength(1);
   expect(texts(ref, "A").some((l) => l.startsWith("Proceeding without holdouts"))).toBe(false);
@@ -124,7 +124,7 @@ test("without the decision, a plain approval goes ahead as shown, on record as n
   expect(texts(ref, "A")).toContain(next.gate!.accepts[0]!.what);
   // A standing --approve was given for a plan nobody had seen, so it goes ahead without nothing.
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", byRuling: true })).toThrow("Gate A needs gold data");
-  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  approveShown(t.f, ref);
   expect(loadApproval(t.f, ref, "A")).toMatchObject({ acceptedByYes: next.gate!.accepts });
   expect(loadApproval(t.f, ref, "A")?.waiveGold).toBeUndefined();
   await advance(t.f, ref, { runner: scripted, maxSteps: 30 });

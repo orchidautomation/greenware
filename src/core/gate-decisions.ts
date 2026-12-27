@@ -172,8 +172,9 @@ export function gateDecisions(dir: string, kind: Deliverable, aside?: string): G
 /**
  * Whether the plan keeps the answer the person gave in Clarify, so there is nothing to ask again. Never for one that
  * settles a blocked requirement, which is blocked because that answer didn't do, or whose text could mean a no or a wait.
+ * Nor for an answer from before their words last sent the plan back: those may have changed it, so it is asked.
  */
-const isSettled = (d: GateDecision): boolean => Boolean(d.clarify && d.pick?.answered && d.follow && !d.pick.doubted && d.clarify.changed === null && !d.settles);
+const isSettled = (d: GateDecision): boolean => Boolean(d.clarify && d.pick?.answered && d.follow && !d.pick.doubted && d.clarify.changed === null && !d.clarify.sentBack && !d.settles);
 
 /** The decisions the plan says the person made in Clarify, for Gate A to show with their answer, so a wrong claim is seen. */
 export const settledInClarify = (dir: string, kind: Deliverable): GateDecision[] => planned(dir, kind).filter(isSettled);
@@ -185,7 +186,7 @@ export function clarifyBasis(dir: string, kind: Deliverable): string | null {
 }
 
 /** What the person answered in Clarify, word for word. */
-export const saidInClarify = ({ id, said, byDefault }: ClarifyAnswer): string => `${byDefault ? `you took the default for ${id} in Clarify` : `you answered ${id} in Clarify`}: "${oneLine(said).replace(/"/g, "'")}"`;
+export const saidInClarify = ({ id, said, byDefault, sentBack }: ClarifyAnswer): string => `${byDefault ? `you took the default for ${id} in Clarify` : `you answered ${id} in Clarify`}${sentBack ? ", before you last sent the plan back" : ""}: "${oneLine(said).replace(/"/g, "'")}"`;
 /** For a decision still asked: that answer, and what the plan changes. */
 export const earlierAnswer = (d: GateDecision): string | null => (d.clarify ? `Earlier ${saidInClarify(d.clarify)}.${d.clarify.changed ? ` What changed: ${d.clarify.changed}` : ""}` : null);
 

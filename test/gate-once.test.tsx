@@ -13,7 +13,7 @@ import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { AUDIENCE_CHANGES, askLines, gateAList, previewAudienceChanges, rulingsFor } from "../src/core/gate-asks.ts";
 import { renderDecisions } from "../src/core/gate-decisions.ts";
-import { applyAutoApprove, decideGate, gateAArtifactProblem, gateACommand, loadApproval } from "../src/core/gates.ts";
+import { applyAutoApprove, decideGate, gateAArtifactProblem, gateACommand, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -170,7 +170,8 @@ test("an approval that lacks everything is refused once, with all of it, and its
 
 test("each consent still needs its own yes: leaving out one is refused for that one alone", async () => {
   const { ref, audience } = await everything();
-  const all = { gate: "A" as const, decision: "approved" as const, comment: "all as recommended" };
+  // Approved from the review they read: only then does naming a saved audience say yes to this change to it.
+  const all = { gate: "A" as const, decision: "approved" as const, comment: "all as recommended", expectedArtifactHash: reviewGate(t.f, ref, "A").hash };
   const token = gateAList(t.f, loadPlay(t.f, ref)).asks.find((x) => x.kind === "field_map")!.flag!.value;
   const consents = { ackTodos: ["crm.attio"], allowTables: [TABLE], waiveFieldMap: token, updateAudiences: [audience] };
   const names = NAMES(audience).slice(2);
@@ -197,17 +198,20 @@ test("gw show, next, the popup and the board list the same things, and one appro
   const list = gateAList(t.f, play);
   const lines = askLines(list).map((l) => flat(l.text));
   expect(list.asks.map((a) => a.kind)).toEqual(["decision", "decision", "todo", "table", "field_map", "audience"]);
-  for (const [i, name] of NAMES(audience).entries()) expect(lines[i + 1]).toContain(name);
+  const first = lines.indexOf("Gate A needs your yes to these 6:") + 1;
+  expect(first).toBeGreaterThan(0);
+  for (const [i, name] of NAMES(audience).entries()) expect(lines[first + i]).toContain(name);
   for (const x of ACCEPTS) expect(lines.some((l) => l.includes(x))).toBe(true);
 
   const show = gw("show", "acme/all-01").out;
   for (const l of lines) expect(flat(show)).toContain(l);
-  expect(lastCommand(show)).toStartWith(gateACommand(play, list.asks));
+  const hash = reviewGate(t.f, ref, "A").hash;
+  expect(lastCommand(show)).toBe(gateACommand(play, list.asks, hash));
 
   // For an agent: the list as data, and a command whose every consent is a place for the person's word.
   const next = JSON.parse(gw("show", "acme/all-01", "--json").out).next;
   expect(next.gate).toEqual(JSON.parse(JSON.stringify(list)));
-  expect(next.command).toBe('gw approve acme/all-01 --gate A --allow-table "<use 1, only if the user approved it>" --ack-todo "<to-do 1, once the user has seen it>" --waive-field-map "<the token, only if the user approved it>" --update-audience "<audience 1, only if the user approved it>" --comment "<the user\'s rulings>"');
+  expect(next.command).toBe('gw approve acme/all-01 --gate A --allow-table "<use 1, only if the user approved it>" --ack-todo "<to-do 1, once the user has seen it>" --waive-field-map "<the token, only if the user approved it>" --update-audience "<audience 1, only if the user approved it>" --comment "<the user\'s rulings>" --expect ' + hash);
   expect(gw(...argv(next.command).slice(1)).code).not.toBe(0);
 
   const popped: string[] = [];
@@ -271,9 +275,9 @@ test("a changed plan has a new list: the audience change read for the old one is
   // The approval reads Clay itself, so it still stops on the change, with the whole command.
   const { asks } = gateAList(t.f, loadPlay(t.f, ref));
   const token = asks.find((x) => x.kind === "field_map")!.flag!.value;
-  const said = refusal(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "all as recommended", ackTodos: ["crm.attio"], allowTables: [TABLE], waiveFieldMap: token }));
+  const said = refusal(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "all as recommended", ackTodos: ["crm.attio"], allowTables: [TABLE], waiveFieldMap: token, expectedArtifactHash: reviewGate(t.f, ref, "A").hash }));
   expect(said).toContain("won't change a saved audience without your consent");
-  expect(said).toMatch(/this approves with it: gw approve acme\/all-01 --gate A --comment "all as recommended" --ack-todo crm\.attio --allow-table source:t_demo123 --update-audience audseg_\w+ --waive-field-map [0-9a-f]{64} --expect [0-9a-f]{64}\./);
+  expect(said).toMatch(/this approves with it: gw approve acme\/all-01 --gate A --comment "all as recommended" --ack-todo crm\.attio --allow-table source:t_demo123 --update-audience audseg_\w+ --waive-field-map [0-9a-f]{64} --expect [0-9a-f]{64}\n/);
 });
 
 test("the command leaves a place for a ruling where the plan recommends nothing", () => {
@@ -307,8 +311,8 @@ test("a standing --approve gets none of what a plain yes accepts", async () => {
 });
 
 test("an empty cut needs no ruling only when the plan expected exactly none", () => {
-  for (const expected of ["0", " 0 ", "0 → grows", "0 -> grows", "0 records", "0 rows", "0 today", "0 (fills as signals arrive)"]) expect([expected, expectsNone({ expected })]).toEqual([expected, true]);
-  for (const expected of ["", "~0", "0-5", "0 to 40", "0 or more", "0.5k", "05", "10", "few", "none", "about 0 records or 40", "0 records at first, then 40 by Friday", "0 grows"]) expect([expected, expectsNone({ expected })]).toEqual([expected, false]);
+  for (const expected of ["0", " 0 ", "0 records", "0 rows", "0 today", "0 now", "0 rows today", "0 Records"]) expect([expected, expectsNone({ expected })]).toEqual([expected, true]);
+  for (const expected of ["", "~0", "0-5", "0 to 40", "0 or more", "0.5k", "05", "10", "few", "none", "about 0 records or 40", "0 records at first, then 40 by Friday", "0 grows", "0 → grows", "0 -> grows", "0 (fills as signals arrive)", "0 (or 400)", "0 today, 900 tomorrow", "0 todayish"]) expect([expected, expectsNone({ expected })]).toEqual([expected, false]);
   const cut: CutCount = { name: "a", origin: "new", entityType: "people", role: "source", expected: "0", dsl: 0, ast: 0 };
   expect(emptyCuts([cut])).toEqual([cut]);
 });

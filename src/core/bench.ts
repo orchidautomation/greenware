@@ -9,7 +9,7 @@ import { creditEstimate, planEstimate } from "./credits.ts";
 import { advance } from "./engine.ts";
 import { pendingWait } from "./wait-out.ts";
 import { addClient, type Factory, FactoryError, initFactory, loadFactory, PACKAGE_ROOT } from "./factory.ts";
-import { decideGate, gateBStandards, openGateReview } from "./gates.ts";
+import { decideGate, gateBStandards, reviewGate } from "./gates.ts";
 import { readYaml, writeAtomic, writeYaml } from "./fsutil.ts";
 import { pipelineFor } from "./pipeline.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents } from "./play.ts";
@@ -257,7 +257,7 @@ async function drive(f: Factory, ref: PlayRef, runner: Runner, stop: (play: Play
           const ackTodos = workflow ? pendingBuildTodos(f, ref).map((x) => x.key) : [];
           decideGate(f, ref, { gate: "A", decision: "approved", by: "gw bench", ...(workflow && !hasGold ? { waiveGold: why } : {}), ...(ackTodos.length ? { ackTodos } : {}) });
         } else {
-          decideGate(f, ref, { gate: "B", decision: "approved", by: "gw bench", expectedArtifactHash: openGateReview(f, ref, "B").hash ?? undefined, ...(workflow && !hasGold ? { acceptUnverified: "gw bench: replayed play without holdouts" } : {}), ...(workflow && gateBStandards(f, ref).requiresAck ? { ackNoStandards: true } : {}) });
+          decideGate(f, ref, { gate: "B", decision: "approved", by: "gw bench", expectedArtifactHash: reviewGate(f, ref, "B").hash, ...(workflow && !hasGold ? { acceptUnverified: "gw bench: replayed play without holdouts" } : {}), ...(workflow && gateBStandards(f, ref).requiresAck ? { ackNoStandards: true } : {}) });
         }
       } else if (pendingWait(play)) return { play, error: play.statusMessage }; // a trial measures; it doesn't sit an outage out
       else if (play.status === "ready") await advance(f, ref, { runner, maxSteps: 1 });

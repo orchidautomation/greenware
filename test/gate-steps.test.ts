@@ -3,7 +3,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayTwin, outsideCallsPath, twinCatalog } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate, openGateReview } from "../src/core/gates.ts";
+import { decideGate, reviewGate } from "../src/core/gates.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -73,7 +73,7 @@ const stepLines = (ref: Play) => {
 };
 /** The same lines once a person opens the review, which reads the draft in Clay again. */
 const opened = (ref: Play) => {
-  expect(openGateReview(t.f, ref, "B").hash).toMatch(/^[0-9a-f]{64}$/);
+  expect(reviewGate(t.f, ref, "B").hash).toMatch(/^[0-9a-f]{64}$/);
   return stepLines(ref);
 };
 const approve = (ref: Play) => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });

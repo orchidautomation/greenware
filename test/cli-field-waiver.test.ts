@@ -40,8 +40,11 @@ test("scripted twin: a person waives the reviewed field proposal, publishes, and
     expect(loadPlay(f, ref).status).toBe("gate");
     expect(loadApproval(f, ref, "A")).toBeNull();
     // The gate lists the fields, so approving accepts exactly those, and the record says it was shown, not typed.
-    expect(gw("show", "small").out.replace(/\s+/g, " ")).toContain("7 new fields, over this factory's limit of 5: companies:[GREENWARE] Exception 1,");
-    const ok = approve("--waive-gold", "No labels for this pilot");
+    const shown = gw("show", "small").out;
+    expect(shown.replace(/\s+/g, " ")).toContain("7 new fields, over this factory's limit of 5: companies:[GREENWARE] Exception 1,");
+    const reviewed = /gw approve \S+ --gate A .*--expect ([a-f0-9]{64})/.exec(shown)?.[1];
+    expect(reviewed).toBeDefined();
+    const ok = approve("--waive-gold", "No labels for this pilot", "--expect", reviewed!);
     expect(ok.code).toBe(0);
     expect(creates()).toBeGreaterThan(0);
     expect(loadApproval(f, ref, "A")?.waiveGold).toBe("No labels for this pilot");

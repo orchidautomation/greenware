@@ -38,7 +38,7 @@ async function atGateA(id: string, fields: string[] = [FIELD]) {
   writeFileSync(join(playDir(t.f, ref), "prereqs.json"), JSON.stringify({
     triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }],
     fields: fields.map((name) => ({ entityType: "people", name, dataType: "text", purpose: "ledger" })),
-    audiences: [], records: [], external: [],
+    audiences: [], records: [], external: [], risks: [],
   }));
   // The hand-written prereqs.json declares no output audience, so the plan drops it too (Gate A re-runs the Plan validator).
   const plan = join(playDir(t.f, ref), "plan.md");

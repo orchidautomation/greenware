@@ -4,7 +4,7 @@ import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
 import { advance } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory, loadFactory } from "../src/core/factory.ts";
-import { decideGate, type GateDecision, openGateReview } from "../src/core/gates.ts";
+import { decideGate, type GateDecision, gateReview, reviewGate } from "../src/core/gates.ts";
 import { buildTestSpend, costOf, creditsSpent, readMeter, SETTLED_RUN } from "../src/core/meter.ts";
 import { createPlay, loadPlay, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -35,9 +35,13 @@ export function tempFactory(opts: { workspaceId?: string | null; gold?: boolean 
 
 /** Decides a gate as a person does who was shown its review: approving Gate B opens it first, unless the decision names the one it read. */
 export function decideShown(f: Factory, ref: PlayRef, d: GateDecision): ReturnType<typeof decideGate> {
-  if (d.gate === "B" && d.decision === "approved" && d.expectedArtifactHash === undefined) openGateReview(f, ref, "B");
+  if (d.gate === "B" && d.decision === "approved" && d.expectedArtifactHash === undefined) gateReview(f, ref, "B");
   return decideGate(f, ref, d);
 }
+
+/** Approve Gate A as a person does: read the gate as it is now, then say yes to exactly that. `said` is what they typed. */
+export const approveShown = (f: Factory, ref: PlayRef, said: Partial<GateDecision> = {}) =>
+  decideGate(f, ref, { gate: "A", decision: "approved", expectedArtifactHash: reviewGate(f, ref, "A").hash, ...said });
 
 const atGateA = new Map<boolean, Promise<TempFactory>>();
 

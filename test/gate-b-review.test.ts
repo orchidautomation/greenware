@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClayTwin, twinCatalog } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate, loadApproval, openGateReview } from "../src/core/gates.ts";
+import { decideGate, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines, gateSummary } from "../src/core/review.ts";
@@ -107,8 +107,8 @@ const GRAPH = () => `workflows graph get ${wf} --mode full`;
 
 /** What a person reads: the review as `gw show` and the popup print it, and its hash. */
 const read = () => {
-  const { hash, steps } = openGateReview(t.f, ref, "B");
-  return { hash: hash!, text: gateReviewLines(t.f, loadPlay(t.f, ref), "B", steps).map((l) => l.text).join("\n") };
+  const review = reviewGate(t.f, ref, "B");
+  return { hash: review.hash, text: gateReviewLines(t.f, loadPlay(t.f, ref), "B", review).map((l) => l.text).join("\n") };
 };
 /** Panes nobody opened for a decision: the board, the watch pane, the popup's list of gates. */
 const panes = () => {
@@ -423,7 +423,7 @@ test("every approve command gw show prints at Gate B names the review it printed
 test("a stage never opens a review: what it reads is no person's look", () => {
   process.env.GW_PLAY = "acme/gates";
   try {
-    expect(openGateReview(t.f, ref, "B")).toEqual({ hash: null });
+    expect(gateReview(t.f, ref, "B")).toBeNull();
   } finally {
     delete process.env.GW_PLAY;
   }
