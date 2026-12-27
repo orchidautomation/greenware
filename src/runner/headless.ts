@@ -7,7 +7,7 @@ import { privateClayLauncher } from "../clay/bin.ts";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { staleMaestroSettings } from "../herdr/maestro-settings.ts";
 import { writeAtomic } from "../core/fsutil.ts";
-import { anyCase, BUN_PATH_CONFIGS, type Factory } from "../core/factory.ts";
+import { anyCase, BUN_PATH_CONFIGS, type Factory, PACKAGE_ROOT } from "../core/factory.ts";
 import { KILL_GRACE_MS, liveRuns, signalGroup } from "../core/lease.ts";
 import { SLACK_ENV } from "../core/notice-channels.ts";
 import { type ModelError, modelPassing, type Passing } from "../core/passing.ts";
@@ -607,7 +607,7 @@ function reachable(url: string): Promise<boolean> {
 /** Runs one stage as a `claude -p` subprocess using the user's own Claude Code login. */
 export class HeadlessRunner implements Runner {
   readonly name = "headless";
-  constructor(private readonly bin = process.env.GW_CLAUDE_BIN ?? "claude") {}
+  constructor(private readonly bin = process.env.GW_CLAUDE_BIN ?? "claude", private readonly authStatusMs = 15_000) {}
 
   async stillAway(kind: Passing["kind"]): Promise<boolean> {
     const user = userAuthSettings();
@@ -619,7 +619,7 @@ export class HeadlessRunner implements Runner {
     }
     if (kind === "login") {
       if (AUTH_SETTING_KEYS.some((k) => user[k]) || env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN) return false;
-      const r = spawnSync(this.bin, ["auth", "status"], { encoding: "utf8", timeout: 15_000, env, stdio: ["ignore", "pipe", "ignore"] });
+      const r = spawnSync(this.bin, ["auth", "status"], { cwd: PACKAGE_ROOT, encoding: "utf8", timeout: this.authStatusMs, killSignal: "SIGKILL", env, stdio: ["ignore", "pipe", "ignore"] });
       try {
         const said = JSON.parse(r.stdout) as { loggedIn?: unknown; authMethod?: unknown };
         return said.loggedIn === false && said.authMethod === "none";

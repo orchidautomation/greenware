@@ -88,7 +88,7 @@ GW_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/XXX/YYY/ZZZ
 What `advance-plays.sh` takes care of:
 
 - **`GW_HOME` is required.** Cron has no working directory to find the factory from.
-- **`PATH`** (the folders the machine looks for commands in). Cron's is minimal, so a bare `gw` isn't found: the hourly line above gives its full path, and the script adds `~/.local/bin` and `~/.bun/bin`, where the installer puts `gw`, Bun and the Clay CLI. Make sure `claude` is on that `PATH` too.
+- **`PATH`** (the folders the machine looks for commands in). Cron's is minimal, so a bare `gw` isn't found: the hourly line above gives its full path, and the script adds `~/.local/bin` and `~/.bun/bin`, where the installer puts `gw` and Bun. `gw` finds its own Clay CLI. Make sure `claude` is on that `PATH` too.
 - **One run at a time.** A stage can take many minutes, and two drivers must never run the same play. `gw` enforces that itself: a run holds a per-play lease, and a second driver of the same play exits `4` instead of starting. The script's `flock` is belt-and-braces on top: it skips the slot if the last cron run is still going, so runs don't pile up. macOS has no `flock` by default (`brew install flock`); without it the script still runs and relies on the lease.
 - **Exit codes.** `gw run` exits `3` when a play lands `blocked` or `manual`, or a ready one couldn't start because one of its files is damaged ([exit codes](/reference/cli#exit-codes)). Under `set -e` that would end the script before it logs the waiting list, so it runs `gw run || echo …` and carries on. A play landing at questions or a gate is exit `0`.
 - **A play nobody can read.** When a play's `state.json` can't be read, nothing says whether it was due, so `gw run` still exits `0`. In your own job, also check `damaged` in `gw run --json` (`jq -e '.damaged | not'` fails when there is one), or run `gw status`, which exits `1` for every [damaged play](/reference/troubleshooting#a-play-or-a-client-is-damaged).
@@ -143,7 +143,7 @@ Greenware: 6 play(s) waiting on you
 …
 ```
 
-It reads `gw status --json` (one compact item per play: `ref`, `client`, `id`, `stage`, `status`, `statusMessage`, `updatedAt`, `waitingSince`, `credits`, `next`, and `run` while a process holds the play or a dead one did), keeps the statuses that need a person (`waiting_human`, `gate`, `manual`, `blocked`), and sorts them oldest first by `updatedAt`. With `SLACK_WEBHOOK_URL` set to your own incoming webhook, it posts the same text there. It sends play ids, stages and status messages, never artifacts or client data. Read the status messages before you point it at a channel others can see: they name clients.
+It reads `gw status --json` (one compact item per play: `ref`, `client`, `id`, `stage`, `status`, `statusMessage`, `updatedAt`, `waitingSince`, `credits`, `next`, and `run` while a process holds the play or a dead one did), keeps the statuses that need a person (`waiting_human`, `gate`, `manual`, `blocked`), and sorts them oldest first by `updatedAt`. With `GW_SLACK_WEBHOOK_URL` set to your own incoming webhook, it posts the same text there. It sends play ids, stages and status messages, never artifacts or client data. Read the status messages before you point it at a channel others can see: they name clients.
 
 ## What the machine needs
 

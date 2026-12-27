@@ -7,7 +7,7 @@ import { writeSignedRecord } from "./artifacts.ts";
 import { allOf, type Check, checksBefore, type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, inATest, isKnown, leavesClay, neverLive, NO_ANSWER, type ReadJson, settingsStep, type StepNow, stepsNow, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
-import { type GoLiveEdit, inputKey, withValueAt } from "./golive.ts";
+import { type GoLiveEdit, inputKey, isRunMode, LIVE_RUN, runModeSetBy, withValueAt } from "./golive.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { type LeavingStep, personRowIds, readLedger, signalEventRowIds } from "./ledger.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
@@ -162,12 +162,23 @@ export function neverLiveErrors(graph: unknown, facts: DraftFacts, edits: readon
   return neverLive(graph, withGoLive(graph, edits), facts, isLiveRun).map((x) => {
     const c = x.checks[0]!;
     const writes = x.steps.filter((s) => s.write);
+    const runMode = isRunMode(c.input);
+    // What golive.md sets the value this gate reads to; for a run mode in another step, only when no edit says "live".
+    const own = switches.filter((s) => s.input && inputKey(s.input) === inputKey(c.input) && s.step === c.from?.name);
+    const modes = (runMode ? (own.length ? own : switches) : []).flatMap((s) => runModeSetBy(s.edit).map((value) => ({ input: s.input ?? c.input, value })));
+    const live = modes.some((m) => m.value === LIVE_RUN);
+    // golive.md itself is at fault, so nothing Build does opens the gate. When it says "live", the gate is, and Build has it.
+    const wrong = runMode ? (own.length || !live ? modes.find((m) => m.value !== LIVE_RUN) : undefined) : own.length && c.held !== LIVE_RUN ? { input: own[0]!.input!, value: c.held } : undefined;
+    if (writes.length && wrong) {
+      return `${names(x.steps.map((s) => quote(s.name)))}${x.inside ? `, in the function ${quote(x.inside)} calls,` : ""} would never run live: golive.md sets ${wrong.input} to ${JSON.stringify(wrong.value)}, and ${quote(c.gate)} asks for ${c.onDefault ? "something else" : JSON.stringify(c.wanted)}. ${reopenWith(`${facts.client}/${facts.play}`, `have golive.md set ${wrong.input} to ${runMode ? LIVE_RUN : c.onDefault ? "the value the live-run check asks for" : String(c.wanted)}`)}`;
+    }
     const [sets] = switches.filter((s) => s.input);
+    const opens = own.length && live;
     const fix = [
       ...(writes.length < x.steps.length ? [`A step that isn't known to send or write needs no gate: take ${writes.length ? "any such step" : names(x.steps.map((s) => quote(s.name)))} off that route`] : []),
-      ...(writes.length ? [sets ? `${names(writes.map((s) => quote(s.name)))}: have ${quote(c.gate)} read ${sets.input} from ${quote(sets.step)}, which golive.md changes from ${JSON.stringify(sets.edit.from)} to ${JSON.stringify(sets.edit.to)}` : switches[0] ? `${names(writes.map((s) => quote(s.name)))}: golive.md turns ${quote(switches[0].step)} on, so reach ${writes.length === 1 ? "it" : "them"} through that rule's route instead of ${quote(c.gate)}'s` : `${names(writes.map((s) => quote(s.name)))}: ${reopenWith(`${facts.client}/${facts.play}`, `add the go-live edit that opens ${quote(c.gate).replaceAll('"', "'")}`)}`] : []),
+      ...(writes.length ? [opens ? `${names(writes.map((s) => quote(s.name)))}: have ${quote(c.gate)} lead there when ${c.input} is Equal "${LIVE_RUN}", the value golive.md sets` : sets ? `${names(writes.map((s) => quote(s.name)))}: have ${quote(c.gate)} read ${sets.input} from ${quote(sets.step)}, which golive.md changes from ${JSON.stringify(sets.edit.from)} to ${JSON.stringify(sets.edit.to)}` : switches[0] ? `${names(writes.map((s) => quote(s.name)))}: golive.md turns ${quote(switches[0].step)} on, so reach ${writes.length === 1 ? "it" : "them"} through that rule's route instead of ${quote(c.gate)}'s` : `${names(writes.map((s) => quote(s.name)))}: ${reopenWith(`${facts.client}/${facts.play}`, `add the go-live edit that opens ${quote(c.gate).replaceAll('"', "'")}`)}`] : []),
     ];
-    return `${names(x.steps.map((s) => quote(s.name)))}${x.inside ? `, in the function ${quote(x.inside)} calls,` : ""} would never run live: ${heldBy(c)}, and golive.md doesn't change that. ${fix.join(". ")}`;
+    return `${names(x.steps.map((s) => quote(s.name)))}${x.inside ? `, in the function ${quote(x.inside)} calls,` : ""} would never run live: ${heldBy(c)}${opens ? "" : ", and golive.md doesn't change that"}. ${fix.join(". ")}`;
   });
 }
 

@@ -31,9 +31,9 @@ gw show acme/lookalikes-01     # one play in full, ending with the next step
 `gw show` always ends with a `next:` line: why the play stopped and the command that moves it. When the command is yours to run (an answer, a gate decision, a ruling), it says so; when nothing needs you, it says what to wait for:
 
 ```txt
-acme/lookalikes-01  Gate A · gate · Gate A: review spec, contract and plan, then approve or reject · …
+acme/lookalikes-01 is at Gate A: review and decide
 …
-next: Gate A is your decision: review spec.md, contract.json, plan.md, … → gw show acme/lookalikes-01 · or gw reject acme/lookalikes-01 --gate A --comment "<their words>" …
+next: gw approve acme/lookalikes-01 --gate A --expect <hash>
 ```
 
 Read the status (the word after the stage) to know whose turn it is:
@@ -98,18 +98,27 @@ gw questions acme/lookalikes-01
 
 ```txt
 How the agent read your idea:
-  does:     Weekly net-new lookalike accounts from recent closed-won, approved by AEs before outreach
-  starts:   Weekly schedule over the closed-won-last-45-days segment
-  results:  Audiences: pending_ae_review; Rep task to seed AE
+  makes:   workflow (blueprint lookalikes)
+  does:    Weekly net-new lookalike accounts from recent closed-won, approved by AEs before outreach
+  starts:  Weekly schedule over the closed-won-last-45-days segment
+  results: Audiences: pending_ae_review; Rep task to seed AE
   wrong? gw answer acme/lookalikes-01 reading "what it should be"
 
 Q1 [P0, open] Which hard ICP filters must every lookalike pass (geography, headcount band)?
+    why:     Hard filters run before any paid step and decide most of the cost.
     default: US + Canada, 50-1000 employees, B2B software
+
 Q2 [P1, open] Should the workflow also add the seed account's direct competitors as candidates?
+    why:     Adds a Claygent step per seed and changes the candidate mix.
     default: No (similar companies only)
+
 Q3 [P0, answered by agent] What marks an opportunity as closed-won?
+    why:     Seeds the whole workflow.
     default: Opportunity stage = Closed Won
     answer:  Opportunity stage = Closed Won (client CLAUDE.md, Systems)
+…
+  or take every default: gw answer acme/lookalikes-01 --defaults
+next: gw answer acme/lookalikes-01 Q1 "<your answer>"
 ```
 
 Answer one at a time, take a default, or take them all:
@@ -220,8 +229,9 @@ A source or suppression row with neither a key nor a justification, a justificat
 Gate A is where you approve the plan before anything is built:
 
 ```txt
-acme/lookalikes-01  Gate A · gate · Gate A: review spec, contract and plan, then approve or reject · requirements: 2 verified · 1 inferred · 1 guesses · 0 blocked · 2 assumed answers to check (gw show acme/lookalikes-01)
-next: Review plays/acme/lookalikes-01/plan.md, then: gw show acme/lookalikes-01
+next: Gate A is your decision: review spec.md, contract.json, plan.md, …
+  → gw show acme/lookalikes-01
+  or gw reject acme/lookalikes-01 --gate A --comment "<your words>"
 ```
 
 Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming both hashes and the changed files; the board and the Herdr popup pass the hash of what they showed you. At Gate A the hash also covers the list below: a missing file, a risk or a saved audience can change while the plan stays the same. Approving Gate A without `--expect` works when that list has nothing for you to accept. At Gate B the hash also covers what Clay shows of the draft's steps, and [approving reads them again](#what-approving-gate-b-checks).
@@ -661,7 +671,7 @@ Gate A also lists every other signal it has on file for the play that the plan d
 
 The same goes for every value you record with `gw todo done`. It carries over to a new plan only while the to-do asks the same thing: its wording, its setting (name, place and kind), whether it's needed, its connection and its reason, in the same Clay workspace. When any of that changed, Gate A lists it as open again, says what changed, and gives the `gw todo done` command that keeps your value.
 
-Gate A reads each audience cut's live size before you decide (free reads) and shows it beside the count Plan expected: `live counts: source audseg_closedwon45d: 41 records (plan expected ~40 seeds)`. An audience the plan reuses that isn't in the workspace stops the approval, and a source or suppression cut with **no records** needs your ruling (`gw approve … --comment "<why run on an empty cut>"`), unless the plan expected exactly `0`, because an empty source runs the workflow over no one and an empty suppression cut suppresses no one.
+Gate A reads each audience cut's live size before you decide (free reads) and shows it beside the count Plan expected: `live counts: source audseg_closedwon45d: 41 records (plan expected ~40 seeds)`. An audience the plan reuses that isn't in the workspace stops the approval, and a source or suppression cut with **no records** needs your ruling (`gw approve … --comment "<why run on an empty cut>"`) unless the plan expected exactly `0`; then it is listed under "Approving also accepts". The ruling is there because an empty source runs the workflow over no one and an empty suppression cut suppresses no one.
 
 Plan also checks the contract against the design before Gate A. A `cap:<id>` assertion must sit on a node type that provides it, and every function output a node reads must be `$.result.<publishedOutput>` and produced by an earlier numbered node. No workflow node can provide the Clay run id, filesystem or table write; `cap:network` needs a tool, agent or workflow-function-call node. If either check fails, the stage names the node and the fix, and nothing is built. Unknown `cap:` ids fail Spec with the known ids.
 
@@ -1029,8 +1039,10 @@ A stage reads the newest five files in `feedback/` (by modification time), and a
 ## Gate B
 
 ```txt
-acme/lookalikes-01  Gate B · gate · Gate B: approve publishing wf_twin1 at snapshot snap_twin17 · 1 assertion unverified
-next: Review plays/acme/lookalikes-01/verification.md, then: gw show acme/lookalikes-01
+acme/lookalikes-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin27
+  · 1 assertion unverified
+…
+  → gw show acme/lookalikes-01
 ```
 
 `gw show acme/lookalikes-01` prints each assertion's verdict, evidence and rows from the engine's records (`verification.json`, `contract.json`), the audit from `audit.json`, the planned-vs-built graph diff Build recorded (a heading saying whether the draft builds the approved graph, then each difference it kept with its reason), the measured data and action credits per run, what the tests have spent against the limit (and how much of that is assumed, because Clay hasn't shown it), what runs you started yourself cost, on a line of their own because the limit leaves them out (`not counted: 600 credits in 1 other run of this workflow that no test call of the play started`), and any line where `verification.md` or `audit.md` says something else. Read those first, then the agents' write-ups in `verification.md` and `audit.md`. The board's `a` key opens the same review and asks you to type `approve`, then for [anything the gate still needs](#what-an-approval-can-ask-for); one key never approves. Then approve publishing that exact snapshot:
@@ -1041,7 +1053,7 @@ gw approve acme/lookalikes-01 --gate B --ack-no-standards   # drop the flag once
 
 `--ack-no-standards` says you know no client standard was checked. Gate B needs it until at least one of the client's standards applies to the plan (until then `gw show` prints `Client standards: 0 apply`); add them with [`gw client standard`](/reference/cli#gw-client-standard) and approve without it.
 
-On the twin, where you approved Gate A without the holdout and the client has no standards yet, a bare approval is refused (`gw: Gate B: A2 is a holdout that was waived at Gate A and didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards`. The `next:` line of `gw show` always prints the flags this gate needs, and `--expect` with the hash of the review it just printed.
+On the twin, where you approved Gate A without the holdout and the client has no standards yet, a bare approval is refused (`gw: Gate B: A2 is a holdout whose gold data was missing at Gate A, so it didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards`. The `next:` line of `gw show` always prints the flags this gate needs, and `--expect` with the hash of the review it just printed.
 
 ### What an approval can ask for
 
@@ -1117,7 +1129,7 @@ While an active recipe's audience is still used, by another unretired play that 
 When the plan changes something at go-live (a run mode, a batch size, a schedule window), `golive.md` lists each change as an edit, and `gw show` prints exactly what approving puts live. It reads this from `golive.md` and the engine-signed snapshot, never from the agents' notes:
 
 ```txt
-Approving publishes snapshot snap_twin25 with golive.md's edits applied by Publish (draft sequences are never launched)
+Approving publishes snapshot snap_twin27 with golive.md's edits applied by Publish (draft sequences are never launched)
 Will go live as (golive.md applied by Publish after you approve; the tested draft keeps the test values):
   Run mode: as tested: golive.md changes no run mode
   Trigger audience_scheduled (trg_twin2)
@@ -1133,7 +1145,7 @@ Each edit is labelled, one-way edits first. A **one-way** edit changes what peop
 
 The board's approve prompt (the `a` key) counts them on its summary line, for example `· 4 one-way go-live edits (can't be taken back)`, so the number is in front of you when you type `approve`.
 
-`Run mode` names the edit whose node or field is a run mode (`Run mode: "production" (tested as "test"; node "Run mode" …)`); without such an edit the workflow goes live in the mode Verify tested. With no `golive.md`, the block says the tested draft goes live unchanged and still shows each trigger's audience, schedule, batch and end date. If `verification.md` or `audit.md` states a go-live value as if the draft held it, `gw show` flags that line: the block is the record. The Gate B status line counts the edits: `· Publish then applies 4 go-live edits from golive.md (see "Will go live as")`.
+`Run mode` names the edit whose node or field is a run mode (`Run mode: "live" (tested as "test"; node "Play settings" …)`); without such an edit the workflow goes live in the mode Verify tested. With no `golive.md`, the block says the tested draft goes live unchanged and still shows each trigger's audience, schedule, batch and end date. If `verification.md` or `audit.md` states a go-live value as if the draft held it, `gw show` flags that line: the block is the record. The Gate B status line counts the edits: `· Publish then applies 4 go-live edits from golive.md (see "Will go live as")`.
 
 A play planned before Greenware 0.15.0 has a `golive.md` of notes (`- Run mode: test → production`), not edits. After you upgrade, such a play past Gate A stops as `blocked` before any stage runs, and its message ends with the one fix, a new plan:
 
@@ -1342,6 +1354,8 @@ Unpublish the old workflow in Clay, then approve. If you can't unpublish it yet,
 | `blocked`: "stopped waiting: …" | It [waited](#when-a-play-waits-by-itself) as long as it may. When the service works again, `gw retry` |
 | `blocked`: "was cut off 2 times" | Its run [died twice](#when-the-run-itself-died) in one stage. Read `gw logs <client>/<play>`, then `gw retry` |
 | `blocked`: "Clay holds the publish for approval" | Greenware ended between Clay's question and its own yes. Approve or decline it in Clay, then `gw retry` |
+| `blocked`: "Greenware was cut off while it asked Clay to publish" | The workflow isn't live, but Clay may hold the request for approval. Approve or decline it in Clay, record it with the command it names, then `gw retry` |
+| `blocked`: "Greenware can't tell which Clay calls it made" | The client's `ledger.jsonl` was replaced or cut short during the stage. Look in Clay for what the stage left there, then `gw retry` |
 | `blocked`: "may or may not have reached Clay" | A Clay call has no known result, so nothing was sent again. Look in Clay, record what you found with the command it names (if it names one), then `gw retry` |
 | `damaged · <file>: <reason>` | One of the play's files, or its client's, can't be read. The other plays are fine. `gw doctor` says which file and how to put it back ([details](/reference/troubleshooting#a-play-or-a-client-is-damaged)) |
 | `gate`, and the next step is `gw client login <client>` | The client's Clay login expired. Sign in first, then approve |
@@ -1374,13 +1388,13 @@ An agent run costs, so an outage uses up as few as possible. Before Greenware st
 
 When the wait ends, Greenware reads `factory.yaml` and the client's settings again, so a credit limit you lowered meanwhile holds. If it can't read them, the play stops and names the file. Plays that waited for the same usage limit go on one at a time, 2 minutes apart.
 
-A wait never goes past a gate or the play's credit limit. Greenware also never sends a Clay change again when it doesn't know whether the first one arrived: it reads Clay first, or stops and names the call.
+A wait never goes past a gate or the play's credit limit. Greenware also never sends a Clay change again when it doesn't know whether the first one arrived: it reads Clay first, or stops and names the call. It knows a stage's calls by their place in the client's `ledger.jsonl`, not by the time, so a clock that was set back hides none. If that file was replaced or cut short during the stage, the play stops for you.
 
 A stage starts over from the draft and the files as they are. If its agent had already paid for test runs, it starts over by itself only once, because it may pay for them again. If a test run got no clear answer, it doesn't start over at all: the play stops and names the call. A one-off search that already returned a page is never run again: its records are paid for, so the play stops and keeps the partial results.
 
 Greenware decides from exit codes and error fields, never from what an agent wrote. A bad or missing file is never treated as temporary: the stage gets its one retry, then the play stops for you.
 
-While a play waits, nothing holds it. `gw run <client>/<play>` or `gw retry <client>/<play>` tries at once, and `gw stop` takes it off the board. To go back to an earlier stage or start with a fresh budget, stop the play first: during a wait, `gw retry` with `--from`, `--fresh-budget` or `--clear-rows` changes nothing and prints the two commands. A background process sits the wait out, so you can close the terminal; in Herdr, the play's tab does it. If the computer sleeps or restarts, the open board or the next `gw run` starts the stage once the wait is over.
+While a play waits, nothing holds it. `gw run <client>/<play>` or `gw retry <client>/<play>` tries at once, and `gw stop` takes it off the board. To go back to an earlier stage or start with a fresh budget, stop the play first: during a wait, `gw retry` with `--from`, `--fresh-budget` or `--clear-rows` changes nothing and prints the two commands. A background process sits the wait out, so you can close the terminal; in Herdr, the play's tab does it. If the computer sleeps or restarts, the open board or the next `gw run` starts the stage once the wait is over. If the computer's clock was ahead when the wait began and is then corrected, a wait longer than any in the table counts as over.
 
 ### When the run itself died
 
@@ -1405,6 +1419,8 @@ A login doesn't come back with time, so the play asks for it at once:
 ```txt
 Build needs you to sign in: the Clay login is missing or has expired. Run gw client login acme; the play goes on by itself once you have
 ```
+
+The play also goes on when another call to Clay works again. If only one kind of call keeps failing, those tries count: after 4 agent runs, or 6 tries that start no agent, the play stops for you. `gw client login` and `gw retry` start the count again.
 
 `gw client login` starts every play of that client that was waiting for it:
 
@@ -1460,7 +1476,7 @@ $ gw accept acme/lookalikes-01 --comment "Data credits only is fine here; the se
 ✓ Recorded your ruling on acme/lookalikes-01: accepted F2, F3 as they are
 acme/lookalikes-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin32
   · 1 assertion unverified
-  · holdout A2 waived at Gate A
+  · holdout A2 had no gold data at Gate A
   · --accept-unverified "<reason>" required
   · 2 findings accepted by a person
 ```
@@ -1567,7 +1583,7 @@ gw board --client acme             # one client's board
 2026-12-01 00:39:49 audit     agent.tool      Write audit.md
 2026-12-01 00:39:49 audit     stage.ended     {"outcome":"success","errors":[]}
 2026-12-01 00:39:49           clay.call       {"args":["workflows","list"],"class":"read","exitCode":0}
-2026-12-01 00:39:49 gate_b    status.changed  {"from":"running","to":"gate","message":"Gate B: approve publishing wf_twin1 at snapshot snap_twin25 · …"}
+2026-12-01 00:39:49 gate_b    status.changed  {"from":"running","to":"gate","message":"Gate B: approve publishing wf_twin1 at snapshot snap_twin27 · …"}
 ```
 
 Headless stages stream every tool call into `events.jsonl`. A Herdr stage's calls are read from its pane's recent output while it runs, so a call the pane never showed (or had already scrolled past) can be missing; every Clay call is in the client ledger either way. The log leaves out file text, Clay inputs, contact details and keys, so you can commit it ([what it leaves out](/guides/factory-in-git#what-the-committed-records-leave-out)).

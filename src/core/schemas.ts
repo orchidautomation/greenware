@@ -60,10 +60,16 @@ export const AttemptStamp = z.object({
 });
 export type AttemptStamp = z.infer<typeof AttemptStamp>;
 
+/** Where the client's ledger ended when a run began, and what it held until then: the lines after it are the run's (src/core/ledger-mark.ts). */
+export const LedgerMark = z.object({ bytes: z.number().int().nonnegative(), sha: z.string() });
+export type LedgerMark = z.infer<typeof LedgerMark>;
+
 export const StageAttempt = z.object({
   stage: StageId,
   attempt: z.number().int().positive(),
   startedAt: z.string(),
+  /** Where the ledger ended when it began. Older plays lack it. */
+  ledger: LedgerMark.optional(),
   endedAt: z.string().optional(),
   outcome: Outcome.optional(),
   errors: z.array(z.string()).default([]),
@@ -266,6 +272,8 @@ export const PlayState = z.object({
   }).optional(),
   /** Set after a failure that passes with time, until the stage ends another way. */
   wait: PlayWait.optional(),
+  /** When Publish, which has no attempts, last began: where the ledger ended then. */
+  began: z.object({ stage: StageId, ledger: LedgerMark }).optional(),
   /** How often gw died while running this stage, with no other outcome since, and how often test runs had been paid for by then. The first is carried on by itself. */
   died: z.object({ stage: StageId, times: z.number().int().positive(), paid: z.number().int().nonnegative().default(0) }).optional(),
   autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional() }).optional(),

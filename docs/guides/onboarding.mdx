@@ -165,7 +165,7 @@ Research ends with one page: who must never be contacted, the rules plays follow
 
 ```txt
 $ gw client sheet acme
-acme: 2 known, 7 guesses, 0 gaps (read 2026-12-25)
+acme: 2 known, 6 guesses, 1 gap (read 2026-12-25)
 Not approved yet. Fix what is wrong and approve it once; every later play uses
 it.
 
@@ -179,12 +179,12 @@ Who must never be contacted
   …
 
 What the client's fields mean
-  guess  New business means the deal field "Opportunity Type" is
-         "rt_new_business".
-         fields.new_business; 2 of 3 deals; the others hold "rt_expansion" (1)
   guess  The customer field is the company field "Active Customer".
          fields.customer; audf_customer, boolean; on for 0 of 3 companies; off
          for 2 with a closed-won deal
+  gap    New business: not known yet.
+         fields.new_business; no value of "Opportunity Type" reads as new
+         business: it holds "0125g000000QkXtAAK" (2), "0125g000000QkXyAAK" (1)
   known  Closed-won means the deal field "Stage" is "Closed Won".
   known  Closed-lost means the deal field "Stage" is "Rejected".
 
@@ -193,7 +193,7 @@ With every line's key, evidence and full list of values:
 
 To fix lines while approving, add for each: --correct
 "rules.customer.definition=<what is right>"
-next: gw client approve acme --expect 2825dc05a296
+next: gw client approve acme --expect f4c4c3205b07
 ```
 
 - **Questions** are at the top, when there are any: places where the evidence disagrees. Each has a recommended answer, which approving takes. Pick another by its number.
@@ -201,12 +201,12 @@ next: gw client approve acme --expect 2825dc05a296
 - A **known** line is one a person approved, or one every record agrees on (here, "Is Won" is on for every deal in that stage and for no other). One deal that disagrees, or that the flag is blank on, makes it a guess with its counts. So does a won flag that is on for no deal at all: nobody keeps it, so the stages' names are what is left to go by.
 - A deal stage means one thing: closed-won, closed-lost or open. When you count one as won, gw takes it out of the other two and prints that under `Changed with it:`.
 - Every line is shown whole, however long, and no rule is ever left off the page. When a field holds more values than fit in a sentence, the line says how many more, and `--all` lists each one with its count.
-- A **gap** is something nobody could read or tell. It counts as nothing, and doesn't hold up the rest. If Clay couldn't be read, the page is read again the next time you open it. Approving while a rule is not set says so, because plays then leave nobody out by it.
+- A **gap** is something nobody could read or tell. Here the deal type holds Salesforce ids, which don't say what they mean. It counts as nothing, and doesn't hold up the rest. If you know the answer, give it with `--correct`. If Clay couldn't be read, the page is read again the next time you open it. Approving while a rule is not set says so, because plays then leave nobody out by it.
 
 Fix lines and approve in one command. Name each line by its key:
 
 ```bash
-gw client approve acme --expect 2825dc05a296 \
+gw client approve acme --expect f4c4c3205b07 \
   --correct "rules.persona.default=Heads of field service at companies with 50 or more technicians"
 ```
 
@@ -250,8 +250,8 @@ $ gw client standards acme --accept
 ✓ Adopted 5 standards for acme.
 
 STANDARD               VER  RULE                                                      GOLDEN  CHECKS
-customer.definition    v1   An account is a customer when it has a Closed Won oppor…  none    none
-reach.company.exclude  v1   Never prospect customers, open opportunities, partners …  none    none
+customer.definition    v1   An account is a customer when it has a Closed Won oppor…  none    1
+reach.company.exclude  v1   Never prospect customers, open opportunities, partners …  none    1
 reach.person.exclude   v1   Never contact people who opted out, or anyone contacted…  none    none
 persona.default        v1   Field service leaders: VP or Director of Field Service,…  none    none
 icp.company.default    v1   Field service businesses in North America, mid-market (…  none    none
