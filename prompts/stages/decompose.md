@@ -26,4 +26,4 @@ Turn the raw idea into a structured breakdown and match it to a blueprint. Do no
   "unknowns": ["..."]
 }
 ```
-`blueprint` is exactly one of these blueprint folder ids: {{blueprints}}; or `null` if nothing fits (the planner then designs from first principles). Any other id fails validation. `unknowns` repeats the `## Unknowns` list in the same order: it is cited by position as U1, U2, ….
+`blueprint` is exactly one of these blueprint folder ids: {{blueprints}}; or `null` if nothing fits (the planner then designs from first principles). Any other id fails validation. `unknowns` repeats the `## Unknowns` list in the same order: it is cited by position as U1, U2, …. The person reads `job`, `trigger` and `destinations` above the questions, also after they have answered some: write only what the idea says there, and put what is still open in `unknowns` alone ("Slack message to the account owner", not "Slack message (channel to be confirmed, U6)").
