@@ -169,13 +169,6 @@ acme: 2 known, 8 guesses, 0 gaps (read 2026-12-27)
 Not approved yet. Fix what is wrong and approve it once; every later play uses
 it.
 
-1 question first (approving takes the recommended answer)
-  ? In the company field "Active Customer", does yes or no mean a current
-    customer? Of 2 companies with a closed-won deal, it is yes for 0, no for 0
-    and blank for 2.
-    1. Yes means a current customer (recommended)
-    2. No means a current customer
-    To pick another: --correct "fields.customer_value=<number>"
 
 Who must never be contacted
   guess  Never prospect customers, open opportunities, partners or competitors
@@ -190,6 +183,10 @@ What the client's fields mean
   guess  New business means the deal field "Opportunity Type" is
          "rt_new_business".
          fields.new_business; 2 of 3 deals; the others hold "rt_expansion" (1)
+  guess  In the company field "Active Customer", yes means a current customer.
+         fields.customer_value; off for 2 of 2 companies with a closed-won deal;
+         yes on 0 companies, no on 0, blank on 3; if no means it, correct this
+         line to "no"
   guess  The customer field is the company field "Active Customer".
          fields.customer; audf_customer, boolean; on for 0 of 3 companies
   known  Closed-won means the deal field "Stage" is "Closed Won".
@@ -203,14 +200,14 @@ To fix lines while approving, add for each: --correct
 next: gw client approve acme --expect 2825dc05a296
 ```
 
-- **Questions** are at the top, when there are any: places where the evidence disagrees. Each has a recommended answer, which approving takes. Pick another by its number.
+- **Questions** are at the top, when there are any: places where the evidence disagrees. Most have a recommended answer, which approving takes. Pick another by its number. One without a recommendation needs your answer before anything is approved.
 - A **guess** has its evidence under it. Read these.
 - A **known** line is one a person approved, or one every record agrees on (here, "Is Won" is on for every deal in that stage and for no other). One deal that disagrees, or that the flag is blank on, makes it a guess with its counts. So does a won flag that is on for no deal at all: nobody keeps it, so the stages' names are what is left to go by.
 - A stage is an open one only when the CRM's closed flag is off for every deal in it. Any other that neither its name nor the won flag explains is a question that names it with its deals: `"Signed" (9 deals) is closed, and nothing says whether those deals were won or lost. How do they count?`, or `Nothing says for every deal at "Signed" (40 deals, 39 closed) whether it is open, won or lost.` The recommended answer counts it as none of these, and from then on every play that keeps won deals out names that stage at Gate A. Answer `2` for won, `3` for lost or, where some deals aren't closed, `4` for open. When several stages differ, put each in the line it belongs to: `--correct "fields.closed_won=Closed Won, Signed"`. The ones you don't name stay unclear, also when you answer `none`, and the output says which. You can still count all of those as open later: `--correct "fields.closed_unclear=As open"` (or `As closed-won`, `As closed-lost`).
 - When every deal at a stage you approved as lost or open has since been won, or every one at an open stage has been closed, the next refresh asks how that stage counts now.
 - A deal stage means one thing: closed-won, closed-lost, open, or none of these. When you count one as won, gw takes it out of the others and prints that under `Changed with it:`.
 - Every line is shown whole, however long, and no rule is ever left off the page. When a field holds more values than fit in a sentence, the line says how many more, and `--all` lists each one with its count.
-- A yes/no field for customers or do-not-contact has a line that says which of the two counts: `In the person field "OK to contact", yes means do not contact.`, with how many records say yes and how many say no. gw starts from yes and never guesses from the field's name, so check this line. If it is the other way round: `--correct "fields.do_not_contact_value=no"`. When the counts speak against yes, the page asks instead, with the likelier answer first: when more than half of the yes and no answers would mean "do not contact", or when a customer field is off for more than half of the companies with a closed-won deal.
+- A yes/no field for customers or do-not-contact has a line that says which of the two counts: `In the person field "OK to contact", yes means do not contact.`, with how many records say yes and how many say no. gw starts from yes and never guesses from the field's name, so check this line. If it is the other way round: `--correct "fields.do_not_contact_value=no"`. When the counts disagree with yes, the page asks instead: when yes is on for more than half of all people in a do-not-contact field, or when a customer field is yes less often among the companies with a closed-won deal than among the others. That question has no recommended answer, and nothing is approved until you give one. In `gw start`, type `1` or `2`. The command on the page has a blank for it: `--correct "fields.do_not_contact_value=<1 or 2>"`.
 - What gw counted that speaks against a line is always under it, also after you approved it: `off for 12 of 40 companies with a closed-won deal` under a customer field, or `of 5 "Rejected" deals, 5 marked won` under closed-lost. A play that keeps customers out by that field reaches those 12.
 - A **gap** is something nobody could read or tell. It counts as nothing, and doesn't hold up the rest. If Clay couldn't be read, the page is read again the next time you open it. Approving while a rule is not set says so, because plays then leave nobody out by it.
 
@@ -223,9 +220,9 @@ gw client approve acme --expect 2825dc05a296 \
 
 What you type is saved as you typed it, and a line you keep isn't touched. gw refuses an email address or a phone number in a correction. When a rule already in force, or one research proposed, holds one, the page shows a note in its place and `standards.json` keeps it: a [suppression list](#suppression-lists) is a better home. A password or key is never shown or saved: a correction that looks like it holds one is refused, and a proposed rule that does stays off the page's yes, with the line saying how to settle it. In guided setup (`gw start`) each correction is checked as you type it, and you see what will be saved before you say yes. Enter never approves a page that is missing something you typed: after a refused correction it asks once more, and one gw can't show the result of yet is kept until it can, or until you type `drop`.
 
-The code ties your yes to the page you read, counts included, and nothing is saved that wasn't on it. The page always ends with its code, also once it is approved, so you can correct one line later the same way. If an approval is cut short (the computer goes off), the next page says so, and so do `gw client status` and `gw idea`, until one goes through. If anything on it changed since, gw prints the change, approves nothing, and ends with the same command for the new page, your words in it. Every play started afterwards uses the corrected lines. Plays already running keep the field meanings they started with, but a changed rule or mapped field makes Gate A ask again for a play that is at it or past it, and gw names those plays with the command each one needs. Correcting which field holds customers or do-not-contact changes which values were read, so gw saves that one correction, reads the client again and shows you the new page.
+The code ties your yes to the page you read, counts included, and nothing is saved that wasn't on it. The page always ends with its code, also once it is approved, so you can correct one line later the same way. If an approval is cut short (the computer goes off), the next page says so, and so do `gw client status` and `gw idea`, until one goes through. If anything on it changed since, gw prints the change, approves nothing, and ends with the same command for the new page, your words in it. Every play started afterwards uses the corrected lines. Plays already running keep the field meanings they started with, but a changed rule or mapped field makes Gate A ask again for a play that is at it or past it, and gw names those plays with the command each one needs. Correcting which field holds customers or do-not-contact changes which values were read, so gw saves that one correction, reads the client again and shows you the new page. It does the same when you correct closed-won and a yes/no field holds the customers, because that field is compared with the companies you won.
 
-`gw client refresh acme` later reads the client again and shows only the lines that changed. No change, no question. When every deal at a stage you approved as open has since been won, it says so and asks whether that stage counts as closed-won now:
+`gw client refresh acme` later reads the client again and shows only the lines that changed. No change, no question. A count that speaks against a line you approved, and is new or has grown, is shown too: `off for 20 of 100 companies with a closed-won deal`. The line holds until you correct it, and approving again settles the new count. When every deal at a stage you approved as open has since been won, it says so and asks whether that stage counts as closed-won now:
 
 ```txt
   fields.open_deal

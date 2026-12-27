@@ -533,6 +533,7 @@ describe("who gets past a cut that keeps an approved meaning out", () => {
       expect(suppress(twice)).not.toContain("in part");
       expect(suppress(twice)).toContain('keeps out "Closed Won", "Signed" only');
       expect(suppress(twice)).not.toContain("separate conditions");
+      expect([suppress(twice).match(/keeps out/gi)!.length, suppress(twice).includes("those above")]).toEqual([1, false]);
     }
     // About another record it is another condition, and so is one that asks for something else.
     expect(suppress(`${WON} and people.exists(title = "CEO")`)).toContain("in part: a condition on its people decides who is left out");

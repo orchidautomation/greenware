@@ -1833,7 +1833,7 @@ function branchChange(sub: string, cid: string, p: Parsed): { slug: string; titl
 async function sheetSince(f: Factory, cid: string): Promise<void> {
   const { cutShortSays, offerSheetOnce, recordShown, refreshSheet } = await import("../core/client-sheet.ts");
   const { dim, nextCommand, termWidth } = await import("./format.ts");
-  const { sheet, changes } = await refreshSheet(f, cid);
+  const { sheet, changes, grown } = await refreshSheet(f, cid);
   const unread = [...sheet.gaps, ...sheet.unread].filter((g) => g.why.includes("couldn't read"));
   if (sheet.interrupted) {
     console.log(wrapHanging(`! ${cutShortSays(sheet.interrupted)}`, termWidth()).join("\n"));
@@ -1847,18 +1847,24 @@ async function sheetSince(f: Factory, cid: string): Promise<void> {
     }
     return;
   }
-  const { approveCommand, sinceLines } = await import("./client-sheet.ts");
+  const { changeLines, sinceLines, yesCommand } = await import("./client-sheet.ts");
   for (const g of unread) console.log(dim(wrapHanging(`${g.title}: ${g.why}. What was approved stands.`, termWidth()).join("\n")));
-  if (!changes?.length) {
+  if (!changes?.length && !grown.length) {
     console.log(wrapHanging(`Nothing changed on the client's sheet since ${sheet.approved!.by} approved it on ${sheet.approved!.at.slice(0, 10)}.`, termWidth()).join("\n"));
     return;
   }
   recordShown(f, sheet);
-  console.log(`${changes.length} ${changes.length === 1 ? "line" : "lines"} of the client's sheet changed since ${sheet.approved!.by} approved it:`);
-  for (const line of sinceLines(sheet, changes)) console.log(line);
-  console.log(dim(`Counts that moved aren't listed: gw client sheet ${cid} --all`));
-  console.log(dim(`To fix one while approving, add --correct "${changes[0]!.key}=<what is right>"`));
-  console.log(nextCommand(approveCommand(cid, sheet.hash)));
+  if (changes?.length) {
+    console.log(`${changes.length} ${changes.length === 1 ? "line" : "lines"} of the client's sheet changed since ${sheet.approved!.by} approved it:`);
+    for (const line of sinceLines(sheet, changes)) console.log(line);
+  }
+  if (grown.length) {
+    console.log(wrapHanging(`More records speak against ${grown.length} ${grown.length === 1 ? "line" : "lines"} than when ${sheet.approved!.by} approved ${grown.length === 1 ? "it" : "them"}. Plays go on using ${grown.length === 1 ? "it" : "them"}:`, termWidth()).join("\n"));
+    for (const line of changeLines(grown)) console.log(line);
+  }
+  console.log(dim(`Other counts that moved aren't listed: gw client sheet ${cid} --all`));
+  console.log(dim(`To fix one while approving, add --correct "${(changes?.[0] ?? grown[0])!.key}=<what is right>"`));
+  console.log(nextCommand(yesCommand(sheet)));
 }
 
 async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof needFor>, io: Io, onBranch = false): Promise<number> {
@@ -2107,10 +2113,10 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "sheet") {
-    const { approveCommand, sheetLines, showSheet } = await import("./client-sheet.ts");
+    const { sheetLines, showSheet, yesCommand } = await import("./client-sheet.ts");
     const sheet = await showSheet(f, cid);
     // `approve` is always there: correcting an approved page takes its code as well.
-    if (io.json) io.emit({ ...sheet, approve: approveCommand(cid, sheet.hash), next: sheet.approved?.current ? null : approveCommand(cid, sheet.hash) });
+    if (io.json) io.emit({ ...sheet, approve: yesCommand(sheet), next: sheet.approved?.current ? null : yesCommand(sheet) });
     else for (const line of sheetLines(sheet, termWidth(), p.bool("all"))) console.log(line);
     return 0;
   }

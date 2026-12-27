@@ -833,7 +833,9 @@ const together = (all: readonly string[], room: number, say: (list: string) => s
  */
 function linesFor(g: Group, from: Written, cut: Cut, client: Client, wrong: ReadonlySet<Condition>, before?: Cut): { lines: string[]; blank: string } {
   const raws = before ? scopes(before) : [];
-  const all = scopes(cut).map((s, i) => ({ s, raw: raws[i]?.of, hits: tests(s.of).flatMap(({ test }) => { const t = touch(g, test, s.entity, client); return t ? [{ test, t }] : []; }) })).filter((x) => x.hits.length);
+  const all = scopes(cut).map((s, i) => ({ s, raw: raws[i]?.of, hits: tests(s.of).flatMap(({ test }) => { const t = touch(g, test, s.entity, client); return t ? [{ test, t }] : []; }) })).filter((x) => x.hits.length)
+    // An `exists` written twice is one condition (cut-query.ts), and is read once.
+    .filter((x, i, every) => every.findIndex((y) => y.s.of === x.s.of && y.s.negated === x.s.negated) === i);
   const hits = all.flatMap((x) => x.hits);
   if (!hits.length) return { lines: [], blank: "" };
   const suppresses = from.suppresses ?? false;

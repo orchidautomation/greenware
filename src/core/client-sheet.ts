@@ -60,11 +60,11 @@ export interface ClientSheet {
 
 // ------------------------------------------------------------------ this machine's notes (gitignored)
 
-const Fact = z.object({ key: z.string(), says: z.string(), evidence: z.string().default(""), rest: z.string().optional(), words: z.string().optional(), state: z.enum(["confirmed", "proposed", "gap"]), ask: z.object({ question: z.string(), options: z.array(z.string()), recommended: z.string(), words: z.string().optional() }).optional() });
+const Fact = z.object({ key: z.string(), says: z.string(), evidence: z.string().default(""), rest: z.string().optional(), words: z.string().optional(), state: z.enum(["confirmed", "proposed", "gap"]), ask: z.object({ question: z.string(), options: z.array(z.string()), recommended: z.string().optional(), words: z.string().optional() }).optional() });
 const Shown = z.object({ hash: z.string(), at: z.string(), sections: z.array(z.object({ id: z.string(), title: z.string(), hash: z.string(), facts: z.array(Fact) })) });
 const Notes = z.object({
   /** When each part was last read, and what couldn't be. */
-  read: z.record(z.string(), z.object({ at: z.string(), problems: z.array(z.string()) })).default({}),
+  read: z.record(z.string(), z.object({ at: z.string(), problems: z.array(z.string()), /** Why nothing at all could be read, as a sentence. */ stopped: z.string().optional() })).default({}),
   /** The pages last shown, newest first, so an approval of an older one can name what changed. */
   shown: z.array(Shown).default([]),
   /** When an existing client was offered the sheet. */
@@ -110,7 +110,7 @@ function interruptedApproval(f: Factory, clientId: string, logged: string | unde
 /** Whether a part's last reading left nothing to do: it was read whole, and what it read can still be shown. */
 function wellRead(f: Factory, clientId: string, part: ClientPart): boolean {
   const last = loadNotes(f, clientId).read[part.id];
-  if (!last || last.problems.length) return false;
+  if (!last || last.problems.length || last.stopped) return false;
   try {
     return part.section(f, clientId) !== null && !part.stale?.(f, clientId);
   } catch {
@@ -127,13 +127,13 @@ export async function collectSheet(f: Factory, clientId: string, opts: { parts?:
   clearOldCopies(f);
   for (const part of opts.parts ?? clientParts()) {
     if (opts.onlyMissing && wellRead(f, clientId, part)) continue;
-    let problems: string[];
+    let last: Omit<Notes["read"][string], "at">;
     try {
-      problems = await part.collect(f, client);
+      last = { problems: await part.collect(f, client) };
     } catch (e) {
-      problems = [oneLine((e as Error).message)];
+      last = { problems: [], stopped: oneLine((e as Error).message).replace(/\.$/, "") };
     }
-    saveNotes(f, clientId, (n) => ({ ...n, read: { ...n.read, [part.id]: { at: nowIso(), problems } } }));
+    saveNotes(f, clientId, (n) => ({ ...n, read: { ...n.read, [part.id]: { at: nowIso(), ...last } } }));
   }
 }
 
@@ -145,20 +145,21 @@ export function buildSheet(f: Factory, clientId: string, parts: readonly ClientP
   const unread: SheetGap[] = [];
   for (const part of parts) {
     const title = PART_NAMES[part.id];
-    const problems = read[part.id]?.problems ?? [];
+    const last = read[part.id];
+    const failed = last?.stopped ? `couldn't read it: ${last.stopped}` : last?.problems.length ? `couldn't read ${last.problems.join("; ")}` : "";
     let section: SheetSection | null = null;
     let broken = "";
     try {
       section = part.section(f, clientId);
       // One line each: what a person reads is what is logged, and what a stage reads later.
-      if (section) section = reworded(section, { facts: section.facts.map((x) => ({ ...x, says: oneLine(x.says), evidence: oneLine(x.evidence), ...(x.rest ? { rest: oneLine(x.rest) } : {}), ...(x.against ? { against: oneLine(x.against) } : {}) })) });
+      if (section) section = reworded(section, { facts: section.facts.map((x) => ({ ...x, says: oneLine(x.says), evidence: oneLine(x.evidence), ...(x.rest ? { rest: oneLine(x.rest) } : {}), ...(x.against ? { against: x.against.map((y) => ({ ...y, says: oneLine(y.says) })) } : {}) })) });
     } catch (e) {
       broken = oneLine((e as Error).message);
     }
     if (section?.facts.length) {
       sections.push(section);
-      if (problems.length) unread.push({ id: part.id, title, why: `couldn't read ${problems.join("; ")}` });
-    } else gaps.push({ id: part.id, title, why: broken || (problems.length ? `couldn't read ${problems.join("; ")}` : read[part.id] ? "nothing was found" : "not read yet") });
+      if (failed) unread.push({ id: part.id, title, why: failed });
+    } else gaps.push({ id: part.id, title, why: broken || failed || (last ? "nothing was found" : "not read yet") });
   }
   // A fact has one line on the page: a standard another part writes is that part's to show, correct and adopt. While that
   // part has nothing to show, the rules keep the line of one already in force, and leave research's proposal waiting for it.
@@ -248,6 +249,31 @@ function pageChanges(before: Array<{ id: string; facts: PageFact[] }>, now: read
 
 // ------------------------------------------------------------------ a person's yes
 
+/** Questions on the page that have no recommended answer: a yes needs one from the person for each. `typed`: the corrections sent along. */
+export function openQuestions(sheet: ClientSheet, typed: readonly string[] = []): Array<{ key: string; ask: NonNullable<SheetFact["ask"]>; numbers: string }> {
+  const answered = new Set(typed.map((x) => x.split(/[=:]/)[0]!.trim().toLowerCase()));
+  return sheet.sections.flatMap((s) => s.facts.flatMap((x) => {
+    const key = `${s.id}.${x.key}`;
+    return x.ask && x.ask.recommended === undefined && !answered.has(key.toLowerCase()) && !answered.has(x.key.toLowerCase()) ? [{ key, ask: x.ask, numbers: x.ask.options.map((_, i) => i + 1).join(" or ") }] : [];
+  }));
+}
+
+/** The kept corrections that still answer what the page asks: a picked option, once the question under it reads differently, answers nothing. */
+export function stillAnswers(before: ClientSheet, after: ClientSheet, kept: readonly string[]): { kept: string[]; dropped: string[] } {
+  const fact = (sheet: ClientSheet, typed: string) => {
+    const key = typed.split(/[=:]/)[0]!.trim().toLowerCase();
+    return sheet.sections.flatMap((s) => s.facts.filter((x) => [x.key, `${s.id}.${x.key}`].some((k) => k.toLowerCase() === key)))[0]?.ask;
+  };
+  const holds = (typed: string) => {
+    const [was, is] = [fact(before, typed), fact(after, typed)];
+    return !was || (was.recommended !== undefined && !/[=:]\s*\d\s*$/.test(typed)) || (was.question === is?.question && was.options.join("\n") === is.options.join("\n"));
+  };
+  return { kept: kept.filter(holds), dropped: kept.filter((x) => !holds(x)) };
+}
+
+/** A yes to a page with a question only the person can answer. Nothing was saved. */
+export class UnansweredError extends FactoryError {}
+
 /** A correction gw couldn't take. Nothing was saved, and the command that sends the words again is the caller's to print. */
 export class CorrectionError extends FactoryError {}
 
@@ -271,7 +297,8 @@ export function parseCorrections(sheet: ClientSheet, typed: readonly string[]): 
     const full = `${section}.${fact.key}`;
     const said = m[2]!.trim();
     if (!said) throw new CorrectionError(`${full} has no correction after the "=": say what is right`);
-    if (isPlaceholder(said)) throw new CorrectionError(`${full} still has the blank ${oneLine(said)} in it: put what is right there`);
+    const open = fact.ask && fact.ask.recommended === undefined;
+    if (isPlaceholder(said) || (open && /^<[^<>]*>$/.test(said))) throw new CorrectionError(`${full} still has the blank ${oneLine(said)} in it: ${open ? `answer ${fact.ask!.options.map((_, i) => i + 1).join(" or ")}` : "put what is right there"}`);
     if (out.has(full)) throw new CorrectionError(`${full} is corrected twice; send one`);
     // A question's options are numbered on the sheet, so a long one needn't be typed out.
     const option = fact.ask && /^\d$/.test(said) ? fact.ask.options[Number(said) - 1] : undefined;
@@ -322,7 +349,7 @@ export interface Yes {
  */
 export function previewSheet(f: Factory, clientId: string, a: Yes): SheetOutcome {
   checkWords(f, clientId, a);
-  return onCopy(f, clientId, ["client-readings", "client-sheets"], (copy) => approveSheet(copy, clientId, a));
+  return onCopy(f, clientId, ["client-readings", "client-sheets"], (copy) => approveSheet(copy, clientId, a, true));
 }
 
 /** How every line would read after a yes without corrections, or null when that yes wouldn't go through. */
@@ -345,7 +372,8 @@ function checkWords(f: Factory, clientId: string, a: Yes): void {
   }
 }
 
-export function approveSheet(f: Factory, clientId: string, a: Yes): SheetOutcome {
+/** `unanswered`: go on where a question still needs the person's answer, and save nothing for it. Only a preview does. */
+export function approveSheet(f: Factory, clientId: string, a: Yes, unanswered = false): SheetOutcome {
   if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError("approving a client sheet needs a person at the terminal, outside a play stage.");
   const parts = a.parts ?? clientParts();
   checkWords(f, clientId, a);
@@ -371,7 +399,16 @@ export function approveSheet(f: Factory, clientId: string, a: Yes): SheetOutcome
     };
     const asked = new Set(sheet.sections.flatMap((s) => s.facts.flatMap((x) => (x.ask ? [`${s.id}.${x.key}`] : []))));
     const answered = corrections.size && [...asked].some((key) => !corrections.has(key)) ? plainYes(f, clientId, a) : null;
-    const again = parts.filter((p) => said.some((c) => c.section === p.id && p.rereads?.includes(c.key)));
+    const firsts = new Set(parts.flatMap((p) => {
+      const own = said.filter((c) => c.section === p.id);
+      const shown = sheet.sections.find((s) => s.id === p.id);
+      const more = own.length && shown ? p.rereadsFor?.(shown, Object.fromEntries(own.map((c) => [c.key, c.text]))) ?? [] : [];
+      return own.filter((c) => p.rereads?.includes(c.key) || more.includes(c.key));
+    }));
+    const again = parts.filter((p) => [...firsts].some((c) => c.section === p.id));
+    // Reading again approves nothing, and may answer the question or ask another.
+    const [open] = again.length || unanswered ? [] : openQuestions(sheet, [...corrections.keys()].map((k) => `${k}=`));
+    if (open) throw new UnansweredError(`${open.key} needs your answer: ${open.numbers}. ${open.ask.question} ${open.ask.options.map((o, i) => `${i + 1}. ${o}`).join(". ")}.`);
     const proposals = loadProposed(f, clientId);
     // An earlier one that was cut short stays on record until one goes through: this one may be refused.
     const cutShort = sheet.interrupted ? readFileSync(approvingPath(f, clientId), "utf8") : null;
@@ -379,7 +416,7 @@ export function approveSheet(f: Factory, clientId: string, a: Yes): SheetOutcome
     writeJson(approvingPath(f, clientId), { at: nowIso(), by, process: { pid: process.pid, host: hostName(), bootId: bootId(), start: procStartTime(process.pid) } });
     try {
       if (again.length) {
-        const first = said.map((c) => again.some((p) => p.id === c.section && p.rereads!.includes(c.key)));
+        const first = said.map((c) => firsts.has(c));
         for (const part of again) yes(part, said.filter((c, i) => first[i] && c.section === part.id));
         return { kind: "reread", parts: parts.slice(parts.indexOf(again[0]!)), asksAgain: reopened(), saved: typed.filter((_, i) => first[i]), kept: typed.filter((_, i) => !first[i]) };
       }
@@ -394,7 +431,7 @@ export function approveSheet(f: Factory, clientId: string, a: Yes): SheetOutcome
         at: nowIso(),
         by,
         shown: sheet.hash,
-        sections: after.sections.map((s) => ({ id: s.id, title: s.title, hash: s.hash, facts: s.facts.map(({ key, says, state, words }) => ({ key, says, state, ...(words ? { words } : {}) })) })),
+        sections: after.sections.map((s) => ({ id: s.id, title: s.title, hash: s.hash, facts: s.facts.map(({ key, says, state, words, against }) => ({ key, says, state, ...(words ? { words } : {}), ...(against ? { against } : {}) })) })),
         corrections: Object.fromEntries([...corrections].map(([key, c]) => [key, c.text])),
       };
       appendJsonl(join(dir, APPROVALS_FILE), approval);
@@ -424,6 +461,18 @@ export interface SheetRefresh {
   sheet: ClientSheet;
   /** Null when the client's sheet was never approved. */
   changes: SheetChange[] | null;
+  /** Lines that read as they were approved, with a count against them that is new or has grown since. They hold: a person decides whether they still should. */
+  grown: SheetChange[];
+}
+
+/** The counts against each line that nobody has approved it with, or not with so many records. */
+function grownSince(before: SheetApproval["sections"], now: readonly SheetSection[]): SheetChange[] {
+  return now.flatMap((s) => s.facts.flatMap((x) => {
+    const old = before.find((y) => y.id === s.id)?.facts.find((y) => y.key === x.key)?.against ?? [];
+    const was = (what: string) => old.find((y) => y.what === what);
+    const more = (x.against ?? []).filter((y) => y.count > (was(y.what)?.count ?? 0));
+    return more.length ? [{ key: `${s.id}.${x.key}`, before: more.flatMap((y) => was(y.what)?.says ?? []).join("; ") || null, after: more.map((y) => y.says).join("; ") }] : [];
+  }));
 }
 
 /** Read every part again and say what differs from what a person approved. */
@@ -431,7 +480,8 @@ export async function refreshSheet(f: Factory, clientId: string, parts: readonly
   await collectSheet(f, clientId, { parts });
   const sheet = buildSheet(f, clientId, parts);
   const last = sheetApprovals(f, clientId).at(-1);
-  return { sheet, changes: last ? changesSince(last.sections, sheet.sections) : null };
+  const changes = last ? changesSince(last.sections, sheet.sections) : null;
+  return { sheet, changes, grown: last ? grownSince(last.sections, sheet.sections).filter((x) => !changes!.some((y) => y.key === x.key)) : [] };
 }
 
 /** Whether to tell a person about the sheet of a client onboarded before it existed. True once per client. */

@@ -1649,6 +1649,16 @@ The plan cuts by part of a field meaning a person approved, or counts a value th
 
 `writes "closed won", but the stored value is "Closed Won"` and `matches nothing` are the same failure: the cut wouldn't find the records. `cuts by "Is Won", which doesn't pick the same deals` is the one for the CRM's own flag, with the counts that differ, and `questions.json: Q1 asks what closed-won means, which the client's sheet already settles` is Clarify asking what you have already answered.
 
+### "Nothing was approved: fields.… needs your answer: 1 or 2"
+
+The [client sheet](/guides/onboarding#4-read-the-client-sheet-and-approve-it) asks which of yes and no a field's meaning is, because its counts disagree with yes: "OK to contact" is yes for nearly everybody, so yes can't well mean "do not contact". gw doesn't guess here. Look at the field in the CRM, then put the number in the command it prints, `--correct "fields.do_not_contact_value=2"`, or type it in `gw start`. If the field is about something else, correct which field it is: `--correct "fields.do_not_contact=<the right field, or none>"`.
+
+`Not kept: fields.customer_value=2` means that a correction in the same command changed the counts under the question. Read the new page, and answer again if it still asks.
+
+### "couldn't read it: acme's Clay login has expired"
+
+The page couldn't read the client's fields. Run the `gw client login <client>` it names, then open the page again with `gw client sheet <client>`. "couldn't read how many companies …" is one count that failed: the next `gw client sheet` tries it again. What you approved earlier stands in both cases.
+
 ### Setup says "Kept, but nothing can be approved yet"
 
 Before a yes, setup works out what your correction would save on a copy of the client's folder. It can't make that copy when `client.yaml` keeps the client's Clay login loose among its other files (`clayConfigHome`), because a login is never copied. Your correction is kept, and Enter approves nothing meanwhile. Give the login a folder of its own, such as `.clay`, sign in again, and press Enter to try again. `drop` leaves the correction out, and `n` stops and prints it in a command to run later.
