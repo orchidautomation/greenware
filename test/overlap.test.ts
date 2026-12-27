@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import type { Factory } from "../src/core/factory.ts";
 import { decideGate, loadApproval } from "../src/core/gates.ts";
 import { acquireLease, type Lease, leasePath, liveRuns } from "../src/core/lease.ts";
+import { ledgerPath } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
 import { overlapLines, overlapNote, publishInTurn } from "../src/core/overlap.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
@@ -74,7 +75,7 @@ test("approved at Gate B before either published, the second play stops before p
 
   const back = await advance(f, two, { runner });
   expect([back.stage, back.status]).toEqual(["gate_b", "gate"]);
-  expect(back.statusMessage).toStartWith(`Not published: acme/p-01: ${live} "Closed-won lookalikes" (same name)`);
+  expect(back.statusMessage).toStartWith(`Not published: acme/p-01: ${live} "Closed-won lookalikes" (same name and audience)`);
   expect(existsSync(join(playDir(f, two), "published.json"))).toBe(false);
   expect(Object.values(JSON.parse(readFileSync(join(f.root, ".greenware", "twin", "state.json"), "utf8")).workflows as Record<string, { publishedSnapshotId: string | null }>).filter((w) => w.publishedSnapshotId)).toHaveLength(1);
   // The old approval is spent: running it again publishes nothing, and only a new one that names the first does.
@@ -115,13 +116,115 @@ test("a client's workflows publish one at a time, and a lock left by a dead proc
   writeFileSync(leasePath(t.f, { client: "acme", id: ".publish" }), JSON.stringify(gone));
   await publishInTurn(t.f, play, run, publish);
   expect(published).toBe(2);
+
+  // Another machine's is never taken over: whether that process still runs can't be seen from here.
+  const far = { ...gone, host: "another-machine", heartbeatAt: new Date(Date.now() - 3_600_000).toISOString() };
+  const lock = leasePath(t.f, { client: "acme", id: ".publish" });
+  writeFileSync(lock, JSON.stringify(far));
+  const asked = await publishInTurn(t.f, play, run, publish);
+  expect([asked.status, published]).toEqual(["blocked", 2]);
+  expect(asked.statusMessage).toContain("Once you know it doesn't, delete .greenware/locks/acme--.publish.lock, then gw retry acme/p-01");
+  expect(JSON.parse(readFileSync(lock, "utf8")).host).toBe("another-machine");
+  rmSync(lock);
+
+  // Stopped while it waited: the turn is free now, and nothing is published.
+  expect((await publishInTurn(t.f, play, { ...run, held: () => false }, publish)).stage).toBe("gate_a");
+  expect((await publishInTurn(t.f, play, { ...run, signal: stopped.signal }, publish)).status).toBe("ready");
+  expect(published).toBe(2);
 });
+
+test("a run that works without a pause keeps its lock fresh between Clay calls", async () => {
+  t = await factoryAtGateA();
+  const turn = acquireLease(t.f, { client: "acme", id: ".publish" }, "run-long") as Lease;
+  turn.info.heartbeatAt = new Date(Date.now() - 60_000).toISOString();
+  overlapNote(t.f, createdOnUs());
+  expect(Date.now() - Date.parse(JSON.parse(readFileSync(turn.path, "utf8")).heartbeatAt)).toBeLessThan(30_000);
+  turn.release();
+});
+
+/** p-01 with a second play to count against, so that asking about them calls Clay. */
+function createdOnUs() {
+  createPlay(t.f, "acme", "lookalikes in the US", { id: two.id });
+  planned(t.f, two, "US", { country: "United States" });
+  return loadPlay(t.f, one);
+}
+
+/** Gives a play just enough of a plan to have a source audience: the companies in any of these. */
+function planned(f: Factory, ref: PlayRef, name: string, any: Record<string, string>): void {
+  const own = JSON.parse(readFileSync(join(playDir(f, one), "prereqs.json"), "utf8"));
+  const items = Object.entries(any).map(([field, value]) => ({ type: "BinOp", key: field, dataPath: ["account_entity_field_values", "field", field], operator: "Equal", value, entityType: "ACCOUNT" }));
+  const query = `count from companies where ${Object.entries(any).map(([field, value]) => `${field} = '${value}'`).join(" or ")}`;
+  writeFileSync(join(playDir(f, ref), "prereqs.json"), JSON.stringify({ ...own, audiences: [{ entityType: "companies", name: `[GREENWARE] ${name}`, description: name, role: "source", query, filter: { type: "GroupOp", combinationMode: "Or", items } }] }));
+}
+
+const twin = (f: Factory) => join(f.root, ".greenware", "twin", "state.json");
+/** Renames a workflow in simulated Clay. */
+const rename = (f: Factory, id: string, name: string) => {
+  const s = JSON.parse(readFileSync(twin(f), "utf8"));
+  s.workflows[id].name = name;
+  writeFileSync(twin(f), JSON.stringify(s));
+};
+
+test("a live workflow of another name on the same audience is named at Gate B and at Publish, and needs --ack-live", async () => {
+  const f = await twoAtGateA();
+  for (const ref of [one, two]) decideGate(f, ref, A);
+  for (const ref of [one, two]) await advance(f, ref, { runner });
+  decideGate(f, one, B);
+  decideGate(f, two, B);
+  await advance(f, one, { runner });
+  const live = JSON.parse(readFileSync(join(playDir(f, one), "published.json"), "utf8")).workflowId as string;
+  rename(f, live, "West team outreach");
+
+  // Approved before the first was live: Publish stops.
+  const back = await advance(f, two, { runner });
+  expect([back.stage, back.status]).toEqual(["gate_b", "gate"]);
+  expect(back.statusMessage).toStartWith(`Not published: acme/p-01: ${live} "West team outreach" (same audience)`);
+  // At Gate B the finished play is on the list, and a plain approval is refused.
+  expect(back.statusMessage).toContain("may reach the same people as acme/p-01 (live; 3 records in both)");
+  expect(lineOf(f, two, one)).toStartWith(`  acme/p-01 (live: ${live}): same source audience audseg_closedwon45d`);
+  expect(() => decideGate(f, two, B)).toThrow(`approve with --ack-live ${live}`);
+  decideGate(f, two, { ...B, ackLive: [live] });
+  expect((await advance(f, two, { runner })).status).toBe("done");
+}, 60_000);
+
+test("with thirty plays, the one that shares people is found in a few reads and named first; the rest are counted, or named as not compared", async () => {
+  t = await factoryAtGateA();
+  const f = t.f;
+  from(f, one, "US", "country", "United States");
+  const id = (n: number) => `q-${String(n).padStart(2, "0")}`;
+  for (let n = 1; n <= 30; n++) {
+    createPlay(f, "acme", `play number ${n}`, { id: id(n) });
+    planned(f, { client: "acme", id: id(n) }, `cut ${n}`, { industry: n === 30 ? "Financial Services" : `None ${n}` });
+  }
+  savePlay(f, { ...loadPlay(f, { client: "acme", id: id(30) }), status: "stopped" });
+  const reads = () => readFileSync(ledgerPath(f, "acme"), "utf8").split("\n").filter((l) => l.includes("search-count")).length;
+  const before = reads();
+  expect(overlapNote(f, loadPlay(f, one))).toBe("may reach the same people as acme/q-30 (2 records in both) (gw show acme/p-01)");
+  expect(reads() - before).toBeLessThan(15);
+  const lines = overlapLines(f, loadPlay(f, one)).map((l) => l.text);
+  expect(lines[1]).toStartWith("  acme/q-30 (Decompose, stopped): 2 records in both source audiences");
+  expect(lines.at(-2)).toBe("  and 22 more: 22 with no records in both");
+  // One of the others, stopped, is known to share nothing: it needs no line.
+  savePlay(f, { ...loadPlay(f, { client: "acme", id: id(1) }), status: "stopped" });
+  expect(lineOf(f, one, { client: "acme", id: id(1) })).toBeUndefined();
+
+  // All of them share people now: more than one gate's reads. What was left is named, with the reason, and is first the next time.
+  for (let n = 1; n <= 30; n++) planned(f, { client: "acme", id: id(n) }, `cut ${n}`, { country: "United States", industry: `None ${n}` });
+  expect(lineOf(f, one, { client: "acme", id: id(2) })).toContain("not known, because one of the two plans changed since they were counted");
+  for (let n = 1; n <= 30; n++) planned(f, { client: "acme", id: id(n) }, `cut ${n}`, { country: "United States", industry: `Not ${n}` });
+  rmSync(join(f.root, ".greenware", "overlap", "acme", "p-01.json"));
+  overlapNote(f, loadPlay(f, one));
+  const some = overlapLines(f, loadPlay(f, one)).map((l) => l.text).join("\n");
+  expect(some).toMatch(/not compared, which may overlap: acme\/q-\d\d, |gw makes at most 30 Clay reads for this at one gate, and starts with this play next time/);
+  for (let again = 0; again < 3; again++) overlapNote(f, loadPlay(f, one));
+  expect(overlapLines(f, loadPlay(f, one)).map((l) => l.text).join("\n")).not.toMatch(/not known|not compared/);
+}, 60_000);
 
 test("different audiences are compared by their records, and what can't be counted is said, never left out", async () => {
   const f = await twoAtGateA();
   from(f, one, "US", "country", "United States");
   from(f, two, "Banks", "industry", "Financial Services");
-  expect(lineOf(f, one, two)).toContain("records in both: not known, because they weren't counted since one of the two plans was written");
+  expect(lineOf(f, one, two)).toContain("records in both: not known, because one of the two plans changed since they were counted");
 
   overlapNote(f, loadPlay(f, one));
   const counted = lineOf(f, one, two)!;
@@ -151,12 +254,17 @@ test("different audiences are compared by their records, and what can't be count
   expect(lineOf(f, one, two)).toContain("not known, because Clay has no filter to count that play's audience by");
 }, 60_000);
 
-test("a play with no plan yet is named as not compared, and one that is finished or shares nothing it was stopped with is not listed", async () => {
+test("a play with no plan yet is named as not compared, paused or not, and one that finished without a workflow is not listed", async () => {
   t = await factoryAtGateA();
   expect(overlapLines(t.f, loadPlay(t.f, one))).toEqual([]);
   const other = createPlay(t.f, "acme", "win back churned accounts", { id: two.id });
+  // Paused is not gone: what isn't known of it is said.
+  savePlay(t.f, { ...other, status: "stopped" });
+  expect(lineOf(t.f, one, two)).toBe("  acme/p-02 (Decompose, stopped): records in both: not known, because it has no plan yet");
+  savePlay(t.f, other);
   expect(lineOf(t.f, one, two)).toBe("  acme/p-02 (Decompose, ready): records in both: not known, because it has no plan yet");
-  for (const status of ["stopped", "done", "retired"] as const) {
+  // Finished without a workflow, it reaches nobody.
+  for (const status of ["done", "retired"] as const) {
     savePlay(t.f, { ...other, status });
     expect(overlapLines(t.f, loadPlay(t.f, one))).toEqual([]);
   }

@@ -35,7 +35,7 @@ import { checkSearchSize } from "./searches.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
-import { shownAtGate, shownChanged } from "./shown.ts";
+import { changedParts, shownAtGate, shownChanged } from "./shown.ts";
 import { CUT_COUNTS, type CutCount, cutLine, emptyCuts, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
 import { planSuppressionHashes, suppressionListDrift } from "./suppression.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -1842,9 +1842,6 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const read = d.decision === "approved" ? readApproval(f, state, d.gate, d.comment, d.byRuling ? { asIs: true } : flags) : null;
   const live = read?.live;
   const pending = live?.pending ?? (d.gate === "A" ? pendingRulings(f, ref) : { needsRuling: null, blocked: [] });
-  // Before anything below reaches Clay: a yes is finished only on what it was given on.
-  const changed = d.recorded ? shownChanged(d.recorded.shown, shownAtGate(f, state, d.gate)) : null;
-  if (changed) throw new FactoryError(`Gate ${d.gate}: ${changed}.`);
   const rulings = d.byRuling ? [] : read?.rulings ?? [];
   // What Build does about each decision, for the person to check: read now, before the decision moves the play.
   const decided = d.byRuling || !read ? [] : ruledOn(read);
@@ -1885,7 +1882,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const artifactHash = gateHash(f, ref, d.gate, d.decision === "rejected");
   // A decision is bound to the bytes the reviewer read: before anything is written or created, refuse if they moved.
   if (d.expectedArtifactHash !== undefined && d.expectedArtifactHash !== artifactHash) {
-    const { current, files, previewFound } = gateChangesSince(f, ref, d.gate, d.expectedArtifactHash);
+    const { current, files: seenFiles, previewFound } = gateChangesSince(f, ref, d.gate, d.expectedArtifactHash);
+    // The approval knows what it was given on, whether or not anyone looked at the gate with gw show first.
+    const files = d.recorded?.shown ? changedParts(d.recorded.shown, shownAtGate(f, state, d.gate)) : seenFiles;
     const what = files.length
       ? `Changed: ${files.join(", ")}.`
       : previewFound
@@ -1895,6 +1894,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       `Gate ${d.gate} changed since you reviewed it: expected ${d.expectedArtifactHash}, now ${current}. ${what} Review it again with gw show ${refString(ref)}, then approve with the hash it prints.`,
     );
   }
+  // The rest of what the gate shows, still before anything is written to Clay: a yes is finished only on what it was given on.
+  const changed = d.recorded ? shownChanged(d.recorded.shown, shownAtGate(f, state, d.gate)) : null;
+  if (changed) throw new FactoryError(`Gate ${d.gate}: ${changed}.`);
   let fieldBudgetWaiver: Approval["fieldBudgetWaiver"];
   let fieldMapWaiver: Approval["fieldMapWaiver"];
   let tableConsent: Approval["tableConsent"];

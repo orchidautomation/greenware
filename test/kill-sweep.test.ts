@@ -9,9 +9,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { killedAt, sentToClay } from "./kill.ts";
 import { carryOn } from "../src/cli/drive.ts";
-import { advance, resetForRetry } from "../src/core/engine.ts";
+import { writeSignedRecord } from "../src/core/artifacts.ts";
+import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { decideGate, loadApproval, NEEDS_RULING, reopenGate } from "../src/core/gates.ts";
+import { approvalPath, decideGate, isGateApproved, loadApproval, NEEDS_RULING, reopenGate } from "../src/core/gates.ts";
 import { inspectRun } from "../src/core/lease.ts";
 import { nextStep } from "../src/core/next.ts";
 import { goesOn } from "../src/core/pick-up.ts";
@@ -69,12 +70,13 @@ const points = (async () => {
   return at;
 })();
 
-/** What the person or their agent types for the suggested command, done through the function the command calls. Returns its verb. `named`: the stage they sent it back to, which they add when the suggestion asks for it. */
-async function take(f: Factory, named?: string): Promise<string> {
+/** What the person or their agent types for the suggested command, done through the function the command calls. Returns its verb. */
+async function take(f: Factory): Promise<string> {
   const play = loadPlay(f, ref);
   const next = nextStep(f, play);
   const verb = /^gw (\w+)/.exec(next.command ?? "")?.[1] ?? "nothing";
   const words = /--comment ("|')([\s\S]+?)\1/.exec(next.command ?? "")?.[2];
+  expect(next.reason).not.toContain("An earlier gw kept only the comment");
   const to = /--to (\w+)/.exec(next.command ?? "")?.[1];
   const gate = /--gate ([AB])/.exec(next.command ?? "")?.[1] as "A" | "B";
   if (verb === "run") {
@@ -85,7 +87,7 @@ async function take(f: Factory, named?: string): Promise<string> {
   } else if (verb === "retry") resetForRetry(f, ref);
   else if (verb === "questions") acceptAllDefaults(f, ref);
   else if (verb === "approve") decideGate(f, ref, gate === "A" ? A : B);
-  else if (verb === "reject") decideGate(f, ref, { gate, decision: "rejected", comment: words, to: to ?? (next.reason.includes("Add --to") ? named : undefined) });
+  else if (verb === "reject") decideGate(f, ref, { gate, decision: "rejected", comment: words, to });
   else if (verb === "reopen") reopenGate(f, ref, { gate, comment: words! });
   return verb;
 }
@@ -99,8 +101,6 @@ interface Sweep {
   killed?: (f: Factory, wrote: string[]) => void;
   /** Checked once the play got there, with the commands it took. */
   after?: (f: Factory, took: string[], wrote: string[]) => void;
-  /** The stage a rejection named. */
-  named?: string;
   /** A play made ready for the step, on top of the point. */
   prepare?: (f: Factory) => void;
 }
@@ -117,7 +117,7 @@ async function sweep(s: Sweep): Promise<void> {
     while (!s.done(loadPlay(f, ref), f)) {
       if (took.length === 5) throw new Error(`killed at write ${n} (after ${wrote.at(-1)}), the play is at ${loadPlay(f, ref).stage} · ${loadPlay(f, ref).status} after: ${took.join(", ")}`);
       try {
-        took.push(await take(f, s.named));
+        took.push(await take(f));
       } catch (e) {
         throw new Error(`killed at write ${n} (after ${wrote.at(-1)}), the suggested command failed: ${(e as Error).message}`);
       }
@@ -162,7 +162,6 @@ test("rejecting Gate A", async () => {
   await sweep({
     from: "gateA",
     step: reject,
-    named: "spec",
     done: past("spec"),
     killed: (f) => {
       // Until the play has moved, the gate still asks everything it asked.
@@ -247,6 +246,108 @@ test("publishing: never twice", async () => {
     },
   });
 }, 120_000);
+
+const LIMIT = "Plan limit: cap 25 -> 10";
+const NO = "Changed my mind, do not send this to anyone";
+const append = (f: Factory, file: string) => writeFileSync(join(playDir(f, ref), file), `${readFileSync(join(playDir(f, ref), file), "utf8")}\nOne more thing nobody approved.\n`);
+
+/** What a person may do between a kill and the next run. None of it leaves the old yes to go on with. */
+const SINCE: Record<string, (f: Factory, gate: "A" | "B") => unknown> = {
+  "stopped and retried": async (f) => (await stopPlay(f, ref, { comment: NO }), resetForRetry(f, ref)),
+  rejected: (f, gate) => decideGate(f, ref, { gate, decision: "rejected", comment: NO }),
+  "a file edited": (f, gate) => append(f, gate === "A" ? "spec.md" : "verification.md"),
+  "a question edited": (f) => writeFileSync(join(playDir(f, ref), NEEDS_RULING), "# Needs ruling\n\n1. Send to every contact at once? Recommended: keep them.\n"),
+};
+for (const [gate, from, decision] of [["A", "gateA", A], ["B", "gateB", B]] as const) {
+  test(`after a kill while Gate ${gate} is approved, a stop, a rejection or an edit ends the approval`, async () => {
+    let unapplied = 0;
+    for (let n = 1; ; n++) {
+      const dead = copy((await points)[from]);
+      const { killed } = await killedAt(dead, ref, n, () => decideGate(dead, ref, decision));
+      // Moved on: the approval was applied, and there is nothing to finish.
+      if (!killed || loadPlay(dead, ref).status !== "gate") break;
+      const given = loadApproval(dead, ref, gate)?.decision === "approved";
+      if (given) unapplied++;
+      for (const [what, act] of Object.entries(SINCE)) {
+        // Gate B asks no planner's question, and a gate with nothing on record is only a gate.
+        if ((gate === "B" && what === "a question edited") || (!given && n > 1)) continue;
+        const f = copy(dead.root);
+        await act(f, gate);
+        const play = await advance(f, ref, { runner, maxSteps: 0 });
+        const where = `${what}, killed at write ${n}: ${play.stage} ${play.status}`;
+        expect(where).toBe(`${what}, killed at write ${n}: ${what === "rejected" ? (gate === "A" ? "plan ready" : "build ready") : `gate_${gate.toLowerCase()} gate`}`);
+        expect(isGateApproved(f, ref, gate)).toBe(false);
+        // What they had said with the yes is still there.
+        if (given && what !== "rejected") expect(readFileSync(join(playDir(f, ref), "approvals", `${gate}.json`), "utf8")).toContain(gate === "A" ? "1: keep them" : "Twin demo has no holdouts");
+      }
+      rmSync(dead.root, { recursive: true, force: true });
+    }
+    expect(unapplied).toBeGreaterThan(1);
+  }, 120_000);
+}
+
+test("an approval that no longer applies keeps the person's words and enters the history", async () => {
+  const f = copy((await points).gateA);
+  await killedAt(f, ref, "approvals/A.json", () => decideGate(f, ref, A));
+  expect(events(f, "gate.decided")).toHaveLength(0);
+  append(f, "plan.md");
+  const play = await advance(f, ref, { runner, maxSteps: 0 });
+  expect(play.statusMessage).toContain('what you said with it: "1: keep them"');
+  expect(loadApproval(f, ref, "A")).toMatchObject({ decision: "rejected", comment: "1: keep them", voided: { why: expect.stringContaining("Changed: plan.md") } });
+  expect(events(f, "gate.decided").map((e) => e.data.comment)).toEqual(["1: keep them"]);
+  // It is their yes that ended, not a no of theirs: nothing suggests a rejection.
+  expect(nextStep(f, play).command).toStartWith("gw approve acme/p-01 --gate A");
+});
+
+test("an approval is finished only while the gate shows what it showed: limits, the client's other plays, counts", async () => {
+  const cases: ["A" | "B", (f: Factory) => unknown, string][] = [
+    ["A", (f) => (f.config.maxCreditsPerPlay = 100), "the limits in factory.yaml"],
+    ["B", (f) => (f.config.maxUnverifiedShare = 0.01), "the limits in factory.yaml"],
+    ["B", (f) => createPlay(f, "acme", "win back churned accounts", { id: "p-02" }), "the client's other plays"],
+    ["A", (f) => writeFileSync(join(playDir(f, ref), "requirements.json"), readFileSync(join(playDir(f, ref), "requirements.json"), "utf8").replace(/"need": "/, '"need": "really, ')), "Changed: requirements.json"],
+  ];
+  for (const [gate, change, names] of cases) {
+    const f = await recorded(gate);
+    change(f);
+    const play = await advance(f, ref, { runner, maxSteps: 0 });
+    expect([play.stage, play.status]).toEqual([gate === "A" ? "gate_a" : "gate_b", "gate"]);
+    expect(play.statusMessage).toContain(names);
+  }
+  // One an older gw recorded doesn't say what was shown, so it is asked again.
+  const f = await recorded("A");
+  const { shown: _, mac: __, ...old } = loadApproval(f, ref, "A")!;
+  writeSignedRecord(f, approvalPath(f, ref, "A"), "approval", old);
+  expect((await advance(f, ref, { runner, maxSteps: 0 })).statusMessage).toContain("an earlier gw recorded it");
+}, 60_000);
+
+test("the command suggested for an interrupted rejection has everything it was given with", async () => {
+  const f = copy((await points).gateB);
+  const row = [...new Set((JSON.parse(readFileSync(join(playDir(f, ref), "verification.json"), "utf8")).verdicts as { rows?: string[]; rowIds?: string[] }[]).flatMap((v) => v.rowIds ?? v.rows ?? []))][0]!;
+  await killedAt(f, ref, "approvals/B.json", () => decideGate(f, ref, { gate: "B", decision: "rejected", comment: "run this row again", to: "verify", rows: [row] }));
+  expect(nextStep(f, loadPlay(f, ref)).command).toBe(`gw reject acme/p-01 --gate B --to verify --rows ${row} --comment "run this row again"`);
+  const g = copy((await points).gateA);
+  rmSync(join(playDir(g, ref), NEEDS_RULING));
+  await killedAt(g, ref, "approvals/A.json", () => decideGate(g, ref, { gate: "A", decision: "rejected", comment: LIMIT, approveReplan: true }));
+  expect(nextStep(g, loadPlay(g, ref)).command).toBe(`gw reject acme/p-01 --gate A --comment "${LIMIT}" --approve`);
+});
+
+test("stopping a play v0.20.1 left half approved puts it back at the gate, and its rejection with no loop left waits for a person", async () => {
+  const f = copy((await points).gateA);
+  decideGate(f, ref, A);
+  savePlay(f, { ...loadPlay(f, ref), status: "gate" });
+  await stopPlay(f, ref, { comment: NO });
+  resetForRetry(f, ref);
+  const back = await advance(f, ref, { runner, maxSteps: 0 });
+  expect([back.stage, back.status, isGateApproved(f, ref, "A")]).toEqual(["gate_a", "gate", false]);
+
+  const g = copy((await points).gateB);
+  savePlay(g, { ...loadPlay(g, ref), buildLoops: g.config.maxBuildLoops });
+  decideGate(g, ref, { gate: "B", decision: "rejected", comment: "cap the seeds at 10" });
+  savePlay(g, { ...loadPlay(g, ref), status: "gate" });
+  const held = await advance(g, ref, { runner });
+  expect([held.stage, held.status]).toEqual(["build", "manual"]);
+  expect(held.statusMessage).toContain("no build loop left");
+}, 60_000);
 
 /** The play as a gw killed between recording an approval and moving the play leaves it. */
 async function recorded(gate: "A" | "B"): Promise<Factory> {

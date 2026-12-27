@@ -23,7 +23,7 @@ export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B"): Recor
   const { clayWorkspaceId } = loadClient(f, play.client);
   const parts: Record<string, unknown> = {
     "the questions it asks": [pendingRulings(f, play), text(NEEDS_RULING), text(PLANNER_FILE), play.planAsks ?? null],
-    "the files to read before deciding": [...gateReviewFiles(f, play, gate), "questions.json"].map((name) => [name, text(name)]),
+    ...Object.fromEntries([...gateReviewFiles(f, play, gate), "questions.json"].map((name) => [name, text(name)])),
     "the audience counts": loadCutCounts(dir),
     "the limits in factory.yaml, or the workspace": [f.config.clay, clayWorkspaceId ?? null, Object.entries(f.config).filter(([k]) => /^(?:max|min)[A-Z]/.test(k))],
     "the client's other plays": overlapFacts(f, play),
@@ -33,9 +33,11 @@ export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B"): Recor
   return Object.fromEntries(Object.entries(parts).map(([name, value]) => [name, sha256([canonical(JSON.parse(JSON.stringify(value ?? null)))])]));
 }
 
+export const changedParts = (then: Record<string, string>, now: Record<string, string>): string[] => Object.keys({ ...then, ...now }).filter((k) => then[k] !== now[k]);
+
 /** What differs now from what the approval was given on, in words, or null when nothing does. */
 export function shownChanged(then: Record<string, string> | undefined, now: Record<string, string>): string | null {
   if (!then) return "an earlier gw recorded it, without what the gate showed you, so nobody can tell whether that changed";
-  const names = Object.keys({ ...then, ...now }).filter((k) => then[k] !== now[k]);
-  return names.length ? `the gate doesn't show what you approved any more. Changed: ${names.join("; ")}` : null;
+  const names = changedParts(then, now);
+  return names.length ? `it no longer shows what you approved. Changed: ${names.join("; ")}` : null;
 }

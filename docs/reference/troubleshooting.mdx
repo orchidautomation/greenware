@@ -1816,7 +1816,7 @@ Another terminal, popup or agent answered that question or decided that play whi
 Greenware was stopped before it applied your approval, and it no longer applies: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed: plan.md. …
 ```
 
-Your approval was saved, `gw` stopped before the play moved, and one of the gate's checks fails now: usually a file you approved has changed. The approval isn't used. Read the review again with `gw show <client>/<play>`, then approve or reject. See [If gw stops partway](/guides/running-plays#if-gw-stops-partway).
+Your approval was saved, `gw` stopped before the play moved, and the gate no longer shows what you approved, or one of its checks fails now. The message names what changed: a file, a question, a limit in `factory.yaml`, the audience counts, or the client's other plays. The approval isn't used, and the message repeats what you said with it. `an earlier gw recorded it` means an older version kept no record of what the gate showed. Read the review again with `gw show <client>/<play>`, then approve or reject. See [If gw stops partway](/guides/running-plays#if-gw-stops-partway).
 
 ### "Clay was unavailable while applying your approval"
 
@@ -1824,7 +1824,7 @@ Your approval is saved and still stands, but Clay didn't answer while `gw` was f
 
 ### A gate says "records in both: not known", or "could not compare this play"
 
-Greenware couldn't tell how many records two of the client's plays share, so treat it as a possible overlap. The words after "because" say why. `they weren't counted since one of the two plans was written` means a plan changed after the count: the number is worked out again when either play next reaches a gate. "Could not compare" means a file of one of the plays couldn't be read; `gw doctor` names it. Neither refuses the approval. See [Other plays that could reach the same people](/guides/running-plays#other-plays-that-could-reach-the-same-people).
+Greenware couldn't tell how many records two of the client's plays share, so treat it as a possible overlap. The words after "because" say why. `one of the two plans changed since they were counted` means just that: the number is worked out again when either play next reaches a gate. `gw makes at most 30 Clay reads for this at one gate` means there were too many plays to count at once: this one is counted first the next time. "Could not compare" means a file of one of the plays couldn't be read; `gw doctor` names it. Neither refuses the approval. See [Other plays that could reach the same people](/guides/running-plays#other-plays-that-could-reach-the-same-people).
 
 ### "--from … would undo an approved gate"
 
@@ -1832,13 +1832,13 @@ Greenware couldn't tell how many records two of the client's plays share, so tre
 
 ### "Not published: … is live now and wasn't when Gate B was approved"
 
-Another workflow of this client with the same name or the same trigger source went live after you approved this one. Nothing was published, and the play is back at Gate B. To run both, approve again with the `--ack-live <workflow id>` that `gw show` suggests. To run only this one, unpublish the other in Clay, then approve again.
+Another workflow of this client with the same name, the same trigger source or the same source audience went live after you approved this one. Nothing was published, and the play is back at Gate B. To run both, approve again with the `--ack-live <workflow id>` that `gw show` suggests. To run only this one, unpublish the other in Clay, then approve again.
 
 If the message says this play's go-live edits are already in the draft, the play is `blocked` at Publish instead. Unpublish the other workflow in Clay and `gw retry <client>/<play>`, or run the `gw reopen` it prints to decide again.
 
 ### "Waiting for another play of … to finish publishing"
 
-One client's workflows publish one at a time, so that each sees what the last one put live. The play goes on by itself. After 10 minutes it stops as `blocked`, `another play of … has been publishing since …`, and names the process: once that one is done, or you have stopped it, run `gw retry <client>/<play>`. A process that died doesn't hold the others up.
+One client's workflows publish one at a time, so that each sees what the last one put live. The play goes on by itself. After 10 minutes it stops as `blocked`, `another play of … has been publishing since …`, and names the process: once that one is done, or you have stopped it, run `gw retry <client>/<play>`. A process that died on this machine doesn't hold the others up. Another machine's can't be checked from here, so Publish asks you: `gave no sign since …` comes with the lock file to delete once you know that machine isn't publishing.
 
 ### Publish failed: "the draft changed after Gate B"
 

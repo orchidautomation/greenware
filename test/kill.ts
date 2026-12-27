@@ -17,6 +17,7 @@ export class Killed extends Error {}
 
 const real = { writeAtomic: fsutil.writeAtomic, appendJsonl: fsutil.appendJsonl };
 let at: number | null = null;
+let after: string | null = null;
 let seen = 0;
 let inClay = 0;
 let trail: string[] = [];
@@ -30,6 +31,7 @@ function alive(what: string): void {
   if (!LOG_ONLY.test(what)) seen++;
   if (seen >= at) throw new Killed(`killed at write ${at}`);
   trail.push(what);
+  if (after !== null && what.startsWith(after)) at = seen + 1;
 }
 
 /** `<folder>/<file>`, and what the write says where that tells two writes of one file apart. */
@@ -68,19 +70,19 @@ ClayTwin.prototype.exec = function (this: ClayTwin, ...args: Parameters<typeof e
   }
 };
 
-/** Runs `step` as a process killed at its `n`th write (Infinity: never), and says whether it got that far and what it had written. */
-export async function killedAt(f: Factory, ref: PlayRef, n: number, step: () => unknown): Promise<{ killed: boolean; wrote: string[] }> {
-  at = n;
+/** Runs `step` as a process killed at its `n`th write (Infinity: never), or at the first one after the write named, and says whether it got that far and what it had written. */
+export async function killedAt(f: Factory, ref: PlayRef, n: number | string, step: () => unknown): Promise<{ killed: boolean; wrote: string[] }> {
+  at = typeof n === "number" ? n : Infinity;
+  after = typeof n === "number" ? null : n;
   seen = 0;
   trail = [];
   try {
     await step();
   } catch (e) {
-    if (seen < n) throw e;
-  } finally {
-    at = null;
+    if (seen < at) throw e;
   }
-  const killed = seen >= n;
+  const killed = seen >= at;
+  at = null;
   // The lease a dead process leaves: a pid that is gone. (`finally` blocks released the real one, which a kill doesn't.)
   if (killed) writeFileSync(leasePath(f, ref), JSON.stringify({ pid: 2 ** 22 + 1, host: hostname(), runId: "run-killed", startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString() }));
   return { killed, wrote: trail };

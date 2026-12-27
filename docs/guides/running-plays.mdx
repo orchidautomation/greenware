@@ -236,20 +236,20 @@ gw: Gate A changed since you reviewed it: expected 4bdb7d13…, now 3e40f8e0….
 
 ### Other plays that could reach the same people
 
-Two plays built for one client can end up contacting the same people. So both gates list the client's other unfinished workflow plays, the ones that overlap with this one first:
+Two plays built for one client can end up contacting the same people. So both gates list the client's other workflow plays that are unfinished, paused or live, the ones that overlap with this one first:
 
 ```txt
-acme's other unfinished plays, and whether they could reach the same people:
-  acme/lookalikes-02 (Gate A, gate): same source audience audseg_closedwon45d; same destination "Audiences: pending_ae_review", "Rep task to seed AE"; 3 records in both source audiences (Clay, 2026-12-25 19:21 UTC)
-  acme/winback-01 (Decompose, ready): records in both: not known, because it has no plan yet
-  Destinations are compared as each play wrote them. Nothing here stops the play: to keep two apart, finish or stop one, or reject this one with what to leave out.
+acme's other plays, unfinished or live, and whether they could reach the same people:
+  acme/lookalikes-01 (live: wf_twin1): same source audience audseg_closedwon45d; same destination "Audiences: pending_ae_review", "Rep task to seed AE"; 3 records in both source audiences (Clay, 2026-12-25 19:21 UTC)
+  acme/winback-01 (Decompose, stopped): records in both: not known, because it has no plan yet
+  Destinations are compared as each play wrote them. This list stops nothing: to keep two plays apart, finish or stop one, or reject this one with what to leave out.
 ```
 
 - **Same source audience** means the same saved audience, table, filter or query, whatever each play calls it.
-- **Records in both** is counted in Clay when a play reaches the gate, with a read that costs nothing. It compares the audiences the two plays start from, not who each will contact in the end. `at least 2` means one of the audiences couldn't be counted.
-- **Not known** means there is no number, not that there is no overlap. The line says why: the other play has no plan yet, one plan starts from people and the other from companies, Clay couldn't run the count, or a plan changed since it was counted.
+- **Records in both** is counted in Clay when a play reaches the gate, with reads that cost nothing. It compares the audiences the two plays start from, not who each will contact in the end. `at least 2` means one of the audiences couldn't be counted.
+- **Not known** means there is no number, not that there is no overlap. The line says why: the other play has no plan yet, one plan starts from people and the other from companies, Clay couldn't run the count, or a plan changed since it was counted. With many plays, `gw` makes at most 30 Clay reads for this at one gate and counts the ones it left first the next time.
 
-When a play is known to overlap, the gate's status line says it too: `may reach the same people as acme/lookalikes-02 (3 records in both), not finished yet either (gw show acme/lookalikes-01)`. A stopped play is listed only when it is known to share something. Workflows that are already published are checked [at Gate B and again at Publish](#changing-a-published-workflow).
+A play that is known to overlap always has a line or is named in the last one, such as `and 22 more: 3 not compared, which may overlap: acme/a-04, acme/a-09, acme/b-02; 19 with no records in both`. The gate's status line says it too: `may reach the same people as acme/lookalikes-01 (live; 3 records in both) (gw show acme/lookalikes-02)`. A stopped play is left out only once it is known to share nothing. Workflows that are already published are also checked [at Gate B and again at Publish](#changing-a-published-workflow).
 
 ### What only you can supply
 
@@ -1045,7 +1045,7 @@ followed by the audience's filter in a `json` code block. Publishing also needs 
 
 ### Changing a published workflow
 
-A new play never replaces a published workflow. It builds a second workflow and cannot edit the first, and Greenware has no unpublish command (the Clay CLI has none), so until you unpublish the old one in Clay, both run on the same trigger: double credits and duplicate CRM writes. So at Gate B, Greenware lists the client's other published workflows that share this play's name (ignoring case and a trailing `v2`) or its trigger source (the same saved segment, signal or Find leads query):
+A new play never replaces a published workflow. It builds a second workflow and cannot edit the first, and Greenware has no unpublish command (the Clay CLI has none), so until you unpublish the old one in Clay, both run on the same trigger: double credits and duplicate CRM writes. So at Gate B, Greenware lists the client's other published workflows that share this play's name (ignoring case and a trailing `v2`), its trigger source (the same saved segment, signal or Find leads query) or the audience it starts from:
 
 ```txt
 Gate B: approve publishing wf_twin34 … · still live next to this one: wf_twin1 "Closed-won lookalikes" (same name). Unpublish in Clay, or approve with --ack-live wf_twin1
@@ -1056,7 +1056,7 @@ Unpublish the old workflow in Clay, then approve. If you deliberately keep both 
 Publish makes the same check again just before it publishes, and one client's workflows publish one at a time. If you approved two plays before either was live, the first publishes and the second goes back to Gate B, naming the first:
 
 ```txt
-acme/lookalikes-02  Gate B · gate · Not published: acme/lookalikes-01: wf_twin1 "Closed-won lookalikes" (same name) is live now and wasn't when Gate B was approved, so both could reach the same people · Gate B: approve publishing wf_twin34 …
+acme/lookalikes-02  Gate B · gate · Not published: acme/lookalikes-01: wf_twin1 "Closed-won lookalikes" (same name and audience) is live now and wasn't when Gate B was approved, so both could reach the same people · Gate B: approve publishing wf_twin34 …
 ```
 
 Nothing was published, and the earlier approval no longer counts. Decide again: approve with `--ack-live wf_twin1` to run both, or reject.
@@ -1190,7 +1190,8 @@ next: Greenware was stopped before the decision on record moved the play: runnin
 ```
 
 - **Your answers at Clarify**: `gw run` goes on with them. They aren't asked again.
-- **An approval**: `gw run` applies it to exactly the files you approved, with every check of the gate made again. If something changed since, the play waits at the gate, says what changed, and needs a new approval.
+- **An approval**: `gw run` applies it to exactly the files you approved, with every check of the gate made again. It does that only while the gate would show you what it showed you then: the files, the questions, the warnings, the limits in `factory.yaml`, and the client's other plays. If any of that changed, the play waits at the gate, says what changed and what you had said, and needs a new approval.
+- **Stopping the play** (`gw stop`) ends an approval that wasn't applied yet. After `gw retry` the play waits at the gate again, and your words stay on record.
 - **A rejection or a reopening**: `gw show` suggests the same command again, with your words in it.
 
 ### Stop
