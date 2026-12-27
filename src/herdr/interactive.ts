@@ -176,7 +176,7 @@ const readWords = (rejecting: boolean) => (words: string, vouched: Vouched) => {
 const header = (title: string, idea: string) => {
   show(() => {
     const room = termWidth() - title.length - 2;
-    return [room >= 10 ? `${bold(title)}  ${dim(truncate(idea, room))}` : bold(truncate(title, termWidth()))];
+    return [idea && room >= 10 ? `${bold(title)}  ${dim(truncate(idea, room))}` : bold(truncate(title, termWidth()))];
   });
 };
 
@@ -645,7 +645,8 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       const read = (n: string) => (existsSync(join(dir, n)) ? plainText(readFileSync(join(dir, n), "utf8")) : "");
       console.log("");
       review = [];
-      header(`Gate ${gate} · ${refString(play)}`, plainText(play.idea));
+      // The idea is the block's own first words, whole.
+      header(`Gate ${gate} · ${refString(play)}`, "");
       // All of this is what a yes covers, so it is read to its end before one is taken (read-to-end.ts).
       const lines: ReadLine[] = [];
       const show = (text: string, style?: ReadLine["style"], indent = 2) => void lines.push({ text, style, indent });

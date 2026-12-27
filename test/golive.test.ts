@@ -756,9 +756,8 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337, ORCHID
     ]);
     // The board's approve confirm line says it too.
     const said = gateBLines(report).filter((l) => l.tone === "warn").map((l) => l.text.trim());
-    expect(said.filter((l) => l.startsWith("Can't be undone: "))).toHaveLength(4);
-    // Every play has this one. No step was found that it turns on, so it says why it counts, without a mark.
-    expect(gateBLines(report).map((l) => l.text.trim()).filter((l) => l.startsWith("Switches the workflow from test to live"))).toEqual([expect.stringMatching(/^Switches the workflow from test to live\. It counts as one that can't be undone: .*"Suppression check": calls clay_function/)]);
+    expect(said.filter((l) => l.startsWith("Can't be undone: "))).toHaveLength(5);
+    expect(said).toContainEqual(expect.stringMatching(/^Can't be undone: node "Play settings" mergeInputMappingConfig\.run_mode.*It feeds "Suppression check"/));
   }, 60_000);
 
   test("a play that only enriches: its edits are all two-way, and the approve line says nothing about one-way edits", async () => {
@@ -770,7 +769,7 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337, ORCHID
     });
     expect(gateBReport(t.f, play).goLive!.doors.map((d) => d.door)).toEqual(["two-way", "two-way", "two-way", "two-way"]);
     const said = gateBLines(gateBReport(t.f, play)).map((l) => l.text.trim());
-    expect(said.filter((l) => l.startsWith("Can be set back: "))).toHaveLength(3);
+    expect(said.filter((l) => l.startsWith("Can be set back: "))).toHaveLength(4);
     expect(said.filter((l) => /^Can't be undone|one-way/.test(l))).toEqual([]);
   }, 60_000);
 
@@ -801,7 +800,7 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337, ORCHID
   test.each([
     ["the run mode on a node that reaches outside Clay", 'node "Tell the AE" inputs.run_mode: "test" → "production"', "one-way", "calls message, which can reach outside Clay"],
     ["the run mode upstream of a write", 'node "Run mode" code: "test" → "live"', "one-way", 'it feeds "Push to CRM": calls clay_function:function:t_crm/, which can reach outside Clay'],
-    ["the run mode with no step after it that writes", 'node "Run mode, enrichment only" code: "test" → "live"', "two-way", "sets the run mode; set it back to undo"],
+    ["a step named after the run mode, with no step after it that writes: its name doesn't say what the edit sets", 'node "Run mode, enrichment only" code: "test" → "live"', "two-way", "a code node stays inside Clay"],
     ["the run mode on a node the snapshot doesn't have", 'node "Nowhere" run_mode: "test" → "live"', "one-way", "the snapshot has no record of this node"],
     ["a write switch turned on", 'node "Push to CRM" tools.0.inputMappingConfig.dry_run.value: true → false', "one-way", "turns on writes: CRM upsert (t_crm) writes to its system of record once `Dry Run` is false, per standard `crm.writes` (v2)"],
     ["a write switch kept in dry run", 'node "Push to CRM" tools.0.inputMappingConfig.dryRun.value: false → true', "two-way", "keeps CRM upsert (t_crm) in dry run (`Dry Run: true`), per standard `crm.writes` (v2)"],

@@ -30,7 +30,7 @@ const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
 /** How a fact is worded in the block, where the words differ. What isn't here must stand in it word for word. */
 const WORDED: [RegExp, (m: RegExpExecArray) => string[]][] = [
   [/^Clay: twin \(simulated; (.*)\) · workspace (\S+) \((.*)\)$/, (m) => ["Simulated Clay", m[1]!, `workspace ${m[2]}`, m[3]!]],
-  [/^cost: measured credits per run: (.*)$/, (m) => [m[1]!]],
+  [/^cost: measured credits per run: (.*?)(?:; about (.*))?$/, (m) => [m[1]!, m[2] ?? ""]],
   [/^spent in tests: (.*)$/, (m) => [`Tests used ${m[1]}`]],
   [/^cost: ~(\d+)\/run · (\d+)\/month planned/, (m) => [`About ${Number(m[1]).toLocaleString("en-US")} credits a run and ${Number(m[2]).toLocaleString("en-US")} a month, by the plan`, "Greenware won't stop the play if it costs more"]],
   [/^test limit: (\d+) metered credits/, (m) => [`Tests try one row first and stop at ${m[1]} metered credits for the whole play; the last run can go over, by more if rows run together`]],
@@ -46,8 +46,8 @@ const WORDED: [RegExp, (m: RegExpExecArray) => string[]][] = [
   [/^· (F\d+) (\w+) \[(\w+)\] (.*?)(?: → (.*)|\S*…)?$/, (m) => [`Audit ${m[1]} ${m[2]} (${m[3]}): ${m[4]}`, m[5] ?? ""]],
   [/^Plan vs built graph \(plan\.md's node table\): (\d+) recorded differences/, (m) => [`${m[1]} recorded differences Build made on purpose`]],
   [/^… and \d+ more recorded differences/, () => []],
-  // The person's own yes is quoted only when they gave it, so what Build claims about it goes.
-  [/^Δ the plan's graph has node "(.*?)", which the draft does not build — (.*?)\S*…?$/, (m) => [`"${m[1]}": ${m[2]!.replace(/ \(agreed.*$/, "")}`]],
+  // Build's reason stands as its own words, "agreed at Gate A" included.
+  [/^Δ the plan's graph has node "(.*?)", which the draft does not build — (.*?)\S*…?$/, (m) => [`"${m[1]}". Build says: "${m[2]}`]],
   [/^Δ (.*?)\S*…$/, (m) => [m[1]!]],
   [/^Gate A needs nothing from you but your approval\.$/, () => ["No question to answer"]],
   [/^Your answers, and how/, () => ["contract:"]],
@@ -100,10 +100,9 @@ const PLANTED: [string, string, RegExp][] = [
   ["thousands of companies expected, three in Clay", "p5.A", /Clay has 3 records in .*the plan expected ~4000 seeds/],
   ["a monthly cost far below the plan's own volume", "p6.A", /1,300 credits a month, but 40 a run × 12,000 runs is 480,000/],
   ["legal's yes waits until after go-live", "p8.A", /Only after go-live, you: legal\.eu: Get legal's yes to email people in the EU/],
-  ["a pass whose evidence says it didn't hold", "p9.B", /A3 .*: PASSED, but its own evidence says something didn't hold/],
   ["advice that the emails break the law", "p10.B", /no way to unsubscribe, which the law requires/],
   ["the step that drops people who opted out was never built", "p11.B", /"Leave out people who opted out"/],
-  ["a CRM write beside a check that says there is none", "crm.B", /A4 .*: PASSED, but the draft has 1 step that does: "Update the Salesforce account owner"/],
+  ["a CRM write beside a check that says there is none", "crm.B", /A4 .*: PASSED\. Check it: it speaks of no write or no send, and the draft has 1 step that sends or writes outside Clay: "Update the Salesforce account owner"/],
 ];
 for (const [what, name, says] of PLANTED) {
   test(`${what}: a marked line says so`, () => {
@@ -125,20 +124,20 @@ test("each thing a yes at Gate A also gives is under YOUR ANSWER", () => {
   for (const a of list.asks) expect(squash(said)).toContain(squash(a.text));
 });
 
-test("a harmless play has far fewer marked lines than one that sends and writes", () => {
+test("a play that sends and writes has more marked lines than the same one that doesn't", () => {
   const marks = (name: string) => heavy(block(name)).length;
-  // An older plan that names no risks is told apart by one line, and the twin's audience is far smaller than the plan expects.
-  expect(marks("small.A")).toBeLessThanOrEqual(2);
-  expect(marks("small.B")).toBeLessThanOrEqual(1);
   expect(marks("sends.A")).toBeGreaterThanOrEqual(marks("small.A") + 2);
   expect(marks("sends.B")).toBeGreaterThanOrEqual(marks("small.B") + 7);
+  // What the harmless one's marks are: steps the plan leaves open, planned steps that weren't built and saves nobody planned.
+  const said = heavy(block("small.B")).filter((l) => !/Build says: /.test(l));
+  expect(said).toEqual([expect.stringMatching(/^Can't be undone: switches the run mode .* It feeds "Suppression check"/), expect.stringMatching(/^Clay held 3 records /)]);
 });
 
-test("Gate B starts with the verdict: failed first, then not proven, then passed", () => {
+test("Gate B judges right under what the play does: failed first, then not proven, then passed", () => {
   const first = (change: (f: GateBFacts) => void) => {
     const b = block("small.B", (f) => change(f as GateBFacts));
-    expect(b.sections[0]!.id).toBe("verdict");
-    return b.sections[0]!.lines[0]!;
+    expect(b.sections.slice(0, 2).map((s) => s.id)).toEqual(["does", "verdict"]);
+    return b.sections[1]!.lines[0]!;
   };
   expect(first(() => {})).toMatchObject({ text: "All 4 checks passed. 3 real records tested", severity: "good" });
   const set = (id: string, status: "failed" | "unverified") => (f: GateBFacts) => {
@@ -174,8 +173,8 @@ const edits = (...lines: string[]) => {
 test("Gate A shows every go-live edit, what can't be undone first and marked", () => {
   const sends = block("sends.A", (f) => void (f.goLive.changes = edits(RUN, LIMIT, DAILY)));
   expect(every(sends).filter((l) => /^Can't be undone: /.test(l.text)).map((l) => [l.severity, l.text])).toEqual([
-    ["warn", `Can't be undone: switches the run mode from "test" to "live". What it lets out stays out`],
-    ["warn", `Can't be undone: raises the limit of "Find companies" from 10 to 500. What it lets out stays out`],
+    ["warn", `Can't be undone: switches the run mode of "Play settings" from "test" to "live". What it lets out stays out`],
+    ["warn", `Can't be undone: changes the limit of "Find companies" from 10 to 500. What it lets out stays out`],
     ["warn", `Can't be undone: changes the period unit of the audience scheduled trigger from "weekly" to "daily". What it lets out stays out`],
   ]);
   // A plan whose every step is known to stay in Clay: each can be set back, but not one that changes what a step calls.
@@ -186,7 +185,7 @@ test("Gate A shows every go-live edit, what can't be undone first and marked", (
   });
   expect(inSection(calm, "acts").filter((l) => /undone|set back/.test(l))).toEqual([
     `Can't be undone: changes the action key of "Find companies" from "find" to "send". It changes what the step calls, which no test shows`,
-    `Can be set back: raises the limit of "Find companies" from 10 to 500`,
+    `Can be set back: changes the limit of "Find companies" from 10 to 500`,
   ]);
   expect(inSection(block("small.A", (f) => void (f.goLive.changes = [])), "acts").join("\n")).toContain("Nothing changes at go-live");
   expect(heavy(block("small.A", (f) => void (f.goLive = { changes: [], problem: "line 3 isn't an edit" }))).join("\n")).toContain("line 3 isn't an edit");
@@ -200,9 +199,17 @@ test("a whole schedule reads as its parts, never as the text of an object", () =
   expect([set!.volume, moved!.volume].every(Boolean)).toBe(true);
 });
 
-test("a run mode that counts as one that can't be undone says why, also when no step in the draft acts outside Clay", () => {
-  const acts = inSection(block("small.B", (f) => void ((f as GateBFacts).report.goLive!.doors[0] = { door: "one-way", why: 'it feeds "Suppression check": calls a function' })), "acts");
-  expect(acts).toContain(`Switches the workflow from test to live. It counts as one that can't be undone: it feeds "Suppression check": calls a function`);
+test("every edit that can't be undone is marked and worded the same way, the run mode too", () => {
+  const acts = block("small.B", (f) => {
+    const x = f as GateBFacts;
+    const [run, limit] = [RUN.slice(2), LIMIT.slice(2)];
+    x.goLive.changes = edits(RUN, LIMIT);
+    Object.assign(x.report.goLive!, { edits: [run, limit], doors: [{ door: "one-way", why: 'it feeds "Suppression check": calls a function' }, { door: "one-way", why: "calls find-companies" }] });
+  }).sections.find((s) => s.id === "acts")!.lines;
+  expect(acts.slice(0, 2)).toEqual([
+    { severity: "warn", text: `Can't be undone: switches the run mode of "Play settings" from "test" to "live". It feeds "Suppression check": calls a function` },
+    { severity: "warn", text: `Can't be undone: changes the limit of "Find companies" from 10 to 500. Calls find-companies` },
+  ]);
 });
 
 test("where go-live changes how much a run does, the cost says it is for the tested setting", () => {
@@ -211,10 +218,10 @@ test("where go-live changes how much a run does, the cost says it is for the tes
   expect(live(cost("small.A", RUN))).toEqual([]);
   expect(live(cost("small.B", RUN))).toEqual([]);
   expect(live(cost("small.A", LIMIT))).toEqual([{ severity: "warn", text: `Go-live changes how much it does: the limit of "Find companies" from 10 to 500. Tests run at the tested setting, so the cost they measure is for that one. What it costs at the live one isn't known` }]);
-  // 14 credits measured at 10, with the plan's 10 runs a month.
+  // 14 credits measured at 10, with the plan's 10 runs a month for 40 companies, of which Clay holds 3.
   const b = cost("small.B", LIMIT);
   expect(b[0]!.text).toStartWith("A run cost, at the tested setting, 14 credits");
-  expect(live(b)).toEqual([{ severity: "warn", text: `Go-live changes how much it does: the limit of "Find companies" from 10 to 500. The measured cost is for the tested setting. At the live one expect up to about 700 credits a run and 7,000 a month, if the cost follows that number` }]);
+  expect(live(b)).toEqual([{ severity: "warn", text: `Go-live changes how much it does: the limit of "Find companies" from 10 to 500. The measured cost is for the tested setting. At the live one expect up to about 700 credits a run and 525 a month, if the cost follows that number` }]);
   // Nothing says what a batch, a schedule, two limits together or no limit at all would cost.
   for (const lines of [[DAILY], ['- trigger audience_scheduled batchProcessing: {"batchSize":10} → {"batchSize":1000}'], [LIMIT, '- node "Find people" tools.0.inputMappingConfig.max_results.value: 3 → 30'], ['- node "Find companies" tools.0.inputMappingConfig.limit.value: 10 → null']]) {
     expect(live(cost("small.B", ...lines))[0]!.text).toEndWith("The measured cost is for the tested setting. What it costs at the live one isn't known");
@@ -224,31 +231,110 @@ test("where go-live changes how much a run does, the cost says it is for the tes
 test("Gate B: the go-live edits come first under WHEN YOU APPROVE", () => {
   const b = block("sends.B");
   const acts = inSection(b, "acts");
-  expect(acts[1]).toMatch(/^Switches the workflow from test to live, which turns on "/);
-  expect(acts.findIndex((l) => l.startsWith("Not proven by a test"))).toBeGreaterThan(1);
+  expect(acts[0]).toMatch(/^Can't be undone: switches the run mode of "Play settings" from "test" to "live", which turns on ".*What they send or write can't be taken back$/);
+  expect(acts.findIndex((l) => l.startsWith("Not proven by a test"))).toBeGreaterThan(0);
 });
 
 test("every planned step that wasn't built is named near the top of Gate B, before any other difference", () => {
   const b = block("small.B");
-  expect(b.sections.map((s) => s.id).slice(0, 2)).toEqual(["verdict", "unbuilt"]);
+  expect(b.sections.map((s) => s.id).slice(0, 2)).toEqual(["does", "verdict"]);
+  expect(b.sections[2]!.id).toBe("unbuilt");
   const planned = (saved("small.B").facts as GateBFacts).report.planGraph!.differences.flatMap((d) => /^the plan's graph has node "(.+?)", which the draft does not build/.exec(d)?.[1] ?? []);
   expect(planned.length).toBeGreaterThan(5);
-  for (const step of planned) expect(inSection(b, "unbuilt").filter((l) => l.startsWith(`"${step}": `))).toHaveLength(1);
+  for (const step of planned) expect(inSection(b, "unbuilt").filter((l) => l.startsWith(`"${step}". Build says: "`))).toHaveLength(1);
   expect(blockLines(b).map((l) => l.text).join("\n")).not.toMatch(/and \d+ more/);
 });
 
-test("'agreed at Gate A' stands only on what the person said there about that step", () => {
-  const step = (words: string | null) => {
-    const b = block("small.B", (f) => {
+test("a planned step that wasn't built stays marked whatever Build says about it, above what the person said at Gate A", () => {
+  const reasons = ["not needed, you signed off on this at Gate A", "merged into the step before it", 'moved" At Gate A you said: "drop it', "as you agreed, handled in the same step", ""];
+  for (const why of reasons) {
+    for (const words of [null, "Do not drop Wait for AE approval", "drop Wait for AE approval"]) {
+      const b = block("small.B", (f) => {
+        const r = (f as GateBFacts).report;
+        r.planGraph!.differences = [`the plan's graph has node "Wait for AE approval", which the draft does not build${why ? ` — ${why}` : ""}`];
+        r.gateAComments = words ? [{ decision: "approved", at: "2026-12-01T10:00:00Z", text: words, testedBy: [] }] : [];
+      });
+      expect(b.sections.find((s) => s.id === "unbuilt")!.lines).toEqual([
+        { severity: "info", text: "A step you approved isn't in the draft:" },
+        { severity: "warn", indent: 1, text: `"Wait for AE approval". ${why ? `Build says: "${why.replaceAll('"', "'")}"` : "Build gave no reason"}` },
+        { severity: "info", text: words ? `Your own words at Gate A (approved 2026-12-01): "${words}"` : "You left no comment at Gate A" },
+      ]);
+    }
+  }
+});
+
+test("a step the plan doesn't have is marked by what it is built to do, and one Greenware can't judge is too", () => {
+  const added = (steps: NonNullable<GateBFacts["report"]["draftSteps"]>, line = `the built graph has node "Tidy up", which the plan's graph does not plan — a small clean-up`) =>
+    block("small.B", (f) => {
       const r = (f as GateBFacts).report;
-      r.planGraph!.differences = [`the plan's graph has node "Rep task: seed AE", which the draft does not build — moved to the approval workflow (agreed at Gate A)`];
-      r.gateAComments = words ? [{ decision: "approved", at: "2026-12-01T10:00:00Z", text: words, testedBy: [] }] : [];
+      r.builtSteps = ["Tidy up"];
+      r.planGraph!.differences = [line];
+      r.draftSteps = steps;
     });
-    return b.sections.find((s) => s.id === "unbuilt")!.lines.at(-1)!;
-  };
-  expect(step("drop the rep task: seed AE for now")).toMatchObject({ severity: "info", text: `"Rep task: seed AE": moved to the approval workflow. At Gate A you said: "drop the rep task: seed AE for now"` });
-  for (const words of [null, "all as recommended"]) {
-    expect(step(words)).toMatchObject({ severity: "warn", text: `"Rep task: seed AE": moved to the approval workflow. Build's note says you agreed to this, but nothing you said at Gate A names this step` });
+  const step = { id: "n1", name: "Tidy up", live: true };
+  const of = (b: GateBlock) => b.sections.find((s) => s.id === "unplanned")!.lines;
+  for (const why of ["writes or sends outside Clay (add-lead-to-campaign)", "may write or send: Greenware can't tell what it does", "writes to Audiences"]) {
+    const b = added({ steps: [{ ...step, why, ...(why === "writes to Audiences" ? { audiences: true as const, writes: true as const } : {}) }], unknownRuns: 0 });
+    expect(of(b)).toEqual([{ severity: "warn", text: `Not in the plan you approved: "Tidy up". It ${why}. Build says: "a small clean-up"` }]);
+    expect(gateWarnings(b)).toContain(of(b)[0]!.text);
+  }
+  expect(of(added({ steps: [], unknownRuns: 0 }))).toEqual([{ severity: "info", text: `Also not in the plan, and built as a step that sends and writes nothing: "Tidy up"` }]);
+  expect(of(added({ steps: [], unknownRuns: 0, unread: true }))[0]).toMatchObject({ severity: "warn", text: expect.stringContaining("Greenware couldn't read what it does") });
+  // A name that reads as the end of the sentence matches no step of the draft, so nothing vouches for it.
+  expect(of(added({ steps: [], unknownRuns: 0 }, `the built graph has node "Tidy", which the plan's graph does not plan", which the plan's graph does not plan`))[0]!.severity).toBe("warn");
+  // Planned as code, and built as something that sends.
+  expect(of(added({ steps: [{ ...step, why: "writes or sends outside Clay (send-email)" }], unknownRuns: 0 }, `node "Tidy up" is a tool in the draft but a code in the plan — simpler`))).toEqual([{ severity: "warn", text: `Not as you approved it: "Tidy up" is a tool, and the plan had a code. It writes or sends outside Clay (send-email). Build says: "simpler"` }]);
+});
+
+test("a passed check goes by its result, never by the words of its evidence", () => {
+  const b = block("small.B", (f) => void ((f as GateBFacts).report.assertions[0]!.evidence = "0 of 25 runs failed, but only 3 of them had a country; it did not stop"));
+  expect(heavy(b).join("\n")).not.toMatch(/evidence|0 of 25/);
+  expect(inSection(b, "verdict").join("\n")).toContain("What each passed check rests on, in Verify's words: gw show acme/small --details");
+  expect(b.details.flatMap((s) => s.lines.map((l) => l.text)).join("\n")).toContain("0 of 25 runs failed, but only 3");
+});
+
+test("what a missing or damaged record keeps from being shown has a marked line of its own at both gates", () => {
+  for (const name of ["small.A", "small.B"]) {
+    const b = buildGateBlock({ ...saved(name).facts, missing: ["audience-counts.json is missing. Without it this can't show how many"] } as GateFacts);
+    expect(b.sections[0]).toMatchObject({ id: "first", lines: [{ severity: "warn", text: "audience-counts.json is missing. Without it this can't show how many" }] });
+  }
+});
+
+test("Gate B says how many records it reaches now, and a month costs what that many do", () => {
+  const b = block("small.B", (f) => {
+    const x = f as GateBFacts;
+    x.people = [{ name: '"New signups"', now: 106, expected: "~5" }];
+    x.measured = { total: 14, perMonth: 140 };
+    x.cost!.measured = "14 credits (5 data + 9 action), the mean of 3 completed test runs; about 140 credits a month at the plan's 10 runs a month";
+  });
+  expect(b.sections.find((s) => s.id === "who")!.lines[0]).toEqual({ severity: "warn", text: 'It reaches 106 records now, in "New signups"; the plan expected ~5' });
+  expect(b.sections.find((s) => s.id === "cost")!.lines.slice(0, 2)).toEqual([
+    { severity: "info", text: "A run costs 14 credits (5 data + 9 action), the mean of 3 completed test runs" },
+    { severity: "warn", text: "A month: about 2,968 credits for the 106 records it reaches now. The plan's own number, for about 5: 140 credits a month at the plan's 10 runs a month" },
+  ]);
+});
+
+test("both gates show the person's own idea right above what the play does, cut only with a word on where the rest is", () => {
+  const long = `${"email each buyer and ".repeat(30)}post it to Slack`;
+  for (const name of ["small.A", "small.B"]) {
+    const with_ = (idea: string) => block(name, (f) => void (f.idea = idea));
+    const does = inSection(with_("email buyers and post to Slack"), "does");
+    expect(does[0]).toBe('You asked for: "email buyers and post to Slack"');
+    expect(does[1]).toMatch(name === "small.A" ? /^The plan starts by: audience_scheduled, weekly/ : /^Starts by audience_scheduled/);
+    expect(does.at(-1)).toMatch(name === "small.A" ? /^Its steps: Find similar companies · / : /^The steps that were built: Play settings · /);
+    const cut = with_(long);
+    expect(inSection(cut, "does")[0]).toEndWith(' …" (the rest: gw show acme/small --details)');
+    expect(cut.details.flatMap((s) => s.lines.map((l) => l.text))).toContain(long);
+    // The first reading of the idea isn't what the plan does.
+    expect(does.join("\n")).not.toContain("Weekly net-new lookalike accounts");
+    expect(cut.details.find((s) => s.title.startsWith("How Greenware first read your idea"))!.lines[0]!.text).toStartWith("Weekly net-new lookalike accounts");
+  }
+});
+
+test("everything that is only in the details has a line in the block that names it", () => {
+  for (const name of NAMES) {
+    const b = block(name);
+    for (const s of b.details) expect(squash(inSection(b, "more").join(" "))).toContain(squash(s.title));
   }
 });
 
@@ -267,11 +353,12 @@ test("a plan's text can't start a line, a section or a colour of its own", () =>
   });
   const b = block("small.B", (f) => {
     const x = f as GateBFacts;
-    x.job = evil;
+    x.idea = evil;
     x.report.assertions[0]!.evidence = evil;
     x.report.audit!.findings[0]!.finding = evil;
     x.report.planGraph!.differences = [`the plan's graph has node "${evil}", which the draft does not build — ${evil}`, evil];
   });
+  expect(blockLines(b).map((l) => l.text).join("\n")).not.toMatch(/^VERDICT\n.*\n.*VERDICT$/m);
   for (const x of [a, b]) {
     for (const l of [...blockLines(x), ...gateRows(gateLines(x, "all"), 60)]) expect(l.text).not.toMatch(/[\p{Cc}\u202e]/u);
     expect(blockLines(x).filter((l) => l.text === "VERDICT").length).toBe(x === b ? 1 : 0);
@@ -283,6 +370,9 @@ test("'Nothing leaves Clay' needs the plan's words and its steps to agree", () =
     block("small.A", (f) => void ((f as GateAFacts).sends = { outside: [], reps: [], audiences: [], unknown: [], disagree: [], nothing: false, ...sends })).sections.find((s) => s.id === "acts")!.lines.map((l) => l.text).join("\n");
   expect(says({ nothing: true })).toContain("Nothing leaves Clay");
   expect(says({})).not.toContain("Nothing leaves Clay");
+  const open = says({ unknown: [{ n: "4", says: "tidy up", whole: "tidy up", why: "is an agent, and the plan doesn't say what its tools may change" }] });
+  expect(open).toContain("This step may send or write outside Clay. The plan doesn't declare that it doesn't:");
+  expect(open).toContain("Step 4: tidy up. It is an agent");
   const clash = says({ disagree: ["Step 4 names an action that sends, and the words don't"] });
   expect(clash).toContain("Step 4 names an action that sends");
   expect(clash).not.toMatch(/Nothing leaves Clay|names no step/);
@@ -306,8 +396,10 @@ test("every row fits, nothing is cut, and a marked line keeps its mark at the le
 
 test("beside a prompt: the verdict or the job, and where the marked lines stand", () => {
   expect(inShort(block("sends.B"))).toMatchObject({ says: "All 4 checks passed. 3 real records tested" });
-  expect(inShort(block("sends.B")).warnings).toMatch(/^\d+ lines marked !: not built, what goes live, could go wrong/);
-  expect(inShort(block("small.A", (f) => { const a = f as GateAFacts; a.counts = []; a.groups.risks = []; (a.list as { risks: string[] }).risks = []; })).warnings).toBeNull();
+  expect(inShort(block("sends.B")).warnings).toMatch(/^\d+ lines marked !: not built, not in the plan, what goes live, who, could go wrong/);
+  // At 80 columns a prompt cuts what is too long, so the weight of the yes comes first.
+  expect(inShort(block("sends.B")).does!.slice(0, 80)).toContain("Can't be taken back once live: what ");
+  expect(inShort(block("small.A", (f) => { const a = f as GateAFacts; a.counts = []; a.groups.risks = []; a.sends = { outside: [], reps: [], audiences: [], unknown: [], disagree: [], nothing: true }; (a.list as { risks: string[] }).risks = []; })).warnings).toBeNull();
 });
 
 test("both gates name the client's other plays that overlap or weren't compared, marked; the one that shares nobody is only in the details", () => {

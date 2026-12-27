@@ -116,6 +116,31 @@ export function loadCutCounts(dir: string): CutCount[] {
   }
 }
 
+const whole = (c: CutCount | null): boolean => !!c && typeof c === "object" && [c.name, c.role, c.expected].every((x) => typeof x === "string");
+function isWhole(dir: string): boolean {
+  try {
+    const raw = JSON.parse(readFileSync(join(dir, CUT_COUNTS), "utf8")) as { cuts?: CutCount[] } | null;
+    return Array.isArray(raw?.cuts) && raw.cuts.every(whole);
+  } catch {
+    return false;
+  }
+}
+
+/** The same for a gate, which says so when the file is damaged, or missing though the plan has audiences to count. */
+export function readCutCounts(dir: string): { cuts: CutCount[]; problem: string | null } {
+  if (isWhole(dir)) return { cuts: loadCutCounts(dir), problem: null };
+  const without = "Without it this can't show how many records the plan's audiences hold, or whether one is empty";
+  if (existsSync(join(dir, CUT_COUNTS))) return { cuts: loadCutCounts(dir).filter(whole), problem: `${CUT_COUNTS} can't be read. ${without}` };
+  let counted = true;
+  try {
+    const plan = join(dir, "plan.md");
+    counted = !!loadPrereqs(dir)?.audiences.some((a) => a.query) || (existsSync(plan) && planExistingAudiences(readFileSync(plan, "utf8")).length > 0);
+  } catch {
+    // prereqs.json can't be read, so nothing says that there was nothing to count.
+  }
+  return { cuts: [], problem: counted ? `${CUT_COUNTS} is missing. ${without}` : null };
+}
+
 /**
  * Whether the plan itself expects this cut to hold nobody. Only a plain zero counts, with at most "records" or "rows"
  * and "today" or "now" after it. Anything more ("0 → grows", a range from 0) says something else too, and is the person's to rule on.
