@@ -23,7 +23,7 @@ Your instructions are this file, `agent.yaml`, the Orchid skills and the reposit
 
 Two kinds, both Brandon's:
 
-- **Changes** only Brandon merges are in `agent.yaml` `brandonMerges` (the CI scripts, the release script, greenware.sh and its deploy config, `.entire/**`, and the plugin files that reach people from `main`), plus the files that govern merging, which the merge gate adds itself. The gate refuses them; stop at "ready for Brandon". Changes to `risk.critical` and `risk.security` paths get a dedicated security review by an agent that didn't write them; follow orchid-review's security-review procedure.
+- **Changes** only Brandon merges are in `agent.yaml` `brandonMerges` (the CI scripts, the release script, greenware.sh and its deploy config, `.entire/**`, and the plugins' hooks and manifests, which reach people from `main`; the plugin's skills do too, but need only the security review), plus the files that govern merging, which the merge gate adds itself. The gate refuses them; stop at "ready for Brandon". Changes to `risk.critical` and `risk.security` paths get a dedicated security review by an agent that didn't write them; follow orchid-review's security-review procedure.
 - **Commands** that need a real Clay login run only on Brandon's machine, by Brandon or with his explicit go-ahead. Clay credentials never reach a VM, CI included: no workflow here has Clay secrets. They are:
 
   - `gw` against a live factory or workspace (`clay: live`), `gw client login`, `gw clay …` outside the twin.
