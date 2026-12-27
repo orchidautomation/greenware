@@ -20,7 +20,7 @@ import { gateReviewFiles } from "./review.ts";
 import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
 import { unconfirmedGate } from "./journal.ts";
 import { driverOf, holderName, inspectRun, openAttempt, pausedDriver, type RunInspection, unrun, unsure } from "./lease.ts";
-import { diedLongAgo, gaveUp, longDead, loginCommand, waiterAlive, pendingWait } from "./wait-out.ts";
+import { diedLongAgo, gaveUp, longDead, loginCommand, lookFirst, waiterAlive, pendingWait } from "./wait-out.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
@@ -169,6 +169,14 @@ function saidWhatClayShows(f: Factory, play: PlayState): boolean {
   return [...calls, ...resolved].some((c) => c.callId === id && c.resolution?.outcome === "did-not-happen");
 }
 
+/** What a person has to look for in Clay and can't record: `gw retry` takes the code from the play's message, so nothing goes on unread. */
+const afterLooking = (play: PlayState, why: string): Omit<Next, "action"> => ({
+  command: `gw retry ${refString(play)} --looked "<the code in its message>"`,
+  needsHuman: true,
+  reason: `${cut(why.replace(/, then gw retry \S+ --looked \S+\. .*$/, ""), 600)}. Only the user says that they looked. If they can't tell, the play waits and nothing is sent`,
+  alternatives: [{ action: "logs", command: `gw logs ${refString(play)}`, needsHuman: false, reason: "what it was doing" }],
+});
+
 /** The step of a play that waits by itself, or for a login (wait-out.ts). */
 function waitStep(f: Factory, play: PlayState): Next | null {
   const w = pendingWait(play);
@@ -184,6 +192,15 @@ function waitStep(f: Factory, play: PlayState): Next | null {
       reason: `${cut(play.statusMessage.replace(/^Publish: /, "").split(". Look for it in Clay")[0]!, 400)}. The user looks in Clay and declines the request if it waits there; only they record that nothing went live, and then gw retry publishes`,
       alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "when they approved it in Clay and a version is live, or once it is recorded: it reads Clay first" }],
     };
+  }
+  const open = lookFirst(f, play);
+  if (open?.record) {
+    return { action: "resolve_call", command: open.record, needsHuman: true, reason: `${cut(open.why.split(", record what you find")[0]!, 300)} first: only the user says what they found, and gw retry goes on once it is recorded. If they can't tell, the play waits and nothing is sent`, alternatives: [{ action: "logs", command: `gw logs ${ref}`, needsHuman: false, reason: "what it was doing" }] };
+  }
+  if (open) return { ...afterLooking(play, open.why), action: "retry" };
+  const said = play.status === "blocked" && /, but (Clay now shows .*?), so nothing is sent again by itself\. If it didn't happen: (gw client resolve-call \S+ \S+) did-not-happen/.exec(play.statusMessage ?? "");
+  if (said) {
+    return { action: "resolve_call", command: `${said[2]} "<happened or did-not-happen>"`, needsHuman: true, reason: `${cut(play.statusMessage!.split(", so nothing is sent again by itself")[0]!, 500)}. The user looks in Clay and answers again, with --use and the id when Clay shows what it made; then gw retry goes on`, alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "once it is answered, or put right in Clay: it reads Clay first" }] };
   }
   if (gaveUp(play)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: cut(play.statusMessage ?? "", 400), alternatives: [{ action: "logs", command: `gw logs ${ref}`, needsHuman: false, reason: "what it was doing" }] };
   if (!w) return null;
@@ -792,6 +809,8 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     }
     case "stopped": {
       if (unfinishedMove(f, play)) return heldStep(f, play);
+      const look = lookFirst(f, play);
+      if (look) return { ...afterLooking(play, look.why), action: "resume" };
       const open = play.stage === "clarify" ? openQuestions(loadQuestions(f, play)).length : 0;
       const questions = play.stage !== "clarify" || !loadQuestions(f, play) ? "" : open ? `; ${open} Clarify question${open === 1 ? " is" : "s are"} still open (gw questions ${ref}), and retry goes back to waiting on them` : "; every Clarify question is answered, so retry continues the play";
       return { action: "resume", command: `gw retry ${ref}`, needsHuman: true, reason: `a person stopped it (${cut(msg.replace(/^Stopped by [^:]+: /, ""), 200)})${questions}; resume only with their OK` };

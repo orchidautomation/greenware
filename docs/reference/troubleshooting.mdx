@@ -15,7 +15,7 @@ Search this page for a few words of the message, or start from the exit code or 
 | --- | --- | --- |
 | `1` | The command failed or was refused. The message says why: find it in the next table. | [`plan_upgrade_required`](#quota_exceeded-or-plan_upgrade_required-exit-1) |
 | `2` | A command, flag or setting is mistyped. | [a mistyped command or flag](#a-mistyped-command-or-flag), [`GW_CLAY must be one of live, twin`](#gw_clay-must-be-one-of-live-twin-exit-2) |
-| `3` | The play is `blocked`, `manual` or interrupted. `gw show <client>/<play>` has the reason. | [`blocked`](#a-stage-stopped-as-blocked), [`manual` at Verify or Audit](#a-play-is-in-manual-at-verify-or-audit), [`manual` elsewhere](#a-play-is-in-manual-elsewhere), [interrupted](#a-play-says-interrupted-or-stopped-partway) |
+| `3` | The play is `blocked`, `manual` or interrupted. `gw show <client>/<play>` has the reason. | [`blocked`](#a-stage-stopped-as-blocked), [`manual` at Verify or Audit](#a-play-is-in-manual-at-verify-or-audit), [`manual` elsewhere](#a-play-is-in-manual-elsewhere), [interrupted](#a-play-says-interrupted-or-stopped-partway), [a process no longer answers](#a-process-has-a-play-and-no-longer-answers) |
 | `4` | Another live process runs this play. | ["busy"](#busy-exit-4) |
 | `77` | Greenware refused a Clay command. | [`run_not_started_by_play`](#run_not_started_by_play-exit-77), [`test_writes_outside`](#test_writes_outside-exit-77), [`test_unverifiable`](#test_unverifiable-exit-77), [`draft_busy`](#draft_busy-exit-77), [`file_unreadable`](#file_unreadable-exit-77), [`test_call_unclear`](#test_call_unclear-exit-77), [`downstream_writes_outside`](#downstream_writes_outside-exit-77), [`approval_requires_person`](#approval_requires_person-exit-77), [`approval_resubmit_requires_person`](#approval_resubmit_requires_person-exit-77), [`go_live_no_spend`](#go_live_no_spend-exit-77), [`go_live_edit_denied`](#go_live_edit_denied-exit-77), [`stage_permission_denied`](#stage_permission_denied-exit-77), ["a run export must name a workflow this play owns"](#a-run-export-must-name-a-workflow-this-play-owns-exit-77), [`unknown_command`](#unknown_command-exit-77), ["Not run: a play or onboarding folder may not hold a tsconfig.json or jsconfig.json"](#not-run-a-play-or-onboarding-folder-may-not-hold-a-tsconfigjson-or-jsconfigjson-exit-77) |
 | `78` | The Clay sign-in or workspace isn't the client's. | [`workspace_mismatch`](#workspace-check-failed--workspace_mismatch-exit-78), [`clay_session_expired`](#clay-session-expired--clay_session_expired-exit-78), [`workspace_shared`](#workspace_shared-exit-78-or-is-already-pinned-to-client) |
@@ -591,7 +591,7 @@ gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen 
 | `Clay lists N runs that call <id> may have started` | It can't be recorded as `did-not-happen`: a run that may be its own is in Clay and counts at its real cost. If the run is yours, raise `maxCreditsPerPlay` by what it cost, then record the call as `happened` |
 | `Call <id> has an answer from Clay` | The call finished after all, or Clay refused it; there is nothing to resolve. One that timed out, or failed without a clear answer (exit `1`, `5` or `81`), can be answered |
 | `Call <id> is still running` | The `gw` that made it is alive (or another machine's call is before its deadline). Wait, then try again |
-| `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands |
+| `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands. A second one is taken only when Clay shows nothing that a call recorded as `happened` made, or several it could have made |
 | `is for a person who has checked Clay` (exit 2) | `GW_STAGE` or `GW_STAGE_PROOF` is set. Stage agents never answer: run it from your own shell |
 
 ### `workspace_unpinned`
@@ -2065,7 +2065,7 @@ The process that ran the stage died more than a day ago. The open board and `gw 
 
 ### "Clay holds the publish for approval"
 
-Your workspace asks for an approval before a workflow is published. Greenware gives it itself, because you approved Gate B, but its process ended before it could. Publishing again would ask for a second approval, so the play stops. Approve or decline the request in Clay, then `gw retry <client>/<play>`: Greenware reads the workflow first, and doesn't publish it again when it's live.
+Your workspace asks for an approval before a workflow is published. Greenware gives it itself, because you approved Gate B, but its process ended before it could. Publishing again would ask for a second approval, so the play stops. Approve or decline the request in Clay, then run the `gw retry <client>/<play> --looked <code>` from the message: Greenware reads the workflow first, and doesn't publish it again when it's live.
 
 ### "Greenware was cut off while it asked Clay to publish"
 
@@ -2077,13 +2077,75 @@ Publish: Greenware was cut off while it asked Clay to publish wf_123. It isn't l
 
 ### "Greenware can't tell which Clay calls it made"
 
-Greenware notes where the client's `clients/<id>/ledger.jsonl` ends when a stage begins, so that it knows which calls are the stage's. Here that place can't be found: the file was replaced, cut short or can't be read (a restored backup, a git checkout, an edit by hand), or an older Greenware began the stage. A change to Clay with no known result could be missing from it, so nothing is started again by itself. Look in Clay for drafts, nodes or runs the stage left there, then `gw retry <client>/<play>`.
+Greenware notes where the client's `clients/<id>/ledger.jsonl` ends when a stage begins, so that it knows which calls are the stage's. Here that place can't be found: the file was replaced, cut short or can't be read (a restored backup, a git checkout, an edit by hand), or an older Greenware began the stage. A change to Clay with no known result could be missing from it, so nothing is started again by itself. For Build, the message names what the plan has it make:
+
+```txt
+Build was cut off (its process is gone), and Greenware can't tell which Clay calls it made, because clients/acme/ledger.jsonl was replaced, cut short or can't be read since. Nothing is sent again by itself. Build could have made a draft workflow, its trigger (closed-won), its steps (Schedule: closed-won 45d, Similar companies x25), and test rows and test runs: look in Clay for those, then gw retry acme/lookalikes-01 --looked 3f9a1c. If you can't tell, leave it: the play waits, and nothing is sent
+```
+
+Look for those in Clay, then run that command. The code is only in this message, so a script that runs `gw retry` twice starts nothing.
 
 ### "may or may not have reached Clay"
 
-A call that can change Clay or spend credits got no clear answer: the network dropped, Clay had a server error, or `gw` was killed during the call. Greenware doesn't send it again by itself, because Clay may already have done it. Look in Clay for what the call would have changed. When the message names `gw client resolve-call`, record what you found with it. Then `gw retry <client>/<play>`.
+A call that can change Clay or spend credits got no clear answer: the network dropped, Clay had a server error, or `gw` was killed during the call. Greenware doesn't send it again by itself, because Clay may already have done it. Look in Clay for what the call would have changed. When the message names `gw client resolve-call`, record what you found with it. Then `gw retry <client>/<play>`. Until it is recorded, `gw retry` (with any flag) and `gw reopen` refuse with "Nothing was started", and nothing else starts the play either.
+
+If you can't tell whether it happened, record nothing. The play waits as long as you like, and Greenware sends nothing for it. Ask somebody who knows the workspace, or look again later.
+
+**What your answer does.** After "did not happen", the stage may send the call once more. After "happened", Greenware never sends the same call again by itself:
+
+- A workflow or an audience is looked up in Clay, by the id in your `--note` when it holds one (`--note 'It is wf_abc123'`), otherwise by its name. `gw` prints the one it found, and the stage uses only that one. If it is wrong, answer again before Build has worked on it.
+- For a step, a trigger, a group of steps, test rows or an edit, `gw clay` answers `alreadyDone` with your name and note, and with the id when Clay shows it. An edit may be sent again once a later edit of the same thing has worked.
+- The next run's prompt holds the call, your answer and your note.
+
+A play you stopped during such a call says the same after "Stopped by …". When there is no call to record (Clay holds a publish, or the ledger can't say which calls were made), the message ends with `gw retry <client>/<play> --looked <code>`. `gw retry` refuses without that code, and `gw reopen` takes it too. The code is for that one stop: another run has another.
 
 Test runs are paid for, so one without a clear answer stops here too: look for it in the workflow's runs in Clay. Creates that Greenware can find again by name, and publishing a workflow, don't stop here: Greenware reads Clay before it sends them again.
+
+### "recorded on … that it happened … but Clay now shows"
+
+```txt
+Build wasn't started: pat recorded on 2026-12-27 that it happened ("I think so") (`clay workflows create`), but Clay now shows nothing of it, so nothing is sent again by itself. If it didn't happen: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen. Build then makes its own, and leaves what is there alone. Then gw retry acme/lookalikes-01. If you can't tell, leave it: the play waits, and nothing is sent
+```
+
+Before the stage starts again, Greenware reads Clay for what the call made. The message says what it found, and prints the commands that settle it:
+
+- **Nothing**, or only one that **was there before this call**: the call never reached Clay, or what it made is gone. Record `did-not-happen`.
+- **A published workflow**, or one of which **Clay doesn't say whether it is published**: Greenware never takes it over, because Build would edit it and Publish would replace what runs. Record `did-not-happen`. If the message names a draft that you published yourself, that one stays as it is too.
+- **Several**, one of which **Clay doesn't say when it was created**, or one **created after this call had ended**: confirm the right one with `happened --use <id>`. If none is, record `did-not-happen`.
+- One with **another name**: Greenware doesn't use it. If it is what the call made and somebody renamed it, give it the first name again in Clay, then run the `--use` command. If not, record `did-not-happen`.
+- **One that nobody has confirmed**: Clay couldn't be read when you answered. Confirm it with the command, or record `did-not-happen`.
+
+Greenware reads Clay once more before it takes your next answer. The earlier ones stay in the ledger, and the last one counts. After "has worked on it since", the answer is final. A call of the play that Greenware can't read (an older one kept no trace of what it named) counts only when it came after your first answer.
+
+"was there before this call" goes by the creation time Clay gives, two minutes either way. If this computer's clock is further ahead than that, a workflow the call did make looks older. Record `did-not-happen`: Build makes a new one, and you can delete the unused draft in Clay.
+
+When the workflow a step, a trigger or test rows were for is no longer in Clay, Build starts and is told that nothing of it is left.
+
+"Greenware couldn't look it up" means that Clay didn't answer. Nothing was started; run `gw retry <client>/<play>` when it does.
+
+"Greenware didn't look it up" means that waiting won't help: the client's Clay workspace is pinned to another client too, or Clay answered for another workspace. The message names it and says what to do. The play's own files say "another client", because they go to git; your screen and `gw doctor` name it. [Give each client its own workspace](#workspace_shared-exit-78-or-is-already-pinned-to-client), then run the command again.
+
+For an edit, nothing in Clay says whether it was this call, so the answer is final. If the change isn't there, make it in Clay yourself, then `gw retry <client>/<play>`.
+
+### "An earlier create … timed out or answered unreadably"
+
+```txt
+Unconfirmed signal create named "Funding rounds": it holds "Funding rounds" (sig_abc123), created at a time Clay doesn't say, and Clay doesn't say when it was created. Nothing was done to it. If that is what the create made: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a happened --use sig_abc123. If it isn't: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen. Then run this again.
+```
+
+A create of a field, a signal, a schedule, an alert, a routine, a workflow or an audience got no clear answer, and Clay now shows one of that name. Greenware takes it for the play's own only when Clay made it while the call could have been running, two minutes either way. The message says what doesn't fit: Clay doesn't say when it was created, it was created after the call had ended, or Greenware has no record of when the call was sent. Otherwise it may be yours, and `gw retire` would hide or pause it. Look at it in Clay, run the command that fits, then run the first command again. After `did-not-happen` it stays as it is, and the play makes its own if it still needs one.
+
+`--use` looks the id up in Clay first. "the create asked for one named …" or "Clay lists no … with the id" means that you named something else, so nothing was recorded.
+
+### "Greenware couldn't read what Clay calls … now"
+
+`gw retire` shows each thing under the name it has in Clay now, and next to it the one Greenware recorded when they differ. Clay didn't answer for this one, so nothing was changed. Run `gw retire <client>/<play>` again when Clay answers, and check the names before you add `--confirm`.
+
+An entry with no call to record says to give that one another name in Clay, if it isn't the play's.
+
+### "Greenware can't tell it from a new call"
+
+You recorded that a call happened, but an older Greenware sent it, or one on a computer with another factory secret. The ledger keeps none of a call's content, only a fingerprint made with that secret, so this Greenware can't tell whether the stage is about to send the same call. It starts nothing. Look in Clay for what the call made and remove it there, since the stage makes it again. Then run the `gw retry … --looked` command from the message.
 
 ### The board says "1 damaged play, not listed" or "Not opened"
 
@@ -2099,14 +2161,33 @@ One of that play's files, or one of its client's, can't be read. The line stays 
 
 The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). `gw status`, `gw board` and an open `gw watch` say `interrupted · <stage> stopped partway` within a second or two, and `gw show <client>/<play>` starts with "stopped partway through …: nothing is running it"; in `--json` its `status` is still `running`, with `run.state: "stale"`. The next `gw run` or the open board goes on with it, once per stage and within 24 hours; `gw retry <client>/<play>` does it now, and [`gw resume`](/reference/cli#gw-resume) does it for every play whose run died. The dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
 
+### A process has a play and no longer answers
+
+```txt
+gw: acme/lookalikes-01: pid 48213 on studio has it and no longer answers: its last sign of life was at 2026-12-27T09:14:02.118Z. Nothing else goes on while it has the play. It may still be working: a computer that slept during a Clay call looks the same. Look first: ps -o stat,etime,args -p 48213 (T is suspended). If it does nothing, end it: gw stop acme/lookalikes-01 --force --comment "<why>". That says whether a call to Clay has to be looked at before you go on
+```
+
+A `gw` process holds the play, is still there, and has stopped working: it was suspended with Ctrl-Z, or it hangs. No other `gw` takes the play from it, so nothing goes on. `gw run` without a play exits `3` for it, and `gw inbox` lists it. If you suspended it, `fg` in that terminal lets it go on. Otherwise look at the process with the `ps` command first. If it does nothing, stop the play with the `gw stop` command. When the process is on another computer, both have to run there: the message names it, and `gw stop` refuses from anywhere else.
+
+`gw stop` then says whether the run was in the middle of a change to Clay. If it was, look in Clay and record what you found with the command it names. Until then `gw retry`, `gw run`, `gw resume`, `gw reopen` and the board start nothing, because the stage would start over and send the change again (["may or may not have reached Clay"](#may-or-may-not-have-reached-clay)). Otherwise go on with `gw retry <client>/<play>`.
+
+"Is dated …, ahead of this computer's clock" means that a clock was changed since. Check the time on both computers first.
+
+gw watches the process for up to 45 seconds before it names it, longer than one that works needs to give a sign of life. One case it can't tell apart: a computer that slept during a Clay call. The process works on, but gives no sign of life until that call ends, at most 10 minutes later. So look before you stop it: `gw stop --force` ends it, whatever it is doing.
+
+### "a process gw can't name (… can't be read)"
+
+The play's lock file is there and `gw` can't read it, so it can't tell which process has the play. Usually another user on this computer started it: run `gw` as that user, or make the file readable. While the file is still being written, the play counts as running. Once nothing has written it for 11 minutes, `gw run` says "Make that file readable" and exits `3`. Remove the file only when no `gw` runs that play (`ps aux | grep gw`).
+
 ### `gw resume` left a play
 
 It goes on only with runs that died, and prints why it left each other play:
 
-- "pid … is running it" or "… runs it (last heartbeat …)": another process has it. If that computer is gone, run `gw resume` again two minutes after the heartbeat shown.
+- "pid … is running it" or "… runs it (last heartbeat …)": another process has it. If that computer is gone, run `gw resume` again two minutes after the heartbeat shown, or up to 11 when it was in a long Clay call.
 - "waits for your decision at Gate …" or "waits for you": it needs an answer, not a run. `gw show <client>/<play>` has the command.
-- "a person stopped it" or "a person stopped its run with Ctrl-C": `gw retry <client>/<play>` when you want it back.
-- "goes on by itself: Waiting until …": it [waits](/guides/running-plays#when-a-play-waits-by-itself) for something that passes with time. Nothing to do; `gw run <client>/<play>` tries now.
+- "a person stopped it" or "a person stopped its run with Ctrl-C": `gw retry <client>/<play>` when you want it back. When it goes on with "may or may not have reached Clay", [look in Clay first](#may-or-may-not-have-reached-clay).
+- "goes on by itself: Waiting until …": it [waits](/guides/running-plays#when-a-play-waits-by-itself) for something that passes with time. Nothing to do; `gw run <client>/<play>` tries now. "The process that sat the wait out was gone, so another one does now" means `gw resume` just started one.
+- "Waiting until …. No process sits that wait out, and none could be started": it won't go on by itself. Fix the reason in brackets, or run the `gw run` command it names once that time has passed.
 - "ready, and no run of it died": nobody started it, or it was left for you to start. `gw run <client>/<play>`.
 - "damaged …": its `state.json` can't be read, or its signature doesn't verify. Restore the file from git, or move the play's folder aside; the command exits `1` until then.
 - "… stopped partway at …. That is more than 24 hours ago": it isn't started again by itself. `gw retry <client>/<play>`.
@@ -2572,10 +2653,10 @@ gw: Nothing was approved: "We can't share this" isn't a plain yes, and approving
 Approving also accepts:
   no gold data: A2: provide gold/closed_won.csv …. Verify can't prove it, and Gate B asks you for a reason
 This plan would check itself against a list of past results (A2), and none is on file. If you have none, say so: type "We have no past results". …
-If your words say why there are no past results to check the play against, this goes ahead without them: gw approve acme/lookalikes-01 --gate A --waive-gold "We can't share this" --expect 4bdb7d13…
+If your words say why there are no past results to check the play against, this goes ahead without them: gw approve acme/lookalikes-01 --gate A --waive-gold "We can't share this" --expect 4bdb7d13…. To send it back with your words: gw reject acme/lookalikes-01 --gate A --to plan --comment "We can't share this".
 ```
 
-The plan would check itself against past results, and the client has none on file. Greenware takes a plain "We have no past results" at its word. Other wording could be about something else, or an objection to the plan, so it approves nothing. In the popup or on the board, type that sentence, or `approve` on its own. In a terminal, run the last command: it keeps your words as the reason. If you meant something else, send the plan back with the `gw reject` command in the message.
+The plan would check itself against past results, and the client has none on file. Greenware takes a plain "We have no past results" at its word. Other wording could be about something else, or an objection to the plan, so it approves nothing. In the popup or on the board, type that sentence, or `approve` on its own. In a terminal, run the command with `--waive-gold`: it keeps your words as the reason. When your words ask something, or say no or wait, it has `<why there are none>` for you to fill in, because Gate B quotes the reason as yours. If you meant to object, run the `gw reject` command, which comes last unless your words clearly say to go on.
 
 ### "Gate A needs gold data"
 

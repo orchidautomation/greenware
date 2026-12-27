@@ -357,7 +357,9 @@ Goes ahead without past results, in your words: "We have no checked list of past
 
 Greenware takes a few plain sentences this way: "We have no past results", "We don't have any past results", "No historical data yet", each with or without "yes", "approve" or "go ahead". Your sentence is kept as you typed it, and Gate B shows `Not checked against past results, because "We have no checked list of past results" (A2)` for the checks that had no data. It is a yes to the missing data only: a risk or anything else on the list that you weren't shown is still shown first, and the command it prints keeps your sentence.
 
-Anything else ("go ahead without it", "we can't share this", "I don't want this") approves nothing, because it could be about something else or an objection. The message says what to type, and ends in the command that goes ahead without the data.
+Anything else ("go ahead without it", "we can't share this", "I don't want this") approves nothing, because it could be about something else or an objection. The message says what to type, and has the command that goes ahead without the data. Your words are the reason in it. When they ask something, or say no or wait ("don't skip it"), it has a blank to fill in instead. The message ends in `gw reject`, unless your words clearly say to go on.
+
+In the popup or on the board you can also type `approve` after other words, such as "Skip it, it's only a pilot". They are then set aside and aren't your reason, and Gate B shows them: `Not checked against past results: Gate A was approved with no reason given. Written there: "Skip it, it's only a pilot" (A2)`.
 
 If something is missing, nothing is approved, and one message names all of it:
 
@@ -1701,10 +1703,10 @@ Nothing was published, and the earlier approval no longer counts. Decide again: 
 | `blocked`: "needs you to sign in" | Run the command it names (`gw client login <client>` or `claude auth login`), as the user that runs `gw` (for cron, the cron user). The play [goes on by itself](#when-a-login-expires) |
 | `blocked`: "stopped waiting: …" | It [waited](#when-a-play-waits-by-itself) as long as it may. When the service works again, `gw retry` |
 | `blocked`: "was cut off 2 times" | Its run [died twice](#when-the-run-itself-died) in one stage. Read `gw logs <client>/<play>`, then `gw retry` |
-| `blocked`: "Clay holds the publish for approval" | Greenware ended between Clay's question and its own yes. Approve or decline it in Clay, then `gw retry` |
+| `blocked`: "Clay holds the publish for approval" | Greenware ended between Clay's question and its own yes. Approve or decline it in Clay, then the `gw retry … --looked` command in the message |
 | `blocked`: "Greenware was cut off while it asked Clay to publish" | The workflow isn't live, but Clay may hold the request for approval. Approve or decline it in Clay, record it with the command it names, then `gw retry` |
-| `blocked`: "Greenware can't tell which Clay calls it made" | The client's `ledger.jsonl` was replaced or cut short during the stage. Look in Clay for what the stage left there, then `gw retry` |
-| `blocked`: "may or may not have reached Clay" | A Clay call has no known result, so nothing was sent again. Look in Clay, record what you found with the command it names (if it names one), then `gw retry` |
+| `blocked`: "Greenware can't tell which Clay calls it made" | The client's `ledger.jsonl` was replaced or cut short during the stage, or an older Greenware began it. Look in Clay for what the message names, then the `gw retry … --looked` command in it |
+| `blocked`: "may or may not have reached Clay" | A Clay call has no known result, so nothing was sent again. Look in Clay, record what you found with the command it names (if it names one), then `gw retry`, which refuses until then. If you can't tell, leave it: the play waits and nothing is sent |
 | `damaged · <file>: <reason>` | One of the play's files, or its client's, can't be read. The other plays are fine. `gw doctor` says which file and how to put it back ([details](/reference/troubleshooting#a-play-or-a-client-is-damaged)) |
 | `gate`, and the next step is `gw client login <client>` | The client's Clay login expired. Sign in first, then approve |
 | `stopped` | A person stopped it with `gw stop`: `gw retry` resumes it where it was |
@@ -1894,7 +1896,7 @@ gw resume            # go on with every play whose run died, one after another
 gw resume --detach   # the same, in the background
 ```
 
-One command for every client. It goes on with the plays whose run died without a person ending it: the machine went down, `gw` was killed, or its terminal closed. It also applies an approval or your last answer at Clarify when it was saved just before `gw` was cut off (see [If gw stops partway](#if-gw-stops-partway)). The next plain `gw run` does that too, along with every other ready play; `gw resume` runs only the ones that were cut off, and those whose [wait](#when-a-play-waits-by-itself) is over. It leaves the others alone and says why. Like `gw run`, it runs one play at a time, also with `--detach`, however many died. One that died more than 24 hours ago is left, with its `gw retry` command. A play whose `state.json` is damaged is named and not run, and the exit code is then `1`:
+One command for every client. It goes on with the plays whose run died without a person ending it: the machine went down, `gw` was killed, or its terminal closed. It also applies an approval or your last answer at Clarify when it was saved just before `gw` was cut off (see [If gw stops partway](#if-gw-stops-partway)). The next plain `gw run` does that too, along with every other ready play; `gw resume` runs only the ones that were cut off, and those whose [wait](#when-a-play-waits-by-itself) is over. A play that still waits, and whose background process went down with the machine, gets a new one. It leaves the others alone and says why. Like `gw run`, it runs one play at a time, also with `--detach`, however many died. One that died more than 24 hours ago is left, with its `gw retry` command. A play whose `state.json` is damaged is named and not run, and the exit code is then `1`:
 
 ```text
 $ gw resume
