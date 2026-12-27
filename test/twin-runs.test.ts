@@ -283,8 +283,10 @@ test("steps the twin can't compute answer the same value for the same input, mar
   expect([answer.score >= 1 && answer.score <= 5, ["A", "B"].includes(answer.tier), answer.reason.startsWith("simulated ")]).toEqual([true, true, true]);
   expect(out(one, lookup).result).toMatchObject({ found: true, record: { fields: { org_name: "Northwind", industry: "Financial Services" } }, records: [{ fields: { id: 101 } }] });
   expect([out(one, suppress).result, out(other, suppress).result]).toEqual([{ suppressed: true, reason: "customer" }, { suppressed: false, reason: "none" }]);
-  expect(steps(d.wf, one, "--node-id", write)[0]).toMatchObject({ stepOutputs: { result: { recordId: "101", created: false } }, statusDetail: expect.stringContaining("no record was changed") });
-  expect(clay("audiences", "records", "get", "--entity-type", "companies", "--ids", "101").data[0].fields.industry).toBe("Financial Services");
+  expect(steps(d.wf, one, "--node-id", write)[0]).toMatchObject({ stepOutputs: { result: { recordId: "101", created: false } }, statusDetail: expect.stringContaining('it saved "industry" on companies record 101') });
+  // The save is kept (ORCHID-744): the second run's lookup reads what the first run wrote.
+  expect(out(again, lookup).result.record.fields.industry).toBe("Changed");
+  expect(clay("audiences", "records", "get", "--entity-type", "companies", "--ids", "101").data[0].fields.industry).toBe("Changed");
 });
 
 test("nodes test records its step: --inputs replace, --source-run reuses, --from-here follows the draft on", () => {
