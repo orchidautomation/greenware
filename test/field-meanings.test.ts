@@ -1,6 +1,6 @@
 /** ORCHID-763: what a client's fields mean is read once with free calls, approved once, and every later play is held to it. */
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { clientParts } from "../src/core/client-parts.ts";
 import { approveSheet, buildSheet, clientFactsMarkdown, collectSheet, refreshSheet } from "../src/core/client-sheet.ts";
@@ -497,6 +497,24 @@ for (const [how, typed] of [["closed_won corrected", "closed_won=Closed Won, Pai
     expect(loadMeanings(t.f, "acme")!.customer_value!.values).toEqual(["true"]);
   });
 }
+
+test("a won stage and the deal types that are new business, corrected in one command, are saved alone and together", async () => {
+  twoWonStages();
+  const bin = process.env.GW_CLAY_BIN!;
+  writeFileSync(bin, readFileSync(bin, "utf8").replace("  *list-values*)", `  *list-values*deal_type*) echo '{"data":[{"value":"rt_a","count":30},{"value":"rt_b","count":20}],"truncated":false}';;\n  *list-values*)`).replace('{"id":"is_closed"', '{"id":"deal_type","name":"Deal Type","dataType":"text"},{"id":"is_closed"'));
+  await collectSheet(t.f, "acme");
+  expect(fact("new_business")!.state).toBe("gap");
+  const typed = ["new_business=rt_a", "closed_won=Closed Won, Paid", "closed_lost=Closed Lost"];
+  expect(await correct(...typed)).toMatchObject({ kind: "reread", saved: typed.slice(0, 2), kept: typed.slice(2) });
+  const saved = loadMeanings(t.f, "acme")!;
+  expect(Object.keys(saved).sort()).toEqual(["closed_won", "new_business"]);
+  expect([saved.closed_won!.values, saved.new_business!.values]).toEqual([["Closed Won", "Paid"], ["rt_a"]]);
+  // Alone, it saves no guess about the stages with it.
+  await collectSheet(t.f, "acme");
+  rmSync(join(clientDir(t.f, "acme"), "field-meanings.json"));
+  expect((await correct("new_business=rt_b")).kind).toBe("reread");
+  expect(Object.keys(loadMeanings(t.f, "acme")!)).toEqual(["new_business"]);
+});
 
 /** What a play that starts now is told, by the file its agents read and the one its checks use. */
 function told(id: string) {

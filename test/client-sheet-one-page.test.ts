@@ -10,7 +10,9 @@ import { approve, reviewSheet, sheetLines } from "../src/cli/client-sheet.ts";
 import { type ClientPart, factsHash, MADE_FROM, madeFrom, type SheetFact } from "../src/core/client-facts.ts";
 import { clientParts } from "../src/core/client-parts.ts";
 import { approveSheet, buildSheet, clientFactsMarkdown, collectSheet, previewSheet } from "../src/core/client-sheet.ts";
+import { prepareStageContext } from "../src/core/context.ts";
 import { clientDir } from "../src/core/factory.ts";
+import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { loadMeanings } from "../src/core/field-meanings.ts";
 import { approvedProfile, ICP_STANDARD } from "../src/core/icp.ts";
 import { loadReps, readRep, saveReps } from "../src/core/reps.ts";
@@ -100,6 +102,16 @@ describe("the ideal customer profile", () => {
     expect(approvedProfile(t.f, "acme")!.rule.size).toEqual({ min: 50, max: 1000 });
   });
 
+  test("stopping after that reading prints the command that saves exactly it", async () => {
+    await live("smaller");
+    const said: string[] = [];
+    const answers = ["icp.size=50-1,000", "n"];
+    expect(await reviewSheet(t.f, "acme", async () => answers.shift() ?? null, (l) => said.push(l))).toBe(false);
+    const code = /--expect (\w+)/.exec(said.at(-1)!)![1]!;
+    expect(code).not.toBe(sheet().hash);
+    expect(yes(["icp.size=50-1,000"], code).kind).toBe("approved");
+  });
+
   test("which deal types are new business is corrected once, in the field meanings, and the profile is counted again", async () => {
     await live("opaqueTypes");
     expect(fact("icp.deal_type")!.evidence).toContain("correct the line fields.new_business");
@@ -154,6 +166,78 @@ describe("the reps", () => {
     const parts = [...clientParts().filter((p) => p.id === "reps"), refuses];
     expect(() => yes([`reps.${RILEY}=Pat Osei, pat@acme.example, active`], sheet(parts).hash, parts)).toThrow("no");
     expect(reps()).toEqual([["Riley Novak", "riley@acme.example", "active"]]);
+  });
+});
+
+describe("what a play reads of a line corrected since the approval", () => {
+  const SAM = "005SIM000000002AAA";
+  const TODAY = new Date().toISOString().slice(0, 10);
+  const save = async (...said: Array<[string, string]>) => { await Bun.sleep(5); saveReps(t.f, "acme", said.map(([id, words]) => readRep(id, words)), "sam"); await Bun.sleep(5); };
+  const context = (id: string) => {
+    const ref = existsSync(join(t.f.root, "plays", "acme", id)) ? { client: "acme", id } : createPlay(t.f, "acme", `lookalikes for ${id}`, { id });
+    prepareStageContext(t.f, loadPlay(t.f, ref));
+    const at = (name: string) => join(playDir(t.f, ref), ".greenware", "context", "client", name);
+    const read = (name: string) => (existsSync(at(name)) ? readFileSync(at(name), "utf8") : "");
+    return { facts: read("client-facts.md"), reps: read("reps/reps.json"), standards: read("standards.md"), line: (key: string) => read("client-facts.md").split("\n").find((l) => l.startsWith(`- \`${key}\``)) };
+  };
+  const lineOf = (id: string, when: string) => `- \`reps.${id}\`: who this owner is, and who takes over if they left, is in \`reps/reps.json\`. **(corrected on ${TODAY} by sam${when})**`;
+  const [BEFORE, AFTER] = ["; the page had not been approved again when this play started", ", after this play started"];
+
+  test("a rep: marked by owner ID until the page is approved again, with the list beside it that holds", async () => {
+    process.env.GW_TWIN_WORKSPACE = "empty";
+    await save([RILEY, "Riley Novak, riley@acme.example"]);
+    expect(yes().kind).toBe("approved");
+    expect(context("before").facts).not.toContain("corrected");
+    // Confirming the same person again is no correction.
+    await save([RILEY, "Riley Novak, riley@acme.example"]);
+    expect(context("same").facts).not.toContain("corrected");
+    await save([RILEY, "Pat Osei, pat@acme.example"], [SAM, "Sam Idris, sam@acme.example"]);
+    const now = context("between");
+    expect(now.line(`reps.${RILEY}`)).toBe(lineOf(RILEY, BEFORE));
+    // Somebody who wasn't on the page at all is no approved line either.
+    expect(now.line(`reps.${SAM}`)).toBe(lineOf(SAM, BEFORE));
+    expect(now.facts).toContain("Nobody had approved the page with it when this play started.");
+    expect(now.facts).not.toMatch(/Riley|Pat Osei|Sam Idris|@/);
+    expect(now.reps).toContain("Pat Osei");
+    // A running play gets the list as it is now, because its step has to: the line says it is newer than the play.
+    const running = context("before");
+    expect(running.line(`reps.${RILEY}`)).toBe(lineOf(RILEY, AFTER));
+    expect(running.reps).toContain("Pat Osei");
+    expect(yes().kind).toBe("approved");
+    await Bun.sleep(5);
+    expect(context("after").facts).not.toContain("corrected");
+  });
+
+  test("a rep whose replacement left since is marked too, though nobody touched their own entry", async () => {
+    process.env.GW_TWIN_WORKSPACE = "empty";
+    await save([SAM, "Sam Idris, sam@acme.example"], [RILEY, "Riley Novak, riley@acme.example, left, Sam Idris takes over"]);
+    expect(yes().kind).toBe("approved");
+    await save([SAM, "left, nobody takes over"]);
+    const now = context("between");
+    expect([now.line(`reps.${RILEY}`), now.line(`reps.${SAM}`)]).toEqual([lineOf(RILEY, BEFORE), lineOf(SAM, BEFORE)]);
+  });
+
+  test("a rep list that can't be read is said as not known", async () => {
+    process.env.GW_TWIN_WORKSPACE = "empty";
+    await save([RILEY, "Riley Novak, riley@acme.example"]);
+    expect(yes().kind).toBe("approved");
+    writeFileSync(file("reps/reps.json"), "{}");
+    expect(context("p").line("reps.list")).toContain("not known. The rep list can't be read");
+  });
+
+  test("the ideal customer: the rule in force takes the place of the approved lines, marked, as standards.md has it", async () => {
+    await live("smaller");
+    expect(yes().kind).toBe("approved");
+    const approved = context("before");
+    expect(approved.line("icp.rule")).not.toContain("corrected");
+    expect(approved.line("icp.size")).toContain("51–2,000 employees");
+    await Bun.sleep(5);
+    setStandard(t.f, "acme", { key: ICP_STANDARD, rule: "Companies with 500 or more employees.", by: "sam" });
+    await Bun.sleep(5);
+    const now = context("between");
+    expect(now.standards).toContain("Companies with 500 or more employees.");
+    expect(now.line("icp.rule")).toBe(`- \`icp.rule\`: Companies with 500 or more employees. **(corrected on ${TODAY} by sam${BEFORE})**`);
+    expect(now.facts).not.toContain("51–2,000 employees");
   });
 });
 

@@ -427,6 +427,18 @@ export function repLine(reps: readonly Rep[], rep: Rep): string {
   return `${who}, left. ${"to" in h ? `${repName(h.to)} takes over` : `Their accounts are held: ${h.held}`}`;
 }
 
+const repSays = (reps: readonly Rep[], rep: Rep): string => `${rep.ownerId} is ${repLine(reps, rep)}`;
+
+/** Who each owner is now, as the sheet says it, and who last changed that and when: for someone who left, that may be a word about whoever takes over. */
+export function repsInForce(f: Factory, clientId: string): Array<{ key: string; says: string; by: string; at: string }> {
+  const { reps } = loadReps(f, clientId);
+  return reps.map((rep) => {
+    const next = rep.status === "left" && rep.replacedBy ? repOf(reps, rep.replacedBy) : undefined;
+    const { by, at } = next && next.at > rep.at ? next : rep;
+    return { key: rep.ownerId, says: repSays(reps, rep), by, at };
+  });
+}
+
 function section(f: Factory, clientId: string): SheetSection | null {
   const r = loadReps(f, clientId);
   if (!r.found && !r.reps.length) return null;
@@ -434,7 +446,7 @@ function section(f: Factory, clientId: string): SheetSection | null {
   const noneLeft = heldReps(r.reps);
   const facts: SheetFact[] = [
     ...r.reps.map((rep): SheetFact => ({
-      key: rep.ownerId, says: `${rep.ownerId} is ${repLine(r.reps, rep)}`, evidence: `Confirmed by ${rep.by} on ${rep.at.slice(0, 10)}; ${counts(rep.ownerId)}`, state: "confirmed", asOf: rep.at,
+      key: rep.ownerId, says: repSays(r.reps, rep), evidence: `Confirmed by ${rep.by} on ${rep.at.slice(0, 10)}; ${counts(rep.ownerId)}`, state: "confirmed", asOf: rep.at,
       ...(noneLeft.some((x) => x.rep === rep) ? { ask: { question: `Who takes over from ${repName(rep)}?`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW } } : {}),
     })),
     ...unknownOwners(r).map((o): SheetFact => o.name && o.email
