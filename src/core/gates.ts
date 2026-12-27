@@ -425,7 +425,8 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
   const where = refString(ref);
   const file = `approvals/${gate}.json`;
   const p = approvalPath(f, ref, gate);
-  const at = loadPlay(f, ref).stage;
+  // Without the factory's secret the play can't be read either, and the missing secret is what to say.
+  const at = hasFactorySecret(f.root) ? loadPlay(f, ref).stage : null;
   // Said with its command: a retry finds the same approval, so it only stops there again.
   const reopen = `: ${at === "gate_b" ? `gw reject ${where} --gate B --to ${gate === "A" ? "plan" : "build"}` : `gw reopen ${where} --gate ${gate}`} --comment "<what to re-check>"`;
   if (!existsSync(p)) return `Gate ${gate} isn't approved (no ${file}); review and approve it${reopen}`;
