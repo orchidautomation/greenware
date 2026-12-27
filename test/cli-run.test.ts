@@ -258,7 +258,8 @@ test("answer says what's still open, and the gate's next step is the user's deci
   expect(r).toMatchObject({ command: "answer", recorded: ["Q2"], open: [], words: { answer: "AEs in Salesforce" }, to: { stage: "gate_a", status: "gate" } });
   // Q2 was answered in the person's own words, so Clarify's second round follows up on it first.
   expect(r.ran.map((x: { stage: string }) => x.stage)).toEqual(["clarify", "research", "spec", "plan"]);
-  expect(r.next).toMatchObject({ action: "approve_gate", command: `gw approve ${ref} --gate A`, needsHuman: true, gate: { asks: [], accepts: [{ kind: "gold" }] } });
+  // The review isn't printed here, so neither is a yes to it (ORCHID-770).
+  expect(r.next).toMatchObject({ action: "approve_gate", command: `gw show ${ref}`, needsHuman: true, gate: { asks: [], accepts: [{ kind: "gold" }] } });
   expect(r.next.reason).toContain("Gate A is the user's decision");
   expect(r.next.review).toContain("plan.md");
   expect(JSON.stringify(r)).not.toContain("--defaults");
