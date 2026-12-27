@@ -14,8 +14,9 @@ exports[`the board renders within 100×30: the Now panel's state shows, nothing 
 │                                        ││The plan names no risk that Build stops, or that       █│
 │                                        ││nothing is sent or found.                              █│
 │                                        ││The plan names a place for each of the 7 things you    █│
-│                                        ││agreed to.                                             █│
-│                                        ││cost: ~40/run · 1300/month planned, a guess: nothing is▀│
+│                                        ││asked for or agreed to; gw didn't check that the plan  █│
+│                                        ││does what you asked.                                    │
+│                                        ││cost: ~40/run · 1300/month planned, a guess: nothing is │
 │                                        ││refused on it                                           │
 │                                        ││test limit: 500 metered credits for the whole play, one │
 │                                        ││row first. Clay may not report a run's cost until it    │
@@ -23,7 +24,6 @@ exports[`the board renders within 100×30: the Now panel's state shows, nothing 
 │                                        ││together cost more than any run before them)            │
 │                                        ││Once live, this acts outside Clay:                      │
 │                                        ││  Rep task: seed AE → a Clay user, not checked against  │
-│                                        ││your rep list                                           │
 │                                        ││Press a to approve (you type approve to confirm), x to  │
 │                                        ││reject with a comment.                                  │
 │                                        ││next: gw approve acme/la-01 --gate A --expect           │
@@ -48,7 +48,8 @@ exports[`the board renders within 100×38: the Now panel's state shows, nothing 
 │                                        ││The plan names no risk that Build stops, or that       █│
 │                                        ││nothing is sent or found.                              █│
 │                                        ││The plan names a place for each of the 7 things you    █│
-│                                        ││agreed to.                                             █│
+│                                        ││asked for or agreed to; gw didn't check that the plan  █│
+│                                        ││does what you asked.                                   █│
 │                                        ││cost: ~40/run · 1300/month planned, a guess: nothing is█│
 │                                        ││refused on it                                          █│
 │                                        ││test limit: 500 metered credits for the whole play, one█│
@@ -58,14 +59,13 @@ exports[`the board renders within 100×38: the Now panel's state shows, nothing 
 │                                        ││Once live, this acts outside Clay:                     █│
 │                                        ││  Rep task: seed AE → a Clay user, not checked against █│
 │                                        ││your rep list                                          █│
-│                                        ││  Find similar companies, Suppression check, Find      █│
-│                                        ││buyers by persona (max 3), Audiences:                  █│
+│                                        ││  Find similar companies, Suppression check, Find      ▀│
+│                                        ││buyers by persona (max 3), Audiences:                   │
 │                                        ││pending_ae_review, Audiences: rejected → nobody: the    │
 │                                        ││plan says these only read or save in Clay; Build        │
 │                                        ││refuses any it can see sending.                         │
 │                                        ││Approving Gate A creates, in the client's Clay          │
 │                                        ││workspace (prereqs.json):                               │
-│                                        ││  6 fields: [GREENWARE] Play, [GREENWARE] Play Status,  │
 │                                        ││Press a to approve (you type approve to confirm), x to  │
 │                                        ││reject with a comment.                                  │
 │                                        ││next: gw approve acme/la-01 --gate A --expect           │
