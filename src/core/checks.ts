@@ -16,7 +16,7 @@ import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
 import { planSuppressionHashes } from "./suppression.ts";
-import { type LedgerCall, readLedger } from "./ledger.ts";
+import { type LedgerCall, readLedger, resolveCallCommand } from "./ledger.ts";
 import { canonical } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
@@ -800,6 +800,10 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
     if (typeof back === "string" || back.errors.length) return { ok: false, error: wentLiveWrong(snap.workflowId, goesLive, back) };
     return record(before, null, true, back.applied);
   }
+  // It isn't live. A publish gw was killed in may still wait in Clay for approval, and no Clay command lists those.
+  const { interrupted, inFlight } = readLedger(f, play.client);
+  const unanswered = [...interrupted, ...inFlight].find((c) => c.play === refString(play) && c.stage === "publish" && c.mode === f.config.clay && c.args[0] === "workflows" && c.args[1] === "publish" && c.args[2] === snap.workflowId);
+  if (unanswered) return { ok: false, final: true, error: `gw was cut off while it asked Clay to publish ${snap.workflowId}. It isn't live, but Clay may hold that request for approval, so nothing is sent again. Look for it in Clay and approve or decline it, record what you found (${resolveCallCommand(play.client, unanswered.callId)}), then gw retry ${refString(play)}` };
   // Exactly the tested draft: no drift, and its latest snapshot is the one Gate B approved.
   const tested = (): string | null => {
     const drift = draftDrift(f, play, "publish", snap);

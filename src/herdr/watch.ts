@@ -25,7 +25,7 @@ import { hyperlink, playUrl } from "./chrome.ts";
 import { ChromeReporter } from "./reporter.ts";
 import { tidyStagePane } from "./layout.ts";
 import { ensureMaestro, type MaestroHandle, maestroMessage } from "./maestro.ts";
-import { diedLongAgo, goesOnByItself, pendingWait, readSettingsAgain, stillGoesOn, stopWaiting } from "../core/wait-out.ts";
+import { diedLongAgo, goesOnByItself, pendingWait, readSettingsAgain, sameWait, stillGoesOn, stopWaiting } from "../core/wait-out.ts";
 import { codeStamp, type CodeStamp, LOADED_CODE, sameStamp, stampLabel, updateInProgress } from "../core/engine-version.ts";
 import { hostName, withPlayLease } from "../core/lease.ts";
 
@@ -451,7 +451,14 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
         try {
           readSettingsAgain(f, ref);
         } catch (e) {
-          withPlayLease(f, ref, () => stopWaiting(f, loadPlay(f, ref), (e as Error).message));
+          try {
+            withPlayLease(f, ref, () => {
+              const now = loadPlay(f, ref);
+              if (sameWait(play, now)) stopWaiting(f, now, (e as Error).message); // else someone moved it on
+            });
+          } catch (x) {
+            if (!(x instanceof PlayBusyError)) throw x;
+          }
           void tellAboutWait(f, ref);
           return;
         }

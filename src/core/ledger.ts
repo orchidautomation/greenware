@@ -118,11 +118,16 @@ export const ledgerPath = (f: Factory, clientId: string): string => join(clientD
  */
 export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledger {
   const path = ledgerPath(f, clientId);
+  return ledgerOf(existsSync(path) ? readFile(path) : "", now);
+}
+
+/** The same for the text of a ledger, or of its last part (ledger-mark.ts). */
+export function ledgerOf(text: string, now = Date.now()): Ledger {
   const calls: LedgerCall[] = [];
   const started = new Map<string, LedgerStart>();
   const answered = new Set<string>();
   const resolutions = new Map<string, LedgerResolution>();
-  for (const line of existsSync(path) ? readFile(path).split("\n") : []) {
+  for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     let entry: unknown;
     try {

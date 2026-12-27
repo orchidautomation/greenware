@@ -115,7 +115,7 @@ type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | 
  * `gw:<client>` workspace): only its plays and questions, opening on the client panel. `links` makes play refs
  * OSC 8 links (`gw://play/<ref>`, Ctrl-click focuses the play's Herdr tab); off under NO_COLOR.
  */
-export function App(props: { factory: Factory; actions: BoardActions; refreshMs?: number; client?: string; links?: boolean }) {
+export function App(props: { factory: Factory; actions: BoardActions; refreshMs?: number; carryOnAgainMs?: number; client?: string; links?: boolean }) {
   const f = props.factory;
   const links = props.links ?? !process.env.NO_COLOR;
   const [model, setModel] = createSignal<BoardModel>(loadBoard(f, Date.now(), props.client));
@@ -166,8 +166,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   /** The detail tabs that fit the panel, around the active one. */
   const tabsShown = () => tabWindow(DETAIL_TABS, tab(), dims().width - leftWidth() - 2);
 
-  /** Each play state the board started again by itself, so it starts one only once. */
-  const carriedOn = new Set<string>();
+  /** When the board last started each play state again by itself: a start that came to nothing is tried again after a while. */
+  const carriedOn = new Map<string, number>();
   /**
    * Plays that go on without being told to: a wait that is over, a login that works again, a run whose process died
    * (wait-out.ts). None of them moves a file, so this looks every second. It draws nothing: the play's own change does.
@@ -176,7 +176,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     for (const { ref, play } of model().rows) {
       if (play.status !== "running" && !play.wait) continue;
       const key = `${ref} ${play.updatedAt}`;
-      if (carriedOn.has(key)) continue;
+      if (Date.now() - (carriedOn.get(key) ?? 0) < (props.carryOnAgainMs ?? 60_000)) continue;
       let goes = false;
       try {
         goes = goesOnByItself(f, play);
@@ -184,7 +184,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         // A file went bad just now: the next look finds the play damaged and says so.
       }
       if (!goes) continue;
-      carriedOn.add(key);
+      carriedOn.set(key, Date.now());
       try {
         props.actions.kick(play, true);
       } catch (e) {

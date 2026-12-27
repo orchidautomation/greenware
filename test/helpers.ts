@@ -121,3 +121,6 @@ export function metered(f: Factory, ref: PlayRef, mode = "twin") {
     buildTestPending: pending,
   };
 }
+
+/** The ledger mark of a run that began before the client's first call: every line is its own (src/core/ledger-mark.ts). */
+export const LEDGER_START = { bytes: 0, sha: new Bun.CryptoHasher("sha256").digest("hex") };

@@ -880,6 +880,8 @@ Unpublish the old workflow in Clay, then approve. If you deliberately keep both 
 | `blocked`: "stopped waiting: …" | It [waited](#when-a-play-waits-by-itself) as long as it may. When the service works again, `gw retry` |
 | `blocked`: "was cut off 2 times" | Its run [died twice](#when-the-run-itself-died) in one stage. Read `gw logs <client>/<play>`, then `gw retry` |
 | `blocked`: "Clay holds the publish for approval" | Greenware ended between Clay's question and its own yes. Approve or decline it in Clay, then `gw retry` |
+| `blocked`: "gw was cut off while it asked Clay to publish" | The workflow isn't live, but Clay may hold the request for approval. Approve or decline it in Clay, record it with the command it names, then `gw retry` |
+| `blocked`: "gw can't tell which Clay calls it made" | The client's `ledger.jsonl` was replaced or cut short during the stage. Look in Clay for what the stage left there, then `gw retry` |
 | `blocked`: "may or may not have reached Clay" | A Clay call has no known result, so nothing was sent again. Look in Clay, record what you found with the command it names (if it names one), then `gw retry` |
 | `interrupted · <stage> stopped partway` | The process running it died (a closed terminal, a reboot, a killed job): the next `gw run`, the open board or `gw retry` goes on with it. After 24 hours, only `gw retry` does |
 | `damaged · <file>: <reason>` | One of the play's files, or its client's, can't be read. The other plays are fine. `gw doctor` says which file and how to put it back ([details](/reference/troubleshooting#a-play-or-a-client-is-damaged)) |
@@ -913,13 +915,13 @@ An agent run costs, so an outage uses up as few as possible. Before Greenware st
 
 When the wait ends, Greenware reads `factory.yaml` and the client's settings again, so a credit limit you lowered meanwhile holds. If it can't read them, the play stops and names the file. Plays that waited for the same usage limit go on one at a time, 2 minutes apart.
 
-A wait never goes past a gate or the play's credit limit. Greenware also never sends a Clay change again when it doesn't know whether the first one arrived: it reads Clay first, or stops and names the call.
+A wait never goes past a gate or the play's credit limit. Greenware also never sends a Clay change again when it doesn't know whether the first one arrived: it reads Clay first, or stops and names the call. It knows a stage's calls by their place in the client's `ledger.jsonl`, not by the time, so a clock that was set back hides none. If that file was replaced or cut short during the stage, the play stops for you.
 
 A stage starts over from the draft and the files as they are. If its agent had already paid for test runs, it starts over by itself only once, because it may pay for them again. If a test run got no clear answer, it doesn't start over at all: the play stops and names the call. A one-off search that already returned a page is never run again: its records are paid for, so the play stops and keeps the partial results.
 
 Greenware decides from exit codes and error fields, never from what an agent wrote. A bad or missing file is never treated as temporary: the stage gets its one retry, then the play stops for you.
 
-While a play waits, nothing holds it. `gw run <client>/<play>` or `gw retry <client>/<play>` tries at once, and `gw stop` takes it off the board. To go back to an earlier stage or start with a fresh budget, stop the play first: during a wait, `gw retry` with `--from`, `--fresh-budget` or `--clear-rows` changes nothing and prints the two commands. A background process sits the wait out, so you can close the terminal; in Herdr, the play's tab does it. If the computer sleeps or restarts, the open board or the next `gw run` starts the stage once the wait is over.
+While a play waits, nothing holds it. `gw run <client>/<play>` or `gw retry <client>/<play>` tries at once, and `gw stop` takes it off the board. To go back to an earlier stage or start with a fresh budget, stop the play first: during a wait, `gw retry` with `--from`, `--fresh-budget` or `--clear-rows` changes nothing and prints the two commands. A background process sits the wait out, so you can close the terminal; in Herdr, the play's tab does it. If the computer sleeps or restarts, the open board or the next `gw run` starts the stage once the wait is over. If the computer's clock was ahead when the wait began and is then corrected, a wait longer than any in the table counts as over.
 
 ### When the run itself died
 
@@ -944,6 +946,8 @@ A login doesn't come back with time, so the play asks for it at once:
 ```txt
 Build needs you to sign in: the Clay login is missing or has expired. Run gw client login acme; the play goes on by itself once you have
 ```
+
+The play also goes on when another call to Clay works again. If only one kind of call keeps failing, those tries count: after 4 agent runs, or 6 tries that start no agent, the play stops for you. `gw client login` and `gw retry` start the count again.
 
 `gw client login` starts every play of that client that was waiting for it:
 

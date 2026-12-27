@@ -398,6 +398,8 @@ const STARTS_IN: Record<string, string> = {
   "src/cli/claycli.ts: spawnSync(bun)": "p.dir",
   "src/clay/clayx.ts: spawnSync(bin)": "callDir(o)",
   "src/clay/clayx.ts: spawn(bin)": "callDir(o)",
+  // claude auth status, asked by gw itself between two tries: Greenware's own folder.
+  "src/runner/headless.ts: spawnSync(this.bin)": "PACKAGE_ROOT",
   // The rehearsal runner checks the play folder just before.
   "src/runner/scripted.ts: Bun.spawnSync([process.execPath, ...BUN_RUN_FLAGS, script])": "ctx.dir",
   // Maintainers' scripts.

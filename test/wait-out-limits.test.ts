@@ -20,7 +20,7 @@ import { runWatch } from "../src/herdr/watch.ts";
 import { HeadlessRunner } from "../src/runner/headless.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { factoryAtGateA, LEDGER_START, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-761: what a play that goes on by itself may never do: pay twice, pass a limit set meanwhile, use up agent runs
 // on an outage, or start long after anyone expects it.
@@ -84,7 +84,7 @@ async function atGateB(): Promise<PlayRef> {
 /** A play left `running` by a process that died `ago` ms ago. */
 function dead(ref: PlayRef, ago = 1000, stage: PlayWait["stage"] = "decompose"): void {
   const at = new Date(Date.now() - ago).toISOString();
-  const attempts = [{ stage, attempt: 1, startedAt: at, errors: [], runner: "scripted", runId: "r-old", owner: { pid: Bun.spawnSync(["true"]).pid, host: hostName() } }];
+  const attempts = [{ stage, attempt: 1, startedAt: at, ledger: LEDGER_START, errors: [], runner: "scripted", runId: "r-old", owner: { pid: Bun.spawnSync(["true"]).pid, host: hostName() } }];
   // Not savePlay: it would say the play changed just now.
   writeSignedRecord(t.f, join(playDir(t.f, ref), "state.json"), "state.json", { ...loadPlay(t.f, ref), stage, status: "running", attempts, attemptSeq: 1, updatedAt: at });
 }
@@ -127,10 +127,9 @@ describe("1. a paid call with no clear answer is never made again by gw", () => 
       const ref = newPlay();
       const path = ledgerPath(t.f, "acme");
       mkdirSync(dirname(path), { recursive: true });
-      const since = new Date(Date.now() - 1000).toISOString();
       const unknown = (record: object) => {
         writeFileSync(path, `${JSON.stringify({ ts: new Date().toISOString(), play: "acme/p1", stage: "verify", mode: "twin", args, class: "spend", ...record })}\n`);
-        return unknownWrite(t.f, loadPlay(t.f, ref), since) !== null;
+        return unknownWrite(t.f, loadPlay(t.f, ref), LEDGER_START) !== null;
       };
       expect(unknown({ exitCode: 81 })).toBe(true);
       expect(unknown({ exitCode: 5, code: "network_error" })).toBe(true);
@@ -302,13 +301,14 @@ describe("4. a publish Clay holds for approval", () => {
     // What a kill between the two calls leaves: the play running with nobody behind it, and Clay's answer on record.
     const killed = join(t.f.root, "killed.ts");
     writeFileSync(killed, `import { setStatus, loadPlay } from "${SRC}/core/play.ts";
+import { markLedger } from "${SRC}/core/ledger-mark.ts";
 import { loadFactory, loadClient } from "${SRC}/core/factory.ts";
 import { clayx } from "${SRC}/clay/clayx.ts";
 import { acquireLease, newRunId } from "${SRC}/core/lease.ts";
 const f = loadFactory(process.argv[2]);
 const ref = { client: "acme", id: "p-01" };
 acquireLease(f, ref, newRunId());
-setStatus(f, loadPlay(f, ref), "running", "Publishing the approved snapshot");
+setStatus(f, { ...loadPlay(f, ref), began: { stage: "publish", ledger: markLedger(f, "acme") } }, "running", "Publishing the approved snapshot");
 const r = clayx(["workflows", "publish", "${wf}", "--no-launch-sequences", "--name", "greenware p-01"], { factory: f, client: loadClient(f, "acme"), play: ref, mode: "twin", stage: "publish" });
 if (!r.stderr.includes("approval")) console.log(r.exitCode, r.stderr);
 process.kill(process.pid, "SIGKILL");
