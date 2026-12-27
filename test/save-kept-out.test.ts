@@ -276,7 +276,11 @@ async function goOn(f: Factory, runner: Runner = new ScriptedRunner("lookalikes"
       try {
         acceptAllDefaults(f, ref);
       } catch (e) {
-        follow((e as Error).message);
+        const { message } = e as Error;
+        // Questions that are new here are shown first, with the command that takes their defaults: no stop.
+        const take = /gw answer acme\/p-01 --defaults --expect \w+/.exec(message)?.[0];
+        if (take) type(f, take);
+        else follow(message);
       }
     }
     else if (play.status === "gate") {
@@ -428,7 +432,7 @@ for (const stop of STOPS) {
 
   cases.push([`${stop}: what may be a key in every file of an agent's`, async () => {
     const key = "h7Gk29sLq0Zx84Vb1Nw6Rt3Yp5Md";
-    const prose = files.filter((x) => x.endsWith(".md") && x !== "ops.md" && !(stop !== "idea" && ["spec.md", "plan.md", "verification.md", "audit.md"].includes(x)));
+    const prose = files.filter((x) => x.endsWith(".md") && x !== "ops.md" && !(stop !== "idea" && ["spec.md", "plan.md", "golive.md", "verification.md", "audit.md"].includes(x)));
     on = await factoryAt(stop, (dir) => prose.forEach((x) => writeFileSync(join(dir, x), `${readFileSync(join(dir, x), "utf8")}\nid ${key}${x.length}\n`)));
     const r = saveNow(on, ref);
     expect(r.problem).toBeUndefined();
@@ -590,6 +594,7 @@ cases.unshift(["gw save, gw show and the next command say why, and only the firs
   on = await factoryAt("gate_b", (dir) => writeFileSync(join(dir, ".gitignore"), "/spec.md\n"));
   const why = "line 1 of plays/acme/p-01/.gitignore (/spec.md) keeps spec.md out of git";
   // The gate is approved, and the play goes on.
+  type(on, 'gw approve acme/p-01 --gate B --no-run'); // the first shows the review
   const approved = type(on, 'gw approve acme/p-01 --gate B --no-run --accept-unverified "The twin has no holdout data" --ack-no-standards');
   expect(approved.said.split(why)).toHaveLength(2);
   expect(type(on, "gw inbox").said).toContain("not saved yet");

@@ -18,7 +18,9 @@ import { askForReps, nothingHandedOff, readRepAnswer, repsUnread, repsChangedLin
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { scrubTerms } from "../src/core/promote.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
+import { readSave, saveNow } from "../src/core/record-git.ts";
 import { FIND_NODE, loadReps, readRep, repsPart, type RepsRecord, repOf, saveReps, WHO_NODE, whoCode } from "../src/core/reps.ts";
+import { chooseComputer } from "../src/core/save-choice.ts";
 import { beforeRun, keptOutOfGit } from "../src/core/kept-out.ts";
 import { neededFiles } from "../src/core/needed-files.ts";
 import { namedPlays } from "../src/core/live-workflows.ts";
@@ -527,6 +529,31 @@ test("a file an agent wrote that names a rep stays out of git, and the play goes
   expect(keptOutOfGit(dir())).not.toContain("build/will.md");
   git("add", "-f", "plays/acme/p-01/build/who.json");
   expect(keptRepsLine(t.f, done)).toContain(`Git has build/who.json already, so it is still in the repository, on GitHub too if it was pushed. Taking it out deletes the copy on disk at the next pull, on this computer too once the commit is merged. Copy the file first, then run: git -C "${dir()}" rm --cached -- "build/who.json"`);
+});
+
+test("a play that hands work to reps is saved to git without the list; a brief that names one keeps it here until its line is gone (ORCHID-753)", async () => {
+  process.env.TEST_OWNER = RILEY;
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  t.f = await chooseComputer(t.f, () => {});
+  const saved = (path: string) => git("show", `greenware/acme/p-01:${path}`);
+  const brief = `${readFileSync(join(PACKAGE_ROOT, "fixtures/scripted/lookalikes/document/deliverables/briefs/reps.md"), "utf8")}\nAsk Riley Novak (${RILEY}).\n`;
+  const naming = handoffPlay({ files: { "document/deliverables/briefs/reps.md": brief } });
+  roots.push(naming);
+  const run = () => advance(t.f, REF, { runner: new ScriptedRunner("lookalikes", { overlay: naming }) });
+  expect((await run()).stage).toBe("gate_b");
+  atGateB();
+  expect(readSave(t.f, REF)).toMatchObject({ milestone: "gate_b", commit: expect.any(String) });
+  expect(saved("plays/acme/p-01/build/graph.json")).toContain(WHO_NODE);
+  expect(saved("plays/acme/p-01/build/graph.json")).not.toMatch(/Riley|riley/);
+  expect(saved("clients/acme/reps/reps.json")).toBe("");
+
+  const done = await run();
+  expect([done.status, done.statusMessage]).toEqual(["done", done.statusMessage]);
+  expect(readSave(t.f, REF)).toMatchObject({ milestone: "done", held: true, problem: expect.stringContaining("keeps deliverables/briefs/reps.md out of git, which gw added because the file names the client's sales reps") });
+  expect(keptRepsLine(t.f, done)).toContain("So gw doesn't save this play to git");
+  edit(".gitignore", (x) => x.replace("/deliverables/briefs/reps.md\n", ""));
+  expect(saveNow(t.f, REF).problem).toBeUndefined();
+  expect(saved("plays/acme/p-01/deliverables/briefs/reps.md")).toContain(`Ask Riley Novak (${RILEY}).`);
 });
 
 test("a file that the factory's own rules keep out of git gets no line and no word, unless git has it already", async () => {

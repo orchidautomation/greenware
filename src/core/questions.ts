@@ -595,7 +595,7 @@ function takeDefaults(f: Factory, ref: PlayRef, stale: (q: QuestionsFile) => voi
   assertNotRetired(play, "take answers");
   const q = loadQuestions(f, ref);
   // A segment, function, routine or search play has no Clarify stage, so it never has questions to default.
-  if (!q) throw new FactoryError(play.deliverable === "workflow" ? "This play has no questions." : `${refString(play)} has no questions: a ${play.deliverable.replace(/_/g, " ")} play has no Clarify stage.`);
+  if (!q) throw new FactoryError(missingFiles(f, play)?.message ?? (play.deliverable === "workflow" ? "This play has no questions." : `${refString(play)} has no questions: a ${play.deliverable.replace(/_/g, " ")} play has no Clarify stage.`));
   const again = rereading(f, ref);
   if (again) throw new QuestionChanged(`No default was taken. ${again}`);
   stale(q);
