@@ -91,14 +91,14 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││  Approving accepts this guess, which nobody confirmed: │
 │                                        ││    Buyer titles: VP+ in revenue ops and marketing (    │
 │                                        ││    decides: Which contacts match the buyer personas?)  │
-│                                        ││  Approving keeps these 5 answers, which you didn't     │
-│                                        ││  type:                                                 │
+│                                        ││  Approving keeps these 5 answers, defaults and the     │
+│                                        ││  agent's own:                                          │
 │                                        ││    Q1 Which hard ICP filters must every lookalike pass │
 │                                        ││    (geography, headcount band)? US + Canada, 50-1000   │
-│                                        ││    employees, B2B software (the default)               │
+│                                        ││    employees, B2B software (you accepted the default)  │
 │                                        ││    Q2 Should the workflow also add the seed account's  │
 │                                        ││    direct competitors as candidates? No (similar       │
-│                                        ││    companies only) (the default)                       │
+│                                        ││    companies only) (you accepted the default)          │
 │                                        ││    Q3 What marks an opportunity as closed-won?         │
 │                                        ││    Opportunity stage = Closed Won (client CLAUDE.md,   │
 │                                        ││    Systems) (the agent's answer)                       │
