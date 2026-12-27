@@ -9,7 +9,7 @@ import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { gateHash } from "../src/core/gates.ts";
-import { acceptAllDefaults } from "../src/core/questions.ts";
+import { acceptAllDefaults, loadQuestions, questionsPrint } from "../src/core/questions.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { canVouch, type TypedFlag } from "../src/core/typed-flags.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -80,8 +80,10 @@ test("the approval a refusal prints keeps every flag gw approve takes, one added
     expect(flagsOf(between(said, /To approve exactly [^:]*: /, ". To send it back"))).toEqual(sorted([...becomes(typed), ...(gate === "A" && !typed.some(([x]) => x === "expect") ? [asItIs(ref)] : []), ["as-is"]]));
     // Going back takes a stage's run too, so the other command keeps how this one was to go on, and that its words hold no secret.
     const back = flagsOf(/To send it back with your words: (gw reject .* --comment "Dana's list is right")\./.exec(said)![1]!).map(([name]) => name);
-    const shared = flagNames(SPECS.reject!).filter((name) => typed.some(([x]) => x === name));
+    // But not --expect: an approval's is the hash of the plan, and a rejection's the print of the questions.
+    const shared = flagNames(SPECS.reject!).filter((name) => name !== "expect" && typed.some(([x]) => x === name));
     expect(back).toEqual(expect.arrayContaining(shared));
+    expect(back).not.toContain("expect");
   };
   /** The code that says yes to reasons of the person's own, from the refusal that shows them back. */
   const confirmed = (gate: "A" | "B", flags: string) => /--expect [0-9a-f]{64} --confirm \w+/.exec(refusal(`gw approve ${REF} --gate ${gate} ${flags} --no-run`))![0];
@@ -189,6 +191,8 @@ test("a rejection or reopening gw prints in place of the refused one keeps its f
   };
   vague("reject", "A", "--to research --no-run --not-a-secret");
   vague("reject", "A", "--approve --as-is --detach");
+  const print = questionsPrint(loadQuestions(t.f, ref))!;
+  vague("reject", "A", `--to research --expect ${print}`);
   vague("reject", "A", "--json");
   // A limit approved unseen, with words it doesn't cover: the limit alone, or everything sent back.
   const limit = "Plan limit: cap 25 -> 10";
@@ -217,6 +221,9 @@ test("a rejection or reopening gw prints in place of the refused one keeps its f
   const elsewhere = paste(`gw reject ${REF} --gate A --comment "Cap the list at 10 companies" --no-run --not-a-secret`);
   expect(elsewhere.code).toBe(1);
   expect(flagsOf(/To change it: (gw .*)/.exec(elsewhere.err)![1]!)).toEqual(sorted([["gate", "B"], ["to", "plan"], ["comment", "Cap the list at 10 companies"], ["no-run"], ["not-a-secret"]]));
+  // Answers go back to Gate A, which asks again which questions they were read from.
+  const answers = refusal(`gw reject ${REF} --gate A --to research --expect ${print} --comment "Q1: US only" --no-run`);
+  expect(flagsOf(/ && (gw reopen .*)/.exec(answers)![1]!)).toEqual(sorted([["gate", "A"], ["expect", print], ["comment", "Q1: US only"], ["no-run"]]));
   // The review comes first, and showing it runs nothing.
   expect(nextLine(elsewhere.out)).toBe(`gw show ${REF}`);
   const reopened = refusal(`gw reopen ${REF} --gate B --comment "Cap the list at 10 companies" --detach`);
@@ -225,7 +232,7 @@ test("a rejection or reopening gw prints in place of the refused one keeps its f
 
   expect(paste(`gw stop ${REF} --comment "changing the plan"`).code).toBe(0);
   vague("reopen", "A", "--approve --as-is --no-run --not-a-secret");
-  vague("reopen", "A", "--detach");
+  vague("reopen", "A", `--detach --expect ${print}`);
   vague("reopen", "A", "--json");
   for (const command of ["reject", "reopen"]) expect([command, [...seen[command]!].sort()]).toEqual([command, flagNames(SPECS[command]!).sort()]);
 });

@@ -252,7 +252,7 @@ test("Gate B through the CLI: gw show, gw approve and gw doctor say it, and the 
   const said = /clients\/acme\/ledger\.jsonl has lost \d+ records of acme\/p-01: it says 0 credits spent/;
   expect(gw("show", "acme/p-01").all).toMatch(said);
   expect(gw("doctor").all).toMatch(said);
-  const approved = gw("approve", "acme/p-01", "--gate", "B", "--accept-unverified", "Accepted without confirmation on real records: A2", "--ack-no-standards", "--no-run", "--json");
+  const approved = gw("approve", "acme/p-01", "--gate", "B", "--ack-no-standards", "--no-run", "--json");
   expect(JSON.parse(approved.out)).toMatchObject({ ok: true, ledger: [expect.stringMatching(said)] });
   expect([approved.code, approved.all]).toEqual([0, expect.stringMatching(said)]);
   expect(readEvents(t.f, P).filter((e) => e.type === "gate.decided").at(-1)!.data).toMatchObject({ gate: "B", ledger: [expect.stringMatching(said)] });

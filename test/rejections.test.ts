@@ -89,7 +89,7 @@ test("a Gate A rejection to Research takes Qn lines as the person's own answers,
 test("gw show's way to change an assumed answer at Gate A is a rejection to Research", async () => {
   const ref = await atGateA();
   const { changeAssumed } = await import("../src/core/questions.ts");
-  expect(changeAssumed(loadPlay(t.f, ref), "Q1")).toBe('gw reject acme/rej --gate A --to research --comment "Q1: <your answer>"');
+  expect(changeAssumed(t.f, loadPlay(t.f, ref), "Q1")).toBe('gw reject acme/rej --gate A --to research --comment "Q1: <your answer>"');
   expect(nextStep(t.f, loadPlay(t.f, ref)).reason).toContain("--to research");
 });
 

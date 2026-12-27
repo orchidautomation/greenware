@@ -30,7 +30,7 @@ This play leans on standards more than any other. Set them before the idea, so C
 ```bash
 gw client standard acme customer.definition \
   --rule 'Active, paused and in-trial accounts are customers, including the Ledgerly and Paywise brands acquired in 2025' \
-  --impl "Account.Type in (Customer, Paused, Trial) OR Brand_Customer__c = true" \
+  --impl 'Account.Type in (Customer, Paused, Trial) OR Brand_Customer__c = true' \
   --golden 'companies:2077=excluded as customer (acquired brand)'
 
 gw client standard acme reach.company.exclude \

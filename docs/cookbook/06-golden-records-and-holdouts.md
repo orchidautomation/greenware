@@ -22,7 +22,7 @@ Add golden records to the standards where a mistake is expensive. Each one is an
 ```bash
 gw client standard acme customer.definition \
   --rule 'Active, paused and in-trial accounts are customers; churned over 12 months ago are not' \
-  --impl "Account.Type in (Customer, Paused, Trial)" \
+  --impl 'Account.Type in (Customer, Paused, Trial)' \
   --golden 'companies:1042=excluded as customer;companies:2077=excluded as customer (acquired sub-brand)'
 ```
 

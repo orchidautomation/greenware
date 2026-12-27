@@ -258,7 +258,8 @@ test("gate.warnings has every warning Gate A shows, whole, with the line it hang
   t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "gates" });
   await advance(t.f, ref, { runner: scripted });
-  answerQuestion(t.f, ref, "Q1", `Only Canada, ${"and only firms with a sales team, ".repeat(8)}please`);
+  const theirs = `Only Canada, ${"and only firms with a sales team, ".repeat(8)}please`;
+  answerQuestion(t.f, ref, "Q1", theirs);
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner: scripted });
   const dir = playDir(t.f, ref);
@@ -268,11 +269,14 @@ test("gate.warnings has every warning Gate A shows, whole, with the line it hang
   expect(missingWarnings(ref, "A")).toEqual([]);
   t.f.config.maxNewFieldsPerPlay = 0;
   const { summary, warnings } = showJson(t.f, loadPlay(t.f, ref)).gate!;
-  // What a yes accepts without a question is no warning on the list, so it is named here.
+  // What a yes accepts without a question is no warning on the list, so it is named here, whole as on the gate's list.
   expect(warnings.find((w) => w.startsWith("Approving also accepts: "))).toMatch(/over this factory's limit of 0: .*and the last word$/);
+  expect(nextStep(t.f, loadPlay(t.f, ref)).gate!.accepts.find((x) => x.kind === "field_budget")?.what).toContain(long);
   const mine = warnings.filter((w) => w.startsWith("Q1 you: Only Canada"));
   expect(mine.length).toBeGreaterThan(0);
   // Whoever explains the answer sees what was asked; the terminal's line stays as it was.
+  expect(summary.join("\n")).not.toContain(theirs);
+  for (const w of mine) expect(w).toContain(theirs);
   for (const w of mine) expect(w).toContain("(asked: Which hard ICP filters must every lookalike pass (geography, headcount band)?)");
   expect(summary.join("\n")).not.toContain("(asked:");
 

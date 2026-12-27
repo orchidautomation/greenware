@@ -24,8 +24,9 @@ import { buildsFunction, stageDef } from "./pipeline.ts";
 import { exportCommands, gateBWays, rebuildWithValues } from "./gate-b-ways.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
-import { assumedAnswers, loadQuestions, openQuestions } from "./questions.ts";
-import type { PlayState } from "./schemas.ts";
+import { assumedAnswers, expectFlag, loadQuestions, openQuestions } from "./questions.ts";
+import { BuildRecord, type PlayState } from "./schemas.ts";
+import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
 import { owedSummary, owedTodos } from "./owed.ts";
 import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.ts";
@@ -282,7 +283,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         action: "answer",
         command: `gw questions ${ref}`,
         needsHuman: true,
-        reason: `the user answers these; record their words with gw answer ${ref} Qn "…" (- accepts a default they chose)`,
+        reason: expectFlag(f, play) ? `the user answers these; record their words with gw answer ${ref} Qn --expect <print> "…" (- accepts a default they chose)` : `the user answers these; record their words with gw answer ${ref} Qn "…" (- accepts a default they chose)`,
       };
     }
     case "gate": {
@@ -344,7 +345,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         const list = gateAList(f, play);
         const accepts = acceptsNote(list);
         const assumed = assumedAnswers(loadQuestions(f, play)).length;
-        const assumedNote = assumed ? `, and the ${assumed} answer${assumed === 1 ? "" : "s"} Clarify assumed (gw show ${ref}); to change one: gw reject --gate A --to research --comment "Qn: <their answer>"` : "";
+        const assumedNote = assumed ? `, and the ${assumed} answer${assumed === 1 ? "" : "s"} Clarify assumed (gw show ${ref}); to change one: gw reject --gate A --to research --comment "Qn: <their answer>"${expectFlag(f, play)}` : "";
         // A table use is the person's call, use by use: the command carries a placeholder, never the planner's own list.
         const tables = (loadPrereqs(playDir(f, play))?.existingTables ?? []).filter((u) => !keptTables(f, play).includes(u));
         const tableFlags = tables.map((_, i) => ` --allow-table "<use ${i + 1}, only if the user approved it>"`).join("");
