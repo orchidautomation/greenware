@@ -57,12 +57,12 @@ const QUERY_START = /\b(?:count|select)\b[^\n"'`;()]*?\bfrom\s+(?:people|compani
 const LOOKS_LIKE_A_CUT = /\bexists\s*\(|\bfrom\s+(?:people|companies|opportunities|deals)\b/i;
 
 /** The queries in a code span or block: on their own, in JSON, or quoted in a command. */
-function queriesIn(code: string): string[] {
+function queriesIn(code: string, start = QUERY_START, looks = LOOKS_LIKE_A_CUT, skip?: (code: string, at: number) => boolean): string[] {
   try {
-    return strings(JSON.parse(code)).filter((x) => LOOKS_LIKE_A_CUT.test(x));
+    return strings(JSON.parse(code)).filter((x) => looks.test(x));
   } catch {}
-  const starts = [...code.matchAll(QUERY_START)].map((m) => m.index);
-  if (!starts.length) return LOOKS_LIKE_A_CUT.test(code) ? [code] : [];
+  const starts = [...code.matchAll(start)].map((m) => m.index).filter((at) => !skip?.(code, at));
+  if (!starts.length) return looks.test(code) ? [code] : [];
   return starts.map((at, i) => {
     const quote = code[at - 1];
     const rest = code.slice(at);
@@ -70,12 +70,16 @@ function queriesIn(code: string): string[] {
       const end = new RegExp(`(?<!\\\\)${quote}`).exec(rest);
       return (end ? rest.slice(0, end.index) : rest).replace(/\\(["'])/g, "$1");
     }
-    return rest.slice(0, (starts[i + 1] ?? code.length) - at).split(/;|\n\s*\n/)[0]!;
+    return rest.slice(0, (starts[i + 1] ?? code.length) - at).split(STATEMENT)[0]!;
   });
 }
+/** What ends a query in a block. One goes on after a blank line where its `where` stands there. */
+const STATEMENT = /;|\n\s*\n(?!\s*(?:where|and|or)\b)/i;
 
 const FENCED = /^[ \t]*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^[ \t]*\1[ \t]*$/gm;
 const withoutFences = (text: string) => text.replace(FENCED, "");
+/** What a section writes as code, in a block or a line. */
+const codeIn = (section: string): string[] => [...[...section.matchAll(FENCED)].map((m) => m[2]!), ...[...withoutFences(section).matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!)];
 /** The sections of plan.md that say what Build makes. */
 const RUNS = /^## (?:Audiences|Primitives|Build steps)\b/;
 
@@ -99,8 +103,7 @@ function cutsOf(dir: string): Written[] {
   }
   const suppressed = new Set(cuts.filter((x) => x.suppresses).map((x) => oneLine(x.text)));
   for (const section of planSections(dir)) {
-    const code = [...[...section.matchAll(FENCED)].map((m) => m[2]!), ...[...withoutFences(section).matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!)];
-    for (const text of code.flatMap(queriesIn)) cuts.push({ where: "plan.md", text, runs: RUNS.test(section), suppresses: suppressed.has(oneLine(text)) });
+    for (const text of codeIn(section).flatMap((x) => queriesIn(x))) cuts.push({ where: "plan.md", text, runs: RUNS.test(section), suppresses: suppressed.has(oneLine(text)) });
   }
   return cuts;
 }
@@ -358,6 +361,7 @@ function flagSays(g: Group, mark: Mark, told: ReadonlySet<string> = new Set(), a
     else if (is && changed && was) moved.push(v.value);
   }
   const approved = mark === "won" ? "the client's closed-won deals" : "the deals approved as won or lost";
+  if (again && now.truncated && !now.seen.some((v) => v.count > 0)) return [`whether ${name} fits ${approved} hasn't been counted in this Clay workspace yet`];
   const partly = all ? "" : ". Not every deal could be compared";
   if (!differs.length) return [`${name} fitted ${all ? "exactly " : ""}${approved} (counted ${dated(now.asOf)})${moved.length ? `, but ${valued(g, moved)} changed since approval` : ""}${partly}`];
   const fresh = differs.filter((x) => !told.has(x.value));
@@ -969,14 +973,25 @@ function comparesOn(text: string, { entityType, field }: Mapped): string[] {
   return cut.where ? testsThrough(cut.where, cut.entity).flatMap(({ test, entity, negated }) => (paths(test).some((p) => isField(p, entity, { entityType, id: field.id }) !== false) ? [`\`${asAsked(test, negated, 8)}\``] : [])) : [];
 }
 
-/** A line of a block that goes on with the query above it, not with the next command or line of code. */
-const GOES_ON = /\n(?!\s*(?:(?:and|or|not|where)\b|[()]))/i;
+/** Where a line of a block no longer goes on with the query above it, but is the next command or line of code. */
+const ENDS = /(?<!(?:[(,]|\b(?:and|or|not|where|in))[ \t]*)\n(?!\s*(?:(?:and|or|not|where)\b|[()]))/i;
 /** Clay's own search language names no columns: `select id from companies` in a plan is Snowflake's or Salesforce's, where `not in` is right. */
-const A_QUERY = /^\s*(?:count|select)\s+from\s+(?:people|companies|opportunities|deals)\b/i;
+const A_QUERY = /\b(?:count|select)\s+from\s+(?:people|person|contacts?|compan(?:y|ies)|accounts?|opportunit(?:y|ies)|deals?)\b/i;
+const EACH_QUERY = new RegExp(A_QUERY.source, "gi");
+/** `SELECT id, count FROM companies`: a column called count, in a statement that already began. */
+const isColumn = (code: string, at: number): boolean => !/["']/.test(code[at - 1] ?? "") && /\bselect\b(?!\s+from\b)/i.test(code.slice(0, at).split(STATEMENT).at(-1)!);
+/** The queries in Clay's own language that plan.md has Build run, each up to the line that is no longer part of it. */
+const queriesRun = (dir: string): string[] =>
+  planSections(dir).filter((x) => RUNS.test(x)).flatMap(codeIn).flatMap((code) => queriesIn(code, EACH_QUERY, A_QUERY, isColumn)).flatMap((text) => {
+    const start = [...text.matchAll(EACH_QUERY)].find((m) => !isColumn(text, m.index));
+    if (!start) return [];
+    const at = start.index + start[0].length;
+    return [text.slice(0, at) + text.slice(at).split(ENDS)[0]!];
+  });
 
 /** What live Clay refuses in the queries a play runs, each with the spelling it takes, so a plan is corrected before anybody approves it. */
 export function checkQuerySpelling(dir: string): string[] {
-  const all = cutsOf(dir).filter((x) => x.runs && (x.where !== "plan.md" || A_QUERY.test(x.text))).flatMap(({ where, text }) => refusedByClay(where === "plan.md" ? text.split(GOES_ON)[0]! : text).map((why) => `${where}: ${why}`));
+  const all = [...cutsOf(dir).filter((x) => x.where !== "plan.md"), ...queriesRun(dir).map((text) => ({ where: "plan.md", text }))].flatMap(({ where, text }) => refusedByClay(text).map((why) => `${where}: ${why}`));
   return [...new Set(all)];
 }
 

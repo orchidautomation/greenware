@@ -393,6 +393,12 @@ test("results that say they are complete but aren't of this approved search neve
     expect(p).toMatchObject({ status: "blocked" });
     expect(p.statusMessage).toContain("501 records are saved in deliverables/results.json");
   }
+  // Records taken out by hand: the play never finishes with fewer than were paid for without a word about the rest.
+  writeFileSync(file, JSON.stringify({ ...saved, records: saved.records.slice(0, 400) }));
+  const p = await retry();
+  expect(p).toMatchObject({ status: "blocked" });
+  expect(p.statusMessage).toContain("400 records are saved in deliverables/results.json, and gw's ledger has 2 pages of it, for up to 501 records already paid for");
+  expect(existsSync(join(dir, "published.json"))).toBe(false);
   expect(asked()).toEqual([1, 500]);
 }, 60_000);
 

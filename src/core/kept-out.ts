@@ -99,10 +99,8 @@ function decided(dir: string, paths: readonly string[], wait: number): Map<strin
   return new Map(paths.map((x, i) => [x, cells[4 * i] && cells[4 * i + 3] === x ? { file: cells[4 * i]!, line: cells[4 * i + 2]! } : null] as const));
 }
 
-/** What git makes of a play's files. */
+/** What git makes of a play's files: nothing in any of these when there is no git to ask, or no answer. */
 export interface GitSays {
-  /** False when there is no git to ask, or no answer: then the rest is empty. */
-  known: boolean;
   /** In the repository already: no ignore line takes those out. */
   had: Set<string>;
   /** Left out for another reason than the play folder's own .gitignore: the factory's says so, and a line here would neither be needed nor, once deleted, let the file in. */
@@ -113,11 +111,10 @@ export interface GitSays {
 
 /** Ask git about these files. One that it has already is in `had` alone. */
 export function gitSays(dir: string, files: readonly string[], wait = WAIT): GitSays {
-  const says: GitSays = { known: false, had: new Set(), anyway: new Set(), byHand: new Map() };
+  const says: GitSays = { had: new Set(), anyway: new Set(), byHand: new Map() };
   const prefix = files.length ? git(dir, wait, ["rev-parse", "--show-prefix"])?.replace(/\n$/, "") : null;
   const tracked = prefix ? git(dir, wait, ["ls-files", "-z", "--", ...files.map((x) => `:(literal)${x}`)]) : null;
   if (tracked === null) return says;
-  says.known = true;
   says.had = new Set(tracked.split("\0").filter(Boolean));
   const { above, kept, below } = read(dir);
   const mine = `${prefix}${IGNORE}`;

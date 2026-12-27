@@ -213,7 +213,7 @@ function getsOnly(body: Raw): string | undefined {
   return address === undefined || httpCall(plain, str(tool.actionKey)).does !== "reads" ? undefined : (lookupAddress(address, query, headers) ?? undefined);
 }
 
-type Finding = Omit<WriteStep, "name" | "id">;
+export type Finding = Omit<WriteStep, "name" | "id">;
 
 /** How the reason starts for a step with a wrongly named field. */
 export const CANT_READ = "is a step Greenware can't read";
@@ -248,6 +248,16 @@ function actionWrites(tool: string, nodeType: string, body: unknown): Finding | 
     return { why: `calls a web address (${shown}), and Greenware ${does === "reads" ? "can't prove that it only reads" : "can't tell what its settings make of the call"}`, kind: "unsure", what: `a web address (${shown})` };
   }
   return WRITE_WORDS.test(action) || LABELLED.has(id) ? { why: `writes or sends outside Clay (${action})`, kind: "sends", what } : { why: cantTellAction(pkg, action, tool), kind: "unsure", what };
+}
+
+/**
+ * What an action may do once live, by its key alone, for a plan that names it before a draft exists: judged as a draft's
+ * step with it is, by every package that has the key. Null when nobody knows the key; empty when it only reads.
+ */
+export function namedAction(key: string, twin = false): Finding[] | null {
+  const listed = packagesWith(key, twin);
+  if (!listed.length && !WRITE_WORDS.test(key) && !/(?:^|-)http(?:-|$)/.test(key)) return null;
+  return (listed.length ? listed : [""]).flatMap((pkg) => actionWrites(`clay_action:${pkg}/${key}`, "tool", undefined) ?? []);
 }
 
 /** Everything one step may write, empty when it is proven to write nothing. `inputs` gives the values the draft fixes on it. */
@@ -471,6 +481,37 @@ export function tableWrites(id: string, facts: DraftFacts, seen: readonly string
   if (!columns) return [...known, ...unproven(table, `, whose columns Greenware couldn't read in Clay${rows ? " to the end" : ""}${told}`, id, facts)];
   return [...known, ...(hides ? unproven(table, `, and ${hides}${told}`, id, facts) : [])];
 }
+
+/**
+ * Whether a function holds a waterfall, at any depth: Clay's estimate of one is the average of its providers, so a record
+ * can cost more. Null when Clay doesn't show enough to tell. Clay's docs don't say how a table keeps a waterfall; one tries
+ * several actions in turn, so a table with at most one action has none.
+ */
+export function holdsWaterfall(id: string, facts: DraftFacts, seen: readonly string[] = []): boolean | null {
+  if (seen.includes(id)) return false;
+  if (seen.length >= MAX_DEPTH) return null;
+  const inner: string[] = [];
+  let unsure = false;
+  if (/^wf_[A-Za-z0-9_-]+$/.test(id)) {
+    const graph = publishedGraph(id, facts);
+    if (!graph || graph === "failed") return null;
+    if (graph.nodes.some((n) => n.nodeType === "waterfall")) return true;
+    inner.push(...graph.nodes.flatMap((n) => functionsIn(nodeFacts(n).tools)));
+  } else {
+    const answer = /^t_[A-Za-z0-9_-]+$/.test(id) ? facts.read(["tables", "columns", "get", id]) : undefined;
+    if (!isRecord(answer) || !Array.isArray(answer.data) || !answer.data.length || !answer.data.every(isRecord)) return null;
+    const columns = (answer.data as Raw[]).filter((c) => c.type !== "source" && c.type !== "basic");
+    if (columns.some((c) => /waterfall/i.test(JSON.stringify([c.type, c.settings])))) return true;
+    unsure = !!str(answer.cursor) || answer.hasMore === true || answer.truncated === true || columns.filter((c) => c.type !== "formula").length > 1;
+    inner.push(...columns.flatMap((c) => calledBy(c, (nodeFacts({ nodeType: "tool", column: c }).tools ?? []).find((t) => FUNCTION.test(t)) ?? "")).filter((x) => !x.startsWith("c_") && x !== id));
+  }
+  const found = [...new Set(inner)].map((x) => holdsWaterfall(x, facts, [...seen, id]));
+  return found.includes(true) ? true : unsure || found.includes(null) ? null : false;
+}
+
+/** The ids of the functions among a step's tools, as nodeFacts records them. */
+export const functionsIn = (tools: readonly string[] | undefined): string[] =>
+  (tools ?? []).flatMap((tool) => { const m = FUNCTION.exec(tool); return m ? [(m[1] ?? m[2])!] : []; });
 
 /**
  * What an agent may do. Its tools are on its Claygent, never on the step (`clay claygents get --help`), and that command
@@ -1114,6 +1155,12 @@ function wayThrough(graph: unknown, start: readonly string[] | null, given: Give
   const led = walk(entries, () => true);
   const orphans = steps.map(idOf).filter((id) => !led.has(id));
   return { draft, steps, routes, blocked, run: (open) => walk([...starts, ...orphans], open), missing: (run) => [...run].some((id) => !byId.has(id) && !entries.has(id)) };
+}
+
+/** The steps a run of the whole draft gets to, by the values the draft fixes. Null when a step or a connection can't be read. */
+export function stepsRun(graph: unknown): Set<string> | null {
+  const way = wayThrough(graph, null, NOTHING_FIXED);
+  return way?.routes ? way.run((e) => !way.blocked(e)) : null;
 }
 
 /** The rules of a rules conditional; none for any other step. */

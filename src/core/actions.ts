@@ -1,7 +1,7 @@
 import { userInfo } from "node:os";
 import { clayReads, clayx, type ClayCallResult, errorEnvelope, lookAtPending, nameNow, notFound, type Readback, settlePending, WorkspaceSharedError } from "../clay/clayx.ts";
 import { DESTRUCTIVE_ACTIONS, ownedResources, personActionDenial } from "../clay/actions.ts";
-import { carryOut, followed, lateLine } from "../clay/answers.ts";
+import { carryOut, contradicted, followed, lateLine } from "../clay/answers.ts";
 import { classify } from "../clay/classes.ts";
 import { foundLine } from "../clay/made-by.ts";
 import { type FactoryResource, loadResources, markResourceRetired, workflowScope } from "../clay/resources.ts";
@@ -153,7 +153,6 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean, shown?: s
     const looks: { pending: FactoryResource; seen: Readback }[] = [];
     // The person's word comes first: carried out before Clay is read or changed, or stopped here. The preview only goes by it.
     const late = (confirm ? carryOut(f, client) : followed(f, client).late).filter((x) => x.resource.play === refString(ref));
-    for (const x of late) lines.push(`${lateLine(x)}.`);
     for (const { resource: r } of ownedResources(f, ref)) {
       if (!r.pending || r.retiredAt) continue;
       const found = lookAtPending(read, r);
@@ -181,7 +180,16 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean, shown?: s
     const names: string[] = [];
     let renamed: string | undefined;
     /** What nobody has confirmed to be this play's, as the person is told. */
-    const open: string[] = late.filter((x) => !x.resource.retiredAt).map((x) => `${lateLine(x)}.`);
+    const open: string[] = [];
+    for (const x of late) {
+      // It stays as it is, so the person has to find it in Clay, and to know whether it is running.
+      const r = x.resource;
+      const now = nameNow(clay, r, lists);
+      const shows = "name" in now ? `Clay shows it as "${plain(now.name)}"${now.state ? `, ${now.state} now` : ["field", "audience", "workflow"].includes(r.kind) ? "" : ", and doesn't say whether it runs"}.` : "gone" in now ? "Clay no longer lists it." : `Greenware couldn't read its name and state (${now.unread.replace(/\.$/, "")}), so look at it in Clay.`;
+      const line = `${lateLine(x)}. ${shows}`;
+      lines.push(line);
+      if (!r.retiredAt) open.push(line);
+    }
     /** ` (Tier)`: its name in Clay. `changes`: this retires it, so it must be read. */
     const called = (r: FactoryResource, changes = false): string => {
       const now = nameNow(clay, r, lists);
@@ -199,7 +207,8 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean, shown?: s
     if (done) lines.push(`Already retired: ${done} resource(s).`);
     for (const { resource: r, keep } of resources) {
       if (r.retiredAt) continue;
-      const judged = ownJudgment(f, ref.client, r) ?? (taking.includes(r) && !r.fromCall ? `Greenware judges ${r.kind} ${r.id} to be this play's own from its name and the time it was created. If it isn't, give it another name in Clay before you confirm.` : null);
+      const against = contradicted(f, client, r);
+      const judged = against ? `${against}. Look at it in Clay before you confirm.` : ownJudgment(f, ref.client, r) ?? (taking.includes(r) && !r.fromCall ? `Greenware judges ${r.kind} ${r.id} to be this play's own from its name and the time it was created. If it isn't, give it another name in Clay before you confirm.` : null);
       if (judged) open.push(judged);
       if (judged && !confirm) lines.push(judged);
       if (keep) lines.push(`Keep ${r.kind} ${r.id}${called(r)}: ${keep}.`);

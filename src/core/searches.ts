@@ -177,15 +177,16 @@ function readJournal(f: Factory, ref: PlayRef): { at: Journal | null; unknown?: 
 
 /**
  * The record of a search whose every page is saved, made again from results.json and the ledger: only when both are of
- * one search, asked for after this approval, and results.json answers what was approved and says why it was complete.
+ * one search, asked for after this approval, and results.json answers what was approved, says why it was complete and
+ * holds as many records as it says it does.
  */
 function allSaved(f: Factory, ref: PlayRef, file: string, pages: readonly { args: string[]; ts: string }[]): Journal | null {
   try {
     const approval = loadApproval(f, loadPlay(f, ref), "A");
     const { contract } = readContract(playDir(f, ref));
-    const saved = readJson(file, Results.extend({ query: z.string(), entityType: z.string(), maxResults: z.number(), mayBeMissing: z.number().int().nonnegative().default(0), paidNotHere: z.number().int().nonnegative().default(0) }));
+    const saved = readJson(file, Results.extend({ query: z.string(), entityType: z.string(), maxResults: z.number(), count: z.number(), mayBeMissing: z.number().int().nonnegative().default(0), paidNotHere: z.number().int().nonnegative().default(0) }));
     const cap = Math.min(contract.maxResults, f.config.maxSearchResultsPerPlay);
-    const same = saved.query === contract.query && saved.entityType === contract.entityType && saved.maxResults === cap;
+    const same = saved.query === contract.query && saved.entityType === contract.entityType && saved.maxResults === cap && saved.count === saved.records.length;
     if (!approval || !same || [UNFINISHED, "error"].includes(saved.stoppedBecause)) return null;
     if (!pages.length || !pages.every((c) => c.args[3] === saved.searchId && c.ts >= approval.at)) return null;
     return { review: approval.artifactHash, approvedAt: approval.at, searchId: saved.searchId, paged: saved.records.length + saved.paidNotHere, lost: saved.mayBeMissing };

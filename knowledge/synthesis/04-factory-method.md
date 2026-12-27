@@ -749,7 +749,7 @@ Gold lives in `vault/<slug>/`. The pack is the agent's whole world for that clie
 ```
 git worktree add ../plays/acme-lookalikes-2026-11 -b play/acme/lookalikes-2026-11
 ```
-Each stage is its own short session, and artifacts are committed at every stage boundary (Anthropic's commit-progress practice). Short sessions also keep Entire checkpoints small. A multi-day play should never be one long transcript.
+Each stage is its own short session. A person commits the artifacts at milestones, such as an approved gate; Greenware doesn't commit them. Short sessions also keep Entire checkpoints small. A multi-day play should never be one long transcript.
 
 **Linear as the queue.** The issue states map to factory stages:
 

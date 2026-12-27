@@ -285,7 +285,7 @@ function path(f: Factory, clientId: string): string {
 /** The client's standards, `[]` when it has none. A file that can't be read throws a ClientFileError, never `[]`. */
 export function loadStandards(f: Factory, clientId: string): Standard[] {
   const p = path(f, clientId);
-  return existsSync(p) ? parseClientJson(readFile(p), File, clientId, "standards.json").standards : [];
+  return existsSync(p) ? parseClientJson(withoutCount(readFile(p)), File, clientId, "standards.json").standards : [];
 }
 
 /** The client a play folder (`plays/<client>/<play>`) belongs to, for a message about its snapshot. */
@@ -295,7 +295,7 @@ export const clientOfPlay = (dir: string): string => basename(dirname(resolve(di
 export function standardsIn(dir: string): Standard[] {
   const p = join(dir, ".greenware", "context", "client", "standards.json");
   // The snapshot is a copy: the file to fix is the client's own, which the next run copies again.
-  return existsSync(p) ? parseClientJson(readFileSync(p, "utf8"), File, clientOfPlay(dir), "standards.json").standards : [];
+  return existsSync(p) ? parseClientJson(withoutCount(readFileSync(p, "utf8")), File, clientOfPlay(dir), "standards.json").standards : [];
 }
 
 /** Parse "companies:123=excluded as customer" (repeatable on the CLI). */
@@ -331,7 +331,14 @@ export function parseWriteSwitch(spec: string): WriteSwitch {
 export const ICP_FILTER = "Filter on companies: `";
 /** What a standard already said about applying its rule, kept after the filter. */
 export const ICP_HOW = "Also apply, as set before: ";
-const GENERATED = new RegExp(`^${ICP_FILTER}[^\`]*\`; the same as a query: \`[^\`]*\`\\. [\\d,]+ compan(?:y|ies) on \\d{4}-\\d\\d-\\d\\d\\.\\s*(?:${ICP_HOW})?`);
+const FILTER = `${ICP_FILTER}[^\`]*\`; the same as a query: \`[^\`]*\`\\.`;
+const GENERATED = new RegExp(`^${FILTER}\\s*(?:${ICP_HOW})?`);
+const COUNTED = new RegExp(`(${FILTER}) [\\d,]+ compan(?:y|ies) on \\d{4}-\\d\\d-\\d\\d\\.`, "g");
+/**
+ * A standards file without the number of companies an older gw wrote after the profile's filter. The number is of the Clay
+ * workspace and the day it was counted in, and a rule holds in any (ORCHID-798), so nothing reads it or compares by it.
+ */
+export const withoutCount = (text: string): string => text.replace(COUNTED, "$1");
 /** How a standard says to apply its rule, without the filter gw wrote there. */
 export const howToApply = (implementation: string): string => implementation.replace(GENERATED, "").trim();
 
