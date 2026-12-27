@@ -23,7 +23,7 @@ import { section } from "./validate.ts";
  * are the steps', so nobody has to translate a status code or a step's name.
  */
 export interface WriteSaid {
-  /** The step's name in the plan or in the draft. */
+  /** The step's name in the plan or in the draft. "" for the line that says what the list can't. */
   step: string;
   /** `Marks the company as awaiting AE review (Write to Audiences: held:pending_ae_review)`. */
   says: string;
@@ -126,7 +126,7 @@ const sameStep = (a: string, b: string) => {
   return [...wordsIn(a)].some((w) => of.has(w));
 };
 
-type Kind = "audiences" | "task" | "message" | "outside" | "web" | "function";
+type Kind = "audiences" | "task" | "message" | "outside" | "web" | "function" | "agent";
 /** The action a tool step names, when it writes: `clay_action pkg_salesforce / create-task`. */
 function actionIn(text: string): { key: string; kind: Kind } | null {
   for (const [quoted] of oneLine(text).matchAll(/`[^`]+`/g)) {
@@ -142,6 +142,11 @@ function actionIn(text: string): { key: string; kind: Kind } | null {
 }
 /** The name a numbered step gives itself, after its type and what is in brackets there: ``Tool (…): `Create AE task`; …``. */
 const nameOf = (item: PlanNode): string | undefined => /`([^`$]+)`/.exec(oneLine(item.text).replace(/\([^)]*\)/g, ""))?.[1];
+/** What a step without a name of its own is called: its first words, after a type that says only what kind it is. */
+const unnamed = ({ text }: PlanNode): string => {
+  const [first = "", second] = text.split(/[.;:]\s/);
+  return second && /^[\w ]+\([^)]*\)$/.test(first.trim()) ? second : first;
+};
 const WRITE_VERB = "(?:writes?|saves?|stores?|sends?|posts?|emails|messages|notif(?:y|ies)|updates?|upserts?|syncs|push(?:es)?|enrolls?|deletes?|logs?|creates? (?:an? |the |one )?(?:[\\w-]+ )?(?:task|record|lead|contact|account|deal|opportunity|ticket|note|message|event|row))";
 const WRITES = new RegExp(`\\b${WRITE_VERB}\\b`, "i");
 /** What a text says is not written: "no external writes", "doesn't write or send", "posts nothing". Only that is left out, so what the same sentence does say still counts. */
@@ -164,12 +169,19 @@ function webCall(item: PlanNode): { to: string; does: "sends" | "deletes" | "uns
   return { to, does: saysWrites(text).length ? "sends" : "unsaid" };
 }
 
+/** Whether a planned step is an agent the plan gives tools. */
+const hasTools = (text: string): boolean => nodeKind(text) === "agent" && /\b(?:tools?|MCP)\b/i.test(oneLine(text).replace(/\b(?:no|without)(?: any)? (?:tools?|MCP)\b/gi, ""));
+/** Whether a text says for itself that a step only reads. */
+const saysReads = (text: string): boolean => /\b(?:read-only|only reads)\b/i.test(text) || (oneLine(text).match(DENIED) ?? []).length > 0;
+const UNSAID = "the plan doesn't say whether it only reads";
+
 /** Whether a planned step calls a function. */
 const callsFunction = (text: string): boolean => nodeKind(text) === "function_call" || (nodeKind(text) === "tool" && /\bclay_function\b/.test(text.split(";")[0]!));
 
 function kindOf(item: PlanNode): Kind | null {
   const kind = nodeKind(item.text);
   if (callsFunction(item.text)) return "function";
+  if (hasTools(item.text)) return "agent";
   if (webCall(item)) return "web";
   if (kind === "audiences") return /^\W*look up/i.test(item.text) ? null : "audiences";
   return kind === "rep_task" ? "task" : kind === "message" ? "message" : kind === "tool" ? (actionIn(item.text)?.kind ?? null) : null;
@@ -191,7 +203,7 @@ function plannedWrites(f: Factory, play: PlayRef): WriteSaid[] {
   const taken = new Set<PlanNode>();
   const reuse = plan.split("\n").filter((line) => /^\s*\|/.test(line));
   const switches = new Set(declaredWriteSwitches(dir).map((w) => w.function));
-  /** What the plan says a function writes or sends, by its step and its row under "Function reuse", or null when it says nothing of that. */
+  /** What a function writes or sends, by the plan's words in its step and its row under "Function reuse", or that the plan doesn't say. Null when it says that it only reads. */
   const functionSaid = (name: string, item?: PlanNode): string | null => {
     const text = `${name}\n${item?.text ?? ""}`;
     const called = (item && nameOf(item)) ?? name;
@@ -200,16 +212,21 @@ function plannedWrites(f: Factory, play: PlayRef): WriteSaid[] {
     const own = [...saysWrites((item?.text ?? "").split(/[;.]\s/).slice(1).join(". ")), ...rows.flatMap(saysWrites)];
     if (own.length) return `Calls a function that writes or sends. The plan says: ${[...new Set(own)].join("; ")}`;
     if ([...switches].some((id) => text.includes(id)) || WRITE_WORDS.test(called.toLowerCase().replace(/[^a-z0-9]+/g, "-"))) return "Calls a function that writes or sends";
-    return null;
+    return saysReads([item?.text ?? "", ...rows].join("\n")) ? null : `Calls a function, and ${UNSAID}`;
   };
   const does = (kind: Kind, name: string, item?: PlanNode): WriteSaid | null => {
     if (kind === "function") {
       const says = functionSaid(name, item);
       return says === null ? null : said(name, says);
     }
+    if (kind === "agent") {
+      const own = saysWrites(item!.text.split(/[;.]\s/).slice(1).join(". "));
+      if (own.length) return said(name, `Runs an agent with tools that writes or sends. The plan says: ${own.join("; ")}`);
+      return saysReads(item!.text) ? null : said(name, `Runs an agent with tools, and ${UNSAID}`);
+    }
     if (kind === "web") {
       const { to, does: how } = webCall(item!)!;
-      return said(name, how === "sends" ? `Sends data to ${to}` : how === "deletes" ? `Deletes something at ${to}` : `Calls ${to}, and the plan doesn't say whether it only reads`);
+      return said(name, how === "sends" ? `Sends data to ${to}` : how === "deletes" ? `Deletes something at ${to}` : `Calls ${to}, and ${UNSAID}`);
     }
     if (kind === "task") return said(name, TASK);
     if (kind === "message") return said(name, MESSAGE);
@@ -237,7 +254,7 @@ function plannedWrites(f: Factory, play: PlayRef): WriteSaid[] {
   for (const item of items) {
     const kind = taken.has(item) ? null : kindOf(item);
     if (!kind || (kindsTold.get(kind) ?? []).some((name) => sameStep(name, item.text))) continue;
-    tell(does(kind, oneLine(nameOf(item) ?? item.text.split(/[.;:]\s/)[0]!).slice(0, 80), item));
+    tell(does(kind, oneLine(nameOf(item) ?? unnamed(item)).slice(0, 80), item));
   }
   return out;
 }
@@ -251,8 +268,16 @@ function specWrites(f: Factory, play: PlayRef): WriteSaid[] {
   return [...new Set(told)].map((x) => said("the function", `Writes or sends. The spec says: ${x}`));
 }
 
-/** Every step that writes or sends, for the gate the play is at, each as one sentence ready to be read out. */
+/**
+ * What a list read from an agent's words can't promise. Always there before the build, so "nothing listed" never reads as
+ * "nothing is written": no list of words finds every way to say that a step sends something.
+ */
+const mayMiss = (what: string): WriteSaid => ({ step: "", says: `This list is read from the words of the ${what} and can miss a step that writes or sends. A step that isn't on it may still do so.` });
+
+/** Every step that writes or sends, for the gate the play is at, each as one sentence ready to be read out. At Gate A the last line says what the list can miss. */
 export function writesSaid(f: Factory, play: PlayState, gate: "A" | "B", opened?: DraftSteps): WriteSaid[] {
-  if (buildsFunction(play.deliverable)) return gate === "A" ? specWrites(f, play) : builtWrites(f, play, opened);
-  return play.deliverable !== "workflow" ? [] : gate === "A" ? plannedWrites(f, play) : builtWrites(f, play, opened);
+  if (gate === "B") return play.deliverable === "workflow" || buildsFunction(play.deliverable) ? builtWrites(f, play, opened) : [];
+  if (play.deliverable === "workflow") return [...plannedWrites(f, play), mayMiss("plan")];
+  // A segment's or a one-off search's spec has no steps to list: approving saves the audience, or runs the search.
+  return [...(buildsFunction(play.deliverable) ? specWrites(f, play) : []), mayMiss("spec")];
 }

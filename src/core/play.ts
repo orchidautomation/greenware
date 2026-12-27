@@ -8,7 +8,7 @@ import { workspaceDoubt } from "./onboard.ts";
 import { ensureSigningKey, hasFactorySecret, secretHelp, secretHint, verifyRecord } from "./integrity.ts";
 import { listed, printable } from "./printable.ts";
 import { hideEvent, hideInState } from "./private-data.ts";
-import { holdsOnlyKeys, isPlaceholder, WordsError } from "./reasons.ts";
+import { holdsBlank, holdsOnlyKeys, isPlaceholder, WordsError } from "./reasons.ts";
 import { holdsSecret, NOT_A_SECRET, plain, refuseSecrets, shownBack } from "./secrets.ts";
 import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
 
@@ -252,6 +252,8 @@ export function playSlug(idea: string, max = 40): string {
 export function checkIdea(idea: string, client = "<client>", opts: { notASecret?: boolean } = {}): void {
   refuseSecrets(idea, "This idea", { notASecret: opts.notASecret, goOn: `gw idea ${client} - ${NOT_A_SECRET}` });
   if (!holdsOnlyKeys(idea) && isPlaceholder(idea)) throw new WordsError(`${printable(idea)} is a blank to fill in, not an idea, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
+  const blank = holdsBlank(idea);
+  if (blank) throw new WordsError(`This idea still has the blank ${printable(blank)} in it, so nothing was started. Put your own words there.\nnext: gw idea ${client} "<raw idea>"`);
   if (holdsOnlyKeys(idea) || !/[\p{L}\p{N}]/u.test(idea)) throw new WordsError(`An idea needs words; ${idea.trim() ? "this one has no letters or numbers" : "this one is empty"}, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
 }
 

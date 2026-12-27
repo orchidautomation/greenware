@@ -207,12 +207,19 @@ const besideAnswers = (words: string): string[] => words.split("\n").flatMap((li
   return own ? [own] : [];
 });
 
-/** What the questions these words answer ask now. All of the play's when it asks none of those any more. */
+/** The questions these words answer, as they are now. All of the play's when it asks none of those any more. */
+function toRead(q: QuestionsFile | null, words: string): Question[] {
+  const named = new Set(rulingAnswers(words).answers.map((a) => a.id));
+  const asked = (q?.questions ?? []).filter((x) => named.has(x.id));
+  return asked.length ? asked : (q?.questions ?? []);
+}
+
+/** What they ask now. */
 function askedNow(q: QuestionsFile | null, words: string, never: readonly Question[] = []): string {
   const named = new Set(rulingAnswers(words).answers.map((a) => a.id));
   const asked = (q?.questions ?? []).filter((x) => named.has(x.id));
   const gone = [...named].filter((id) => !asked.some((x) => x.id === id));
-  return [...(gone.length ? [`It has no ${gone.join(" or ")} now`] : []), ...(asked.length ? asked : (q?.questions ?? [])).map((x) => whatItAsks(x, !never.some((n) => n.id === x.id)))].join(". ");
+  return [...(gone.length ? [`It has no ${gone.join(" or ")} now`] : []), ...toRead(q, words).map((x) => whatItAsks(x, !never.some((n) => n.id === x.id)))].join(". ");
 }
 
 /**
@@ -228,6 +235,18 @@ export function wordsAgain(f: Factory, ref: PlayRef, words: string, from?: ReadF
   // A print somebody sent for a play read once is kept as they typed it.
   if (!expect || current) return { words, expect: expect || (current && from.named ? ` --expect ${from.print}` : ""), asks: "", beside: words };
   return { words: answersBlank(words), expect, asks: askedNow(q, words), beside: besideAnswers(splitAdvice(words).words).join("; ") };
+}
+
+/**
+ * Words kept from a refused rejection, for a box that opens again and will send the questions' print as it is now
+ * (`print`: as they read when the words were typed). Once the questions changed, an answer in them is left to write again,
+ * whatever refused it: it was given to a question that may ask something else now. `asks` says what they ask, for the
+ * screen to show, and `asked` are the questions it then has shown. Null when the words hold as they are.
+ */
+export function keptWords(f: Factory, ref: PlayRef, words: string, print: string | null): { words: string; asks: string; asked: Question[] } | null {
+  const q = loadQuestions(f, ref);
+  if (questionsPrint(q) === print || !rulingAnswers(words).answers.length) return null;
+  return { words: answersBlank(words), asks: askedNow(q, words), asked: toRead(q, words) };
 }
 
 /**
@@ -358,7 +377,8 @@ function readAnswer(f: Factory, ref: PlayRef, q: Question, typed: string): { ans
  * questions they read them from. Answers whose questions aren't known are left to write again (wordsAgain).
  */
 export function changeCommand(f: Factory, play: PlayState, words = "<what to change>", opts: { answers?: boolean; running?: boolean; typed?: readonly TypedFlag[]; from?: ReadFrom } = {}): string {
-  const again = opts.answers ? wordsAgain(f, play, words, opts.from) : { words, expect: "", asks: "" };
+  // A new play has questions of its own, so the words go into its idea as the person typed them, never a blank in their place.
+  const again = opts.answers && play.status !== "done" ? wordsAgain(f, play, words, opts.from) : { words, expect: "", asks: "" };
   return `${changeWith(play, again.words, again.expect, opts)}${again.asks ? `. ${again.asks}` : ""}`;
 }
 function changeWith(play: PlayState, words: string, read: string, opts: { answers?: boolean; running?: boolean; typed?: readonly TypedFlag[] }): string {
