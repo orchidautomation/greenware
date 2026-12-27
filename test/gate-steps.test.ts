@@ -1,6 +1,7 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { spentRecordPath } from "../src/core/spent-record.ts";
 import { ClayTwin, outsideCallsPath, twinCatalog } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
 import { decideGate, reviewGate } from "../src/core/gates.ts";
@@ -219,7 +220,8 @@ test("a play an older gw brought to Gate B: a harmless function it couldn't judg
       delete at.judged;
     }
   });
-  // It kept no reading of the draft either.
+  // It kept no copy of the play's records, and no reading of the draft either.
+  rmSync(spentRecordPath(t.f, ref));
   rmSync(join(playDir(t.f, ref), ".greenware", "gate-review.json"));
   expect(opened(ref)).toEqual([SAVES]);
   addColumn("Post it", "slack-send-message");

@@ -859,7 +859,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
       ...(play.deliverable === "workflow" && cuts.problem ? [cuts.problem] : []),
     ];
     return {
-      gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play.client), others, missing, idea: play.idea, reading: currentReading(f, play), people: play.deliverable === "workflow" ? peopleOf(dir, cuts.cuts) : [], isFunction: buildsFunction(play.deliverable), report: gateBReport(f, play, opened?.steps), goLive: goLiveOf(dir), measured: measuredCredits(f, play), planned: plan?.outside ?? [],
+      gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play), others, missing, idea: play.idea, reading: currentReading(f, play), people: play.deliverable === "workflow" ? peopleOf(dir, cuts.cuts) : [], isFunction: buildsFunction(play.deliverable), report: gateBReport(f, play, opened?.steps), goLive: goLiveOf(dir), measured: measuredCredits(f, play), planned: plan?.outside ?? [],
       cost: { measured: measuredLine(f, play), spent: spentLine(f, play), others: othersLine(f, play), signals: signalPrices(f, play, "B"), estimate: estimated && estimated.source === "draft" ? creditsShort(estimated) : null },
       siblings: play.deliverable === "workflow" ? recordedLiveSiblings(f, play) : [],
       overCap: costCapWarnings(f, play),
@@ -895,7 +895,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     // gateACreates says that prereqs.json can't be read
   }
   return {
-    gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play.client), others, missing: cuts.problem ? [cuts.problem] : [], idea: play.idea, reading: currentReading(f, play), plan: play.deliverable === "workflow" ? planShape(dir) : null, workflow: play.deliverable === "workflow", runs: runsOf(play),
+    gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play), others, missing: cuts.problem ? [cuts.problem] : [], idea: play.idea, reading: currentReading(f, play), plan: play.deliverable === "workflow" ? planShape(dir) : null, workflow: play.deliverable === "workflow", runs: runsOf(play),
     sends: readPlanSends(f, play), counts: cuts.cuts,
     cost: estimate ? { ...estimate, ...base } : { perRun: null, ...base },
     goLive: goLiveOf(dir), words: [...partOf(dir, "spec.md", "Goal", "The goal, as spec.md writes it"), ...partOf(dir, "plan.md", "Cost estimate", "The planner's notes on cost (plan.md)")],

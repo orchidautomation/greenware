@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
 import { injectFault, loadTwinConfig } from "../src/clay/twin-faults.ts";
@@ -9,6 +9,7 @@ import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { ledgerPath, readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { ledgerSince, markLedger } from "../src/core/ledger-mark.ts";
+import { spentRecordPath } from "../src/core/spent-record.ts";
 import { hostName } from "../src/core/lease.ts";
 import type { Passing } from "../src/core/passing.ts";
 import { createPlay, listPlays, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
@@ -243,7 +244,7 @@ test("one bad play folder leaves the other waiting plays their background proces
   expect((JSON.parse(out) as { results: object[] }).results).toContainEqual(expect.objectContaining({ ref: `acme/${bad!.id}`, ok: false }));
 });
 
-test("gw killed after Clay held the publish and before that was on record: no second request, and a person's answer lets it go on", async () => {
+for (const copied of [false, true]) test(`gw killed after Clay held the publish${copied ? ", and only the play's own copy has that answer: still" : " and before that was on record:"} no second request, and a person's answer lets it go on`, async () => {
   await atBuild();
   expect((await advance(t.f, P, { runner: scripted() })).stage).toBe("gate_b");
   decideShown(t.f, P, { gate: "B", decision: "approved", ackNoStandards: true });
@@ -263,11 +264,12 @@ clayx(["workflows", "publish", "${wf}", "--no-launch-sequences", "--name", "gree
 process.kill(process.pid, "SIGKILL");
 `);
   Bun.spawnSync([process.execPath, killed, t.f.root], { env: { ...process.env, GW_HOME: t.f.root, GW_TWIN_PUBLISH_APPROVAL: "1" } });
-  // The kill came a moment earlier: Clay's answer never reached the ledger.
+  // The kill came a moment earlier: Clay's answer never reached the ledger, or the ledger has lost it since.
   const path = ledgerPath(t.f, "acme");
   const lines = readFileSync(path, "utf8").trimEnd().split("\n");
   expect(JSON.parse(lines.at(-1)!)).toMatchObject({ code: "approval_required" });
   writeFileSync(path, `${lines.slice(0, -1).join("\n")}\n`);
+  if (!copied) rmSync(spentRecordPath(t.f, P));
   process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
   const requests = () => Object.values(loadTwinConfig(t.f.root).requests).length;
   const before = requests();
@@ -278,6 +280,7 @@ process.kill(process.pid, "SIGKILL");
   expect(sent()).toBe(1);
   expect(requests()).toBe(before);
   expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+  if (copied) return expect(play.statusMessage).toContain("Clay holds the publish for approval, so nothing is sent again by itself");
   const callId = readLedger(t.f, "acme").interrupted[0]!.callId;
   expect(play.statusMessage).toContain(`gw client resolve-call acme ${callId}`);
   // The person looked, declined it in Clay and said so.
