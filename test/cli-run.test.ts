@@ -205,7 +205,7 @@ test("answer says what's still open, and the gate's next step is the user's deci
   expect(json(gw("questions", ref, "--json").out).questions[0].answer).toBe(words);
   const last = gw("answer", ref, "Q2", "AEs in Salesforce", "--json");
   const r = json(last.out);
-  expect(r).toMatchObject({ command: "answer", recorded: ["Q2"], open: [], words: "AEs in Salesforce", to: { stage: "gate_a", status: "gate" } });
+  expect(r).toMatchObject({ command: "answer", recorded: ["Q2"], open: [], words: { answer: "AEs in Salesforce" }, to: { stage: "gate_a", status: "gate" } });
   // Q2 was answered in the person's own words, so Clarify's second round follows up on it first.
   expect(r.ran.map((x: { stage: string }) => x.stage)).toEqual(["clarify", "research", "spec", "plan"]);
   expect(r.next).toMatchObject({ action: "approve_gate", command: `gw approve ${ref} --gate A --waive-gold "<the user's reason>"`, needsHuman: true });

@@ -372,7 +372,7 @@ test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one go
   expect(ruled.out).toContain("is manual (needs you) at Audit");
   expect(gw("show", "acme/p-01").out.replace(/\n +|\n/g, " ")).toContain("needs a human: F2: [safety] budget counts data credits only (raised on an earlier draft and still unruled)");
   const accepted = gw("accept", "acme/p-01", "--comment", "Data credits only is fine");
-  expect(accepted.out).toContain("✓ Recorded your ruling on acme/p-01: accepted F2 as it is");
+  expect(accepted.out).toContain("✓ Recorded your ruling on acme/p-01: accepted F2 as it is\n  comment: Data credits only is fine\n");
   expect(accepted.out).toContain("is at Gate B");
   const gateB = { out: gw("show", "acme/p-01").out.replace(/\n +/g, " ") }; // show wraps long lines
   // F1 was sent to Build and the run after it raised nothing new; F2 was accepted on the draft Gate B approves.

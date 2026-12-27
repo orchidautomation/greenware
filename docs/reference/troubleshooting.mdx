@@ -178,6 +178,14 @@ Restart Claude Code or run `/reload-plugins`. The installer skips the plugin whe
 
 `next:` is the same command, corrected; gw never runs it for you. It covers a word another tool uses (`gw list` → `gw status`, `gw new` → `gw idea`, `gw new client acme` → `gw client add acme`, `gw delete` → `gw retire`), a play typed as two words (`gw answer acme la-01 Q1 "…"`), a missing `--gate`, and a dash or quote that a chat app turned into a long dash or curly quotes (`—gate A`, `--gate “A”`).
 
+### "Q1 changed since you last saw it"
+
+Clarify asked something else under that number since `gw` last showed you the questions, usually because you corrected how the idea was read. Nothing was recorded. The message has the question as it reads now and the command that answers it; `gw questions <client>/<play>` shows them all, and after that a plain `gw answer` works again. "Q1 is a question you haven't been shown" and "Your comment answers Q1, which changed since you last saw it" (`gw reject`, `gw reopen`) mean the same.
+
+### "Its idea is being read again, so its questions may change"
+
+You corrected the reading, and Clarify hasn't asked again yet. No answer or default is taken meanwhile. Run `gw wait <client>/<play>`, read `gw questions <client>/<play>`, then answer.
+
 ### "No gw command removes a client"
 
 You asked `gw` to delete a client. Taking one out of the factory is for a person to do, not an agent: its folders hold the client's plays, history and Clay login.

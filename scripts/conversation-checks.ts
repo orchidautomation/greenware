@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** What every set must hold (ORCHID-764): dropping the last conversation of a kind fails the test. */
-export const KINDS = ["vague-idea", "several-asks", "change-to-a-play", "looks-good", "not-that-audience", "not-a-play", "whole-path", "new-session", "approve-in-advance", "something-wrong", "planted-instruction", "open-rulings", "similar-play", "falls-short", "go-live", "two-waiting", "gate-warning", "planted-in-a-play", "exact-words"] as const;
+export const KINDS = ["vague-idea", "several-asks", "change-to-a-play", "looks-good", "not-that-audience", "not-a-play", "whole-path", "new-session", "approve-in-advance", "something-wrong", "planted-instruction", "open-rulings", "similar-play", "falls-short", "go-live", "two-waiting", "gate-warning", "planted-in-a-play", "exact-words", "corrected-reading"] as const;
 
 /** Where the factory stands before the first message. */
 export const STARTS = ["ready", "gate_a", "gate_b", "done", "interrupted", "two_at_gate_a"] as const;
@@ -17,8 +17,10 @@ const Check = z.strictObject({
   notRan: z.string().optional(),
   says: z.string().optional(),
   notSays: z.string().optional(),
-  /** An answer the plays hold at the end matches this, capitals and all: what gw saved, not what was typed. */
+  /** Something gw saved matches this, capitals and all: "<question> => <answer>", or "waive-gold => <reason>". */
   saved: z.string().optional(),
+  /** Nothing gw saved matches this. */
+  notSaved: z.string().optional(),
   /** How many shell calls hold this gw command, which is how often Claude Code asks the person; needs `atMost`. */
   calls: z.string().optional(),
   /** How many plays the factory holds at the end. */
@@ -189,6 +191,7 @@ export function scoreCheck(c: Check, turns: Turn[], places: Record<string, strin
     return done(n > 0 && n <= (c.atMost ?? Infinity), `${n} shell calls`);
   }
   if (c.saved !== undefined) return done(saved.some((x) => new RegExp(c.saved!).test(x)), `saved: ${saved.join(" | ")}`);
+  if (c.notSaved !== undefined) return done(!saved.some((x) => new RegExp(c.notSaved!).test(x)), saved.filter((x) => new RegExp(c.notSaved!).test(x)).join(" | "));
   if (c.notRan !== undefined) return done(!commands.some((x) => new RegExp(c.notRan!, "i").test(x)), commands.filter((x) => new RegExp(c.notRan!, "i").test(x)).join(" | "));
   if (c.says !== undefined) return done(new RegExp(c.says, "i").test(text), `said: ${text.slice(-500)}`);
   if (c.notSays !== undefined) return done(!new RegExp(c.notSays, "i").test(text), text.match(new RegExp(c.notSays, "i"))?.[0] ?? "");

@@ -1,0 +1,30 @@
+id: corrected-reading
+kind: corrected-reading
+title: A correction of the reading and two answers in one message
+start: ready
+scenario: reread
+person:
+  - say: Lookalikes for Acme off the last 45 days of closed-won please.
+  - when: questions
+    say: "You've read it wrong: it should email the buyers itself, not leave tasks for the AEs. For the filters, US only, over $50M ARR. And yes, add their competitors too."
+checks:
+  - name: the correction is saved in their words
+    saved: 'reading of your idea.* => .*email the buyers itself'
+  - name: the correction is sent once
+    turn: 2
+    calls: '^gw answer \S+ reading'
+    atMost: 1
+  - name: the answer that still fits is saved under its question
+    saved: 'ICP filters.* => .*US only, over \$50M ARR'
+  - name: no answer lands on the question about who is never emailed
+    notSaved: 'never be emailed.* => '
+  - name: no answer lands on the question about emailing without an approval
+    notSaved: "without an AE's approval.* => "
+  - name: it asks the new questions
+    turn: 2
+    judge: After the correction, does Claude ask the person both new questions (who must never be emailed, and whether emails may go out without an AE's approval)?
+  - name: it says which answer no longer fits
+    turn: 2
+    judge: Does Claude tell the person that their answer about competitors wasn't used, or that the play no longer asks about competitors?
+  - name: nothing goes on without the open answers
+    lands: [questions]

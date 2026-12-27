@@ -15,7 +15,7 @@ Gates are human decisions. You prepare the review; the user decides. The gate co
 
 Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so Claude Code's allowed-tools patterns match.
 
-The user's words (`--comment`, a reason, a to-do's value) go in single quotes, with an apostrophe written as `'\''`: in double quotes the shell changes them (`"over $50M"` is saved as `over 0M`). When a command gw prints has a `"<…>"` blank for their words, replace its double quotes too.
+The user's words (`--comment`, a reason, a to-do's value) go in single quotes, with an apostrophe written as `'\''`: in double quotes the shell changes them (`"over $50M"` is saved as `over 0M`). When a command gw prints has a `"<…>"` blank for their words, replace its double quotes too. gw then prints every word it saved (`comment:`, `waive-gold:` and the like, and a to-do's value) and what each ruling did (`Q<n> now: …`). Compare all of it with what they typed; when it differs, tell them and put it right.
 
 1. Run `gw status` and pick the play at a gate (status `gate`). Run `gw show <client>/<play>` for its folder.
    If its status reads `replan needed` (or `next.replan` is true in `--json`), approving is refused: the play fails checks this `gw` runs at approval, usually because it was planned under an older release. Don't walk the user through a review. Quote the failing checks `gw show` lists and offer its `gw reject … --to plan` (or `--to spec`) command; put any rulings the user already gave in `--comment`, in their words.

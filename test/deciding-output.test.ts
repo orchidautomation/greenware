@@ -98,7 +98,8 @@ test("stop and retry say what they did and how to undo it", () => {
   const stop = gw("stop", "acme/rt-01", "--comment", "waiting on the AE territory list");
   expect(stop.code).toBe(0);
   styled(stop, "✓ Stopped acme/rt-01 at Clarify. Nothing runs it until you retry.", "gw retry acme/rt-01");
-  expect(stop.lines[1]).toBe("acme/rt-01 is stopped at Clarify: waiting on the AE territory list");
+  expect(stop.lines[1]).toBe("  comment: waiting on the AE territory list");
+  expect(stop.lines[2]).toBe("acme/rt-01 is stopped at Clarify: waiting on the AE territory list");
 
   const retry = gw("retry", "acme/rt-01");
   expect(retry.code).toBe(0);

@@ -267,7 +267,11 @@ test("gate.warnings has every warning Gate A shows, whole, with the line it hang
   const { summary, warnings } = showJson(t.f, loadPlay(t.f, ref)).gate!;
   expect(summary.join("\n")).not.toContain("and the last word");
   expect(warnings.find((w) => w.includes("field-budget exception"))).toEndWith("and the last word");
-  expect(warnings.filter((w) => w.startsWith("Q1 you: Only Canada")).length).toBeGreaterThan(0);
+  const mine = warnings.filter((w) => w.startsWith("Q1 you: Only Canada"));
+  expect(mine.length).toBeGreaterThan(0);
+  // Whoever explains the answer sees what was asked; the terminal's line stays as it was.
+  for (const w of mine) expect(w).toContain("(asked: Which hard ICP filters must every lookalike pass (geography, headcount band)?)");
+  expect(summary.join("\n")).not.toContain("(asked:");
 
   writeFileSync(join(dir, "requirements.json"), "{");
   expect(showJson(t.f, loadPlay(t.f, ref)).gate!.warnings[0]).toStartWith("requirements.json can't be read");

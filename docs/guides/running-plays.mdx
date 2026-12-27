@@ -154,7 +154,7 @@ The reading names what the agent decided to make (a workflow, a saved segment, a
 gw answer acme/lookalikes-01 reading 'Daily, not weekly; results go to a Salesforce task, not an audience'
 ```
 
-A correction runs Decompose again with your words, so the deliverable, blueprint and destination are recomputed (a "saved segment, not a workflow" correction switches the route), and Clarify asks again; anything you already answered stays. "yes" or "looks right" confirms the reading and runs nothing. After Gate A is approved, `gw reopen` is the way back. When the last question is answered the play runs on: Research → Spec + Contract → Plan, and stops at Gate A. If you typed answers, Clarify first runs a follow-up round (up to `maxClarifyRounds`, 2 by default) and may ask about them; the last round says it's the last. Add `--no-run` to record answers without running, or `--detach` to run on in the background (then `gw wait <client>/<play>`).
+A correction runs Decompose again with your words, so the deliverable, blueprint and destination are recomputed (a "saved segment, not a workflow" correction switches the route), and Clarify asks again; anything you already answered stays. Send the correction on its own, before any answer: it runs in the background, and Clarify may ask something else as Q1. Until it has asked again and you have read the questions (`gw questions`), `gw` takes no answer to one that changed, so words meant for the old Q1 never land on the new one. "yes" or "looks right" confirms the reading and runs nothing. After Gate A is approved, `gw reopen` is the way back. When the last question is answered the play runs on: Research → Spec + Contract → Plan, and stops at Gate A. If you typed answers, Clarify first runs a follow-up round (up to `maxClarifyRounds`, 2 by default) and may ask about them; the last round says it's the last. Add `--no-run` to record answers without running, or `--detach` to run on in the background (then `gw wait <client>/<play>`).
 
 ### Which audience the play runs on
 
@@ -317,6 +317,7 @@ Build stops for a person only when Clay has no connection for an app the workflo
 ```txt
 $ gw approve acme/crm --gate A --ack-todo crm.hubspot --comment 'Seeds as recommended: every closed-won account'
 ✓ Approved Gate A for acme/crm
+  comment: Seeds as recommended: every closed-won account
 acme/crm is blocked at Build: Build stopped on your to-do crm.hubspot
   · do this: Connect HubSpot in Clay: Settings > Connections
   · still missing: Clay has no hubspot connection
@@ -551,6 +552,7 @@ Expect the odd refusal of a comment you meant as a yes, such as "yes, and thanks
 $ gw approve acme/lookalikes-01 --gate A --comment 'Bob in finance wants a copy' --as-is
 Approved as shown. These words are on record and change nothing: "Bob in finance wants a copy". If they should: gw stop acme/lookalikes-01 --force --comment "changing the plan" && gw reopen acme/lookalikes-01 --gate A --comment "Bob in finance wants a copy"
 ✓ Approved Gate A for acme/lookalikes-01
+  comment: Bob in finance wants a copy
 ```
 
 **Reasons** (`--waive-gold`, `--accept-unverified`, `--accept-failed`) are free text, so they can't be on a list of yeses. One that could mean a wait, a limit or a no ("once Sam is back", "only the US accounts") is refused the same way. Give a plain reason ("Pilot without a backtest"), or add `--as-is` if that reason is what you mean.
@@ -925,6 +927,7 @@ needs a human: F3: [style] pick the sender name
 $ gw accept acme/lookalikes-01 --fix F1 --comment 'Add the output schema to the Claygent prompt'
 ✓ Recorded your ruling on acme/lookalikes-01: Build-fixable F1 goes back to Build
   Not ruled on: F2, F3. They wait for your ruling: the stage stops on them again after Build.
+  comment: Add the output schema to the Claygent prompt
 acme/lookalikes-01 is manual (needs you) at Audit: Needs a human
   · F3: [style] pick the sender name (raised on an earlier draft and still unruled)
 next: gw accept acme/lookalikes-01 --comment "<their words>"
@@ -935,6 +938,7 @@ Build fixed F1, and Verify and Audit ran again. The second Audit raised nothing,
 ```
 $ gw accept acme/lookalikes-01 --comment 'Data credits only is fine here; the sender is Sam'
 ✓ Recorded your ruling on acme/lookalikes-01: accepted F2, F3 as they are
+  comment: Data credits only is fine here; the sender is Sam
 acme/lookalikes-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin32
   · 1 assertion unverified
   · holdout A2 waived at Gate A
@@ -967,10 +971,12 @@ gw: acme/lookalikes-01 is not waiting at Gate A: it's ready at Build. To change 
 
 $ gw stop acme/lookalikes-01 --comment 'client changed the target'
 ✓ Stopped acme/lookalikes-01 at Build. Nothing runs it until you retry.
+  comment: client changed the target
 
 $ gw reopen acme/lookalikes-01 --gate A --comment 'Q1: US only, 100-2000 employees' --no-run
 Q1 now: US only, 100-2000 employees (was: US + Canada, 50-1000 employees, B2B software)
 ✓ Reopened Gate A for acme/lookalikes-01 with your rulings
+  comment: Q1: US only, 100-2000 employees
 acme/lookalikes-01 is ready to run Research: Gate A reopened from build
 ```
 

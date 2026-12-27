@@ -24,7 +24,7 @@ import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
-import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
+import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, markShown, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
 import { hideSecrets, refuseSecrets, refuseSplitSecret, shownBack, type Vouched, withoutTypedSecrets } from "../core/secrets.ts";
@@ -147,7 +147,7 @@ Run and watch
 
 Decide
   gw answer <client>/<play> <Qn> '<answer>' [--standing] | --defaults
-        [--not-a-secret] [--no-run | --detach] [--json]
+        [--expect <print>] [--not-a-secret] [--no-run | --detach] [--json]
       answer a play's questions
       "-", "default", "skip" or "you decide" take the question's default;
       "idk" or "ask the client" leave it open and print a line to forward;
@@ -155,14 +155,17 @@ Decide
       be changed while Clarify waits (the old one stays in questions.json);
       --standing: holds for every later play of the client. --not-a-secret (here
       and on every command that keeps your words): you read what gw took for a
-      password, and it isn't one; a known key is always refused. A dash-leading
+      password, and it isn't one; a known key is always refused. An answer to a
+      question that changed since gw last showed it is refused, with the new
+      question and the --expect that answers it. A dash-leading
       answer goes after --:
       gw answer <ref> Q2 -- '-5 only'
   gw answer <client>/<play> reading '<what it should be>'
         [--not-a-secret] [--no-run | --detach] [--json]
       correct how the agent read your idea
-      (while Clarify waits on you, or at Gate A): Decompose runs again, so the
-      deliverable, blueprint and destinations are recomputed
+      (while Clarify waits on you, or at Gate A): Decompose runs again, in the
+      background, so the deliverable, blueprint and destinations are recomputed.
+      Read the questions again before you answer any: they may have changed
   gw approve <client>/<play> --gate A|B [--comment '...'] [--as-is]
         [--allow-table source:t_ID | destination:t_ID]
         [--update-audience <audseg_ID>]...
@@ -526,6 +529,27 @@ function runFlags(p: Parsed): { noRun: boolean; detach: boolean } {
   return { noRun, detach };
 }
 
+/** A person's words as gw saved them, by the flag they came with. */
+type Words = Partial<Record<"answer" | "correction" | "comment" | "waiveGold" | "acceptUnverified" | "acceptFailed" | "value", string>>;
+
+/** They are read back whole, line by line, because a shell changes some characters before gw runs ("$50M" in double quotes). */
+const wordLines = (w: Words): string[] =>
+  Object.entries(w).map(([k, v]) => {
+    const label = `  ${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}: `;
+    return dim(label) + v.split("\n").map(printable).filter(Boolean).join(`\n${" ".repeat(label.length)}`);
+  });
+
+const wordsJson = (w: Words): { words?: Words } => (Object.keys(w).length ? { words: w } : {});
+
+/** The words in the play's latest event of this type: what was kept, not what was typed. */
+function savedWords(f: Factory, ref: PlayRef, type: string, pick: (data: Record<string, unknown>) => Record<string, unknown> | null): Words {
+  for (const e of readEvents(f, ref).reverse()) {
+    const found = e.type === type ? pick(e.data) : null;
+    if (found) return Object.fromEntries(Object.entries(found).filter(([, v]) => typeof v === "string" && v.trim())) as Words;
+  }
+  return {};
+}
+
 /** What a command that keeps a person's words passes on with them. A secret in a flag given more than once, or split over two of the words, is refused here. */
 function vouchedWords(p: Parsed, args: readonly string[], known: KnownArgs, used?: (what: string) => void): Vouched {
   const spec = SPECS[p.command]!;
@@ -570,7 +594,9 @@ const readingPairs = (r: NonNullable<ReturnType<typeof loadReading>>) => reading
 function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const play = loadPlay(f, ref);
   if (io.json) {
+    const assumed = assumedAnswers(loadQuestions(f, play));
     io.emit(showJson(f, play));
+    markShown(f, ref, assumed);
     return 0;
   }
   // OUTPUT-STYLE: what it needs first, then labelled fields and sections, then the full reason (dimmed), then next:.
@@ -638,6 +664,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   if (assumed.length && change) {
     say(`\n${bold("assumed answers")} ${dim("(defaults and the agent's own answers; you typed none of these):")}`);
     for (const x of assumed) say(block(assumedLine(x), "  "));
+    markShown(f, ref, assumed);
     say(dim(`  change one: ${change}`));
   }
   if (play.stage === "gate_a") {
@@ -1441,7 +1468,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const play = loadPlay(f, ref);
       if (io.json) {
+        const all = loadQuestions(f, ref)?.questions ?? [];
         io.emit(questionsJson(f, play));
+        markShown(f, ref, all);
         return 0;
       }
       // OUTPUT-STYLE: how many wait on you first, then the reading and each question (wrapped), then next:.
@@ -1468,6 +1497,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         io.print(cleanFields([["why", x.why], ["default", x.default], ["answer", x.answer ? `${x.answer}${x.standing ? "  (standing)" : ""}` : null]], width - 4).replace(/^/gm, "    "));
         for (const h of x.history ?? []) io.print(dim(wrap(oneLine(`replaced: ${h.answer} (${h.answeredBy})`), width, "    ").join("\n")));
       }
+      markShown(f, ref, q.questions);
       io.print("");
       if (open.length) {
         io.print(dim(`  or take every default: gw answer ${r} --defaults`));
@@ -1484,11 +1514,12 @@ async function main(argv: string[], io: Io): Promise<number> {
       const before = loadPlay(f, ref);
       const t0 = nowIso();
       const name = refString(ref);
+      const expect = p.str("expect");
       let recorded: string[] = [];
       let said: string;
       let then: string | null = null;
       /** What was saved, read back whole: a shell changes some characters before gw runs ("$50M" in double quotes). */
-      let kept: { label: string; text: string } | null = null;
+      let kept: Words = {};
       try {
         if (p.bool("defaults")) {
           if (p.bool("standing")) throw new UsageError("--standing marks one typed answer; it doesn't go with --defaults.");
@@ -1503,8 +1534,10 @@ async function main(argv: string[], io: Io): Promise<number> {
           try {
             correctReading(f, ref, need(p.text() || undefined, "the correction"), vouched(ref));
             said = done(`Recorded your correction of how the agent read ${name}`);
-            kept = { label: "correction", text: p.text().trim() };
-            then = "Decompose reads the idea again with it.";
+            kept = { correction: p.text().trim() };
+            then = "Decompose reads the idea again with it, in the background. Clarify may then ask other questions: read them before you answer any.";
+            // What runs now ends the questions this one was asked with, so the command never sits in front of an answer to them.
+            go.detach = !go.noRun;
           } catch (e) {
             if (!(e instanceof ReadingConfirmed)) throw e;
             said = done(`Reading of ${name} confirmed; nothing changed`);
@@ -1514,10 +1547,10 @@ async function main(argv: string[], io: Io): Promise<number> {
           const text = p.text();
           const byDefault = takesDefault(text);
           if (p.bool("standing") && byDefault) throw new UsageError("--standing marks the person's own words as holding for every later play; the default can't be standing.");
-          answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing"), vouched: vouched(ref) });
+          answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing"), vouched: vouched(ref), expect });
           recorded = [id];
           const stored = loadQuestions(f, ref)?.questions.find((q) => q.id === id);
-          if (stored?.answeredBy === "human" && stored.answer) kept = { label: "answer", text: stored.answer };
+          if (stored?.answeredBy === "human" && stored.answer) kept = { answer: stored.answer };
           said = done(`Answered ${id} for ${name}${byDefault ? " (its default)" : p.bool("standing") ? " (standing: kept for later plays)" : ""}`);
         }
       } catch (e) {
@@ -1526,8 +1559,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       recordVouched(ref);
       const open = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
       if (then === null) then = recorded.length ? (open.length ? `Still open: ${open.join(", ")}.` : "All questions answered.") : null;
-      const lines = [said, ...(kept ? [dim(`  ${kept.label}: `) + printable(kept.text)] : []), ...(then ? [then] : [])];
-      return carryOn(f, io, { command: "answer", ref, from: playState(before), t0, extra: { recorded, open, ...(kept ? { words: kept.text } : {}) }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines });
+      const lines = [said, ...wordLines(kept), ...(then ? [then] : [])];
+      return carryOn(f, io, { command: "answer", ref, from: playState(before), t0, extra: { recorded, open, ...wordsJson(kept) }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines });
     }
     case "retire": {
       const { retirePlay } = await import("../core/actions.ts");
@@ -1599,7 +1632,8 @@ async function main(argv: string[], io: Io): Promise<number> {
         // Answers in the comment can send it to Research, so the play says where it went, not the flag.
         said = done(`Rejected Gate ${gate} for ${name}: back to ${stageDef(loadPlay(f, ref).stage).title} with your comment`);
       }
-      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, extra: comment ? { comment } : answers ? { answers } : undefined, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
+      const kept = savedWords(f, ref, "gate.decided", (d) => ({ comment: d.comment, ...(cmd === "approve" ? { waiveGold: d.waiveGold, acceptUnverified: d.acceptUnverified, acceptFailed: d.acceptFailed } : {}) }));
+      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, extra: { ...(comment ? { comment } : answers ? { answers } : {}), ...wordsJson(kept) }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said, ...wordLines(kept)] });
     }
     case "accept": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -1617,8 +1651,9 @@ async function main(argv: string[], io: Io): Promise<number> {
         return refused(f, io, ref, e);
       }
       recordVouched(ref);
+      const kept = savedWords(f, ref, "note", (d) => (d.accepted ? { comment: (d.accepted as { comment?: unknown }).comment } : null));
       const ruling = { accepted: r.accepted, sent: r.sent, buildFixable: r.buildFixable, pending: r.pending };
-      return carryOn(f, io, { command: "accept", ref, from: playState(before), t0, extra: { ruling }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: rulingLines(refString(ref), r) });
+      return carryOn(f, io, { command: "accept", ref, from: playState(before), t0, extra: { ruling, ...wordsJson(kept) }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [...rulingLines(refString(ref), r), ...wordLines(kept)] });
     }
     case "reopen": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -1635,8 +1670,9 @@ async function main(argv: string[], io: Io): Promise<number> {
         return refused(f, io, ref, e);
       }
       recordVouched(ref);
+      const kept = savedWords(f, ref, "gate.reopened", (d) => ({ comment: d.comment }));
       const said = done(`Reopened Gate ${gate} for ${refString(ref)} with your rulings${p.bool("approve") ? " (the replan is approved within them)" : ""}`);
-      return carryOn(f, io, { command: "reopen", ref, from: playState(before), t0, extra: answers ? { answers } : undefined, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
+      return carryOn(f, io, { command: "reopen", ref, from: playState(before), t0, extra: { ...(answers ? { answers } : {}), ...wordsJson(kept) }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said, ...wordLines(kept)] });
     }
     case "retry": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -1669,7 +1705,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       recordVouched(ref);
       if (!io.json) for (const x of [play, ...(copy ? [loadPlay(f, copy)] : [])]) io.print(stoppedLine(x));
-      return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0, ...(copy ? { extra: { alsoStopped: refString(copy) } } : {}), text: (pl, n) => landedText(pl, n) }));
+      const kept = savedWords(f, ref, "note", (d) => (d.stopped ? { comment: (d.stopped as { comment?: unknown }).comment } : null));
+      if (!io.json) for (const line of wordLines(kept)) io.print(line);
+      return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0, extra: { ...(copy ? { alsoStopped: refString(copy) } : {}), ...wordsJson(kept) }, text: (pl, n) => landedText(pl, n) }));
     }
     case "todo": {
       // `gw todo done`: the person records their to-do done (and its value) in the engine-signed setup.json.
@@ -1714,7 +1752,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const play = loadPlay(f, ref);
       const n = nextStep(f, play);
       if (io.json) {
-        io.emit({ command: "todo done", ref: refString(ref), todo: rec, play: playState(play), next: n });
+        io.emit({ command: "todo done", ref: refString(ref), todo: rec, ...wordsJson(rec.value === null ? {} : { value: rec.value }), play: playState(play), next: n });
         return 0;
       }
       const was = rec.previous !== undefined ? ` (was ${rec.previous ?? "no value"})` : "";

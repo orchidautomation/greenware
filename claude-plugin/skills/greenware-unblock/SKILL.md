@@ -13,7 +13,7 @@ This skill has every way a play can stop. While you follow a play with the green
 
 Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so Claude Code's allowed-tools patterns match.
 
-The user's words (`--comment`, a reason, a to-do's value) go in single quotes, with an apostrophe written as `'\''`: in double quotes the shell changes them (`"over $50M"` is saved as `over 0M`). When a command gw prints has a `"<…>"` blank for their words, replace its double quotes too.
+The user's words (`--comment`, a reason, a to-do's value) go in single quotes, with an apostrophe written as `'\''`: in double quotes the shell changes them (`"over $50M"` is saved as `over 0M`). When a command gw prints has a `"<…>"` blank for their words, replace its double quotes too. gw then prints every word it saved (`comment:`, `waive-gold:` and the like, and a to-do's value) and what each ruling did (`Q<n> now: …`). Compare all of it with what they typed; when it differs, tell them and put it right.
 
 1. Find the play: the one the user named, or the stuck ones in `gw status`. Run `gw show <client>/<play>`, and quote its status message and its `next` line to the user. (`gw show <client>/<play> --json` gives the same as `status`, `statusMessage` and `next`, with `next.needsHuman` saying whether only a person can take that step.)
 2. Then by status:

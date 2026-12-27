@@ -20,7 +20,7 @@ import { playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { owedTodos } from "../core/owed.ts";
 import { loadReading, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
-import { assumedAnswers, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
+import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, questionPrint } from "../core/questions.ts";
 import { waitingSince } from "../core/waits.ts";
 import type { AttemptStamp, PlayEvent, PlayState } from "../core/schemas.ts";
 import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap } from "./format.ts";
@@ -229,6 +229,7 @@ export function questionsJson(f: Factory, play: PlayState) {
       priority: x.priority,
       status: x.status,
       question: x.question,
+      print: questionPrint(x),
       why: x.why,
       default: x.default,
       answer: x.answer ?? null,

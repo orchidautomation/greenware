@@ -17,7 +17,7 @@ import { holdsSecret } from "../core/secrets.ts";
 import { loadPrereqs, pendingBuildTodos } from "../core/setup.ts";
 import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
 import { checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
-import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
+import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, markShown, openQuestions, questionPrint, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
 import { inboxFooter, inboxItemLines } from "../cli/inbox-view.ts";
@@ -209,6 +209,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         say(plainText(`${q.id} [${q.priority}] ${q.question}`), bold);
         say(plainText(`why: ${q.why}`), dim, 5);
         say(plainText(`default: ${q.default}`), dim, 9);
+        markShown(f, play, [q]);
         const line = await r.question("answer (enter = default, s = skip) › ");
         if (line === null) return 0; // input closed: leave the rest open
         const a = line.trim();
@@ -224,7 +225,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           continue;
         }
         try {
-          answerQuestion(f, play, q.id, a ? a : null, { report: (line) => say(line) });
+          answerQuestion(f, play, q.id, a ? a : null, { expect: questionPrint(q), report: (line) => say(line) });
           answered++;
           console.log(`${green("✓")} Answered ${q.id}${!a || takesDefault(a) ? " (its default)" : ""}`);
         } catch (e) {

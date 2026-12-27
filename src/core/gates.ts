@@ -16,7 +16,7 @@ import { type FieldMap, fieldMapFingerprint, fieldMapIn, loadFieldMap } from "./
 import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
-import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, refuseInStage, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
+import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, questionsMayChange, refuseInStage, refuseUnseenAnswers, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
 import { decisions, PLANNER_FILE, quotedAside, rawPrereqs, rulingParts } from "./open-settings.ts";
 import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
@@ -1239,6 +1239,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   rejectPlaceholder(d.waiveFieldBudget, "--waive-field-budget");
   rejectPlaceholder(d.waiveFieldMap, "--waive-field-map");
   if (d.comment) rejectPlaceholderAnswers(d.comment);
+  if (d.comment && d.gate === "A" && d.decision === "rejected") refuseUnseenAnswers(f, ref, d.comment);
   const skew = engineSkew();
   // A gate decision is the recovery, not `gw retry`: retry refuses a play waiting at a gate.
   if (skew) throw new FactoryError(staleEngineMessage(skew, `then run the same gw ${d.decision === "rejected" ? "reject" : "approve"}`));
@@ -1491,6 +1492,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     throw stuck ? new FactoryError(`${e instanceof Error ? e.message : String(e)} ${stuck}`) : e;
   }
   appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, asIs: (Array.isArray(d.asIs) ? d.asIs.length > 0 : d.asIs) || undefined, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), acknowledgedNoStandards: approval.acknowledgedNoStandards, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
+  if (d.decision === "rejected" && d.to === "decompose") questionsMayChange(f, ref);
   // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
   // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.
   // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.
@@ -1677,6 +1679,7 @@ function publishSent(f: Factory, state: PlayState): "published" | "maybe" | "unc
 function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   rejectPlaceholder(d.comment, "--comment");
   rejectPlaceholderAnswers(d.comment);
+  if (d.gate === "A") refuseUnseenAnswers(f, ref, d.comment);
   if (d.approve && d.gate !== "A") throw new FactoryError("--approve applies to Gate A only; Gate B (publishing) always needs your explicit approval");
   const state = loadPlay(f, ref);
   assertNotRetired(state, "be reopened");
@@ -1788,6 +1791,7 @@ export function correctReading(f: Factory, ref: PlayRef, correction: string, vou
     const dir = playDir(f, ref);
     writeAtomic(join(dir, "feedback", `gate-reading-${Date.now()}.md`), `# Correction of Decompose's reading\n\nThe person says the idea was read wrong. Decide the deliverable kind, the blueprint, the trigger and the destinations from this, not from the earlier reading.\n\n${text}\n`);
     clearRounds(dir);
+    questionsMayChange(f, ref);
     appendEvent(f, ref, "note", { readingCorrected: text }, "clarify");
     setStatus(f, { ...play, stage: "decompose", clarifyRounds: 0, attempts: play.attempts.filter((a) => a.outcome !== "needs_clarification") }, "ready", "Re-reading your idea with your correction");
   });

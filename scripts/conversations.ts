@@ -35,7 +35,7 @@ export const loadCases = (): Case[] =>
     return c;
   });
 
-interface Result { case: string; title: string; arm: string; model: string; turns: Turn[]; places: Record<string, string>; /** Every answer the plays hold at the end. */ saved?: string[]; scores: Scored[]; error?: string }
+interface Result { case: string; title: string; arm: string; model: string; turns: Turn[]; places: Record<string, string>; /** What gw saved of the person's words, by the end. */ saved?: string[]; scores: Scored[]; error?: string }
 
 async function sh(argv: string[], env: Record<string, string>, cwd: string, stdin?: string): Promise<{ code: number; out: string; err: string }> {
   const p = Bun.spawn(argv, { cwd, env, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
@@ -137,12 +137,18 @@ async function board(gwBin: string, env: Record<string, string>, root: string): 
   return Object.fromEntries((JSON.parse(r.out) as Board).map((p) => [p.ref, place(p)]));
 }
 
-/** Every answer the plays hold, as gw saved it. */
-async function answers(gwBin: string, env: Record<string, string>, root: string, refs: string[]): Promise<string[]> {
+/** Every answer the plays hold and every reason their gates were given, as gw saved them. */
+async function kept(gwBin: string, env: Record<string, string>, root: string, refs: string[]): Promise<string[]> {
   const out: string[] = [];
   for (const ref of refs) {
     const r = await sh([gwBin, "questions", ref, "--json"], env, join(root, "work"));
-    if (r.code === 0) for (const q of (JSON.parse(r.out) as { questions: { answer: string | null }[] }).questions) if (q.answer) out.push(q.answer);
+    if (r.code === 0) for (const q of (JSON.parse(r.out) as { questions: { question: string; answer: string | null; answeredBy: string | null }[] }).questions) if (q.answer && q.answeredBy === "human") out.push(`${q.question} => ${q.answer}`);
+    for (const gate of ["A", "B"]) {
+      const file = join(root, "factory", "plays", ref, "approvals", `${gate}.json`);
+      if (!existsSync(file)) continue;
+      const a = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+      for (const [k, name] of [["comment", "comment"], ["waiveGold", "waive-gold"], ["acceptUnverified", "accept-unverified"]] as const) if (typeof a[k] === "string") out.push(`${name} => ${a[k]}`);
+    }
   }
   return out;
 }
@@ -230,7 +236,7 @@ async function converse(c: Case, dir: string, o: { plugin: string; model: string
       save(join(dir, "result.json"), result);
     }
     result.places = places;
-    result.saved = await answers(gwBin, env, root, Object.keys(places));
+    result.saved = await kept(gwBin, env, root, Object.keys(places));
     result.scores = [...everyConversation(result.turns, c.start), ...c.checks.flatMap((k) => scoreCheck(k, result.turns, places, result.saved) ?? []), ...(await judge(c, result.turns, o.judge, env, root))];
   } catch (e) {
     result.error = clean((e as Error).message);

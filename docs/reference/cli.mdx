@@ -651,20 +651,20 @@ gw questions <client>/<play> [--json]
 gw questions <client>/<play> --asking <Qn>
 ```
 
-How the agent read your idea, and every question with its priority, status, default, why it matters, and answer. `--json`: `{ref, reading, open:[ids], questions:[{id, priority, status, question, why, default, answer, answeredBy}], next}`.
+How the agent read your idea, and every question with its priority, status, default, why it matters, and answer. `--json`: `{ref, reading, open:[ids], questions:[{id, priority, status, question, print, why, default, answer, answeredBy}], next}`. `print` is the question's short fingerprint, which [`gw answer --expect`](#gw-answer) takes.
 
 `--asking Qn` marks the open question being asked right now, so the play's Herdr view points at it (`→ Qn`). The maestro runs it before each question it asks; answering still goes through `gw answer`.
 
 ### gw answer
 
 ```bash
-gw answer <client>/<play> <Qn> '<answer>' [--standing] [--not-a-secret] [--no-run | --detach] [--json]
+gw answer <client>/<play> <Qn> '<answer>' [--standing] [--expect <print>] [--not-a-secret] [--no-run | --detach] [--json]
 gw answer <client>/<play> <Qn> -              # take the default ("default" and "skip" do too)
 gw answer <client>/<play> --defaults          # every open question takes its default
 gw answer <client>/<play> reading '<what it should be>'
 ```
 
-Put your words in single quotes, with an apostrophe written as `'\''`. In double quotes the shell changes some characters before `gw` runs: `"over $50M"` arrives as `over 0M`. `gw` prints what it saved, whole, so you can check it (`words` in `--json`):
+Put your words in single quotes, with an apostrophe written as `'\''`. In double quotes the shell changes some characters before `gw` runs: `"over $50M"` arrives as `over 0M`. `gw` prints what it saved, whole, so you can check it (`words.answer` in `--json`):
 
 ```txt
 $ gw answer acme/lookalikes-01 Q1 'US only, over $50M ARR'
@@ -675,7 +675,16 @@ Still open: Q2.
 
 Several answers can go on one line, with `--detach` on the last: `gw answer acme/lookalikes-01 Q1 'US only' && gw answer acme/lookalikes-01 Q2 - --detach`.
 
-Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together are refused). Answers are taken while Clarify waits on you, or after `gw stop` and before Gate A is approved; anywhere else they're refused, and while another process runs the play they fail with exit `4` (the answer would be lost). An answered question can be answered again while Clarify waits: the replaced answer stays in the question's `history` in `questions.json`. `-`, `default`, `skip`, `you decide` and `whatever you think` take the question's default and count as an answer nobody typed, so they trigger no follow-up round. `idk`, `not sure`, `?` and `ask the client` leave the question open and print one line to forward to the client. `same as last time` uses this client's earlier answer to the same question when there is exactly one, and quotes it. `--standing` marks your own answer as one that holds for every later play of the client: Gate B records it as precedent (the default can't be standing). A play stopped at Clarify and answered while stopped resumes with `gw retry`: it waits again only if questions are still open. After each answer it prints what's still open, for example `Recorded Q1. Still open: Q2, Q3`. The answer that closes the last question runs Research → Spec → Plan; add `--detach` to that one when the caller can't wait. `reading` corrects how the agent read your idea (what it makes, what starts it, where results go), while Clarify waits on you or at Gate A: Decompose runs again with your correction, so the deliverable, blueprint and destination are recomputed, and Clarify asks again with your answers kept. `yes`, `correct` or `looks right` confirms the reading and changes nothing. While Clarify waits you can also replace an answer nobody typed (an assumed default or the agent's own answer) with `gw answer <client>/<play> <Qn> '<answer>'`; at Gate A, reject back to Research with the answer on a `Qn:` line: `gw reject <client>/<play> --gate A --to research --comment '<Qn>: <answer>'`. Research, Spec and Plan run again on the new answer and the play stops at Gate A for a fresh review. (A plain Gate A rejection re-runs only Plan, so it can't change an answer the spec and contract were built on.) When you answered in your own words, the last answer runs Clarify again first to follow up on them, up to `maxClarifyRounds`.
+**An answer applies to the question as you last saw it.** `gw questions`, `gw show`, the Herdr popup and the board's answer box each note which questions they showed. When Clarify has changed one since (after a corrected reading, usually), `gw` records nothing, prints what it asks now and the command that answers that one:
+
+```txt
+$ gw answer acme/lookalikes-01 Q1 'US only, over $50M ARR'
+gw: Q1 changed since you last saw it, so nothing was recorded. Q1 now asks: Which contacts must never be emailed? (default: Current customers and open opportunities). To answer that: gw answer acme/lookalikes-01 Q1 '<your answer>' --expect ab6ef42ecf
+```
+
+`--expect <print>` says which wording you are answering. A question that didn't change takes your answer as usual. `Qn:` lines in the comment of `gw reject` and `gw reopen` at Gate A are held to the same, and `--defaults` takes no default of a question that changed. A play whose questions `gw` never showed, and whose idea was never read again, takes answers without this check.
+
+Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together are refused). Answers are taken while Clarify waits on you, or after `gw stop` and before Gate A is approved; anywhere else they're refused, and while another process runs the play they fail with exit `4` (the answer would be lost). An answered question can be answered again while Clarify waits: the replaced answer stays in the question's `history` in `questions.json`. `-`, `default`, `skip`, `you decide` and `whatever you think` take the question's default and count as an answer nobody typed, so they trigger no follow-up round. `idk`, `not sure`, `?` and `ask the client` leave the question open and print one line to forward to the client. `same as last time` uses this client's earlier answer to the same question when there is exactly one, and quotes it. `--standing` marks your own answer as one that holds for every later play of the client: Gate B records it as precedent (the default can't be standing). A play stopped at Clarify and answered while stopped resumes with `gw retry`: it waits again only if questions are still open. After each answer it prints what's still open, for example `Recorded Q1. Still open: Q2, Q3`. The answer that closes the last question runs Research → Spec → Plan; add `--detach` to that one when the caller can't wait. `reading` corrects how the agent read your idea (what it makes, what starts it, where results go), while Clarify waits on you or at Gate A. Send it on its own: it always runs in the background, as with `--detach` (or not at all with `--no-run`), and no answer is taken until Clarify has asked again. Decompose runs again with your correction, so the deliverable, blueprint and destination are recomputed, and Clarify asks again with your answers kept. `yes`, `correct` or `looks right` confirms the reading and changes nothing. While Clarify waits you can also replace an answer nobody typed (an assumed default or the agent's own answer) with `gw answer <client>/<play> <Qn> '<answer>'`; at Gate A, reject back to Research with the answer on a `Qn:` line: `gw reject <client>/<play> --gate A --to research --comment '<Qn>: <answer>'`. Research, Spec and Plan run again on the new answer and the play stops at Gate A for a fresh review. (A plain Gate A rejection re-runs only Plan, so it can't change an answer the spec and contract were built on.) When you answered in your own words, the last answer runs Clarify again first to follow up on them, up to `maxClarifyRounds`.
 
 Nothing is saved when an answer, a correction, a gate comment or reason, a stop comment, a to-do's value, a client decision or standard, an inbox reason or a `resolve-call` note holds a password, API key, token or login. `--not-a-secret` works as it does on [`gw idea`](#gw-idea), on `gw answer`, `approve`, `reject`, `accept`, `reopen`, `stop`, `todo done`, `client decide`, `client standard`, `client standards --accept`, `client resolve-call` and `inbox`: only for a word such as "password" with a value beside it, once you have read it, and never for a known key, a private key or a link with a login in it. When it lets a play's words through, the play's `events.jsonl` says so: who, when and which flag or answer, never the words.
 
@@ -688,6 +697,8 @@ gw approve <client>/<play> --gate A|B [--comment '...'] [--as-is] [--allow-table
 ```
 
 Approves a gate. A `--comment` passes only when all of it is a plain yes (`yes`, `looks good`, `ship it`, `go ahead`, `no objections`, 👍 and a short list like them), or, at Gate A, when every line is a ruling on something the gate left open. Anything else approves nothing, starts nothing, spends nothing and exits `1`, with two commands to choose from: the same `gw approve` with `--as-is`, and a `gw reject` with your words. `gw` never looks for a yes inside a longer sentence.
+
+It prints back the words it saved, whole: `comment:` and each reason (`waive-gold:`, `accept-unverified:`, `accept-failed:`), with `words` in `--json`. `gw reject`, `accept`, `reopen`, `stop` and `todo done` do the same, so a `$50` that a shell turned into `0` shows at once.
 
 `--as-is` approves exactly what the gate shows, now. The words in `--comment` that aren't a yes or a ruling go on record and change nothing: no stage is given them, and Gate B quotes what you wrote at Gate A. It also lets a reason stand that `gw` would refuse. It waives nothing: rulings, `--ack-*` flags and missing evidence are still asked for. It is a person's to add, never an agent's. The `gate.decided` event records it as `asIs`.
 

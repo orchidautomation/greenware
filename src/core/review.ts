@@ -240,7 +240,7 @@ function answerLines(f: Factory, play: PlayState): ReviewLine[] {
   for (const q of answers) {
     const cites = assumptions.filter((l) => new RegExp(`\\b${q.id}\\b`).test(l)).map((l) => l.trim().replace(/^[-*]\s*/, ""));
     const said = q.answer!.trim();
-    lines.push({ text: `  ${q.id} you: ${cut(said)}` });
+    lines.push({ text: `  ${q.id} you: ${cut(said)}${shorten ? "" : `  (asked: ${q.question.trim()})`}` });
     if (!cites.length) lines.push({ text: "     spec.md: doesn't cite it", tone: "bad" });
     for (const c of cites) {
       const repeats = words(c).includes(words(said));
