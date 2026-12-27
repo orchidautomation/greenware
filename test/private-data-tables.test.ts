@@ -90,6 +90,11 @@ describe("audience filters in a committed file (ORCHID-765)", () => {
       ['country = "Germany" and not (org_name = "Northwind" or domain contains "globex.example")', 'country = "Germany" and not (org_name = "[hidden-by-greenware: 1 opt-out value]" or domain contains "[hidden-by-greenware: 1 opt-out value]")'],
       ['org_name = "Northwind" and not country = "Germany"', 'org_name = "Northwind" and not country = "Germany"'],
       ['not opportunities.exists(stage = "Closed Won") and domain = "northwind.example"', 'not opportunities.exists(stage = "Closed Won") and domain = "northwind.example"'],
+      // A quote after a backslash is part of the name.
+      ['org_name != "Northwind \\"Nordic\\" Trading" and country = "Germany"', 'org_name != "[hidden-by-greenware: 1 opt-out value]" and country = "Germany"'],
+      ['org_name not_in ("Northwind \\"Nordic\\" Trading", "Globex")', 'org_name not_in ("[hidden-by-greenware: 2 opt-out values]")'],
+      ['not (org_name = "The \\"and\\" Company")', 'not (org_name = "[hidden-by-greenware: 1 opt-out value]")'],
+      ['org_name != "Northwind\\"', 'org_name != "[hidden-by-greenware: 1 opt-out value]"'],
     ] as const) expect(hideQuery(`count from people where ${query}`)).toBe(`count from people where ${kept}`);
     const plain = 'count from companies where industry != "Consulting" and employees > 100';
     expect(hideQuery(plain)).toBe(plain);

@@ -3,13 +3,15 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { showSheet, sheetLines } from "../src/cli/client-sheet.ts";
+import { approve, showSheet, sheetLines } from "../src/cli/client-sheet.ts";
 import { showReading } from "../src/cli/progress.ts";
 import { type ClientPart, factsHash, type SheetFact, type SheetSection } from "../src/core/client-facts.ts";
+import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { clientParts } from "../src/core/client-parts.ts";
 import { approveSheet, buildSheet, collectSheet } from "../src/core/client-sheet.ts";
+import { meaningsSnapshot } from "../src/core/field-meanings.ts";
 import { loadClient, loadFactory } from "../src/core/factory.ts";
-import { MAX_DEALS } from "../src/core/reps.ts";
+import { loadReps, MAX_DEALS } from "../src/core/reps.ts";
 import { clayxReads } from "../src/clay/clayx.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -150,11 +152,63 @@ test("a refresh that fails, or misses something, leaves the page as old as its l
   expect(buildSheet(t.f, "acme", parts).readAt).toEqual({});
 });
 
-test("what was read from another workspace is never shown, and every part is read again", async () => {
-  const pin = (id: string) => {
-    const file = join(t.f.root, "clients", "acme", "client.yaml");
-    writeFileSync(file, readFileSync(file, "utf8").replace(/^clayWorkspaceId:.*\n/m, "") + `clayWorkspaceId: ${id}\n`);
+const pin = (id: string) => {
+  const file = join(t.f.root, "clients", "acme", "client.yaml");
+  writeFileSync(file, readFileSync(file, "utf8").replace(/^clayWorkspaceId:.*\n/m, "") + `clayWorkspaceId: ${id}\n`);
+};
+
+test("an approved meaning holds in another workspace, without what was counted for it in the old one", async () => {
+  await collectSheet(t.f, "acme");
+  const page = buildSheet(t.f, "acme");
+  expect(approveSheet(t.f, "acme", { expect: page.hash }).kind).toBe("approved");
+  const line = () => buildSheet(t.f, "acme").sections.find((s) => s.id === "fields")!.facts.find((x) => x.key === "closed_won")!;
+  const stage = () => meaningsSnapshot(t.f, "acme", new Date().toISOString())!.meanings.closed_won!;
+  const [was, held] = [line(), stage()];
+  expect([was.state, was.evidence]).toEqual(["confirmed", expect.stringMatching(/^\d+ of \d+ deals/)]);
+  expect(held.seen.length).toBeGreaterThan(0);
+
+  pin("ws_new");
+  expect(line()).toMatchObject({ says: was.says, state: "confirmed", evidence: "approved before, and not counted in this Clay workspace yet" });
+  expect(stage()).toMatchObject({ values: held.values, field: held.field, seen: [], blank: 0, truncated: true });
+  // Read there, it has that workspace's counts, and nothing beside them of the old one's.
+  const readings = join(t.f.root, ".greenware", "client-readings", "acme", "field-meanings.json");
+  const there = JSON.parse(readFileSync(readings, "utf8"));
+  there.workspace = "ws_new";
+  for (const v of there.meanings.closed_won.seen) v.count = 41;
+  writeFileSync(readings, JSON.stringify(there));
+  const [now, says] = [stage(), line()];
+  expect([now.workspace, now.seen.map((v) => v.count), now.counted]).toEqual(["ws_new", held.seen.map(() => 41), undefined]);
+  expect([says.state, says.evidence]).toEqual(["confirmed", expect.stringContaining(`41 of ${41 * held.seen.length} deals`)]);
+});
+
+test("a yes to a page whose reading doesn't count any more reads the client again, and asks for the yes on the new page", async () => {
+  await showSheet(t.f, "acme");
+  const printed = buildSheet(t.f, "acme");
+  const owner = printed.sections.find((s) => s.id === "reps")!.facts[0]!.key;
+  // As an older gw left it: no reading says which workspace it is of.
+  const strip = (file: string) => writeFileSync(file, readFileSync(file, "utf8").replace(/,?\s*"workspace": ?"ws_demo"/g, ""));
+  const old = () => {
+    strip(join(t.f.root, ".greenware", "client-sheets", "acme.json"));
+    strip(join(t.f.root, ".greenware", "client-readings", "acme", "field-meanings.json"));
+    const { workspace: _, ...found } = loadReps(t.f, "acme").found!;
+    writeSignedRecord(t.f, join(t.f.root, "clients", "acme", "reps", "reps.json"), "reps.json", { reps: [], found, versions: [] });
+    expect(buildSheet(t.f, "acme").sections.map((s) => s.id)).not.toContain("reps");
   };
+  for (const corrections of [[], [`reps.${owner}=Robin Quill, robin.quill@client.example, active`]]) {
+    old();
+    const { outcome, lines, next } = await approve(t.f, "acme", { expect: printed.hash, corrections, width: 200 });
+    const said = lines.join("\n");
+    expect([outcome.kind, said.includes("It has read acme again"), said.includes("now: nothing")]).toEqual(["changed", true, false]);
+    expect(said).toContain("Closed-won means");
+    const now = buildSheet(t.f, "acme");
+    // The command it gives is for the page it showed, with the same words, and goes through.
+    expect(next).toStartWith(`gw client approve acme --expect ${now.hash}`);
+    expect(next.includes("robin.quill@client.example")).toBe(corrections.length > 0);
+    expect(["approved", "read"]).toContain((await approve(t.f, "acme", { expect: now.hash, corrections, width: 200 })).outcome.kind);
+  }
+});
+
+test("what was read from another workspace is never shown, and every part is read again", async () => {
   await collectSheet(t.f, "acme");
   const before = buildSheet(t.f, "acme");
   expect(before.sections.map((s) => s.id)).toEqual(expect.arrayContaining(["icp", "reps", "fields"]));

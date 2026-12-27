@@ -86,6 +86,28 @@ test("when Clay can't be reached the stage stops with one plain sentence naming 
   }
 });
 
+test("facts of another workspace, or of none it names, never reach a stage: they are collected again, or the stage stops", async () => {
+  t = tempFactory();
+  for (const workspaceId of ["ws_before", null]) {
+    writeFileSync(wsPath(), JSON.stringify(wsFacts({ workspaceId, recordCounts: { companies: 987654 }, audiences: { companies: [{ id: "audseg_old", name: "Of the old workspace", description: null }] } })));
+    await ensureWorkspaceFacts(t.f, "acme");
+    const now = readFileSync(wsPath(), "utf8");
+    expect([readWorkspaceFacts(wsPath())!.workspaceId, now.includes("987654"), now.includes("audseg_old")]).toEqual(["ws_demo", false, false]);
+  }
+  // The client's own are left as they are.
+  const own = readFileSync(wsPath(), "utf8");
+  await ensureWorkspaceFacts(t.f, "acme");
+  expect(readFileSync(wsPath(), "utf8")).toBe(own);
+  writeFileSync(wsPath(), JSON.stringify(wsFacts({ workspaceId: "ws_before" })));
+  t.f.config.clay = "live";
+  process.env.GW_CLAY_BIN = "/nonexistent/clay";
+  try {
+    await expect(ensureWorkspaceFacts(t.f, "acme")).rejects.toThrow(/read from another Clay workspace.*gw client refresh acme/s);
+  } finally {
+    delete process.env.GW_CLAY_BIN;
+  }
+});
+
 test("rules and validator agree: one facts file drives both the 'no Audiences' rule and planDescribesData", async () => {
   t = tempFactory();
   const dir = join(t.f.root, "play");
