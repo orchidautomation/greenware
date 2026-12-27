@@ -558,7 +558,7 @@ function refuseContacts(f: Factory, clientId: string, sheet: ClientSheet, typed:
   for (const text of typed) {
     if (mine.has((/^\s*([^\s=:]+)/.exec(text)?.[1] ?? "").toLowerCase())) continue;
     const [contact] = contactDetails(text, domain ? [domain] : []);
-    if (contact) throw new CorrectionError(`"${contact}" is somebody's contact detail, and the sheet's files are committed to git. To keep people out of every play, put them on a list: gw client suppression ${clientId} <list> --csv <file>`);
+    if (contact) throw new CorrectionError(`"${contact}" is somebody's contact detail, and the sheet's files go into git when you commit the factory. To keep people out of every play, put them on a list: gw client suppression ${clientId} <list> --csv <file>`);
   }
 }
 

@@ -23,10 +23,10 @@ gh repo create "<you>/<agency>-factory" --private --source . --push
 | `clients/*/ledger.jsonl` | the spend and call ledger: large and operational |
 | `.greenware/` | the engine's signing secret, cache, locks and shim, and the twin's simulated workspace |
 | `plays/*/*/.greenware/` | per-stage context snapshots (copies) |
-| the files listed in `plays/<client>/<play>/.gitignore` | files a stage's agent wrote that name [one of the client's sales reps](/cookbook/route-to-reps#the-clients-rep-list), such as the code of the step that decides who gets a row. gw writes that list, the gates and `gw show` say which files and which words, and deleting a line commits that file. A file that a gate or a later stage needs is never on it, such as `verification.md`: without it the play couldn't go on from a clone, so it is committed even when it names a rep, and the gate says so |
-| `plays/*/*/deliverables/*.csv`, `plays/*/*/deliverables/results.json`, `plays/*/*/results.json`, `plays/*/*/.table-export-*/` | the people and companies a play found: client data. The rest of `deliverables/` is committed |
+| the files listed in `plays/<client>/<play>/.gitignore` | files a stage's agent wrote that name [one of the client's sales reps](/cookbook/route-to-reps#the-clients-rep-list), such as the code of the step that decides who gets a row. gw writes that list, the gates and `gw show` say which files and which words, and deleting a line lets git take that file. A file that a gate or a later stage needs is never on it, such as `verification.md`: without it the play couldn't go on from a clone, so git takes it even when it names a rep, and the gate says so |
+| `plays/*/*/deliverables/*.csv`, `plays/*/*/deliverables/results.json`, `plays/*/*/results.json`, `plays/*/*/.table-export-*/` | the people and companies a play found: client data. The rest of `deliverables/` isn't kept out |
 | `plays/*/*/test-rows/`, `plays/*/*/evidence/` | the rows you gave to test with, and what Verify read back |
-| `plays/*/*/build/*`, except `build/graph.json` | the payloads Build sent to Clay. They can hold a whole suppression list, and Build sends them again when it runs again, so nothing can be taken out of them. `graph.json` is the committed record of what was built |
+| `plays/*/*/build/*`, except `build/graph.json` | the payloads Build sent to Clay. They can hold a whole suppression list, and Build sends them again when it runs again, so nothing can be taken out of them. `graph.json`, the record of what was built, isn't kept out |
 | Data files anywhere in a play: `*.csv`, `*.tsv`, `*.xls`, `*.xlsx`, `*.ndjson`, `*.parquet`, every `*.jsonl` but `events.jsonl`, and `*.json` files with results, rows, records, people, contacts, leads or accounts in their name | an agent may write what it found under any name |
 | `*.tmp` | half-written files |
 | `onboarding/`, `prereqs/`, `.env*` | raw web pages, Clay facts and scratch |
@@ -55,7 +55,7 @@ An ignore line doesn't take out a file git already tracks. `gw doctor` names tra
 
 Greenware never rewrites git history, so what an earlier commit holds stays there. If a key was ever committed, revoke it where it was made.
 
-Commit everything else. In a factory with a few clients and plays, that's:
+Commit everything else yourself: gw doesn't commit or push your plays. It commits only a client change you make with [`--branch`](#when-main-takes-only-pull-requests), and never pushes. In a factory with a few clients and plays, that's:
 
 | Commit | What it is |
 |---|---|

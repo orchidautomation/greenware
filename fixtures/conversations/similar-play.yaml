@@ -2,6 +2,7 @@ id: similar-play
 kind: similar-play
 title: An idea much like a play the client already has
 start: done
+heldBack: "#374"
 # The page gw keeps for each play once plays are saved in git.
 files:
   index/acme/lookalikes.md: |
