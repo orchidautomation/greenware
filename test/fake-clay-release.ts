@@ -15,6 +15,8 @@
 //   tier: how many companies have no tier                                  listFails: list-values fails with this exit
 //   change: { at, add, toNo, toOther, times }: just before a read with that word (the first ones, or so many), so many records are added, or go from yes to no, or to another select value
 //   blanksLeftOut: `not in` doesn't count a record whose field is blank
+//   countCost: what one count by a query takes off the balance               balanceIs: the balance it answers with, whatever was spent
+//   topUp: credits that come in with the first query                         killed: the command with this word kills the script that sent it
 //   moveAfter: after this many calls the login opens another workspace     queryCost: what one Salesforce query takes off the balance
 // What goes wrong:
 //   create: how the first create goes wrong though it worked: "exit 1", "exit 5", "cut" (Ctrl-C). It didn't work: "held", "lost"
@@ -95,7 +97,8 @@ const two = args.slice(0, 2).join(" ");
 const three = args.slice(0, 3).join(" ");
 if (args[0] === "whoami" && s.is.loginEnds && (typeof s.is.loginEnds === "number" ? s.calls.length > s.is.loginEnds : s.calls.some((c: string[]) => c.join(" ").includes(s.is.loginEnds)))) fail(3, "auth_invalid", "This login is over");
 if (args[0] === "whoami") ok({ user: { id: "7", name: "Robin Quill", email: "robin@client.example", role: s.is.role ?? "workspace-admin" }, workspace: { id: s.is.moveAfter && s.calls.length > s.is.moveAfter ? "ws_other1" : s.workspace, name: "Kestrel Freight" } });
-if (two === "credits balance") ok({ balance: s.balance, actionExecutionBalance: 900, user: { id: "7", name: "Robin Quill", email: "robin@client.example" } });
+if (s.is.killed && args.join(" ").includes(s.is.killed)) process.kill(process.ppid, "SIGKILL");
+if (two === "credits balance") ok({ balance: s.is.balanceIs ?? s.balance, actionExecutionBalance: 900, user: { id: "7", name: "Robin Quill", email: "robin@client.example" } });
 if (two === "budgets list" && s.is.budgetsFail) fail(1, s.is.budgetsFail, "The plan of Ptarmigan Ltd has no budgets");
 if (two === "budgets list") ok({ data: [{ id: "budget_1a2b3", name: "Kestrel tests" }] });
 
@@ -221,6 +224,7 @@ if (three === "audiences records search-count" && flag("--query")) {
   // Ten companies; five have no tier.
   const tier = s.is.tier ?? 5;
   const q = flag("--query")!;
+  s.balance -= s.is.countCost ?? 0;
   if (s.is.refuses?.split("|").some((r: string) => q.includes(r))) fail(2, "validation_error", "unsupported operator");
   const [, entity, field, test = ""] = /^count from (\w+)(?: where (\w+) (.*))?$/.exec(q) ?? [];
   const flags: Record<string, number> = s.is.flags ?? { audf_vip1: 5 };
@@ -264,7 +268,8 @@ if (two === "functions list") ok({ data: [{ id: "workflow:wf_theirs1", kind: "wo
 if (three === "workflows actions list") ok({ data: [{ packageId: "d0c0a70d-7c1e-40de-b214-9d8d82672770", actionKey: "salesforce-lookup-via-soql", creditCost: s.is.queryCost ?? 0 }] });
 if (three === "workflows actions test") {
   const q = JSON.parse(flag("--inputs")!).soql_query as string;
-  s.balance -= s.is.queryCost ?? 0;
+  s.balance -= (s.is.queryCost ?? 0) - (s.is.topUp ?? 0);
+  delete s.is.topUp;
   const records = q.includes("RecordType") ? [{ DeveloperName: "Freight_New", Name: "Freight new" }]
     : q.includes("FROM User") ? [{ Id: "005SIM000000001AAA", Name: "Robin Quill", Email: "robin@client.example", IsActive: true }]
     : q.includes("NOT IN (SELECT AccountId FROM Opportunity)") && s.is.blanksEmpty ? []

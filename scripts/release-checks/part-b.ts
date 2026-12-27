@@ -1,6 +1,7 @@
 /** Part B: live Clay, read only. Each check settles something an open pull request had to guess. */
 import catalog from "../../src/clay/action-catalog.json" with { type: "json" };
 import { type EntityType, matchFilter, runQuery } from "../../src/clay/twin-records.ts";
+import type { Balance } from "./balance.ts";
 import { type Answer, type Clay, data, list, need, type Obj, obj, refusedBy, said, SOQL, within } from "./clay.ts";
 import { type Check, NotRun, type Outcome, type Ran, type Recorder, saw, Skipped } from "./record.ts";
 
@@ -50,7 +51,7 @@ export const CHECKS_B = {
     otherwise: "Make simulated Clay count blanks as live Clay does (src/clay/twin-records.ts), then recheck every count and warning about who gets contacted that uses the filter named here (outcome in src/core/cut-query.ts).",
   },
   credits: {
-    id: "B10", title: "The credit balance, before and after Part B", settles: "Part B cost nothing, and Clay reports data credits and action credits apart",
+    id: "B10", title: "The credit balance, before and after Part B", settles: "No run of Part B on this commit cost anything, and Clay reports data credits and action credits apart",
     otherwise: "Tell the maintainers which part spent: a check that says it is free isn't.",
   },
 } satisfies Record<string, Check>;
@@ -105,12 +106,25 @@ export function yesNoPattern(n: { all: number; blank: number; yes: number; no: n
 const words = (s: unknown) => String(s ?? "").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[\W_]+/g, " ").trim().toLowerCase();
 const DAY = 86_400_000;
 
-export async function partB(rec: Recorder, clay: Clay, before: Answer, gw: (args: string[]) => Promise<{ code: number | null; output: string }>, has: (command: string) => boolean, o: { only?: string[]; command: (id: string) => string }): Promise<void> {
+export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (args: string[]) => Promise<{ code: number | null; output: string }>, has: (command: string) => boolean, o: { only?: string[]; command: (id: string) => string }): Promise<void> {
   const C = CHECKS_B;
   const check = async (c: Check, body: (ran: Ran[]) => Promise<Outcome>): Promise<void> => {
     if (o.only && !o.only.includes(c.id)) return;
-    const { verdict } = await rec.run(c, body);
-    if (verdict === "couldn't tell" && c !== C.credits) clay.io.say(`  To run this one again: ${o.command(c.id)}`);
+    let ended = false;
+    const result = await rec.run(c, async (ran) => {
+      try {
+        const outcome = await body(ran);
+        ended = true;
+        return outcome;
+      } catch (e) {
+        ended = e instanceof NotRun && !(e instanceof Skipped);
+        throw e;
+      } finally {
+        // "Not valid" and "not found" are answers. A command that got none may cost something the next time.
+        if (ended && ran.every((r) => [0, 2, 6].includes(r.exitCode))) balance.ran(c.id);
+      }
+    });
+    if (result.verdict === "couldn't tell") clay.io.say(`  To run this one again: ${o.command(c.id)}`);
   };
   let salesforce: string | undefined;
 
@@ -274,10 +288,12 @@ export async function partB(rec: Recorder, clay: Clay, before: Answer, gw: (args
   await check(C.build, async (ran): Promise<Outcome> => {
     const all = [["client reps", ["client", "reps", clay.client.id]], ["client audience map", ["client", "audience", "map", clay.client.id]], ["client sheet", ["client", "sheet", clay.client.id]]] as const;
     const here = all.filter(([name]) => has(name));
-    if (!here.length) throw new NotRun("This build has none of gw client reps (#369), gw client audience map (#355) and gw client sheet (#359).");
+    if (!here.length) return { verdict: "couldn't tell", why: "This build has none of gw client reps (#369), gw client audience map (#355) and gw client sheet (#359)." };
     await clay.agree(here.map(([, args]) => `gw ${args.join(" ")}`), "These only read Clay. They may save what they read in the client's folder of your factory.");
     const verdicts: string[] = [];
     for (const [name, args] of here) {
+      clay.sends++;
+      clay.beforeSend();
       const r = await gw([...args]);
       clay.io.say(r.output);
       ran.push({ command: `gw ${args.join(" ")}`, exitCode: r.code ?? -1, answer: "(shown on screen only: it names people and rules)" });
@@ -319,7 +335,7 @@ export async function partB(rec: Recorder, clay: Clay, before: Answer, gw: (args
     const ENOUGH = 5;
     const REPEATS = 2;
     const entities: EntityType[] = ["people", "companies"];
-    const lists = await clay.asked(ran, entities.map((e) => ["audiences", "fields", "list", "--entity-type", e, "--include-system"]), { rows: true, note: `Clay's help names no cost for these reads, and this hasn't been tried live. B10 compares the balance${o.only ? " when all of Part B runs" : ""}.` });
+    const lists = await clay.asked(ran, entities.map((e) => ["audiences", "fields", "list", "--entity-type", e, "--include-system"]), { rows: true, note: "Clay's help names no cost for these reads, and this hasn't been tried live. B10 compares the balance." });
     const fields = lists.flatMap((a, i) => data(need(a, `list the fields of ${entities[i]}`)).filter((f) => /^[A-Za-z]\w*$/.test(id(f))).map((f) => ({ entity: entities[i]!, id: id(f), name: String(f.name ?? ""), type: String(f.dataType), own: !f.isSystemField })));
     // The client's own fields first: those are blank more often than Clay's.
     const some = (type: string) => fields.filter((f) => f.type === type).sort((a, b) => Number(b.own) - Number(a.own)).slice(0, MOST);
@@ -480,18 +496,6 @@ export async function partB(rec: Recorder, clay: Clay, before: Answer, gw: (args
     if (wrong.length) return { verdict: "fail", why: `Live and simulated Clay differ on ${wrong.join("; and on ")}.${open.length ? ` Not compared: ${open.join("; ")}.` : ""}${seen}` };
     if (open.length) return { verdict: "couldn't tell", why: `${compared ? "What was compared agrees, but not everything was" : "Nothing was compared"}: ${open.join("; ")}.${seen} To run it again: bun scripts/release-checks.ts b --client <client> --only B12` };
     return { verdict: "pass", why: `Live and simulated Clay agree on which filters count a blank field.${seen}` };
-  });
-
-  await check(C.credits, async (ran): Promise<Outcome> => {
-    if (o.only) throw new Skipped("Not run: B10 needs the reads of all the other checks, because it compares the balance from before them with the one after. Run Part B without --only.");
-    const [after] = await clay.asked(ran, [["credits", "balance"]]);
-    const [was, is] = [before, after!].map((a) => obj(a.json));
-    if (before.exitCode !== 0 || after!.exitCode !== 0) return { verdict: "couldn't tell", why: `Clay didn't give the balance (${said(before)}, then ${said(after!)}).` };
-    if (typeof is!.balance !== "number") return { verdict: "fail", why: "Clay's balance isn't a number." };
-    const moved = (["balance", "actionExecutionBalance"] as const).map((k) => Number(was![k] ?? 0) - Number(is![k] ?? 0));
-    const apart = typeof is!.actionExecutionBalance === "number";
-    if (moved.some((m) => m > 0)) return { verdict: "fail", why: `Since Part B began the balance fell by ${moved[0]} data and ${moved[1]} action credits. Someone else's runs in this workspace count too.` };
-    return { verdict: apart ? "pass" : "couldn't tell", why: `Nothing was spent.${apart ? " Data and action credits are reported apart." : " This plan shows no separate action credits."}` };
   });
 }
 

@@ -43,6 +43,7 @@ bun scripts/release-checks.ts b --client <client>
 2. Before the first Salesforce query it shows the price. **If that isn't 0, or Clay gives none,** type `no` to every Salesforce query.
 3. Type `yes` to the rest. B9 shows up to three lists and asks if each matches what you know of this client.
 4. B12 may list a few yes/no fields. Type the number of any one of them. Enter alone picks none, and B12 ends at "couldn't tell". Its last question may stand for up to 69 reads, because it counts again when records change meanwhile.
+5. B10 comes last, without a question: it reads the balance again and compares it. It does that after a stop or Ctrl-C too.
 
 ## 4. Live Clay, in the test workspace (about 15 minutes)
 
@@ -90,11 +91,13 @@ Give `.agent-artifacts/release-checks/results.json` to an agent. Names, emails, 
 - **It says a file is damaged.** It names the file and runs nothing. Rename that file and run step 4 again. If it was the list of what the script made, first delete everything in Clay that starts with `[GREENWARE CHECK]`.
 - **It stops before writing anything.** It says why: you aren't an admin, the login opens another workspace, or an earlier clean-up didn't finish.
 - **It says no client or factory is found.** Add `--factory <folder>`.
-- **One check of step 2 or 3 couldn't tell.** Run only that one: `bun scripts/release-checks.ts b --client <client> --only B12`. The others keep their results. B10 needs all of step 3.
+- **One check of step 2 or 3 couldn't tell.** Run only that one: `bun scripts/release-checks.ts b --client <client> --only B12`. The others keep their results, and B10 is made anew: it speaks for every run on this commit.
+- **B10 fails.** The credit balance fell during step 3. Someone else in that workspace may have used credits at the same time. Pick a quiet moment and run all of step 3 again, with a yes to every check. If B10 passes, it was someone else. If it fails again, a check costs credits: hand over the results.
+- **B10 couldn't tell.** Not every check of step 3 ran on this commit, or the balance wasn't read at the end of a run, or it rose. Run all of step 3 again.
 - **A check fails.** Go on with the rest. The result file tells the agent what to do.
 - **C1, C2 or C5 says Clay didn't ask you first.** This workspace lets the Clay CLI act without your approval. Those three can't be settled there.
 
-You can run any step again. A new result replaces the old one. If you say no to a check, it keeps the result it has on this commit, and the file says when each was made.
+You can run any step again. A new result replaces the old one. If you say no to a check, it keeps the result it has on this commit and for this client. `show` says when each was made. A result from another client isn't kept.
 
 ## What each check settles
 
@@ -120,7 +123,7 @@ You can run any step again. A new result replaces the old one. If you say no to 
 | B9 | This build's own reading commands | Reps, audience map and sheet match what you know (#369, #355, #359) |
 | B11 | Whether not in counts records with a blank field | A cut by `not in` keeps the blank ones (#359) |
 | B12 | Which filters count a record whose field is blank | Counts and warnings about who gets contacted are right in live Clay (#355, #359) |
-| B10 | The credit balance, before and after Part B | Step 3 was free |
+| B10 | The credit balance, before and after Part B | No run of step 3 on this commit cost anything |
 | C1 | What Clay shows of a held test | `gw` can recognise its own test and find its run (#340, #347) |
 | C2 | Whether sourceRunId is ever null | `gw` knows everything in a held step test (#340, #343, #368, #369) |
 | C11 | What Clay returns for a step test that fails | A failed test can be found (#387) |
@@ -136,7 +139,7 @@ You can run any step again. A new result replaces the old one. If you say no to 
 
 ## Why it works this way
 
-- Clay's help says a Salesforce query "consumes credits", though its catalog should price one at 0. So step 3 shows the price first and compares the balance after.
+- Clay's help says a Salesforce query "consumes credits", though its catalog should price one at 0. So step 3 shows the price first and compares the balance after every run. A charge Clay books later than that isn't seen.
 - Step 4 makes three workflows and one saved audience. Their steps are code only: nothing in them can send anything.
 - C4 is posted before C5 and judged after C6, because only C6 measures how long Clay takes to show a run.
 - What step 4 made and what it cost is kept in `~/.greenware/release-checks/`, so a run that is cut off can be cleaned up later.

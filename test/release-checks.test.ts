@@ -6,8 +6,8 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { addClient, initFactory } from "../src/core/factory.ts";
-import { main, parseArgs } from "../scripts/release-checks.ts";
+import { addClient, initFactory, loadFactory } from "../src/core/factory.ts";
+import { main, parseArgs, standing } from "../scripts/release-checks.ts";
 import { Made, refusal, shown } from "../scripts/release-checks/clay.ts";
 import { CHECKS_A, CRON_MARK, cronLines, notThisBuild, sleepMeter, withoutOurs } from "../scripts/release-checks/part-a.ts";
 import { CHECKS_B, price, yesNoPattern } from "../scripts/release-checks/part-b.ts";
@@ -130,7 +130,7 @@ test("Part B says what a different Clay means: blank IDs empty the answer, and q
   const { io } = await go("b", person([[/audiences|users|claygents|functions/, "no"]]));
   expect([verdicts().B2, why("B2")]).toEqual(["fail", "Blank IDs empty the answer: nothing came back until the inner query left blanks out."]);
   expect(io.screen).toContain("NOT FREE: Clay's catalog prices one query at 2.");
-  expect([verdicts().B10, why("B10")]).toEqual(["fail", expect.stringContaining("fell by 14 data")]);
+  expect([verdicts().B10, why("B10")]).toEqual(["fail", expect.stringContaining("fell by 14 data and 0 action credits during a run of Part B on this commit. That may come from someone else")]);
   // A no skips that check alone.
   expect([verdicts().B4, why("B4")]).toEqual(["couldn't tell", "Not run: you didn't say yes."]);
 });
@@ -155,7 +155,7 @@ test("B12 says whether live Clay counts blanks as simulated Clay does, and names
   clay();
   const { io } = await counts();
   expect([verdicts().B12, why("B12")]).toEqual(["pass", `Live and simulated Clay agree on which filters count a blank field. ${AGREE}${NO_SELECT}`]);
-  expect(io.screen).toContain("Clay's help names no cost for these reads, and this hasn't been tried live. B10 compares the balance when all of Part B runs.\n  $ clay audiences fields list --entity-type people");
+  expect(io.screen).toContain("Clay's help names no cost for these reads, and this hasn't been tried live. B10 compares the balance.\n  $ clay audiences fields list --entity-type people");
   // The counts are for the person: the file holds the pattern, and neither a field's name nor a count.
   expect(io.screen).toContain("Yes/no field: 10 companies, = true 3, = false 2, != true 7, is empty 5");
   const kept = JSON.stringify(saved().results.find((r) => r.id === "B12")!.ran);
@@ -264,7 +264,8 @@ test("B12 asks everything before it counts, so records that change while a perso
   };
   await go("b", io, {}, ["--only", "B12"]);
   expect(verdicts().B12).toBe("pass");
-  const after = (read().calls as string[][]).slice(asked.at(-1)).map((c) => c.at(-1)!);
+  const after = (read().calls as string[][]).slice(asked.at(-1), -2).map((c) => c.at(-1)!);
+  expect(read().calls.slice(-2)).toEqual([["whoami"], ["credits", "balance"]]);
   const ends = (field: string) => [`count from companies where ${field} is_null`, "count from companies"];
   expect([after.slice(0, 2), after.slice(7, 11), after.slice(12, 16), after.slice(-2), after.length]).toEqual([ends("audf_b"), [...ends("audf_b"), ...ends("kestrel_tier")], [...ends("kestrel_tier"), ...ends("kestrel_stage")], ends("kestrel_stage"), 23]);
 });
@@ -287,13 +288,15 @@ test("one check of Part B can run alone, and a no or a stop keeps what this comm
   expect(verdicts()).toMatchObject({ B1: "pass", B4: "pass", B10: "pass", B11: "pass", B12: "couldn't tell" });
   const command = `bun scripts/release-checks.ts b --client kestrel --factory ${join(dir, "factory")} --only B12`;
   expect(first.io.screen).toContain(`To run this one again: ${command}\n`);
-  const passed = saved().results.filter((r) => r.id !== "B12");
+  // B10 speaks for this run too, so it is made anew, and the rest is untouched.
+  const rest = () => saved().results.filter((r) => !["B10", "B12"].includes(r.id));
+  const passed = rest();
 
   // Only B12, on a Clay where nothing changes: every other result stays, and nothing else is asked.
   const quiet = () => writeFileSync(state, JSON.stringify({ ...read(), calls: [], added: 0, is: {} }));
   quiet();
   const alone = await go("b", person(), {}, command.split(" ").slice(-2));
-  expect([alone.code, verdicts().B12, saved().results.filter((r) => r.id !== "B12")]).toEqual([0, "pass", passed]);
+  expect([alone.code, verdicts().B12, verdicts().B10, rest()]).toEqual([0, "pass", "pass", passed]);
   expect([sent("soql_query"), sent("claygents"), alone.io.screen.includes("── B1 ")]).toEqual([[], [], false]);
 
   // The whole part with a no to all but the workspace: nothing is lost, and each says when it was made.
@@ -302,19 +305,194 @@ test("one check of Part B can run alone, and a no or a stop keeps what this comm
   const again = await go("b", no);
   // B9 may have nothing to run in this build, which it says anew.
   const others = (r: { id: string }) => r.id !== "B9";
-  expect(saved().results.filter(others)).toEqual(all.filter(others));
+  expect(saved().results.filter(others).map(({ tried, ...r }) => r)).toEqual(all.filter(others));
+  expect(saved().results.find((r) => r.id === "B1")!.tried).toEqual({ at: expect.any(String), why: "Not run: you didn't say yes." });
   expect(again.io.screen).toContain(`Not run: you didn't say yes.\n  The result from ${when(all.find((r) => r.id === "B1")!)} stays.\n✓ B1 pass: `);
   expect(again.io.screen).toContain(`✓ B1  pass          Won deals in Salesforce, by date  (from ${when(all.find((r) => r.id === "B1")!)})`);
 
-  // B10 needs all the others, and says so.
+  // B10 alone has nothing to compare, and says so.
   const balance = await go("b", person(), {}, ["--only", "B10"]);
-  expect(balance.io.screen).toContain("Not run: B10 needs the reads of all the other checks");
+  expect(balance.io.screen).toContain("Not run: B10 compares the balance before and after the other checks, and none of them sent anything.\n  The result from ");
   expect(verdicts().B10).toBe("pass");
 
   // A result from another commit is never kept.
   writeFileSync(join(out, "results.json"), JSON.stringify({ ...saved(), results: all.map((r) => ({ ...r, commit: "0123456789ab" })) }));
   await go("b", person([[/type the client's name/, "Kestrel"], [/which workspace this login opens/, "yes"], [/./, "no"]]));
   expect([verdicts().B1, why("B1"), verdicts().B12]).toEqual(["couldn't tell", "Not run: you didn't say yes.", "couldn't tell"]);
+});
+
+/** The same Clay goes on, behaving in another way. */
+const then = (is: Record<string, unknown>) => writeFileSync(state, JSON.stringify({ ...read(), is }));
+/** A yes to the workspace and to the questions `yes` fits, and a no to the rest. */
+const yesOnly = (yes: RegExp) => person([[yes, "yes"], [/type the client's name/, "Kestrel"], [/which workspace this login opens/, "yes"], [/./, "no"]]);
+const QUERIES = /soql_query|app-accounts|actions list/;
+
+test("B10 speaks for every run on this commit: a fall stays until all of Part B runs again in one go", async () => {
+  // Run 1 spends. A no to the rest, and then a free check alone, don't hide it.
+  clay({ queryCost: 2 });
+  expect((await go("b")).code).toBe(1);
+  expect([verdicts().B10, why("B10")]).toEqual(["fail", expect.stringContaining("fell by 14 data")]);
+  then({});
+  for (const [io, more] of [[yesOnly(/^$/), []], [person(), ["--only", "B12"]], [person(), ["--only", "B10"]]] as const) {
+    expect([(await go("b", io, {}, [...more])).code, verdicts().B10, why("B10").includes("fell by 14 data")]).toEqual([1, "fail", true]);
+  }
+  // Nor does a run of all checks but one.
+  await go("b", person([[/claygents/, "no"]]));
+  expect(verdicts().B10).toBe("fail");
+  const whole = await go("b");
+  expect([whole.code, verdicts().B10, saved().balance!.length]).toEqual([verdicts().B9 === "pass" ? 0 : 3, "pass", 1]);
+});
+
+test("a free first run never covers a later one that spends, whatever is answered then", async () => {
+  // Run 2 spends, and everything after its queries is a no.
+  clay();
+  await go("b");
+  expect(verdicts().B10).toBe("pass");
+  then({ queryCost: 2 });
+  const second = await go("b", yesOnly(QUERIES));
+  expect([second.code, verdicts().B10, why("B10")]).toEqual([1, "fail", expect.stringContaining("during a run of Part B on this commit. That may come from someone else who used this workspace at the same time. To tell, pick a quiet moment")]);
+
+  // Two checks alone, and both spend.
+  clay();
+  await go("b");
+  then({ countCost: 1, queryCost: 2 });
+  const b12 = await go("b", person(), {}, ["--only", "B12"]);
+  const spent = 500 - read().balance;
+  expect([b12.code, verdicts().B12, verdicts().B10, why("B10")]).toEqual([1, "pass", "fail", expect.stringContaining(`fell by ${spent} data and 0 action credits during a run of`)]);
+  const b1 = await go("b", person(), {}, ["--only", "B1"]);
+  expect([b1.code, verdicts().B1, why("B10")]).toEqual([1, "pass", expect.stringContaining(`fell by ${500 - read().balance} data and 0 action credits during 2 runs of`)]);
+  expect(500 - read().balance).toBeGreaterThan(spent);
+});
+
+test("B10 reads the balance after a stop too, and an unknown one is never a pass", async () => {
+  // The answer to the third query is cut off; the end is still read.
+  clay();
+  await go("b");
+  then({ queryCost: 2 });
+  const halfway = person();
+  const { ask } = halfway;
+  let queries = 0;
+  halfway.ask = (question) => {
+    if (halfway.screen.slice(-1_500).split("Run this?").at(-1)!.includes("soql_query") && ++queries === 3) throw new StopPart("The login ended.");
+    return ask(question);
+  };
+  const stopped = await go("b", halfway);
+  expect([stopped.code, verdicts().B1, verdicts().B10, why("B10")]).toEqual([2, "pass", "fail", expect.stringMatching(/fell by [1-9]\d* data/)]);
+
+  // The balance can't be read, isn't a number, rose, or belongs to another workspace.
+  for (const [is, says] of [
+    [{ loginEnds: "soql_query" }, "Clay didn't give the balance at the end of a run of Part B"],
+    [{ balanceIs: "many" }, "Clay didn't give the balance both before and after a run of Part B"],
+    [{ topUp: 100 }, "The balance rose during a run of Part B"],
+    [{ moveAfter: 4 }, "The login opened another workspace at the end of a run of Part B"],
+  ] as const) {
+    clay();
+    await go("b");
+    expect(verdicts().B10).toBe("pass");
+    writeFileSync(state, JSON.stringify({ ...read(), calls: [], is }));
+    const { code } = await go("b", person(), {}, ["--only", "B1"]);
+    expect([is, code !== 0, verdicts().B10, why("B10")]).toEqual([is, true, "couldn't tell", expect.stringContaining(`${says}, so whether it spent anything is unknown. Run all of Part B again`)]);
+    // It stays open when a later run of one check goes well.
+    then({});
+    await go("b", person(), {}, ["--only", "B1"]);
+    expect([is, verdicts().B1, verdicts().B10]).toEqual([is, "pass", "couldn't tell"]);
+  }
+});
+
+test("a run that is killed leaves B10 open, not on an earlier pass", async () => {
+  clay();
+  await go("b");
+  then({ killed: "soql_query" });
+  const script = `import { main } from ${JSON.stringify(join(import.meta.dir, "../scripts/release-checks.ts"))};
+    await main(["b", "--client", "kestrel", "--factory", ${JSON.stringify(join(dir, "factory"))}, "--only", "B1"], { io: { isTerminal: true, say() {}, ask: async (q) => (/type the client's name/.test(q) ? "Kestrel" : "yes") }, out: ${JSON.stringify(out)}, keep: ${JSON.stringify(join(dir, "keep"))} });`;
+  const killed = Bun.spawnSync([process.execPath, "-e", script], { env: process.env });
+  expect(killed.signalCode).toBe("SIGKILL");
+  expect([verdicts().B1, verdicts().B10, why("B10")]).toEqual(["pass", "couldn't tell", expect.stringContaining("A run of Part B on this commit never reached its end")]);
+});
+
+test("a result from another client isn't kept, and the file can't say which workspace it was", async () => {
+  clay();
+  await go("b");
+  const code = saved().results.find((r) => r.id === "B1")!.workspace!;
+  const salt = readFileSync(join(dir, "keep", "salt"), "utf8").trim();
+  expect([code, statSync(join(dir, "keep", "salt")).mode & 0o777, readFileSync(join(out, "results.json"), "utf8").includes(salt)]).toEqual([expect.stringMatching(/^[0-9a-f]{12}$/), 0o600, false]);
+
+  // The second client says no to all but B12.
+  const f = loadFactory(join(dir, "factory"));
+  addClient(f, { id: "plover", name: "Plover", domain: "plover.example", clayWorkspaceId: "ws_plover1" });
+  mkdirSync(join(f.root, "clients", "plover", ".clay"), { recursive: true });
+  writeFileSync(join(f.root, "clients", "plover", ".clay", "fake.json"), JSON.stringify({ ...read(), workspace: "ws_plover1", calls: [] }));
+  const other = (more: string[], as = person()) => {
+    const { ask } = as;
+    as.ask = async (question) => (/type the client's name/.test(question) ? "Plover" : ask(question));
+    return main(["b", "--client", "plover", "--factory", f.root, ...more], { io: as, out, keep: join(dir, "keep") });
+  };
+  await other(["--only", "B12"]);
+  const from = (id: string) => saved().results.find((r) => r.id === id)!;
+  expect([from("B12").workspace === code, from("B1").workspace, verdicts().B1]).toEqual([false, code, "pass"]);
+  expect([verdicts().B10, why("B10")]).toEqual(["couldn't tell", expect.stringContaining("B10 can't speak for B1, B2,")]);
+  const shows = person();
+  await main(["show"], { io: shows, out, keep: join(dir, "keep") });
+  expect(shows.screen).toContain("These results come from 2 different Clay workspaces");
+  expect(shows.screen).toContain(`Won deals in Salesforce, by date  (${when(from("B1"))}`);
+
+  await other([], person([[/which workspace this login opens/, "yes"], [/./, "no"]]));
+  expect([verdicts().B1, why("B1"), verdicts().B12]).toEqual(["couldn't tell", "Not run: you didn't say yes. The earlier result came from another client's workspace, so it wasn't kept.", "pass"]);
+
+  // Without the salt nobody can tell which client it was, so nothing is kept.
+  clay();
+  await go("b");
+  rmSync(join(dir, "keep", "salt"));
+  await go("b", yesOnly(/^$/));
+  expect([verdicts().B1, verdicts().B10]).toEqual(["couldn't tell", "couldn't tell"]);
+});
+
+test("a new file under scripts or src is a change, and an unknown state keeps nothing", async () => {
+  const repo = join(dir, "repo");
+  const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: repo });
+  mkdirSync(join(repo, "src"), { recursive: true });
+  git("init", "-q");
+  expect(standing(repo)).toBe("");
+  writeFileSync(join(repo, "a.ts"), "1");
+  git("add", ".");
+  git("commit", "-qm", "one");
+  const clean = standing(repo);
+  writeFileSync(join(repo, "notes.txt"), "not read by any check");
+  expect([clean, standing(repo)]).toEqual([expect.stringMatching(/^[0-9a-f]{12}$/), clean]);
+  const states = [clean];
+  for (const text of ["1", "2"]) {
+    writeFileSync(join(repo, "src", "new.ts"), text);
+    states.push(standing(repo));
+  }
+  expect([new Set(states).size, states[1]]).toEqual([3, expect.stringMatching(/^[0-9a-f]{12} with uncommitted changes \([0-9a-f]{8}\)$/)]);
+
+  const path = join(out, "results.json");
+  const rec = () => new Recorder(path, "live", "", person());
+  await rec().run(CHECKS_B.won, async () => ({ verdict: "pass", why: "Seen." }));
+  rec().skip(CHECKS_B.won, { verdict: "couldn't tell", why: "Not run.", ran: [], seconds: 0 });
+  expect(verdicts().B1).toBe("couldn't tell");
+});
+
+test("Part C notes in the file that it couldn't make its workflows, and that run is no success", async () => {
+  clay({ hold: true });
+  expect((await go("c")).code).toBe(0);
+  const passed = saved().results.find((r) => r.id === "C1")!;
+  then({ hold: true, budgetsFail: "server_error" });
+  const { code } = await go("c");
+  const now = saved().results.find((r) => r.id === "C1")!;
+  expect([code, now.verdict, now.at, now.tried!.why]).toEqual([3, "pass", passed.at, expect.stringContaining("The throwaway workflows weren't made. ")]);
+  // A no is the person's own.
+  then({ hold: true });
+  expect((await go("c", person([[/two throwaway workflows/, "no"]]))).code).toBe(0);
+});
+
+test("C9 doesn't pass while an earlier run left things in another client's workspace", async () => {
+  clay({ hold: true });
+  const made = new Made(join(dir, "keep", "made.json"));
+  made.add({ kind: "workflow", id: "wf_far1", name: "[GREENWARE CHECK] far", workspace: "ws_other1" });
+  expect((await go("c")).code).toBe(3);
+  expect([verdicts().C1, verdicts().C9, why("C9")]).toEqual(["pass", "couldn't tell", expect.stringContaining("left things in another client's workspace")]);
+  expect(read().workflows).toEqual([]);
 });
 
 test("a stop keeps an earlier result too, but never one that says how things are now", async () => {
@@ -732,10 +910,11 @@ test("C3 can't tell when Clay calls the draft valid", async () => {
 test("show says which results are from another commit, and A9 knows another build of gw", async () => {
   await go("b", person([[/Run this/, "no"], [/type the client/, "Kestrel"]]));
   mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, "results.json"), JSON.stringify({ about: "", clay: "live", results: [{ id: "B1", verdict: "pass", commit: "0123456789ab", why: "", ran: [] }] }));
+  writeFileSync(join(out, "results.json"), JSON.stringify({ about: "", clay: "live", results: [{ id: "B1", verdict: "pass", commit: "0123456789ab", at: "2026-12-01T09:30:00.000Z", why: "", ran: [] }] }));
   const io = person();
   expect(await main(["show"], { io, out, keep: join(dir, "keep") })).toBe(3);
   expect(io.screen).toContain("1 of these results is from another commit");
+  expect(io.screen).toContain("Won deals in Salesforce, by date  (2026-12-01 09:30 UTC, on 0123456789ab)\n");
 
   const launcher = join(dir, "gw");
   const repo = join(import.meta.dir, "..");

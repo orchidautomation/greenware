@@ -463,6 +463,8 @@ export class PartC {
   }
 
   async all(): Promise<void> {
+    // A run that is killed from here on may leave things in Clay, whatever C9 said before.
+    this.rec.ahead(CHECKS_C.cleanup, { verdict: "couldn't tell", why: "Part C began and never reached its clean-up, so things of it may still be in Clay. Run Part C again: it removes them first." });
     const setup: Ran[] = [];
     const began = Date.now();
     const C = CHECKS_C;
@@ -475,6 +477,8 @@ export class PartC {
     } catch (e) {
       if (!(e instanceof NotRun)) throw e;
       this.clay.io.say(`  ${e.message}`);
+      // A no is the person's. Anything else went wrong, though every earlier result may stay.
+      if (!(e instanceof Skipped)) this.rec.failed = true;
       for (const c of Object.values(C).filter((x) => x !== C.cleanup)) {
         this.rec.skip(c, { verdict: "couldn't tell", why: `The throwaway workflows weren't made. ${e.message}`, ran: setup, seconds: Math.round((Date.now() - began) / 1000) });
       }
@@ -838,7 +842,12 @@ export class PartC {
   private async cleanUp(): Promise<void> {
     await this.closeBooks();
     const before = this.credits.counted;
-    const { verdict } = await this.rec.run(CHECKS_C.cleanup, (ran) => removeMade(this.clay, ran, this.wait));
+    const { verdict } = await this.rec.run(CHECKS_C.cleanup, async (ran) => {
+      const o = await removeMade(this.clay, ran, this.wait);
+      const { made, workspace } = this.clay;
+      const elsewhere = made.things.some((t) => !t.gone && t.kind !== "trigger" && t.workspace !== workspace);
+      return elsewhere && o.verdict === "pass" ? { verdict: "couldn't tell", why: `${o.why} But an earlier run left things in another client's workspace. Run Part C with that client: it removes them first.` } : o;
+    });
     this.told = true;
     this.neverRan();
     if (this.credits.counted !== before) this.sayCredits();

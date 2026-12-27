@@ -155,6 +155,9 @@ export class Clay {
   timeout = 60_000;
   /** Things Clay never listed, which the person looked for in Clay and didn't see. */
   looked = 0;
+  /** How many commands were sent for a check, answered or not. */
+  sends = 0;
+  beforeSend = () => {};
 
   constructor(
     readonly factory: Factory,
@@ -190,6 +193,8 @@ export class Clay {
     const no = refusal(this.part, args, this.made, this.workspace);
     if (no) throw new Error(`Refused before it was sent: ${no}`);
     if (classify(args).cls !== "read" && this.whoami().id !== this.workspace) throw new StopPart("This login opens another workspace than when the part began. Nothing more was sent.");
+    this.sends++;
+    this.beforeSend();
     const a = this.send(args);
     if (!o.quiet) {
       const answer = kept(a, this.known, { ...o, screen: true });

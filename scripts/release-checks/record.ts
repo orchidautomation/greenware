@@ -1,5 +1,6 @@
 /** What the release checks share: the one result file, what may be written to it, and how a person is asked. */
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHmac, randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import type { z } from "zod";
 import catalog from "../../src/clay/action-catalog.json" with { type: "json" };
@@ -27,9 +28,26 @@ export interface Result extends Outcome {
   otherwise: string;
   /** The commit the check ran on: results of an older one stay in the file until that check runs again. */
   commit: string;
+  /** A code of the Clay workspace it is about, which can't be turned back into its id. Part A has none. */
+  workspace?: string;
   at: string;
   seconds: number;
   ran: Ran[];
+  /** A later run that didn't get to this check, so this result stayed, and why it didn't. */
+  tried?: { at: string; why: string };
+}
+
+/** One run of Part B, for B10. */
+export interface BalanceRun {
+  commit: string;
+  at: string;
+  /** Its workspace, as on a result. */
+  workspace?: string;
+  /** The checks that ran with an answer from Clay to everything they sent. */
+  checks: string[];
+  /** How far the balance fell. Null while that isn't known, and `open` says why. */
+  spent: { data: number; action: number | null } | null;
+  open?: string;
 }
 
 export interface Report {
@@ -38,6 +56,8 @@ export interface Report {
   /** What Clay charged for Part C's runs in this workspace, and the same with every charge that isn't final at its most. */
   creditsUsed?: { partC: number; counted: number; most: number };
   results: Result[];
+  /** Every run of Part B that sent something, since the last one with all checks on that commit. */
+  balance?: BalanceRun[];
 }
 
 export interface Check {
@@ -216,7 +236,9 @@ const ABOUT = "Greenware's last checks before a release (RELEASE-CHECKS.md). Han
 export function readReport(path: string, clay: Report["clay"]): Report {
   if (!existsSync(path)) return { about: ABOUT, clay, results: [] };
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as Report;
+    const report = JSON.parse(readFileSync(path, "utf8")) as Report;
+    if (!Array.isArray(report.results) || !Array.isArray(report.balance ?? [])) throw new Error("not a result file");
+    return report;
   } catch {
     // Somebody's edit broke it: keep that copy, and never lose a result over it.
     renameSync(path, `${path}.unreadable`);
@@ -248,17 +270,36 @@ export function readKept<T>(path: string, as: z.ZodType<T>): T | null {
   }
 }
 
+/**
+ * The same short code for the same workspace on this machine, and no way back: the salt stays in `dir`, outside the
+ * result file. When the salt is gone every workspace gets a new code, so older results count as another client's.
+ */
+export function workspaceCode(dir: string, workspace: string): string {
+  const path = join(dir, "salt");
+  let salt = existsSync(path) ? readFileSync(path, "utf8").trim() : "";
+  if (!/^[0-9a-f]{64}$/.test(salt)) {
+    salt = randomBytes(32).toString("hex");
+    rmSync(path, { force: true });
+    writeFileSync(path, `${salt}\n`, { mode: 0o600 });
+  }
+  return createHmac("sha256", salt).update(workspace).digest("hex").slice(0, 12);
+}
+
 export class Recorder {
   readonly done: Result[] = [];
   /** The checks whose result is an earlier one. */
   readonly kept = new Set<string>();
   /** The client's own words, which no saved sentence may hold. */
   known: string[] = [];
+  /** The code of the workspace these checks look at. */
+  workspace?: string;
+  /** Something this run had to do first didn't work, so it isn't a success whatever was kept. */
+  failed = false;
 
   constructor(
     readonly path: string,
     private readonly clay: Report["clay"],
-    private readonly commit: string,
+    readonly commit: string,
     private readonly io: Io,
   ) {}
 
@@ -287,13 +328,46 @@ export class Recorder {
     return result;
   }
 
-  /** A check that never began, or was cut off, takes nothing away: the result this same commit already has stays. */
+  /**
+   * A check that never began, or was cut off, takes nothing away: the result it already has on this same commit, for this
+   * same client, stays, with a note of the try.
+   */
   skip(c: Check, o: Outcome & { ran: Ran[]; seconds: number }): Result {
-    const before = c.now || !this.commit ? undefined : readReport(this.path, this.clay).results.find((r) => r.id === c.id && r.commit === this.commit);
-    if (!before) return this.keep(c, o);
+    const report = readReport(this.path, this.clay);
+    const before = report.results.find((r) => r.id === c.id && r.commit === this.commit);
+    if (!before || !this.commit || c.now) return this.keep(c, o);
+    if (before.workspace !== this.workspace) return this.keep(c, { ...o, why: `${o.why} The earlier result came from another client's workspace, so it wasn't kept.` });
+    before.tried = { at: new Date().toISOString(), why: scrub(o.why, this.known) };
+    writePrivate(this.path, report);
     this.io.say(`  ${o.why}\n  The result from ${when(before)} stays.`);
     this.kept.add(c.id);
     return this.finished(before);
+  }
+
+  /** Written before anything is sent, for a run that never gets to its end: what the file said may not be true any more. */
+  ahead(c: Check, o: Outcome): void {
+    this.write(readReport(this.path, this.clay), this.result(c, { ...o, ran: [], seconds: 0 }));
+  }
+
+  /** Changes the list of Part B's runs, and gives those on this commit. */
+  balance(change: (runs: BalanceRun[]) => BalanceRun[]): BalanceRun[] {
+    const report = readReport(this.path, this.clay);
+    report.balance = change(report.balance ?? []);
+    writePrivate(this.path, report);
+    return report.balance.filter((r) => r.commit === this.commit);
+  }
+
+  private result(c: Check, o: Outcome & { ran: Ran[]; seconds: number }): Result {
+    const clean = (s: string) => scrub(s, this.known);
+    return {
+      id: c.id, title: c.title, verdict: o.verdict, why: clean(o.why), settles: c.settles, otherwise: c.otherwise, commit: this.commit, ...(this.workspace ? { workspace: this.workspace } : {}),
+      at: new Date().toISOString(), seconds: o.seconds, ran: o.ran.map((r) => ({ command: clean(r.command), exitCode: r.exitCode, answer: clean(r.answer) })),
+    };
+  }
+
+  private write(report: Report, result: Result): void {
+    report.results = [...report.results.filter((r) => r.id !== result.id), result].sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
+    writePrivate(this.path, report);
   }
 
   private finished(result: Result): Result {
@@ -305,14 +379,8 @@ export class Recorder {
   }
 
   keep(c: Check, o: Outcome & { ran: Ran[]; seconds: number }): Result {
-    const clean = (s: string) => scrub(s, this.known);
-    const result: Result = {
-      id: c.id, title: c.title, verdict: o.verdict, why: clean(o.why), settles: c.settles, otherwise: c.otherwise, commit: this.commit,
-      at: new Date().toISOString(), seconds: o.seconds, ran: o.ran.map((r) => ({ command: clean(r.command), exitCode: r.exitCode, answer: clean(r.answer) })),
-    };
-    const report = readReport(this.path, this.clay);
-    report.results = [...report.results.filter((r) => r.id !== c.id), result].sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
-    writePrivate(this.path, report);
+    const result = this.result(c, o);
+    this.write(readReport(this.path, this.clay), result);
     this.kept.delete(c.id);
     return this.finished(result);
   }
@@ -322,7 +390,7 @@ export class Recorder {
   }
 }
 
-export const when = (r: Result): string => `${r.at.slice(0, 16).replace("T", " ")} UTC`;
+export const when = (r: { at: string }): string => `${r.at.slice(0, 16).replace("T", " ")} UTC`;
 export const mark = (v: Verdict) => (v === "pass" ? "✓" : v === "fail" ? "✗" : "?");
 
 /** 1 when something failed, 3 when nothing failed but something is still open, 0 when everything passed. */

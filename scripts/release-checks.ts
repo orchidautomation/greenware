@@ -7,17 +7,18 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Factory, loadClient, loadFactory, stateDir } from "../src/core/factory.ts";
 import { clayVersion } from "../src/cli/claycli.ts";
+import { Balance } from "./release-checks/balance.ts";
 import { type Answer, Clay, Made, quote } from "./release-checks/clay.ts";
 import { Credits } from "./release-checks/credits.ts";
 import { CHECKS_A, cleanCrontab, gwHere, partA, REPO, stopIn } from "./release-checks/part-a.ts";
 import { CHECKS_B, partB } from "./release-checks/part-b.ts";
 import { CHECKS_C, MOST_CREDITS, MOST_RUNS, PartC, type Waits, where } from "./release-checks/part-c.ts";
-import { Damaged, exitCode, type Io, mark, onlyOne, type Ran, readReport, Recorder, StopPart, terminalIo, when } from "./release-checks/record.ts";
+import { Damaged, exitCode, type Io, mark, onlyOne, type Ran, readReport, Recorder, StopPart, terminalIo, when, workspaceCode } from "./release-checks/record.ts";
 
 export const USAGE = `usage: bun scripts/release-checks.ts <a|b|c|show> [options]
 
@@ -29,12 +30,15 @@ export const USAGE = `usage: bun scripts/release-checks.ts <a|b|c|show> [options
 
   --client <id>     the client whose Clay login b or c uses
   --factory <path>  the factory that client is in (default: the one gw uses here)
-  --only <ids>      just these checks of Part A or B, like A1,A8 or B12; every other result stays
+  --only <ids>      just these checks of Part A or B, like A1,A8 or B12; every other result stays,
+                    and B10 is made anew
   --help            print this and exit
 
 b and c show every command before it is sent, and wait for a yes. Everything lands in one file, safe to hand to an
-agent: .agent-artifacts/release-checks/results.json. A no keeps the result a check already has on this commit. Exit 0: all passed. 1: something failed. 3: nothing failed, but
-something is still open. 2: it couldn't start.`;
+agent: .agent-artifacts/release-checks/results.json. A no keeps the result a check already has on this commit, for this
+client. Every run of b reads the balance again at its end, and B10 fails when it fell.
+Exit 0: all passed. 1: something failed. 3: nothing failed, but something is still open. 2: it couldn't start, or it
+stopped halfway.`;
 
 export interface Options {
   part: "a" | "b" | "c" | "show";
@@ -75,11 +79,25 @@ export interface Setting {
 let putAway = () => {};
 
 const git = (args: string[]) => (spawnSync("git", args, { cwd: REPO, encoding: "utf8", timeout: 20_000, maxBuffer: 256 * 1024 * 1024 }).stdout ?? "").trim();
-/** What the checks run on: the commit, and which changes are on top of it, so two different states never share a name. */
-function standing(): string {
-  const commit = git(["rev-parse", "--short=12", "HEAD"]);
-  const changes = commit && git(["diff", "HEAD", "--binary"]);
-  return changes ? `${commit} with uncommitted changes (${createHash("sha256").update(changes).digest("hex").slice(0, 8)})` : commit;
+/**
+ * What the checks run on: the commit, and which changes are on top of it, so two different states never share a name.
+ * A new file under scripts/ or src/ is a change too. Empty when git can't say, and then no earlier result is kept.
+ */
+export function standing(repo = REPO): string {
+  const ask = (...args: string[]) => {
+    const r = spawnSync("git", args, { cwd: repo, encoding: "utf8", timeout: 20_000, maxBuffer: 256 * 1024 * 1024 });
+    return r.status === 0 && !r.error ? r.stdout : null;
+  };
+  const [commit, changes, added] = [ask("rev-parse", "--short=12", "HEAD"), ask("diff", "HEAD", "--binary"), ask("ls-files", "-z", "--others", "--exclude-standard", "--", "scripts", "src")];
+  if (!commit || changes === null || added === null) return "";
+  if (!changes && !added) return commit.trim();
+  const hash = createHash("sha256").update(changes);
+  try {
+    for (const file of added.split("\0").filter(Boolean)) hash.update(`\0${file}\0`).update(readFileSync(join(repo, file)));
+  } catch {
+    return "";
+  }
+  return `${commit.trim()} with uncommitted changes (${hash.digest("hex").slice(0, 8)})`;
 }
 
 /** Which gw commands this checkout has: some checks are about commands that are still in open pull requests. */
@@ -103,7 +121,7 @@ async function openClient(part: "b" | "c", f: Factory, clientId: string, made: M
   if (clay.simulated) io.say("SIMULATED CLAY: a rehearsal. Nothing here reaches Clay, and its results are kept apart.");
   else if (!clayVersion()) throw new StopPart("Greenware's Clay CLI isn't installed here. Run: gw update");
   if (!client.clayWorkspaceId) throw new StopPart(`${client.id} has no pinned workspace. Run: gw client login ${client.id}`);
-  await clay.agree([["whoami"], ["credits", "balance"]], "First, which workspace this login opens:");
+  await clay.agree([["whoami"], ["credits", "balance"]], `First, which workspace this login opens${part === "b" ? ". Both are read again at the end, also after a stop, to see whether anything was spent" : ""}:`);
   const who = clay.whoami();
   rec.known = clay.known = [...clay.known, ...who.words, client.clayWorkspaceId];
   if (who.id !== client.clayWorkspaceId) throw new StopPart(`${client.id}'s login opens "${who.name}" (${who.id}), but the client is pinned to ${client.clayWorkspaceId}. Nothing more was sent.`);
@@ -168,12 +186,21 @@ export async function main(argv: string[], s: Setting): Promise<number> {
     const rec = new Recorder(simulated ? join(s.out, "rehearsal.json") : results, simulated ? "simulated" : "live", commit, io);
     const made = new Made(join(s.keep, simulated ? "made-rehearsal.json" : "made.json"));
     const { clay, balance, role } = await openClient(o.part, f, o.client!, made, rec, io);
+    rec.workspace = workspaceCode(s.keep, clay.workspace);
     if (o.part === "b") {
       const has = commands();
-      await partB(rec, clay, balance, (args) => gwHere(args, { cwd: f.root, env: { ...(process.env as Record<string, string>), GW_HOME: f.root } }), has, {
+      const compared = new Balance(rec, clay, CHECKS_B.credits, Object.values(CHECKS_B).filter((c) => c !== CHECKS_B.credits).map((c) => c.id), balance);
+      clay.beforeSend = () => compared.open();
+      // Also when it stops halfway, or on Ctrl-C: then without a long wait.
+      putAway = () => {
+        clay.timeout = 20_000;
+        compared.close();
+      };
+      await partB(rec, clay, compared, (args) => gwHere(args, { cwd: f.root, env: { ...(process.env as Record<string, string>), GW_HOME: f.root } }), has, {
         only: o.only,
         command: (id) => `bun scripts/release-checks.ts b --client ${quote(o.client!)}${o.factory ? ` --factory ${quote(o.factory)}` : ""} --only ${id}`,
       });
+      compared.close();
     } else {
       const credits = openCredits(join(s.keep, simulated ? "credits-rehearsal.json" : "credits.json"), made, clay.workspace, io);
       const c = new PartC(rec, clay, credits, s.waits ?? { appear: 60_000, absent: 20_000, every: 2_000, settle: simulated ? 0 : 60_000 });
@@ -195,7 +222,7 @@ export async function main(argv: string[], s: Setting): Promise<number> {
 
 function end(rec: Recorder, io: Io): number {
   io.say(`\n${rec.done.map((r) => `${mark(r.verdict)} ${r.id}  ${r.verdict.padEnd(13)} ${r.title}${rec.kept.has(r.id) ? `  (from ${when(r)})` : ""}`).join("\n")}\n\nResults: ${rec.path}`);
-  return exitCode(rec.done);
+  return exitCode(rec.done) || (rec.failed ? 3 : 0);
 }
 
 /** Every check of the page, settled or not. */
@@ -206,9 +233,11 @@ function show(path: string, io: Io): number {
   const old = results.filter((r) => r.commit !== head);
   for (const c of all) {
     const r = results.find((x) => x.id === c.id);
-    io.say(`${r ? mark(r.verdict) : "·"} ${c.id.padEnd(4)}${(r?.verdict ?? "not run").padEnd(14)}${c.title}${r && r.commit !== head ? `  (on ${r.commit})` : ""}`);
+    io.say(`${r ? mark(r.verdict) : "·"} ${c.id.padEnd(4)}${(r?.verdict ?? "not run").padEnd(14)}${c.title}${r ? `  (${when(r)}${r.commit !== head ? `, on ${r.commit || "an unknown commit"}` : ""})` : ""}`);
   }
   if (old.length) io.say(`\n${old.length} of these results ${old.length === 1 ? "is" : "are"} from another commit than ${head}, the one you have now. Run those parts again.`);
+  const clients = new Set(results.flatMap((r) => r.workspace ?? [])).size;
+  if (clients > 1) io.say(`\nThese results come from ${clients} different Clay workspaces: a check was run with another client.`);
   if (creditsUsed) io.say(`\nClay charged ${creditsUsed.partC} credits for Part C${creditsUsed.counted > creditsUsed.partC ? `, and it may become ${creditsUsed.counted}: not every charge was final` : ""}.`);
   io.say(existsSync(path) ? `\nResults: ${path}` : "\nNothing was run yet.");
   return exitCode(results) || (results.length < all.length || old.length ? 3 : 0);
