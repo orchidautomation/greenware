@@ -391,6 +391,36 @@ test("Gate A doesn't use a field or an audience by its name after a person said 
   expect(writes()).toEqual([]);
 });
 
+for (const [what, query, filter] of [
+  ["a full filter", "count from companies where domain = 'acme.com'", { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "domain", dataPath: ["domain"], operator: "Equal", value: "acme.com", entityType: "ACCOUNT" }] }],
+  ["a short filter on a field of the plan", undefined, "field:[GREENWARE] Tier=Tier 1"],
+] as const) {
+  test(`--use for an audience of the plan with ${what}: taken with the filter the create asked for, refused with another one`, async () => {
+    t = tempFactory({ gold: true });
+    const ref = await atGate("named");
+    fakeWorkspace();
+    const prereqs = readPrereqs(ref);
+    const { id: _id, ...base } = prereqs.audiences[0];
+    const field = { ...prereqs.fields[0], name: "[GREENWARE] Tier", entityType: base.entityType, dataType: "text" };
+    const a = { ...base, query, filter };
+    writePrereqs(ref, { ...prereqs, fields: [field], audiences: [a], records: [], existingTables: [], signals: [] });
+    writeFileSync(join(t.f.root, "lose-the-answer"), "");
+    expect(() => applySetup(t.f, ref, "hash")).toThrow("the connection dropped");
+    const call = readLedger(t.f, "acme").calls.find((c) => c.args.slice(0, 2).join(" ") === "audiences create")!.callId!;
+    const path = join(t.f.root, "audiences.json");
+    const made = readFileSync(path, "utf8");
+    const [row] = JSON.parse(made);
+    writeFileSync(path, JSON.stringify([{ ...row, filter: { type: "GroupOp", combinationMode: "Or", items: [] } }]));
+    const answer = () => recordAnswer(t.f, "acme", call, "happened", { by: "pat", use: row.id });
+    expect(answer).toThrow(/its filter isn't the one the create asked for\. Greenware doesn't use it\.[^]*\n {2}- any of:\n {2}\+ all of:\n[^]*Nothing was recorded/);
+    expect(readLedger(t.f, "acme").calls.find((c) => c.callId === call)!.resolution).toBeUndefined();
+    // Clay may answer with the keys in another order: compared as filters, not as text.
+    const turned = (x: unknown): unknown => (Array.isArray(x) ? x.map(turned) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).reverse().map(([k, v]) => [k, turned(v)])) : x);
+    writeFileSync(path, JSON.stringify([{ ...row, filter: turned(row.filter) }]));
+    expect(answer().tells).toMatch(new RegExp(`\\(${row.id}\\), created .* UTC, \\d+ seconds? (after|before) the call was sent\\. If that isn't`));
+  });
+}
+
 test("an audience Gate A took by its name, then said not to be the play's: Build doesn't start with it, and the next step is Gate A (ORCHID-787)", async () => {
   t = tempFactory({ gold: true });
   const ref = await atGate("late");

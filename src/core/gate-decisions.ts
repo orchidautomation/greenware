@@ -148,12 +148,12 @@ const canBeTyped = (id: string, taken: readonly string[]) => /^[a-z][a-z0-9]*(?:
 export const decisionsFile = (kind: Deliverable): string | null => (kind === "workflow" ? "prereqs.json" : buildsFunction(kind) ? "contract.json" : null);
 
 const contractDecisions = (dir: string): unknown => decisionsIn(dir, "contract.json");
-const rawDecisions = (dir: string, kind: Deliverable): unknown => decisionsIn(dir, decisionsFile(kind));
+const rawDecisions = (dir: string, kind: Deliverable, instead?: Record<string, string>): unknown => decisionsIn(dir, decisionsFile(kind), instead);
 
-function decisionsIn(dir: string, name: string | null): unknown {
-  if (!name || !existsSync(join(dir, name))) return undefined;
+function decisionsIn(dir: string, name: string | null, instead: Record<string, string> = {}): unknown {
+  if (!name || (instead[name] === undefined && !existsSync(join(dir, name)))) return undefined;
   try {
-    return (JSON.parse(readFileSync(join(dir, name), "utf8")) as Raw | null)?.decisions;
+    return (JSON.parse(instead[name] ?? readFileSync(join(dir, name), "utf8")) as Raw | null)?.decisions;
   } catch {
     return undefined; // the file's own validation says so
   }
@@ -179,9 +179,9 @@ const isSettled = (d: GateDecision): boolean => Boolean(d.clarify && d.pick?.ans
 /** The decisions the plan says the person made in Clarify, for Gate A to show with their answer, so a wrong claim is seen. */
 export const settledInClarify = (dir: string, kind: Deliverable): GateDecision[] => planned(dir, kind).filter(isSettled);
 
-/** The Clarify answers the plan's decisions rest on: part of what an approval is bound to, because questions.json isn't. */
-export function clarifyBasis(dir: string, kind: Deliverable): string | null {
-  const used = planned(dir, kind).flatMap((d) => (d.clarify ? [[d.clarify.id, d.clarify.said, d.clarify.byDefault]] : []));
+/** The Clarify answers the plan's decisions rest on: part of what an approval is bound to, because questions.json isn't. `instead`: as in gateFingerprint. */
+export function clarifyBasis(dir: string, kind: Deliverable, instead?: Record<string, string>): string | null {
+  const used = planned(dir, kind, instead).flatMap((d) => (d.clarify ? [[d.clarify.id, d.clarify.said, d.clarify.byDefault]] : []));
   return used.length ? canonical(used) : null;
 }
 
@@ -190,8 +190,8 @@ export const saidInClarify = ({ id, said, byDefault, sentBack }: ClarifyAnswer):
 /** For a decision still asked: that answer, and what the plan changes. */
 export const earlierAnswer = (d: GateDecision): string | null => (d.clarify ? `Earlier ${saidInClarify(d.clarify)}.${d.clarify.changed ? ` What changed: ${d.clarify.changed}` : ""}` : null);
 
-function planned(dir: string, kind: Deliverable): GateDecision[] {
-  const raw = rawDecisions(dir, kind);
+function planned(dir: string, kind: Deliverable, instead?: Record<string, string>): GateDecision[] {
+  const raw = rawDecisions(dir, kind, instead);
   if (raw === undefined || raw === null) return [];
   const entries: unknown[] = Array.isArray(raw) ? raw : [raw];
   const parsed = entries.map((d) => DecisionShape.safeParse(d));
