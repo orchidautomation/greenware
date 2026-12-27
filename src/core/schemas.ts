@@ -1601,8 +1601,8 @@ export const AudienceMapKept = z.object({
       title: z.string(),
       entityType: z.enum(["companies", "people"]),
       state: z.enum(["confirmed", "proposed", "gap"]),
-      /** A person said there are none. Why is in the whole map. */
-      none: z.boolean().optional(),
+      /** A person said there are none. Why is in the whole map; an earlier gw wrote the reason here. */
+      none: z.union([z.boolean(), z.string()]).optional(),
       by: z.string().optional(),
       at: z.string().optional(),
       count: z.number().nullable().optional(),

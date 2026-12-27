@@ -10,7 +10,7 @@ import { type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
 import { ensureSigningKey } from "../src/core/integrity.ts";
 import { leavesOutKept, planLeavesOut, publishedApplies, savedNow } from "../src/core/leaves-out.ts";
 import { appendEvent, createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
-import { gateReviewLines, playsWithoutOptOuts } from "../src/core/review.ts";
+import { gateInShort, gateReviewLines, playsWithoutOptOuts } from "../src/core/review.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { readWorkspaceFacts, refreshWorkspace } from "../src/core/workspace.ts";
 import { and, aud, company, deal, fakeWorkspace, type FakeWorkspace, messyWorkspace, person } from "./fake-workspace.ts";
@@ -30,7 +30,7 @@ const any = (...items: unknown[]) => ({ type: "GroupOp", combinationMode: "Or", 
 const V = {
   address: "Jo.Stop@Quiet.Example", domain: "never-again.example", word: "Marmalade", phone: 491512345678, quoted: 'the "Zebrafish" list', slashed: "Q3\\Kumquat", date: "1987-03-14",
   owner: "Dana Whitfield", country: "Liechtenstein", stage: "Customer Rhubarb", reason: "Told Perpetua Oyelaran to stop", company: "Quince & Daughters", days: 4173, only: "Persimmon", why: "Ask Bartholomew first",
-  sharing: "Perpetua Sharing", error: "Tamarind",
+  sharing: "Perpetua Sharing", error: "Tamarind", named: "Rosalind.Name@Quiet.Example",
 } as const;
 const STOP = any(
   person("email", "Equal", V.address), person("audf_domain", "Equal", V.domain), person("audf_src", "Equal", V.word), person("audf_mobile", "Equal", V.phone), person("audf_src", "Equal", V.quoted),
@@ -47,9 +47,10 @@ async function agreed() {
   w.audiences.push(
     aud("stop", "Do not contact, by hand", STOP, "people"), aud("web", "Webinar", and(person("audf_dnc", "False"), person("audf_owner", "Equal", V.owner)), "people"),
     aud("land", "One country", and(company("audf_country", "NotEqual", V.country), company("org_name", "Equal", V.company), company("audf_since", "WithinLast", V.days, "day"), deal("audf_amount", "GreaterThan", V.phone))),
+    aud("named", `Friends of ${V.named}`, and(person("audf_dnc", "False")), "people"),
     aud("bad", "Broken", and(person("audf_src", "Equal", V.error)), "people"),
   );
-  w.fields.people!.push({ id: "audf_domain", name: "Domain", dataType: "text" }, { id: "audf_src", name: "Source", dataType: "text" }, { id: "audf_mobile", name: "Mobile", dataType: "number" }, { id: "audf_since", name: "Since", dataType: "text" }, { id: "audf_owner", name: "Account Owner", dataType: "text" }, { id: "audf_reason", name: "Opt-out Reason", dataType: "text" });
+  w.fields.people!.push({ id: "audf_domain", name: "Domain", dataType: "text" }, { id: "audf_src", name: "Source", dataType: "text" }, { id: "audf_mobile", name: "Mobile", dataType: "number" }, { id: "audf_since", name: "Since", dataType: "text" }, { id: "audf_owner", name: "Account Owner", dataType: "text" }, { id: "audf_reason", name: "Opt-out Reason", dataType: "text" }, { id: "audf_named", name: `Knows ${V.named}`, dataType: "boolean" });
   w.fields.companies!.push({ id: "audf_country", name: "Country", dataType: "text" }, { id: "audf_stage", name: "Lifecycle Stage", dataType: "text" });
   for (const r of w.records.people) Object.assign(r.fields, { audf_dnc: false, audf_owner: V.owner, audf_domain: r.id === 2 ? V.domain : "fine.example", audf_src: r.id === 3 ? V.word : "Web", audf_mobile: r.id === 4 ? V.phone : r.id, audf_reason: r.id === 5 ? V.reason : null, ...(r.id === 1 ? { email: V.address } : {}) });
   // A second record of somebody who opted out, which only its email says.
@@ -107,12 +108,12 @@ function play(f: Factory, id = "p-01"): PlayRef {
 }
 const publish = (f: Factory, ref: PlayRef) => writeFileSync(join(playDir(f, ref), "published.json"), JSON.stringify({ ...leavesOutKept(f, ref), publishedAt: new Date().toISOString() }));
 const gate = (f: Factory, ref: PlayRef, g: "A" | "B") => gateReviewLines(f, { ...loadPlay(f, ref), stage: g === "A" ? "gate_a" : "gate_b" }, g).map((l) => l.text).filter((x) => x.startsWith("Audience map:")).join("\n");
-async function page(f: Factory): Promise<string> {
+async function page(f: Factory, refresh = false): Promise<string> {
   const said: string[] = [];
   const log = console.log;
   console.log = (x: unknown) => void said.push(String(x));
   try {
-    await audienceMapCommand(f, "acme", { accept: false, refresh: false, details: false, json: false, set: [] }, () => {}, {});
+    await audienceMapCommand(f, "acme", { accept: false, refresh, details: false, json: false, set: [] }, () => {}, {});
   } finally {
     console.log = log;
   }
@@ -128,7 +129,7 @@ test("a value of any kind, from any place it can come from, is in no file git ta
   // Each is somewhere the committed file could have taken it from.
   for (const v of [V.address, V.domain, V.word, V.phone, V.date, V.owner, V.country, V.stage, V.reason, V.why, V.only, V.sharing]) expect(whole).toContain(String(v));
   const raw = readFileSync(join(f.root, ".greenware/workspace/acme.json"), "utf8");
-  for (const v of [V.quoted, V.slashed, V.company, V.days, V.error]) expect(raw).toContain(JSON.stringify(String(v)).slice(1, -1));
+  for (const v of [V.quoted, V.slashed, V.company, V.days, V.error, V.named]) expect(raw).toContain(JSON.stringify(String(v)).slice(1, -1));
   // What a person needs: the fields, how they are compared, and how many values.
   const file = readFileSync(join(f.root, "clients/acme/audience-map.json"), "utf8");
   for (const what of ["audf_domain", '"Mobile"', '"Equal"', "1 value]", "2 values]"]) expect(file).toContain(what);
@@ -156,7 +157,9 @@ test("a value of any kind, from any place it can come from, is in no file git ta
   await refreshWorkspace(f, "acme");
   expect(committed(f)).toEqual([]);
   expect(readFileSync(join(playDir(f, ref), "events.jsonl"), "utf8")).not.toContain("Quill");
-  expect(readWorkspaceFacts(join(f.root, "clients/acme/workspace.json"))!.audiences.people!.find((a) => a.id === "audseg_stop")!.filter).toEqual(STOP);
+  const facts = readWorkspaceFacts(join(f.root, "clients/acme/workspace.json"))!;
+  expect(facts.audiences.people!.find((a) => a.id === "audseg_stop")!.filter).toEqual(STOP);
+  expect([facts.audiences.people!.find((a) => a.id === "audseg_named")!.name, facts.fields.people!.find((x) => x.id === "audf_named")!.name]).toEqual([`Friends of ${V.named}`, `Knows ${V.named}`]);
 });
 
 test("a whole map and a published play from before this open as they were; one git puts back has its values, and one somebody edited doesn't", async () => {
@@ -181,9 +184,35 @@ test("a whole map and a published play from before this open as they were; one g
   expect(readFileSync(published, "utf8")).toBe(old);
   // One somebody edits after that is not read as it was before the edit, whichever part they changed.
   writeFileSync(file, JSON.stringify({ ...shown, entries: shown.entries.filter((e: { key: string }) => e.key !== "customers") }));
-  expect(entry(f)).toMatchObject({ state: "gap", gap: expect.stringContaining("was edited or merged since") });
-  for (const g of ["A", "B"] as const) expect(gate(f, ref, g)).toContain("was edited or merged since");
-  expect(await page(f)).toContain(`can't tell here whether this play leaves out everyone who opted out: acme/p-01 (published)`);
+  expect(entry(f)).toMatchObject({ state: "gap", gap: expect.stringContaining("was edited, merged, or written by another version") });
+  for (const g of ["A", "B"] as const) expect(gate(f, ref, g)).toContain("was edited, merged, or written by another version");
+  expect(await page(f)).toContain(`can't tell whether this play leaves out everyone who opted out: acme/p-01 (published)`);
+});
+
+test("a map gw can't read, or that an earlier version wrote, stops nothing: a play goes on with what can't be told, and --refresh replaces it", async () => {
+  const { f } = await agreed();
+  const file = join(f.root, "clients/acme/audience-map.json");
+  const shown = JSON.parse(readFileSync(file, "utf8"));
+  const none = shown.entries.map((e: { none?: boolean }) => (e.none ? { ...e, none: "Nobody has one yet" } : e));
+  expect(none).not.toEqual(shown.entries);
+  const ref = createPlay(f, "acme", "write to people", { id: "p-old" });
+  savePlay(f, { ...loadPlay(f, ref), deliverable: "workflow", stage: "document" });
+  publish(f, ref);
+  for (const [text, why] of [[JSON.stringify({ ...shown, entries: none }), "written by another version"], ["<<<<<<< HEAD\n{}", "audience-map.json can't be read"], [JSON.stringify({ ...shown, entries: "x" }), "audience-map.json can't be read"]] as const) {
+    writeFileSync(file, text);
+    expect(loadAudienceMap(f, "acme")!.away).toContain(why);
+    prepareStageContext(f, loadPlay(f, ref));
+    for (const g of ["A", "B"] as const) expect(gate(f, ref, g)).toContain(why);
+    expect(playsWithoutOptOuts(f, "acme").cantTell).toEqual(["acme/p-old (published)"]);
+    expect(await page(f)).toContain(`next: ${REFRESH}`);
+    await page(f, true);
+    expect(loadAudienceMap(f, "acme")!.away).toBeUndefined();
+    expect(playsWithoutOptOuts(f, "acme").cantTell).toEqual(["acme/p-old (published)"]);
+  }
+  // Before a play's Research it is left as it is: a person may still repair it.
+  writeFileSync(file, "{");
+  expect((await recheckAudienceMap(f, "acme", {}))!.away).toContain("can't be read");
+  expect(readFileSync(file, "utf8")).toBe("{");
 });
 
 for (const [what, opted] of [["values that say who", agreed], ["a yes/no field alone, which hides nothing", async () => {
@@ -222,11 +251,12 @@ for (const [what, opted] of [["values that say who", agreed], ["a yes/no field a
       expect(said).toContain("nothing shows whom this play fails to leave out");
       expect(said).toContain("acme/p-live (published)");
     }
+    expect(gateInShort(f, { ...loadPlay(f, live), stage: "gate_b", status: "awaiting_human" }, "B").warnings).toContain("who opted out can't be told here");
     const facts = part.section(f, "acme")!.facts;
     expect(facts.filter((x) => x.state !== "gap")).toEqual([]);
     const said = await page(f);
     expect(said).not.toContain("✓");
-    expect(said).toContain("Greenware can't tell here whether these plays leave out everyone who opted out: acme/p-live (published), acme/p-again (published)");
+    expect(said).toContain("Greenware can't tell whether these plays leave out everyone who opted out: acme/p-live (published), acme/p-again (published)");
     expect(said).toContain(`next: ${REFRESH}`);
     expect(() => part.accept(f, "acme", { expect: part.section(f, "acme")!.hash }, "dana")).toThrow(REFRESH);
 
@@ -242,8 +272,22 @@ for (const [what, opted] of [["values that say who", agreed], ["a yes/no field a
     expect(clay.calls().slice(from).filter((c) => c.includes("hidden-by-greenware"))).toEqual([]);
     expect(loadAudienceMap(f, "acme")!.away).toBeUndefined();
     expect(entry(f).state).not.toBe("confirmed");
-    // Nobody has answered on this machine, and Gate A says that.
-    expect(gate(f, planned, "A")).toContain("Opt-outs aren't settled");
-    expect(existsSync(join(playDir(f, live), "published.json"))).toBe(true);
+    // Nobody has answered on this machine, and a reading of Clay is no answer: both gates still say it, with the plays.
+    const unknown = ["acme/p-again (published)", "acme/p-live (published)"];
+    const still = async () => {
+      expect(playsWithoutOptOuts(f, "acme").cantTell.sort()).toEqual(unknown);
+      for (const g of ["A", "B"] as const) {
+        expect(gate(f, planned, g)).toContain("Opt-outs aren't settled");
+        for (const x of unknown) expect(gate(f, planned, g)).toContain(x);
+      }
+      expect(gateInShort(f, { ...loadPlay(f, live), stage: "gate_b", status: "awaiting_human" }, "B").warnings).toContain("who opted out isn't settled");
+      expect(await page(f)).toContain("Greenware can't tell whether these plays leave out everyone who opted out");
+    };
+    await still();
+    await recheckAudienceMap(f, "acme", {});
+    await still();
+    part.accept(f, "acme", { expect: part.section(f, "acme")!.hash, never_contact: "also Do Not Contact" }, "dana");
+    expect(playsWithoutOptOuts(f, "acme").cantTell).toEqual([]);
+    expect(gate(f, planned, "B")).not.toContain("Opt-outs aren't settled");
   });
 }

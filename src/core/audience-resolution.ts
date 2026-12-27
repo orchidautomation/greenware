@@ -20,7 +20,7 @@ import { writeAtomic } from "./fsutil.ts";
 import { oneLine } from "./reasons.ts";
 import { canonical } from "./integrity.ts";
 import { hideFilter } from "./kept-filter.ts";
-import { holdsMarker } from "./private-data.ts";
+import { hidePeople, holdsMarker } from "./private-data.ts";
 import {
   AUDIENCE_VERDICTS,
   type AudienceCandidate,
@@ -142,7 +142,8 @@ export function inventoryCandidate(
   return {
     candidate: {
       id,
-      name: a.name,
+      // git takes this file.
+      name: hidePeople(a.name),
       verdict,
       missing,
       extra,

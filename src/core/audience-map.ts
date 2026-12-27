@@ -24,7 +24,7 @@ import { lean, leanFacts } from "./lean-filter.ts";
 import { type ClientPart, MADE_FROM, readFrom, readHere, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { loadFieldMap, mappedFields } from "./fields.ts";
-import { nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
+import { nowIso, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { shellArg } from "./printable.ts";
 import { type AudienceMap, type AudienceMapCut, type AudienceMapEntry, type AudienceMapExample, AudienceMapKept, type AudienceMapPart, AudienceMapSchema, type AudienceRecipe, type ClientConfig, type OptOutItem, type OptOuts, type OptOutValue, type RefusedCut, type WorkspaceAudience, type WorkspaceFacts } from "./schemas.ts";
@@ -92,29 +92,40 @@ function keepWhole(f: Factory, clientId: string, shown: AudienceMapKept, map: Au
 }
 
 /** The committed file: as it is written now, or the whole map in it, as an earlier gw wrote it. */
-const onFile = (path: string, clientId: string): AudienceMapKept | AudienceMap => readJson(path, z.union([AudienceMapKept, AudienceMapSchema]), `Restore it from git, or delete it and run gw client audience map ${clientId} to read it again.`);
-/** Why the map on file isn't the client's: it is of another workspace than the client is pinned to now, so whoever it leaves out isn't left out. */
+const onFile = (path: string): AudienceMapKept | AudienceMap | null => {
+  try {
+    return z.union([AudienceMapKept, AudienceMapSchema]).parse(JSON.parse(readFileSync(path, "utf8")));
+  } catch {
+    return null;
+  }
+};
+const UNREADABLE = "audience-map.json can't be read";
+const unreadable = (map: AudienceMap | null) => Boolean(map?.away?.startsWith(UNREADABLE));
+/** Why the map on file isn't the client's: it is of another workspace than the client is pinned to now, so no play can be checked against it. */
 export function mapElsewhere(f: Factory, clientId: string): string | null {
   const path = mapPath(f, clientId);
   if (!existsSync(path)) return null;
-  const { workspace } = onFile(path, clientId);
+  const shown = onFile(path);
+  if (!shown) return null;
+  const { workspace } = shown;
   if (readHere(loadClient(f, clientId), workspace)) return null;
-  return `the map on file ${workspace ? "was read from another Clay workspace than" : "doesn't say that it was read from"} the one ${clientId} uses now, so it isn't used: no play leaves out anybody because of it, and its answers have to be given again`;
+  return `the map on file ${workspace ? "was read from another Clay workspace than" : "doesn't say that it was read from"} the one ${clientId} uses now, so Greenware checks no play against it. A plan still leaves out whoever it names itself. The map's answers have to be given again`;
 }
 /**
  * The client's map, or null when none was collected from its workspace. Where its values aren't on this machine, each entry
- * is a gap and `away` says why. A file gw can't read stops the command; it is never "no map".
+ * is a gap and `away` says why. So it is with a file gw can't read: never "no map", and never the end of a play or of `--refresh`.
  */
 export function loadAudienceMap(f: Factory, clientId: string): AudienceMap | null {
   const path = mapPath(f, clientId);
   if (!existsSync(path)) return null;
-  const shown = onFile(path, clientId);
+  const shown = onFile(path);
+  if (!shown) return awayMap({ collectedAt: statSync(path).mtime.toISOString(), entries: [] }, clientId, UNREADABLE);
   if (!readHere(loadClient(f, clientId), shown.workspace)) return null;
   if (!("kept" in shown)) return shown;
   try {
     const whole = JSON.parse(readFileSync(join(wholeDir(f, clientId), `${shown.kept}.json`), "utf8")) as { shown: string; map: unknown };
     // The committed file is the record: one a person edited or git changed isn't silently read as it was before.
-    return whole.shown === keptHash(shown) ? AudienceMapSchema.parse(whole.map) : awayMap(shown, clientId, "audience-map.json was edited or merged since Greenware wrote it, so its values can't be matched to it");
+    return whole.shown === keptHash(shown) ? AudienceMapSchema.parse(whole.map) : awayMap(shown, clientId, "audience-map.json was edited, merged, or written by another version of gw, so its values can't be matched to it");
   } catch {
     // Not on this machine: who it leaves out is unknown here.
   }
@@ -1421,7 +1432,7 @@ async function collect(f: Factory, client: ClientConfig, inputs: AudienceMapInpu
   const countsFrom = o.again || loadAudienceMap(f, client.id) ? facts.collectedAt : new Date(Date.parse(facts.collectedAt) - 86_400_000).toISOString();
   // Said as each part is done, so whoever stops it, or whose time runs out, has read what is kept and what is missing.
   const before = loadAudienceMap(f, client.id);
-  const [whose, until] = [`${client.id}'s`, before ? `The map of ${day(before.collectedAt)} stands until all of it is read.` : "No audience map is saved until all of it is read."];
+  const [whose, until] = [`${client.id}'s`, before && !unreadable(before) ? `The map of ${day(before.collectedAt)} stands until all of it is read.` : "No audience map is saved until all of it is read."];
   if (facts.audiencesAvailable) {
     const fields = count(ENTITIES.reduce((k, t) => k + (facts.fields[t]?.length ?? 0), 0), "field");
     o.note?.(`Read and kept: ${whose} fields and saved audiences. Still missing: the values of ${fields}, and who the lists hold. ${until}`);
@@ -1532,6 +1543,8 @@ const noCompanySays = ({ people, lists }: NonNullable<AudienceMap["noCompany"]>)
 export async function recheckAudienceMap(f: Factory, clientId: string, inputs: AudienceMapInputs = INPUTS): Promise<AudienceMap | null> {
   const prior = loadAudienceMap(f, clientId);
   if (!prior) return null;
+  // A person may still repair it, so only their --refresh replaces it. The play goes on, and both gates say what can't be told.
+  if (unreadable(prior)) return prior;
   const { unread, read } = await collect(f, loadClient(f, clientId), inputs, { again: true });
   // One whose values aren't here is said at both gates as it is.
   if (read || prior.away) return loadAudienceMap(f, clientId);
@@ -1783,6 +1796,10 @@ function broken(e: AudienceMapEntry): string | null {
 }
 
 /** Of a map whose values aren't here. Nobody opted out is one thing, and nobody can say who did is another. */
+/** Whether a person has yet to say here who must never be contacted. A reading of Clay never answers it. */
+export const unanswered = (map: AudienceMap): boolean => map.away !== undefined || (map.optOuts ? !map.optOuts.settled : !map.entries.some((e) => e.key === "never_contact" && (e.state === "confirmed" || e.by || e.lost)));
+/** That nobody has, as Gate B says it. */
+export const unansweredSays = (map: AudienceMap): string => (map.optOuts ? optOutWarnings(map.optOuts, map.entries)[0]! : "Opt-outs aren't settled: nobody has confirmed yet who must never be contacted");
 export const awaySays = (map: AudienceMap): string => `Who opted out, and who else no play may contact, can't be told here: ${map.away}`;
 const REQUIRED_SAYS: Record<string, string> = { customers: "Who is already a customer", never_contact: "Which people must never be contacted", never_contact_companies: "Which companies must never be contacted" };
 
@@ -1830,6 +1847,7 @@ export const audienceMapNotes = (map: AudienceMap): string[] => [
 ];
 /** When what the page and a gate say of the map was read: the oldest part of it, which can be days older than the newest. */
 export function readAt(map: AudienceMap): string {
+  if (unreadable(map)) return "When Clay was read for it isn't known";
   const said = (iso: string) => `${day(iso)} at ${iso.slice(11, 16)} UTC`;
   const [first, last] = [said(map.oldest ?? map.collectedAt), said(map.collectedAt)];
   return first === last ? `Clay was read for it on ${last}` : `The oldest part of it was read from Clay on ${first}, and the newest on ${last}`;

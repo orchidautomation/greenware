@@ -11,6 +11,7 @@ import { basename, dirname, join } from "node:path";
 import { FactoryError, writeAtomic } from "./fsutil.ts";
 import { canonical, keyedHash, secretHint } from "./integrity.ts";
 import { hideClay, hidePeople, holdsMarker, marker } from "./private-data.ts";
+import { oneLine } from "./reasons.ts";
 
 /** A target list this long is a list of accounts, not a rule. */
 const A_LIST = 5;
@@ -179,26 +180,40 @@ export const keptAt = (root: string, hash: string) => storePath(root, hash);
  */
 const factsStore = (path: string) => join(dirname(dirname(dirname(path))), ".greenware", "workspace", `${basename(dirname(path))}.json`);
 
-type Lists = Record<string, Array<{ id: string; filter?: unknown; countError?: string }>>;
+type Lists = Record<string, Array<{ id: string; name?: string; filter?: unknown; countError?: string }>>;
+type Fields = Record<string, Array<{ id: string; name: string }>>;
+/** What the client called a list or a field, without an address or a phone number in it. */
+export const nameInGit = (text: string) => hidePeople(oneLine(text));
 const NOT_COUNTED = "Clay gave no answer for it; gw keeps what it said on the machine that asked";
 
 /**
- * The facts as workspace.json keeps them: how each audience's filter is built, and none of its values. The filters as Clay
- * has them stay in `.greenware/workspace/`, with what Clay said of one it couldn't count, which can quote a value.
+ * The facts as workspace.json keeps them: how each audience's filter is built, and none of its values, and no address or
+ * phone number in a name. The filters and names as Clay has them stay in `.greenware/workspace/`, with what Clay said of one it couldn't count, which can quote a value.
  */
-export function keepFacts<T extends { collectedAt: string; audiences: Lists }>(path: string, facts: T): T {
+export function keepFacts<T extends { collectedAt: string; audiences: Lists; fields?: Fields; warnings?: string[] }>(path: string, facts: T): T {
+  const names: Record<string, string> = {};
+  const named = <X extends { id: string; name?: string }>(kind: string, x: X): X => {
+    if (x.name === undefined || hidePeople(oneLine(x.name)) === oneLine(x.name)) return x;
+    names[`${kind} ${x.id}`] = x.name;
+    return { ...x, name: nameInGit(x.name) };
+  };
+  const fields = facts.fields && Object.fromEntries(Object.entries(facts.fields).map(([type, list]) => [type, list.map((x) => named(`field ${type}`, x))]));
+  // They name audiences too.
+  const warnings = facts.warnings?.map(hidePeople);
+  const warned = warnings?.some((x, i) => x !== facts.warnings![i]);
   const hidden: Record<string, unknown> = {};
   const errors: Record<string, string> = {};
-  const audiences = Object.fromEntries(Object.entries(facts.audiences).map(([type, list]) => [type, list.map((a) => {
+  const audiences = Object.fromEntries(Object.entries(facts.audiences).map(([type, list]) => [type, list.map((x) => {
+    const a = named(`audience ${type}`, x);
     const filter = hideFilter(a.filter, null, true);
     if (filter === a.filter && !a.countError) return a;
     if (filter !== a.filter) hidden[a.id] = a.filter;
     if (a.countError) errors[a.id] = a.countError;
     return { ...a, ...(a.filter === undefined ? {} : { filter }), ...(a.countError ? { countError: NOT_COUNTED } : {}) };
   })]));
-  if (!Object.keys(hidden).length && !Object.keys(errors).length) return facts;
-  writeAtomic(factsStore(path), `${JSON.stringify({ collectedAt: facts.collectedAt, filters: hidden, errors })}\n`, 0o600);
-  return { ...facts, audiences };
+  if (![hidden, errors, names].some((x) => Object.keys(x).length) && !warned) return facts;
+  writeAtomic(factsStore(path), `${JSON.stringify({ collectedAt: facts.collectedAt, filters: hidden, errors, names, ...(warned ? { warnings: facts.warnings } : {}) })}\n`, 0o600);
+  return { ...facts, audiences, ...(fields ? { fields } : {}), ...(warnings ? { warnings } : {}) };
 }
 
 /** Whether workspace.json counts who a filter names and the filter itself isn't on this machine. */
@@ -213,17 +228,21 @@ export function filtersMissing(path: string): boolean {
 }
 
 /** The facts with the filters Clay has. A hidden one that isn't on this machine reads as unknown, never as its marker. */
-export function rawFacts<T extends { collectedAt: string; audiences: Lists }>(path: string, facts: T): T {
+export function rawFacts<T extends { collectedAt: string; audiences: Lists; fields?: Fields; warnings?: string[] }>(path: string, facts: T): T {
   const isHidden = (a: Lists[string][number]) => holdsMarker(JSON.stringify(a.filter ?? null));
-  if (!Object.values(facts.audiences).some((list) => list.some((a) => a.countError || isHidden(a)))) return facts;
+  const called = [...Object.values(facts.audiences), ...Object.values(facts.fields ?? {})].flatMap((list) => list.map((x) => x.name ?? ""));
+  if (![...called, ...(facts.warnings ?? [])].some((x) => holdsMarker(x)) && !Object.values(facts.audiences).some((list) => list.some((a) => a.countError || isHidden(a)))) return facts;
   let filters: Record<string, unknown> = {};
   let errors: Record<string, string> = {};
+  let names: Record<string, string> = {};
+  let warnings = facts.warnings;
   try {
-    const kept = JSON.parse(readFileSync(factsStore(path), "utf8")) as { collectedAt?: unknown; filters?: Record<string, unknown>; errors?: Record<string, string> };
-    if (kept.collectedAt === facts.collectedAt) ({ filters = {}, errors = {} } = kept);
+    const kept = JSON.parse(readFileSync(factsStore(path), "utf8")) as { collectedAt?: unknown; filters?: Record<string, unknown>; errors?: Record<string, string>; names?: Record<string, string>; warnings?: string[] };
+    if (kept.collectedAt === facts.collectedAt) ({ filters = {}, errors = {}, names = {}, warnings = facts.warnings } = kept);
   } catch {
     // A clone without .greenware: `gw client refresh` reads the filters again.
   }
-  const audiences = Object.fromEntries(Object.entries(facts.audiences).map(([type, list]) => [type, list.map((a) => ({ ...a, ...(isHidden(a) ? { filter: filters[a.id] ?? null } : {}), ...(a.countError && errors[a.id] ? { countError: errors[a.id] } : {}) }))]));
-  return { ...facts, audiences };
+  const audiences = Object.fromEntries(Object.entries(facts.audiences).map(([type, list]) => [type, list.map((a) => ({ ...a, ...(names[`audience ${type} ${a.id}`] ? { name: names[`audience ${type} ${a.id}`] } : {}), ...(isHidden(a) ? { filter: filters[a.id] ?? null } : {}), ...(a.countError && errors[a.id] ? { countError: errors[a.id] } : {}) }))]));
+  const fields = facts.fields && Object.fromEntries(Object.entries(facts.fields).map(([type, list]) => [type, list.map((x) => ({ ...x, name: names[`field ${type} ${x.id}`] ?? x.name }))]));
+  return { ...facts, audiences, ...(fields ? { fields } : {}), ...(warnings ? { warnings } : {}) };
 }

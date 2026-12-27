@@ -7,7 +7,7 @@ import { audienceMapNotes, audiencesPart as part, loadAudienceMap, mapElsewhere,
 import { isntOnCompany } from "../src/core/audience-roles.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
-import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { and, aud, company, fakeWorkspace, type FakeWorkspace, messyWorkspace, person } from "./fake-workspace.ts";
 import { tempFactory } from "./helpers.ts";
@@ -41,13 +41,17 @@ test("a map read from another workspace, or that doesn't say which, is no map: n
   const context = join(playDir(f, ref), ".greenware/context/client");
   prepareStageContext(f, loadPlay(f, ref));
   expect(existsSync(join(context, "audience-map.json"))).toBe(true);
+  const sending = createPlay(f, "acme", "write to people", { id: "p-live" });
+  savePlay(f, { ...loadPlay(f, sending), deliverable: "workflow", stage: "document" });
+  writeFileSync(join(playDir(f, sending), "published.json"), JSON.stringify({ publishedAt: new Date().toISOString() }));
   for (const [workspace, why] of [["ws_other", "was read from another Clay workspace than the one acme uses now"], [undefined, "doesn't say that it was read from the one acme uses now"]] as const) {
     writeFileSync(mapFile(f), JSON.stringify({ ...map, workspace }));
     expect([loadAudienceMap(f, "acme"), part.section(f, "acme"), await recheckAudienceMap(f, "acme", {})]).toEqual([null, null, null]);
     expect(mapElsewhere(f, "acme")).toContain(why);
     prepareStageContext(f, loadPlay(f, ref));
     expect([existsSync(join(context, "audience-map.json")), existsSync(join(context, "audience-map.md"))]).toEqual([false, false]);
-    for (const gate of ["A", "B"] as const) expect(gateReviewLines(f, { ...loadPlay(f, ref), deliverable: "workflow" }, gate).filter((l) => l.text.includes(why)).map((l) => l.tone)).toEqual(["warn"]);
+    for (const gate of ["A", "B"] as const) expect(gateReviewLines(f, { ...loadPlay(f, ref), deliverable: "workflow" }, gate).filter((l) => l.text.includes(why) || l.text.includes("acme/p-live (published)")).map((l) => l.tone)).toEqual(["warn", "warn"]);
+    expect(mapElsewhere(f, "acme")).toContain("A plan still leaves out whoever it names itself");
   }
   const log = console.log;
   console.log = () => {};

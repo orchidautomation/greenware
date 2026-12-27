@@ -5,15 +5,11 @@
  */
 import { standing } from "./audience-opt-outs.ts";
 import { readFilter } from "./audience-roles.ts";
-import { hideFilter } from "./kept-filter.ts";
+import { hideFilter, nameInGit as name } from "./kept-filter.ts";
 import { savedIn } from "./large-filter.ts";
-import { hidePeople } from "./private-data.ts";
-import { oneLine } from "./reasons.ts";
 import type { AudienceMap, AudienceMapCut, AudienceMapEntry, AudienceMapKept } from "./schemas.ts";
 
 const n = (v: number) => v.toLocaleString("en-US");
-/** What the client called a list or a field. Only an address or a phone number in it is hidden. */
-const name = (text: string) => hidePeople(oneLine(text));
 const quoted = (text: string) => `"${text.replace(/["`]/g, "'")}"`;
 
 type KeptList = AudienceMapKept["entries"][number]["lists"][number];
@@ -83,7 +79,7 @@ const NEVER: Array<[string, string, "people" | "companies"]> = [["never_contact"
  * The map where its values aren't: a clone, or a file somebody edited or git merged. Nothing in it can be asked of Clay, so
  * every group is a gap, and who opted out always is, whatever its own filter would show: never settled, and never silent.
  */
-export function awayMap(map: AudienceMapKept, clientId: string, because = "its values aren't on this machine, because git never takes them"): AudienceMap {
+export function awayMap(map: Pick<AudienceMapKept, "collectedAt" | "oldest" | "workspace" | "entries">, clientId: string, because = "its values aren't on this machine, because git never takes them"): AudienceMap {
   const away = `${because}. Run gw client audience map ${clientId} --refresh, then answer it again`;
   const gap = (key: string, title: string, entityType: "people" | "companies"): AudienceMapEntry => ({ key, title, entityType, state: "gap", cut: null, gap: away, notes: [] });
   return {
