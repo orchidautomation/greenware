@@ -4,7 +4,7 @@ import { SIGNAL_EVENT_TRIGGER, TRIGGER_TYPES } from "../clay/triggers.ts";
 import type { Factory } from "./factory.ts";
 import { type DoorSwitch, inputKey, isCallTo, isDryRun, literal, nodeFacts, nodeReach } from "./golive.ts";
 import { nodeFingerprint } from "./graph-diff.ts";
-import { columnCall, httpCall } from "./http-step.ts";
+import { columnCall, httpCall, testBodyOf } from "./http-step.ts";
 import { lookupAddress } from "./lookup-address.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { canonical } from "./integrity.ts";
@@ -69,6 +69,8 @@ export interface WriteStep {
   what?: string;
   /** `why` without what to do about it, for a sentence about something that calls this. */
   bare?: string;
+  /** What the body of its call to a web address says of the mode, when that is "test": `"mode": "test"`. */
+  testBody?: string;
 }
 
 /** A name from Clay as one short line that can't end the quotes it stands in, marked where it is cut. */
@@ -254,7 +256,8 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
   else if (!found.some(leavesClay) && !(nodeReach(nodeType, []).inside || (tools.length && (["tool", "waterfall"].includes(nodeType) || (nodeType === "subworkflow_call" && tools.every((x) => FUNCTION.test(x)))))))
     found.push({ why: "may write or send: Greenware can't tell what it does", kind: "unsure" });
   // Each one counts: a person has to see everything a step may send or write with.
-  return [...new Map(found.map((x) => [`${x.kind}\n${x.declare ?? ""}\n${x.failed ?? ""}\n${x.why}`, { id, name, ...x }])).values()];
+  const testBody = nodeType !== "agent" && /http/i.test([nodeType, ...tools].join(" ")) ? testBodyOf(body) : undefined;
+  return [...new Map(found.map((x) => [`${x.kind}\n${x.declare ?? ""}\n${x.failed ?? ""}\n${x.why}`, { id, name, ...x, ...(testBody ? { testBody } : {}) }])).values()];
 }
 
 const nameOf = (body: Raw) => str(body.name).trim() || idOf(body) || "a step with no name";
@@ -879,6 +882,17 @@ function agreed(values: unknown[]): unknown {
   return first !== undefined && rest.every(same) ? first : undefined;
 }
 
+/** The pins a mapping takes its value from, when all it does is name one input of its step; else none. */
+function pinsOf(at: Raw, mapping: Raw): Raw[] {
+  const ref = mapping.type === "reference" ? /^\{\{\s*([A-Za-z_]\w*)\s*\}\}$/.exec(str(mapping.expression))?.[1] : undefined;
+  if (!ref) return [];
+  // Clay may pin the name on the mapping itself, which then decides.
+  const bound = isRecord(mapping.sourceBindings) ? mapping.sourceBindings[ref] : undefined;
+  return bound === undefined ? placesOf(at, (k) => k === ref).pins : isRecord(bound) ? [bound] : [];
+}
+/** The field a pin reads: `run_mode` for `$.run_mode`. */
+const pathOf = (pin: Raw): string | undefined => /^\$\.([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)$/.exec(str(pin.sourcePath))?.[1];
+
 /** The fixed value a step's input holds in the draft, or undefined when nothing known settles it, or two places differ. */
 function fixedInput(node: Raw, input: string, draft: Draft, depth = 0): unknown {
   if (depth > MAX_DEPTH) return undefined;
@@ -886,15 +900,11 @@ function fixedInput(node: Raw, input: string, draft: Draft, depth = 0): unknown 
   const settle = (at: Raw, mapping: unknown): unknown => {
     if (!isRecord(mapping)) return undefined;
     if (mapping.type === "static") return isTemplate(mapping.value) ? undefined : mapping.value;
-    const ref = mapping.type === "reference" ? /^\{\{\s*([A-Za-z_]\w*)\s*\}\}$/.exec(str(mapping.expression))?.[1] : undefined;
-    if (!ref) return undefined;
-    // Clay may pin the name on the mapping itself, which then decides.
-    const bound = isRecord(mapping.sourceBindings) ? mapping.sourceBindings[ref] : undefined;
-    return bound === undefined ? agreed(placesOf(at, (k) => k === ref).pins.map(pinned)) : isRecord(bound) ? pinned(bound) : undefined;
+    return agreed(pinsOf(at, mapping).map(pinned));
   };
   const pinned = (pin: Raw): unknown => {
     const from = str(pin.sourceNodeId);
-    const path = /^\$\.([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)$/.exec(str(pin.sourcePath))?.[1];
+    const path = pathOf(pin);
     if (!path) return undefined;
     if (draft.triggers.has(from)) return draft.given(path);
     const source = draft.byId.get(from);
@@ -1113,6 +1123,27 @@ export interface Check {
   held?: unknown;
   /** The step the value comes from, when the draft says. */
   from?: { name: string; nodeType: string };
+  /**
+   * The setting it reads, as it is called where it is: a gate's `mode` may read `run_mode`. `step` is where a person finds
+   * it, and there is none when whatever calls the function gives it. Missing when the draft doesn't show one such place.
+   */
+  setting?: { key: string; step?: string };
+}
+
+/** Where the value of a gate's input comes from. */
+function readFrom(gate: Raw, input: string, draft: Draft): Pick<Check, "from" | "setting"> {
+  const { mapped, pins } = placesOf(gate, (k) => k === input);
+  const all = [...pins, ...mapped.flatMap((m) => (isRecord(m) ? pinsOf(gate, m) : []))];
+  const steps = [...new Set(all.map((p) => str(p.sourceNodeId)))];
+  const source = steps.length === 1 ? draft.byId.get(steps[0]!) : undefined;
+  const from = source && !draft.triggers.has(steps[0]!) ? { from: { name: nameOf(source), nodeType: str(source.nodeType) } } : {};
+  // Written on the gate itself.
+  if (!all.length) return mapped.length === 1 ? { setting: { key: input, step: nameOf(gate) } } : {};
+  const key = pathOf(all[0]!);
+  if (!key || steps.length > 1 || all.some((p) => pathOf(p) !== key) || mapped.some((m) => !isRecord(m) || !pinsOf(gate, m).length)) return from;
+  if (draft.triggers.has(steps[0]!)) return { setting: { key } };
+  const has = source?.nodeType === "merge" ? placesOf(source, (k) => k === key).merged.length > 0 : source?.nodeType === "code" && !!settingsOf(str(source.code))?.has(key);
+  return has ? { ...from, setting: { key, step: nameOf(source!) } } : from;
 }
 
 const comparisons = (condition: unknown): Raw[] => (!isRecord(condition) ? [] : condition.type === "BinOp" ? [condition] : Array.isArray(condition.items) ? condition.items.flatMap(comparisons) : []);
@@ -1124,12 +1155,10 @@ function checksOf(way: Way, e: Route): Check[] {
   return (e.isDefault ? rulesOf(gate) : rule ? [rule] : []).flatMap((r) => comparisons(r.condition)).map((c): Check => {
     const input = String(Array.isArray(c.dataPath) ? c.dataPath[0] : "");
     const held = fixedInput(gate, input, way.draft);
-    const { pins } = placesOf(gate, (k) => k === input);
-    const source = pins.length === 1 ? way.draft.byId.get(str(pins[0]!.sourceNodeId)) : undefined;
     return {
       gate: nameOf(gate), gateId: idOf(gate), input, operator: str(c.operator), wanted: c.value, onDefault: e.isDefault,
       ...(held === undefined ? {} : { held: held instanceof AtMost ? held.held : held }),
-      ...(source ? { from: { name: nameOf(source), nodeType: str(source.nodeType) } } : {}),
+      ...readFrom(gate, input, way.draft),
     };
   });
 }
@@ -1167,7 +1196,7 @@ function shutIn(way: Way | null, facts: DraftFacts, seen: readonly string[]): Ma
       continue;
     }
     const tools = nodeFacts(n).tools ?? [];
-    const dry = facts.switches.filter((w) => tools.some((tool) => isCallTo(tool, w.function))).flatMap((w) => Object.entries(w.writesWhen).map(([input, on]): Check => ({ gate: nameOf(n), gateId: id, input, operator: "Equal", wanted: on, onDefault: false, held: !on })));
+    const dry = facts.switches.filter((w) => tools.some((tool) => isCallTo(tool, w.function))).flatMap((w) => Object.entries(w.writesWhen).map(([input, on]): Check => ({ gate: nameOf(n), gateId: id, input, operator: "Equal", wanted: on, onDefault: false, held: !on, setting: { key: input, step: nameOf(n) } })));
     if (dry.length && switchedOff(n, tools, facts.switches)) {
       out.set(id, { checks: dry });
       continue;
@@ -1255,7 +1284,7 @@ function shutInBoth(before: Way | null, after: Way | null, facts: DraftFacts, is
       if (!fn || !was || seen.includes(fn) || seen.length >= MAX_DEPTH) return [];
       const graph = publishedGraph(fn, facts);
       const as = (node: Raw, way: Way) => wayThrough(graph, null, givenBy(node, way.draft));
-      return shutInBoth(as(was, before), as(n, after), facts, is, [...seen, fn]).map((x) => ({ ...x, inside: x.inside ?? nameOf(n), caller: idOf(n), ...(x.inside || x.checks.some((c) => c.from) ? { own: true as const } : {}) }));
+      return shutInBoth(as(was, before), as(n, after), facts, is, [...seen, fn]).map((x) => ({ ...x, inside: x.inside ?? nameOf(n), caller: idOf(n), ...(x.inside || x.checks.some((c) => c.from || c.setting?.step) ? { own: true as const } : {}) }));
     });
   });
   return [...here, ...inside];
