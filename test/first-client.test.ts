@@ -225,6 +225,34 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
     expect(said).toContain("With your exact words as the rule:\n  gw client approve");
   });
 
+  test("a size gw can't take asks again with a line that works, with one question open and with two", async () => {
+    for (const typed of ["about 300", "300 employees", "50+", "under 500", "<=500", ">=50", "!=200-2000", "1-5k", "≠200-2000 employees"]) {
+      fresh({ size: true });
+      const one = await prompt([typed, null]);
+      expect([typed, one.refused, one.said.includes("Which company size is right?"), one.said.includes("the sheet has no line")]).toEqual([typed, true, true, false]);
+      // The last one it names, in the quotes it is typed in.
+      const rule = one.said.slice(one.said.indexOf("Not taken")).match(/(?:for example:|such as) ("[^"]+")/)![1]!;
+      expect([typed, rule, (await prompt([rule, null])).refused]).toEqual([typed, rule, false]);
+      fresh({ size: true, rep: true });
+      const two = await prompt([typed, null]);
+      const line = two.log.slice(two.log.findIndex((l) => l.includes("Not taken"))).map((l) => l.trim()).find((l) => l.startsWith(`${SIZE}="`)) ?? "none"; // unbroken
+      expect([typed, line, (await prompt([line, null])).refused]).toEqual([typed, `${SIZE}="HVAC companies with 300-900 employees"`, false]);
+    }
+    // The page a command prints has it as a command takes it.
+    fresh({ size: true });
+    expect(gwIn(g.root, "client", "sheet", "initech").lines).toContain(`    --correct '${SIZE}="HVAC companies with 300-900 employees"'`);
+  });
+
+  test("double quotes around a rule aren't saved with it, whichever question is open", async () => {
+    const rule = (key: string) => loadStandards(g, "initech").find((x) => x.key === key)?.rule;
+    fresh({ rule: true });
+    const r = await prompt([`${SIZE}="HVAC companies with 300-900 employees"`, 'rules.customer.definition="Whoever signs"', ""]);
+    expect([r.done, r.refused, rule("icp.company.default"), rule("customer.definition")]).toEqual([true, false, "HVAC companies with 300-900 employees", "Whoever signs"]);
+    fresh({});
+    await prompt([`${SIZE}="Growing" firms that sell "tech"`, ""]);
+    expect(rule("icp.company.default")).toBe('"Growing" firms that sell "tech"');
+  });
+
   test("the lines gw prints with a person's exact words are safe to paste, whatever signs the words hold", async () => {
     const SIGNS = "hold on, \"Dana\" said $HOME, $(echo ran) and `echo ran` aren't \\ it! 200-2000 employees";
     const saved = () => loadStandards(g, "initech").find((x) => x.key === "icp.company.default")?.rule;
@@ -456,6 +484,11 @@ describe("two sources for one size", () => {
     for (const typed of ["1", "1.", "Option 1", "Clay", "clay's business context", "I think Clay's is right"]) expect([typed, answer(typed)]).toEqual([typed, { rule: CLAY, clays: true }]);
     for (const typed of ["2", "2)", "research", "the research", "use research's size"]) expect([typed, answer(typed)]).toEqual([typed, { rule: RESEARCH, clays: false }]);
     for (const typed of ["help", "3", "yes", "both", RILEY, "Riley Novak", "not Clay", "Clay or research", "research's 200-2,000", "Clay 50-1,000", "mid-market", "I don't know", "HVAC", "HVAC 7", "?"]) expect([typed, answer(typed)]).toEqual([typed, null]);
+    // One plain size in any of its usual forms, and what gw would write for it.
+    for (const [typed, size] of [["300 employees", "300 employees"], ["300 employees.", "300 employees"], ["50 plus", "50 or more employees"], ["50+", "50 or more employees"], [">=50", "50 or more employees"], ["over 50", "51 or more employees"], ["500 or fewer", "up to 500 employees"], ["<=500", "up to 500 employees"], ["under 500", "up to 499 employees"], ["1k-5k", "1,000–5,000 employees"]] as const) expect([typed, answer(typed)]).toEqual([typed, { alone: `Field service businesses, mid-market (about ${size})` }]);
+    for (const typed of ["200-2,000.", "200 to 2,000 employees.", "between 200 and 2,000 people"]) expect([typed, answer(typed)]).toEqual([typed, { rule: CLAY, clays: true }]);
+    // Any other sign may say no, and some sizes read two ways.
+    for (const typed of ["≠200-2000", "≠200-2000 employees", "!=200-2000", "~200-2000", "-200-2000", "200-2000!", "2000-200", "≠Clay", "1-5k", "1-5k employees", "1.000-5.000", "1.000-5.000 employees", "about 300", "300", '"1-5k employees"']) expect([typed, answer(typed)]).toEqual([typed, null]);
     // Any other word around a size: only double quotes say that all of it is the rule.
     for (const typed of ["HVAC companies with 300-900 employees", "Companies in Canada with 200-2,000 employees", "Market research firms with 50-200 employees", "hold on, 200-2000 employees", "wait for Dana, 200-2000 employees", "not sure, maybe 200-2000 employees?", "neither, 100-500 employees", "not 200-2,000 employees", "about 200-2,000 employees", "I think Clay's 200-2,000 employees is right", '"Growing" firms with 300-900 employees in "tech"', '5" pipe makers with 300-900 employees']) {
       expect([typed, answer(typed)]).toEqual([typed, { worded: true }]);
