@@ -276,7 +276,7 @@ function createOrFind(
       canBeMadeBy({ kind: "audience", row: audience, since, until, read: (args) => { const r = clayx(args, options); return r.exitCode === 0 ? r.json : undefined; } }));
     if (judged.some((j) => "found" in j && !j.found.why)) return audience;
     const last = judged.at(-1)!;
-    const why = !mine.length ? "gw has no record that this play made it" : "unread" in last ? last.unread : whyNot(last.found);
+    const why = !mine.length ? "there is no record that this play made it" : "unread" in last ? last.unread : whyNot(last.found);
     throw new FactoryError(`${before}An audience named "${contract.name}" (${audience.id}) already exists, and gw doesn't take it for what this play's save made: ${why}. It wasn't changed. ${newName}`);
   };
 

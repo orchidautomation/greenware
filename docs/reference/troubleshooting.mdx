@@ -3219,7 +3219,7 @@ Otherwise nothing is created or changed, and the message says what to do:
 | Message | What to do |
 |---|---|
 | `Clay holds 2 audiences named "…"` | `gw` can't tell which one is this play's. Remove the extras in Clay, then approve again. |
-| `An audience named "…" (audseg_…) already exists` | It isn't known to be this play's: `gw` has no record of making it, it was made before or after this play's own save could have been running (give or take 2 minutes), or Clay doesn't say when. The message says which. `gw` doesn't use it, and `gw retire` won't archive it. Reject Gate A with a new segment name; the command is in the message. If you know nobody uses that audience, you can delete it in Clay and approve again instead. |
+| `An audience named "…" (audseg_…) already exists` | It isn't known to be this play's: there is no record of it, it was made before or after this play's own save could have been running (give or take 2 minutes), or Clay doesn't say when. The message says which. `gw` doesn't use it, and `gw retire` won't archive it. Reject Gate A with a new segment name; the command is in the message. If you know nobody uses that audience, you can delete it in Clay and approve again instead. |
 | `The audience this play saved (…) is no longer in Clay, and another one named "…" already exists` | Somebody deleted this play's audience, and the other one is theirs. Reject Gate A with a new segment name. |
 | `… exists in Clay but isn't the approved segment` | Its filter or type differs from the one you reviewed. Reject with a new name, or rename that audience in Clay and approve again. |
 | `The audience this play saved (…) was changed in Clay` | Change it back in Clay and approve again, or reject with a new name. |
