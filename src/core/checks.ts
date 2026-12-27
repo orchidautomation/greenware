@@ -444,11 +444,12 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const tested = runIds.size ? [...runIds] : rowless ? [...validRuns] : [];
   // No row of a real source gets to a step that only people on an opt-out list reach. Gate B says it wasn't run.
   const aside = asideSteps(snap);
-  const untested = target.nodeIds.filter((id) => !exercised.has(id));
-  if (!tested.length || !untested.every((id) => aside.has(id))) {
-    return [rowless
+  const untested = target.nodeIds.filter((id) => !exercised.has(id) && !aside.has(id));
+  if (!tested.length || untested.length) {
+    const which = untested.length ? `. No test ran ${untested.map((id) => JSON.stringify(snap.draftNodes?.[id]?.name || id)).join(", ")}` : "";
+    return [`${rowless
       ? "No completed test run or node test covers every function group member on the reviewed snapshot"
-      : "No completed real-source test coverage for every function group member on the reviewed snapshot"];
+      : "No completed real-source test coverage for every function group member on the reviewed snapshot"}${which}`];
   }
   // The same evidence a workflow's pass needs: enough distinct real rows through the node, and a holdout's gold data on file.
   const contract = readJson(join(dir, "contract.json"), Contract);

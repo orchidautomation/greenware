@@ -208,7 +208,10 @@ export interface ListPaths {
   contact?: string;
   /** Nobody can tell which paths there are, or whom the list step looks up on one of them, and why. */
   blind?: string;
-  /** Steps only somebody who wasn't cleared gets to. */
+  /**
+   * Steps only somebody who wasn't cleared gets to, which contact nobody and give nobody back: no ordinary row gets there,
+   * whatever else is in doubt. None where the rule lets others on too, or a path goes round it.
+   */
   aside: string[];
   /** The fields the list steps look up, as a person reads them: `$.email of the trigger`. */
   checked: string[];
@@ -282,7 +285,7 @@ export function listPaths(graph: unknown, lists: readonly ListStep[], o: { membe
 
   /** The routes one list step decides: `cleared` for whoever it clears only, `stopped` for everyone else only. */
   const routes = ({ id, fields }: ListStep) => {
-    const out = { cleared: new Set<Edge>(), stopped: new Set<Edge>(), at: undefined as string | undefined, doubt: undefined as string | undefined, blind: undefined as string | undefined };
+    const out = { cleared: new Set<Edge>(), stopped: new Set<Edge>(), apart: new Set<Edge>(), at: undefined as string | undefined, doubt: undefined as string | undefined, blind: undefined as string | undefined };
     const list = w.nodes.get(id)!;
     if (list.listMode === true) out.blind = `${name(id)} runs once for each item, so its answer is a list`;
     for (const p of lookedUp(list, fields)) {
@@ -331,6 +334,7 @@ export function listPaths(graph: unknown, lists: readonly ListStep[], o: { membe
       if (!out.cleared.size) out.at = at;
       only.forEach((e) => out.cleared.add(e));
       aside.forEach((e) => out.stopped.add(e));
+      if (only.length) aside.forEach((e) => out.apart.add(e));
     }
     return out;
   };
@@ -340,6 +344,7 @@ export function listPaths(graph: unknown, lists: readonly ListStep[], o: { membe
   const ids = new Set(decidedBy.keys());
   const anyone = w.reach({ closed: new Set([...decidedBy.values()].flatMap((x) => [...x.stopped])) });
   const all = w.reach();
+  const ordinary = w.reach({ closed: new Set([...decidedBy.values()].flatMap((x) => [...x.apart])) });
   const says = (p: Pin) => ids.has(p.from) && SAYS.includes(p.field) && p.exact;
   const result = (x: string) => (!members && w.name(x).startsWith(RESULT)) || (((!!members && w.last(x)) || w.taken.some((p) => p.from === x && !says(p))) && carries(w.nodes.get(x)!, ids));
   // An output bound to the trigger, or to a step a function leaves behind, gives the person back whatever happens.
@@ -402,7 +407,7 @@ export function listPaths(graph: unknown, lists: readonly ListStep[], o: { membe
     applies,
     ...(doubt ? { doubt } : {}), ...(step === undefined ? {} : { step }),
     ...(contact === undefined ? {} : { contact: w.name(contact) }), ...(blind === undefined ? {} : { blind }),
-    reaches: [...reaches], aside: [...w.nodes.keys()].filter((x) => all.has(x) && !anyone.has(x)),
+    reaches: [...reaches], aside: !w.whole ? [] : [...w.nodes].filter(([x, n]) => all.has(x) && !ordinary.has(x) && !result(x) && ["inside", "note"].includes(kindOf(n, called).kind)).map(([x]) => x),
     checked: [...new Set(mine.flatMap((x) => lookedUp(w.nodes.get(x.id)!, x.fields).map((p) => fieldText(p, w.all))))].sort(),
     ...(others.length ? { other: { step: others[0]!.step, why: [...others.slice(0, 3).map((x) => x.why), ...(others.length > 3 ? [`and ${others.length - 3} more`] : [])].join("; ") } } : {}),
   };

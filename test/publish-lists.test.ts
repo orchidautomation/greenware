@@ -298,6 +298,8 @@ interface ListStep {
   email?: string;
   /** Runs before Build's steps are added. */
   prepare?: () => unknown;
+  /** What runs before it, when that isn't the step that has the email. */
+  after?: Record<string, unknown>;
   /** Its inputSchema; undefined: the email and domain of the step before it. */
   inputs?: Record<string, unknown>;
 }
@@ -352,7 +354,7 @@ const building = (kind: "function" | "routine", step: ListStep | null): Runner =
     const build = json(fn, "build.json");
     const back = build.nodes.at(-1).id as string;
     step.prepare?.();
-    const added = [finds(back, step.email), listStep(step, "nd_who"), ...(step.then === null ? [] : (step.then ?? leavesOut)("nd_list", "nd_who"))];
+    const added = [finds(back, step.email), { ...listStep(step, "nd_who"), ...step.after }, ...(step.then === null ? [] : (step.then ?? leavesOut)("nd_list", "nd_who"))];
     editTwin(f, (s) => {
       const w = s.workflows[build.workflowId]! as unknown as { nodes: Array<Record<string, unknown>>; groups: Array<{ id: string; nodeIds: string[] }> };
       w.nodes = [...w.nodes.filter((n) => !ADDED.test(String(n.id))), ...added];
@@ -1386,7 +1388,12 @@ test("applies needs each message to go to the very address the list looked up, a
     "a merge of that field alone": ["applies", hop({ nodeType: "merge", mergeInputMappingConfig: { email: { type: "coalesce", candidates: [goes("start")] } } })],
     "a message that is only written": ["applies", { ...flow, write: { nodeType: "tool", message: { subject: "Hi", body: "{{first_name}}" }, after: ["cond:r"] }, send: { ...send, after: ["write"] } }],
     "a task to mail them": ["applies", { ...flow, send: { nodeType: "tool", repTask: { taskType: "email" }, inputSchema: { properties: { recipient_email: { type: "string", sourceNodeId: "start", sourcePath: "$.email" }, body_text: { type: "string", sourceNodeId: "start", sourcePath: "$.intro" } } }, after: ["cond:r"] } }],
+    "with a template, the account it is sent from and a name": ["applies", to({ to: goes("start"), email_template_id: fixed("t_1"), email_account_id: fixed("a_1"), to_name: goes("start", "$.first_name") })],
     // Another address.
+    "another address in the place for a name": ["checks", to({ to: goes("start"), to_name: goes("start", "$.work_email") })],
+    "an account that may be whom it goes to": ["checks", to({ to: goes("start"), to_email_account: fixed("a_1") })],
+    "a template that may say whom it goes to": ["checks", to({ to: goes("start"), recipients_template: fixed("t_1") })],
+    "an input that may be an address": ["checks", to({ to: goes("start"), email_type: fixed("intro") })],
     "another field of the trigger": ["checks", to({ to: goes("start", "$.work_email") })],
     "a field a later step found": ["checks", hop({ code: 'def handler(context):\n    return {"email": find(context)}\n' })],
     "one more in copy": ["checks", to({ to: goes("start"), cc: goes("start", "$.boss_email") })],
@@ -1429,9 +1436,14 @@ test("applies needs each message to go to the very address the list looked up, a
   const other = (steps: Parameters<typeof graphOf>[0]) => { const p = paths(steps); return [p.other?.step, p.other?.why, p.checked.join()]; };
   expect(other(to({ to: goes("start", "$.work_email") }))).toEqual(["send", '"send" goes to $.work_email of the trigger, and the list checked $.email of the trigger', "$.email of the trigger"]);
   expect(other(via(copy('"email": find(context)')))[1]).toBe('"send" goes to $.email of "mid", and the list checked $.email of the trigger');
-  expect(other(to({ contact_id: goes("start", "$.id") }))[1]).toBe('"send" goes to a record or profile (its input `contact_id`), not to an address, and the list checked $.email of the trigger');
+  expect(other(to({ contact_id: goes("start", "$.id") }))[1]).toBe('the input `contact_id` of "send" can name a record, a profile or a phone number, and the list checked $.email of the trigger');
   expect(other(to({ to: fixed("ann@old.example") }))[1]).toBe('"send" goes to a fixed `to`, and the list checked $.email of the trigger');
   expect(other(to({ to: named("{{email}}") }))[1]).toBe('Greenware can\'t find where "send" takes its `to` from, and the list checked $.email of the trigger');
+  // Of an input that need not be a recipient, only that nobody can tell; a recipient is named first.
+  const unsure = (key: string) => `Greenware can't tell whether "send" contacts what is in its input \`${key}\`, and the list checked $.email of the trigger`;
+  expect(other(to({ to: goes("start"), email_type: fixed("intro") }))[1]).toBe(unsure("email_type"));
+  expect(other(to({ to: goes("start"), extra: goes("start", "$.work_email") }))[1]).toBe(unsure("extra"));
+  expect(other(to({ email_type: fixed("intro"), to: goes("start", "$.work_email") }))[1]).toContain('"send" goes to $.work_email of the trigger');
   expect(other(to({}))[1]).toBe('Greenware can\'t find in the inputs of "send" whom it goes to, and the list checked $.email of the trigger');
   // Each address it sends to is looked up, one after the other.
   const work = { list: { ...held }, other_list: { ...held, inputSchema: { properties: { email: { type: "string", sourceNodeId: "start", sourcePath: "$.work_email" } } }, after: ["cond:r"] } };
@@ -1578,6 +1590,57 @@ test("Gate B names whom people it stops still reach, what the test rows showed, 
   expect([play.stage, play.attempts.at(-1)!.errors.join()]).toEqual(["verify", expect.stringContaining("for every function group member")]);
 });
 
+test("a function Greenware can't see all of still gets to Gate B, which says checks: Verify never waits for a step only stopped people get to", async () => {
+  /** Puts a step between "Find the email" and the list step. */
+  const before = (step: Record<string, unknown>): Then => (from, back) => {
+    const added = [{ id: "nd_fit", name: "Look them up", incomingEdges: [{ sourceNode: back }], ...step }, ...leavesOut(from, back)];
+    return added as unknown as ReturnType<Then>;
+  };
+  const late = { incomingEdges: [{ sourceNode: "nd_fit" }] };
+  const at = async (then: Then, more: Partial<ListStep> = {}) => {
+    const { play } = await functionAtGateB({ ...holding, ...more, then });
+    return { stage: play.stage, errors: play.attempts.at(-1)!.errors, line: listLine(fn)[0]?.text, untested: snapshotOf(f, fn)?.listTests?.untested };
+  };
+  const agent = { nodeType: "agent", agentPrompt: "Look the company up", outputSchema: { note: "string" } };
+  const table = { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_suppress", inputMappingConfig: { domain: { type: "reference", expression: "{{domain}}" } } }] };
+  const call = { nodeType: "subworkflow_call", subworkflowId: "wf_called" };
+  const sending = () => addWorkflow(f, "wf_called", "Their steps", { fn: true, nodes: [sendStep("nd_send", "Send the intro", {})] });
+  for (const [step, prepare, why] of [[agent, undefined, "Greenware can't see what it does"], [table, undefined, "Greenware can't see what it does"], [call, sending, 'its step "Send the intro" reaches outside Clay']] as const) {
+    const x = await at(before(step), { after: late, ...(prepare ? { prepare } : {}) });
+    expect([x.stage, x.errors, x.untested]).toEqual(["gate_b", [], ["nd_out"]]);
+    expect(x.line).toContain(`checks: customers${BY}. Greenware can't see that`);
+    expect(x.line).toContain(why);
+  }
+  const bound = await at(binds(["domain", "nd_act", "$.domain"], ["email", "nd_who", "$.email"]));
+  expect([bound.stage, bound.errors, bound.untested]).toEqual(["gate_b", [], ["nd_out"]]);
+  expect(bound.line).toContain('checks: customers');
+});
+
+test("Verify still asks for a run of every step that a rule doesn't surely keep for stopped people, and names it", async () => {
+  const missing = async (then: Then) => {
+    const { play } = await functionAtGateB({ ...holding, then });
+    return [play.stage, play.status, play.attempts.at(-1)!.errors.join()];
+  };
+  const rule = (change: (n: Record<string, any>) => void): Then => (from, back) => leavesOut(from, back).map((n) => {
+    const copy = structuredClone(n) as Record<string, any>;
+    if (n.id === "nd_rule") change(copy);
+    return copy as typeof n;
+  });
+  const item = (n: Record<string, any>) => n.rulesConditionalConfig.rules[0].condition.items[0];
+  const not = (name: string) => ["verify", "manual", expect.stringContaining(`for every function group member on the reviewed snapshot. No test ran "${name}"`)];
+  // It also depends on something else, so others may be sent that way too.
+  expect(await missing(rule((n) => { n.inputSchema.domain = domainOf("nd_who"); n.rulesConditionalConfig.rules[0].condition.items.push({ type: "BinOp", dataPath: ["domain"], operator: "NotEmpty" }); }))).toEqual(not("Stopped by the opt-out list"));
+  // In a form that isn't known to stop a missing answer.
+  expect(await missing(rule((n) => { Object.assign(item(n), { operator: "NotEmpty" }); }))).toEqual(not("Stopped by the opt-out list"));
+  // One that stops who isn't cleared, and lets a missing answer go on with the others.
+  expect(await missing((from, back) => rule((n) => { item(n).operator = "False"; })(from, back).map((n) => (n.id === "nd_act" ? { ...n, incomingEdges: [{ sourceNode: "nd_rule", isDefaultRoute: true }] } : n.id === "nd_out" ? { ...n, incomingEdges: [{ sourceNode: "nd_rule", ruleId: "clear" }] } : n)))).toEqual(not("Stopped by the opt-out list"));
+  // The wrong way round: only stopped people are given back.
+  expect(await missing((from, back) => leavesOut(from, back).map((n) => (n.id === "nd_act" ? { ...n, incomingEdges: [{ sourceNode: "nd_rule", isDefaultRoute: true }] } : n.id === "nd_out" ? { ...n, incomingEdges: [{ sourceNode: "nd_rule", ruleId: "clear" }] } : n)))).toEqual(not("Give it back"));
+  // A step that contacts them.
+  const mails = sendStep("nd_odd", "Mail them", { campaign_id: "c1", email: "a@new.example" });
+  expect(await missing((from, back) => [...leavesOut(from, back), { ...mails, incomingEdges: [{ sourceNode: "nd_rule", isDefaultRoute: true }] } as never])).toEqual(not("Mail them"));
+});
+
 /* What a list step is given to look up, and what else runs. */
 
 test("Build refuses a list step pinned to a field its step or trigger doesn't give, and names the ones it does", async () => {
@@ -1682,15 +1745,16 @@ test("a play that contacts another address than the list looked up says checks a
   expect(draftDrift(f, fn, "human").join()).toContain('the opt-out list "customers" was applied. Greenware can\'t see that the list looked up everyone it contacts: "Send the intro" goes to $.domain of "Find the email"');
 });
 
+/** The Build prompt's shape, with the function's outputs bound to steps. */
+const binds = (...refs: Array<[string, string, string]>): Then => (from, back) => {
+  editTwin(f, (s) => {
+    const w = s.workflows[json(fn, "build.json").workflowId]! as unknown as { outputSchema: unknown; outputRefs: unknown };
+    w.outputSchema = { type: "object", properties: Object.fromEntries(refs.map(([name]) => [name, { type: "string" }])) };
+    w.outputRefs = Object.fromEntries(refs.map(([name, sourceNodeId, path]) => [name, { sourceNodeId, path }]));
+  });
+  return leavesOut(from, back);
+};
 test("a function whose output is bound to a step before the check, or whose outputs can't be read, never says applies", async () => {
-  const binds = (...refs: Array<[string, string, string]>): Then => (from, back) => {
-    editTwin(f, (s) => {
-      const w = s.workflows[json(fn, "build.json").workflowId]! as unknown as { outputSchema: unknown; outputRefs: unknown };
-      w.outputSchema = { type: "object", properties: Object.fromEntries(refs.map(([name]) => [name, { type: "string" }])) };
-      w.outputRefs = Object.fromEntries(refs.map(([name, sourceNodeId, path]) => [name, { sourceNodeId, path }]));
-    });
-    return leavesOut(from, back);
-  };
   const line = async (then: Then) => {
     await functionAtGateB({ ...holding, then });
     return listLine(fn)[0]!.text;

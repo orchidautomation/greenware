@@ -227,7 +227,7 @@ test("applies is never said of a random graph in which any path of a person the 
   expect(Object.entries(SAID).filter(([, x]) => x.suppressed).map(([state]) => state)).toEqual(["listed"]);
   const random = seeded(762);
   // How many of each kind of graph it was said of, and of the ones it should be, how many it was.
-  const seen = { applies: 0, functions: 0, readable: 0, reaches: 0, twoTriggers: 0, twoAddresses: 0, twoLists: 0, copied: 0, stranger: 0, bound: 0, results: 0, loops: 0, missed: 0, kept: 0 };
+  const seen = { applies: 0, functions: 0, readable: 0, reaches: 0, twoTriggers: 0, twoAddresses: 0, twoLists: 0, copied: 0, stranger: 0, aside: 0, bound: 0, results: 0, loops: 0, missed: 0, kept: 0 };
   for (let i = 0; i < 60_000; i++) {
     const d = draw(random);
     const graph = graphOf(d);
@@ -246,6 +246,13 @@ test("applies is never said of a random graph in which any path of a person the 
       const cleared: Person[] = others.map((other) => (s) => (s.list === name ? "clean" : other));
       // Everyone with one address that this list looks up and doesn't clear, whatever the others are.
       const people: Array<[string, Person]> = looked.flatMap((address) => (["listed", bad] as const).flatMap((state) => others.map((other): [string, Person] => [`${address} ${state}, ${other} on the other list`, (s) => (s.list !== name ? other : looksUp(d, s) === address ? state : "clean")])));
+      // What Verify needs no test run of: nobody gets there whom every list clears, and it reaches nobody. Whatever it says of the list.
+      if (said.aside.length) {
+        for (const ran of walks(d, () => "clean")) for (const id of said.aside) if (ran.has(id)) throw new Error(`graph ${i}: "${name}" leaves ${id} untested, and somebody it clears gets there: ${JSON.stringify(d)}`);
+        const contacts = reached(d, new Set(said.aside), d.steps.filter((s) => s.kind === "note").map((s) => s.id)).filter((x) => !x.startsWith("output of t"));
+        if (contacts.length) throw new Error(`graph ${i}: "${name}" leaves ${contacts.join(", ")} untested, which reaches somebody: ${JSON.stringify(d)}`);
+        if (!said.applies) seen.aside++;
+      }
       const strange = () => cleared.flatMap((p) => [...walks(d, p)].flatMap((ran) => strangers(d, ran, lists)));
       if (said.applies) {
         for (const [who, person] of people) for (const ran of walks(d, person)) {
@@ -280,7 +287,7 @@ test("applies is never said of a random graph in which any path of a person the 
   }
   // It isn't right by saying no to everything: of the graphs that keep them all out, and let others through, most apply.
   expect(seen.applies).toBeGreaterThan(1000);
-  expect(Math.min(seen.functions, seen.readable, seen.reaches, seen.twoTriggers, seen.bound, seen.results, seen.loops, seen.twoLists, seen.copied, seen.stranger)).toBeGreaterThan(50);
+  expect(Math.min(seen.functions, seen.readable, seen.reaches, seen.twoTriggers, seen.bound, seen.results, seen.loops, seen.twoLists, seen.copied, seen.stranger, seen.aside)).toBeGreaterThan(50);
   expect(seen.twoAddresses).toBeGreaterThan(20);
   expect(seen.kept / (seen.kept + seen.missed)).toBeGreaterThan(0.95);
 }, 120_000);

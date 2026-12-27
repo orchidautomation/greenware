@@ -100,11 +100,16 @@ function roleOf(key: string): Role {
   if (has(ws, "phone", "mobile", "sms", "whatsapp", "linkedin", "twitter", "handle", "profile")) return "record";
   if (has(ws, "contact", "lead", "person", "people", "prospect", "record", "object", "entity", "member", "customer", "subscriber", "recipient", "user") && has(ws, "id", "ids", "key", "url", "uuid")) return "record";
   if (/^ids?$/.test(ws.join(" "))) return "record";
+  // What it says, whose mailbox it goes out of, or somebody's name: never where it goes. An address found in one still counts.
+  const last = ws.filter((w) => w !== "id").at(-1);
+  if (last === "name" || (!has(ws, "to", "recipient", "recipients", "cc", "bcc") && (last === "template" || /^(?:email|mail|sending) account(?: id)?$/.test(ws.join(" "))))) return "other";
   if (has(ws, "email", "emails", "mail", "recipient", "recipients", "cc", "bcc") || ws[0] === "to" || ws.at(-1) === "to") return "address";
   if (has(ws, "domain", "domains", "website", "homepage")) return "site";
   return ["contact", "contacts", "lead", "leads", "person", "people", "prospect", "prospects", "record", "records", "member", "members", "user", "users"].includes(ws.join(" ")) ? "record" : "other";
 }
 
+/** An input that can only be where something goes: nothing but words for that in its name (`to_email`, `lookupFields|email`). */
+const plainly = (key: string) => words(key.split("|").at(-1)!).every((w) => ["to", "cc", "bcc", "email", "emails", "mail", "address", "addresses", "recipient", "recipients", "work", "lead", "contact", "company", "domain", "domains", "website"].includes(w));
 /** A field that is called an address. */
 const named = (f: Field) => roleOf(keysOf(f).at(-1)!) === "address";
 /** Every field a value takes something from, wherever in it. */
@@ -154,7 +159,7 @@ export function elsewhere(id: string, nodes: Nodes, mine: readonly ListStep[], l
   if (!all) return unseen;
   const covered = (v: Value) => typeof v === "object" && "field" in v && checked.some((c) => same(c, origin(v.field, nodes, lists)));
   const record = all.find((x) => x.role === "record");
-  if (record) return `${name} goes to a record or profile (its input \`${record.key}\`), not to an address, and ${looked}`;
+  if (record) return `the input \`${record.key}\` of ${name} can name a record, a profile or a phone number, and ${looked}`;
   // A value taken from a field that is named for an address is one, whatever the input it goes into is called.
   // One typed in, or inside something longer, too.
   const settings = new Map(given(n));
@@ -164,9 +169,12 @@ export function elsewhere(id: string, nodes: Nodes, mine: readonly ListStep[], l
   const sites = all.filter((x) => x.role === "site");
   const addressed = to.length ? to : sites;
   if (!addressed.length) return unseen;
-  const other = addressed.find((x) => !covered(x.value));
+  // What surely is a recipient first: of any other input it is only said that nobody can tell.
+  const open = addressed.filter((x) => !covered(x.value));
+  const other = open.find((x) => plainly(x.key)) ?? open[0];
   if (!other) return null;
   const v = other.value;
+  if (!plainly(other.key)) return `Greenware can't tell whether ${name} contacts what is in its input \`${other.key}\`, and ${looked}`;
   if (v === "untraced" || v === "none") return `Greenware can't find where ${name} takes its \`${other.key}\` from, and ${looked}`;
   if ("fixed" in v) return `${name} goes to a fixed \`${other.key}\`, and ${looked}`;
   return `${name} goes to ${fieldText({ from: v.field.from, path: shown(keysOf(v.field)) }, nodes)}, and ${looked}`;

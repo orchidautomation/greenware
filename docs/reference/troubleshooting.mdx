@@ -1670,7 +1670,13 @@ An opt-out list step looks people up by its `email` or `domain` input. With noth
 
 ### "can't see that the list looked up everyone it contacts" (Gate B)
 
-A step after the opt-out list contacts another address than the one the list looked up, or one Greenware can't follow to it. The line names both, or says what is in the way: an address made by code or an agent, a CRM record or contact ID, a fixed address, or an agent or function that could contact anyone. It is a warning. When the two are different, somebody who opted out with the second address is still contacted: reject with "check the address that is sent to, after the last step that finds it". Build then moves the list step, or adds one for the second address.
+A step after the opt-out list contacts another address than the one the list looked up, or one Greenware can't follow to it. The line names both, or says what is in the way: an address made by code or an agent, an input that can name a CRM record, a profile or a phone number, a fixed address, or an agent or function that could contact anyone. `can't tell whether … contacts what is in its input` means only that: look at what the input is for. It is a warning. When the two are different, somebody who opted out with the second address is still contacted: reject with "check the address that is sent to, after the last step that finds it". Build then moves the list step, or adds one for the second address.
+
+### "for every function group member on the reviewed snapshot. No test ran" (Verify)
+
+A function is only done with Verify when a test run got to each of its steps. The message names the ones none got to. Add a test row that gets there, or take a step nobody needs out, then `gw retry <client>/<play> --from build`.
+
+A step only people an opt-out list stops get to isn't asked for, since ordinary rows don't get there. It is when the rule before it can send others there too, or when the step itself contacts them or gives them back: then the function does something for people the list stopped. Give Build the step to change: `gw reopen <client>/<play> --gate A --comment "<what the step should do>"`, or `gw retry <client>/<play> --from build`.
 
 ### "this may do nothing for anybody" or "No test row got to the step of the opt-out list" (Gate B)
 

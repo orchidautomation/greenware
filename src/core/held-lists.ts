@@ -209,8 +209,8 @@ export function listVerdicts(draft: unknown, edits: readonly GoLiveEdit[] = [], 
     const p = listPaths(graph, steps(mine), { members, called, every: steps(used) });
     const more = p.reaches.length ? { reaches: p.reaches } : {};
     const by = p.checked.length ? { checked: p.checked } : {};
-    // Whoever it stops is stopped: the steps only they get to need no test run, whatever else is open.
-    const aside = p.aside.length && p.doubt === undefined ? { aside: p.aside } : {};
+    // No ordinary row gets to these, so Verify asks for no test run of them. That says nothing of the list: the verdict is below.
+    const aside = p.aside.length ? { aside: p.aside } : {};
     const lost = mine.find((x) => x.input !== null);
     const x = lost ?? mine[0]!;
     if (p.applies && !lost) {
@@ -222,11 +222,11 @@ export function listVerdicts(draft: unknown, edits: readonly GoLiveEdit[] = [], 
     const step = node === x.node ? "any step" : quoted(nameOf(node));
     const caller = callers.includes(name);
     const told = "The caller must stop everyone it isn't `clear` for";
-    checked[name] = lost ? { why: `Greenware can't see where the step ${x.step} gets its ${x.fields.join(" or ")}`, node }
-      : caller && !p.contact && !p.blind && mine.every((y) => y.handed) ? { why: told, node, caller: true, ...by, ...more }
-      : caller && !p.contact && !p.blind ? { why: `${told}, and Greenware can't see that the function gives them the answer`, node, ...by }
+    checked[name] = lost ? { why: `Greenware can't see where the step ${x.step} gets its ${x.fields.join(" or ")}`, node, ...aside }
+      : caller && !p.contact && !p.blind && mine.every((y) => y.handed) ? { why: told, node, caller: true, ...by, ...more, ...aside }
+      : caller && !p.contact && !p.blind ? { why: `${told}, and Greenware can't see that the function gives them the answer`, node, ...by, ...aside }
       : other ? { why: `Greenware can't see that the list looked up everyone it contacts: ${other.why}`, node, ...by, ...more, ...aside }
-      : { why: `Greenware can't see that ${step} stops whoever is on it${p.doubt ? `: ${p.doubt}` : ""}`, node, ...by };
+      : { why: `Greenware can't see that ${step} stops whoever is on it${p.doubt ? `: ${p.doubt}` : ""}`, node, ...by, ...aside };
   }
   return { applied, onlyChecked: checked, steps: Object.fromEntries([...new Set(used.flatMap((x) => x.lists))].map((name) => [name, used.filter((x) => x.lists.includes(name)).map((x) => x.node)])) };
 }
