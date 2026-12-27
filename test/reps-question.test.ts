@@ -299,7 +299,7 @@ for (const [surface, reject] of Object.entries(REJECTS)) {
         savePlay(t.f, { ...play(), stage: "gate_b" });
       }
       const said = await reject(gate, words);
-      expect([words, said.includes("Left out"), loadApproval(t.f, REF, gate)?.comment.split(/\n|; /)]).toEqual([words, false, words.split("; ")]);
+      expect([words, said.includes("Left out"), loadApproval(t.f, REF, gate)?.comment?.split(/\n|; /)]).toEqual([words, false, words.split("; ")]);
       for (const w of words.split("; ")) expect(committed()).toContain(w);
     }
 
