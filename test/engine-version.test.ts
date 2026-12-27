@@ -3,11 +3,10 @@ import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { engineSkew, setInstalledEngineVersionForTest } from "../src/core/engine-version.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, savePlay } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { VERSION } from "../src/version.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory | undefined;
 const savedBin = process.env.GW_CLAY_BIN;

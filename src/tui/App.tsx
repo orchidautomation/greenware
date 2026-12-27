@@ -10,7 +10,7 @@ import { wrapColumns } from "../cli/format.ts";
 import { pageOf } from "../cli/read-to-end.ts";
 import { type GateBlock, gateBlock } from "../core/gate-block.ts";
 import { type GateLine, gateLines, gateRows, problemRows } from "../cli/gate-view.ts";
-import { approvalSteps, stepLines, takeStep } from "../core/approval-steps.ts";
+import { approvalSteps, givenWith, stepLines, takeStep } from "../core/approval-steps.ts";
 import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
 import { type ApprovalStep, ListChanged, StepNeeded } from "../core/setup.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
@@ -123,10 +123,8 @@ type View = "board" | "inbox" | "gates" | "client";
 interface Taken {
   keys: string[];
   gives: ReturnType<ApprovalStep["gives"]>;
-  /** Reasons they let stand as typed. */
-  asIs: string[];
 }
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** The questions as they read when the box opened (questionsPrint). */ print: string | null; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; /** The gate block, and its details once they are asked for. */ summary: GateLine[]; details: GateLine[]; more: boolean; /** What it is about, for the row beside the prompt. */ block: GateBlock; hash: string; /** As on a rejection: typing reject here sends the words back. */ print: string | null; /** The review this step is about, kept as shown once approve is typed at its end. */ review: OpenedReview; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[]; /** The reason they gave that reads like a wait or a no. */ doubt?: string } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** The questions as they read when the box opened (questionsPrint). */ print: string | null; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; /** The gate block, and its details once they are asked for. */ summary: GateLine[]; details: GateLine[]; more: boolean; /** What it is about, for the row beside the prompt. */ block: GateBlock; hash: string; /** As on a rejection: typing reject here sends the words back. */ print: string | null; /** The review this step is about, kept as shown once approve is typed at its end. */ review: OpenedReview; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[] } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -399,8 +397,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
 
   /** Ask one thing the approval needs, in plain words. Only its word, typed whole, or a reason gives it. */
   const askStep = (m: Extract<Mode, { kind: "step" }>, problem = "") => {
-    // Another step, or a reason asked about again, is read from its top.
-    if (!problem || m.doubt) setStepAt(TOP);
+    // Another step, a reason shown back included, is read from its top.
+    if (!problem) setStepAt(TOP);
     setMode(m);
     setNotice(problem);
   };
@@ -411,7 +409,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     const m = mode();
     if (m.kind !== "step") return [];
     const step = m.steps[0]!;
-    return [...stepLines(step), `${step.ask}${m.doubt ? ", or type as is to keep that reason" : ""}. Nothing typed, or esc, leaves the gate open.`].flatMap((l) => wrapReflow(l, dims().width, 2));
+    return [...stepLines(step), /nothing typed/.test(step.ask) ? `${step.ask}, and so does esc.` : `${step.ask}. Nothing typed, or esc, leaves the gate open.`].flatMap((l) => wrapReflow(l, dims().width, 2));
   });
   /** The rows a step's text may take: the rest is the board's header, its tabs, a sliver of the play, and the prompt. */
   const noticeRows = () => (notice() ? wrapReflow(notice(), dims().width).length : 0);
@@ -446,12 +444,11 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const approve = (m: Extract<Mode, { kind: "approve" }>, stands: boolean) => {
     const [client, id] = m.ref.split("/") as [string, string];
     const { comment, asIs = [] } = approveWith(m.held, stands ? "as is" : "approve");
-    const taken = m.taken ?? { keys: [], gives: {}, asIs: [] };
-    const stood = [...asIs, ...taken.asIs];
+    const taken = m.taken ?? { keys: [], gives: {} };
     let error: unknown;
     act((report) => {
       try {
-        decideGate(f, { client, id }, { ...m.consents, ...taken.gives, gate: m.gate, decision: "approved", comment, asIs: stood.length ? stood : undefined, expectedArtifactHash: m.hash, report });
+        decideGate(f, { client, id }, { ...m.consents, ...taken.gives, gate: m.gate, decision: "approved", comment, asIs: asIs.length ? asIs : undefined, expectedArtifactHash: m.hash, report });
       } catch (e) {
         error = e;
         // The whole new list doesn't fit a notice: the confirm step shows it, from its start.
@@ -460,14 +457,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       props.actions.kick({ client, id });
     }, `Approved Gate ${m.gate} for ${m.ref}`);
     if (error instanceof StepNeeded && error.step) return askStep({ kind: "step", ref: m.ref, of: m, stands, steps: [error.step] });
-    if (!(error instanceof WordsRefused)) return;
-    if (!error.isReason || error.parts.asked.length) return keepWords(m, error);
-    // One of their reasons: it is asked for again, and the rest of what they typed stands.
-    const doubt = error.words;
-    const gave = (x: ApprovalStep) => (taken.gives as Record<string, unknown>)[Object.keys(x.gives(doubt))[0]!] === doubt;
-    const step = approvalSteps(f, loadPlay(f, { client, id }), m.gate).find((x) => x.word === null && gave(x));
-    if (step) askStep({ kind: "step", ref: m.ref, of: { ...m, taken: { ...taken, keys: taken.keys.filter((k) => k !== step.key) } }, stands, steps: [step], doubt }, error.why);
-    else keepWords(m, error);
+    if (error instanceof WordsRefused) keepWords(m, error);
   };
 
   const submit = (value: string) => {
@@ -534,12 +524,13 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         if (!text) return void turnStep(1);
         return setNotice(stepAt().cut ? "Not taken yet: this window is too small to show it. Make it larger." : stepBelow() ? "Not taken yet: there is more below. Press enter to read on, then type it." : "Not taken yet: you typed it before this was on screen. Read it, then type it again.");
       }
-      const was = m.of.taken ?? { keys: [], gives: {}, asIs: [] };
+      const was = m.of.taken ?? { keys: [], gives: {} };
       if (!text) return setNotice(`Nothing was approved: ${m.ref} stays at Gate ${m.of.gate}.`);
-      const stand = m.doubt !== undefined && /^as[ -]is$/i.test(text) ? m.doubt : undefined;
-      const took = takeStep(step, stand ?? text);
+      const took = takeStep(step, text);
       if ("problem" in took) return askStep(m, took.problem);
-      const of = { ...m.of, taken: { keys: [...was.keys, step.key], gives: { ...was.gives, ...took.gives }, asIs: stand ? [...was.asIs, stand] : was.asIs } };
+      // Their own words: shown back, and the next thing typed is the yes to them or nothing.
+      if ("confirm" in took) return askStep({ ...m, steps: [took.confirm, ...m.steps.slice(1)] });
+      const of = { ...m.of, taken: { keys: [...was.keys, step.key], gives: givenWith(was.gives, took.gives) } };
       return m.steps.length > 1 ? askStep({ kind: "step", ref: m.ref, of, stands: m.stands, steps: m.steps.slice(1) }) : approve(of, m.stands);
     }
     if (m.kind === "reject") {

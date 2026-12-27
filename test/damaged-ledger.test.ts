@@ -9,7 +9,7 @@ import { openAgain } from "../src/cli/file-fix.ts";
 import { spentCredits } from "../src/core/credits.ts";
 import { advance } from "../src/core/engine.ts";
 import { appendJsonl } from "../src/core/fsutil.ts";
-import { decideGate, loadApproval } from "../src/core/gates.ts";
+import { loadApproval } from "../src/core/gates.ts";
 import { damagedPlays } from "../src/core/inbox.ts";
 import { readLedger } from "../src/core/ledger.ts";
 import { ledgerSince, markLedger } from "../src/core/ledger-mark.ts";
@@ -17,7 +17,7 @@ import { loadPlay, type PlayRef } from "../src/core/play.ts";
 import { gateBlock, gateReviewLines, gateWarnings } from "../src/core/gate-block.ts";
 import * as setup from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 const asUser = process.getuid?.() === 0 ? test.skip : test;
@@ -26,7 +26,7 @@ let t: TempFactory;
 const P: PlayRef = { client: "acme", id: "p-01" };
 const ledger = () => join(t.f.root, "clients", "acme", "ledger.jsonl");
 const kept = () => join(t.f.root, "kept", "ledger.jsonl");
-const REASON = "Twin fixture without holdouts";
+const REASON = "Going ahead without past results";
 beforeEach(async () => void (t = await factoryAtGateA()));
 afterEach(() => t.cleanup());
 

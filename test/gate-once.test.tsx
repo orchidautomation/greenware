@@ -13,7 +13,7 @@ import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { askLines, audienceChangesPath, gateAList, previewAudienceChanges, rulingsFor } from "../src/core/gate-asks.ts";
 import { renderDecisions } from "../src/core/gate-decisions.ts";
-import { applyAutoApprove, decideGate, gateAArtifactProblem, gateACommand, loadApproval, reviewGate } from "../src/core/gates.ts";
+import { applyAutoApprove, gateAArtifactProblem, gateACommand, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -25,7 +25,7 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { App } from "../src/tui/App.tsx";
 import { withClientFields } from "./field-facts.ts";
-import { readBy, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, readBy, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -206,7 +206,7 @@ test("gw show, next, the popup and the board list the same things, and one appro
   const show = gw("show", "acme/all-01").out;
   for (const l of lines) expect(flat(show)).toContain(l);
   const hash = reviewGate(t.f, ref, "A").hash;
-  expect(lastCommand(show)).toBe(gateACommand(play, list.asks, hash));
+  expect(lastCommand(show)).toBe(gateACommand(t.f, play, list.asks, hash));
 
   // For an agent: the list as data, and a command whose every consent is a place for the person's word.
   const next = JSON.parse(gw("show", "acme/all-01", "--json").out).next;

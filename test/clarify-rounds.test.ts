@@ -84,9 +84,10 @@ test("the gates popup shows the assumed answers at Gate A", async () => {
   } finally {
     console.log = log;
   }
-  const out = printed.join("\n");
-  expect(out).toContain("Approving keeps these 10 answers, which you didn't type:");
-  expect(out).toContain("Q4 Who reviews each account before anyone contacts it? The account owner (the default)");
+  // The popup wraps to its width, so the words are what counts, not where a line breaks.
+  const out = printed.join("\n").replace(/\s+/g, " ");
+  expect(out).toContain("Approving keeps these 10 answers, defaults and the agent's own:");
+  expect(out).toContain("Q4 Who reviews each account before anyone contacts it? The account owner (you accepted the default)");
   expect(out).toContain('change one: gw reject acme/many-01 --gate A --to research');
   expect(loadPlay(t.f, ref).status).toBe("gate");
 });

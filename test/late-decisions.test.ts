@@ -12,14 +12,14 @@ import { decidedSincePlan } from "../src/core/decided.ts";
 import { decide } from "../src/core/decisions.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { decideGate, type GateDecision, isGateApproved, reviewGate } from "../src/core/gates.ts";
+import { type GateDecision, isGateApproved, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBlock } from "../src/core/gate-block.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { readBy, tempFactory, wsFacts } from "./helpers.ts";
+import { decideConfirmed as decideGate, readBy, tempFactory, wsFacts } from "./helpers.ts";
 
 const ref: PlayRef = { client: "acme", id: "p-01" };
 const YES = { A: { gate: "A", decision: "approved" }, B: { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true } } as const satisfies Record<string, GateDecision>;

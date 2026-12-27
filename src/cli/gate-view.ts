@@ -1,5 +1,5 @@
 import { blockLines, type GateBlock, inShort, marked } from "../core/gate-block.ts";
-import type { ReviewLine } from "../core/review.ts";
+import { type ReviewLine, underLead } from "../core/review.ts";
 import { bold, dim, green, red, truncate, yellow } from "./format.ts";
 import { type ReadLine, rowsOf } from "./read-to-end.ts";
 
@@ -28,7 +28,7 @@ export function gateLines(block: GateBlock, part: "decide" | "details" | "all" =
     }
     const text = under ? `${" ".repeat(SHORT + 1)}${l.text.slice(2)}` : l.text;
     // A line hangs under its own first word: past its mark too.
-    out.push({ text, tone: l.tone, indent: /^ *[!✓✗?◇Δ] /u.test(text) ? 2 : 0, ...(label ? { lead: label } : {}) });
+    out.push({ text, tone: l.tone, indent: underLead(l) ?? (/^ *[!✓✗?◇Δ] /u.test(text) ? 2 : 0), ...(l.lead ? { kept: l.lead } : {}), ...(label ? { lead: label } : {}) });
     label = null;
   }
   return out;

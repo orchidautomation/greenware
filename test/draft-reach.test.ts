@@ -521,7 +521,8 @@ test("a step the go-live rule keeps from a test still leaves Clay here, but for 
   const tools = [...(catalog.actions as { package: string; key: string }[]).map((a) => act(a.package, a.key)), ...unlisted, { toolType: "mcp_server" }, { toolType: "document_source" }];
   const types = ["tool", "waterfall", "code", "map", "subworkflow_call", "teleport"];
   const bodies: Body[] = [...types, "agent"].flatMap((nodeType) => [
-    ...tools.map((x) => ({ nodeType, agentPrompt: "x", tools: [x] })), { nodeType }, { nodeType, tools: [] }, { nodeType, message: { text: "Hi" } }, { nodeType, repTask: { title: "Call" } },
+    // Clay keeps a waterfall's actions as the providers of its waterfallConfig.
+    ...tools.map((x) => (nodeType === "waterfall" ? { nodeType, waterfallConfig: { providers: [{ id: "a", ...x }] } } : { nodeType, agentPrompt: "x", tools: [x] })), { nodeType }, { nodeType, tools: [] }, { nodeType, message: { text: "Hi" } }, { nodeType, repTask: { title: "Call" } },
   ]);
   expect(bodies.length).toBeGreaterThan(5_000);
   expect(bodies.filter((b) => passes(b) && !before(b) && !readAgent(b))).toEqual([]);

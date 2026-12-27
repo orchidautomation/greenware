@@ -9,7 +9,7 @@ import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { saysNoPastResults } from "../core/no-data.ts";
 import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, ReadingConfirmed, type HeldWords, holdRulings, holdWords, joinWords, openDecisions, tryReview, WordsRefused } from "../core/gates.ts";
 import { classifyReply, isBareAcknowledgement, linesOf, oneLine, rejectNumberedBlank, rejectPlaceholder, WHAT_IS_WRONG, WordsError } from "../core/reasons.ts";
-import { approvalSteps, stepLines, takeStep } from "../core/approval-steps.ts";
+import { approvalSteps, givenWith, stepLines, takeStep } from "../core/approval-steps.ts";
 import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
 import { gateReviewFiles, plainText } from "../core/review.ts";
 import { gateBlock, inShort } from "../core/gate-block.ts";
@@ -618,8 +618,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           const held = holdWords(e, before);
           const choice = await chooseFor(r, e, held, d.decision === "rejected", about);
           const stood = Array.isArray(d.asIs) ? d.asIs : [];
-          // A reason in doubt is a flag's, not the comment's: it stands or it doesn't, and the comment stays as it was.
-          if (choice === "as-is" && (d.decision === "rejected" || (e.isReason && !e.parts.asked.length))) return decide({ ...d, asIs: [...stood, e.words] }, before);
+          if (choice === "as-is" && d.decision === "rejected") return decide({ ...d, asIs: [...stood, e.words] }, before);
           const go = (how: "as is" | "approve", x: HeldWords) => {
             const { comment, asIs = [] } = approveWith(x, how);
             return decide({ ...d, comment, asIs: [...stood, ...asIs] }, x);
@@ -649,7 +648,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           if (e instanceof WordsRefused) return onWords(e, before);
           if (e instanceof StepNeeded && e.step) {
             const given = await askStep(e.step);
-            return given ? decide({ ...d, ...given }, before) : undefined;
+            return given ? decide({ ...d, ...givenWith(d, given) }, before) : undefined;
           }
           if (e instanceof PersonNeeded && d.agreed === undefined) {
             for (const line of e.lines) say(line);
@@ -687,7 +686,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           // What to type is part of the text when it is long (a list of checks), so the prompt under a page stays short.
           const long = columns(step.ask + last) > 2 * width;
           const rows = [...stepLines(step), ...(long ? [step.ask] : [])].flatMap((l) => wrapReflow(l, width, 2));
-          const ask = long ? `${step.word ? `Type ${step.word}` : "Your reason"}${last}` : step.ask + last;
+          const ask = long ? `${step.word ? `Type ${step.word}` : step.ready ? "Type accept, or your reason" : "Your reason"}${last}` : step.ask + last;
           const goOn = (more: number) => `enter for the rest (${more} more line${more === 1 ? "" : "s"}) · s to stop › `;
           const under = Math.max(...[ask, goOn(rows.length)].map((x) => Math.ceil((columns(x) + 1) / width)));
           // A page, the prompt under it, and the line that says a word came too early.
@@ -712,6 +711,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         const typed = step.word === null ? ((await taken(asked, reply.trim())) ?? "") : reply.trim();
         const took = typed ? takeStep(step, typed) : null;
         if (took && "gives" in took) return took.gives;
+        if (took && "confirm" in took) return askStep(took.confirm);
         if (took) refused = true;
         leave(took ? `${took.problem} ` : "");
         return null;
@@ -851,7 +851,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         let given: ReturnType<ApprovalStep["gives"]> | null = {};
         for (const step of steps) {
           const gives = await askStep(step);
-          given = gives && { ...given, ...gives };
+          given = gives && givenWith(given, gives);
           if (!given) break;
         }
         if (!given) continue;

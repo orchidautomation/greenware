@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { acceptFindings, advance, runCurrentStage } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { verifyRunEvidence } from "../src/core/verify-evidence.ts";
@@ -13,7 +13,7 @@ import { injectFault } from "../src/clay/twin-faults.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { callRecord, decideShown, fakeClayBin, rewriteOutputs, tempFactory, type TempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, callRecord, decideShown, fakeClayBin, rewriteOutputs, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -53,7 +53,7 @@ test("Gate A shows the holdout it has no data for; a reason given there and one 
   expect(loadApproval(t.f, ref, "B")).toBeNull();
   await popup("approve", "Limited pilot with manual labels", "y");
   expect(loadApproval(t.f, ref, "B")).toBeNull();
-  await popup("approve", "Limited pilot with manual labels", "no standards");
+  await popup("approve", "Limited pilot with manual labels", "yes", "no standards");
   expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Limited pilot with manual labels");
 }, 30_000);
 
@@ -67,7 +67,8 @@ test("reopening Gate A carries its gold waiver reason into the next gate and an 
   const returned = await advance(t.f, ref, { runner: scripted });
   expect(returned).toMatchObject({ stage: "gate_a", status: "gate" });
   expect(returned.statusMessage).toContain(`last reason: ${reason}`);
-  const reused = decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "" });
+  // The words are the person's own, so using them again needs the same second yes (ORCHID-793).
+  const reused = decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "", confirmed: [reason] });
   expect(reused.waiveGold).toBe(reason);
 }, 30_000);
 
@@ -240,7 +241,7 @@ test("a replan reuses the last Gate A gold waiver instead of restating it", asyn
   reopenGate(t.f, ref, { gate: "A", comment: "Check the destination again" });
   await advance(t.f, ref, { runner: scripted });
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
-  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "", confirmed: ["Pilot has no holdout labels"] });
   expect(loadApproval(t.f, ref, "A")!.waiveGold).toBe("Pilot has no holdout labels");
 }, 30_000);
 

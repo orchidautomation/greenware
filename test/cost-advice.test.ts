@@ -4,12 +4,11 @@ import { join } from "node:path";
 import { gateCreditWarning, noteCreditFindings, readAudit, withoutCreditWarning } from "../src/core/checks.ts";
 import { costCap, measuredLine, planVolume } from "../src/core/credits.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 

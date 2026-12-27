@@ -220,7 +220,7 @@ describe("what a test run would reach outside Clay, for the guard", () => {
     expect(outsideSteps(nodes, [{ sourceNodeId: "n_score" }], [], "n_score")).toBeNull();
     expect(outsideSteps(nodes, [], [], "n_gone")).toBeNull();
     expect(outsideSteps(nodes, [{ sourceNodeId: "n_score", targetNodeId: "n_gone" }], [], "n_score")).toBeNull();
-    expect(outsideSteps([{ id: "x" }], [])).toEqual([{ id: "x", name: "x", kind: "unsure", why: "is of a type Greenware doesn't know" }]);
+    expect(outsideSteps([{ id: "x" }], [])).toMatchObject([{ id: "x", name: "x", kind: "unsure", field: true, why: `is a step Greenware can't read, so it can't tell what it does: it has no "nodeType" (it has only "id")` }]);
   });
 
   test("a loop still lists each step once", () => {

@@ -142,7 +142,7 @@ Snapshot snap_twin27 verified on 3 real-origin rows.
 42 combined data and action credits.
 ```
 
-A2 came back **unverified** because its gold data was missing at Gate A. Gate B's verdict opens with `Nothing was confirmed on real records: 0 of 4 checks, though 3 real records were tested`, because simulated Clay made up what the lookalike search found, and names the check (`NOT PROVEN: A2`). `YOUR ANSWER` asks for your reason (`--accept-unverified '<reason>'`), and a bare `gw approve --gate B` is refused. With a real holdout, A2 passes or fails. An unverified assertion is not a pass. Don't approve Gate B over one you care about: add the holdout and send the play back for fresh tests (`gw reject acme/lookalikes-01 --gate B --to verify --comment 'closed_won holdout added; run A2'`). In a practice run A2 stays unverified even after that, because the practice agents replay a recording. If you accept it anyway, say why: `gw approve acme/lookalikes-01 --gate B --accept-unverified '<reason>'`.
+A2 came back **unverified** because its gold data was missing at Gate A. Gate B's verdict opens with `Nothing was confirmed on real records: 0 of 4 checks, though 3 real records were tested`, because simulated Clay made up what the lookalike search found, and names the check (`NOT PROVEN: A2`). `YOUR ANSWER` asks for your yes to it (`--accept-unverified "Accepted without confirmation on real records: A2"`), and a bare `gw approve --gate B` is refused. With a real holdout, A2 passes or fails. An unverified assertion is not a pass. Don't approve Gate B over one you care about: add the holdout and send the play back for fresh tests (`gw reject acme/lookalikes-01 --gate B --to verify --comment 'closed_won holdout added; run A2'`). In a practice run A2 stays unverified even after that, because the practice agents replay a recording. If you accept it anyway, run the approve command `gw show` prints, or say why in your own words: `gw approve acme/lookalikes-01 --gate B --accept-unverified '<reason>'`.
 
 ## The commands, in order
 
@@ -158,7 +158,7 @@ gw approve acme/lookalikes-01 --gate A         # Build → Verify → Audit, sto
                                                # (no holdout: Gate B asks for a reason)
 gw show acme/lookalikes-01                     # Gate B: read verification.md
 gw approve acme/lookalikes-01 --gate B         # Publish (never launches sequences) → Document
-                                               # (no holdout data: add --accept-unverified '<reason>';
+                                               # (no holdout data: run the command gw show printed;
                                                #  no client standards yet: add --ack-no-standards)
 gw board                                       # or gw status
 ```
@@ -168,9 +168,9 @@ In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `gw
 <!-- walkthrough: practice-gates -->
 
 ```bash
-gw approve acme/lookalikes-01 --gate A --waive-gold 'practice run'
+gw approve acme/lookalikes-01 --gate A --waive-gold 'Going ahead without past results'
 gw show acme/lookalikes-01
-gw approve acme/lookalikes-01 --gate B --accept-unverified 'practice run' --ack-no-standards
+gw approve acme/lookalikes-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2' --ack-no-standards
 ```
 
 ## Cost levers

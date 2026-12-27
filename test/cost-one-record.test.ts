@@ -10,7 +10,6 @@ import { costDrivers, creditEstimate, measuredCredits, spentCredits } from "../s
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { blockLines, gateBlock, inShort, liveCostLinesOf, liveCostsOf } from "../src/core/gate-block.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -33,7 +32,7 @@ beforeAll(async () => {
   await advance(t.f, ref, { runner: scripted });
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner: scripted });
-  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+  decideShown(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
   let pointed = false;
   const runner: Runner = { name: "one", runStage: async (ctx: StageContext) => {
     const r = await scripted.runStage(ctx);

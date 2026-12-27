@@ -316,8 +316,8 @@ test("twin gw run: Clarify asks all six P0s past the per-round limit, and Gate A
   expect(answered.to.message).toContain("10 assumed answers to check");
   expect(answered.ran.map((x: { stage: string }) => x.stage)).toEqual(["research", "spec", "plan"]);
   const text = gwEnv(env, "show", ref).out.replace(/\n +/g, " "); // show wraps long lines to the terminal
-  expect(text).toContain("Approving keeps these 10 answers, which you didn't type:");
-  expect(text).toContain("Q3 Where do approved lookalikes go? A CSV export for the AE team (the default)");
+  expect(text).toContain("Approving keeps these 10 answers, defaults and the agent's own:");
+  expect(text).toContain("Q3 Where do approved lookalikes go? A CSV export for the AE team (you accepted the default)");
   expect(text).toContain("Q9 Should company names in the output be normalized? Use Clay's normalized company name (the default)");
   expect(text).toContain("Q10 What marks an opportunity as closed-won? Opportunity stage = Closed Won (client CLAUDE.md, Systems) (the agent's answer)");
   expect(text).toContain(`change one: gw reject ${ref} --gate A --to research --comment "Qn: <your answer>"`);

@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { previewCuts } from "../src/core/cuts.ts";
 import { advance } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { decideGate, gateReview, loadApproval } from "../src/core/gates.ts";
+import { gateReview, loadApproval } from "../src/core/gates.ts";
 import { acquireLease, type Lease, leasePath, liveRuns } from "../src/core/lease.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
-import { nextStep } from "../src/core/next.ts";
+import { nextStep, waysOf } from "../src/core/next.ts";
 import { overlapFacts, overlapLines, overlapNote, publishInTurn } from "../src/core/overlap.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -17,7 +17,7 @@ import { RECORDS } from "../src/clay/twin-records.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { expectedMost } from "../src/core/plan-audiences.ts";
 import { shownChanged } from "../src/core/shown.ts";
-import { decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -85,7 +85,7 @@ test("approved at Gate B before either published, the second play stops before p
   // The old approval is spent: running it again publishes nothing, and only a new one that names the first does.
   expect(loadApproval(f, two, "B")?.decision).toBe("rejected");
   expect((await advance(f, two, { runner })).stage).toBe("gate_b");
-  expect(nextStep(f, back).command).toContain("--ack-live");
+  expect(waysOf(nextStep(f, back)).at(-1)!.command).toContain(`--ack-live ${live}`);
   decideShown(f, two, { ...B, ackLive: [live] });
   expect((await advance(f, two, { runner })).status).toBe("done");
 }, 60_000);
@@ -286,7 +286,7 @@ test("a live play with a damaged state.json or prereqs.json is named as not comp
         return "";
       };
       expect(refused()).not.toContain("The whole command");
-      expect(refused([live])).toMatch(new RegExp(`The whole command: gw approve acme/p-02 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards(?: --ack-live (?:${live}|wf_other)){2} --expect [0-9a-f]{64}$`));
+      expect(refused([live])).toMatch(new RegExp(`The whole command: gw approve acme/p-02 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards(?: --ack-live (?:${live}|wf_other)){2} --expect [0-9a-f]{64} --confirm [0-9a-f]{12}$`));
     } finally {
       rmSync(both, { recursive: true, force: true });
     }

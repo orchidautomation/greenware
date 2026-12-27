@@ -15,7 +15,7 @@ export type FieldName = (id: string) => string | undefined;
 
 const OPERATORS: Record<string, string> = {
   Equal: "is", NotEqual: "is not", Contain: "contains", NotContain: "does not contain", ContainAny: "contains any of", NotContainAny: "contains none of", StartsWith: "starts with", EndsWith: "ends with",
-  Empty: "is empty", NotEmpty: "is not empty", True: "is true", False: "is false", GreaterThan: "is more than", GreaterThanOrEqual: "is at least", LessThan: "is less than", LessThanOrEqual: "is at most",
+  Empty: "is empty", NotEmpty: "is not empty", True: "is yes", False: "is no, or not filled in", GreaterThan: "is more than", GreaterThanOrEqual: "is at least", LessThan: "is less than", LessThanOrEqual: "is at most",
   WithinLast: "is within the last", NotWithinLast: "is not within the last", WithinNext: "is within the next", NotWithinNext: "is not within the next", Before: "is before", After: "is after",
   AnyItems: "has any where", NoItems: "has none where", AllItems: "has only ones where",
 };

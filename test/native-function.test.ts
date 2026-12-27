@@ -5,20 +5,19 @@ import { pathToFileURL } from "node:url";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
-import { confirmedOpening } from "../src/core/confirmed.ts";
+import { confirmedOpening, stopTexts } from "../src/core/confirmed.ts";
 import { advance, resetForRetry, runCurrentStage } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { gateReplan, replanLines } from "../src/core/gate-replan.ts";
-import { createPlay, loadPlay, playDir, type PlayRef, readEvents } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { setStandard } from "../src/core/standards.ts";
 import { saveSuppressionList, suppressionListHash } from "../src/core/suppression.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { callRecord, decideShown, tempFactory, type TempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, callRecord, decideShown, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 const runner = new ScriptedRunner("function");
@@ -570,6 +569,50 @@ test("a function can't leave Build with a record's link on Salesforce's sign-in 
   const p = await runCurrentStage(t.f, ref, { runner: links });
   expect(p.stage).toBe("build");
   expect(p.attempts.at(-1)!.errors).toEqual([expect.stringMatching(/^"Normalize domain" makes a record's link on Salesforce's sign-in address/)]);
+}, 60_000);
+
+test("a function member that stopped as the plan asks, in a test Verify declared, still counts as tested by the one it worked in (ORCHID-796)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  expect((await runCurrentStage(t.f, ref, { runner })).stage).toBe("verify");
+  startedByHand(ref);
+  const declares = (says?: string): Runner => ({ name: "declared stop", async runStage() {
+    const b = json(ref, "build.json");
+    const call = (...args: string[]) => {
+      const r = clayx(["workflows", ...args], { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin", stage: "verify", play: ref });
+      expect(r.stderr).toBe("");
+      return r.json as any;
+    };
+    const [member, other] = b.nodes;
+    call("graph", "get", b.workflowId, "--mode", "full");
+    call("nodes", "test", b.workflowId, other.id, "--inputs", '{"domain":"acme.com"}');
+    call("nodes", "test", b.workflowId, member.id, "--inputs", '{"domain":"acme.com"}');
+    const { runId } = call("nodes", "test", b.workflowId, member.id, "--inputs", '{"domain":5}');
+    const { errors } = call("runs", "get", runId, "--nodes").nodes.find((n: any) => n.nodeId === member.id);
+    const said = [errors].flat().map((e: any) => e.message ?? e)[0] as string;
+    writeFileSync(file(ref, "plan.md"), `1. Code: \`${member.name}\`. A domain that isn't text stops the step.\n      - Not in the pilot.\n`);
+    const verdict = { status: "passed", nodeId: member.id, evidence: "graph read-back" };
+    writeFileSync(file(ref, "verification.json"), JSON.stringify({ snapshotId: json(ref, "snapshot.json").snapshotId, realRecordsTested: 0, verdicts: [{ id: "A1", ...verdict }, { id: "A2", ...verdict }, { id: "A3", status: "unverified", evidence: "No holdout" }],
+      expectedStops: [{ nodeId: member.id, runId, says: says ?? said.slice(0, 40), line: "A domain that isn't text stops the step" }] }));
+    writeFileSync(file(ref, "verification.md"), "## Summary\nx\n## Assertions\nx\n## Real records tested\nx\n## Cost observed\nx\n## Fix list\nnone\n");
+    return { ok: true };
+  } });
+  const refused = await runCurrentStage(t.f, ref, { runner: declares("another error altogether") });
+  expect(refused.attempts.at(-1)!.errors.join(" ")).toContain("stopped with another error than");
+  expect(refused.stage).toBe("verify");
+  rmSync(file(ref, "plan.md"));
+  expect((await runCurrentStage(t.f, ref, { runner: declares() })).attempts.at(-1)).toMatchObject({ stage: "verify", outcome: "success" });
+  // The engine keeps the real error, for the person at Gate B to hold beside the line.
+  const [stop] = json(ref, "verification.json").expectedStops;
+  expect(stop.error).toContain(stop.says);
+  expect(confirmedOpening(t.f, loadPlay(t.f, ref)).join("\n")).toMatch(/Does the plan ask for this stop\? .* The error it stopped with: ".*Verify quotes plan\.md line \d+/);
+  expect(stopTexts(t.f, loadPlay(t.f, ref), 40).map((l) => l.text).join("\n")).toMatch(/> \d+ \| .*Code: `[^`]+`\. A domain that isn't text stops the step\./);
+  // A line under it stays indented on the way to the screen: in the review every view prints, and in gw show.
+  const nested = "  2 |       - Not in the pilot.";
+  expect(gateReviewLines(t.f, { ...loadPlay(t.f, ref), stage: "gate_b", status: "gate" }, "B").map((l) => l.text)).toContain(`  ${nested}`);
+  savePlay(t.f, { ...loadPlay(t.f, ref), stage: "gate_b", status: "gate" });
+  const shown = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "show", "acme/function-01"], { env: { ...process.env, GW_STAGE: "", GW_STAGE_PROOF: "", GW_HOME: t.f.root, GW_CLAY: "twin", NO_COLOR: "1" } });
+  expect(shown.stdout.toString()).toContain(`\n  ${nested}\n`);
 }, 60_000);
 
 test("a function member whose latest node test failed isn't tested, though an earlier one passed (ORCHID-782)", async () => {

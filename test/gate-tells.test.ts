@@ -16,7 +16,7 @@ import { decidedSincePlan, sincePlanLines } from "../src/core/decided.ts";
 import { decide } from "../src/core/decisions.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { approvalPath, decideGate, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
+import { approvalPath, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { heldAudienceLines, numbersAtGateB } from "../src/core/plan-audiences.ts";
 import { countAtGateB } from "../src/core/pick-up.ts";
@@ -25,7 +25,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { detailLines } from "../src/tui/model.ts";
-import { factoryAtGateA, fakeClayBin, readBy, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, factoryAtGateA, fakeClayBin, readBy, tempFactory } from "./helpers.ts";
 
 const runner = new ScriptedRunner("lookalikes");
 const ref: PlayRef = { client: "acme", id: "p-01" };

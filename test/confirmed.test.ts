@@ -10,7 +10,7 @@ import { confirmedChecks, confirmedLine, confirmedLines, confirmedOpening, noteC
 import { isRealOrigin } from "../src/core/coverage.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { acceptanceIds, acceptanceWhy, decideGate, gateBCoverage } from "../src/core/gates.ts";
+import { acceptanceIds, acceptanceWhy, gateBCoverage } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
@@ -29,7 +29,7 @@ import { maestroMessage } from "../src/herdr/maestro.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { detailLines } from "../src/tui/model.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-782: a play in which nothing was confirmed on a real record says so first, everywhere, and counts apart what
 // was confirmed another way.
@@ -209,7 +209,7 @@ describe("a step test is its own result (ORCHID-782)", () => {
     // One reason covers all of them, named at Gate B, and the command already asks for it.
     expect(acceptanceIds(coverage)).toEqual(["A6", "A1", "A2", "A3", "A4", "A5"]);
     const text = gateReviewLines(v.f, { ...v.play, stage: "gate_b", status: "gate" }, "B").map((l) => l.text).join("\n");
-    expect(text).toContain('A1, A2, A3, A4, A5 are confirmed only by step tests on made-up inputs: --accept-unverified "<reason>"');
+    expect(text).toContain('A1, A2, A3, A4, A5 are confirmed only by step tests on made-up inputs: --accept-unverified "Accepted without confirmation on real records: A6, A1, A2, A3, A4, A5"');
   }, 60_000);
 
   test("a single unverified check needs the reason, whatever its share; a play with every check confirmed needs none", async () => {
@@ -278,7 +278,7 @@ describe("rows nobody can show are the client's own don't count as real records 
     expect(confirmedLines(v.f, v.play)[0]).toBe(`Nothing was confirmed on real records: 0 of 3 checks, and no real record was tested; 3 checks passed ${FILE}.`);
     expect(gateBCoverage(v.f, v.play)).toMatchObject({ weak: { file: ["A1", "A2", "A3"] }, requiresAcceptance: true });
     const text = reviewText(v);
-    expect(text).toContain(`A1, A2, A3 passed only ${FILE}: --accept-unverified "<reason>"`);
+    expect(text).toContain(`A1, A2, A3 passed only ${FILE}: --accept-unverified "Accepted without confirmation on real records: A1, A2, A3"`);
     expect(text).toContain("3 of the tested rows are from a CSV file that an agent named and uploaded");
     expect(nextStep(v.f, atGateB(v)).reason).not.toContain("confirmed on real records.");
     // Verify's own report opens with the same, and calls no such row a real record.
@@ -484,7 +484,7 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
     const v = await verified({ failed: [0], error: `401 for key ${secret}`, checks: reached });
     expect(v.errors).toBe("");
     expect(readFileSync(join(v.dir, "verification.json"), "utf8")).not.toContain(secret);
-    expect(confirmedOpening(v.f, v.play)[1]).toContain('failed there (its error holds what looks like a secret, so it isn\'t shown here)');
+    expect(confirmedOpening(v.f, v.play)[1]).toContain("failed there (401 for key …)");
     // One an earlier Greenware saved as it was.
     edit(v, "verification.json", (r) => { r.stopped.error = `401 for key ${secret}`; });
     expect(confirmedLines(v.f, v.play).join("\n")).not.toContain(secret);
@@ -691,7 +691,7 @@ describe("Gate B opens with what was confirmed (ORCHID-782)", () => {
     const text = gateReviewLines(f, play, "B").map((l) => l.text).join("\n");
     expect(text).toContain("Of the 4 checks: 4 by step tests on made-up inputs.");
     expect(text).toContain("STEP-TESTED (one step alone, on made-up inputs, not on real records)");
-    expect(text).toContain('confirmed only by step tests on made-up inputs: --accept-unverified "<reason>"');
+    expect(text).toContain('confirmed only by step tests on made-up inputs: --accept-unverified "Accepted without confirmation on real records: A1, A2, A3, A4"');
     // A check that rests on something simulated Clay assumed doesn't switch the reason off.
     edit({ dir: playDir(f, ref) }, "verification.json", (v) => { Object.assign(v.verdicts[0], { status: "passed", confirmedBy: "records", assumptions: ["ASSUMED: x"] }); });
     expect(gateBCoverage(f, play)).toMatchObject({ weak: { step_test: ["A2", "A3", "A4"] }, requiresAcceptance: true });

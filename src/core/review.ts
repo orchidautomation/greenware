@@ -26,6 +26,8 @@ import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings, ruledOnFailure } from "./rulings.ts";
 import { underRuling } from "./blocked-build.ts";
 import { type DraftSteps, draftSteps } from "./gate-steps.ts";
+import { wrongFields } from "./draft-reach.ts";
+import { correctFunctions, sendBackCommand, testAgain } from "./untested.ts";
 import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
 import { personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
@@ -56,6 +58,8 @@ import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 export interface ReviewLine {
   text: string;
   tone?: "heading" | "dim" | "good" | "bad" | "warn";
+  /** So many of its first characters are a line number and an indentation: a view keeps them as they are, and starts what it wraps under them. */
+  lead?: number;
 }
 
 const MAX_EVIDENCE = 160;
@@ -77,7 +81,10 @@ export function plainText(text: string): string {
   return text.split(/\r\n|\n/).map((l) => visible(l.replace(/^\t+/, (tabs) => "  ".repeat(tabs.length)))).join("\n");
 }
 
-export const plainLines = (lines: ReviewLine[]): ReviewLine[] => lines.map((l) => ({ ...l, text: plainLine(l.text) }));
+/** How far `wrapReflow` sets what it wraps of such a line, so it stands under the line's own words. */
+export const underLead = (l: ReviewLine): number | undefined => (l.lead ? l.lead - /^ */.exec(l.text)![0].length : undefined);
+
+export const plainLines = (lines: ReviewLine[]): ReviewLine[] => lines.map((l) => ({ ...l, text: `${visible(l.text.slice(0, l.lead ?? 0))}${plainLine(l.text.slice(l.lead ?? 0))}` }));
 
 /** The longest to-do Gate A shows whole. A condition at its end is what the person has to see, so a longer one says where the rest is. */
 const MAX_TODO = 1000;
@@ -568,6 +575,10 @@ export interface GateBReport {
   madeEvents?: { text: string; rowIds: string[] };
   /** Why those events hold no real record, or why there were none; `fix` is the command that makes them testable. */
   madeEventsNote?: { text: string; fix?: string };
+  /** The command that has Build correct what keeps a test off a step, when Build can. */
+  sendBack?: string;
+  /** What to do about a step with a wrongly named field inside a function the play calls, which Build of this play can't change. */
+  inFunction?: string;
   /** Workflows and functions: every step that may send or write, or that Greenware can't judge, with what its tests say of it (ORCHID-752). */
   draftSteps?: DraftSteps;
   /** audit.json, numbered as `gw accept --fix` names them (F1 first). */
@@ -691,8 +702,14 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   const madeRows = tested.filter((id) => made.has(id));
   const madeText = play && madeRows.length ? madeEventsText(f, play, madeRows) : null;
   const madeNote = snap && play?.deliverable === "workflow" ? madeEventsNote(f, play) : null;
+  const madeWhy = play && madeNote ? loadMadeEvents(f, play) : null;
+  const madeFix = play && madeNote && madeWhy?.source === "none" ? testableCommand(`${play.client}/${play.id}`, madeNote, madeWhy.say) : undefined;
   const auditValue = audit.value;
   if (auditValue?.verdict === "pass" && auditValue.findings.some((x) => x.severity === "blocker")) problems.push("audit.json says pass but lists a blocker: do not treat the audit as clean");
+  const shownSteps = play && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) ? steps ?? draftSteps(f, play) : undefined;
+  // Read from the steps as they are now, so a play that reached Gate B under an older Greenware is told too.
+  const field = wrongFields((shownSteps?.steps ?? []).map((s) => s.why ?? "").join("\n"));
+  const fixes = play?.deliverable === "workflow" ? (["field", "gate"] as const).filter((x) => (x === "field" && field.own) || (play.untested?.snapshotId === verification.value?.snapshotId && play.untested?.fixes.includes(x))) : [];
   return {
     verifiedSnapshotId: verification.value?.snapshotId ?? null,
     publishesSnapshotId: publishes,
@@ -711,8 +728,11 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
     ...(play && verification.value?.realRecordsTested && !verification.value.suppliersRead ? { uncheckedRows: { fix: `gw reject ${play.client}/${play.id} --gate B${play.deliverable === "workflow" ? " --to verify" : ""} --comment "Check who supplied the test rows"` } } : {}),
     ...(signalEventRows.length ? { signalEventRows } : {}),
     ...(madeText ? { madeEvents: { text: madeText, rowIds: madeRows } } : {}),
-    ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote, loadMadeEvents(f, play)?.say) } : {}) } } : {}),
-    ...(play && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) ? { draftSteps: steps ?? draftSteps(f, play) } : {}),
+    ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(madeFix ? { fix: madeFix } : {}) } } : {}),
+    ...(shownSteps ? { draftSteps: shownSteps } : {}),
+    ...(play && fixes.length ? { sendBack: sendBackCommand(`${play.client}/${play.id}`, fixes) } : {}),
+    // Build goes on to Verify by itself, so one that is sent there needs no second command.
+    ...(play && field.functions.length ? { inFunction: `${correctFunctions(field.functions)}, then ${fixes.length ? "send the play to Build with the command above" : `have its steps tested: ${testAgain(`${play.client}/${play.id}`)}`}` } : {}),
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),
     underRuling: play ? [...underRuling(f, play)].filter(([, x]) => !x.changed).map(([finding, x]) => ({ finding, text: x.text, ruling: `${x.ruling.id}: ${x.ruling.what} (${x.ruling.by})` })) : [],
@@ -735,4 +755,5 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   };
 }
 
+// A new line at a gate goes into a section of gate-block.ts, which every screen draws; none goes in here or in a view.
 export { gateBLines, gateReviewLines } from "./gate-block.ts";

@@ -249,7 +249,7 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   top.push("", `${tone}${one(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play, replan, run)}`)}${c.reset}`);
   const priced = creditEstimate(f, play);
   const { total: spent, assumed: unshown } = spentCredits(f, play);
-  const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, runCost(priced) ? `cost ${runCost(priced)}` : "cost not known yet", `${spent} credit${spent === 1 ? "" : "s"} spent${unshown ? ` (${unshown} assumed)` : ""}`].filter(Boolean).join(" · ");
+  const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, runCost(priced) ? `cost ${runCost(priced)}` : "cost per run not known yet", `${spent} credit${spent === 1 ? "" : "s"} spent${unshown ? ` (${unshown} assumed)` : ""}`].filter(Boolean).join(" · ");
   top.push(...wrapHanging(facts, width).map((l) => `${c.dim}${l}${c.reset}`));
 
   const questions = loadQuestions(f, play);

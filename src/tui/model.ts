@@ -10,7 +10,7 @@ import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { loadQuestions, openQuestions } from "../core/questions.ts";
-import { costDrivers, creditEstimate, measuredCredits, spentCredits, spentLine } from "../core/credits.ts";
+import { costDrivers, creditEstimate, measuredCredits, spentCredits, spentLine, unknownCost } from "../core/credits.ts";
 import { runCost } from "../core/run-cost.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { readSnapshot } from "../core/snapshot.ts";
@@ -304,7 +304,7 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
     case "Cost": {
       const lines: DetailLine[] = [
         { text: "Credits", tone: "heading" },
-        { text: `Per run:           ${runCost(creditEstimate(f, play)) ?? "not known yet"}` },
+        { text: `Per run:           ${runCost(creditEstimate(f, play)) ?? unknownCost(f, play)}` },
         { text: `Spent in tests:    ${spentLine(f, play)}  (${spentCredits(f, play).metered} metered runs)` },
         { text: `Build loops:       ${play.buildLoops} of ${f.config.maxBuildLoops}` },
       ];

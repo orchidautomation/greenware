@@ -7,7 +7,6 @@ import { clayx } from "../src/clay/clayx.ts";
 import { injectFault } from "../src/clay/twin-faults.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { readLedger, signalEventRowIds } from "../src/core/ledger.ts";
 import { madeEventRows } from "../src/core/made-events.ts";
 import { createPlay, loadPlay, type PlayRef, refString } from "../src/core/play.ts";
@@ -18,7 +17,7 @@ import { parseGolden, setStandard } from "../src/core/standards.ts";
 import { manageTestData, signalEventRows } from "../src/core/test-data.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 

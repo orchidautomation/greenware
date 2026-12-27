@@ -7,14 +7,14 @@ import { termWidth, wrapColumns } from "./format.ts";
  */
 
 /** A line to show: how its rows are painted, how far the rows after its first hang in, and what its first row starts with in place of its spaces. */
-export interface ReadLine { text: string; style?: (row: string) => string; indent?: number; lead?: string }
+export interface ReadLine { text: string; style?: (row: string) => string; indent?: number; lead?: string; /** So many of its first characters stay as they are (wrapColumns). */ kept?: number }
 
 /** Fewer rows than this can't be read as a list, so nothing counts as shown. */
 export const LEAST_ROWS = 3;
 
 /** The lines as the rows they take on a screen this wide. */
 export const rowsOf = (lines: readonly ReadLine[], columns: number): string[] =>
-  lines.flatMap(({ text, style = (x: string) => x, indent = 0, lead = "" }) => text.split("\n").flatMap((l) => wrapColumns(l, columns, indent)).map((row, i) => style(i ? row : lead + row.slice(lead.length))));
+  lines.flatMap(({ text, style = (x: string) => x, indent = 0, lead = "", kept }) => text.split("\n").flatMap((l) => wrapColumns(l, columns, indent, kept)).map((row, i) => style(i ? row : lead + row.slice(lead.length))));
 
 export interface Page<T = string> { rows: T[]; from: number; of: number; end: boolean }
 

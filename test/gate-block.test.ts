@@ -59,8 +59,8 @@ const WORDED: [RegExp, (m: RegExpExecArray) => string[]][] = [
   [/^Publishing turns on its trigger \((\w+).*?\) and changes (.*)\.$/, (m) => [`Starts by ${m[1]}`, ...m[2]!.split(/; (?=node |trigger )/)]],
   [/^Verify says of (A\d+): (.*)\.$/, (m) => [m[2]!]],
   [/^An older Greenware didn't keep what this check rests on\. /, () => ["an older Greenware didn't keep it", "checked again before you publish, reject Gate B with --to verify"]],
-  [/^\d+\/(\d+) assertions FAILED \((.*)\): publishing needs --accept-failed/, (m) => [`Your reason to publish with ${m[2]} failed (1 of ${m[1]}): --accept-failed`]],
-  [/^(.*): publishing needs --accept-unverified/, (m) => [`Your reason to publish anyway, because ${m[1]}: --accept-unverified`]],
+  [/^\d+\/(\d+) assertions FAILED \((.*)\): publishing needs --accept-failed/, (m) => [`Your yes to publishing with ${m[2]} failed (1 of ${m[1]}): --accept-failed`]],
+  [/^(.*): publishing needs --accept-unverified/, (m) => [`Your yes to publishing anyway, although ${m[1]}: --accept-unverified`]],
   // Passes that lack proof for one reason share the line that says it.
   [/^✓ (A\d+) \[(\w+)\] (.*?): PASSED \(what it rests on (couldn't be read, so not counted as confirmed on real records)\)$/, (m) => [`${m[1]} ${m[3]}: PASSED`, `PASSED (what it rests on ${m[4]})`, `${m[1]} [${m[2]}]`]],
   [/^[✓✗?◇] (A\d+) \[(\w+)\] (.*?): (PASSED|STEP-TESTED|FAILED|UNVERIFIED)(.*)$/, (m) => [`${m[1]} ${m[3]}: ${m[4] === "UNVERIFIED" ? "NOT PROVEN" : m[4]!}${m[5]!}`, `${m[1]} [${m[2]}]`]],
@@ -557,6 +557,47 @@ test("every row fits, nothing is cut, and a marked line keeps its mark at the le
       for (const l of [...b.sections, ...b.details].flatMap((s) => s.lines)) expect(all).toContain(strip(l.text));
     }
   }
+});
+
+test("each line of Gate B's opening is drawn, with the plan's own lines right under the questions they answer", () => {
+  const plan = [{ text: 'The approved plan there, whole (plan.md, ">" is what Verify quotes):' }, { text: "> 12 |     - Hold a company without an owner. Say so in the run output, and never guess one.", lead: 11 }, { text: "   3 | # Plan", lead: 7 }];
+  const opening = ["2 of 4 checks were confirmed.", "A3 failed in an earlier test.", 'To check: "Enrich" stopped in 1 test.', "Tested on a sample: 9 of the 4,000 people in the source.", "Testing stopped at the most records one round may test: gw test-more acme/x"];
+  const b = block("small.B", (f) => Object.assign(f, { opening, toCheck: plan }));
+  const lines = b.sections.find((s) => s.id === "verdict")!.lines;
+  expect(lines.slice(0, 8).map((l) => l.text)).toEqual([...opening.slice(0, 3), ...plan.map((l) => l.text), ...opening.slice(3)]);
+  expect(lines.slice(1, 8).map((l) => l.severity)).toEqual(["warn", "warn", "info", "info", "info", "info", "warn"]);
+  // An agent reads out the question and what answers it, and a mark is only on the question.
+  expect(gateWarnings(b)).toContain(plan[1]!.text);
+  expect(gateWarnings(b)).not.toContain(opening[3]);
+  // The plan's indentation stays, and what is wrapped starts under its words.
+  const rows = gateRows(gateLines(b), 60).map((r) => r.text);
+  const at = rows.findIndex((r) => r.startsWith("  > 12 |     - Hold"));
+  expect(rows[at + 1]).toMatch(/^ {13}\S/);
+  expect(rows).toContain("     3 | # Plan");
+});
+
+test("what Build can correct, a step inside a function, and how to fetch the results stand under WHEN YOU APPROVE", () => {
+  const send = "gw reject acme/x --gate B --to build --comment \"Correct the wrongly named field\"";
+  const acts = (more: object, results?: string[]) => inSection(block("sends.B", (f) => { Object.assign((f as GateBFacts).report, more); if (results) (f as GateBFacts).results = results; }), "acts");
+  const all = acts({ sendBack: send, inFunction: "Correct it in wf_fn in Clay" }, ["gw export acme/x"]);
+  expect(all).toContain(`To have Build correct this and the steps tested before you publish: ${send}`);
+  expect(all).toContain("Correct it in wf_fn in Clay");
+  expect(all.at(-1)).toBe("Once it is live and has run, this fetches its results as a CSV: gw export acme/x");
+  // The same command isn't said twice.
+  expect(acts({ sendBack: send, madeEventsNote: { text: "Not tested on an event", fix: send } }).join("\n")).not.toContain("To have Build correct this");
+});
+
+test("each reason Gate B needs is printed with the words that work as they stand", () => {
+  const answers = inSection(block("small.B"), "answer").join("\n");
+  expect(answers).toMatch(/Your yes to publishing anyway, although .*: --accept-unverified "Accepted without confirmation on real records: A\d/);
+  expect(answers).not.toContain("<reason>");
+});
+
+test("a default the person accepted is theirs, and one that was only assumed is not", () => {
+  const says = (accepted: boolean) => inSection(block("small.A", (f) => { (f as GateAFacts).assumed = [{ id: "Q1", question: "Who reviews?", answer: "The owner", ...(accepted ? { by: "you accepted the default", accepted: true as const } : { by: "the default" }) }]; }), "answer").join("\n");
+  expect(says(true)).toContain("Approving keeps this answer, defaults and the agent's own:");
+  expect(says(true)).toContain("(you accepted the default)");
+  expect(says(false)).toContain("which you didn't type:");
 });
 
 test("beside a prompt: the verdict or the job, then the first problem and how many lines are marked, on one row", () => {
