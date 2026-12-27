@@ -1285,7 +1285,7 @@ A plain word ("Sales") or a short number is never taken as found, because a step
 A published workflow is held to the same: `gw show` and `gw recheck` say when the live one doesn't show a value you gave, with the command that starts a play to change it. For a play an older `gw` built, nobody has looked yet, and `gw show`, `gw recheck` and `gw inbox` say so:
 
 ```txt
-Not checked yet: whether the live workflow holds owner.fallback, which you gave. gw check acme looks in Clay
+Not checked yet: whether the live workflow holds owner.fallback, which you gave. To have Greenware look in Clay: gw check acme
 ```
 
 At Gate B, `gw` looks when you approve. `can't tell whether … holds` means that the play's `snapshot.json` can't be used, so `gw` doesn't know which version to look at ([way back](#its-snapshotjson-isnt-as-this-factory-signed-it)).

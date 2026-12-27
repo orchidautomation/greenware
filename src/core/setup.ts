@@ -345,7 +345,7 @@ export function uncheckedWords(f: Factory, play: PlayState): string | null {
   const holds = `whether the ${live ? "live workflow" : "draft"} holds ${xs.map((x) => x.name).join(", ")}, which you gave`;
   const why = xs[0]!.why;
   if (why) return `gw can't tell ${holds}: ${why}. ${snapshotWayBack(f, play)}`;
-  return `not checked yet: ${holds}. ${live ? `gw check ${play.client} looks in Clay` : `gw looks in Clay when you approve, and stops there if ${xs.length === 1 ? "it isn't" : "they aren't"} in it`}`;
+  return `not checked yet: ${holds}. ${live ? `To have Greenware look in Clay: gw check ${play.client}` : `Greenware looks in Clay when you approve, and stops there if ${xs.length === 1 ? "it isn't" : "they aren't"} in it`}`;
 }
 
 /** When a person may say that no step has to hold the value. */

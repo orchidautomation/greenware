@@ -268,7 +268,7 @@ describe("whether the draft holds a value", () => {
     await atGateB([owner], { [owner.key]: ID });
     expect([shown(), inFlightReplans(t.f, [now()])]).toEqual(["", []]);
     forget();
-    expect(shown()).toStartWith("Not checked yet: whether the draft holds owner.fallback, which you gave. gw looks in Clay when you approve");
+    expect(shown()).toStartWith("Not checked yet: whether the draft holds owner.fallback, which you gave. Greenware looks in Clay when you approve");
     expect(inFlightReplans(t.f, [now()])).toMatchObject([{ where: "at Gate B", summary: "not checked yet", command: "gw show acme/p", todo: true }]);
     expect(listInbox(t.f)).toMatchObject([{ title: "Gate B: review and decide; not checked yet: whether the draft holds owner.fallback" }]);
     approveB();
@@ -276,7 +276,7 @@ describe("whether the draft holds a value", () => {
     expect([now().status, shown(), inFlightReplans(t.f, [now()]), listInbox(t.f)]).toEqual(["done", "", [], []]);
     // Live, the same until gw check has looked.
     forget();
-    expect(shown()).toStartWith("Not checked yet: whether the live workflow holds owner.fallback, which you gave. gw check acme looks in Clay");
+    expect(shown()).toStartWith("Not checked yet: whether the live workflow holds owner.fallback, which you gave. To have Greenware look in Clay: gw check acme");
     expect(inFlightReplans(t.f, [now()])).toMatchObject([{ where: "published", summary: "not checked yet", command: "gw check acme", todo: true }]);
     expect(listInbox(t.f)).toMatchObject([{ kind: "waiting", next: "gw check acme", title: expect.stringContaining("not checked yet") }]);
     // Without a snapshot.json it can read, gw can't look, and never says that all is well.

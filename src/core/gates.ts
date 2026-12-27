@@ -1617,10 +1617,21 @@ function readApproval(f: Factory, state: PlayState, gate: "A" | "B", comment: st
   }
 }
 
+/** Why nothing the plan has in golive.md would go live, with the replan that says what to change. `typed`: the flags the person used, kept in the command. */
+function goLiveRefusal(f: Factory, state: PlayState, typed?: Parameters<typeof goOnWords>[0]): string | null {
+  if (state.deliverable !== "workflow") return null;
+  const again = (words: string) => `Reject to Plan so it is rewritten: gw reject ${refString(state)} --gate B --to plan${goOnWords(typed)} --comment "${words}"`;
+  const shut = neverTurnsOn(f, state);
+  if (shut) return `Gate B: nothing was approved. ${shut.why}. ${again(shut.replan)}`;
+  const edits = goLiveEdits(f, state);
+  return typeof edits === "string" ? `Gate B: nothing was approved. ${edits}. ${again("rewrite golive.md as edits Publish can apply")}` : null;
+}
+
 /** A plan no approval can pass is refused as that, whatever was typed: a printed `--as-is` command would only be refused in turn. */
 function refuseUnapprovable(f: Factory, state: PlayState, gate: "A" | "B"): void {
   const problem = gate === "A" ? gateAArtifactProblem(f, state, state) : gateAEnded(f, state, state);
-  if (problem) throw new FactoryError(problem.message);
+  // golive.md changed since Gate A ends that approval too: what is wrong with it says more, as in gateReplan.
+  if (problem) throw new FactoryError((gate === "B" && !("undo" in problem && problem.undo) && goLiveRefusal(f, state)) || problem.message);
   const listed = gate === "B" ? listedAfterGateA(f, state, true) : null;
   if (listed) throw new FactoryError(`Gate B: ${listed.message}`);
 }
@@ -2778,8 +2789,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   if (standards.refusal) throw new FactoryError(standards.refusal);
   // After the reading above, so it judges the draft as Clay shows it now.
-  const shut = d.gate === "B" && d.decision === "approved" ? neverTurnsOn(f, state) : null;
-  if (shut) throw new FactoryError(`Gate B: nothing was approved. ${shut.why}. Reject to Plan so it is rewritten: gw reject ${refString(ref)} --gate B --to plan${goOnWords(d.vouched?.typed)} --comment "${shut.replan}"`);
+  const shut = d.gate === "B" && d.decision === "approved" ? goLiveRefusal(f, state, d.vouched?.typed) : null;
+  if (shut) throw new FactoryError(shut);
   // Publish sends a play back here before it ends the approval: one a kill left standing in between is never finished.
   const now = d.recorded && d.gate === "B" && state.deliverable === "workflow" ? neverOnAtPublish(f, state) : null;
   const unseen = !now ? null : "off" in now ? offUnseen(now, d.recorded!.staysOff) : "shut" in now ? now.shut.why : now.unread;

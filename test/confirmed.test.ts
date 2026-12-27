@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, extractTestRuns } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
@@ -10,8 +10,9 @@ import { confirmedChecks, confirmedLine, confirmedLines, confirmedOpening, noteC
 import { isRealOrigin } from "../src/core/coverage.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { acceptanceIds, acceptanceWhy, gateBCoverage } from "../src/core/gates.ts";
+import { acceptanceIds, acceptanceWhy, approvalPath, gateArtifacts, gateBCoverage, gateHash } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
+import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { nextStep } from "../src/core/next.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { evidenceSection } from "../src/core/made-events.ts";
@@ -256,6 +257,13 @@ describe("a real record confirms only what it reached (ORCHID-782)", () => {
   }, 60_000);
 });
 
+/** Puts Gate A on record as it is for a play that got to Gate B: these plays start at Build. */
+function approvedAtGateA(v: { f: TempFactory["f"]; play: PlayState }): void {
+  for (const file of gateArtifacts("workflow", "A")) if (!existsSync(join(playDir(v.f, v.play), file))) writeFileSync(join(playDir(v.f, v.play), file), file.endsWith(".json") ? "{}" : "As approved\n");
+  writeSignedRecord(v.f, join(playDir(v.f, v.play), "setup.json"), "setup.json", { appliedAt: "2026-12-03", mode: "twin", workspaceId: loadClient(v.f, "acme").clayWorkspaceId ?? null, fields: {}, audiences: {}, records: {}, external: [] });
+  mkdirSync(join(playDir(v.f, v.play), "approvals"), { recursive: true });
+  writeFileSync(approvalPath(v.f, v.play, "A"), JSON.stringify(signRecord(v.f.root, { gate: "A", decision: "approved", by: "person", at: "2026-12-03", artifactHash: gateHash(v.f, v.play, "A") })));
+}
 const atGateB = (v: { play: PlayState }): PlayState => ({ ...v.play, stage: "gate_b", status: "gate" });
 const reviewText = (v: { f: TempFactory["f"]; play: PlayState }) => gateReviewLines(v.f, atGateB(v), "B").map((l) => l.text).join("\n");
 const THREE = [{ cite: true }, { cite: true }, { cite: true }];
@@ -336,6 +344,7 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
     const play = atGateB(v);
     expect(gateReviewLines(v.f, play, "B").slice(0, 2)).toMatchObject([{ text: FIRST, tone: "heading" }, { text: WARNING, tone: "warn" }]);
     expect(gateSummary(v.f, play, "B")).toStartWith(`${FIRST} ${WARNING.slice(0, -1)}`);
+    approvedAtGateA(v);
     expect(nextStep(v.f, savePlay(v.f, { ...play, verifiedReportHash: reportHash(v.f, v.play) })).reason).toContain(`word for word: "${FIRST} ${WARNING.replaceAll('"', '\\"')}" Then `);
     // A message kept with the first line alone, or with neither, is shown with both.
     for (const statusMessage of [`Gate B: ${FIRST} · approve publishing wf_1`, "Gate B: approve publishing wf_1"]) {
@@ -417,6 +426,7 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
   test("a quote in Clay's error stays part of the line to say word for word", async () => {
     const v = await verified({ failed: [0], error: 'no field "Owner" Then nothing', checks: reached });
     expect(v.errors).toBe("");
+    approvedAtGateA(v);
     const { reason } = nextStep(v.f, savePlay(v.f, { ...atGateB(v), verifiedReportHash: reportHash(v.f, v.play) }));
     const quoted = /word for word: ("(?:[^"\\]|\\.)*") Then /.exec(reason)?.[1];
     const said = confirmedOpening(v.f, v.play).join(" ");
