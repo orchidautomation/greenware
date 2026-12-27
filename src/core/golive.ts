@@ -139,7 +139,7 @@ function literals(v: unknown): unknown[] {
   return "value" in v ? literals(v.value) : "candidates" in v ? literals(v.candidates) : [];
 }
 
-const isRunMode = (key: string) => inputKey(key) === "runmode";
+export const isRunMode = (key: string) => inputKey(key) === "runmode";
 /** What an edit sets a run mode to, whether its path names the run mode or it replaces a value around it. */
 function runModesSet(path: readonly string[], to: unknown): unknown[] {
   if (path.some(isRunMode)) return path.at(-1) === "type" ? [] : literals(to);
@@ -147,9 +147,16 @@ function runModesSet(path: readonly string[], to: unknown): unknown[] {
   return isRecord(to) ? Object.entries(to).flatMap(([k, v]) => runModesSet([k], v)) : [];
 }
 
-/** A conditional on the run mode in plan.md's node list or table (never its prose), and one that tests for "production". */
+/** Every value an edit sets a run mode to; none when it sets no run mode. */
+export const runModeSetBy = (e: GoLiveEdit): unknown[] => runModesSet(e.path, e.to);
+
+/** A conditional on the run mode in plan.md's node list or table (never its prose). */
 const RUN_MODE_GATE = /^\s*(?:\d+[.)]|[-*|])(?=.*\brun[\s_-]?mode\b).*\bconditional\b/i;
-const TESTS_PRODUCTION = /`"?prod(?:uction)?"?`\s*(?:→|->)|\brun[\s_-]?mode\b[`"\s]*(?:equals?|==?|is)[`"\s]*prod(?:uction)?\b/i;
+const runModeIs = (value: string) => new RegExp(`\\brun[\\s_-]?mode\\b[\`"\\s]*(?:equals?|==?|is)[\`"\\s]*${value}(?![\\w-])`, "i");
+const [IS_LIVE, IS_PRODUCTION] = [runModeIs("live"), runModeIs("prod(?:uction)?")];
+/** The run mode check in this line opens for "production" and not for "live". Another field may have a value of that name: a tier `production` that leads to somebody. */
+const testsProduction = (line: string): boolean =>
+  !IS_LIVE.test(line) && (IS_PRODUCTION.test(line) || (/`"?prod(?:uction)?"?`\s*(?:→|->)/i.test(line) && !/`"?live"?`|"live"/.test(line)));
 
 /**
  * A run mode that would never go live: golive.md sets it to one value and the live-run check asks for another, so every
@@ -165,7 +172,7 @@ export function runModeErrors(edits: readonly GoLiveEdit[], planText: string): s
   return [
     ...set.filter(({ edit, to }) => to.some((v) => v !== LIVE_RUN) && (edit.path[0] === "mergeInputMappingConfig" || (checked && !opened))).map(({ edit, to }) =>
       `golive.md line ${edit.line} sets the run mode to ${show(to.find((v) => v !== LIVE_RUN))} at go-live, but the live-run check asks for "${LIVE_RUN}", so the steps behind it would never run. Set it to "${LIVE_RUN}", and have the check test run_mode Equal "${LIVE_RUN}"`),
-    ...lines.flatMap((l, i) => (RUN_MODE_GATE.test(l) && TESTS_PRODUCTION.test(l) ? [`plan.md line ${i + 1} has the live-run check test the run mode for "production". Test for "${LIVE_RUN}", the value golive.md sets`] : [])),
+    ...lines.flatMap((l, i) => (RUN_MODE_GATE.test(l) && testsProduction(l) ? [`plan.md line ${i + 1} has the live-run check test the run mode for "production". Test for "${LIVE_RUN}", the value golive.md sets`] : [])),
   ];
 }
 

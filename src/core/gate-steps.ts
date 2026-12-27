@@ -393,14 +393,38 @@ export const draftSteps = (f: Factory, play: PlayState): DraftSteps => kept(f, p
  * gw built. A draft whose check asks for the same word opens, so it passes. Read from the last reading, never from Clay.
  */
 export function runModeNeverOpens(f: Factory, play: PlayState): string | null {
+  const wrong = wrongRunMode(f, play);
+  return wrong && neverRuns(wrong, draftSteps(f, play).steps);
+}
+/** golive.md's lines that set a run mode to something other than "live", or null. */
+function wrongRunMode(f: Factory, play: PlayState): string | null {
   const edits = goLiveEdits(f, play);
   const plan = join(playDir(f, play), "plan.md");
   if (typeof edits === "string" || !edits.length) return null;
-  const wrong = runModeErrors(edits, existsSync(plan) ? readFileSync(plan, "utf8") : "").filter((e) => e.startsWith("golive.md"));
-  const shut = draftSteps(f, play).steps.filter((s) => s.writes && s.live === false && !s.off);
-  return wrong.length && shut.length ? `${wrong.join("; ")}. That is ${shut.map((s) => `"${oneLineOf(s.name)}"`).join(", ")}` : null;
+  return runModeErrors(edits, existsSync(plan) ? readFileSync(plan, "utf8") : "").filter((e) => e.startsWith("golive.md")).join("; ") || null;
+}
+function neverRuns(wrong: string, steps: readonly Pick<GateStep, "name" | "writes" | "live" | "off">[]): string | null {
+  const shut = steps.filter((s) => s.writes && s.live === false && !s.off);
+  return shut.length ? `${wrong}. That is ${shut.map((s) => `"${oneLineOf(s.name)}"`).join(", ")}` : null;
+}
+/**
+ * The same before Publish changes or sends anything, for a play an older gw took through Gate B. That gw kept no reading
+ * of the draft, so Clay is read now. `unread`: Clay didn't show enough to tell, and nobody may take that for a yes.
+ */
+export function runModeAtPublish(f: Factory, play: PlayState): { shut: string } | { unread: string } | null {
+  const wrong = wrongRunMode(f, play);
+  const workflow = wrong && draftOf(f, play)?.workflowId;
+  if (!wrong || !workflow) return null;
+  const read = readAsPerson(f, play);
+  const edits = goLiveEdits(f, play);
+  const steps = liveSteps(read(["workflows", "graph", "get", workflow, "--mode", "full"]), draftFacts(f, play, read), typeof edits === "string" ? null : edits);
+  const shut = steps && neverRuns(wrong, steps);
+  if (shut) return { shut };
+  return !steps || steps.some((s) => s.writes && s.live === null) ? { unread: wrong } : null;
 }
 export const RUN_MODE_REPLAN = "set the run mode to live at go-live";
+/** How a play past Gate B gets there, and how Publish's refusal ends when nothing else helps. */
+export const runModeReopen = (ref: PlayRef): string => `Have it planned again: gw reopen ${refString(ref)} --gate A --comment "${RUN_MODE_REPLAN}"`;
 
 /** The review an approval covers: its hash, and when it was shown. Without a hash it is the reading the play reached Gate B with. */
 export interface Covered { hash?: string; at?: string }

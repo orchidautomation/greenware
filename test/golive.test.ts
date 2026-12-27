@@ -228,6 +228,17 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
     expect(errors(LIVE_EDIT, `${GATE}\nThe rule for the run mode is production after go-live.\n- The conditional split sends production accounts to AEs.`)).toEqual([]);
   });
 
+  test.each([
+    ["a tier called production", "| Mode gate | conditional | run_mode Equal `live`; tier `production` → AEs |"],
+    ["the same without marks around live", "25. Conditional (rules): `Mode gate`; run_mode Equal live; tier `production` → AEs"],
+    ["the tier first", '- conditional: tier `production` → AEs; run_mode Equal "live" → `Write status`'],
+    ["live by its arrow", `${GATE} Tier \`production\` → AEs.`],
+  ])("a correct check stays accepted beside %s", (_, line) => expect(errors(LIVE_EDIT, line)).toEqual([]));
+
+  test("a check for production is refused beside another field called live", () => {
+    expect(errors(LIVE_EDIT, "| Mode gate | conditional | run_mode Equal `production`; tier `live` → AEs |")).toHaveLength(1);
+  });
+
   test("Plan is refused, retries with the error, and passes once it says live", async () => {
     t = tempFactory();
     let tries = 0;
@@ -272,7 +283,72 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       expect(gateReplan(t.f, loadPlay(t.f, ref))).toMatchObject({ gate: "B", to: "plan" });
       expect(isGateApproved(t.f, ref, "B")).toBe(false);
     }, 60_000);
+
+    /** Approved at both gates over that plan by a gw that checked nothing and kept no reading of the draft. */
+    const approvedByOldGw = async () => {
+      t = tempFactory();
+      const { ref, snap } = await toGateB(LIVE_EDIT);
+      approveB(ref);
+      writeFileSync(join(playDir(t.f, ref), "golive.md"), PRODUCTION);
+      for (const gate of ["A", "B"] as const) {
+        const { mac: _, ...approval } = JSON.parse(readFileSync(approvalPath(t.f, ref, gate), "utf8"));
+        writeFileSync(approvalPath(t.f, ref, gate), JSON.stringify(signRecord(t.f.root, { ...approval, artifactHash: gateHash(t.f, ref, gate) })));
+      }
+      rmSync(join(playDir(t.f, ref), ".greenware", "gate-review.json"), { force: true });
+      expect(isGateApproved(t.f, ref, "B")).toBe(true);
+      return { ref, snap };
+    };
+    const REOPEN = 'gw reopen acme/lookalikes-01 --gate A --comment "set the run mode to live at go-live"';
+
+    test("past Gate B: Publish changes and sends nothing, and its command has the play planned again", async () => {
+      const { ref, snap } = await approvedByOldGw();
+      const play = await advance(t.f, ref, { runner: scripted, maxSteps: 1 });
+      expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+      expect(play.statusMessage).toMatch(/^Publish: nothing was published\. golive\.md line 1 sets the run mode to "production".* That is "[^"]+"/);
+      expect(play.statusMessage).toEndWith(`Have it planned again: ${REOPEN}`);
+      expect(publishedId(ref, snap.workflowId)).toBeNull();
+      expect(goLiveCalls()).toEqual([]);
+      expect(nextStep(t.f, play).command).toBe(REOPEN);
+      reopenGate(t.f, ref, { gate: "A", comment: "set the run mode to live at go-live" });
+      expect(loadPlay(t.f, ref)).toMatchObject({ stage: "plan", status: "ready" });
+    }, 60_000);
+
+    test("past Gate B, while Clay doesn't show the draft: nothing is published either", async () => {
+      const { ref, snap } = await approvedByOldGw();
+      ClayTwin.prototype.exec = function (args, cwd, scenario) {
+        return args.slice(0, 3).join(" ") === "workflows graph get" ? { exitCode: 6, stdout: "", stderr: '{"error":{"code":"not_found","message":"No workflow"}}' } : realExec.call(this, args, cwd, scenario);
+      };
+      const play = await advance(t.f, ref, { runner: scripted, maxSteps: 1 });
+      expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+      expect(play.statusMessage).toContain("Clay didn't show the draft, so gw can't tell which steps those are. gw retry acme/lookalikes-01 reads it again");
+      expect(play.statusMessage).toEndWith(REOPEN);
+      expect(nextStep(t.f, play).command).toBe("gw retry acme/lookalikes-01");
+      expect(goLiveCalls()).toEqual([]);
+      ClayTwin.prototype.exec = realExec;
+      expect(publishedId(ref, snap.workflowId)).toBeNull();
+    }, 60_000);
   });
+
+  test("golive.md says live and Build's check says production: Build is told, and the play never goes back to Plan", async () => {
+    t = tempFactory();
+    const { ref } = await toGateA(LIVE_EDIT);
+    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+    let tries = 0;
+    const wrongGate = async (ctx: StageContext) => {
+      if (tries++) return;
+      const wf = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")).workflowId as string;
+      const gate = (read(ref, ["workflows", "graph", "get", wf, "--mode", "full"]).nodes as Array<Record<string, any>>).find((n) => n.nodeType === "conditional" && JSON.stringify(n.rulesConditionalConfig ?? {}).includes('"live"'))!;
+      const config = JSON.parse(JSON.stringify(gate.rulesConditionalConfig).replaceAll('"value":"live"', '"value":"production"'));
+      expect(buildEdit(ref, ["workflows", "nodes", "update", wf, gate.id, "--input", JSON.stringify({ rulesConditionalConfig: config })]).exitCode).toBe(0);
+      buildEdit(ref, ["workflows", "graph", "get", wf, "--mode", "full"]);
+    };
+    const play = await advance(t.f, ref, { runner: runner({ build: wrongGate }), maxSteps: 2 });
+    const builds = play.attempts.filter((a) => a.stage === "build");
+    expect(builds.map((a) => a.outcome)).toEqual(["flawed", "success"]);
+    expect(builds[0]!.errors.join(" ")).toContain('Equal "live", the value golive.md sets');
+    expect(play).toMatchObject({ stage: "verify", status: "ready" });
+    expect(play.replanned).toBeUndefined();
+  }, 60_000);
 });
 
 describe("the tested draft never holds go-live values (ORCHID-298)", () => {

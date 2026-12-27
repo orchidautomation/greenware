@@ -5,6 +5,7 @@ import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
 import { type GateAList, gateAList } from "./gate-asks.ts";
 import { isNumberName } from "./open-decisions.ts";
+import { runModeReopen } from "./gate-steps.ts";
 import { gateAArtifactProblem, gateApprovalProblem, gateBCoverage, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, loadApproval, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
@@ -192,6 +193,11 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       reason: "golive.md isn't a list of edits Publish can apply (a play planned before v0.15.0 wrote it as notes), so no stage runs: the user reopens Gate A so Plan rewrites golive.md as edits, then approves again",
       review: existing(f, play, ["golive.md"]),
     };
+  }
+
+  // Publish refused a run mode that never opens the live-run check: a retry would only be refused again.
+  if (play.status === "blocked" && play.stage === "publish" && play.statusMessage?.endsWith(`. ${runModeReopen(play)}`)) {
+    return { action: "reopen", command: runModeReopen(play).replace(/^.*?: /, ""), needsHuman: true, reason: "golive.md sets a run mode the live-run check doesn't open for, so nothing was published: the user reopens Gate A so Plan sets it to live, then approves again", review: existing(f, play, ["golive.md", "plan.md"]) };
   }
 
   // No Build can finish on this plan, and going back by itself was already tried: the one command that settles it.
