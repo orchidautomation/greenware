@@ -163,14 +163,14 @@ test("a check that failed is still said to have failed at Gate B when a later re
     let play = await verify(passes, {}, seen);
     expect([where(play), report().verdicts.find((v) => v.id === "A4")!.status]).toEqual(["gate_b gate", "unverified"]);
     expect(seen[0]!.prompt).toContain("## Failed in an earlier test\n\nA4 failed");
-    expect(confirmedOpening(t.f, play)).toContain(FAILED);
+    expect(confirmedOpening(t.f, play)).toContainEqual(FAILED);
     expect(play.statusMessage).toContain(NOT_SINCE);
     expect(earlierInShort(confirmedChecks(t.f, play)!)).toEqual(["A4 failed in an earlier test and isn't proven on real records since"]);
     expect(file("state.json")).not.toContain("pat.doe");
     // Once more without a proof: it stays. With one: it is gone.
     testMore(t.f, ref, { credits: 100 });
     play = await verify(["A1", "A3"]);
-    expect(confirmedOpening(t.f, play)).toContain(FAILED);
+    expect(confirmedOpening(t.f, play)).toContainEqual(FAILED);
     testMore(t.f, ref, { credits: 100 });
     play = await assumingNothing(() => verify(["A1", "A3", "A4"]));
     expect([where(play), play.failedChecks]).toEqual(["gate_b gate", []]);
@@ -196,7 +196,7 @@ test("a check that failed stays on record when gw is killed as Verify's report i
   resetForRetry(t.f, ref);
   const play = await verify([]);
   expect([where(play), report().verdicts.find((v) => v.id === "A4")!.status]).toEqual(["gate_b gate", "unverified"]);
-  expect(confirmedOpening(t.f, play)).toContain(FAILED);
+  expect(confirmedOpening(t.f, play)).toContainEqual(FAILED);
 });
 
 test("a check that failed under an older gw, which kept no record of it, is on record before Verify's next report", async () => {
@@ -210,7 +210,7 @@ test("a check that failed under an older gw, which kept no record of it, is on r
     const play = await verify([], {}, seen);
     expect(where(play)).toBe("gate_b gate");
     expect(seen[0]!.prompt).toContain("## Failed in an earlier test\n\nA4 failed");
-    expect(confirmedOpening(t.f, play)).toContain(FAILED);
+    expect(confirmedOpening(t.f, play)).toContainEqual(FAILED);
   }
   // A report on a plan that was replaced since was about other checks, and none was accepted where no Verify succeeded.
   const { failedChecks: _, ...play } = loadPlay(t.f, ref);
@@ -282,7 +282,7 @@ test("a check of the draft that failed on three real rows is still said to have 
   const play = await verify([], { reads: ["A4"] });
   expect([where(play), report().verdicts.find((v) => v.id === "A4")!.status, JSON.parse(file("snapshot.json")).draftNodes]).toEqual(["gate_b gate", "passed", draft]);
   expect(confirmedChecks(t.f, play)!.by.graph).toContain("A4");
-  expect(confirmedOpening(t.f, play)).toContain(FAILED);
+  expect(confirmedOpening(t.f, play)).toContainEqual(FAILED);
   expect(play.statusMessage).toContain(NOT_SINCE);
   // Citing the rows it failed on, with no new run, shows nothing new either, whatever its report says of itself.
   verdict4({ status: "passed", nodeId: report().verdicts.find((v) => v.id === "A4")!.nodeId, rowIds: failedOn.map((r) => r.rowId), confirmedBy: "graph", onRecords: true });
@@ -322,9 +322,9 @@ test("a failure on real records is cleared only by new runs that got through the
     expect([id, ...await left(() => old)]).toEqual([id, [id], undefined]);
     testMore(t.f, ref, { credits: 200 });
     expect([id, ...await left(() => old)]).toEqual([id, [id], undefined]);
-    // New runs of the same rows that all stop after the first step, cited with the old ones that got through.
-    testMore(t.f, ref, { credits: 200 });
+    // New runs of the same rows that all stop after the first step, cited with the old ones that got through: they fail at the next one, or they finish without it.
     let stopped: Run[] = [];
+    let fails = true;
     const exec = ClayTwin.prototype.exec;
     ClayTwin.prototype.exec = function (this: ClayTwin, ...a: Parameters<typeof exec>) {
       const r = exec.call(this, ...a);
@@ -332,11 +332,14 @@ test("a failure on real records is cleared only by new runs that got through the
       const run = JSON.parse(r.stdout);
       if (!run.nodes) return r;
       const [first, second] = run.nodes;
-      return { ...r, stdout: JSON.stringify({ ...run, status: "failed", error: "no answer", nodes: [first, { ...second, status: "failed", errors: ["no answer"] }] }) };
+      return { ...r, stdout: JSON.stringify(fails ? { ...run, status: "failed", error: "no answer", nodes: [first, { ...second, status: "failed", errors: ["no answer"] }] } : { ...run, nodes: [first] }) };
     } as typeof exec;
     try {
-      expect([id, ...await left((o, wf) => [...old, ...(stopped = again(old)(o, wf))])]).toEqual([id, [id], undefined]);
-      expect(stopped).toHaveLength(3);
+      for (fails of [true, false]) {
+        testMore(t.f, ref, { credits: 200 });
+        expect([id, fails, ...await left((o, wf) => [...old, ...(stopped = again(old)(o, wf))])]).toEqual([id, fails, [id], undefined]);
+        expect(stopped).toHaveLength(3);
+      }
     } finally {
       ClayTwin.prototype.exec = exec;
     }

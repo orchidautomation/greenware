@@ -412,7 +412,7 @@ for (const [how, clears] of Object.entries({ "none cited": false, "rows of a fil
   // The failure as Verify's last report left it: before these runs, or after them.
   const words = json(ref, "contract.json").assertions.find((a: { id: string }) => a.id === "A2").statement;
   savePlay(t.f, { ...loadPlay(t.f, ref), failedChecks: [{ id: "A2", asks: sha256([words]), at: new Date(Date.now() + (how.startsWith("runs from before") ? 3_600_000 : 0)).toISOString() }] });
-  let read = 0;
+  let through = "";
   const exec = ClayTwin.prototype.exec;
   ClayTwin.prototype.exec = function (this: ClayTwin, ...a: Parameters<ClayTwin["exec"]>) {
     const r = exec.call(this, ...a);
@@ -420,7 +420,7 @@ for (const [how, clears] of Object.entries({ "none cited": false, "rows of a fil
     if (!r || r.exitCode || !(command === "workflows test-data list" || (command === "workflows runs get" && how.endsWith("before the step")))) return r;
     const json = JSON.parse(r.stdout);
     for (const row of json.data ?? []) row.origin = how === "rows of a file" ? "csv" : "record";
-    if (json.nodes && ++read > 1) for (const n of json.nodes) if (n.nodeId === step) n.status = "skipped";
+    if (json.nodes && json.runId !== (through ||= json.runId)) for (const n of json.nodes) if (n.nodeId === step) n.status = "skipped";
     return { ...r, stdout: JSON.stringify(json) };
   } as typeof exec;
   const play = await assumingNothing(() => runCurrentStage(t.f, ref, { runner: onRows })).finally(() => { ClayTwin.prototype.exec = exec; });
