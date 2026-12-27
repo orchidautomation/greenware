@@ -1308,7 +1308,8 @@ function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typ
     }
   } else if (o.stage === "build") {
     const input = req.input?.input;
-    const form = SINGLE_NODE_TESTS[req.action];
+    // Its own keys only: an action named like a built-in property (`constructor`) is no form.
+    const form = Object.hasOwn(SINGLE_NODE_TESTS, req.action) ? SINGLE_NODE_TESTS[req.action] : undefined;
     const named = form && input?.[form.node];
     if (form && input && typeof named === "string" && Object.keys(input).every((k) => form.keys.includes(k))) nodeId = named;
     if (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId)) return "Build may approve only a pending single-node test";

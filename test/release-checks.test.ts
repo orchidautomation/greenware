@@ -1023,6 +1023,10 @@ test("a held request has to show what C1 and C2 claim", async () => {
     expect([request, verdicts().C1, verdicts().C2]).toEqual([request, ...verdict]);
   }
   expect(why("C2")).toContain("doesn't name its step in nodeId");
+  // An action named like a built-in property is one gw doesn't know, not a crash.
+  clay({ hold: true, request: "odd action" });
+  await go("c", only(/test-data|nodes test/));
+  expect([verdicts().C2, why("C2")]).toEqual(["fail", "Clay calls a held step test constructor, which gw doesn't take for one."]);
 });
 
 test("a login that ends midway lists what is left; the next run removes it", async () => {

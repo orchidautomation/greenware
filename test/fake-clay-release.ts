@@ -31,7 +31,7 @@
 //   lateCost: { ms, credits }: what a run costs shows this long after it, or with { after } once a command with that word came
 //   neverEnds: runs stay running
 //   publishAnswer: { status, code } of an approved publish                 callsValid: Clay calls every draft valid
-//   request: how a held test's request shows less or more: "no rows", "no input", "strange key", "other step"
+//   request: how a held test's request shows less or more: "no rows", "no input", "strange key", "other step", "odd action"
 //   http: { draft, paused, live }: the webhook's own answers, which then start nothing
 //   runLateMs: { <row>: ms }: that post's run is listed late               resumeRuns: resuming runs what was posted while paused
 //   noSteps: the posts whose run shows no steps                             blankMs: { <row>: ms }: that post's run shows blank steps at first
@@ -60,7 +60,7 @@ const trigger = (x: string) => s.workflows.flatMap((w: any) => w.triggers).find(
 const hold = (action: string, workflowId: string, inner: object, then: string[], draft?: unknown): never => {
   const step = action === "workflows.nodes.test";
   const shows: any = { "no rows": step ? inner : { triggerId: "trg_1a2b3" }, "no input": {}, "strange key": { ...inner, fromHere: true }, "other step": step ? { ...inner, nodeId: "wfn_other1" } : inner }[s.is.request as string] ?? inner;
-  const r = { id: id("aar"), action, input: { workflowId, input: shows }, display: null, offeredRule: { scopeType: "cli_user" }, decision: s.is.elsewhere === action ? "approved" : null, result: null, then, draft };
+  const r = { id: id("aar"), action: s.is.request === "odd action" && step ? "constructor" : action, input: { workflowId, input: shows }, display: null, offeredRule: { scopeType: "cli_user" }, decision: s.is.elsewhere === action ? "approved" : null, result: null, then, draft };
   s.requests.push(r);
   return fail(1, "approval_required", "Approval required for this action.", { mode: "auto", actionApprovalRequestId: r.id });
 };
