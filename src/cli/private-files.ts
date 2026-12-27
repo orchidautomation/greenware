@@ -317,6 +317,10 @@ export function readyToCommit(files: readonly { path: string; bytes: Buffer }[])
   const refused: { path: string; why: string }[] = [];
   for (const { path, bytes } of files) {
     if (ignored.has(path)) continue;
+    if (hideCredentials(path) !== path || hidePeople(path) !== path) {
+      refused.push({ path, why: "has a key or a person's contact in its name" });
+      continue;
+    }
     const log = LOG.test(path);
     if (bytes.length > (log ? LOG_MAX : READ_MAX)) {
       refused.push({ path, why: "is too large to check for private data" });

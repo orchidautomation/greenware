@@ -23,6 +23,8 @@ export interface GitHubState {
   readers?: string[] | null;
   /** GitHub's free plan: a private repository takes no draft. */
   noDrafts?: boolean;
+  /** How many more times the repository is private when asked, before someone makes it public. */
+  publicAfter?: number;
   repos: Record<string, { private?: boolean; visibility?: string; full_name: string; default_branch: string }>;
   pulls: { number: number; html_url: string; state: string; merged_at: string | null; title: string; body: string; head: string; base: string; draft: boolean }[];
   calls: string[];
@@ -57,6 +59,7 @@ if (path === "user") end(0, JSON.stringify({ login: s.login }));
 const m = /^repos\\/([^/]+\\/[^/?]+)(?:\\/(.*))?$/.exec(path);
 const repo = m && s.repos[m[1]];
 if (!repo) end(1, '{"message":"Not Found","status":"404"}', "gh: Not Found (HTTP 404)");
+if (!m[2] && s.publicAfter !== undefined && s.publicAfter-- <= 0) Object.assign(repo, { private: false, visibility: "public" });
 if (!m[2]) end(0, JSON.stringify(repo));
 const body = args.includes("--input") ? JSON.parse(readFileSync(0, "utf8")) : null;
 if (method === "GET" && m[2].startsWith("collaborators")) {
@@ -119,6 +122,18 @@ export class PretendGitHub {
     this.write(s);
   }
 
+  /** From now on GitHub takes a push and the connection drops before it says so. */
+  dropPushes(on: boolean): void {
+    const at = join(this.dir, "bin", "git");
+    const real = Bun.which("git", { PATH: this.before.PATH ?? "" })!;
+    if (!existsSync(at)) {
+      writeFileSync(at, `#!/bin/sh\n"${real}" "$@"\ncode=$?\ncase " $* " in *" push --porcelain "*) [ -e "${this.dir}/drop" ] && { echo "fatal: unable to access: Failed to connect: Connection reset by peer" >&2; exit 128; };; esac\nexit $code\n`);
+      chmodSync(at, 0o755);
+    }
+    if (on) writeFileSync(join(this.dir, "drop"), "");
+    else rmSync(join(this.dir, "drop"), { force: true });
+  }
+
   /** git, or an error with what it said. */
   git(args: string[], cwd = this.dir): string {
     const r = Bun.spawnSync(["git", ...args], { cwd, env: process.env });
@@ -138,6 +153,16 @@ export class PretendGitHub {
   }
   branches(): string[] {
     return this.git(["for-each-ref", "--format=%(refname:short)", "refs/heads"], this.bare).trim().split("\n").filter(Boolean);
+  }
+  /** Squash-merges a branch into main, as GitHub's button does: one new commit, which isn't on the branch. */
+  squash(branch: string, remove = false): void {
+    const at = mkdtempSync(join(this.dir, "squash-"));
+    this.git(["clone", "--quiet", this.bare, at]);
+    this.git(["merge", "--quiet", "--squash", `origin/${branch}`], at);
+    this.git(["commit", "--quiet", "--allow-empty", "-m", `Squash ${branch}`], at);
+    this.git(["push", "--quiet", "origin", "main"], at);
+    if (remove) this.git(["branch", "-D", branch], this.bare);
+    this.set((s) => s.pulls.filter((p) => p.head === branch && p.state === "open").forEach((p) => Object.assign(p, { state: "closed", merged_at: "2026-01-02T03:04:05Z" })));
   }
   /** Merges a branch into main the way a person would on GitHub. */
   merge(branch: string): void {

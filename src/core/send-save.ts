@@ -4,8 +4,9 @@
  *
  * - One commit, and its only parents are commits GitHub has already: the play's branch there, or its main branch. No
  *   other commit of this computer is ever part of what is sent, whatever the folder's own history holds.
- * - A save never undoes something changed on GitHub. A file that differs there from what gw last put there is left as it
- *   is, left out of the save, and named.
+ * - A save never undoes something changed on GitHub. A version there that gw never wrote is a person's: that file is
+ *   left as it is, left out of the save, and named. gw writes down what it is about to send before it sends it, so a
+ *   connection that drops never turns its own files into someone else's.
  * - Nothing is sent unless GitHub says, each time, that the repository is private and still the one this computer's
  *   person chose. A push is never forced, and gw merges nothing.
  */
@@ -17,11 +18,13 @@ import { BUN_RUN_FLAGS, type Factory, PACKAGE_ROOT, stateDir } from "./factory.t
 import { nowIso, sha256, writeJson } from "./fsutil.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
 import { acquireLease, type Lease, newRunId } from "./lease.ts";
+import { lessonsPath } from "./next-time.ts";
 import { type PlayRef, playDirs, refString } from "./play.ts";
+import { indexPath } from "./play-card.ts";
 import { hidePrivate } from "./private-data.ts";
 import { printable } from "./printable.ts";
 import { oneLine } from "./reasons.ts";
-import { blobs, check, commitTree, partOf, type PullRequest, readKept, readSent, type SavedFile, saveSettings, type Sent, sentPath, sharedFiles, sendLock } from "./record-git.ts";
+import { blobs, check, commitTree, type Known, partOf, type PullRequest, readKept, readSent, type SavedFile, saveSettings, type Sent, sentPath, sharedFiles, sendLock } from "./record-git.ts";
 import { answersPage } from "./requirements.ts";
 import { FactoryGit, ghApi, githubProblem, SaveProblem } from "./safe-git.ts";
 
@@ -54,24 +57,28 @@ export function readRepository(call: FactoryGit["gh"], repository: string): Remo
   return { repository, host, owner, name, url: `https://${host}/${owner}/${name}.git`, defaultBranch: typeof value.default_branch === "string" && value.default_branch ? value.default_branch : "main" };
 }
 
-/** The main branch, and one other when it is there, as GitHub has them now, with everything they hold. */
-export function fetchFrom(git: FactoryGit, to: Remote, branch?: string): { base: string | null; tip: string | null } {
+/** The main branch, and others that are there, as GitHub has them now, with everything they hold. */
+export function fetchFrom(git: FactoryGit, to: Remote, branches: readonly string[] = []): { base: string | null; tips: Map<string, string> } {
   const heads = git.remote(["ls-remote", "--heads", "--", to.url]);
   if (!heads.ok) throw githubProblem(heads, "git couldn't read the repository", to.repository);
-  const at = (name: string) => heads.out.split("\n").map((l) => l.split("\t")).find(([, r]) => r === `refs/heads/${name}`)?.[0] ?? null;
-  const base = at(to.defaultBranch);
-  const tip = branch ? at(branch) : null;
-  const want = [base && `refs/heads/${to.defaultBranch}`, tip && `refs/heads/${branch}`].filter((x): x is string => Boolean(x));
+  const all = new Map(heads.out.split("\n").filter(Boolean).map((l) => l.split("\t") as [string, string]).map(([id, ref]) => [ref.replace(/^refs\/heads\//, ""), id]));
+  const base = all.get(to.defaultBranch) ?? null;
+  const tips = new Map(branches.flatMap((b) => (all.has(b) && b !== to.defaultBranch ? [[b, all.get(b)!] as const] : [])));
+  const want = [...(base ? [to.defaultBranch] : []), ...tips.keys()].map((x) => `refs/heads/${x}`);
   if (want.length) {
     const got = git.remote(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--", to.url, ...want]);
     if (!got.ok) throw githubProblem(got, "git couldn't read the repository", to.repository);
   }
-  for (const id of [base, tip]) if (id && !git.ref(id)) throw new SaveProblem("the repository changed while gw was reading it");
-  return { base, tip };
+  for (const id of [base, ...tips.values()]) if (id && !git.ref(id)) throw new SaveProblem("the repository changed while gw was reading it");
+  return { base, tips };
 }
 
-/** Sends one commit to its branch. Never forced: git and GitHub refuse one that would drop a commit. */
+/**
+ * Sends one commit to its branch. GitHub is asked once more, at the last moment, whether the repository is still private:
+ * minutes may have passed. Never forced: git and GitHub refuse a push that would drop a commit.
+ */
 export function push(git: FactoryGit, to: Remote, commit: string, branch: string): void {
+  readRepository((a, o) => git.gh(a, o), to.repository);
   const r = git.remote(["push", "--porcelain", "--no-verify", "--no-follow-tags", "--no-recurse-submodules", "--", to.url, `${commit}:refs/heads/${branch}`], 40_000);
   if (!r.ok) throw githubProblem(r, `GitHub didn't take ${branch}`, to.repository);
 }
@@ -158,9 +165,7 @@ export interface Parcel {
   files: Map<string, string>;
   /** This play's part of the files its client's plays share. */
   shared?: { client: string; play: string; parts: Map<string, string[]>; pages: ReadonlySet<string> };
-  /** What gw put there last, and the commits it made for it. */
-  wrote: Record<string, string>;
-  made: readonly string[];
+  known: Known;
   /** The person asked for this one: a play someone removed from GitHub whole is put there again. */
   asked?: boolean;
 }
@@ -170,82 +175,186 @@ export interface Delivered {
   commit: string | null;
   onMain: boolean;
   left: string[];
-  wrote: Record<string, string>;
+  known: Known;
 }
 
-/** Commits a parcel on top of what GitHub has and pushes it. The caller has asked GitHub whether the repository is private. */
-export function deliver(f: Factory, git: FactoryGit, to: Remote, p: Parcel): Delivered {
-  const { base, tip } = fetchFrom(git, to, p.branch);
+/** The two lines of history a branch and the main branch are, and where they parted. */
+interface Sides<T> {
+  main: T;
+  branch: T;
+  parted: T;
+}
+
+/** One file, or one play's part of a file, on both lines. `undefined`: it isn't there. */
+interface Lines extends Sides<string | undefined> {
+  /** What gw knows as its own of it, oldest first. The one being saved is the last. */
+  own: readonly (string | undefined)[];
+  /** The versions it had on that line since the two parted. Costs a look through history, so only asked when needed. */
+  hadOnMain: () => ReadonlySet<string>;
+  hadOnBranch: () => ReadonlySet<string>;
+}
+
+/**
+ * Which line has the newest of it. When both changed it: a version the other line had earlier is the older one (a
+ * branch that was squash-merged and then went on), of two versions gw wrote the later one wins, and a person's change
+ * wins over gw's. Null when two people changed it, one on each line: only a person can say.
+ */
+function newest(x: Lines): "main" | "branch" | null {
+  if (x.main === x.branch || x.branch === x.parted) return "main";
+  if (x.main === x.parted) return "branch";
+  if (x.branch !== undefined && x.hadOnMain().has(x.branch)) return "main";
+  if (x.main !== undefined && x.hadOnBranch().has(x.main)) return "branch";
+  const [m, b] = [x.own.lastIndexOf(x.main), x.own.lastIndexOf(x.branch)];
+  if (m >= 0 && b >= 0) return m >= b ? "main" : "branch";
+  return b >= 0 ? "main" : m >= 0 ? "branch" : null;
+}
+
+/** Every version a file had in some commits' history, as `<mode> <id>`. */
+function historyOf(git: FactoryGit, path: string, tips: readonly string[], since: string | null = null): Set<string> {
+  const log = git.must("read a file's history", ["--literal-pathspecs", "-c", "log.showRoot=true", "log", "-m", "--full-history", "--raw", "--no-abbrev", "--no-renames", "--format=", ...tips, ...(since ? ["--not", since] : []), "--", path]);
+  const out = new Set<string>();
+  for (const [, was, is, from, to] of log.matchAll(/^:(\d+) (\d+) ([0-9a-f]+) ([0-9a-f]+) /gm)) for (const [mode, id] of [[was, from], [is, to]]) if (!/^0+$/.test(id!)) out.add(`${mode} ${id}`);
+  return out;
+}
+
+/** The versions gw knows as its own, for `newest` and `mayReplace`: "" stands for one it took out. */
+const ownOf = (known: Known, key: string): (string | undefined)[] => (known.versions[key] ?? []).map((v) => v || undefined);
+
+/**
+ * Whether what GitHub has is gw's own, so a save may put a newer version in its place. Not when a person changed it,
+ * deleted it, or went back to an older version.
+ */
+function mayReplace(there: string | undefined, want: string | undefined, key: string, known: Known, had: () => ReadonlySet<string>): boolean {
+  if (there === want) return true;
+  const own = ownOf(known, key);
+  const at = own.lastIndexOf(there);
+  if (there === undefined) return at === own.length - 1 || (known.wrote[key] === undefined && !own.some((v) => v !== undefined && had().has(v)));
+  if (at < 0) return false;
+  const newer = own.slice(at + 1).filter((v) => v !== undefined && v !== there);
+  return !newer.length || !newer.some((v) => had().has(v!));
+}
+
+/** `known`, with `now` as the newest version of each. */
+function withVersions(known: Known["versions"], now: Iterable<readonly [string, string | undefined]>): Known["versions"] {
+  const out = { ...known };
+  for (const [key, v] of now) if (v !== undefined || out[key]) out[key] = [...(out[key] ?? []).filter((x) => x !== (v ?? "")), v ?? ""];
+  return out;
+}
+
+const PART_NONE = "none";
+
+/**
+ * Commits a parcel on top of what GitHub has and pushes it. `keep` writes down, before the push, what is about to be
+ * there: GitHub may take it and the answer never arrive.
+ */
+export function deliver(f: Factory, git: FactoryGit, to: Remote, p: Parcel, keep: (known: Known) => void): Delivered {
+  const { base, tips } = fetchFrom(git, to, [p.branch]);
+  const tip = tips.get(p.branch) ?? null;
   if (!base) throw new SaveProblem(`${to.repository} has no ${to.defaultBranch} branch yet`, `gw save --to github --repo ${to.owner}/${to.name}`);
-  const met = tip ? git.own(["merge-base", base, tip]).out.trim() || null : base;
-  const [onBase, onTip, before] = [treeAt(git, base), treeAt(git, tip), treeAt(git, met)];
-  /** What GitHub has now: the branch's, unless the main branch changed it since the two parted. */
-  const now = (path: string) => (!tip || onBase.get(path) !== before.get(path) ? onBase.get(path) : onTip.get(path));
+  const known: Known = { wrote: p.known.wrote, versions: p.known.versions };
+  // The answer to the last push never came. It arrived after all when GitHub has that commit.
+  const { pending } = p.known;
+  if (pending && git.ref(pending.commit) && [base, tip].some((x) => x && git.isAncestor(pending.commit, x))) known.wrote = pending.wrote;
 
-  // Where the commit starts. With other people's commits on the branch it goes on top of theirs.
-  let [start, parents] = [base, [base]];
-  if (tip && !git.isAncestor(tip, base)) {
-    const theirs = git.must("read the branch's history", ["rev-list", tip, "--not", base]).trim().split("\n").filter((id) => !p.made.includes(id));
-    if (git.isAncestor(base, tip) || theirs.length) [start, parents] = [tip, [tip]];
-    else parents = [tip, base];
-  }
-  const from = start === tip ? onTip : onBase;
+  const parted = tip ? git.own(["merge-base", base, tip]).out.trim() || null : base;
+  // A branch the main branch holds already is over: what counts is the main branch.
+  const live = tip && !git.isAncestor(tip, base) ? tip : null;
+  const trees: Sides<Map<string, string>> = { main: treeAt(git, base), branch: treeAt(git, live ?? base), parted: treeAt(git, live ? parted : base) };
+  const on = (path: string): Sides<string | undefined> => ({ main: trees.main.get(path), branch: trees.branch.get(path), parted: trees.parted.get(path) });
+  const had = (path: string) => () => historyOf(git, path, [base, ...(tip ? [tip] : [])]);
+  const lines = (path: string, own: Lines["own"]): Lines => ({ ...on(path), own, hadOnMain: () => historyOf(git, path, [base], parted), hadOnBranch: () => historyOf(git, path, [live ?? base], parted) });
 
-  const wrote = { ...p.wrote };
-  const left: string[] = [];
-  const put = new Map<string, string | null>();
+  // The play's own files.
   const pages = new Set(p.shared ? sharedFiles().map(([, page]) => `clients/${p.shared!.client}/${page}`) : []);
-  const paths = [...new Set([...p.files.keys(), ...Object.keys(p.wrote).filter((x) => !x.startsWith(PART) && !pages.has(x))])];
-  const known = paths.filter((x) => p.wrote[x] !== undefined);
-  const gone = known.length > 0 && known.every((x) => now(x) === undefined);
+  const isOwn = (x: string) => !x.startsWith(PART) && !pages.has(x);
+  const paths = [...new Set([...p.files.keys(), ...Object.keys(known.versions).filter(isOwn)])];
+  let joins = true;
+  const there = new Map(paths.map((path) => {
+    const side = newest(lines(path, [...ownOf(known, path), p.files.get(path)]));
+    if (!side) joins = false;
+    return [path, on(path)[side ?? "branch"]] as const;
+  }));
+  const had1 = paths.filter((x) => known.wrote[x] !== undefined);
+  const gone = had1.length > 0 && had1.every((x) => there.get(x) === undefined);
   if (gone && !p.asked) throw new SaveProblem(`someone removed ${p.branch.replace(/^greenware\//, "")} from ${to.repository}, and gw doesn't put back what a person took away`);
+  const put = new Map<string, string | undefined>();
+  const wrote = { ...known.wrote };
+  const saved: [string, string | undefined][] = [];
+  const left: string[] = [];
   for (const path of paths) {
     const want = p.files.get(path);
-    const there = now(path);
-    const last = gone ? undefined : p.wrote[path];
-    if (there === want || there === last) {
-      put.set(path, want ?? null);
+    if (gone || mayReplace(there.get(path), want, path, known, had(path))) {
+      put.set(path, want);
+      saved.push([path, want]);
       if (want === undefined) delete wrote[path];
       else wrote[path] = want;
     } else {
-      put.set(path, there ?? null);
+      put.set(path, there.get(path));
       left.push(path);
     }
   }
-  if (p.shared) for (const x of sharedChanges(f, git, p.shared, { base: onBase, tip: tip ? onTip : null, before, from }, gone ? {} : p.wrote)) {
-    if ("left" in x) left.push(x.left);
-    else {
-      const files = check(f, x.files);
-      blobs(git, files).forEach((id, i) => {
-        put.set(files[i]!.path, `100644 ${id}`);
-        wrote[files[i]!.path] = `100644 ${id}`;
-      });
-      Object.assign(wrote, x.wrote);
+
+  // The files every play of the client adds to: only this play's part is its own.
+  for (const x of p.shared ? sharedChanges(f, git, p.shared, { trees, lines, had, gone }, known) : []) {
+    if (x.clash) joins = false;
+    left.push(...x.left);
+    for (const [path, v] of x.put) put.set(path, v);
+    const files = check(f, x.files);
+    blobs(git, files).forEach((id, i) => {
+      put.set(files[i]!.path, `100644 ${id}`);
+      saved.push([files[i]!.path, `100644 ${id}`]);
+    });
+    if (x.mark) {
+      saved.push(x.mark);
+      wrote[x.mark[0]] = x.mark[1];
     }
   }
 
-  const changes = [...put].filter(([path, x]) => (from.get(path) ?? null) !== x);
+  // Everything else on the two lines, joined, so nothing newer on the main branch is taken back.
+  const joined = new Map(trees.branch);
+  if (live && parted !== base) for (const path of new Set([...trees.main.keys(), ...trees.branch.keys()])) {
+    if (put.has(path) || trees.main.get(path) === trees.branch.get(path)) continue;
+    const side = newest(lines(path, []));
+    if (!side) joins = false;
+    const v = on(path)[side ?? "branch"];
+    if (v === undefined) joined.delete(path);
+    else joined.set(path, v);
+  }
+  // Two people changed one file, one on each line: only they can settle it, so the main branch isn't joined in, and
+  // GitHub shows them the conflict.
+  const start = joins ? joined : new Map(trees.branch);
+  const end = new Map(start);
+  for (const [path, v] of put) if (v === undefined) end.delete(path);
+  else end.set(path, v);
+  const differs = (from: Map<string, string>) => [...new Set([...from.keys(), ...end.keys()])].filter((x) => from.get(x) !== end.get(x));
+
+  const versions = withVersions(known.versions, saved);
+  const fromMain = differs(trees.main);
   // The play's index page links its pull request, so it differs after every merge. Alone it isn't worth another one.
-  if (start === base && changes.length === 1 && changes[0]![0].startsWith("index/") && from.has(changes[0]![0])) {
-    const [[page]] = changes as [[string, string | null]];
-    if (p.wrote[page] === undefined) delete wrote[page];
-    else wrote[page] = p.wrote[page];
-    changes.length = 0;
+  const indexOnly = fromMain.length === 1 && fromMain[0]!.startsWith("index/") && trees.main.has(fromMain[0]!);
+  const ahead = live !== null && parted === base;
+  if (!ahead && (!fromMain.length || indexOnly)) {
+    if (indexOnly) {
+      if (known.wrote[fromMain[0]!] === undefined) delete wrote[fromMain[0]!];
+      else wrote[fromMain[0]!] = known.wrote[fromMain[0]!]!;
+    }
+    return { commit: null, onMain: true, left: left.sort(), known: { wrote, versions } };
   }
-  const done = { left: left.sort(), wrote };
-  if (!changes.length && (start === base || start === tip)) {
-    // The main branch has all of it, or the play's branch does: there is nothing to commit.
-    return { commit: null, onMain: start === base, ...done };
-  }
+  const changes = differs(trees.branch);
+  // The play's branch has all of it: there is nothing to commit.
+  if (live && !changes.length) return { commit: null, onMain: false, left: left.sort(), known: { wrote, versions } };
+
   const zero = "0".repeat(base.length);
-  git.must("read the branch", ["read-tree", start]);
-  git.must("list the files", ["update-index", "-z", "--index-info"], { input: changes.sort(([, a], [, b]) => Number(a !== null) - Number(b !== null)).map(([path, x]) => (x ? `${x}\t${path}\0` : `0 ${zero}\t${path}\0`)).join("") });
+  git.must("read the branch", ["read-tree", live ?? base]);
+  git.must("list the files", ["update-index", "-z", "--index-info"], { input: changes.sort((a, b) => Number(end.has(a)) - Number(end.has(b))).map((x) => (end.has(x) ? `${end.get(x)}\t${x}\0` : `0 ${zero}\t${x}\0`)).join("") });
+  const parents = !live ? [base] : parted !== base && joins ? [live, base] : [live];
   const commit = commitTree(git, git.must("write the files", ["write-tree"]).trim(), parents, p.message);
   // Said once more from the outcome, whatever the lines above decided: this commit is all GitHub doesn't have yet.
   const sending = git.must("list what would be sent", ["rev-list", commit, "--not", base, ...(tip ? [tip] : [])]).trim();
   if (sending !== commit) throw new SaveProblem("the commit stands on others that GitHub doesn't have, so nothing was sent");
+  keep({ wrote: known.wrote, versions, pending: { commit, wrote } });
   push(git, to, commit, p.branch);
-  return { commit, onMain: false, ...done };
+  return { commit, onMain: false, left: left.sort(), known: { wrote, versions } };
 }
 
 /** In `wrote`, before a shared file's path: what follows is a fingerprint of this play's part, not a version of the file. */
@@ -266,45 +375,122 @@ export function signedHere(f: Factory, client: string, text: string | null, othe
   return others.every((x) => here.some((r) => Bun.deepEquals(r, JSON.parse(x))));
 }
 
-const fingerprint = (items: readonly string[]): string => (items.length ? sha256([...items].sort()) : "none");
+const fingerprint = (items: readonly string[]): string => (items.length ? sha256([...items].sort()) : PART_NONE);
+const markOf = (client: string, file: string) => `${PART}clients/${client}/${file}`;
 
 /** What `wrote` says about a play's part of the shared files, for a commit that holds them whole. */
 export function sharedMarks(git: FactoryGit, tree: Map<string, string>, ref: PlayRef): Record<string, string> {
-  return Object.fromEntries(sharedFiles().map(([file]) => [`${PART}clients/${ref.client}/${file}`, fingerprint(partOf(file, textAt(git, tree, `clients/${ref.client}/${file}`), refString(ref)).own)]));
+  return Object.fromEntries(sharedFiles().map(([file]) => [markOf(ref.client, file), fingerprint(partOf(file, textAt(git, tree, `clients/${ref.client}/${file}`), refString(ref)).own)]));
 }
 
-type SharedChange = { left: string } | { files: SavedFile[]; wrote: Record<string, string> };
+interface SharedChange {
+  left: string[];
+  /** Files as one of the two lines has them. */
+  put: [string, string | undefined][];
+  /** Files written anew. */
+  files: SavedFile[];
+  mark?: [string, string];
+  /** Two people changed it, one on each line. */
+  clash?: boolean;
+}
+
+interface Github {
+  trees: Sides<Map<string, string>>;
+  lines: (path: string, own: Lines["own"]) => Lines;
+  had: (path: string) => () => ReadonlySet<string>;
+  gone: boolean;
+}
 
 /** This play's part of each shared file, put into what GitHub has of it. A part someone changed there stays as it is. */
-function sharedChanges(f: Factory, git: FactoryGit, s: NonNullable<Parcel["shared"]>, at: { base: Map<string, string>; tip: Map<string, string> | null; before: Map<string, string>; from: Map<string, string> }, wrote: Record<string, string>): SharedChange[] {
+function sharedChanges(f: Factory, git: FactoryGit, s: NonNullable<Parcel["shared"]>, on: Github, known: Known): SharedChange[] {
   return sharedFiles().flatMap(([file, page]): SharedChange[] => {
-    const path = `clients/${s.client}/${file}`;
-    const mark = `${PART}${path}`;
+    const [path, pagePath] = [`clients/${s.client}/${file}`, `clients/${s.client}/${page}`];
+    const mark = markOf(s.client, file);
     const mine = s.parts.get(path) ?? [];
-    const last = wrote[mark];
-    if (!mine.length && (last ?? "none") === "none") return [];
-    const part = (tree: Map<string, string>) => partOf(file, textAt(git, tree, path), s.play).own;
-    const there = !at.tip || fingerprint(part(at.base)) !== fingerprint(part(at.before)) ? part(at.base) : part(at.tip);
-    const changed = fingerprint(there) !== fingerprint(mine) && fingerprint(there) !== (last ?? "none");
-    // Already as someone left it there: nothing to write, and a file they deleted stays deleted.
-    if (changed && fingerprint(part(at.from)) === fingerprint(there)) return [{ left: path }];
-    const { others } = partOf(file, textAt(git, at.from, path), s.play);
-    // gw signs what it writes, so it takes in no recipe that isn't one it signed: an edit made on GitHub stays an edit.
-    if (file === RECIPES_FILE && !signedHere(f, s.client, textAt(git, at.from, path), others)) return mine.length ? [{ left: path }] : [];
-    const [data, text] = mergeShared(f, s.client, file, page, others, changed ? there : mine);
-    // The page is written from the file beside it. One that is neither gw's nor what that file gives was edited there.
-    const pageAt = (tree: Map<string, string>) => {
-      const id = tree.get(text!.path);
-      if (id === undefined || s.pages.has(id) || id === wrote[text!.path]) return true;
-      return file !== RECIPES_FILE && textAt(git, tree, text!.path) === answersPage(textAt(git, tree, path) ?? "");
+    if (!mine.length && ownOf(known, mark).every((v) => v === PART_NONE)) return [];
+    const { trees } = on;
+    const split = (tree: Map<string, string>) => partOf(file, textAt(git, tree, path), s.play);
+    const at = { main: split(trees.main), branch: split(trees.branch), parted: split(trees.parted) };
+    /** `newest` for one half of the file: this play's lines, or everyone else's. */
+    const half = (which: "own" | "others", own: Lines["own"]): Lines => {
+      const whole = on.lines(path, []);
+      const seen = (had: Lines["hadOnMain"]) => () => new Set([...had()].map((v) => fingerprint(partOf(file, git.must("read a file", ["cat-file", "blob", v.split(" ")[1]!]), s.play)[which])));
+      return { main: fingerprint(at.main[which]), branch: fingerprint(at.branch[which]), parted: fingerprint(at.parted[which]), own, hadOnMain: seen(whole.hadOnMain), hadOnBranch: seen(whole.hadOnBranch) };
     };
-    const edited = !pageAt(at.from) || !(at.base.get(text!.path) === at.before.get(text!.path) || pageAt(at.base));
-    return [
-      ...(changed ? [{ left: path }] : []),
-      ...(edited ? [{ left: text!.path }] : []),
-      { files: edited ? [data!] : [data!, text!], wrote: changed ? {} : { [mark]: fingerprint(mine) } },
-    ];
+    const want = fingerprint(mine);
+    const ownSide = newest(half("own", [...ownOf(known, mark), want]));
+    const othersSide = newest(half("others", []));
+    const clash = !ownSide || !othersSide;
+    const there = at[ownSide ?? "branch"].own;
+    const { others } = at[othersSide ?? "branch"];
+    // "None" is a version like any other here: nothing of this play's is in the file.
+    const none = (v: string) => (v === PART_NONE ? undefined : v);
+    const parts: Known = { wrote: known.wrote[mark] && known.wrote[mark] !== PART_NONE ? { [mark]: known.wrote[mark]! } : {}, versions: { [mark]: (known.versions[mark] ?? []).map((v) => (v === PART_NONE ? "" : v)) } };
+    const had = () => new Set([...on.had(path)()].map((v) => fingerprint(partOf(file, git.must("read a file", ["cat-file", "blob", v.split(" ")[1]!]), s.play).own)));
+    const mayWrite = on.gone || mayReplace(none(fingerprint(there)), none(want), mark, parts, had);
+    const own = mayWrite ? mine : there;
+    const left = mayWrite ? [] : [path];
+    const marked: Pick<SharedChange, "mark"> = mayWrite ? { mark: [mark, want] } : {};
+
+    // A file that holds just this on one of the lines stays as it is written there.
+    const as = (["branch", "main"] as const).find((x) => fingerprint(at[x].own) === fingerprint(own) && fingerprint(at[x].others) === fingerprint(others));
+    if (as) return [{ left, put: [[path, trees[as].get(path)], [pagePath, trees[as].get(pagePath)]], files: [], clash, ...marked }];
+    // gw signs what it writes, so it takes in no recipe that isn't one it signed: an edit made on GitHub stays an edit.
+    const side = othersSide ?? "branch";
+    if (file === RECIPES_FILE && !signedHere(f, s.client, textAt(git, trees[side], path), others)) return [{ left: mine.length ? [path] : [], put: [[path, trees[side].get(path)], [pagePath, trees[side].get(pagePath)]], files: [], clash }];
+    const [data, text] = mergeShared(f, s.client, file, page, others, own);
+    // The page is written from the file beside it. One that is neither gw's nor what that file gives was edited there.
+    const edited = (tree: Map<string, string>) => {
+      const id = tree.get(pagePath);
+      if (id === undefined || s.pages.has(id) || known.versions[pagePath]?.includes(id)) return false;
+      return file === RECIPES_FILE || textAt(git, tree, pagePath) !== answersPage(textAt(git, tree, path) ?? "");
+    };
+    const by = (["branch", "main"] as const).find((x) => (x === "main" || trees.branch.get(pagePath) !== trees.parted.get(pagePath)) && edited(trees[x]));
+    return [{ left: by ? [...left, pagePath] : left, put: by ? [[pagePath, trees[by].get(pagePath)]] : [], files: by ? [data!] : [data!, text!], clash, ...marked }];
   });
+}
+
+/** What GitHub has on its main branch and on a play's (the same when it has none), and the commit the folder is checked out at. */
+export interface Seen {
+  main: Map<string, string>;
+  branch: Map<string, string>;
+  here: Map<string, string>;
+  /** GitHub's main branch holds that commit. */
+  behind: boolean;
+}
+
+/**
+ * What GitHub has of some files that gw may take as its own the first time this computer saves there: a version that is
+ * also in the folder, or in the commit the folder is checked out at. One that a person deleted there since that commit
+ * stays deleted.
+ */
+export function recognize({ main, branch, here, behind }: Seen, mine: Map<string, string>, isOwn: (path: string) => boolean, had: Known = { wrote: {}, versions: {} }): Known {
+  const known: Known = { ...had, wrote: { ...had.wrote }, versions: { ...had.versions } };
+  const own = (path: string, v: string) => {
+    known.versions = withVersions(known.versions, [[path, v]]);
+    known.wrote[path] = v;
+  };
+  for (const tree of [main, branch]) for (const [path, v] of tree) if (isOwn(path) && (v === mine.get(path) || v === here.get(path))) own(path, v);
+  if (behind) for (const [path, v] of here) if (isOwn(path) && !main.has(path) && !known.wrote[path]) own(path, v);
+  return known;
+}
+
+/** `recognize` for a play: its files, and its part of the files its client's plays share. */
+export function recognizePlay(git: FactoryGit, ref: PlayRef, seen: Seen, mine: Map<string, string>, parts: Map<string, string[]>, had?: Known): Known {
+  const shared = new Set<string>(sharedFiles().flat().map((x) => `clients/${ref.client}/${x}`));
+  const own = (p: string) => p.startsWith(`plays/${refString(ref)}/`) || p === indexPath(ref) || p === lessonsPath(ref);
+  const known = recognize(seen, mine, own, had);
+  const folder = Object.fromEntries(sharedFiles().map(([file]) => [markOf(ref.client, file), fingerprint(parts.get(`clients/${ref.client}/${file}`) ?? [])]));
+  const checkedOut = sharedMarks(git, seen.here, ref);
+  for (const tree of new Set([seen.main, seen.branch])) {
+    const marks = sharedMarks(git, tree, ref);
+    for (const [mark, v] of Object.entries(marks)) if (v !== PART_NONE && (v === folder[mark] || v === checkedOut[mark])) {
+      known.versions = withVersions(known.versions, [[mark, v]]);
+      known.wrote[mark] = v;
+    }
+    for (const path of shared) if (/\.md$/.test(path) && tree.has(path) && (tree.get(path) === mine.get(path) || tree.get(path) === seen.here.get(path))) known.versions = withVersions(known.versions, [[path, tree.get(path)]]);
+  }
+  return known;
 }
 
 // ---------------------------------------------------------------- a play
@@ -320,8 +506,8 @@ function parcelOf(f: Factory, git: FactoryGit, ref: PlayRef, kept: NonNullable<R
     files.delete(path);
   }
   // Any page another of the client's plays put there is gw's too: the plays share it.
-  const pages = new Set(playDirs(f, ref.client).flatMap((other) => sharedFiles().flatMap(([, page]) => readSent(f, other, kept.repository)?.wrote[`clients/${ref.client}/${page}`] ?? [])));
-  return { branch: kept.branch, message: kept.message ?? refString(ref), files, shared: { client: ref.client, play: refString(ref), parts, pages }, wrote: sent?.wrote ?? {}, made: sent?.made ?? [], asked };
+  const pages = new Set(playDirs(f, ref.client).flatMap((other) => sharedFiles().flatMap(([, page]) => readSent(f, other, kept.repository)?.versions[`clients/${ref.client}/${page}`] ?? [])));
+  return { branch: kept.branch, message: kept.message ?? refString(ref), files, shared: { client: ref.client, play: refString(ref), parts, pages }, known: sent ?? { wrote: {}, versions: {} }, asked };
 }
 
 const WAIT_MS = 30_000;
@@ -349,7 +535,7 @@ export function sendSave(f: Factory, ref: PlayRef, o: { asked?: boolean } = {}):
 
 function sendOnce(f: Factory, ref: PlayRef, kept: NonNullable<ReturnType<typeof readKept>>, asked: boolean): void {
   const before = readSent(f, ref, kept.repository);
-  const { problem: _, next: __, left: ___, onMain: ____, sending: _____, ...known } = before ?? { wrote: {}, made: [] };
+  const { problem: _, next: __, left: ___, onMain: ____, sending: _____, ...known } = before ?? { wrote: {}, versions: {} };
   const sent: Sent = { ...known, play: refString(ref), repository: kept.repository ?? "", at: nowIso(), of: kept.commit! };
   let git: FactoryGit | null = null;
   try {
@@ -357,9 +543,16 @@ function sendOnce(f: Factory, ref: PlayRef, kept: NonNullable<ReturnType<typeof 
     if (settings.repository !== kept.repository || !settings.chosenHere) throw new SaveProblem(`nobody chose ${kept.repository} on this computer`, "gw save");
     const g = (git = new FactoryGit(f.root));
     const to = readRepository((a, o) => g.gh(a, o), kept.repository!);
-    const d = deliver(f, g, to, parcelOf(f, g, ref, kept, before, asked));
-    sent.wrote = d.wrote;
-    if (d.commit) sent.made = [...sent.made, (sent.pushed = d.commit)];
+    // Written down before the push: GitHub may take it, and the connection drop before it says so.
+    const keep = (k: Known) => {
+      delete sent.pending;
+      Object.assign(sent, k);
+      writeJson(sentPath(f, ref), { ...sent, sending: true } satisfies Sent);
+    };
+    const d = deliver(f, g, to, parcelOf(f, g, ref, kept, before, asked), keep);
+    delete sent.pending;
+    Object.assign(sent, d.known);
+    if (d.commit) sent.pushed = d.commit;
     if (d.left.length) sent.left = d.left;
     // Written before the pull request: what was pushed is known even when that fails.
     writeJson(sentPath(f, ref), { ...sent, sending: true } satisfies Sent);

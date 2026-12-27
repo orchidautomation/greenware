@@ -13,16 +13,17 @@
  */
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { writeSignedRecord } from "./artifacts.ts";
 import { RECIPES_FILE, readRecipesFile } from "./audience-recipes.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { readText, writeAtomic } from "./fsutil.ts";
-import { signRecord, verifyRecord } from "./integrity.ts";
+import { verifyRecord } from "./integrity.ts";
 import { loadPlay, type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { hidePrivate } from "./private-data.ts";
 import { loadQuestions } from "./questions.ts";
 import { oneLine } from "./reasons.ts";
 import { precedentOf } from "./requirements.ts";
-import type { Approval, PlayState } from "./schemas.ts";
+import { type Approval, NextTimeRecord, type PlayState } from "./schemas.ts";
 import { audienceTable, section } from "./validate.ts";
 
 export type LessonKind = "choice" | "audience" | "correction" | "problem";
@@ -116,26 +117,16 @@ export function audiencesUsed(f: Factory, ref: PlayRef): { role: string; name: s
   });
 }
 
-/** What approving Gate B accepted, signed by gw. */
-interface Accepted {
-  play: string;
-  by: string;
-  at: string;
-  lessons: { n: number; line: string }[];
-  /** Lessons a person took out of the markdown. They aren't written again. */
-  withdrawn: { n: number; line: string }[];
-  /** The other files that keep something from this play, as the markdown lists them. */
-  pointers: string[];
-}
+type Accepted = Omit<NextTimeRecord, "mac">;
 
 const acceptedPath = (f: Factory, ref: PlayRef) => join(playDir(f, ref), "next-time.json");
 
 /** The signed record, with only the lessons the markdown still has. Null when Gate B accepted none, or the record isn't one gw signed. */
 function accepted(f: Factory, ref: PlayRef): Accepted | null {
-  let rec: Accepted & { mac: string };
+  let rec: NextTimeRecord;
   try {
-    rec = JSON.parse(readText(acceptedPath(f, ref)) ?? "null") as typeof rec;
-    if (!rec || rec.play !== refString(ref) || !verifyRecord(f.root, rec as unknown as Record<string, unknown>)) return null;
+    rec = NextTimeRecord.parse(JSON.parse(readText(acceptedPath(f, ref)) ?? "null"));
+    if (rec.play !== refString(ref) || !verifyRecord(f.root, rec)) return null;
   } catch {
     return null;
   }
@@ -206,7 +197,7 @@ export function recordNextTime(f: Factory, ref: PlayRef, approvals: { a: Approva
     pointers,
   };
   // The markdown last: until it is there, nothing reads as accepted.
-  writeAtomic(acceptedPath(f, ref), `${JSON.stringify(signRecord(f.root, { ...rec }), null, 2)}\n`);
+  writeSignedRecord(f, acceptedPath(f, ref), "next-time.json", rec);
   writeAtomic(join(f.root, lessonsPath(ref)), page(ref.id, rec));
   return all.length;
 }

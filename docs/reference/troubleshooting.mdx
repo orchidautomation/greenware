@@ -1783,7 +1783,7 @@ See [Your factory in git](/guides/factory-in-git).
 
 ### "Not saved yet": a play isn't in git or on GitHub
 
-The play goes on. `gw` tries again at its next milestone, and `gw save <client>/<play>` tries now. What it says, and what to do:
+The play goes on. `gw` tries again at its next milestone, and `gw save <client>/<play>` tries now. For a finished play there is no next milestone, so run that command. What it says, and what to do:
 
 | It says | Do this |
 |---|---|
@@ -1791,7 +1791,10 @@ The play goes on. `gw` tries again at its next milestone, and `gw save <client>/
 | `the GitHub CLI (gh) isn't installed`, `gh isn't signed in to GitHub` | [Install gh](https://cli.github.com), then `gh auth login` |
 | `the signed-in gh account can't see …` | `gh auth status` shows the account. Ask for access to the repository, or sign in with the right account |
 | `… holds a key`, `… holds people's contacts`, `… holds a list of companies` | Take it out of the file it names, or add that file to `.gitignore`. If it's a real key, revoke it too. `The version of it that git has is an older one` means an earlier save has that file, without what was refused now |
-| `… isn't plain text (a PDF, a picture or a document)` | `gw` can't check such a file for private data. Move it out of the play's folder, or add it to `.gitignore` |
+| `… has a key or a person's contact in its name` | Rename the file or folder it names |
+| `… isn't plain text (a PDF, a picture or a document)` | Something replaced one of Greenware's own files with one `gw` can't check for private data. Put the text back, or add it to `.gitignore` |
+| `it was sent as it was before "Gate A approved"` | The play moved on while `gw save --to github` waited for your yes, so GitHub has the files you were shown. `gw save <client>/<play>` sends the rest |
+| `something was put in … while gw was asking` | The repository was empty when `gw` asked and isn't now. Nothing was sent. Look at what is there, then run the command it prints |
 | `… holds this factory's signing secret` | Delete that copy. The secret belongs in `.greenware/secret` only |
 | `… is a link` | Replace the link with the file, or remove it |
 | `… is public`, `… is open to everyone in its organization` | Make the repository private on GitHub, or choose another with `gw save --to github --repo <owner/name>` |
@@ -1810,6 +1813,8 @@ The play goes on. `gw` tries again at its next milestone, and `gw save <client>/
 | `this repository keeps its branches in git's newer format (reftable)` | `gw` can't save to that format yet. The play goes on, unsaved |
 
 `Saved: … But someone changed … on GitHub, so gw left that file as it is there` isn't a failure: everything else was saved. Compare your copy with the one on GitHub and make them the same; `gw` then saves that file again. To keep the difference, hide it with the `gw inbox ack` line the inbox prints.
+
+`Not saved, because Greenware didn't write it: …` names a file you or someone else put in a play's folder. It stays on this computer and nothing is wrong. `gw` says it once.
 
 `Nothing was sent, and nothing was chosen yet` comes from `gw save --to github` without a terminal. Read what it lists, then run the same command with `--confirm`.
 

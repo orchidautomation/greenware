@@ -276,9 +276,9 @@ test("a contact list, a login and the signing secret are refused, naming the fil
   const f = await onGitHub(t.f);
   const bad = playDir(f, ref);
   const cases: [string, string][] = [
-    ["people.md", `name,email\n${Array.from({ length: 8 }, (_, i) => `Person ${i},person${i}@northwind.example`).join("\n")}\n`],
-    ["key.md", "The key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-abcdefghijklmnopqrs-AA\n"],
-    ["signing.txt", `${readFactorySecret(f.root)!.toString("hex")}\n`],
+    ["ops.md", `name,email\n${Array.from({ length: 8 }, (_, i) => `Person ${i},person${i}@northwind.example`).join("\n")}\n`],
+    ["golive.md", "The key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-abcdefghijklmnopqrs-AA\n"],
+    ["unchanged.md", `${readFactorySecret(f.root)!.toString("hex")}\n`],
   ];
   await approveA(f);
   const had = hub.git(["rev-parse", BRANCH], hub.bare);
@@ -300,9 +300,9 @@ test("a contact list, a login and the signing secret are refused, naming the fil
 test("a link in a play's folder is refused: it would carry a file from somewhere else", async () => {
   const f = await onGitHub(t.f);
   writeFileSync(join(hub.dir, "private.txt"), "not the factory's\n");
-  symlinkSync(join(hub.dir, "private.txt"), join(playDir(f, ref), "notes.md"));
+  symlinkSync(join(hub.dir, "private.txt"), join(playDir(f, ref), "ops.md"));
   await approveA(f);
-  expect((await sent(f, ref)).problem).toContain("plays/acme/p-01/notes.md is a link");
+  expect((await sent(f, ref)).problem).toContain("plays/acme/p-01/ops.md is a link");
 });
 
 test("the first commit holds no login, ledger, holdout or signing secret", async () => {
@@ -330,7 +330,7 @@ test("never to a public repository, one whose visibility can't be read, or one t
   for (const [change, says] of cases) {
     const was = hub.state.repos["acme-gtm/factory"]!;
     hub.set((s) => Object.assign(s.repos["acme-gtm/factory"]!, change));
-    writeFileSync(join(playDir(f, ref), "note.md"), `${says}\n`);
+    writeFileSync(join(playDir(f, ref), "unchanged.md"), `${says}\n`);
     expect(saveNow(f, ref).problem).toContain(says);
     expect(hub.git(["rev-parse", BRANCH], hub.bare)).toBe(had);
     hub.set((s) => (s.repos["acme-gtm/factory"] = was));
@@ -416,12 +416,12 @@ test("a push is never forced: a branch someone rewrote on GitHub keeps their ver
   hub.git(["commit", "--quiet", "--allow-empty", "-m", "another history"], at);
   hub.git(["push", "--quiet", "--force", "origin", `other:${BRANCH}`], at);
   const theirs = hub.git(["rev-parse", BRANCH], hub.bare);
-  writeFileSync(join(playDir(f, ref), "note.md"), "newer\n");
+  writeFileSync(join(playDir(f, ref), "unchanged.md"), "newer\n");
   const save = saveNow(f, ref);
   expect(save.problem).toBeUndefined();
   expect(save.left).toContain("plays/acme/p-01/approvals/A.json"); // whoever rewrote it took that out
   expect(hub.git(["rev-parse", `${BRANCH}^`], hub.bare)).toBe(theirs);
-  expect(hub.file(BRANCH, "plays/acme/p-01/note.md")).toBe("newer\n");
+  expect(hub.file(BRANCH, "plays/acme/p-01/unchanged.md")).toBe("newer\n");
 });
 
 // ------------------------------------------------------------------------------------------------ pull requests and after
@@ -433,7 +433,7 @@ test("a repository without drafts gets a normal pull request whose title says Dr
   expect(hub.state.pulls).toMatchObject([{ draft: false, state: "open" }]);
   expect(hub.state.pulls[0]!.title).toStartWith("Draft: ");
   hub.set((s) => (s.pulls[0]!.state = "closed"));
-  writeFileSync(join(playDir(f, ref), "note.md"), "newer\n");
+  writeFileSync(join(playDir(f, ref), "unchanged.md"), "newer\n");
   expect(saveNow(f, ref).pullRequest).toMatchObject({ number: 1, state: "closed" });
   expect(hub.state.pulls).toHaveLength(1);
 });

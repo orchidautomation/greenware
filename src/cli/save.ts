@@ -4,7 +4,7 @@ import { type Factory, FactoryError, loadFactory } from "../core/factory.ts";
 import { type PlayRef, playDirs, refString } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
 import { refuseInStage } from "../core/questions.ts";
-import { answeredOffer, leftLine, offerAnswered, readSave, type SaveRecord, saveLine, saveNow, saveSettings } from "../core/record-git.ts";
+import { answeredOffer, currentSaves, leftLine, newlyStaying, offerAnswered, readSave, type SaveRecord, saveLine, saveNow, saveSettings } from "../core/record-git.ts";
 import { chooseComputer, chooseGitHub, githubLogin, NoSuchRepository, NotAgreed, originOf, parseRepository, saveAll, saveFactoryFiles, type Sending, sendingLines } from "../core/save-choice.ts";
 import { UsageError } from "./args.ts";
 import type { Io } from "./drive.ts";
@@ -31,6 +31,12 @@ function repositoryArg(typed: string): string {
 }
 
 export async function cmdSave(f: Factory, io: Io, o: SaveFlags): Promise<number> {
+  const code = await save(f, io, o);
+  if (!io.json) for (const l of newlyStaying(currentSaves(f))) io.print(dim(`· ${l}`));
+  return code;
+}
+
+async function save(f: Factory, io: Io, o: SaveFlags): Promise<number> {
   refuseInStage("Saving plays");
   const asked = [o.play && "a play", o.to !== undefined && "--to", o.all && "--all", o.files && "--files"].filter(Boolean);
   if (asked.length > 1) throw new UsageError(`gw save does one thing at a time, not ${asked.join(" and ")} together`);
@@ -102,7 +108,7 @@ async function choose(f: Factory, io: Io, o: SaveFlags, say: (l: string) => void
       if (!(e instanceof NotAgreed) || o.confirm) throw e;
       if (!io.json && process.stdin.isTTY) throw e;
       // An agent asked: the person reads the same lines first, and this command again says their yes.
-      const command = `gw save --to github --repo ${shown(repository)} --confirm`;
+      const command = `gw save --to github --repo ${shown(repository)}${sending?.create ? " --create" : ""} --confirm`;
       if (io.json) io.emit({ command: "save", ok: false, needsConfirm: true, sending, next: command });
       else {
         io.print("Nothing was sent, and nothing was chosen yet. When the person has read this and agrees:");
@@ -117,7 +123,7 @@ async function choose(f: Factory, io: Io, o: SaveFlags, say: (l: string) => void
   else {
     for (const l of chosenLines(next)) say(l);
     if (waiting.length) {
-      io.print(`${plural(waiting.length, "play")} here already: each is saved at its next milestone, or now.`);
+      io.print(`${plural(waiting.length, "play")} here already: each is saved at its next milestone, and a finished one only when you ask. Or now:`);
       io.print(nextLine("gw save --all"));
     }
   }
@@ -156,7 +162,7 @@ function show(f: Factory, io: Io): number {
   if (!plays.length) io.print("No plays yet.");
   for (const x of plays) {
     if (x.save) printSave(io, x.save);
-    else io.print(`${dim("·")} ${x.play}  Not saved yet: it is saved at its next milestone, or now with gw save ${x.play}`);
+    else io.print(`${dim("·")} ${x.play}  Not saved yet: it is saved at its next milestone if one is left, or now with gw save ${x.play}`);
   }
   return 0;
 }

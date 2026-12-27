@@ -23,6 +23,7 @@ import { loadApproval } from "./gates.ts";
 import { readFactorySecret } from "./integrity.ts";
 import { leaseExpiry, PlayBusyError, readLease, withPlayLease } from "./lease.ts";
 import { lessonsPage, lessonsPath, recordNextTime } from "./next-time.ts";
+import { playFileKind } from "./play-files.ts";
 import { indexPath, pullRequestBody, pullRequestTitle, writeIndexEntry } from "./play-card.ts";
 import { appendEvent, loadPlay, type PlayRef, playDirs, refString } from "./play.ts";
 import { hidePrivate } from "./private-data.ts";
@@ -61,12 +62,24 @@ interface Kept {
   body?: string;
   /** The branch that is checked out holds all of it. */
   onMain?: true;
+  /** Files in the play's folder that Greenware didn't write, from that folder: they stay there. */
+  stays?: string[];
   problem?: string;
   next?: string;
 }
 
+/** What gw knows of its own files on GitHub, so it never takes one for a change a person made there. */
+export interface Known {
+  /** Per file, the version GitHub took last; for a file plays share, this play's part of it. */
+  wrote: Record<string, string>;
+  /** Per file, every version gw ever sent or was about to, the newest last. "" is one gw took out. */
+  versions: Record<string, string[]>;
+  /** Written down before a push, and gone once GitHub has said yes: the connection may drop after GitHub took it. */
+  pending?: { commit: string; wrote: Record<string, string> };
+}
+
 /** What GitHub has of it. Written only by the process that sends (send-save.ts), so neither overwrites the other. */
-export interface Sent {
+export interface Sent extends Known {
   play: string;
   repository: string;
   at: string;
@@ -78,10 +91,6 @@ export interface Sent {
   onMain?: true;
   /** Files someone changed on GitHub: left there as they are, and out of the save. */
   left?: string[];
-  /** Per file, the version gw last put on GitHub; for a file plays share, this play's part of it. */
-  wrote: Record<string, string>;
-  /** The commits gw made on the play's branch. */
-  made: string[];
   /** Pushed, and its pull request isn't done yet. */
   sending?: true;
   problem?: string;
@@ -180,9 +189,11 @@ function readJson<T extends { play: string }>(path: string, play: string): T | n
 export const readKept = (f: Factory, ref: PlayRef): Kept | null => readJson<Kept>(keptPath(f, ref), refString(ref));
 
 /** What the repository that is chosen now has of the play. */
-export function readSent(f: Factory, ref: PlayRef, repository: string | undefined): Sent | null {
-  const s = readJson<Sent>(sentPath(f, ref), refString(ref));
-  return s && s.repository === repository ? s : null;
+export const readSent = (f: Factory, ref: PlayRef, repository: string | undefined): Sent | null => readSentAt(sentPath(f, ref), refString(ref), repository);
+
+export function readSentAt(path: string, play: string, repository: string | undefined): Sent | null {
+  const s = readJson<Sent>(path, play);
+  return s && s.repository === repository ? { ...s, wrote: s.wrote ?? {}, versions: s.versions ?? {} } : null;
 }
 
 const held = (f: Factory, ref: PlayRef): boolean => {
@@ -217,16 +228,40 @@ export function unsaved(f: Factory, client?: string): SaveRecord[] {
   });
 }
 
-const named = (paths: readonly string[]) => `${paths.slice(0, 3).map((x) => printable(x)).join(", ")}${paths.length > 3 ? ` and ${paths.length - 3} more` : ""}`;
+const named = (paths: readonly string[], most = 3) => `${paths.slice(0, most).map((x) => printable(x)).join(", ")}${paths.length > most ? ` and ${paths.length - most} more` : ""}`;
 export const leftLine = (left: readonly string[]): string => `someone changed ${named(left)} on GitHub, so gw left ${left.length === 1 ? "that file" : "those files"} as ${left.length === 1 ? "it is" : "they are"} there`;
 
 /** One line for a person: where the play is saved, or why it isn't yet. */
 export function saveLine(r: SaveRecord): string {
   const pr = r.pullRequest && `pull request ${r.pullRequest.url}${r.pullRequest.state === "open" ? "" : `, ${r.pullRequest.state}`}`;
-  if (r.problem) return `Not saved${r.to === "github" && r.commit ? " to GitHub" : ""} yet: ${r.problem}. ${r.commit ? "It is kept in git on this computer, and gw" : "The play goes on; gw"} tries again at its next milestone`;
+  // After its last milestone nothing saves a play but the person.
+  const finished = r.milestone === "done" || r.milestone === "retired";
+  const after = finished
+    ? `${r.commit ? "It is kept in git on this computer. " : ""}This play is finished, so gw doesn't try again by itself: gw save ${r.play}`
+    : `${r.commit ? "It is kept in git on this computer, and gw" : "The play goes on; gw"} tries again at its next milestone`;
+  if (r.problem) return `Not saved${r.to === "github" && r.commit ? " to GitHub" : ""} yet: ${r.problem}. ${after}`;
   if (r.waiting) return r.commit ? `Saved on this computer, and on its way to GitHub: ${pr ?? `${r.repository}, branch ${r.branch}`}` : "Being saved now";
   const where = pr ?? (r.onMain ? "in the main branch" : r.to === "github" ? `branch ${r.branch} in ${r.repository}` : `git branch ${r.branch} on this computer`);
   return `Saved: ${where}${r.left ? `. But ${leftLine(r.left)}` : ""}`;
+}
+
+/** What a person was told already, in .greenware/saves/told.json. Null when it can't be kept, so nothing is said over and over. */
+function untold(f: Factory, now: Record<string, string>): string[] | null {
+  const path = join(savesDir(f), "told.json");
+  let told: Record<string, string> = {};
+  try {
+    told = JSON.parse(readText(path) ?? "{}") as Record<string, string>;
+  } catch {
+    /* told again, at worst */
+  }
+  const news = Object.keys(now).filter((k) => told[k] !== now[k]);
+  if (!news.length) return [];
+  try {
+    writeJson(path, { ...told, ...now });
+  } catch {
+    return null; // a folder nothing can be written to: the inbox still lists what failed
+  }
+  return news;
 }
 
 /**
@@ -235,22 +270,28 @@ export function saveLine(r: SaveRecord): string {
  */
 export function newlyNotSent(f: Factory): string[] {
   if (f.config.saves?.to !== "github") return [];
-  const path = join(savesDir(f), "told.json");
-  let told: Record<string, string> = {};
-  try {
-    told = JSON.parse(readText(path) ?? "{}") as Record<string, string>;
-  } catch {
-    /* told again, at worst */
-  }
-  const news = unsaved(f).filter((r) => r.commit && told[r.play] !== `${r.commit} ${r.problem ?? r.left!.join()}`);
-  if (!news.length) return [];
-  try {
-    writeJson(path, { ...told, ...Object.fromEntries(news.map((r) => [r.play, `${r.commit} ${r.problem ?? r.left!.join()}`])) });
-  } catch {
-    return []; // a folder nothing can be written to: the inbox still lists them
-  }
-  return news.map((r) => `${r.play}  ${saveLine(r)}`);
+  const all = new Map(unsaved(f).filter((r) => r.commit).map((r) => [r.play, r]));
+  const news = untold(f, Object.fromEntries([...all].map(([play, r]) => [play, `${r.commit} ${r.problem ?? r.left!.join()}`])));
+  return (news ?? []).map((play) => `${play}  ${saveLine(all.get(play)!)}`);
 }
+
+/** Files in plays' folders that no save takes, because Greenware didn't write them. Each is named once. */
+export function newlyStaying(f: Factory): string[] {
+  if (!f.config.saves) return [];
+  const all = playDirs(f).flatMap((ref) => (readKept(f, ref)?.stays ?? []).map((x) => [`stays ${refString(ref)}/${x}`, refString(ref), x] as const));
+  const news = new Set(untold(f, Object.fromEntries(all.map(([key]) => [key, "named"]))) ?? []);
+  return [...new Set(all.map(([, play]) => play))].flatMap((play) => {
+    const files = all.filter(([key, p]) => p === play && news.has(key)).map(([, , x]) => x);
+    return files.length ? [`${play}  ${staysLine(files)}`] : [];
+  });
+}
+
+/** Notes files of plays' folders, from the factory's root, as named to a person already: at the question, before the yes. */
+export function namedStaying(f: Factory, paths: readonly string[]): void {
+  untold(f, Object.fromEntries(paths.map((x) => [`stays ${x.replace(/^plays\//, "")}`, "named"])));
+}
+
+export const staysLine = (files: readonly string[]): string => `Not saved, because Greenware didn't write ${files.length === 1 ? "it" : "them"}: ${named(files, 20)}. ${files.length === 1 ? "It stays" : "They stay"} in the play's folder`;
 
 // ---------------------------------------------------------------- the files
 
@@ -269,6 +310,20 @@ function walk(root: string, rel: string, files: string[], links: string[]): void
   else if (at?.isDirectory()) for (const name of readdirSync(join(root, rel)).sort()) if (!name.startsWith(".")) walk(root, `${rel}/${name}`, files, links);
 }
 
+/** What a play's folder holds: the files gw saves, and the ones it leaves because Greenware didn't write them. From the factory's root. */
+export function playFiles(git: FactoryGit, ref: PlayRef): { saved: string[]; stays: string[] } {
+  const dir = `plays/${refString(ref)}`;
+  const found: string[] = [];
+  walk(git.root, dir, found, found);
+  const of = (kind: ReturnType<typeof playFileKind>) => found.map((p) => p.slice(dir.length + 1)).filter((p) => playFileKind(p) === kind);
+  // One the person keeps out of git already is no news to them.
+  const loose = of("loose");
+  const rules = loose.length ? decided(git.root, loose.map((p) => `${dir}/${p}`), git.privateDir) : null;
+  return { saved: of("saved").map((p) => `${dir}/${p}`), stays: loose.filter((p) => !ignoredBy(rules, `${dir}/${p}`)) };
+}
+
+const ignoredBy = (rules: ReturnType<typeof decided>, path: string): boolean => Boolean(rules?.get(path) && !rules.get(path)!.pattern.startsWith("!"));
+
 /** The files under `paths` (from the factory's root) that .gitignore lets in. Throws on a link: it would take in a file from somewhere else. */
 export function gather(git: FactoryGit, paths: readonly string[]): SavedFile[] {
   const files: string[] = [];
@@ -282,7 +337,7 @@ export function gather(git: FactoryGit, paths: readonly string[]): SavedFile[] {
   if (!found.length) return [];
   const rules = decided(git.root, found, git.privateDir);
   if (!rules) throw new SaveProblem("git couldn't say which files .gitignore keeps out");
-  const kept = (path: string) => !rules.get(path) || rules.get(path)!.pattern.startsWith("!");
+  const kept = (path: string) => !ignoredBy(rules, path);
   const link = links.find(kept);
   if (link) throw new SaveProblem(`${printable(link)} ${NOT_ITS_OWN}`);
   return files.filter(kept).map((path) => ({ path, bytes: readFileSync(join(git.root, path)) }));
@@ -297,7 +352,7 @@ export function check(f: Factory, files: readonly SavedFile[], older: (path: str
   if (!refused.length) return ready;
   const [first, ...rest] = refused;
   const more = rest.length ? ` (${rest.length} more: ${rest.slice(0, 3).map((x) => printable(x.path)).join(", ")}${rest.length > 3 ? ", …" : ""})` : "";
-  throw new SaveProblem(`${printable(first!.path)} ${first!.why}, and gw doesn't put that in git${more}. Take it out of the ${/^isn't plain text|^is too large/.test(first!.why) ? "folder" : "file"}, or add the file to .gitignore${older(first!.path) ? ". The version of it that git has is an older one, from the last save" : ""}`);
+  throw new SaveProblem(`${printable(first!.path)} ${first!.why}, and gw doesn't put that in git${more}. ${/in its name$/.test(first!.why) ? "Rename it" : `Take it out of the ${/^isn't plain text|^is too large/.test(first!.why) ? "folder" : "file"}`}, or add the file to .gitignore${older(first!.path) ? ". The version of it that git has is an older one, from the last save" : ""}`);
 }
 
 /** Lines of answers.jsonl, or recipes of audience-recipes.json, each as one text, split into this play's and everyone else's. */
@@ -328,10 +383,10 @@ function recipesIn(text: string): string[] {
 /** The client's files that every play adds to at Gate B, each with the page gw writes from it. */
 export const sharedFiles = () => [["answers.jsonl", "answers.md"], [RECIPES_FILE, AUDIENCES_MD]] as const; // asked for when used: these modules import each other
 
-/** The play's own files: its folder, its page in the index and, once accepted at Gate B, its lessons as they were accepted. */
+/** The play's own files: those of its folder that Greenware writes, its page in the index and, once accepted at Gate B, its lessons as they were accepted. */
 function ownFiles(f: Factory, git: FactoryGit, ref: PlayRef): SavedFile[] {
   const lessons = lessonsPage(f, ref);
-  return [...gather(git, [`plays/${refString(ref)}`, indexPath(ref)]), ...(lessons ? [{ path: lessonsPath(ref), bytes: Buffer.from(lessons) }] : [])];
+  return [...gather(git, [...playFiles(git, ref).saved, indexPath(ref)]), ...(lessons ? [{ path: lessonsPath(ref), bytes: Buffer.from(lessons) }] : [])];
 }
 
 // ---------------------------------------------------------------- one commit on this computer
@@ -458,10 +513,12 @@ function saveHeld(f: Factory, ref: PlayRef, milestone: Milestone, settings: Save
     const known = settings.repository ? readSent(f, ref, settings.repository) : null;
     writeIndexEntry(f, ref, known?.pullRequest?.url);
     const g = (git = new FactoryGit(f.root));
+    const { stays } = playFiles(g, ref);
+    if (stays.length) rec.stays = stays;
     if (settings.to === "github") {
       if (!settings.repository) throw new SaveProblem("no repository is chosen", "gw save --to github --repo <owner/name>");
       if (!settings.chosenHere) throw new SaveProblem(`factory.yaml names ${settings.repository}, and nobody chose it on this computer`, `gw save --to github --repo ${settings.repository}`);
-      const files = check(f, [...ownFiles(f, g, ref), ...sharedParts(g, ref)], (path) => known?.wrote[path] !== undefined);
+      const files = check(f, [...ownFiles(f, g, ref), ...sharedParts(g, ref)], (path) => Boolean(known?.versions[path]?.length));
       const name = `refs/greenware/saves/${refString(ref)}`;
       rec.message = messageFor(f, ref, milestone);
       const commit = commitTree(g, treeOf(g, files), [], rec.message);
@@ -504,9 +561,19 @@ function sharedHere(f: Factory, git: FactoryGit, ref: PlayRef, start: string | n
   });
 }
 
-/** Writes that a play the first commit holds is in the main branch already: that is its first save. */
-export function recordFirst(f: Factory, ref: PlayRef, commit: string, repository?: string): void {
-  writeJson(keptPath(f, ref), { play: refString(ref), milestone: milestoneOf(f, loadPlay(f, ref)), at: nowIso(), to: repository ? "github" : "computer", branch: playBranch(ref), commit, onMain: true, ...(repository ? { repository } : {}) } satisfies Kept);
+/** Writes that a play the first commit holds is in the main branch already: that is its first save, of the milestone it had then. */
+export function recordFirst(f: Factory, ref: PlayRef, first: { commit: string; milestone: Milestone; stays: string[] }, repository?: string): void {
+  writeJson(keptPath(f, ref), { play: refString(ref), milestone: first.milestone, at: nowIso(), to: repository ? "github" : "computer", branch: playBranch(ref), commit: first.commit, onMain: true, ...(first.stays.length ? { stays: first.stays } : {}), ...(repository ? { repository } : {}) } satisfies Kept);
+}
+
+/** A play that passed a milestone while gw asked where to save: what the first commit holds is from before, and says so. */
+export function noteMissedMilestone(f: Factory, ref: PlayRef, commit: string): void {
+  const kept = readKept(f, ref);
+  if (kept?.commit !== commit) return; // saved again since, on its own
+  const now = milestoneOf(f, loadPlay(f, ref));
+  if (now === kept.milestone) return;
+  const { commit: _, onMain: __, ...rec } = kept;
+  writeJson(keptPath(f, ref), { ...rec, milestone: now, problem: `it was sent as it was before "${MILESTONE_WORDS[now]}", which happened while gw was asking`, next: `gw save ${refString(ref)}` } satisfies Kept);
 }
 
 /** The factory with the choice as factory.yaml has it now: a Herdr driver may have loaded it before the person chose. */

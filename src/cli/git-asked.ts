@@ -3,7 +3,8 @@ import { spawnSync } from "node:child_process";
 
 /** git in `cwd`, without the person's own ignore file: a teammate's clone doesn't have it. Null when git can't answer. */
 export function git(cwd: string, args: string[], opts: { input?: string; gitDir?: string } = {}): string | null {
-  const { GIT_DIR: _, GIT_WORK_TREE: __, GIT_INDEX_FILE: ___, ...env } = process.env;
+  const { GIT_DIR: _, GIT_WORK_TREE: __, GIT_INDEX_FILE: ___, ...own } = process.env;
+  const env = { ...own, GIT_NO_REPLACE_OBJECTS: "1" };
   const r = spawnSync("git", ["-c", "core.excludesFile=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", ...args], {
     cwd,
     input: opts.input,

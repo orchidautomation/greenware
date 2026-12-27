@@ -28,9 +28,15 @@ Send it? [y/N] y
 ✓ Each has its own branch, and a draft pull request from Gate A on. You merge it
 ```
 
-Nothing is sent, and nothing is chosen, until you say yes. Without a terminal (an agent running it for you, say), `gw` prints the same lines and stops; the same command with `--confirm` is the yes. If the repository isn't there yet, add `--create` and `gw` makes it, private. Plays already there when you choose are saved at their next milestone, or all at once with `gw save --all`.
+Nothing is sent, and nothing is chosen, until you say yes. Close the terminal at the question and nothing has changed on GitHub or in `factory.yaml`. Without a terminal (an agent running it for you, say), `gw` prints the same lines and stops; the same command with `--confirm` is the yes. If the repository isn't there yet, add `--create`: `gw` makes it, private, after your yes. Plays already there when you choose are saved at their next milestone, or all at once with `gw save --all`. A finished play has no next milestone, so save it with `gw save --all` or `gw save <client>/<play>`.
 
 **What goes to GitHub is only what `gw` puts there:** the files Greenware writes (`factory.yaml`, `.gitignore`, the guide for agents, your blueprints, each client's context, standards, decisions and answers, and the plays), in commits `gw` makes for GitHub. Other files in the folder stay on this computer. So does the folder's own git history, because an old commit can hold a file you have since deleted.
+
+In a play's folder that is a fixed list of names: `spec.md`, `plan.md`, `approvals/A.json` and the others [listed below](#put-your-factory-in-a-private-repo-yourself). A file you put there yourself stays, whatever is in it. You see its name before you say yes, and `gw` says it once for each file you add later:
+
+```text
+acme/lookalikes-01  Not saved, because Greenware didn't write it: salary-talk.md. It stays in the play's folder
+```
 
 ### What happens at each milestone
 
@@ -70,6 +76,8 @@ $ gw save acme/lookalikes-01
 ✓ acme/lookalikes-01  Saved: pull request https://github.com/acme-gtm/factory/pull/2. But someone changed plays/acme/lookalikes-01/spec.md on GitHub, so gw left that file as it is there
 ```
 
+`gw` knows its own files from a person's by what it wrote down before each push, so a connection that drops halfway doesn't confuse the two. If a colleague adds commits to a play's branch, or you squash-merge it, the next save builds on that and never puts an older version back.
+
 Your copy here doesn't change either. Compare the two: once both hold the same text, `gw` saves that file again. A play someone removed from GitHub whole isn't put back until you run `gw save <client>/<play>` for it.
 
 A client's own files (`CLAUDE.md`, standards, decisions), `factory.yaml` and blueprints are yours to change, so no milestone sends them. `gw save --files` puts them in one pull request of their own. Drafts you haven't taken yet (`*.proposed.*`, `blueprint.draft.md`, `scrub-report.md`) are left out.
@@ -107,13 +115,14 @@ Choices, corrections and problems go to `clients/<id>/lessons/<play>.md`, one fi
 ### What it refuses
 
 - **Private data.** Every file is checked before each commit for logins, keys and the signing secret, and for lists of people (emails, phone numbers, LinkedIn profiles) or companies, with the same rules `gw doctor` uses. One bad file stops that save, and `gw` names it. The exceptions are the files that must [name the people a play reaches or leaves out](#what-the-committed-records-leave-out): `plan.md`, `prereqs.json`, `setup.json` and `audiences.json`, and the client's `workspace.json` and `audience-recipes.json`. They are sent with those names in them, which is one more reason to keep the repository private. If git has an older version of that file from an earlier save, `gw` says so.
-- **Files it can't read.** A PDF, a picture or a document can hold a contact list nobody can check, so one in a play's folder stops the save too. Move it out, or add it to `.gitignore`.
-- **A repository that isn't private.** `gw` asks GitHub before every push. If it is public, open to a whole organization, moved to another name, or GitHub doesn't say, nothing is sent.
+- **A name that says too much.** File and folder names go through the same check as what is in the files: a client folder named after an email address or a key stops the save. Rename it.
+- **Files it can't read.** One of Greenware's own files that isn't plain text any more (a PDF saved as `ops.md`, say) can hold a contact list nobody can check, so it stops the save too.
+- **A repository that isn't private.** `gw` asks GitHub when a save starts and again right before the push. If it is public, open to a whole organization, moved to another name, or GitHub doesn't say, nothing is sent.
 - **A repository you didn't choose on this computer.** `factory.yaml` holds the choice, but a factory copied from someone else can't send your plays anywhere until you run `gw save --to github` yourself.
 - **Anything planted in the folder's git settings.** For these saves `gw` runs git in a private folder of its own, which never reads the factory's `.git/config`: no hook, filter, credential helper, include or remote in it can run or redirect anything.
 - **Replacing work.** `gw` never force-pushes, and never undoes [a change made on GitHub](#a-change-made-on-github-stays). Commits a colleague adds to a play's branch are kept.
 
-A save that fails never stops the play. `gw inbox` lists it as `unsaved` with the reason, and `gw` tries again at the next milestone, or when you run `gw save <client>/<play>`. [Every reason and its fix](/reference/troubleshooting#not-saved-yet-a-play-isnt-in-git-or-on-github).
+A save that fails never stops the play. `gw inbox` lists it as `unsaved` with the reason, and `gw` tries again at the next milestone, or when you run `gw save <client>/<play>`. A finished play has no next milestone, so there only `gw save <client>/<play>` tries again. [Every reason and its fix](/reference/troubleshooting#not-saved-yet-a-play-isnt-in-git-or-on-github).
 
 ## Put your factory in a private repo yourself
 

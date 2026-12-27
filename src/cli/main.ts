@@ -14,7 +14,7 @@ import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { oneLine } from "../core/reasons.ts";
-import { newlyNotSent, offerOnce } from "../core/record-git.ts";
+import { newlyNotSent, newlyStaying, offerOnce } from "../core/record-git.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
@@ -2560,7 +2560,9 @@ function reportError(e: unknown, io: Io): number {
 function tellNotSent(argv: string[]): void {
   if (process.env.GW_STAGE || process.env.GW_PLAY || !argv[0] || /^(?:-|help$|init$|clay|save$|version$|update$)/.test(argv[0]) || argv.includes("--hook")) return;
   try {
-    for (const l of newlyNotSent(loadFactory())) console.error(yellow(`! ${l}`));
+    const f = loadFactory();
+    for (const l of newlyNotSent(f)) console.error(yellow(`! ${l}`));
+    for (const l of newlyStaying(f)) console.error(dim(`· ${l}`));
   } catch {
     /* no factory here, or one that can't be read: the command has said so */
   }

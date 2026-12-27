@@ -1280,3 +1280,18 @@ export const BenchResults = z.object({
   ),
 });
 export type BenchResults = z.infer<typeof BenchResults>;
+
+const KeptLesson = z.object({ n: z.number().int().positive(), line: z.string().min(1) });
+/** plays/<client>/<play>/next-time.json: what approving Gate B accepted for the client's later plays, signed by gw. */
+export const NextTimeRecord = z.object({
+  play: z.string().min(1),
+  by: z.string(),
+  at: z.string().min(1),
+  lessons: z.array(KeptLesson),
+  /** Lessons a person took out of the markdown. They aren't written again. */
+  withdrawn: z.array(KeptLesson),
+  /** The other files that keep something from this play, as the markdown lists them. */
+  pointers: z.array(z.string()),
+  mac: z.string().min(1),
+});
+export type NextTimeRecord = z.infer<typeof NextTimeRecord>;

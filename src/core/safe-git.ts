@@ -151,7 +151,7 @@ export class FactoryGit {
   }
 
   private env(): NodeJS.ProcessEnv {
-    return { ...cleanEnv(), GIT_DIR: this.home, GIT_WORK_TREE: this.root, GIT_OBJECT_DIRECTORY: join(this.at.common, "objects"), GIT_INDEX_FILE: join(this.home, "index"), GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0" };
+    return { ...cleanEnv(), GIT_DIR: this.home, GIT_WORK_TREE: this.root, GIT_OBJECT_DIRECTORY: join(this.at.common, "objects"), GIT_INDEX_FILE: join(this.home, "index"), GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1" };
   }
 
   /** git in gw's private folder, on the factory's objects and branches. */
