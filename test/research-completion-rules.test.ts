@@ -176,7 +176,7 @@ describe("completed", () => {
 
   test("a verdict is checked when given, for the choice only; without one it is computed in silence", () => {
     const near = { chosen: "audseg_us", reason: "close" };
-    const wrong = ['audiences.json: source calls audseg_us ("US companies") "reuse", but its saved filter makes it "remix" (missing: industry Equal "Software"). Choose it knowing that and leave verdict out, or choose another'];
+    const wrong = ['audiences.json: source calls audseg_us ("US companies") "reuse", but its saved filter makes it "remix" (missing: industry equals a value kept on this machine). Choose it knowing that and leave verdict out, or choose another'];
     expect(refused(source({ ...near, candidates: [{ id: "audseg_us", verdict: "Reuse" }] }))).toEqual(wrong);
     expect(refused(source({ ...near, verdict: "reuse" }))).toEqual(wrong);
     for (const over of [{}, { candidates: ["audseg_us"] }, { verdict: "remix" }, { candidates: [{ id: "audseg_us", verdict: "close" }] }, { candidates: [{ id: "audseg_exact", verdict: "remix" }] }]) {
@@ -188,7 +188,7 @@ describe("completed", () => {
     const facts = inventory([saved("audseg_us", "US companies", and(US), 21400)]);
     const dir = folder(source({ chosen: "audseg_us", reason: "the workflow filters industry itself" }));
     expect(complete(dir, facts)).toEqual([]);
-    const row = '- **chosen** 1. remix US companies (audseg_us) 21,400 (+16,600 vs expected) · missing: industry Equal "Software" · why: the workflow filters industry itself\n';
+    const row = '- **chosen** 1. remix US companies (audseg_us) 21,400 (+16,600 vs expected) · missing: industry equals a value kept on this machine · why: the workflow filters industry itself\n';
     expect(read(dir, "research.md")).toContain(row);
     expect(validate(dir, facts)).toEqual([]);
     const once = read(dir, "research.md");
