@@ -1,6 +1,6 @@
 import catalog from "../clay/action-catalog.json" with { type: "json" };
 import { nodeKind as itemKind } from "./contract-plan.ts";
-import { CLASSES, compareNumbers, keyWords, type Numbers, type Reading, type Said, saidNumbers } from "./numbers.ts";
+import { CLASSES, compareNumbers, type Edited, keyWords, type Numbers, type Reading, type Said, saidNumbers } from "./numbers.ts";
 import { CONNECTIONS } from "./open-settings.ts";
 import { describeDifference, nodeKind, planRows, stepKey } from "./plan-graph.ts";
 import { actionOf, actionsIn, appsIn, appName, callsOf, fold, GUARDS, HOLDS, type PlanSends, type PlanStep, tokens } from "./plan-sends.ts";
@@ -51,8 +51,8 @@ export interface PlannedStep {
   functions: string[];
   /** The numbers its name and its sentence say. */
   numbers: Said[];
-  /** The numbers golive.md, approved with it, starts from and goes to. */
-  approved?: number[];
+  /** What golive.md, approved with it, sets to one number in the draft and to another once live. */
+  approved?: Edited[];
   /** Where it goes. `other`: on the default route, null when the plan doesn't say which. */
   goes: { key: string; other: boolean | null }[];
   /** A trigger starts it, or nothing leads to it. */
@@ -69,9 +69,8 @@ export interface BuiltStep {
   tools: string[];
   /** Where it sends, by its inputs; ELSEWHERE for one the draft doesn't fix. */
   to: Record<string, string>;
-  /** Its fixed numbers, and every number that stands anywhere in its settings. Neither when its settings weren't read. */
+  /** Its fixed numbers. Not there when its settings weren't read. */
   numbers?: Reading[];
-  anywhere?: number[];
   /** What it sends or saves, one input each: `email from {{email}}`. */
   holds?: string[];
   /** `nothing` only of a step that was read and judged. */
@@ -221,13 +220,14 @@ const idLike = (v: string) => /^[\w-]*\d[\w-]*$/.test(v) || /^\d+$/.test(v);
 const hosts = (s: string) => [...s.matchAll(/https?:\/\/([^\s/"'`<>)]+)/gi)].map((m) => m[1]!.toLowerCase());
 const emails = (s: string) => [...s.matchAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g)].map((m) => m[0].toLowerCase());
 
-/** The places of one sort that a sentence names: `campaign 4417`, `#ae-lookalikes`, a web address, an email address. */
-function placesIn(text: string, sort: string): string[] {
+/** The places of one sort that a sentence names, each time it does: `campaign 4417`, `#ae-lookalikes`, a web address, an email address. */
+function namesOf(text: string, sort: string): string[] {
   if (sort === "address") return hosts(text);
   if (sort === "mail") return emails(text);
   const word = new RegExp(`\\b${sort}s?\\s+(?:ids?\\s+|named\\s+|called\\s+)?(?:"([^"]+)"|\`([^\`]+)\`|\\(?([A-Za-z]*\\d[\\w-]*)\\)?)`, "gi");
-  return [...new Set([...[...text.matchAll(word)].map((m) => (m[1] ?? m[2] ?? m[3])!), ...(sort === "channel" ? [...text.matchAll(/(?<![\w&])#[a-z][\w-]*/gi)].map((m) => m[0]) : [])])];
+  return [...[...text.matchAll(word)].map((m) => (m[1] ?? m[2] ?? m[3])!), ...(sort === "channel" ? [...text.matchAll(/(?<![\w&])#[a-z][\w-]*/gi)].map((m) => m[0]) : [])];
 }
+const placesIn = (text: string, sort: string): string[] => [...new Set(namesOf(text, sort))];
 /** What sort of place an input holds, by its name; null when it holds none. */
 export function placeSort(key: string): string | null {
   const words = keyWords(key);
@@ -296,9 +296,24 @@ const unnamed = (p: PlannedStep, b: BuiltStep): string[] =>
 
 /** Steps whose work is a text: a number the plan names stands in that text or nowhere, and texts aren't compared. */
 const TEXTS = new Set(["code", "agent"]);
-function numbersOf(p: PlannedStep, b: BuiltStep): Numbers | null {
+/**
+ * The plan's numbers against the step's. One that names a place ("campaign 4417") is no setting: it is compared as the
+ * place it is, so it counts here only when no input of that sort has it and nothing above says so.
+ */
+function numbersOf(p: PlannedStep, b: BuiltStep, places: readonly Placed[]): Numbers | null {
   if (!b.numbers) return null;
-  const n = compareNumbers(p.numbers, b.numbers, b.anywhere ?? [], p.approved);
+  const whole = `${p.name}. ${p.whole ?? ""}`;
+  const said = [...p.numbers];
+  for (const [key, value] of Object.entries(b.to)) {
+    const sort = placeSort(key) ?? key;
+    const told = places.filter((x) => x.key === keyWords(key) && x.planned !== null).flatMap((x) => x.planned!.split(", "));
+    // Each time it stands there as that place, and no other time: "campaign 3, at most 3 leads" still limits.
+    for (const name of namesOf(whole, sort)) {
+      const at = name === value || told.includes(name) ? said.findIndex((s) => !s.unit && !s.percent && String(s.value) === name) : -1;
+      if (at >= 0) said.splice(at, 1);
+    }
+  }
+  const n = compareNumbers(said, b.numbers, p.approved);
   return TEXTS.has(nodeKind(b.type) ?? "") || b.tools.some((t) => t === "message" || t === "rep_task") ? { ...n, missing: [] } : n;
 }
 
@@ -373,7 +388,7 @@ export function matchSteps(planned: readonly PlannedStep[], built: BuiltSteps): 
     const [plan, step] = [ps[0]!, bs[0]!];
     const places = step.does === "outside" || step.does === "unknown" ? placesOf(plan, step) : [];
     const what = [...differs(plan, step), ...places.filter((x) => x.is === "other").map((x): [string, string] => [`${x.key} ${x.planned}`, `${x.key} ${x.value}`])];
-    out.pairs.push({ plan, step, places, unnamed: what.length ? [] : unnamed(plan, step), numbers: numbersOf(plan, step) });
+    out.pairs.push({ plan, step, places, unnamed: what.length ? [] : unnamed(plan, step), numbers: numbersOf(plan, step, places) });
     if (what.length) out.changed.push({ plan, step, planned: what.map((x) => x[0]).join(" and "), built: what.map((x) => x[1]).join(" and ") });
   }
   out.moved = movedSteps(planned, built, out.pairs);

@@ -20,6 +20,8 @@ import { primitiveNodes } from "../src/core/standard-constraints.ts";
 import { type BuiltStart, builtPace, often, plannedPace, plannedStarts } from "../src/core/trigger-match.ts";
 
 const [SLACK, SMARTLEAD] = ["ad402586-6ea0-418c-8f42-3eae964728e9", "6e7ab2da-0d97-49ab-ba78-a6b2f3bf2029"];
+/** Package ids as Clay writes them: digits stand alone in them, a 3 among them. */
+const PEOPLE = "3f1c9b52-3-4d70-8a3e-45-0c7d3e9a1b20";
 const AUDIENCES = "b1ab3d5d-b0db-4b30-9251-3f32d8b103c1";
 const lit = (value: unknown) => ({ type: "static", value });
 const uses = (actionPackageId: string, actionKey: string, inputs: object = {}) => ({ nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId, actionKey, inputMappingConfig: inputs }] });
@@ -71,14 +73,14 @@ const draftOf = (rows: Rows, start: string[] = [Object.keys(rows)[0]!]) => ({
 
 const FACTS: DraftFacts = { switches: [], readOnly: [], client: "acme", play: "gen", twin: true, read: () => undefined };
 const { facts: SAVED } = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "gate-block", "small.B.json"), "utf8")) as { facts: GateBFacts };
-function gate(plan: string, draft: ReturnType<typeof draftOf>, reason = "a tidier way to do it", start: BuiltStart[] = [weekly()], declared = [{ name: "closed-won", type: "audience_scheduled" }]) {
+function gate(plan: string, draft: ReturnType<typeof draftOf>, reason = "a tidier way to do it", start: BuiltStart[] = [weekly()], declared = [{ name: "closed-won", type: "audience_scheduled" }], over: Partial<GateBFacts> = {}) {
   const live = liveSteps(draft, FACTS, [])!;
   const steps: DraftSteps = { unknownRuns: 0, steps: live.map((x) => ({ id: x.id, name: x.name.replace(/\s+/g, " ").trim().slice(0, 100), why: x.why, live: x.live, ...(x.writes ? { writes: true as const } : {}), ...(x.audiences ? { audiences: true as const } : {}) })) };
   const differences = graphDifferences(parsePlanNodeTable(plan)!, builtGraph(draft)!).map((d) => differenceLine(d, reason));
   const facts = structuredClone(SAVED);
   Object.assign(facts, { planned: plannedSteps({ plan, sends: planSends({ plan, functions: new Map([["t_known", "known_customers"]]), twin: true }), functions: new Map([["t_known", "known_customers"]]), twin: true }), built: builtNow(draft as never, live),
     starts: { planned: plannedStarts({ declared, sentences: primitiveNodes(plan).map((x) => x.text).filter((x) => x.startsWith("Trigger")), rows: ["audience_scheduled"], sources: [SEEDS] }), built: start },
-    measured: { total: 14, perMonth: 462, volume: 33 }, people: [], cost: { measured: "14 credits (5 data + 9 action), the mean of 3 completed test runs; about 462 credits a month at the plan's 33 runs a month", spent: "42 of 500 credits", others: null, signals: [] } });
+    measured: { total: 14, perMonth: 462, volume: 33 }, people: [], cost: { measured: "14 credits (5 data + 9 action), the mean of 3 completed test runs; about 462 credits a month at the plan's 33 runs a month", spent: "42 of 500 credits", others: null, signals: [] }, ...over });
   facts.report.goLive = { ...facts.report.goLive!, triggers: start.map((b) => ({ id: b.id, type: b.type, audience: b.on?.label ?? null, schedule: b.schedule ? JSON.stringify(b.schedule) : null, batch: null, endDate: null })) };
   Object.assign(facts.report, { planGraph: { source: "table", differences }, draftSteps: steps, builtSteps: draft.nodes.slice(1).map((n) => n.name) });
   const block = buildGateBlock(facts);
@@ -262,7 +264,9 @@ describe("fixed numbers", () => {
   const rows = sound();
   // A step for each way a number stands in Clay's settings, whatever the setting is called.
   Object.assign(rows, {
-    find: { ...rows.find, says: "Tool (clay_action) find-people: find buyers by persona, max 3, scoring at least 70%, seen in the last 45 days.", body: uses("pkg_clay", "find-people", { limit: lit(3), howSure: lit("0.7"), lookback: lit("45 days"), job_titles: lit(["VP Product"]) }) },
+    find: { ...rows.find, says: "Tool (clay_action) find-people: find buyers by persona, max 3.", body: uses(PEOPLE, "find-people", { limit: lit(3), job_titles: lit(["VP Product"]) }) },
+    keepOut: { ...rows.keepOut, says: "Tool (clay_function): known_customers, t_known, marks who is a customer when at least 70% sure.", body: { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_known", inputMappingConfig: { howSure: lit("0.7") } }] } },
+    save: { ...rows.save, says: "Write to Audiences: contacted, seen in the last 45 days.", body: uses(AUDIENCES, "upsert-audiences-record", { lookback: lit("45 days") }) },
     each: { ...rows.each, says: "Map: Per buyer, 5 at a time.", body: { nodeType: "map", mapConfig: { n: 5 } } },
     wait: { ...rows.wait, says: "Delay: A day's pause, 48 hours.", body: { nodeType: "delay", delay: 2, delayUnit: "days" } },
     post: { ...rows.post, says: "Tool (clay_action) send-message-to-channel-botname (Slack): post at most 1,500 buyers to #ae-lookalikes.", body: uses(SLACK, "send-message-to-channel-botname", { targetSlackChannel: lit("#ae-lookalikes"), options: lit('{"most": 1500}') }) },
@@ -272,7 +276,7 @@ describe("fixed numbers", () => {
   const plan = planOf(rows);
   const at = (id: Id, find: string, to: string) => change(rows, (x) => { const was = JSON.stringify(x[id]!.body); const now = was.replace(find, () => to); expect(now).not.toBe(was); x[id]!.body = JSON.parse(now); });
   const NUMBERS: [Id, string, string, string][] = [
-    ["find", '{"type":"static","value":3}', '{"type":"static","value":300}', "limit 300"], ["find", '"0.7"', '"0.07"', "how sure 0.07"], ["find", '"45 days"', '"45 weeks"', "lookback 45 weeks"],
+    ["find", '{"type":"static","value":3}', '{"type":"static","value":300}', "limit 300"], ["keepOut", '"0.7"', '"0.07"', "how sure 0.07"], ["save", '"45 days"', '"45 weeks"', "lookback 45 weeks"],
     ["each", '"n":5', '"n":500', "n 500"], ["wait", '"delay":2', '"delay":20', "delay 20 days"], ["wait", '"days"', '"minutes"', "delay 2 minutes"],
     ["post", "1500", "150000", "most 150000"], ["fit", '"value":70', '"value":7', "fit 7"],
   ];
@@ -286,15 +290,64 @@ describe("fixed numbers", () => {
     told(gate(plan, draftOf(at("find", '"limit":{"type":"static","value":3},', ""))), rows.find.name, /Planned: 3\. Built: no such fixed number/);
     told(gate(plan, draftOf(at("find", '{"type":"static","value":3}', '{"type":"reference","expression":"{{most}}"}'))), rows.find.name, /Planned: 3\. Built: no such fixed number/);
     told(gate(plan, draftOf(at("fit", '"value":70', '"value":"{{bar}}"'))), rows.fit.name, /Planned: 70/);
-    for (const key of ["limit", "maxResults", "howMany", "x", "per_seed_cap"]) told(gate(plan, draftOf(change(rows, (x) => { x.save!.body = uses(AUDIENCES, "upsert-audiences-record", { [key]: lit(2500) }); }))), rows.save.name, /Built: .*2500; the plan names no number/);
+    for (const key of ["limit", "maxResults", "howMany", "x", "per_seed_cap", "max rows per table", "maxItemsPerList"]) told(gate(plan, draftOf(change(rows, (x) => { x.save!.body = uses(AUDIENCES, "upsert-audiences-record", { [key]: lit(2500) }); }))), rows.save.name, /Built: .*2500\. The plan's words/);
+    told(gate(plan, draftOf(change(rows, (x) => { x.enroll!.body = uses(SMARTLEAD, "add-lead-to-campaign", { campaign_id: lit("4417"), limit: lit(2500) }); }))), rows.enroll.name, /Built: limit 2500; the plan names no number/);
+  });
+  test("a number in Clay's ids, keys and references is nobody's limit, whatever the plan's number is", () => {
+    const says = "Tool (clay_action) add-lead-to-campaign (Smartlead): adds each buyer to campaign 4417, at most 3 leads per company.";
+    const limited = planOf(change(rows, (x) => { x.enroll!.says = says; }));
+    const as = (inputs: object) => gate(limited, draftOf(change(rows, (x) => { x.enroll!.body = uses(SMARTLEAD, "add-lead-to-campaign", { campaign_id: lit("4417"), ...inputs }); })));
+    quiet(as({ max_leads_per_company: lit(3) }));
+    for (const inputs of [{}, { list_id: lit("3") }, { listId: lit(3) }, { "customFields|cf_3": { type: "reference", expression: "{{steps.3.email}}" } }, { segment: lit(3) }, { appAccountId: lit("3f1c9b52-3-4d70-8a3e-3-0c7d3e9a1b20") }]) {
+      const g = as(inputs);
+      told(g, rows.enroll.name, /Planned: 3\. Built: no such fixed number/);
+      expect(g.first.filter((l) => l.severity === "warn")).toHaveLength(1);
+    }
+    // Every number a package id can hold as one of its own.
+    for (const n of [3, 45]) {
+      const g = gate(planOf(change(rows, (x) => { x.find!.says = `Tool (clay_action) find-people: find buyers by persona, max ${n}.`; })), draftOf(at("find", '"limit":{"type":"static","value":3},', "")));
+      told(g, rows.find.name, new RegExp(`Planned: ${n}\\. Built: no such fixed number`));
+    }
+  });
+  test("with several numbers on either side no match is claimed: each built one stands beside the plan's words", () => {
+    const says = "Tool (clay_action) add-lead-to-campaign (Smartlead): enroll the buyer in campaign 4417, at most 3 leads per company and 40 a day.";
+    const two = planOf(change(rows, (x) => { x.enroll!.says = says; }));
+    const as = (company: number, day: number) => gate(two, draftOf(change(rows, (x) => { x.enroll!.body = uses(SMARTLEAD, "add-lead-to-campaign", { campaign_id: lit("4417"), per_company: lit(company), daily: lit(day) }); })));
+    for (const [company, day] of [[3, 40], [40, 3]] as const) told(as(company, day), rows.enroll.name, new RegExp(`Built: per company ${company}, daily ${day}\\. Greenware can't tell which of the plan's numbers each one is\\. The plan's words: .*at most 3 leads per company and 40 a day`));
+    told(as(300, 40), rows.enroll.name, /Planned: 3\. Built: per company 300, daily 40/);
+    // One number that the plan names twice over says no more.
+    told(gate(two, draftOf(change(rows, (x) => { x.enroll!.body = uses(SMARTLEAD, "add-lead-to-campaign", { campaign_id: lit("4417"), n: lit(40) }); }))), rows.enroll.name, /Planned: 3\. Built: n 40/);
+  });
+  test.each(["1e3", "3 per company", "50-200", "10+", "{{3}}", "three", "unlimited", "at most 3", "3x"])("%s isn't read as a number and could be one, so it is shown", (value) => {
+    told(gate(plan, draftOf(at("find", '{"type":"static","value":3}', JSON.stringify(lit(value))))), rows.find.name, new RegExp(`Planned: 3\\. Built: limit "${value.replace(/[{}+]/g, "\\$&")}"`));
+    told(gate(plan, draftOf(change(rows, (x) => { x.enroll!.body = uses(SMARTLEAD, "add-lead-to-campaign", { campaign_id: lit("4417"), limit: lit(value) }); }))), rows.enroll.name, /Built: limit ".+"; the plan names no number/);
+  });
+  test("a long number is said without its digits", () => {
+    const g = gate(plan, draftOf(change(rows, (x) => { x.enroll!.body = uses(SMARTLEAD, "add-lead-to-campaign", { campaign_id: lit("4417"), from: lit("+1 415 555 0100 22") }); })));
+    told(g, rows.enroll.name, /from a value of 13 digits/);
+    expect(g.text(g.first)).not.toContain("555");
+  });
+  test("a number that names the step's place is told once, as the place", () => {
+    const g = gate(plan, draftOf(at("enroll", '"4417"', '"4411"')));
+    expect(g.first.filter((l) => l.severity === "warn").map((l) => l.text)).toEqual([expect.stringMatching(/^Not as you approved it: "Enroll"\. Planned: .*campaign id 4417\. Built: .*campaign id 4411/)]);
   });
   test("more than two steps with other numbers share one marked line, each with its own under it", () => {
     const g = gate(plan, draftOf(change(rows, (x) => { for (const [id, find, to] of [NUMBERS[0]!, NUMBERS[3]!, NUMBERS[7]!]) x[id]!.body = JSON.parse(JSON.stringify(x[id]!.body).replace(find, to)); })));
-    expect(g.first.filter((l) => l.severity === "warn")).toHaveLength(1);
-    for (const id of ["find", "each", "fit"] as const) expect(gateWarnings(g.block).join("\n")).toMatch(new RegExp(`^"${rows[id].name}": Planned: .*Built: `, "m"));
+    expect(g.first.map((l) => l.text)).toEqual([`Check the numbers of 3 steps against the plan: a planned number isn't in "${rows.find.name}", "${rows.fit.name}", "${rows.each.name}". Each is below, against the plan`]);
+    for (const id of ["find", "each", "fit"] as const) expect(gateWarnings(g.block).join("\n")).toMatch(new RegExp(`^Numbers to check: "${rows[id].name}": Planned: .*Built: .*The plan's words: `, "m"));
+  });
+  test("a changed limit stands before settings that the plan says nothing of", () => {
+    const busy = (x: Rows) => { for (const id of ["post", "enroll", "keepOut", "save"] as const) ((x[id]!.body as { tools: { inputMappingConfig: Record<string, unknown> }[] }).tools[0]!.inputMappingConfig).timeoutSeconds = lit(90); };
+    const marks = (by: (x: Rows) => void) => gate(plan, draftOf(change(rows, by))).first.filter((l) => l.severity === "warn").map((l) => l.text);
+    const both = marks((x) => { busy(x); x.find!.body = uses(PEOPLE, "find-people", { limit: lit(300) }); });
+    expect(both).toHaveLength(2);
+    expect(both[0]).toMatch(/^Check the numbers of "Find buyers"\. Planned: 3\. Built: limit 300\./);
+    expect(both[1]).toMatch(/^Check the numbers of 4 steps against the plan: /);
+    expect(both[1]).not.toContain("Find buyers");
+    expect(marks(busy)).toHaveLength(1);
   });
   test("numbers in an id, in code and in a text aren't compared, and the closing lines say so", () => {
-    for (const [id, body] of [["score", { nodeType: "code", code: "def handler(c):\n    return c['x'] > 9000" }], ["message", { nodeType: "tool", message: { text: "Hi 9000" } }], ["sort", { nodeType: "agent", agentPrompt: "Keep 9000" }], ["keepOut", { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_known", inputMappingConfig: { record_id: lit(9000) } }] }]] as const) {
+    for (const [id, body] of [["score", { nodeType: "code", code: "def handler(c):\n    return c['x'] > 9000" }], ["message", { nodeType: "tool", message: { text: "Hi 9000" } }], ["sort", { nodeType: "agent", agentPrompt: "Keep 9000" }], ["keepOut", { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_known", inputMappingConfig: { howSure: lit("0.7"), record_id: lit(9000) } }] }]] as const) {
       const g = gate(plan, draftOf(change(rows, (x) => { x[id]!.body = body as never; })));
       quiet(g);
       expect(closing(g)).toMatch(/It didn't compare .*code, the text of a message or a prompt, any other setting/);
@@ -305,7 +358,7 @@ describe("fixed numbers", () => {
     const built = builtNow(draftOf(at("find", '{"type":"static","value":3}', '{"type":"static","value":2}')) as never, []).steps.find((b) => b.name === rows.find.name)!;
     expect(matchSteps([step], { steps: [built], wires: [] }).pairs[0]!.numbers).toMatchObject({ built: [{ of: "limit", value: 2 }], missing: [{ value: 3 }] });
     // The draft is tested with 2, and 3 goes live.
-    expect(matchSteps([{ ...step, approved: [2, 3] }], { steps: [built], wires: [] }).pairs[0]!.numbers).toMatchObject({ built: [], missing: [] });
+    expect(matchSteps([{ ...step, numbers: [{ value: 3 }], approved: [{ of: "limit", from: 2, to: 3 }] }], { steps: [{ ...built, numbers: [{ of: "limit", value: 2 }] }], wires: [] }).pairs[0]!.numbers).toMatchObject({ built: [], missing: [], more: [], unsure: false });
     expect(readings({ limit: 2, tools: [{ inputMappingConfig: { "fields|a_b": lit("1,200") } }] })).toEqual([{ of: "limit", value: 2 }, { of: "a b", value: 1200 }]);
   });
 });
@@ -341,6 +394,22 @@ describe("what starts the play", () => {
     expect(month(at({ schedule: simple("hourly") }))).toBe("Monthly: the draft starts every hour and the plan counted on every week. If every start takes as many records as the plan counted on, that is about 77,616 credits a month, 168 times what you approved");
     expect(month(at({ schedule: simple("hourly"), on: elsewhere }))).toContain("can't be told");
   });
+  test.each(["every other Monday", "first Monday of the month", "every second Tuesday", "twice weekly", "three times daily", "monthly on the 1st and 15th", "weekly, but only in term time"])("a plan that says \"%s\" is never read as a pace, and no month is reckoned from it", (says) => {
+    for (const unit of ["weekly", "daily", "monthly"]) {
+      const g = gate(plan.replace("weekly", says), draftOf(sound()), undefined, [{ ...weekly(), schedule: simple(unit) }]);
+      expect([does(g).severity, does(g).text.includes(`Greenware can't read how often in the plan's words`), does(g).text.includes(says)]).toEqual(["warn", true, true]);
+      expect(month(g)).toContain("can't be told");
+      expect(month(g)).not.toMatch(/\b462\b/);
+    }
+  });
+  test("the month of a draft that starts more often is reckoned from the plan's records, and so is a person's limit", () => {
+    const hourly = [{ ...weekly(), schedule: simple("hourly") }];
+    // 3 records there now, and the plan counted on 33.
+    const few = { people: [{ name: "Closed-won last 45d", now: 3, expected: "33" }], monthCaps: [{ id: "A3", credits: 20_000 }] } as Partial<GateBFacts>;
+    const g = gate(plan, draftOf(sound()), undefined, hourly, undefined, few);
+    expect(month(g)).toContain("about 77,616 credits a month");
+    expect(g.text(g.block.sections.find((s) => s.id === "cost")!.lines)).toContain("Over a cost limit a person set: A3: about 77,616 credits a month as often as the draft starts, above the 20,000 a person set");
+  });
   test.each([
     ["no schedule", { schedule: null }, "the draft has no schedule"],
     ["a schedule in another form", { schedule: { cron: "* * * * *" } }, "a schedule Greenware can't read"],
@@ -374,8 +443,10 @@ describe("what starts the play", () => {
     expect(closing(g)).toContain("the day and hour of a schedule");
   });
   test("how often, in a plan's words and in Clay's", () => {
-    const said: [string, number | "unclear" | null][] = [["Mondays 08:00 America/New_York", 168], ["every weekday at 9:00", 33.6], ["every Monday and Thursday", 84], ["twice a week", 84], ["every other day", 48], ["every 15 minutes", 0.25], ["daily", 24], ["each night", 24], ["fortnightly", 336], ["monthly", 730], ["every 30 days", 720], ["3 times per day", 8], ["daily at 08:00 and 17:00", "unclear"], ["biweekly", "unclear"], ["every 2-3 days", "unclear"], ['segment "Weekly digest"', null], ["the last 45 days", null], ["one run per record", null]];
-    expect(said.map(([x]) => [x, plannedPace(x)])).toEqual(said.map(([x, n]) => [x, typeof n === "number" ? expect.closeTo(n, 6) : n]));
+    const said: [string, number | "unclear" | null][] = [["Mondays 08:00 America/New_York", 168], ["every weekday at 9:00", 33.6], ["every Monday and Thursday", 84], ["twice a week", 84], ["every other day", 48], ["every 15 minutes", 0.25], ["daily", 24], ["each night", 24], ["fortnightly", 336], ["monthly", 730], ["every 30 days", 720], ["3 times per day", 8], ["daily at 9:00", 24], ["every 6 hours", 6], ["weekly on Mondays at 8am", 168], ["monthly on the 1st", 730], ["three times a week", 56], ["daily at 08:00 and 17:00", "unclear"], ["biweekly", "unclear"], ["every 2-3 days", "unclear"], ['segment "Weekly digest"', null], ["the last 45 days", "unclear"],
+      ...["every other Monday", "first Monday of the month", "every first Monday", "every second Tuesday", "alternate Mondays", "twice weekly", "three times daily", "twice monthly", "monthly on the 1st and 15th", "bimonthly", "semi-weekly", "weekly, skipping holidays", "weekly except in August", "every Monday in January", "weekly until March", "Mondays, Thursdays", "the last Friday of every month", "every 3 to 5 days", "about weekly", "weekly or on demand", "not weekly", "every Monday, every hour"].map((x): [string, "unclear"] => [x, "unclear"]), ["one run per record", null]];
+    const round = (n: number | "unclear" | null) => (typeof n === "number" ? Number(n.toFixed(6)) : n);
+    expect(said.map(([x]) => [x, round(plannedPace(x))])).toEqual(said.map(([x, n]) => [x, round(n)]));
     expect(["fifteen-minutes", "hourly", "daily", "weekly", "monthly", "quarterly"].map((x) => often(builtPace(simple(x))!))).toEqual(["every 15 minutes", "every hour", "every day", "every week", "every month", "every quarter"]);
   });
 });

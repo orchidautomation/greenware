@@ -690,7 +690,7 @@ describe("Gate B opens with what was confirmed (ORCHID-782)", () => {
     expect(gateBCoverage(f, play)).toMatchObject({ unverifiedIds: [], weak: { step_test: ["A1", "A2", "A3", "A4"] }, requiresAcceptance: true });
     const text = gateReviewLines(f, play, "B").map((l) => l.text).join("\n");
     expect(text).toContain("Of the 4 checks: 4 by step tests on made-up inputs.");
-    expect(text).toContain("STEP-TESTED (that step alone, on made-up inputs, not on real records)");
+    expect(text).toContain("STEP-TESTED (one step alone, on made-up inputs, not on real records)");
     expect(text).toContain('confirmed only by step tests on made-up inputs: --accept-unverified "<reason>"');
     // A check that rests on something simulated Clay assumed doesn't switch the reason off.
     edit({ dir: playDir(f, ref) }, "verification.json", (v) => { Object.assign(v.verdicts[0], { status: "passed", confirmedBy: "records", assumptions: ["ASSUMED: x"] }); });

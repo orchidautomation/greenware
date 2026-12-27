@@ -8,6 +8,7 @@ import { parseGoLive } from "../src/core/golive.ts";
 import { stepKey } from "../src/core/plan-graph.ts";
 import type { BuiltStep, PlannedStep } from "../src/core/plan-match.ts";
 import { gateLines, gateRows, problemRow } from "../src/cli/gate-view.ts";
+import { KEPT_FREE, pageOf } from "../src/cli/read-to-end.ts";
 
 /**
  * The gate block by itself (ORCHID-784). fixtures/gate-block holds what gateFacts read from plays driven to their gates on
@@ -54,6 +55,8 @@ const WORDED: [RegExp, (m: RegExpExecArray) => string[]][] = [
   [/^An older Greenware didn't keep what this check rests on\. /, () => ["an older Greenware didn't keep it", "checked again before you publish, reject Gate B with --to verify"]],
   [/^\d+\/(\d+) assertions FAILED \((.*)\): publishing needs --accept-failed/, (m) => [`Your reason to publish with ${m[2]} failed (1 of ${m[1]}): --accept-failed`]],
   [/^(.*): publishing needs --accept-unverified/, (m) => [`Your reason to publish anyway, because ${m[1]}: --accept-unverified`]],
+  // Passes that lack proof for one reason share the line that says it.
+  [/^✓ (A\d+) \[(\w+)\] (.*?): PASSED \(what it rests on (couldn't be read, so not counted as confirmed on real records)\)$/, (m) => [`${m[1]} ${m[3]}: PASSED`, `PASSED (what it rests on ${m[4]})`, `${m[1]} [${m[2]}]`]],
   [/^[✓✗?◇] (A\d+) \[(\w+)\] (.*?): (PASSED|STEP-TESTED|FAILED|UNVERIFIED)(.*)$/, (m) => [`${m[1]} ${m[3]}: ${m[4] === "UNVERIFIED" ? "NOT PROVEN" : m[4]!}${m[5]!}`, `${m[1]} [${m[2]}]`]],
   [/^(.*?)(\S*…)? (\[rows: .*\])$/, (m) => [m[1]!, m[3]!]],
   [/^Audit \(audit\.json\): pass, (\d+) findings?$/, (m) => [`Audit: passed, ${m[1]} finding`]],
@@ -81,7 +84,7 @@ const facts = (said: string): string[] => {
 
 for (const name of NAMES) {
   test(`${name}: every fact about it is in its block`, () => {
-    const all = ` ${squash(blockLines(block(name)).map((l) => l.text).join(" | "))} `;
+    const all = ` ${squash(blockLines(block(name)).map((l) => l.text.replace("(what each rests on", "(what it rests on")).join(" | "))} `;
     const missing = saved(name).mustSay.flatMap((said) => (all.includes(` ${squash(said)} `) ? [] : facts(said))).map(squash).filter((x) => x && !all.includes(` ${x}`));
     expect(missing).toEqual([]);
   });
@@ -303,7 +306,7 @@ test("Gate B: the go-live edits come first under WHEN YOU APPROVE", () => {
 });
 
 const planned = (name: string, over: Partial<PlannedStep> = {}): PlannedStep => ({ key: stepKey(name), name, type: "tool", role: "other", asks: false, actions: [], apps: [], calls: null, functions: [], numbers: [], goes: [], ...over });
-const made = (name: string, over: Partial<BuiltStep> = {}): BuiltStep => ({ id: "n1", key: stepKey(name), name, type: "tool", tools: [], to: {}, numbers: [], anywhere: [], does: "nothing", ...over });
+const made = (name: string, over: Partial<BuiltStep> = {}): BuiltStep => ({ id: "n1", key: stepKey(name), name, type: "tool", tools: [], to: {}, numbers: [], does: "nothing", ...over });
 
 test("every planned step that wasn't built is named with the plan's sentence and Build's reason, all in one marked line but for the ones that act or ask", () => {
   const b = block("small.B");
@@ -314,15 +317,15 @@ test("every planned step that wasn't built is named with the plan's sentence and
   expect(first.slice(0, 3)).toEqual([
     { severity: "warn", text: `Not built, though you approved it: "Rep task: seed AE". The plan's words: "Rep task to seed AE". Build says: "deferred to the approval re-entry workflow (agreed at Gate A)"` },
     { severity: "info", indent: 1, say: true, text: "You left no comment at Gate A" },
-    { severity: "warn", text: `Changed from the plan you approved: 6 steps aren't built ("Hard ICP filters", "Code: fit score", "Fit >= 70", "Code: review card", "Audiences: pending_ae_review", "Audiences: rejected"), and 7 steps were added ("Play settings", "Hard ICP filters + fit >= 70", "Live ledger? skipped:below_fit", "Write to Audiences: skipped:below_fit", "Run output: skipped:below_fit", "Live ledger? held:pending_ae_review", "Write to Audiences: held:pending_ae_review")` },
+    { severity: "warn", text: `Changed from the plan you approved: 6 steps aren't built ("Hard ICP filters", "Code: fit score", "Fit >= 70", "Code: review card", "Audiences: pending_ae_review", "Audiences: rejected"), and 7 steps were added ("Play settings", "Hard ICP filters + fit >= 70", "Live ledger? skipped:below_fit", "Write to Audiences: skipped:below_fit", "Run output: skipped:below_fit", "Live ledger? held:pending_ae_review", "Write to Audiences: held:pending_ae_review"). Each is below, against the plan` },
   ]);
-  expect(first).toContainEqual({ severity: "info", indent: 1, say: true, text: `"Fit >= 70": the plan says "fit ≥ 70. Default route → Write to Audiences rejected". Build says: "merged into \`Hard ICP filters + fit >= 70\` so one conditional routes both rejections"` });
   const rest = b.sections.find((s) => s.id === "rest")!.lines;
-  expect(first.map((l) => l.text)).toContain(`"Audiences: rejected": gw couldn't match this step to the plan. Build says: "rejections write \`Run output: skipped:below_fit\`; this play has no rejected audience"`);
+  expect(rest).toContainEqual({ severity: "info", say: true, text: `Not built: "Fit >= 70": the plan says "fit ≥ 70. Default route → Write to Audiences rejected". Build says: "merged into \`Hard ICP filters + fit >= 70\` so one conditional routes both rejections"` });
+  expect(rest.map((l) => l.text)).toContain(`Not built: "Audiences: rejected": gw couldn't match this step to the plan. Build says: "rejections write \`Run output: skipped:below_fit\`; this play has no rejected audience"`);
   expect(rest.map((l) => l.text)).toContain(`Added: "Write to Audiences: held:pending_ae_review", a tool step that saves to Clay's own Audiences. Build says: "writes the held status only on a live run"`);
   // Each stands there with its own reason, and an agent hears it.
   const heard = gateWarnings(b).join("\n");
-  for (const step of dropped) expect(first.filter((l) => (l.text.startsWith(`"${step}"`) || l.text.startsWith(`Not built, though you approved it: "${step}"`)) && l.text.includes('Build says: "'))).toHaveLength(1);
+  for (const step of dropped) expect([...first, ...rest].filter((l) => (l.text.startsWith(`Not built: "${step}"`) || l.text.startsWith(`Not built, though you approved it: "${step}"`)) && l.text.includes('Build says: "'))).toHaveLength(1);
   for (const step of dropped) expect(heard).toContain(`"${step}"`);
   expect(rest.every((l) => l.severity === "info")).toBe(true);
   expect(rest.filter((l) => l.text.startsWith("Writes to real records in Clay's own Audiences: "))).toHaveLength(1);
@@ -587,7 +590,7 @@ test("both gates name the client's other plays that overlap or weren't compared,
     const [risks, all] = [block.sections.find((s) => s.id === "risks")!, block.details.find((s) => s.id === "others")!];
     expect(risks.lines.slice(-2)).toEqual([{ text: others[0]!.text, severity: "info" }, { text: others[1]!.text.trim(), severity: "warn", indent: 1 }]);
     expect(all.lines.map((l) => l.text)).toEqual(others.slice(1).map((l) => l.text.trim()));
-    expect(gateWarnings(block).at(-1)).toBe(`${others[0]!.text.replace(/:$/, "")}: ${others[1]!.text.trim()}`);
+    expect(gateWarnings(block)).toContain(`${others[0]!.text.replace(/:$/, "")}: ${others[1]!.text.trim()}`);
   }
 });
 
@@ -612,4 +615,15 @@ test("what moved since the plan stands first of what could go wrong at both gate
     expect(block.sections.find((s) => s.id === "risks")!.lines.slice(0, 2)).toEqual(said.map((text) => ({ text, severity: "warn" })));
     expect(gateWarnings(block)).toEqual(expect.arrayContaining(said));
   }
+});
+
+test("marks with one cause are one line, and on an ordinary play what no test confirmed is on the first page at 80x24", () => {
+  const b = block("small.B");
+  const marks = heavy(b);
+  expect(marks.length).toBeLessThanOrEqual(6);
+  expect(marks.filter((l) => l.includes("what each rests on couldn't be read"))).toEqual(["A2, A3: PASSED (what each rests on couldn't be read, so not counted as confirmed on real records)"]);
+  // Each check keeps its own words, under the shared line, and an agent hears them.
+  const risks = b.sections.find((s) => s.id === "risks")!.lines.map((l) => l.text).join("\n");
+  for (const id of ["A2 Temporal backtest", "A3 Zero existing customers"]) expect(risks).toContain(id);
+  expect(pageOf(gateRows(gateLines(b), 80), 24 - KEPT_FREE).rows.map((r) => r.text.trim()).join(" ")).toContain("Nothing was confirmed on real records");
 });

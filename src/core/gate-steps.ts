@@ -17,7 +17,7 @@ import { buildsFunction } from "./pipeline.ts";
 import { changeCommand } from "./questions.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import { stepKey } from "./plan-graph.ts";
-import { keyWords, mentions, readings } from "./numbers.ts";
+import { keyWords, readings } from "./numbers.ts";
 import { type BuiltStep, type BuiltSteps, ELSEWHERE, placeSort } from "./plan-match.ts";
 import { answered } from "./read-only-functions.ts";
 import { secretsIn } from "./secrets.ts";
@@ -285,7 +285,7 @@ export function builtNow(graph: { nodes: Raw[] }, live: readonly LiveStep[]): Bu
       const x = judged.get(id);
       const inside = x?.quiet ? x.within ?? [] : [];
       return {
-        id, key: stepKey(name), name, type: nodeType, tools, to: sendsTo(n), numbers: readings(n), anywhere: mentions(n), ...(x ? { holds: holdsOf(n) } : {}),
+        id, key: stepKey(name), name, type: nodeType, tools, to: sendsTo(n), numbers: readings(n), ...(x ? { holds: holdsOf(n) } : {}),
         ...(!x ? { does: "nothing" as const }
           : inside.length ? { does: inside.some((w) => w.writes) ? "outside" as const : "unknown" as const, why: `calls a function with ${inside.length === 1 ? "a step" : "steps"} that may send or write: ${inside.map((w) => `"${oneLineOf(w.name).slice(0, 100)}"`).join(", ")}` }
           : { does: x.audiences ? "saves" as const : x.writes ? "outside" as const : "unknown" as const, why: oneLineOf(x.why) }),

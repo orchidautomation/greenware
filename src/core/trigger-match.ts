@@ -64,41 +64,70 @@ export function builtPace(schedule: unknown): number | null {
   return (unit * every) / (times * (type === "weeks" ? several("daysOfWeek") : type === "months" ? several("daysOfMonth") : 1));
 }
 
-const WORDS: Record<string, number> = { other: 2, second: 2, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, fifteen: 15, thirty: 30, once: 1, twice: 2 };
-const count = (w: string | undefined) => (!w ? 1 : /^\d+$/.test(w) ? Number(w) : WORDS[w] ?? NaN);
-const COUNT = `\\d+|${Object.keys(WORDS).join("|")}`;
-const WEEKDAY = /\b(mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?s?\b/g;
+const TIMES: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, fifteen: 15, thirty: 30 };
+const COUNT = `\\d+|${Object.keys(TIMES).join("|")}`;
+const count = (w: string) => TIMES[w] ?? Number(w);
+const LY: Record<string, number> = { hourly: HOURS.hour, daily: HOURS.day, nightly: HOURS.day, weekly: HOURS.week, fortnightly: 2 * HOURS.week, monthly: HOURS.month, quarterly: HOURS.quarter, yearly: HOURS.year, annually: HOURS.year };
+const DAY = "(?:mon|tues|wednes|thurs|fri|satur|sun)day";
+const UNIT = "minute|hour|day|week|month|quarter|year";
+/** One time of day, and where. A second one is another start. */
+const CLOCK = "(?:at )?(?:\\d{1,2}:\\d{2}(?: ?[ap]m)?|\\d{1,2} ?[ap]m)(?: (?:[a-z]+/[a-z_]+|utc|gmt|[ecmp][sd]?t))?";
+/** How often, in the whole of a phrase. Each is one way of saying it that leaves nothing open; what isn't here can't be told. */
+const FORMS: [RegExp, (m: RegExpExecArray) => number][] = [
+  [new RegExp(`^(${Object.keys(LY).join("|")})$`), (m) => LY[m[1]!]!],
+  [new RegExp(`^(?:every|each) (${UNIT})$`), (m) => HOURS[m[1] as keyof typeof HOURS]],
+  [/^(?:every|each) (?:morning|evening|night)$/, () => HOURS.day],
+  [new RegExp(`^every (${COUNT}) (${UNIT})s$`), (m) => count(m[1]!) * HOURS[m[2] as keyof typeof HOURS]],
+  [/^every other (day|week|month)$/, (m) => 2 * HOURS[m[1] as keyof typeof HOURS]],
+  [/^(?:(?:every|each) (?:weekday|workday|working day|business day)|(?:on )?(?:weekdays|workdays|working days|business days))$/, () => HOURS.week / 5],
+  [new RegExp(`^(?:(?:every|each) ${DAY}(?: and ${DAY})*|(?:on )?${DAY}s(?: and ${DAY}s)*|weekly on ${DAY}s?)$`), (m) => HOURS.week / new Set(m[0].match(new RegExp(DAY, "g"))).size],
+  [/^monthly on the \d{1,2}(?:st|nd|rd|th)$/, () => HOURS.month],
+  [/^once (?:an?|per|each|every) (hour|day|week|month|quarter|year)$/, (m) => HOURS[m[1] as keyof typeof HOURS]],
+  [new RegExp(`^(?:(twice)|(${COUNT}) times) (?:an?|per|each|every) (day|week|month|quarter|year)$`), (m) => HOURS[m[3] as keyof typeof HOURS] / (m[1] ? 2 : count(m[2]!))],
+];
+const formOf = (phrase: string): number | null => { for (const [at, hours] of FORMS) { const m = at.exec(phrase); if (m) return hours(m); } return null; };
 
-/** The hours between two starts by a plan's sentence. `unclear`: it names more than one, or rules one out. Null when it names none. */
+/** What else a sentence about a trigger says, each in a form that has nothing to do with how often. */
+const ASIDE = [
+  // The audience, by its name in quotes or its id.
+  /(?:\b(?:on|over|for|from|watching|of)\s+)?(?:\b(?:the|a|its)\s+)?(?:\b(?:saved|source)\s+)?(?:\b(?:segment|audience)\s+)?(?:"[^"]*"|“[^”]*”|`[^`]*`|\baudseg_\w+)(?:\s+(?:segment|audience)\b)?/g,
+  // How many one run takes, which is compared as the number it is.
+  /\b(?:in )?(?:batch(?:es)? of|batch size|max|at most|up to) \d[\d,]*(?: (?:records|rows|companies|people|accounts|contacts))?(?: (?:at a time|(?:per|a|each) (?:run|batch)))?(?=\s*(?:[,;.()]|$))/g,
+  /\bone run per (?:record|row|company|person|account|contact)\b/g,
+];
+
+/**
+ * The hours between two starts by a plan's sentence, only when all of it is read: what is left without the trigger's
+ * type, its audience and its batch size is one known form, with at most one time of day. `unclear`: something else is
+ * left over. Null when nothing is.
+ */
 export function plannedPace(sentence: string): number | "unclear" | null {
-  // A name in quotes says what it is called, not how often it runs.
-  const text = oneLine(sentence).replace(/"[^"]*"|“[^”]*”|`[^`]*`/g, " ").toLowerCase();
-  const found = new Set<number>();
-  const add = (at: RegExp, hours: (m: RegExpMatchArray) => number) => { for (const m of text.matchAll(at)) found.add(hours(m)); };
-  add(/\bhourly\b/g, () => HOURS.hour);
-  add(/\b(?:daily|nightly|(?:every|each) (?:morning|evening|night))\b/g, () => HOURS.day);
-  add(/\bweekly\b/g, () => HOURS.week);
-  add(/\bfortnightly\b/g, () => 2 * HOURS.week);
-  add(/\bmonthly\b/g, () => HOURS.month);
-  add(/\bquarterly\b/g, () => HOURS.quarter);
-  add(/\b(?:yearly|annually)\b/g, () => HOURS.year);
-  add(new RegExp(`\\b(?:every|each) (?:(${COUNT})[ -])?(minute|hour|day|week|month|quarter|year)s?\\b`, "g"), (m) => count(m[1]) * HOURS[m[2] as keyof typeof HOURS]);
-  add(new RegExp(`\\b(?:(?:(${COUNT})(?: times|x))|once|twice)(?: an?| per| each| every|/) ?(day|week|month|quarter|year)\\b`, "g"), (m) => HOURS[m[2] as keyof typeof HOURS] / count(m[1] ?? /^\w+/.exec(m[0])![0]));
-  const workdays = /\b(?:week|business |work(?:ing)? ?)days?\b|\bmon(?:day)?s?\s*(?:-|–|to|through)\s*fri/.test(text);
-  const days = workdays ? 5 : new Set([...text.matchAll(WEEKDAY)].map((m) => m[1]!.slice(0, 3))).size;
-  const times = new Set([...text.matchAll(/\b\d{1,2}:\d{2}\b|\b\d{1,2} ?(?:am|pm)\b/g)].map((m) => m[0].replace(" ", ""))).size;
-  if (/\b(?:biweekly|bimonthly|semi-?\w+ly)\b|\b(?:every|each) \d+ ?(?:-|–|to|or) ?\d+/.test(text)) return "unclear";
-  if (!found.size && !days) return null;
-  if (times > 1 || [...found].some(Number.isNaN) || /\b(?:not|never|no longer|instead of|rather than|except|unless|until)\b/.test(text)) return "unclear";
-  if (days) return [...found].every((x) => x === HOURS.week || (workdays && x === HOURS.day)) ? HOURS.week / days : "unclear";
-  return found.size === 1 ? [...found][0]! : "unclear";
+  let text = oneLine(sentence);
+  for (const t of types()) text = text.replace(new RegExp(`(?<![\\w-])${t}(?![\\w-])`, "g"), ",");
+  for (const at of ASIDE) text = text.replace(new RegExp(at.source, "gi"), ",");
+  const parts = text.toLowerCase().split(/[,;()]|\.(?=\s|$)/).map((x) => x.trim()).filter(Boolean);
+  if (!parts.length) return null;
+  const at = new RegExp(`^(?:(.*?) )?(${CLOCK})$`);
+  let clocks = 0;
+  const forms = parts.flatMap((part) => {
+    const timed = at.exec(part);
+    if (timed) clocks++;
+    const said = timed ? timed[1] ?? "" : part;
+    return said ? [said] : [];
+  });
+  if (clocks > 1 || !forms.length || forms.length > 2) return "unclear";
+  const hours = forms.map(formOf);
+  if (hours.some((x) => x === null)) return "unclear";
+  // "weekly, Mondays" says one thing twice. Any other two are two schedules, or can't be told from them.
+  if (forms.length === 2 && !(forms.includes("weekly") && forms.some((x) => new RegExp(`${DAY}s?$`).test(x)) && hours[0] === hours[1])) return "unclear";
+  return hours[0]!;
 }
 
 /** `every week`, `every 3 days`, `5 times a week`. */
 export function often(hours: number): string {
   for (const unit of ["year", "quarter", "month", "week", "day", "hour", "minute"] as const) {
     const n = hours / HOURS[unit];
-    if (Math.abs(n - Math.round(n)) < 1e-6 && n > 0.5 && (unit !== "minute" || hours < 1)) return `every ${Math.round(n) === 1 ? unit : `${Math.round(n)} ${unit}s`}`;
+    if (Math.abs(n - Math.round(n)) < 1e-6 && n > 0.5 && (unit !== "minute" || hours < 1) && (unit !== "hour" || hours <= 24)) return `every ${Math.round(n) === 1 ? unit : `${Math.round(n)} ${unit}s`}`;
   }
   const unit = (["day", "week", "month"] as const).find((u) => hours < HOURS[u] && Number.isInteger(Math.round((HOURS[u] / hours) * 1e6) / 1e6));
   return unit ? `${Math.round(HOURS[unit] / hours)} times a ${unit}` : `about every ${Math.round(hours)} hours`;
@@ -132,7 +161,7 @@ function unlike(p: PlannedStart, b: BuiltStart): Pick<StartPair, "unlike" | "pac
   let pace: StartPair["pace"];
   if (onSchedule(b.type) || b.schedule || (onSchedule(p.type) && p.type === b.type)) {
     const [was, is] = [plannedPace(p.says ?? ""), builtPace(b.schedule)];
-    const words = { planned: typeof was === "number" ? often(was) : was === "unclear" ? "the plan's words can be read in more than one way" : "the plan doesn't say how often", built: is !== null ? often(is) : b.schedule ? "a schedule Greenware can't read" : "the draft has no schedule" };
+    const words = { planned: typeof was === "number" ? often(was) : was === "unclear" ? "Greenware can't read how often in the plan's words" : "the plan doesn't say how often", built: is !== null ? often(is) : b.schedule ? "a schedule Greenware can't read" : "the draft has no schedule" };
     if (typeof was !== "number" || is === null) out.push({ what: "period", is: "unclear", ...words });
     else if (Math.abs(was - is) > 1e-6) {
       out.push({ what: "period", is: "other", ...words });

@@ -1284,7 +1284,7 @@ THE REST OF THE DRAFT, AGAINST THE PLAN
   test ran that write
   Greenware compared what starts the play (its type, its audience or signal, and how often it runs),
   and of each step with a name in both: its type, action, app and place, what stands before it, and
-  whether its fixed numbers are in the plan's sentence
+  its fixed number, where its settings hold one and the plan's sentence names one
   It didn't compare a condition's rule, code, the text of a message or a prompt, any other setting,
   the day and hour of a schedule, or which record or field is sent or saved. Read those in Clay
 WHO   ! It reaches 106 records now, in "New signups"; the plan expected ~5
@@ -1394,13 +1394,14 @@ It looks up each step of the plan's graph in the draft by its whole name, whatev
 | `Not as you approved it: what starts this play` | The draft starts by another type of trigger, on another audience or signal, or at another pace |
 | `Not in the plan you approved` | Build added a trigger, or a step that sends, writes, or that Greenware can't judge |
 | `Not as you approved it: "Post to #ae-lookalikes". Planned: send-message-to-channel-botname (Slack). Built: add-lead-to-campaign (Smartlead)` | The step has the approved name and does something else |
-| `Check the numbers of "Find similar companies". Planned: 25. Built: limit 2500` | A fixed number in the step isn't in the plan's sentence for it, or the other way round |
+| `Check the numbers of "Find similar companies". Planned: 25. Built: limit 2500` | A number the plan names isn't in the step's settings, or the settings hold one the plan doesn't name |
+| `Check the numbers of "…". Built: … Greenware can't tell which of the plan's numbers each one is` | The plan's sentence or the step has several numbers, so nothing says which is which. Read them side by side |
 | `The plan doesn't name what "…" uses` | The plan names no action for a step that sends, so nobody approved the one it was built with |
 | `Check where "…" goes` | The plan names a channel or a campaign, and the draft holds its id (or the other way round). Look it up in Clay |
 | `Not where you approved it` | The plan put a check, a wait or a person's yes before a step, and a run of the draft can get to the step without it, or gets there on the condition's other route |
 | `The plan has 2 steps named "…"`, `The draft has 2 steps named "…"` | Greenware can't tell which is which, so it vouches for neither |
 | `Not built, though you approved it` | A trigger, or a step that sends, that is a person's task, or that asks for a person's yes |
-| `Changed from the plan you approved` | One line for all the other steps that weren't built and all the others that were added. Under it, each one that wasn't built has the plan's sentence, or `gw couldn't match this step to the plan`, and Build's reason. What each added one is stands under `THE REST OF THE DRAFT, AGAINST THE PLAN` |
+| `Changed from the plan you approved` | One line for all the other steps that weren't built and all the others that were added. Each one that wasn't built has the plan's sentence, or `gw couldn't match this step to the plan`, and Build's reason: under the line, or, when there are more than two, under `THE REST OF THE DRAFT, AGAINST THE PLAN`, where what each added one is stands too |
 | `Build recorded a difference that Greenware can't match` | The draft or the plan has changed since Build recorded it, or a record is missing |
 | `Greenware can't compare the draft with the plan you approved` | The plan or the draft can't be read. This is said once, for all the differences Build recorded |
 
@@ -1421,16 +1422,27 @@ COST  A run costs 14 credits (5 data + 9 action), the mean of 3 completed test r
 
 The plan's runs a month are used for the monthly cost only when the draft starts as planned. Otherwise the line says what the draft's own schedule means for it, as above, or that it can't be told. When the plan or the draft doesn't say what starts it, on what, or how often, `Starts by …` has a `!` and names the part Greenware can't tell. The day and the hour aren't compared: they stand in the line for you to read.
 
+Greenware reads how often from the plan only when the whole phrase is one it knows and nothing is left over: "weekly", "every Monday", "daily at 9:00", "every weekday", "every 6 hours", "twice a week". For any other wording, such as "every other Monday", "the first Monday of the month" or "weekly, but not in August", it says that it can't read how often in the plan's words. It then puts the draft's schedule beside those words, and doesn't work out a month.
+
+That monthly figure is what one measured run costs, times the plan's runs a month, times how much more often the draft starts. It doesn't use the number of records there are today. A monthly limit you set is checked against the same figure.
+
 #### The numbers in a step
 
-A limit, a maximum, a count, a delay or a score decides how much a step does. Greenware takes every fixed number in a step's settings, whatever the setting is called, and looks for it in the plan's sentence for that step:
+A limit, a maximum, a count, a delay or a score decides how much a step does. Greenware takes every fixed number in a step's settings, whatever the setting is called, and puts it beside the numbers in the plan's sentence for that step:
 
 ```txt
   ! Check the numbers of "Find similar companies". Planned: 25. Built: limit 2500. The plan's words:
     "find similar companies, cap 25 per seed"
 ```
 
-When the plan's sentence has no such number, the line reads `Built: limit 2500; the plan names no number`. Both values of a `golive.md` edit count as planned, because you approved that file. Numbers inside an id, code, or the text of a message or prompt aren't looked at. When more than two steps have such a line, they share one, with each step under it.
+It counts as the plan's in one case only: the sentence names one number, the settings hold one, and the two are equal, in value and in unit. Everything else gets a line:
+
+- **Nothing in the settings holds the planned number**: `Planned: 3. Built: no such fixed number`. An id, a key, a campaign or a package never counts as one, whatever digits are in it.
+- **The plan has no such number**: `Built: limit 2500; the plan names no number`.
+- **There are several on either side**: `Built: per company 40, daily 3. Greenware can't tell which of the plan's numbers each one is`. Here the plan said 3 per company and 40 a day.
+- **The setting isn't read as a number and could be one**, such as `1e3` or `50-200`: it is shown as it stands.
+
+What a `golive.md` edit sets counts as planned for that setting, because you approved that file. Numbers in code and in the text of a message or prompt aren't looked at. When several steps have such a line, those whose planned number is missing come first. The others share one line. When more than two share it, what each of them has stands under `THE REST OF THE DRAFT, AGAINST THE PLAN`.
 
 #### What isn't compared
 

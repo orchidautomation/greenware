@@ -193,7 +193,7 @@ test("a step's name that reads like a command never gets into a command, and hid
 
 test("the harmless play has at most three marked lines at each gate, beside what the verdict says of its checks", () => {
   for (const gate of ["A", "B"] as const) {
-    const said = marked(gateBlock(alone.f, loadPlay(alone.f, calm), gate).sections.filter((s) => s.id !== "verdict").flatMap((s) => s.lines)).filter((l) => !/^A\d+ |--accept-unverified/.test(l))
+    const said = marked(gateBlock(alone.f, loadPlay(alone.f, calm), gate).sections.filter((s) => s.id !== "verdict").flatMap((s) => s.lines)).filter((l) => !/^A\d+[ ,]|--accept-unverified/.test(l))
       // Simulated Clay's draft names no audience and no schedule, so this play's start can't be told from the plan's.
       .filter((l) => !/^Starts by audience_scheduled\..* the draft names no audience; .* the draft has no schedule\./.test(l));
     expect([gate, said.length <= 3, said]).toEqual([gate, true, said]);

@@ -427,9 +427,9 @@ prereqs.json: audience "[GREENWARE] Fit" compares email with a list under NotEqu
 An audience meant to leave several people out may leave out none of them. The message shows the conditions to write instead. Several addresses or domains in one text (`"stop@globex.example, never@initech.example"`) are a list too, and the message then says `(several values in one text)`. A name with a comma, such as `Globex, Inc.`, is one value.
 
 - **At Plan,** the next attempt gets the message and corrects the plan. The message is saved with the play, so it says `<value 1>` in place of each value.
-- **At Gate A,** the message ends with the command that plans it again: `gw reject <client>/<play> --gate A --to plan --comment "write one condition per value, or use ContainAny"`.
-- **At Gate B,** for a plan an older `gw` approved: the approval is refused, because Publish would stop. `gw show` leads with `gw reject <client>/<play> --gate B --to plan --comment "…"`.
-- **At Build, Verify, Audit or Publish,** for such a plan: the stage stops with `gw reopen <client>/<play> --gate A --comment "…"`, which is also the play's next step. `gw retry` would stop again in the same place. A play whose publish was already sent to Clay finishes.
+- **At Gate A,** the message ends with the command that plans it again: `gw reject <client>/<play> --gate A --to plan --comment 'write one condition per value, or use ContainAny'`.
+- **At Gate B,** for a plan an older `gw` approved: the approval is refused, because Publish would stop. `gw show` leads with `gw reject <client>/<play> --gate B --to plan --comment '…'`.
+- **At Build, Verify, Audit or Publish,** for such a plan: the stage stops with `gw reopen <client>/<play> --gate A --comment '…'`, which is also the play's next step. `gw retry` would stop again in the same place. A play whose publish was already sent to Clay finishes.
 
 Before you send a play back from Gate B or later, know what it costs: the play is planned, built and verified again, and the tests are run and paid for again. `gw recheck` lists every play in flight that this stops.
 
@@ -1303,11 +1303,11 @@ The plan has the step and doesn't name the Clay action it was built with, or it 
 
 ### Gate B says "Not as you approved it: what starts this play", or marks "Starts by …"
 
-The draft starts by another trigger, on another audience or signal, or at another pace than the plan says: `Planned: every week. Built: every hour`. That decides who enters the play and what a month costs, so the monthly cost no longer uses the plan's runs. To have it built as planned: `gw reject <client>/<play> --gate B --to build --comment 'Build the trigger as planned: weekly'`. "Greenware can't tell whether that is as planned" means the plan or the draft leaves that part out, or has it in a form Greenware can't read. Look at the trigger in Clay. In simulated Clay a draft often names no audience and no schedule.
+The draft starts by another trigger, on another audience or signal, or at another pace than the plan says: `Planned: every week. Built: every hour`. That decides who enters the play and what a month costs, so the monthly cost no longer uses the plan's runs. To have it built as planned: `gw reject <client>/<play> --gate B --to build --comment 'Build the trigger as planned: weekly'`. "Greenware can't tell whether that is as planned" means the plan or the draft leaves that part out, or has it in a form Greenware can't read. "Greenware can't read how often in the plan's words" is said of every phrase that isn't one of the forms it knows ("weekly", "every Monday", "every 6 hours"), such as "every other Monday". Look at the trigger in Clay. In simulated Clay a draft often names no audience and no schedule.
 
 ### Gate B says "Check the numbers of …"
 
-A fixed number in that step's settings isn't in the plan's sentence for it, such as `Planned: 25. Built: limit 2500`, or the sentence has a number the step doesn't. If the draft's number is what you want, nothing more is needed. If not: `gw reject <client>/<play> --gate B --to build --comment 'Find similar companies: cap 25 per seed'`. "The plan names no number" means nobody approved one: have the plan name its limits next time.
+The plan's sentence for that step has a number that none of its settings holds, such as `Planned: 25. Built: limit 2500`, or a setting holds one the sentence doesn't. "Greenware can't tell which of the plan's numbers each one is" means that there are several, so check which setting has which. A limit in quotes, such as `limit "1e3"`, isn't read as a number: look at it in Clay. If the draft's number is what you want, nothing more is needed. If not: `gw reject <client>/<play> --gate B --to build --comment 'Find similar companies: cap 25 per seed'`. "The plan names no number" means nobody approved one: have the plan name its limits next time.
 
 ### Gate B says "Build recorded a difference that Greenware can't match with the plan and the draft"
 

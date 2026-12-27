@@ -16,7 +16,7 @@ import { GOLIVE_FILE, goLiveEdits, type GoLiveView, goLiveLines, goLiveTriggers,
 import { type GoLiveChange, goLiveChange } from "./golive-changes.ts";
 import { rowAudienceIds } from "./audience-recipes.ts";
 import { profileDeparture } from "./icp.ts";
-import { compareNumbers, type Numbers, readings, saidNumbers, wordOf } from "./numbers.ts";
+import { compareNumbers, type Edited, type Numbers, readings, saidNumbers, settingOf, wordOf } from "./numbers.ts";
 import { overlapLines } from "./overlap.ts";
 import { type OwedTodo, owedLines, owedTodos } from "./owed.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
@@ -643,15 +643,20 @@ const startsAsPlanned = (x: GateBFacts, m = startsOf(x)): boolean => !x.starts |
 const BOUND = /\b(?:batch\w*|max\w*|cap\w*|limit\w*|at most|up to)\b[^.;,]{0,20}?\d[\d,]*|\d[\d,]*[^.;,]{0,12}\b(?:(?:per|a|each) (?:run|batch|pass)|at a time)\b/gi;
 function startNumbers({ plan, step }: StartPair): Numbers {
   const own = (plan.says ?? "").replace(/"[^"]*"/g, " ");
-  const { missing } = compareNumbers(saidNumbers([...own.matchAll(BOUND)].map((m) => m[0]).join(". ")), step.numbers, []);
-  return { ...compareNumbers(saidNumbers(own), step.numbers, []), missing };
+  const n = compareNumbers(saidNumbers([...own.matchAll(BOUND)].map((m) => m[0]).join(". ")), step.numbers);
+  const all = saidNumbers(own);
+  // A number the sentence has and that isn't worded as a bound is neither missing nor known to be this one.
+  const elsewhere = n.more.length > 0 && !n.missing.length && compareNumbers(all, step.numbers).more.length === 0;
+  return elsewhere ? { ...n, more: [], unsure: true, said: all } : n;
 }
-/** What isn't the plan's about some numbers, in words. */
-const numberWords = (n: Numbers): string =>
-  n.built.length && n.missing.length ? `Planned: ${n.missing.map(wordOf).join(", ")}. Built: ${n.built.map(wordOf).join(", ")}`
-  : n.missing.length ? `Planned: ${n.missing.map(wordOf).join(", ")}. Built: no such fixed number`
-  : `Built: ${n.built.map(wordOf).join(", ")}; the plan names no ${n.names ? "such " : ""}number`;
-const odd = (n: Numbers | null): n is Numbers => !!n && n.built.length + n.missing.length > 0;
+/** What isn't known to be the plan's about some numbers, in words: every one the draft holds, by its setting. */
+function numberWords(n: Numbers): string {
+  const built = n.built.map(wordOf).join(", ");
+  return n.missing.length ? `Planned: ${n.missing.map(wordOf).join(", ")}. Built: ${built || "no such fixed number"}`
+    : n.more.length ? `Built: ${built}; the plan names ${n.said.length ? `only ${n.said.map(wordOf).join(", ")}` : "no number"}`
+    : `Built: ${built}. Greenware can't tell which of the plan's numbers ${n.built.length === 1 ? "it is" : "each one is"}`;
+}
+const odd = (n: Numbers | null): n is Numbers => !!n && (n.missing.length > 0 || n.more.length > 0 || n.unsure);
 const starter = (b: BuiltStart) => `${b.type}${b.on ? ` on ${b.on.label}` : ""}`;
 
 /** The differences in what starts the play, each a marked line: it decides who enters, and how often. */
@@ -729,7 +734,8 @@ function atThePlansPace(x: GateBFacts): number | null {
 function atOwnPace(x: GateBFacts): { pace: { planned: number; built: number }; ratio: number; month: number } | null {
   const m = startsOf(x);
   const pace = m?.pairs.length === 1 && !m.added.length && !m.dropped.length ? m.pairs[0]!.pace : undefined;
-  const base = atThePlansPace(x);
+  // The measured run times the plan's runs a month: the records the plan counted on, not the ones there are now.
+  const base = x.measured?.perMonth ?? null;
   return pace && base !== null ? { pace, ratio: pace.planned / pace.built, month: Math.round(base * (pace.planned / pace.built)) } : null;
 }
 /** What the month's cost says about each monthly limit a person set, for a draft that doesn't start as the plan does. */
@@ -859,11 +865,22 @@ function againstPlan(x: GateBFacts, differences: readonly string[]): { first: Bl
   ];
   const withNumbers = (b: BuiltStep) => `${called(b.name)}, ${typeOf(b.type)}${b.numbers?.length ? ` with ${[...new Set(b.numbers.map(wordOf))].join(", ")}` : ""}${b.does === "saves" ? " that saves to Clay's own Audiences" : ""}`;
   const addedWhy = [...new Set(others.map((b) => reasons.of("added", b.key) ?? ""))];
+  /** One mark for many steps has each step's own words under it, or further down when they would push the verdict off the first page. */
+  const below = (n: number) => (n > 2 ? ". Each is below, against the plan" : "");
   const numbered = (match?.pairs ?? []).filter((p) => odd(p.numbers));
   const theNumbers = (p: (typeof numbered)[number]) => `${numberWords(p.numbers!)}.${stop(theirWords(p.plan))}`;
-  const numbers = numbered.length > 2
-    ? [mark(numbered.map((p) => p.step), `Check the numbers of ${numbered.length} steps against the plan: ${listed(numbered.map((p) => p.plan))}`), ...numbered.map((p) => said(line(`${called(p.plan.name)}: ${theNumbers(p)}`, "info", 1)))]
-    : numbered.map((p) => mark([p.step], `Check the numbers of ${called(p.plan.name)}. ${theNumbers(p)}`));
+  // A planned number that the draft doesn't have stands by itself, before settings the plan says nothing of.
+  const lost = numbered.filter((p) => p.numbers!.missing.length);
+  const [apart, shared] = lost.length > 2 ? [[], [...lost, ...numbered.filter((p) => !lost.includes(p))]] : [lost, numbered.filter((p) => !lost.includes(p))];
+  const inOne = (ps: typeof numbered) => { const gone = ps.filter((p) => p.numbers!.missing.length); return gone.length && gone.length < ps.length ? `a planned number isn't in ${listed(gone.map((p) => p.plan))}; others to check are in ${listed(ps.filter((p) => !gone.includes(p)).map((p) => p.plan))}` : `${gone.length ? "a planned number isn't in " : ""}${listed(ps.map((p) => p.plan))}`; };
+  const numbersOf = (indent: number) => shared.map((p) => said(line(`${called(p.plan.name)}: ${theNumbers(p)}`, "info", indent)));
+  const numbers = [
+    ...apart.map((p) => mark([p.step], `Check the numbers of ${called(p.plan.name)}. ${theNumbers(p)}`)),
+    ...(shared.length > 1
+      ? [mark(shared.map((p) => p.step), `Check the numbers of ${shared.length} steps against the plan: ${inOne(shared)}${below(shared.length)}`), ...(below(shared.length) ? [] : numbersOf(1))]
+      : shared.map((p) => mark([p.step], `Check the numbers of ${called(p.plan.name)}. ${theNumbers(p)}`))),
+  ];
+  const goneWhy = (indent: number) => gone.flatMap((p) => [said(line(`${indent ? "" : "Not built: "}${called(p.name)}: ${p.says ? `the plan says ${words(shortly(p.says))}` : UNMATCHED}. ${says(reasonOf(p))}`, "info", indent)), ...under(reasonOf(p), indent + 1)]);
   const starts = startsOf(x);
   const first = [
     ...unplanned.filter(([b]) => b.does !== "unknown").map((u) => u[1]),
@@ -878,16 +895,17 @@ function againstPlan(x: GateBFacts, differences: readonly string[]): { first: Bl
     // Without the plan's steps or the draft's nothing can be matched, and one line says so for all of them.
     ...(!match && !x.missing?.length && reasons.stray.length ? [line(`Greenware can't compare the draft with the plan you approved. Build recorded ${plural(reasons.stray.length, "difference")} in its steps${x.ref ? `: gw show ${x.ref} --details` : ", in the details"}`, "warn")] : []),
     ...(match ? reasons.stray : []).map((d) => line(`Build recorded a difference that Greenware can't match with the plan and the draft: ${d}`, "warn")),
-    ...(both.length ? [mark(others, `Changed from the plan you approved: ${both.join(", and ")}`),
-      ...gone.flatMap((p) => [said(line(`${called(p.name)}: ${p.says ? `the plan says ${words(shortly(p.says))}` : UNMATCHED}. ${says(reasonOf(p))}`, "info", 1)), ...under(reasonOf(p), 2)])] : []),
+    ...(both.length ? [mark(others, `Changed from the plan you approved: ${both.join(", and ")}${below(gone.length)}`), ...(below(gone.length) ? [] : goneWhy(1))] : []),
   ];
   const unread = (match?.pairs ?? []).filter((p) => !p.numbers).length;
   const rest = [
+    ...(shared.length > 1 && below(shared.length) ? [line("Numbers to check:"), ...numbersOf(1)] : []),
+    ...(both.length && below(gone.length) ? goneWhy(0) : []),
     // Each is named in the marked line at the top. What it is and why it is there stands here, so the verdict stays on the first page.
     ...addedWhy.flatMap((why) => [said(line(`Added: ${others.filter((b) => (reasons.of("added", b.key) ?? "") === why).map(withNumbers).join("; ")}. ${says(why)}`)), ...under(why)]),
     ...(own.length ? [said(line(`Writes to real records in Clay's own Audiences: ${quoted(own.map((s) => s.name))}. ${own.length === 1 ? "No test ran that write" : "No test ran those writes"}`))] : []),
     ...(match && reasons.edges.length ? [line(`${plural(reasons.edges.length, "other difference")} in how steps are connected${x.ref ? `: gw show ${x.ref} --details` : ""}`)] : []),
-    ...(match ? [line(`Greenware compared what starts the play (${starts ? "its type, its audience or signal, and how often it runs" : "nothing, because it can't read that in the plan"}), and of each step with a name in both: its type, action, app and place, what stands before it, and whether its fixed numbers are in the plan's sentence${unread ? `. Not the places and numbers of ${plural(unread, "step")}, whose settings Clay didn't show` : ""}`, unread ? "warn" : "info"),
+    ...(match ? [line(`Greenware compared what starts the play (${starts ? "its type, its audience or signal, and how often it runs" : "nothing, because it can't read that in the plan"}), and of each step with a name in both: its type, action, app and place, what stands before it, and its fixed number, where its settings hold one and the plan's sentence names one${unread ? `. Not the places and numbers of ${plural(unread, "step")}, whose settings Clay didn't show` : ""}`, unread ? "warn" : "info"),
       line("It didn't compare a condition's rule, code, the text of a message or a prompt, any other setting, the day and hour of a schedule, or which record or field is sent or saved. Read those in Clay")] : []),
     ...(dropped.length && !quotedYet && !dropped.some((p) => AGREED.test(reasonOf(p) ?? "")) ? theirs(0) : []),
   ];
@@ -897,8 +915,11 @@ function againstPlan(x: GateBFacts, differences: readonly string[]): { first: Bl
 function risksAtB(x: GateBFacts, questioned: ReadonlyMap<string, string>): BlockLine[] {
   const { report: r } = x;
   const weight = (a: GateBAssertion) => ["failed", "unverified", "step_tested", "passed"].indexOf(a.status);
-  // What isn't proven, then a pass on something nobody can vouch for: each needs a person's eye.
-  const open = r.assertions.filter((a) => a.status !== "passed" || (weakly(a) && !questioned.has(a.id))).sort((a, b) => weight(a) - weight(b));
+  // What isn't proven, each marked, then the passes that nothing anybody can vouch for confirmed: one mark for each reason why not.
+  const open = r.assertions.filter((a) => a.status === "failed" || a.status === "unverified").sort((a, b) => weight(a) - weight(b));
+  const weak = r.assertions.filter((a) => a.status === "step_tested" || (weakly(a) && !questioned.has(a.id)));
+  const cause = (a: GateBAssertion) => (a.status === "step_tested" ? "step_test" : a.by === undefined || a.assumptions?.length ? "assumed" : a.by);
+  const causes = [...new Set(weak.map(cause))];
   const lost = r.assertions.filter((a) => a.by === "unread");
   const reason = (a: GateBAssertion) => stop(a.unread ?? "an older Greenware didn't keep it");
   const same = open.length > 1 && new Set(open.map((a) => a.evidence)).size === 1 ? open[0]!.evidence : null;
@@ -906,6 +927,12 @@ function risksAtB(x: GateBFacts, questioned: ReadonlyMap<string, string>): Block
   return [
     ...open.flatMap((a) => checkLines(r, a, !same, questioned.get(a.id))),
     ...(same ? [line(`For all ${open.length}: ${same}`)] : []),
+    ...causes.flatMap((why) => {
+      const of = weak.filter((a) => cause(a) === why);
+      if (of.length === 1) return checkLines(r, of[0]!);
+      const but = BY[why as Proof] ?? "";
+      return [line(`${of.map((a) => a.id).join(", ")}: ${SAID[of[0]!.status]}${but.replace("what it rests", "what each rests").replace("that step alone", "one step alone")}`, "warn"), ...of.flatMap((a) => checkLines(r, a)).map((l) => ({ ...l, text: l.text.replace(but, () => ""), severity: "info" as const, indent: (l.indent ?? 0) + 1 }))];
+    }),
     ...[...new Set(lost.map(reason))].map((why) => { const of = lost.filter((a) => reason(a) === why).map((a) => a.id); return line(`What ${of.join(", ")} ${of.length === 1 ? "rests" : "rest"} on: ${why}. To have ${of.length === 1 ? "it" : "them"} checked again before you publish, reject Gate B with --to verify (an older play may run Build again first)`, "info", 1); }),
     ...r.assertions.filter((a) => questioned.has(a.id) && a.status === "passed").flatMap((a) => checkLines(r, a, true, questioned.get(a.id))),
     ...audit.map((f) => line(`Audit ${f.id} ${f.severity === "needs_human" ? "needs you" : f.severity} (${f.area}): ${stop(f.finding)}${f.fix ? `. Its advice: ${f.fix}` : ""}`, f.severity === "blocker" ? "bad" : f.severity === "needs_human" || LAW.test(`${f.finding} ${f.fix ?? ""}`) ? "warn" : "info")),
@@ -918,17 +945,18 @@ function risksAtB(x: GateBFacts, questioned: ReadonlyMap<string, string>): Block
   ];
 }
 
+/** What approving takes. What makes each needed is marked where it stands above, so here it has no mark of its own. */
 function answersAtB(r: GateBReport, holds: boolean, siblings: { id: string }[]): BlockLine[] {
   const c = r.coverage;
   const lines: BlockLine[] = [];
-  if (c?.requiresFailedAcceptance) lines.push(line(`Your reason to publish with ${c.failedIds.join(", ")} failed (${c.failedIds.length} of ${c.total}): --accept-failed "<reason>"`, "bad"));
+  if (c?.requiresFailedAcceptance) lines.push(line(`Your reason to publish with ${c.failedIds.join(", ")} failed (${c.failedIds.length} of ${c.total}): --accept-failed "<reason>"`));
   if (c?.requiresAcceptance) {
-    lines.push(line(`Your reason to publish anyway, because ${acceptanceWhy(c).join("; ")}: --accept-unverified "<reason>"`, "warn"));
+    lines.push(line(`Your reason to publish anyway, because ${acceptanceWhy(c).join("; ")}: --accept-unverified "<reason>"`));
   }
-  if (siblings.length) lines.push(line(`Your yes to keeping ${siblings.length === 1 ? "the other workflow" : "the other workflows"} live too: ${siblings.map((s) => `--ack-live ${/^[\w-]+$/.test(s.id) ? s.id : "<its id in Clay>"}`).join(" ")}`, "warn"));
+  if (siblings.length) lines.push(line(`Your yes to keeping ${siblings.length === 1 ? "the other workflow" : "the other workflows"} live too: ${siblings.map((s) => `--ack-live ${/^[\w-]+$/.test(s.id) ? s.id : "<its id in Clay>"}`).join(" ")}`));
   if (r.standards && !r.standards.applied.length) lines.push(line(`Your yes to publishing with no client rules checked: ${r.standards.total ? `none of the client's ${r.standards.total} applies` : "none are written down"} (--ack-no-standards)`));
-  if (holds) lines.push(line("The to-dos above that hold the publish: do them, or name each with --ack-todo", "warn"));
-  return lines.length ? [line(`Gate B needs ${lines.length === 1 ? "this" : `these ${lines.length}`} from you:`), ...lines.map((l) => ({ ...l, indent: 1 }))] : [line("Gate B needs nothing from you but your approval.")];
+  if (holds) lines.push(line("The to-dos above that hold the publish: do them, or name each with --ack-todo"));
+  return lines.length ? [line(`Gate B needs ${lines.length === 1 ? "this" : `these ${lines.length}`} from you:`), ...lines.map((l) => said({ ...l, indent: 1 }))] : [line("Gate B needs nothing from you but your approval.")];
 }
 
 function blockB(x: GateBFacts): GateBlock {
@@ -1116,11 +1144,14 @@ function withFieldNames(f: Factory, play: PlayState, built: BuiltSteps | null): 
   return built && { ...built, steps: built.steps.map((b) => (b.holds ? { ...b, holds: b.holds.map(named) } : b)) };
 }
 
-/** The numbers golive.md sets on each step, by step: Gate A approved the one the draft is tested with and the one that goes live. */
-function editedNumbers(f: Factory, play: PlayState): Map<string, number[]> {
+/** The numbers golive.md sets on each step: Gate A approved the one the draft is tested with and the one that goes live. */
+function editedNumbers(f: Factory, play: PlayState): Map<string, Edited[]> {
   const edits = goLiveEdits(f, play);
-  const out = new Map<string, number[]>();
-  for (const e of typeof edits === "string" ? [] : edits) if (e.target.kind === "node") out.set(stepKey(e.target.name), [...(out.get(stepKey(e.target.name)) ?? []), ...[e.from, e.to].map(Number).filter(Number.isFinite)]);
+  const out = new Map<string, Edited[]>();
+  for (const e of typeof edits === "string" ? [] : edits) {
+    const [from, to] = [e.from, e.to].map((x) => (typeof x === "number" || (typeof x === "string" && x.trim()) ? Number(x) : NaN)) as [number, number];
+    if (e.target.kind === "node" && Number.isFinite(from) && Number.isFinite(to)) out.set(stepKey(e.target.name), [...(out.get(stepKey(e.target.name)) ?? []), { of: settingOf(e.path), from, to }]);
+  }
   return out;
 }
 
@@ -1175,7 +1206,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     const cuts = readCutCounts(dir);
     const builds = play.deliverable === "workflow" || buildsFunction(play.deliverable);
     const snap = builds ? snapshotOf(f, play) : null;
-    const edited = plan ? editedNumbers(f, play) : new Map<string, number[]>();
+    const edited = plan ? editedNumbers(f, play) : new Map<string, Edited[]>();
     const planned = plan && (plannedSteps({ plan: planOf(dir) ?? "", sends: plan, functions: catalogNames(dir), twin: f.config.clay !== "live" })?.map((p) => (edited.has(p.key) ? { ...p, approved: edited.get(p.key)! } : p)) ?? null);
     const built = plan ? withFieldNames(f, play, builtSteps(f, play)) : null;
     const missing = [
