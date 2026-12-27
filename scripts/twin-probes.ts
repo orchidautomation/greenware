@@ -27,6 +27,7 @@ export const TWIN_COMMANDS_1_39 = [
   "workflows runs steps", "workflows runs entries", "workflows runs query reference", "workflows runs query run", "workflows code test",
   "workflows nodes create-account-agent", "workflows nodes upgrade-to-account-agent", "workflows graph format", "workflows groups add-nodes",
   "workflows sources list", "budgets list", "claygents list", "audiences records search-calls", "audiences fields list-values",
+  "workflows runs export start", "workflows runs export get", "workflows runs export cancel",
 ] as const;
 
 export const TWIN_PROBES: string[][] = [
