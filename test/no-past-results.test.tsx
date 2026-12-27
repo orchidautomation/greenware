@@ -230,7 +230,7 @@ test("Gate B says it only of the checks whose data was missing: another one's ow
   expect(gateBCoverage(t.f, P)).toMatchObject({ notChecked: { ids: ["A2"], because: "We have no past results" }, waivedHoldoutIds: ["A2"], failedIds: ["A8"], unverifiedHoldouts: [{ id: "A9", evidence }], requiresAcceptance: true, requiresFailedAcceptance: true });
   // Its data came in before Verify, and the check ran: that result counts too.
   writeFileSync(gold("closed_won.csv"), "domain,close_date\nnorthwind.example,2026-11-01\n");
-  expect(gateBCoverage(t.f, P)).toMatchObject({ notChecked: null, waivedHoldoutIds: ["A2"], requiresAcceptance: true });
+  expect(gateBCoverage(t.f, P)).toMatchObject({ notChecked: null, waivedHoldoutIds: [], unverifiedHoldouts: [{ id: "A2", evidence: "no data" }, { id: "A9", evidence }], requiresAcceptance: true });
 });
 
 describe("the popup and the board", () => {

@@ -616,17 +616,17 @@ export function gateBCoverage(f: Factory, ref: PlayRef) {
   const verdictFor = (id: string) => report.verdicts.find((v) => v.id === id);
   // Gate A went ahead without gold data: on a person's reason, on their plain yes, or on the client's standing decision.
   const gateAWaived = Boolean(gateA?.waiveGold || gateA?.holdoutsDecision || gateA?.acceptedByYes?.some((x) => x.kind === "gold"));
-  // Only the holdouts whose data was missing then. Another one's check ran, so its own result is what counts. An approval from before that was recorded covers all of them.
-  const waived = gateAWaived ? holdouts.filter((a) => gateA!.missingGold?.includes(a.id) ?? true) : [];
+  // Only the holdouts whose data was missing then and still is. Any other one's check had data, so its own result is what counts. An approval from before that was recorded goes by what is missing now.
+  const lacking = gateAWaived ? withoutGold(f, ref) : [];
+  const waived = holdouts.filter((a) => lacking.includes(a.id) && (gateA!.missingGold?.includes(a.id) ?? true));
   const notPassedWaived = waived.filter((a) => verdictFor(a.id)?.status !== "passed").map((a) => a.id);
   // While the client's decision stands, those holdouts alone need no reason; revoked, they need one again. They
   // still count toward maxUnverifiedShare, and a failed one still needs --accept-failed.
   const standing = notPassedWaived.length ? holdoutsDecision(f, ref.client) : null;
   const waivedHoldoutIds = standing ? [] : notPassedWaived;
-  // Data that came in since, or a failed verdict, means that a check did run.
-  const lacking = gateA?.waiveGold && notPassedWaived.length ? withoutGold(f, ref) : [];
-  const notCheckedIds = notPassedWaived.filter((id) => lacking.includes(id) && verdictFor(id)?.status !== "failed");
-  const notChecked = notCheckedIds.length ? { ids: notCheckedIds, because: gateA!.waiveGold! } : null;
+  // A failed verdict is a result.
+  const notCheckedIds = notPassedWaived.filter((id) => verdictFor(id)?.status !== "failed");
+  const notChecked = gateA?.waiveGold && notCheckedIds.length ? { ids: notCheckedIds, because: gateA.waiveGold } : null;
   // ORCHID-244: any holdout that did not verify (even when gold was supplied at Gate A, e.g. thin gold) still
   // needs a person's reason on record before publishing. Failed holdouts are already gated by --accept-failed.
   const unverifiedHoldouts = holdouts
