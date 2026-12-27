@@ -318,7 +318,7 @@ test("B12 counts by a dropdown exactly as #355 does", async () => {
   // The record's value is read without its field's name being kept.
   clay({ select: { blank: 6, noValues: true } });
   await counts();
-  expect([sent("is_not_null").length, sent("records get").length]).toEqual([1, 1]);
+  expect([sent("where kestrel_stage is_not_null").length, sent("records get").length]).toEqual([1, 1]);
   expect(saved().results.find((r) => r.id === "B12")!.ran.some((x) => x.command.includes("where <field> is_not_null"))).toBe(true);
   expect(readFileSync(join(out, "results.json"), "utf8")).not.toMatch(/kestrel|Ptarmigan|880[34]/);
   // One count per value, and the exact form of #355: both conditions in one And.
