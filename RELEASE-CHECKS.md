@@ -1,10 +1,12 @@
 # The last checks before a release
 
+**Run this on the merged release commit,** the one you are about to tag, not on a pull request's branch. Results count for one commit only.
+
 About 40 minutes, on your Mac. You need three things: this repository, a Clay client with Salesforce connected (step 3), and a Clay client whose workspace is only for tests, where you are an admin (step 4).
 
 **What it costs.** Steps 2 and 3 should cost nothing. Step 4 should cost nothing either, and it starts no run that could take it past 6 credits by Clay's own prices. If Clay charges a run more than its price, that shows only afterwards: then step 4 can end above 6, and it starts no more runs once it sees that. If the workspace has no budgets, it says so: then Clay's own spending limit isn't in place, and only the script's count holds.
 
-Every command is shown before it is sent. Type `yes` to run it. Enter alone means no, and only skips that one check.
+Every command that changes something is shown before it is sent. Type `yes` to run it. Enter alone means no, and only skips that one check. One thing step 4 does without asking: when Clay holds something of the script's own that it no longer needs, it says no to that request with `clay approvals deny`, so nobody can approve it later.
 
 ## 1. Install the commit you are about to release
 
@@ -40,9 +42,9 @@ bun scripts/release-checks.ts b --client <client>
 ```
 
 1. Type `yes` to see which workspace opens. Check its name, then type the client's name.
-2. Before the first Salesforce query it shows the price. **If that isn't 0, or Clay gives none,** type `no` to every Salesforce query.
+2. Before the first Salesforce query it shows the price. **If that isn't 0, or Clay gives none,** type `no` to every Salesforce query. B10 then ends at "couldn't tell", and that is right: don't run it again for that.
 3. Type `yes` to the rest. B9 shows up to three lists and asks if each matches what you know of this client.
-4. B12 may list a few yes/no fields. Type the number of any one of them. Enter alone picks none, and B12 ends at "couldn't tell". Its last question may stand for up to 69 reads, because it counts again when records change meanwhile.
+4. B12 may list a few yes/no fields. Type the number of any one of them. Enter alone picks none, and B12 ends at "couldn't tell". Its last question may stand for up to 99 reads, because it counts again when records change meanwhile. **If it says "not answered" about a select field,** it gives the reason. Most often this client has no dropdown that is blank on enough records: run `--only B12` with another client.
 5. B10 comes last, without a question: it reads the balance again and compares it. It does that after a stop or Ctrl-C too.
 
 ## 4. Live Clay, in the test workspace (about 15 minutes)
@@ -69,7 +71,7 @@ bun scripts/release-checks.ts c --client release-test
 4. It sometimes waits a minute, until Clay's charge for a run is final.
 5. **The clean-up needs a last `yes`.** It removes only what the script made.
 
-**You'll see** `✓ C9 pass` at the end: nothing is left in Clay.
+**You'll see** `✓ C9 pass` at the end: every workflow it made is deleted. Clay keeps two things out of sight that start nothing: the test audience, archived, and the approval requests, all decided or denied.
 
 ## 5. Hand over the results
 
@@ -86,14 +88,15 @@ Give `.agent-artifacts/release-checks/results.json` to an agent. Names, emails, 
 
 - **You pressed Ctrl-C, or the login ended in step 4.** It lists what may still be in Clay. Sign in again if it asks (`gw client login release-test`), then run step 4 again: it removes that first, and counts the credits already used.
 - **C9 says something is still there.** Run step 4 again and type `yes` to the clean-up. Or delete it in Clay: every name starts with `[GREENWARE CHECK]`.
-- **C9 couldn't tell.** Clay never said whether it made something. Run step 4 again after ten minutes. If Clay still doesn't list it, the script names it: look for that name in Clay, delete it if it's there, then type `gone`.
+- **C9 couldn't tell.** Clay never said whether it made something. Run step 4 again after ten minutes. If Clay still doesn't list it, the script names it: look for that name in Clay, among the workflows or the audiences as it says, remove it if it's there, then type `gone`.
+- **It says an earlier Part C made workflows it has no record of.** Delete those in Clay by hand, then run step 4 again: C9 can't pass before.
 - **It asks to allow 6 new credits.** An earlier run used some. `yes` starts a new count; `no` goes on with what is left. If it says the record is missing, up to 6 may already be spent, and `no` stops.
 - **It says a file is damaged.** It names the file and runs nothing. Rename that file and run step 4 again. If it was the list of what the script made, first delete everything in Clay that starts with `[GREENWARE CHECK]`.
 - **It stops before writing anything.** It says why: you aren't an admin, the login opens another workspace, or an earlier clean-up didn't finish.
 - **It says no client or factory is found.** Add `--factory <folder>`.
 - **One check of step 2 or 3 couldn't tell.** Run only that one: `bun scripts/release-checks.ts b --client <client> --only B12`. The others keep their results, and B10 is made anew: it speaks for every run on this commit.
-- **B10 fails.** The credit balance fell during step 3. Someone else in that workspace may have used credits at the same time. Pick a quiet moment and run all of step 3 again, with a yes to every check. If B10 passes, it was someone else. If it fails again, a check costs credits: hand over the results.
-- **B10 couldn't tell.** Not every check of step 3 ran on this commit, or the balance wasn't read at the end of a run, or it rose. Run all of step 3 again.
+- **B10 fails.** The credit balance fell during step 3. Someone else in that workspace may have used credits at the same time. Pick a quiet moment and run all of step 3 once more. If B10 passes, it was someone else. If it fails again, a check may cost credits, or this workspace is never quiet: stop there, and hand the results over as they are.
+- **B10 couldn't tell.** If you said `no` because a query isn't free, or a check always ends in an error, this is the right ending: leave it so. If not, a check didn't run on this commit, or the balance wasn't read at the end of a run, or it rose: run all of step 3 again.
 - **A check fails.** Go on with the rest. The result file tells the agent what to do.
 - **C1, C2 or C5 says Clay didn't ask you first.** This workspace lets the Clay CLI act without your approval. Those three can't be settled there.
 
@@ -122,7 +125,7 @@ You can run any step again. A new result replaces the old one. If you say no to 
 | B8 | The steps of a published function | `gw` can see whether a test would send something (#343) |
 | B9 | This build's own reading commands | Reps, audience map and sheet match what you know (#369, #355, #359) |
 | B11 | Whether not in counts records with a blank field | A cut by `not in` keeps the blank ones (#359) |
-| B12 | Which filters count a record whose field is blank | Counts and warnings about who gets contacted are right in live Clay (#355, #359) |
+| B12 | Which filters count a record whose field is blank | Counts and warnings about who gets contacted are right in live Clay, and a dropdown can leave out a value added later (#355, #359) |
 | B10 | The credit balance, before and after Part B | No run of step 3 on this commit cost anything |
 | C1 | What Clay shows of a held test | `gw` can recognise its own test and find its run (#340, #347) |
 | C2 | Whether sourceRunId is ever null | `gw` knows everything in a held step test (#340, #343, #368, #369) |
@@ -135,7 +138,7 @@ You can run any step again. A new result replaces the old one. If you say no to 
 | C7 | A schedule reads back as it was written | `gw check` won't report a change nobody made (#361) |
 | C8 | An audience's date keeps its milliseconds | A later update passes its own check (#350) |
 | C12 | A Repeat that ignores errors, with one failing item | The item is left out of what the next step gets (#387) |
-| C9 | Everything this script made is gone | Nothing is left in the workspace |
+| C9 | Everything this script made is gone | No workflow is left, and nothing of it can start any more |
 
 ## Why it works this way
 

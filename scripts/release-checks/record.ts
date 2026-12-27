@@ -43,7 +43,7 @@ export interface BalanceRun {
   at: string;
   /** Its workspace, as on a result. */
   workspace?: string;
-  /** The checks that ran with an answer from Clay to everything they sent. */
+  /** The checks that sent what they ask, with an answer to everything. */
   checks: string[];
   /** How far the balance fell. Null while that isn't known, and `open` says why. */
   spent: { data: number; action: number | null } | null;

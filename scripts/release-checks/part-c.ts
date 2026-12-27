@@ -4,7 +4,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { definitelyNotAccepted, SINGLE_NODE_TESTS, TEST_RUN_ACTIONS } from "../../src/clay/clayx.ts";
-import { type Answer, type Clay, data, gave, heldId, list, type MadeThing, need, next, type Obj, obj, said, within } from "./clay.ts";
+import { type Answer, type Clay, data, gave, heldId, list, type MadeThing, need, next, type Obj, obj, said, shown, within } from "./clay.ts";
 import type { Credits, Run } from "./credits.ts";
 import { leaf } from "./part-b.ts";
 import { type Check, NotRun, type Outcome, type Ran, type Recorder, Skipped, StopPart, yes } from "./record.ts";
@@ -62,7 +62,7 @@ export const CHECKS_C = {
     otherwise: "Make simulated Clay hand the item on the same way (repeated in src/clay/twin-runs.ts), and have plans filter failed items out in the step after the Repeat.",
   },
   cleanup: {
-    id: "C9", title: "Everything this script made is gone", settles: "Nothing of Part C is left in the workspace",
+    id: "C9", title: "Everything this script made is gone", settles: "No workflow of Part C is left in the workspace, its audience is archived, and nobody can approve one of its requests any more",
     otherwise: "Run Part C again and say yes to the clean-up, or delete by hand what it names.",
     now: true,
   },
@@ -164,6 +164,9 @@ const MARK = "made to fail by the release checks";
 const STEP_CODE = `def handler(context):\n    if context.get_input("check") == "fail":\n        raise ValueError("${MARK}")\n    return {"answer": "one"}\n`;
 const ENDED = new Set(["completed", "failed", "cancelled"]);
 
+/** What every name begins with that this script gives. */
+const NAMED = "[GREENWARE CHECK]";
+
 export class PartC {
   private readonly token = randomBytes(3).toString("hex");
   private started = 0;
@@ -178,6 +181,10 @@ export class PartC {
   private main?: { wf: string; trigger: string; step: string; url: string };
   private other?: string;
   private budget: string[] = [];
+  /** Said where the limit is set, and again before the first run. */
+  private noBudget = "";
+  /** Workflows with the name this script gives, which no record of it knows. */
+  private strays = 0;
   /** Runs Clay no longer shows, as after their workflow is gone: waiting for their charge is no use. */
   private readonly hidden = new Set<string>();
   /** What is left was already said. */
@@ -186,7 +193,7 @@ export class PartC {
   constructor(private readonly rec: Recorder, private readonly clay: Clay, private readonly credits: Credits, private readonly wait: Waits) {}
 
   private name(what: string): string {
-    return `[GREENWARE CHECK] ${what} ${this.token} (safe to delete)`;
+    return `${NAMED} ${what} ${this.token} (safe to delete)`;
   }
 
   /**
@@ -358,7 +365,7 @@ export class PartC {
   private async setUp(ran: Ran[]): Promise<void> {
     const listed = this.clay.run(ran, ["budgets", "list"], { rows: true });
     const all = listed.error?.code === "plan_upgrade_required" ? [] : data(need(listed, "list the budgets, so which one would pay is unknown"));
-    if (!all.length) this.clay.io.say("  This workspace has no Clay budget for you, so Clay's own spending limit isn't in place here. Only this script's count of credits holds.");
+    if (!all.length) this.clay.io.say(`  ${(this.noBudget = "This workspace has no Clay budget for you, so Clay's own spending limit isn't in place here. Only this script's count of credits holds.")}`);
     if (all.length === 1) this.budget = ["--budget-id", text(all[0]!.id)];
     else if (all.length > 1) {
       all.forEach((b, i) => this.clay.io.say(`  ${i + 1}. ${text(b.name)}`));
@@ -436,15 +443,24 @@ export class PartC {
     const elsewhere = new Set(clay.made.things.filter((t) => !t.gone && t.workspace !== clay.workspace).map((t) => t.workspace));
     if (elsewhere.size) clay.io.say(`An earlier run also left things in another workspace (${[...elsewhere].join(", ")}). Run Part C with that client to remove them.`);
     let others = 0;
+    const strays: string[] = [];
     let cursor = "";
     do {
       const args = ["workflows", "list", "--limit", "200", ...(cursor ? ["--cursor", cursor] : [])];
       const a = clay.run([], args, { quiet: true });
       if (a.exitCode !== 0) throw new StopPart(`Clay didn't list this workspace's workflows, so whether it is a test workspace is unknown: ${gave(a)} Nothing was written.`);
-      others += data(a).filter((w) => !clay.made.owns("workflow", text(w.id), clay.workspace)).length;
+      const unknown = data(a).filter((w) => !clay.made.owns("workflow", text(w.id), clay.workspace));
+      const named = unknown.filter((w) => text(w.name).startsWith(NAMED));
+      strays.push(...named.map((w) => `workflow ${text(w.id)} "${text(w.name)}"`));
+      others += unknown.length - named.length;
       const after = text(obj(a.json).cursor);
       cursor = after === cursor ? "" : after;
     } while (cursor);
+    this.strays = strays.length;
+    if (strays.length) {
+      clay.io.say(`\nAn earlier Part C made these, but this script has no record of them, so it doesn't remove them. Delete them in Clay:\n${strays.map((s) => `  ${s}`).join("\n")}`);
+      if (!credits.runs.length && !credits.finished) credits.lose();
+    }
     if (others) {
       clay.io.say(`\nThis workspace holds ${others} workflow${others === 1 ? "" : "s"} this script didn't make. Part C is meant for a test workspace.`);
       if (!(await yes(clay.io, "Write to it anyway, next to those?"))) throw new StopPart("Stopped: this workspace holds other workflows, and you didn't agree to write next to them. Nothing was written.");
@@ -516,7 +532,7 @@ export class PartC {
     await this.clay.agree([
       ["workflows", "test-data", "add", m.wf, "--trigger", m.trigger, "--rows", '[{"inputs":{"check":"row one"},"label":"check"}]'],
       `clay workflows test-data run ${m.wf} --trigger ${m.trigger} --rows <the row just added>`,
-    ], "One made-up row, and one test run of it. Clay should hold the run and ask.");
+    ], `${this.noBudget && `${this.noBudget}\n  `}One made-up row, and one test run of it. Clay should hold the run and ask.`);
     const row = await this.addRow(ran, m.wf, m.trigger, '[{"inputs":{"check":"row one"},"label":"check"}]');
     const run = await this.spend(m.wf, "the test run", "row one");
     const a = this.clay.run(ran, ["workflows", "test-data", "run", m.wf, "--trigger", m.trigger, "--rows", row]);
@@ -546,7 +562,7 @@ export class PartC {
     const seen = readRequest(obj(need(this.clay.run(ran, ["approvals", "get", id]), "show the request").json), m.wf);
     const keys = Object.keys(seen.input);
     if (!seen.action || !keys.length) return { verdict: "couldn't tell", why: `The request shows no ${seen.action ? "input" : "action"}, so what it holds is unknown. Hand the result file to an agent.` };
-    const rule = SINGLE_NODE_TESTS[seen.action];
+    const rule = Object.hasOwn(SINGLE_NODE_TESTS, seen.action) ? SINGLE_NODE_TESTS[seen.action] : undefined;
     if (!rule) return { verdict: "fail", why: `Clay calls a held step test ${seen.action}, which gw doesn't take for one.` };
     const strange = keys.filter((k) => !rule.keys.includes(k)).map((k) => (/^\w{1,40}$/.test(k) ? k : "an odd key"));
     const wrong = [
@@ -589,7 +605,7 @@ export class PartC {
   private async refused(ran: Ran[]): Promise<Outcome> {
     this.ready();
     const args = ["workflows", "publish", this.other!, "--no-launch-sequences"];
-    await this.clay.agree([["workflows", "graph", "validate", this.other!], args], "A draft that nothing starts, so Clay should refuse to publish it. If Clay publishes it, nothing can run either.");
+    await this.clay.agree([["workflows", "graph", "validate", this.other!], args, `${shown(args)}   (once more, only if Clay holds the first)`, "clay approvals deny <the request of the second publish, if it is a new one>"], "A draft that nothing starts, so Clay should refuse to publish it. If Clay publishes it, nothing can run either. A second publish shows whether Clay makes a second request; that one is denied at once.");
     const { valid } = obj(this.clay.run(ran, ["workflows", "graph", "validate", this.other!]).json);
     const p = await this.change(ran, args, "publishing the broken draft");
     const refusal = p.held ? refusedAfterApproval(p.request!) : null;
@@ -846,6 +862,7 @@ export class PartC {
       const o = await removeMade(this.clay, ran, this.wait);
       const { made, workspace } = this.clay;
       const elsewhere = made.things.some((t) => !t.gone && t.kind !== "trigger" && t.workspace !== workspace);
+      if (this.strays && o.verdict === "pass") return { verdict: "couldn't tell", why: `${o.why} But when this run began, ${this.strays} more workflow${this.strays === 1 ? "" : "s"} of an earlier Part C ${this.strays === 1 ? "was" : "were"} there, which this script has no record of. Delete what is named ${NAMED} in Clay, then run Part C again.` };
       return elsewhere && o.verdict === "pass" ? { verdict: "couldn't tell", why: `${o.why} But an earlier run left things in another client's workspace. Run Part C with that client: it removes them first.` } : o;
     });
     this.told = true;
@@ -918,8 +935,8 @@ export async function removeMade(clay: Clay, ran: Ran[], wait: Waits): Promise<O
   for (const t of mine().filter((x) => !x.id)) {
     clay.io.say(`  Clay never said whether it made "${t.name}". Looking for it …`);
     if ((await findByName(clay, t, wait)) !== "not there" || !settledAge(t)) continue;
-    clay.io.say(`  Clay never listed "${t.name}". Look for that name in Clay yourself. If you see it, delete it.`);
-    if (/^\s*gone\s*$/i.test((await clay.io.ask("  Once you have looked and it isn't there, type gone. Anything else keeps it on the list: ")) ?? "")) {
+    clay.io.say(`  Clay never listed the ${t.kind} "${t.name}". Look for that name among the ${t.kind}s in Clay yourself. If you see it, ${t.kind === "audience" ? "archive" : "delete"} it.`);
+    if (/^\s*gone\s*$/i.test((await clay.io.ask(`  Once you have looked and no ${t.kind} has that name, type gone. Anything else keeps it on the list: `)) ?? "")) {
       t.gone = true;
       clay.looked++;
     }
@@ -983,7 +1000,7 @@ export async function removeMade(clay: Clay, ran: Ran[], wait: Waits): Promise<O
   for (const t of left) clay.io.say(`  ${t.id ? "STILL THERE" : "MAY BE THERE"}: ${where(t)}`);
   if (there.length) return { verdict: "fail", why: `${there.length} of the things this script made are still there: ${there.map((t) => t.kind).join(", ")}.${agreed ? "" : " You didn't agree to remove them."} Their names are on your screen. Run Part C again and say yes to the clean-up, or delete them by hand in Clay.` };
   const old = left.filter(settledAge);
-  if (old.length) return { verdict: "couldn't tell", why: `${old.map((t) => `Clay never listed "${t.name}". If you see it in Clay, delete it.`).join(" ")} Then run Part C again and type gone when it asks.` };
+  if (old.length) return { verdict: "couldn't tell", why: `${old.map((t) => `Clay never listed the ${t.kind} "${t.name}". If you see it in Clay, ${t.kind === "audience" ? "archive" : "delete"} it.`).join(" ")} Then run Part C again and type gone when it asks.` };
   if (left.length) return { verdict: "couldn't tell", why: `Everything Clay confirmed is gone, but Clay never said whether it made ${left.length} more, and a look for ${left.length === 1 ? "it" : "them"} settled nothing. Run Part C again in ten minutes: it looks again first.` };
-  return { verdict: "pass", why: `Every workflow, audience and request this script made is gone.${clay.looked ? ` For ${clay.looked} of them, which Clay never listed, that is what you saw in Clay.` : ""}` };
+  return { verdict: "pass", why: `Every workflow this script made is deleted. Clay keeps two things out of sight: the audience, archived, and the approval requests, all decided or denied, so they start nothing.${clay.looked ? ` For ${clay.looked} of them, which Clay never listed, that is what you saw in Clay.` : ""}` };
 }

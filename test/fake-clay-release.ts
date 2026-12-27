@@ -11,10 +11,13 @@
 //   repeatGives: "empty" hands a failed item on as null, "failed" fails the whole Repeat; without it the item is left out
 //   blanks: which filters count a record whose field is blank, where that isn't what simulated Clay does: { "= true", "= false", "!= true", "!=" }
 //   flags: the yes/no fields of companies and how many are blank          refuses: parts of queries it doesn't take, with | between     moving: a record is added at each count
-//   select: a select field, with up to three at one value and the rest at another: { blank, refuses: operators it doesn't take, noValues, skips: NotEqual leaves blanks out, odd: NotEmpty counts all, noCount: an operator answered without one }
+//   select: a select field, with up to three at one value and the rest at another: { blank, refuses: operators it doesn't take, noValues, skips: NotEqual leaves blanks out, odd: NotEmpty counts all, noCount: an operator answered without one,
+//     values: how many it has (2), notNull and isNull: what NotEqual null and Equal null do, "refused", "everyone" or "nobody", pair: "refused" when two conditions come at once }
+//     Without it there is one with 5 blanks; null for none
 //   tier: how many companies have no tier                                  listFails: list-values fails with this exit
 //   change: { at, add, toNo, toOther, times }: just before a read with that word (the first ones, or so many), so many records are added, or go from yes to no, or to another select value
 //   blanksLeftOut: `not in` doesn't count a record whose field is blank
+//   noSalesforce: none is connected
 //   countCost: what one count by a query takes off the balance               balanceIs: the balance it answers with, whatever was spent
 //   topUp: credits that come in with the first query                         killed: the command with this word kills the script that sent it
 //   moveAfter: after this many calls the login opens another workspace     queryCost: what one Salesforce query takes off the balance
@@ -93,6 +96,7 @@ const setStatus = (t: any, status: string) => {
 };
 const remove = (w: any) => (s.workflows = s.workflows.filter((x: any) => x !== w), { ok: true });
 
+if (s.is.select === undefined) s.is.select = { blank: 5 };
 const two = args.slice(0, 2).join(" ");
 const three = args.slice(0, 3).join(" ");
 if (args[0] === "whoami" && s.is.loginEnds && (typeof s.is.loginEnds === "number" ? s.calls.length > s.is.loginEnds : s.calls.some((c: string[]) => c.join(" ").includes(s.is.loginEnds)))) fail(3, "auth_invalid", "This login is over");
@@ -215,10 +219,13 @@ if (two === "audiences records" || three === "audiences fields list-values") {
     for (const [k, to] of [["add", "added"], ["toNo", "toNo"], ["toOther", "toOther"]]) s[to!] = (s[to!] ?? 0) + (by[k!] ?? 0);
   }
 }
+const selectValue = (i: number) => (i ? `Ptarmigan stage ${i}` : "Ptarmigan deal");
 if (three === "audiences fields list-values") {
   if (s.is.listFails) fail(s.is.listFails, "unavailable", "try later");
   if (s.is.select.noValues) fail(2, "validation_error", "unsupported field");
-  ok({ data: [{ value: null, count: s.is.select.blank }, ...(s.is.select.blank < 10 ? [{ value: "Ptarmigan deal", count: 3 }] : [])], truncated: false });
+  const filled = Math.max(0, 10 - s.is.select.blank);
+  const values = filled ? Array.from({ length: s.is.select.values ?? 2 }, (_, i) => ({ value: selectValue(i), count: i ? 1 : 3 })) : [];
+  ok({ data: [{ value: null, count: s.is.select.blank }, ...values].slice(0, Number(flag("--limit"))), truncated: values.length + 1 > Number(flag("--limit")) });
 }
 if (three === "audiences records search-count" && flag("--query")) {
   // Ten companies; five have no tier.
@@ -247,12 +254,22 @@ if (three === "audiences records search-count" && flag("--query")) {
 if (three === "audiences records search-count") {
   const op = flag("--filter") ? JSON.parse(flag("--filter")!).items[0].operator : "all";
   if (flag("--filter")?.includes("kestrel_stage")) {
-    const { blank, refuses = [], skips, odd, noCount } = s.is.select;
-    const all = 10 + (s.added ?? 0);
+    const { blank, refuses = [], skips, odd, noCount, notNull, isNull } = s.is.select;
+    const items = JSON.parse(flag("--filter")!).items as { operator: string; value?: string | null }[];
+    if (items.some((x) => x.value === null && { NotEqual: notNull, Equal: isNull }[x.operator] === "refused") || (items.length > 1 && s.is.select.pair === "refused")) fail(2, "validation_error", "Use Ptarmigan deal or another value");
     if (noCount === op) ok({ count: null });
     if (refuses.includes(op)) fail(2, "validation_error", "Ptarmigan can't use that operator");
-    const equal = JSON.parse(flag("--filter")!).items[0].value === "Ptarmigan deal" ? 3 - (s.toOther ?? 0) : 0;
-    ok({ count: { Equal: equal, NotEqual: all - equal - (skips ? blank : 0), NotEmpty: odd ? all : all - blank, Empty: blank }[op as string] });
+    const all = 10 + (s.added ?? 0);
+    const holds = (held: string | null, x: (typeof items)[number]): boolean => {
+      const how = x.value === null ? { NotEqual: notNull, Equal: isNull }[x.operator] : undefined;
+      if (how) return how === "everyone";
+      if (x.operator === "Equal") return held === x.value;
+      if (x.operator === "NotEqual") return held !== x.value && !(skips && held === null);
+      return x.operator === "Empty" ? held === null : odd || held !== null;
+    };
+    const first = Math.min(3, all - blank) - (s.toOther ?? 0);
+    const held = Array.from({ length: all }, (_, i) => (i < blank ? null : selectValue(i - blank < first ? 0 : 1 + ((i - blank - first) % ((s.is.select.values ?? 2) - 1 || 1)))));
+    ok({ count: held.filter((h) => items.every((x) => holds(h, x))).length });
   }
   ok({ count: ({ all: 10, True: 3, False: 5, GreaterThanOrEqual: 4, LessThan: 5, Empty: 1, After: 2, Before: 7 } as Record<string, number>)[op] });
 }
@@ -261,6 +278,7 @@ if (three === "audiences records get") ok({ data: [{ recordId: 8801, fields: { s
 
 if (two === "users list") ok({ data: [{ id: "7", name: "Robin Quill", email: "robin@client.example", role: "workspace-admin" }] });
 if (two === "users external-ids") ok({ identities: [{ source: "salesforce", externalId: "005SIM000000001AAA" }] });
+if (two === "app-accounts list" && s.is.noSalesforce) ok({ data: [] });
 if (two === "app-accounts list") ok({ data: [{ id: "aa_9z8y7", name: "Kestrel CRM", type: "salesforce", isClayManaged: false }] });
 if (two === "claygents list") ok({ data: [{ id: "c_1a2b3", name: "Ptarmigan researcher" }] });
 if (two === "claygents get") ok({ id: "c_1a2b3", name: "Ptarmigan researcher", prompt: "Find Ptarmigan Ltd's buyer", tools: [{ type: "integration", key: "salesforce-lookup-via-soql", appAccount: { id: "aa_9z8y7" }, config: { status: "Ptarmigan", ptarmigan_region: "x" } }, { type: "mcp", key: "ptarmigan-crm" }] });

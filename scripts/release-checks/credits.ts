@@ -40,6 +40,11 @@ export class Credits {
   get lost(): boolean {
     return !!this.mine.lost;
   }
+  /** Clay itself shows that Part C ran here, and nothing of it is written down. */
+  lose(): void {
+    this.mine.lost = true;
+    this.save();
+  }
   private get mine(): Account {
     return this.all[this.workspace]!;
   }

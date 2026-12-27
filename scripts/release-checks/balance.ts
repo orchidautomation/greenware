@@ -12,19 +12,20 @@ const credits = (a: Answer | undefined): Credits | null => {
   return typeof balance === "number" ? { data: balance, action: typeof action === "number" ? action : null } : null;
 };
 
-const AGAIN = "Run all of Part B again in one go, with a yes to every check: bun scripts/release-checks.ts b --client <client>.";
+const COMMAND = "bun scripts/release-checks.ts b --client <client>";
 
 /** What the runs of one commit say together. `ids`: every other check of Part B, which must have run in `workspace`. */
 export function verdictOf(runs: readonly BalanceRun[], ids: readonly string[], workspace?: string): Outcome {
+  const elsewhere = (of: readonly BalanceRun[]) => (of.every((r) => r.workspace !== workspace) ? ", for the other client it was in" : "");
   const fell = runs.filter((r) => r.spent && (r.spent.data > 0 || (r.spent.action ?? 0) > 0));
   if (fell.length) {
     const sum = (of: (r: BalanceRun) => number) => fell.reduce((n, r) => n + Math.max(0, of(r)), 0);
-    return { verdict: "fail", why: `The balance fell by ${sum((r) => r.spent!.data)} data and ${sum((r) => r.spent!.action ?? 0)} action credits during ${fell.length === 1 ? "a run" : `${fell.length} runs`} of Part B on this commit. That may come from someone else who used this workspace at the same time. To tell, pick a quiet moment and see whether it falls again. ${AGAIN} Only that clears this.` };
+    return { verdict: "fail", why: `The balance fell by ${sum((r) => r.spent!.data)} data and ${sum((r) => r.spent!.action ?? 0)} action credits during ${fell.length === 1 ? "a run" : `${fell.length} runs`} of Part B on this commit. A check may cost credits, or someone else used this workspace at the same time. To tell, run all of Part B once more at a quiet moment${elsewhere(fell)}: ${COMMAND}. If it falls again, stop there and hand the results over as they are.` };
   }
   const unknown = runs.find((r) => !r.spent);
-  if (unknown) return { verdict: "couldn't tell", why: `${unknown.open ?? "A run of Part B on this commit never reached its end"}, so whether it spent anything is unknown. ${AGAIN}` };
+  if (unknown) return { verdict: "couldn't tell", why: `${unknown.open ?? "A run of Part B on this commit never reached its end"}, so whether it spent anything is unknown. Run all of Part B again${elsewhere([unknown])}: ${COMMAND}` };
   const missing = ids.filter((id) => !runs.some((r) => r.workspace === workspace && r.checks.includes(id)));
-  if (missing.length) return { verdict: "couldn't tell", why: `Nothing was spent by what ran, but B10 can't speak for ${missing.join(", ")}: on this commit and for this client ${missing.length === 1 ? "it" : "they"} didn't run, or Clay left a command without an answer. ${AGAIN}` };
+  if (missing.length) return { verdict: "couldn't tell", why: `Nothing was spent by what ran, but B10 can't speak for ${missing.join(", ")}: on this commit and for this client ${missing.length === 1 ? "it" : "they"} didn't send what ${missing.length === 1 ? "it asks" : "they ask"}, or Clay left a command without an answer. If you said no because a query isn't free, or a check always ends in an error, this is the right ending: leave it so. Otherwise run all of Part B again: ${COMMAND}` };
   if (runs.some((r) => r.spent!.action === null)) return { verdict: "couldn't tell", why: "Nothing was spent. This plan shows no separate action credits." };
   return { verdict: "pass", why: "Nothing was spent. Data and action credits are reported apart." };
 }
@@ -48,7 +49,7 @@ export class Balance {
     this.rec.ahead(this.check, this.says(this.save(false)));
   }
 
-  /** A check that ran, with an answer to everything it sent. */
+  /** A check that sent what it asks, with an answer to everything. */
   ran(id: string): void {
     this.run.checks.push(id);
   }
@@ -58,12 +59,12 @@ export class Balance {
   }
 
   /**
-   * `whole`: a run of every check in one go says it all anew. Any other only adds to what is known. Runs whose commit git
-   * didn't know may be of any commit, so they don't add up.
+   * `whole`: a run of every check in one go says it all anew, for its own workspace. Any other only adds to what is known.
+   * Runs whose commit git didn't know may be of any commit, so they don't add up.
    */
   private save(whole: boolean): BalanceRun[] {
-    const { commit, at } = this.run;
-    return this.rec.balance((runs) => [...runs.filter((r) => r.commit !== commit || (!whole && commit && r.at !== at)), this.run]);
+    const { commit, at, workspace } = this.run;
+    return this.rec.balance((runs) => [...runs.filter((r) => r.commit !== commit || (commit && (r.workspace !== workspace || (!whole && r.at !== at)))), this.run]);
   }
 
   /** Reads the balance again. Also after a stop or Ctrl-C, and once only. */

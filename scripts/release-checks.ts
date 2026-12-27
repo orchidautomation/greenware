@@ -16,7 +16,7 @@ import { Balance } from "./release-checks/balance.ts";
 import { type Answer, Clay, Made, quote } from "./release-checks/clay.ts";
 import { Credits } from "./release-checks/credits.ts";
 import { CHECKS_A, cleanCrontab, gwHere, partA, REPO, stopIn } from "./release-checks/part-a.ts";
-import { CHECKS_B, partB } from "./release-checks/part-b.ts";
+import { asksB, CHECKS_B, partB } from "./release-checks/part-b.ts";
 import { CHECKS_C, MOST_CREDITS, MOST_RUNS, PartC, type Waits, where } from "./release-checks/part-c.ts";
 import { Damaged, exitCode, type Io, mark, onlyOne, type Ran, readReport, Recorder, StopPart, terminalIo, when, workspaceCode } from "./release-checks/record.ts";
 
@@ -189,7 +189,7 @@ export async function main(argv: string[], s: Setting): Promise<number> {
     rec.workspace = workspaceCode(s.keep, clay.workspace);
     if (o.part === "b") {
       const has = commands();
-      const compared = new Balance(rec, clay, CHECKS_B.credits, Object.values(CHECKS_B).filter((c) => c !== CHECKS_B.credits).map((c) => c.id), balance);
+      const compared = new Balance(rec, clay, CHECKS_B.credits, asksB(has), balance);
       clay.beforeSend = () => compared.open();
       // Also when it stops halfway, or on Ctrl-C: then without a long wait.
       putAway = () => {
@@ -236,8 +236,12 @@ function show(path: string, io: Io): number {
     io.say(`${r ? mark(r.verdict) : "·"} ${c.id.padEnd(4)}${(r?.verdict ?? "not run").padEnd(14)}${c.title}${r ? `  (${when(r)}${r.commit !== head ? `, on ${r.commit || "an unknown commit"}` : ""})` : ""}`);
   }
   if (old.length) io.say(`\n${old.length} of these results ${old.length === 1 ? "is" : "are"} from another commit than ${head}, the one you have now. Run those parts again.`);
-  const clients = new Set(results.flatMap((r) => r.workspace ?? [])).size;
-  if (clients > 1) io.say(`\nThese results come from ${clients} different Clay workspaces: a check was run with another client.`);
+  // Part C has a client of its own, so only within one part two workspaces are a mix-up.
+  for (const [part, checks] of [["B", CHECKS_B], ["C", CHECKS_C]] as const) {
+    const ids = Object.values(checks).map((c) => c.id as string);
+    const clients = new Set(results.filter((r) => ids.includes(r.id)).flatMap((r) => r.workspace ?? [])).size;
+    if (clients > 1) io.say(`\nThe results of Part ${part} come from ${clients} different Clay workspaces: some checks were run with another client.`);
+  }
   if (creditsUsed) io.say(`\nClay charged ${creditsUsed.partC} credits for Part C${creditsUsed.counted > creditsUsed.partC ? `, and it may become ${creditsUsed.counted}: not every charge was final` : ""}.`);
   io.say(existsSync(path) ? `\nResults: ${path}` : "\nNothing was run yet.");
   return exitCode(results) || (results.length < all.length || old.length ? 3 : 0);

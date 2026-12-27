@@ -188,8 +188,11 @@ export class Clay {
     return { id: String(j.workspace.id), name: j.workspace.name ?? "(no name)", role: j.user?.role ?? "not said", words: words.filter((w): w is string => !!w) };
   }
 
-  /** Runs one command that was shown and agreed to. A change first makes sure the login still opens the same workspace. */
-  run(ran: Ran[], args: string[], o: { rows?: boolean; quiet?: boolean } = {}): Answer {
+  /**
+   * Runs one command that was shown and agreed to. A change first makes sure the login still opens the same workspace.
+   * `hide`: a client's own words that Clay may repeat in a refusal, kept off the screen too.
+   */
+  run(ran: Ran[], args: string[], o: { rows?: boolean; quiet?: boolean; hide?: readonly string[] } = {}): Answer {
     const no = refusal(this.part, args, this.made, this.workspace);
     if (no) throw new Error(`Refused before it was sent: ${no}`);
     if (classify(args).cls !== "read" && this.whoami().id !== this.workspace) throw new StopPart("This login opens another workspace than when the part began. Nothing more was sent.");
@@ -197,7 +200,7 @@ export class Clay {
     this.beforeSend();
     const a = this.send(args);
     if (!o.quiet) {
-      const answer = kept(a, this.known, { ...o, screen: true });
+      const answer = kept(a, [...this.known, ...(o.hide ?? [])], { ...o, screen: true });
       ran.push({ command: saved(args), exitCode: a.exitCode, answer: kept(a, this.known, o) });
       this.io.say(`    exit ${a.exitCode}  ${answer.length > 300 ? `${answer.slice(0, 300)} …` : answer}`);
     }
