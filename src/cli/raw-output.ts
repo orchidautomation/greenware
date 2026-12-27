@@ -1,4 +1,26 @@
-import { writeSync } from "node:fs";
+import { fstatSync, statSync, writeSync } from "node:fs";
+
+/** The streams a write failed on: a reader that has gone, a full disk, a closed terminal. */
+const lost = new Set<1 | 2>();
+
+/** Hands every byte over, and says whether it could. A reader that has gone (`| head -1`) ends the write. */
+function hand(fd: 1 | 2, text: string): boolean {
+  const bytes = Buffer.from(text, "utf8");
+  for (let at = 0; at < bytes.length; ) {
+    try {
+      at += writeSync(fd, bytes, at);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== "EAGAIN") {
+        lost.add(fd);
+        if (code === "EPIPE") return false;
+        throw e;
+      }
+      Bun.sleepSync(5);
+    }
+  }
+  return true;
+}
 
 /**
  * Writes `text` to a file descriptor and returns once every byte has been handed over. `process.stdout.write` only
@@ -7,16 +29,26 @@ import { writeSync } from "node:fs";
  * before the bytes have left, so waiting for it doesn't help. A reader that has gone (`| head -1`) ends the write.
  */
 export function writeWhole(fd: 1 | 2, text: string): void {
-  const bytes = Buffer.from(text, "utf8");
-  for (let at = 0; at < bytes.length; ) {
-    try {
-      at += writeSync(fd, bytes, at);
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if (code === "EPIPE") return;
-      if (code !== "EAGAIN") throw e;
-      Bun.sleepSync(5);
-    }
+  hand(fd, text);
+}
+
+/** console.log and console.error for one line, which never say that a write failed. This remembers it for `wasRead`. */
+export function printLine(fd: 1 | 2, line: string): void {
+  try {
+    hand(fd, `${line}\n`);
+  } catch {
+    // As console.log has it: a command isn't stopped by what it can't print.
+  }
+}
+
+/** Whether what was printed on this stream can have reached a person: every write went through, and it isn't thrown away (`>/dev/null`, or closed, which Bun opens as that). */
+export function wasRead(fd: 1 | 2): boolean {
+  if (lost.has(fd)) return false;
+  try {
+    const [out, nowhere] = [fstatSync(fd), statSync("/dev/null")];
+    return !(out.isCharacterDevice() && out.rdev === nowhere.rdev);
+  } catch {
+    return false;
   }
 }
 

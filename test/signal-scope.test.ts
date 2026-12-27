@@ -7,7 +7,7 @@ import { loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, playDir, refString } from "../src/core/play.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { fakeClayBin, NOTHING_LIVE, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 const previous = process.env.GW_CLAY_BIN;
@@ -22,7 +22,9 @@ function setup() {
   const f = t.f;
   f.config.clay = "live";
   process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"signals create") echo '{"id":"td_new","runStatus":"Paused"}';;
-"signals update") echo '{"id":"td_mine","runStatus":"Paused"}';;`);
+"signals update") echo '{"id":"td_mine","runStatus":"Paused"}';;
+"signals get") echo '{"id":"td_mine","runStatus":"Paused","signal":{"id":"sig_mine"}}';;
+${NOTHING_LIVE}`);
   const client = loadClient(f, "acme");
   const play = createPlay(f, "acme", "Watch accounts", { id: "watch" });
   const other = createPlay(f, "acme", "Another play", { id: "other" });
