@@ -111,7 +111,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   pause: { value: ["workflow"], repeatable: ["also"], boolean: ["json"], positionals: ["<client>/<play>"] },
   // Without a play: every play whose run died. With one: what `gw pause` stopped.
   resume: { boolean: ["yes", "json", "detach"], positionals: ["<client>/<play>"] },
-  retire: { boolean: ["confirm"], positionals: ["<client>/<play>"] },
+  retire: { value: ["shown"], boolean: ["confirm"], positionals: ["<client>/<play>"] },
   logs: { int: ["n"], short: { n: "n" }, boolean: ["json", "errors"], positionals: ["<client>/<play>"] },
   export: { value: ["status", "table"], positionals: ["<client>/<play>"] },
   brief: { value: ["for"], boolean: ["refresh", "flow", "json"], positionals: ["<client>/<play>"] },

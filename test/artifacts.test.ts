@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,9 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { tempFactory, type TempFactory } from "./helpers.ts";
+
+// Some of these run a play to a gate; on a busy runner one took longer than the default 5 seconds.
+setDefaultTimeout(30_000);
 
 let t: TempFactory | undefined;
 let scratch: string | undefined;

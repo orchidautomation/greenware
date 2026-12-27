@@ -14,7 +14,7 @@ export interface Found {
   published?: boolean | null;
   /** `paused`, `hidden`: what else Clay says of it now. */
   state?: string;
-  why?: "older" | "later" | "published" | "publication unknown" | "undated" | "send time unknown" | "another name" | "another play's";
+  why?: "older" | "later" | "published" | "publication unknown" | "undated" | "send time unknown" | "another name" | "another play's" | "said not ours" | "may be said not ours";
 }
 /**
  * `row`: what a list of Clay's shows of it. `since`: when the create was sent, on this computer's clock. `until`: when it
@@ -74,7 +74,7 @@ export function canBeMadeBy({ kind, row, since, until, read }: Candidate): { fou
 }
 
 /** Reasons a person may set aside, by confirming the very one: nothing says that it can't be theirs to give. */
-export const confirmable = (why: Found["why"]): boolean => why === "undated" || why === "send time unknown" || why === "later";
+export const confirmable = (why: Found["why"]): boolean => why === "undated" || why === "send time unknown" || why === "later" || why === "may be said not ours";
 /** Those to choose from: one made after the create had ended counts only when there is no other. */
 export const likeliest = (found: Found[]): Found[] => (found.some((x) => x.why !== "later") ? found.filter((x) => x.why !== "later") : found);
 
@@ -83,6 +83,8 @@ const WHY: Record<NonNullable<Found["why"]>, string> = {
   "publication unknown": "Clay doesn't say whether it is published", undated: "Clay doesn't say when it was created",
   "send time unknown": "Greenware has no record of when this call was sent",
   "another name": "it has another name than the one Build asked for", "another play's": "it belongs to something else Greenware made",
+  "said not ours": "a person recorded that it isn't this play's",
+  "may be said not ours": "it was there when a person recorded that an earlier create of that name made nothing",
 };
 /** `"Closed-won" (wf_1), created 2026-12-27 15:04 UTC, not published`: what a person needs to know it by. */
 export const foundLine = (x: Found): string =>
