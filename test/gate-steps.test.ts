@@ -231,5 +231,5 @@ test("an agent that first shows up in Build, and that Clay doesn't show: Gate A 
     add("Partner skipped", { nodeType: "code", code: "def handler(context):\n    return {}\n" }, check, { isDefaultRoute: true });
   } });
   // The switch isn't one golive.md turns. Greenware can't judge the agent, so it comes after what is known to write.
-  expect(stepLines(ref).at(-1)).toBe('  "Partner check": is an agent (c_partner) whose tools Clay didn\'t show, so it counts as a write. If it only reads, say so with gw client read-only acme c_partner --play gates. Nothing turns it on at go-live, so it won\'t act on real people');
+  expect(stepLines(ref).at(-1)).toBe('  "Partner check": is an agent (c_partner) whose tools Clay didn\'t show, so it counts as a write. If it only reads, say so with gw client read-only acme c_partner --play gates. Stays off after go-live: partners is "off" and "Check partners?" asks for "on", and golive.md doesn\'t change that');
 });

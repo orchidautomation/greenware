@@ -264,6 +264,8 @@ export const PlayState = z.object({
     about: z.enum(["draft", "unnamed", "argument", "access"]),
     reasons: z.array(z.string()),
   }).optional(),
+  /** What Publish found of steps that stay off in the version that is live. `wrong`: one of them was meant to run. */
+  liveNotes: z.object({ wrong: z.literal(true).optional(), lines: z.array(z.string()) }).optional(),
   /** Set after a failure that passes with time, until the stage ends another way. */
   wait: PlayWait.optional(),
   /** How often gw died while running this stage, with no other outcome since, and how often test runs had been paid for by then. The first is carried on by itself. */

@@ -5,7 +5,7 @@ import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
 import { type GateAList, gateAList } from "./gate-asks.ts";
 import { isNumberName } from "./open-decisions.ts";
-import { runModeReopen } from "./gate-steps.ts";
+import { neverOnCommand } from "./gate-steps.ts";
 import { gateAArtifactProblem, gateApprovalProblem, gateBCoverage, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, loadApproval, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
@@ -195,9 +195,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     };
   }
 
-  // Publish refused a run mode that never opens the live-run check: a retry would only be refused again.
-  if (play.status === "blocked" && play.stage === "publish" && play.statusMessage?.endsWith(`. ${runModeReopen(play)}`)) {
-    return { action: "reopen", command: runModeReopen(play).replace(/^.*?: /, ""), needsHuman: true, reason: "golive.md sets a run mode the live-run check doesn't open for, so nothing was published: the user reopens Gate A so Plan sets it to live, then approves again", review: existing(f, play, ["golive.md", "plan.md"]) };
+  // Publish refused a draft whose writes would stay off for good: a retry would only be refused again.
+  const planAgain = play.status === "blocked" && play.stage === "publish" ? neverOnCommand(play) : null;
+  if (planAgain) {
+    return { action: "reopen", command: planAgain, needsHuman: true, reason: "a step that writes or sends would stay off after go-live, so gw didn't publish it: the user reopens Gate A so Plan fixes golive.md, then approves again", review: existing(f, play, ["golive.md", "plan.md"]) };
   }
 
   // No Build can finish on this plan, and going back by itself was already tried: the one command that settles it.
@@ -715,7 +716,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       if (play.deliverable === "function") return { action: "none", command: null, needsHuman: false, reason: "published reusable function; read published.json for the function ID" };
       if (play.deliverable === "routine") return { action: "none", command: null, needsHuman: false, reason: "published function registered as a routine; read published.json for the routine and function IDs" };
       if (play.deliverable === "one_off_search") return { action: "none", command: null, needsHuman: false, reason: "search finished; read deliverables/results.json (or results.csv) and its stoppedBecause" };
-      return { action: "none", command: null, needsHuman: false, reason: `done; read deliverables/README.md${exportsResults(f, play) ? `; results: gw export ${ref}` : ""}${owedSummary(f, play) ? `; ${owedSummary(f, play)} (gw show ${ref})` : ""}` };
+      return { action: "none", command: null, needsHuman: false, reason: `done${play.liveNotes ? `; ${play.liveNotes.wrong ? "it is live, but a step that writes or sends stays off" : "read what may stay off"} (gw show ${ref})` : ""}; read deliverables/README.md${exportsResults(f, play) ? `; results: gw export ${ref}` : ""}${owedSummary(f, play) ? `; ${owedSummary(f, play)} (gw show ${ref})` : ""}` };
   }
 }
 

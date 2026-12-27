@@ -1148,8 +1148,9 @@ export function checksBefore(graph: unknown, id: string): Check[] {
 
 /** Steps that would never run once live, because the same gate keeps them off before and after the go-live edits. */
 export interface NeverLive {
-  /** The step that calls the function they are in, when they are in one. */
+  /** The step that calls the function they are in, when they are in one, and its id in the draft. */
   inside?: string;
+  caller?: string;
   /** What keeps the route shut after the go-live edits. */
   checks: Check[];
   steps: { id: string; name: string; write?: WriteStep }[];
@@ -1193,7 +1194,7 @@ function shutInBoth(before: Way | null, after: Way | null, facts: DraftFacts, is
       if (!fn || !was || seen.includes(fn) || seen.length >= MAX_DEPTH) return [];
       const graph = publishedGraph(fn, facts);
       const as = (node: Raw, way: Way) => wayThrough(graph, null, givenBy(node, way.draft));
-      return shutInBoth(as(was, before), as(n, after), facts, is, [...seen, fn]).map((x) => ({ ...x, inside: x.inside ?? nameOf(n) }));
+      return shutInBoth(as(was, before), as(n, after), facts, is, [...seen, fn]).map((x) => ({ ...x, inside: x.inside ?? nameOf(n), caller: idOf(n) }));
     });
   });
   return [...here, ...inside];

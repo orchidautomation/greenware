@@ -194,6 +194,7 @@ export function showJson(f: Factory, play: PlayState) {
     ...rulingsJson(f, play),
     ...(gateJson ? { gate: gateJson } : {}),
     openTodos: play.deliverable === "workflow" ? owedTodos(f, play).map(({ needsValue: _, ...x }) => x) : [],
+    ...(play.liveNotes ? { liveNotes: play.liveNotes } : {}),
     lastAttempt: lastAttemptJson(play),
     builtBy: builtByStamp(play),
     run: runJson(play, r),

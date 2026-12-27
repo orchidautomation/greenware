@@ -499,7 +499,7 @@ def handler(context):
     return {"task_release": "live"}
 ```
 
-**The gate has to open at go-live.** Build also fails when a step would still be shut off after `golive.md`'s edits, because it would never run and nobody would notice. A switch a person turns later, like a kill switch, isn't an error: Gate B says `Stays off after go-live` with its name.
+**The gate has to open at go-live.** Build also fails when a step would still be shut off after `golive.md`'s edits, because it would never run and nobody would notice. A switch a person turns later, like a kill switch, isn't an error when the plan names it: Gate B says `Stays off after go-live` with its name. Gate B and Publish read the draft for the same thing, and [refuse a step that writes or sends and would stay off](/reference/troubleshooting#would-stay-off-after-go-live-at-gate-b-or-publish).
 
 **A lookup Greenware can't judge needs no gate.** A lookup at a web address, a Use AI step with tools and an action missing from Clay's catalog all pass Build and go live as they are. One that sends or changes something gets the gate, like any other: the plan decides that, because Greenware can't tell. No test runs through such a step, on a real record either, because a test runs a step for real. Never have a gate added just to get a lookup tested. For a table function, a Claygent or a `GET` to a fixed address, you can say that it only looks things up ([`gw client read-only`](/reference/cli#gw-client-read-only)), and then tests run through it. Any other lookup at a web address, and a Use AI step with tools, stays not tested. Gate B lists it [with the other steps no test proves](#steps-no-test-proves), and nothing stops for it.
 

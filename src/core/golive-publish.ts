@@ -122,35 +122,35 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
     const { edit } = r;
     if (holds(r.body, edit.path, edit.to)) continue;
     if (!holds(r.body, edit.path, edit.from)) {
-      return `go-live: ${editLabel(edit)} (${r.id}) is ${shown(r.body, edit.path)}, neither the tested value ${show(edit.from)} nor the go-live value ${show(edit.to)}; the draft changed after Gate B. Nothing was published: ${reopen}, then re-verify and re-approve`;
+      return `go-live: ${editLabel(edit)} (${r.id}) is ${shown(r.body, edit.path)}, neither the tested value ${show(edit.from)} nor the go-live value ${show(edit.to)}; the draft changed after Gate B. gw published nothing now: ${reopen}, then re-verify and re-approve`;
     }
     const key = `${r.kind}:${r.id}`;
     let body: Record<string, unknown>;
     try {
       body = withValueAt(pending.get(key) ?? r.body, edit.path, edit.to) as Record<string, unknown>;
     } catch (e) {
-      return `go-live: ${editLabel(edit)}: ${(e as Error).message}. Nothing was published: ${reopen}`;
+      return `go-live: ${editLabel(edit)}: ${(e as Error).message}. gw published nothing now: ${reopen}`;
     }
     pending.set(key, body);
     const top = edit.path[0]!;
     const input = JSON.stringify({ [top]: body[top] });
     const sent = r.kind === "node" ? write(["workflows", "nodes", "update", wf, r.id, "--input", input]) : write(["workflows", "triggers", "update", r.id, "--input", input]);
-    if (sent.exitCode !== 0) return `go-live: Clay refused ${editLabel(edit)} (exit ${sent.exitCode}: ${sent.stderr.trim().slice(0, 200)}). Nothing was published; gw retry resumes from the edits already applied`;
+    if (sent.exitCode !== 0) return `go-live: Clay refused ${editLabel(edit)} (exit ${sent.exitCode}: ${sent.stderr.trim().slice(0, 200)}). gw published nothing now; gw retry resumes from the edits already applied`;
   }
   // Read back every edit, then prove nothing else moved: untargeted nodes by fingerprint, targeted nodes and
   // triggers with their edited paths set back to the tested value, the wiring and the workflow's settings.
   const back = readBack(read, wf, edits, triggerNames);
-  if (typeof back === "string") return `go-live read-back: ${back}. Nothing was published`;
-  if (back.errors.length) return `go-live read-back failed: ${back.errors.join("; ")}. Nothing was published; inspect the draft in Clay, then ${reopen}`;
+  if (typeof back === "string") return `go-live read-back: ${back}. gw published nothing now`;
+  if (back.errors.length) return `go-live read-back failed: ${back.errors.join("; ")}. gw published nothing now; inspect the draft in Clay, then ${reopen}`;
   const after = readDraft(read, wf);
   if (typeof after === "string") return after;
   const extra = extraChanges(f.root, snap, journal, after, edits, triggerNames);
-  if (extra.length) return `go-live changed more than golive.md names: ${extra.join("; ")}. Nothing was published: ${reopen}, then re-verify and re-approve`;
+  if (extra.length) return `go-live changed more than golive.md names: ${extra.join("; ")}. gw published nothing now: ${reopen}, then re-verify and re-approve`;
   const workflow = read(["workflows", "get", wf]);
   const settings = workflow.json as Record<string, unknown> | undefined;
   for (const [key, was] of Object.entries(snap.workflowSettings ?? {})) {
     if (workflow.exitCode !== 0 || !settings) return `cannot read ${wf}'s settings after the go-live edits (workflows get exit ${workflow.exitCode})`;
-    if (!isDeepStrictEqual(settings[key] ?? null, was)) return `the workflow's ${key} changed after Gate B (${show(was)} → ${show(settings[key] ?? null)}). Nothing was published: ${reopen}`;
+    if (!isDeepStrictEqual(settings[key] ?? null, was)) return `the workflow's ${key} changed after Gate B (${show(was)} → ${show(settings[key] ?? null)}). gw published nothing now: ${reopen}`;
   }
   const snaps = read(["workflows", "snapshots", "list", wf]);
   const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;

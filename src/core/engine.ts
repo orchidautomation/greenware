@@ -1094,7 +1094,7 @@ function runSystemStage(f: Factory, ref: PlayRef, now: number): PlayState {
   let play = loadPlay(f, ref);
   if (play.stage === "publish") {
     const owed = play.deliverable === "workflow" ? goLiveProblem(f, play, snapshotOf(f, play)?.takenAt ?? nowIso(), `run gw reopen ${refString(play)} --gate B --comment "use the values I supplied": Build puts them in, and Verify tests that draft`, { acked: loadApproval(f, play, "B")?.acknowledgedTodos, again: `gw retry ${refString(play)}` }) : null;
-    if (owed) return setStatus(f, play, "blocked", `Publish: ${owed}. Nothing was published`);
+    if (owed) return setStatus(f, play, "blocked", `Publish: ${owed}. gw published nothing now`);
     play = setStatus(f, play, "running", play.deliverable === "one_off_search" ? "Running the approved search" : "Publishing the approved snapshot");
     const r = runPublish(f, play);
     // A refusal Clay gave stays on record until the play leaves with it: a read that fails in between answers nothing.
@@ -1115,8 +1115,8 @@ function runSystemStage(f: Factory, ref: PlayRef, now: number): PlayState {
     }
     refreshOwedDocs(f, ref);
     noteMadeInOps(f, loadPlay(f, ref));
-    appendEvent(f, ref, "note", { published: true, version: r.versionNumber }, "publish");
-    return moveOn(f, savePlay(f, { ...loadPlay(f, ref), publishRefused: undefined, ...settled }));
+    appendEvent(f, ref, "note", { published: true, version: r.versionNumber, ...(r.notes ? { notes: r.notes.lines } : {}) }, "publish");
+    return moveOn(f, savePlay(f, { ...loadPlay(f, ref), publishRefused: undefined, liveNotes: r.notes, ...settled }));
   }
   return setStatus(f, play, "blocked", `${stageDef(play.stage).title} has no system handler`);
 }

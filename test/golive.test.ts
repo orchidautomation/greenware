@@ -18,6 +18,7 @@ import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } fro
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBLines, gateBReport, gateSummary } from "../src/core/review.ts";
 import { validateStage } from "../src/core/validate.ts";
+import { systemClock } from "../src/core/wait-out.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { type TempFactory, tempFactory, callRecord } from "./helpers.ts";
@@ -65,14 +66,19 @@ async function toGateA(golive: string | null = GOLIVE) {
   return { ref, play };
 }
 
-async function toGateB(golive = GOLIVE) {
+async function toGateB(golive = GOLIVE, build?: (ctx: StageContext) => Promise<void>) {
   const { ref } = await toGateA(golive.includes(LIVE_EDIT) ? golive : golive + LIVE_EDIT);
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
-  const play = await advance(t.f, ref, { runner: scripted, maxSteps: 20 });
+  const play = await advance(t.f, ref, { runner: build ? runner({ build }) : scripted, maxSteps: 20 });
   expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
   return { ref, play, snap: snapshotOf(t.f, ref)! };
 }
 
+/** What `gw show` prints, read by a process of its own. */
+const shownBy = (ref: PlayRef): string => {
+  const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "show", `${ref.client}/${ref.id}`], { env: { ...process.env, GW_HOME: t.f.root, GW_NO_UPDATE_CHECK: "1", HOME: t.f.root, NO_COLOR: "1", COLUMNS: "200" } });
+  return r.stdout.toString().replace(/\s+/g, " ");
+};
 const approveB = (ref: PlayRef) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
 
 const read = (ref: PlayRef, args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", play: ref, mode: "twin" }).json as Record<string, any>;
@@ -284,12 +290,13 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       expect(isGateApproved(t.f, ref, "B")).toBe(false);
     }, 60_000);
 
-    /** Approved at both gates over that plan by a gw that checked nothing and kept no reading of the draft. */
-    const approvedByOldGw = async () => {
+    /** Approved at both gates over that plan by a gw that checked nothing and kept no reading of the draft. Null: a plan with no golive.md. */
+    const approvedByOldGw = async (golive: string | null = PRODUCTION, build?: (ctx: StageContext) => Promise<void>) => {
       t = tempFactory();
-      const { ref, snap } = await toGateB(LIVE_EDIT);
+      const { ref, snap } = await toGateB(LIVE_EDIT, build);
       approveB(ref);
-      writeFileSync(join(playDir(t.f, ref), "golive.md"), PRODUCTION);
+      if (golive === null) rmSync(join(playDir(t.f, ref), "golive.md"));
+      else writeFileSync(join(playDir(t.f, ref), "golive.md"), golive);
       for (const gate of ["A", "B"] as const) {
         const { mac: _, ...approval } = JSON.parse(readFileSync(approvalPath(t.f, ref, gate), "utf8"));
         writeFileSync(approvalPath(t.f, ref, gate), JSON.stringify(signRecord(t.f.root, { ...approval, artifactHash: gateHash(t.f, ref, gate) })));
@@ -304,7 +311,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       const { ref, snap } = await approvedByOldGw();
       const play = await advance(t.f, ref, { runner: scripted, maxSteps: 1 });
       expect(play).toMatchObject({ stage: "publish", status: "blocked" });
-      expect(play.statusMessage).toMatch(/^Publish: nothing was published\. golive\.md line 1 sets the run mode to "production".* That is "[^"]+"/);
+      expect(play.statusMessage).toMatch(/^Publish: gw published nothing now\. golive\.md line 1 sets the run mode to "production".* That is "[^"]+"/);
       expect(play.statusMessage).toEndWith(`Have it planned again: ${REOPEN}`);
       expect(publishedId(ref, snap.workflowId)).toBeNull();
       expect(goLiveCalls()).toEqual([]);
@@ -320,12 +327,145 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       };
       const play = await advance(t.f, ref, { runner: scripted, maxSteps: 1 });
       expect(play).toMatchObject({ stage: "publish", status: "blocked" });
-      expect(play.statusMessage).toContain("Clay didn't show the draft, so gw can't tell which steps those are. gw retry acme/lookalikes-01 reads it again");
+      expect(play.statusMessage).toContain("Clay didn't show the draft, so gw can't tell which steps those are. Clay shows no version live. gw retry acme/lookalikes-01 reads it again");
       expect(play.statusMessage).toEndWith(REOPEN);
       expect(nextStep(t.f, play).command).toBe("gw retry acme/lookalikes-01");
       expect(goLiveCalls()).toEqual([]);
       ClayTwin.prototype.exec = realExec;
       expect(publishedId(ref, snap.workflowId)).toBeNull();
+    }, 60_000);
+
+    const SHUT = ["skipped:below_fit", "held:pending_ae_review"].map((x) => `"Write to Audiences: ${x}" writes or sends, and would stay off after go-live: run_mode is "test" and "Live ledger? ${x}" asks for "live", and golive.md doesn't change that`).join(". ");
+    const next = (ref: PlayRef) => advance(t.f, ref, { runner: scripted, maxSteps: 1 });
+    const BATCH = '- trigger audience_scheduled batchProcessing: null → {"batchSize": 50}\n';
+
+    test.each([["with no golive.md", null], ["whose golive.md changes something else", BATCH]])("past Gate B %s: Publish reads the draft and refuses the steps that would stay off", async (_, golive) => {
+      const { ref, snap } = await approvedByOldGw(golive);
+      const play = await next(ref);
+      expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+      expect(play.statusMessage).toBe(`Publish: gw published nothing now. ${SHUT}. Clay shows no version live. Have it planned again: ${REOPEN}`);
+      expect(nextStep(t.f, play).command).toBe(REOPEN);
+      expect(publishedId(ref, snap.workflowId)).toBeNull();
+      expect(goLiveCalls()).toEqual([]);
+    }, 60_000);
+
+    test("at Gate B with no golive.md: approving is refused the same way, so nobody approves what Publish won't take", async () => {
+      t = tempFactory();
+      const { ref } = await toGateB(LIVE_EDIT);
+      rmSync(join(playDir(t.f, ref), "golive.md"));
+      expect(() => approveB(ref)).toThrow(/Gate B: nothing was approved/); // the review changed
+      expect(() => approveB(ref)).toThrow(`Gate B: nothing was approved. ${SHUT}. Reject to Plan so it is rewritten: gw reject acme/lookalikes-01 --gate B --to plan --comment "set the run mode to live at go-live"`);
+      expect(gateReplan(t.f, loadPlay(t.f, ref))).toMatchObject({ gate: "B", to: "plan", checks: [SHUT] });
+    }, 60_000);
+
+    /** Build adds a switch step, a check on it and a step behind that check. */
+    const behindSwitch = (input: string, step: object, held = "off") => async (ctx: StageContext) => {
+      const file = join(ctx.dir, "build.json");
+      const b = JSON.parse(readFileSync(file, "utf8"));
+      const add = (name: string, body: { nodeType: string }, from: object) => {
+        const made = buildEdit(ctx.play, ["workflows", "nodes", "create", b.workflowId, "--input", JSON.stringify({ name, ...body, incomingEdges: [from] })]);
+        const id = (made.json as { nodeId: string }).nodeId;
+        b.nodes.push({ id, name, nodeType: body.nodeType });
+        b.planDeltas.push({ kind: "node-added", node: name, reason: "the test adds it" });
+        return id;
+      };
+      const settings = add("Switches", { nodeType: "merge", mergeInputMappingConfig: { [input]: { type: "static", value: held } } } as { nodeType: string }, { sourceNode: b.nodes[0].id });
+      const check = add("Is it on?", { nodeType: "conditional", conditionalMode: "rules", inputSchema: { type: "object", properties: { [input]: { type: "string", sourceNodeId: settings, sourcePath: `$.${input}` } } }, rulesConditionalConfig: { rules: [{ id: "on", name: "on", condition: { type: "BinOp", dataPath: [input], operator: "Equal", value: "on" } }] } } as { nodeType: string }, { sourceNode: settings });
+      add("Extra step", step as { nodeType: string }, { sourceNode: check, ruleId: "on" });
+      add("Nothing to do", { nodeType: "code", code: "def handler(context):\n    return {}\n" } as { nodeType: string }, { sourceNode: check, isDefaultRoute: true });
+      writeFileSync(file, JSON.stringify(b));
+    };
+    const TASK = { nodeType: "tool", repTask: { title: "Call the champion" } };
+    test("a kill switch the plan names may hold a step off: Publish goes on", async () => {
+      t = tempFactory();
+      const { ref } = await toGateA(LIVE_EDIT);
+      const plan = join(playDir(t.f, ref), "plan.md");
+      writeFileSync(plan, `${readFileSync(plan, "utf8")}\nA person turns the kill switch on once the first records look right.\n`);
+      decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+      await advance(t.f, ref, { runner: runner({ build: behindSwitch("kill_switch", TASK) }), maxSteps: 20 });
+      approveB(ref);
+      const play = await advance(t.f, ref, { runner: scripted });
+      expect(play).toMatchObject({ stage: "document", status: "done" });
+      expect(play.liveNotes).toBeUndefined();
+    }, 60_000);
+
+    test("a switch the plan doesn't name holds a step off: nobody meant that, so nothing is approved or published", async () => {
+      t = tempFactory();
+      const { ref } = await toGateB(LIVE_EDIT, behindSwitch("handoff_ready", TASK));
+      const why = '"Extra step" writes or sends, and would stay off after go-live: handoff_ready is "off" and "Is it on?" asks for "on", and golive.md doesn\'t change that';
+      const again = "have golive.md open every check that holds back a step that writes or sends, or name in the plan the switch a person turns on later";
+      expect(() => approveB(ref)).toThrow(`Gate B: nothing was approved. ${why}. Reject to Plan so it is rewritten: gw reject acme/lookalikes-01 --gate B --to plan --comment "${again}"`);
+    }, 60_000);
+
+    test("a step Greenware can't judge stays off: nothing is refused, and Gate B and gw show each name it in one line", async () => {
+      t = tempFactory();
+      const ask = { nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "use-ai", inputMappingConfig: { useCase: { type: "static", value: "decision" }, decisionConfig: { type: "static", value: "{}" }, prompt: { type: "static", value: "Is this a partner?" }, mcpServers: { type: "static", value: ["notion"] } } }] };
+      const { ref, play: atB } = await toGateB(LIVE_EDIT, behindSwitch("handoff_ready", ask));
+      const line = /^"Extra step": may .+\. Stays off after go-live: handoff_ready is "off" and "Is it on\?" asks for "on", and golive\.md doesn't change that$/;
+      const told = gateBLines(gateBReport(t.f, atB)).map((l) => l.text.trim()).filter((l) => l.startsWith('"Extra step"'));
+      expect(told).toEqual([expect.stringMatching(line)]);
+      approveB(ref);
+      const play = await advance(t.f, ref, { runner: scripted });
+      expect(play).toMatchObject({ stage: "document", status: "done" });
+      expect(play.liveNotes).toEqual({ lines: [expect.stringMatching(line)] });
+      expect(shownBy(ref)).toContain('"Extra step": may');
+    }, 60_000);
+
+    test("somebody published the draft in Clay: gw says what it did now, and what is live", async () => {
+      const { ref, snap } = await approvedByOldGw(PRODUCTION);
+      expect(new ClayTwin(t.f.root).exec(["workflows", "publish", snap.workflowId, "--no-launch-sequences"], t.f.root)!.exitCode).toBe(0);
+      const play = await next(ref);
+      expect(play.statusMessage).toStartWith("Publish: gw published nothing now. ");
+      expect(play.statusMessage).toContain(`. Clay shows ${snap.workflowId} live at snapshot ${snap.snapshotId}, the draft as it was tested, and this play has no record of that: somebody published it in Clay, or an earlier publish landed. Unpublish it there if it shouldn't run. Have it planned again: `);
+      expect(play.statusMessage).not.toContain("no version live");
+    }, 60_000);
+
+    test("an earlier publish never got an answer: gw says that a version may still go live", async () => {
+      const { ref, snap } = await approvedByOldGw(PRODUCTION);
+      injectFault(t.f.root, { command: "workflows publish", kind: "timeout", commit: false });
+      const sent = clayx(["workflows", "publish", snap.workflowId, "--no-launch-sequences", "--name", "greenware lookalikes-01"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "publish", play: ref, mode: "twin" });
+      expect(sent.exitCode).toBe(81);
+      const play = await next(ref);
+      expect(play.statusMessage).toStartWith("Publish: gw published nothing now. ");
+      expect(play.statusMessage).toMatch(/A publish sent at .+, so a version may still go live\. Look at .+ in Clay\./);
+      expect(play.statusMessage).not.toContain("no version live");
+    }, 60_000);
+
+    test("a short outage while Publish reads the draft: the play waits and then publishes by itself", async () => {
+      t = tempFactory();
+      const { ref, snap } = await toGateB(LIVE_EDIT);
+      approveB(ref);
+      // Every try of that one read, and nothing else of Clay's.
+      injectFault(t.f.root, { command: "workflows graph get", kind: "error", exitCode: 1, code: "server_error", message: "try later", times: 5 });
+      const waiting = await next(ref);
+      expect(waiting).toMatchObject({ stage: "publish", status: "ready", wait: { kind: "server", source: "clay" } });
+      expect(publishedId(ref, snap.workflowId)).toBeNull();
+      const play = await advance(t.f, ref, { runner: scripted, clock: { ...systemClock, now: () => Date.now() + 3_600_000 } });
+      expect(play).toMatchObject({ stage: "document", status: "done" });
+      expect(publishedId(ref, snap.workflowId)).not.toBeNull();
+    }, 60_000);
+
+    test("a short outage on a play Publish has to refuse: it waits too, and is refused once Clay answers", async () => {
+      const { ref } = await approvedByOldGw();
+      injectFault(t.f.root, { command: "workflows graph get", kind: "error", exitCode: 5, code: "network_error", message: "no route", times: 5 });
+      expect(await next(ref)).toMatchObject({ stage: "publish", status: "ready", wait: { kind: "network", source: "clay" } });
+      const play = await advance(t.f, ref, { runner: scripted, clock: { ...systemClock, now: () => Date.now() + 3_600_000 } });
+      expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+      expect(play.statusMessage).toEndWith(REOPEN);
+      expect(goLiveCalls()).toEqual([]);
+    }, 60_000);
+
+    test("a publish that already went live with the run mode at test is recorded, and gw show says so with what to do", async () => {
+      const { ref, snap } = await approvedByOldGw(null);
+      expect(new ClayTwin(t.f.root).exec(["workflows", "publish", snap.workflowId, "--no-launch-sequences"], t.f.root)!.exitCode).toBe(0);
+      const play = await advance(t.f, ref, { runner: scripted });
+      expect(play).toMatchObject({ stage: "document", status: "done" });
+      expect(play.liveNotes).toEqual({ wrong: true, lines: [`This workflow is live, but not all of it runs. ${SHUT}. In Clay, set what holds it off to its live value and publish there. From then on it acts on real people, so try it on a few records first. Or start a new play: gw idea acme "change acme/lookalikes-01: set the run mode to live at go-live"`] });
+      const shown = shownBy(ref);
+      expect(shown).toContain("This workflow is live, but not all of it runs.");
+      expect(shown).toContain("Or start a new play: gw idea acme");
+      expect(nextStep(t.f, play).reason).toContain("it is live, but a step that writes or sends stays off (gw show acme/lookalikes-01)");
+      expect(readFileSync(join(playDir(t.f, ref), "ops.md"), "utf8")).toContain("## Not all of it runs\n\nThis workflow is live");
     }, 60_000);
   });
 
@@ -584,7 +724,7 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     expect(play).toMatchObject({ stage: "publish", status: "blocked" });
     expect(play.statusMessage).toContain('go-live read-back failed: node "Find similar companies" tools.0.inputMappingConfig.limit.value');
     expect(play.statusMessage).toContain("reads back 25, not 50");
-    expect(play.statusMessage).toContain("Nothing was published");
+    expect(play.statusMessage).toContain("gw published nothing now");
     expect(publishedId(ref, snap.workflowId)).toBeNull();
     expect(existsSync(join(playDir(t.f, ref), "published.json"))).toBe(false);
   }, 60_000);

@@ -39,7 +39,7 @@ import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
-import { type DraftSteps, draftStepLines, type Covered, comparedSteps, lastReviewHash, openSteps, RUN_MODE_REPLAN, runModeNeverOpens } from "./gate-steps.ts";
+import { type DraftSteps, draftStepLines, type Covered, comparedSteps, lastReviewHash, openSteps, neverTurnsOn } from "./gate-steps.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
 import { goLiveEdits } from "./golive.ts";
@@ -2098,8 +2098,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     }
   }
   // After the reading above, so it judges the draft as Clay shows it now.
-  const shut = d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow" ? runModeNeverOpens(f, state) : null;
-  if (shut) throw new FactoryError(`Gate B: nothing was approved. ${shut}. Reject to Plan so it is rewritten: gw reject ${refString(ref)} --gate B --to plan${goOnWords(d.vouched?.typed)} --comment "${RUN_MODE_REPLAN}"`);
+  const shut = d.gate === "B" && d.decision === "approved" ? neverTurnsOn(f, state) : null;
+  if (shut) throw new FactoryError(`Gate B: nothing was approved. ${shut.why}. Reject to Plan so it is rewritten: gw reject ${refString(ref)} --gate B --to plan${goOnWords(d.vouched?.typed)} --comment "${shut.replan}"`);
   const recorded = () => Approval.parse({
     gate: d.gate,
     decision: d.decision,
