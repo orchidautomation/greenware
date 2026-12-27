@@ -282,7 +282,7 @@ export async function detachRun(f: Factory, ref: PlayRef, ms = 3_000): Promise<{
     const play = loadPlay(f, ref);
     const run = inspectRun(f, play);
     if (run.state === "live") return { pid, log, play, started: true };
-    if (!goesOn(f, play) && !(play.status === "running" && run.state === "stale" && !gone)) return { pid, log, play, started: false };
+    if (!goesOn(f, play) && !(play.status === "running" && !gone)) return { pid, log, play, started: false };
     if (gone) {
       const tail = readFileSync(log, "utf8").trim().split("\n").slice(-3).join(" | ");
       throw new FactoryError(`the background gw run of ${refString(ref)} exited ${exited} without taking the play (${tail}); see ${log}`);
@@ -391,6 +391,7 @@ export async function waitFor(f: Factory, io: Io, ref: PlayRef, timeoutSec: numb
   for (;;) {
     const play = loadPlay(f, ref);
     const run = inspectRun(f, play);
+    if (play.status === "running" && run.state === "idle") continue; // it ended as this looked: read where it landed
     const now = Date.now();
     // A wait someone sits out moves by itself, so gw wait stays with it.
     const waits = pendingWait(play);

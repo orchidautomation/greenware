@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import type { Factory } from "./factory.ts";
 import { requireReadable } from "./fsutil.ts";
 import { type Ledger, ledgerOf, ledgerPath } from "./ledger.ts";
-import type { LedgerMark } from "./schemas.ts";
+import { meterLinesOf } from "./meter.ts";
+import type { LedgerMark, PlayState } from "./schemas.ts";
+import { lostAfter } from "./spent-record.ts";
 
 /**
  * Which ledger lines a run wrote, by where they stand in the file and never by their time: a clock that steps back
@@ -30,9 +32,10 @@ export function markLedger(f: Factory, clientId: string): LedgerMark {
 
 /**
  * What the ledger holds after `mark`, or null when that can't be told: the file is shorter than it was, holds something
- * else before the mark, or can't be read, or an older gw began the run and left no mark.
+ * else before the mark, or can't be read, or an older gw began the run and left no mark. With `play`, what the ledger
+ * lost of it since then counts too: its own copy may still hold the answer to a call, or the call itself.
  */
-export function ledgerSince(f: Factory, clientId: string, mark: LedgerMark | undefined): Ledger | null {
+export function ledgerSince(f: Factory, clientId: string, mark: LedgerMark | undefined, play?: PlayState): Ledger | null {
   if (!mark) return null;
   let b: Buffer;
   try {
@@ -41,5 +44,6 @@ export function ledgerSince(f: Factory, clientId: string, mark: LedgerMark | und
     return null;
   }
   if (b.length < mark.bytes || hash(b.subarray(0, mark.bytes)) !== mark.sha) return null;
-  return ledgerOf(b.subarray(mark.bytes).toString("utf8"));
+  const lost = play ? lostAfter(f, play, meterLinesOf(b.subarray(0, mark.bytes).toString("utf8")).length) : [];
+  return ledgerOf(b.subarray(mark.bytes).toString("utf8"), undefined, lost);
 }

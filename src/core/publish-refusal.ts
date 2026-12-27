@@ -3,6 +3,7 @@ import type { Factory } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { canonical, isKeyed } from "./integrity.ts";
 import { heldPublish, isPublishCall, type LedgerCall, type LedgerResolution, type LedgerStart, readLedger, resolveInterruptedCall, unanswered } from "./ledger.ts";
+import { lostLines } from "./spent-record.ts";
 import { refString } from "./play.ts";
 import { hideClayText } from "./private-data.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
@@ -202,7 +203,7 @@ export interface EarlierPublishes {
 }
 
 export function earlierPublishes(f: Factory, play: PlayState): EarlierPublishes {
-  const ledger = readLedger(f, play.client);
+  const ledger = readLedger(f, play.client, undefined, lostLines(f, play)); // one the ledger lost may land all the same
   // Under every approval, not only the last: one from an earlier Gate B can land late too.
   const mine = (c: { ts: string; play: string | null; stage: string; mode: string; args: string[] }) => isPublishCall(c) && c.play === refString(play) && c.mode === f.config.clay && c.ts >= play.createdAt;
   const sent = [...ledger.calls, ...ledger.interrupted, ...ledger.resolved].filter(mine).sort((a: PublishCall, b: PublishCall) => a.ts.localeCompare(b.ts)) as PublishCall[];

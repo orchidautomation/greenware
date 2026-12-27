@@ -14,6 +14,8 @@ import type { PlayRef } from "../src/core/play.ts";
  * Simulated Clay's own store isn't counted: it stands for Clay, which outlives gw. Log-only lines aren't either.
  */
 export class Killed extends Error {}
+/** A pid no process has. */
+const GONE = 2 ** 22 + 1;
 
 const real = { writeAtomic: fsutil.writeAtomic, appendJsonl: fsutil.appendJsonl };
 let at: number | null = null;
@@ -51,7 +53,8 @@ mock.module("../src/core/fsutil.ts", () => ({
   },
   appendJsonl: (path: string, value: unknown) => {
     alive(label(path, value));
-    real.appendJsonl(path, value);
+    // A call that never gets its answer was made by the process that is about to die.
+    real.appendJsonl(path, at !== null && (value as { phase?: string }).phase === "started" ? { ...(value as object), pid: GONE } : value);
   },
 }));
 
@@ -84,6 +87,6 @@ export async function killedAt(f: Factory, ref: PlayRef, n: number | string, ste
   const killed = seen >= at;
   at = null;
   // The lease a dead process leaves: a pid that is gone. (`finally` blocks released the real one, which a kill doesn't.)
-  if (killed) writeFileSync(leasePath(f, ref), JSON.stringify({ pid: 2 ** 22 + 1, host: hostname(), runId: "run-killed", startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString() }));
+  if (killed) writeFileSync(leasePath(f, ref), JSON.stringify({ pid: GONE, host: hostname(), runId: "run-killed", startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString() }));
   return { killed, wrote: trail };
 }

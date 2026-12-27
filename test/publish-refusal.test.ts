@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
@@ -14,6 +15,7 @@ import { forReader } from "../src/cli/next-words.ts";
 import { loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { capReasons, changedSinceRefused, draftRefusal, earlierPublishes, refusedDraft } from "../src/core/publish-refusal.ts";
 import { keysLeftBlockedWithoutRuling } from "../src/core/requirements.ts";
+import { keepSpent } from "../src/core/spent-record.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { callRecord, decideShown, factoryAt, type TempFactory } from "./helpers.ts";
@@ -280,10 +282,36 @@ describe("a publish that lands after Clay refused a later one", () => {
 
     const gw = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...command.split(" ").slice(1)], { env: { ...process.env, GW_STAGE: "", GW_STAGE_PROOF: "", GW_HOME: t.f.root, GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" } });
     expect([gw.exitCode, gw.stderr.toString()]).toEqual([0, expect.any(String)]);
+    // Recording it again would be refused.
+    expect(nextStep(t.f, loadPlay(t.f, ref))).toMatchObject({ action: "retry", command: "gw retry acme/p-01", needsHuman: false });
     expect(await retry()).toMatchObject({ stage: "build", status: "ready", buildLoops: 1 });
     expect(feedback()[0]).toContain(REASON);
     expect(runMode()).toBe("test");
     expect(publishes()).toEqual([81, 2]);
+  }, 60_000);
+
+  const path = () => join(t.f.root, "clients/acme/ledger.jsonl");
+
+  test("one the client's ledger lost still counts: the draft isn't reopened", async () => {
+    await lostThenRefused();
+    const [id] = lost();
+    rmSync(path());
+    expect(lost()).toEqual([id!]);
+    expect(() => reopenGate(t.f, ref, { gate: "B", comment: "Lower the limit of Find similar companies to 10" })).toThrow(/may already be published/);
+  }, 60_000);
+
+  test("one gw was killed in isn't sent again, though only the play's own copy still holds it", async () => {
+    await approved();
+    const ts = new Date().toISOString();
+    appendFileSync(path(), `${JSON.stringify({ phase: "started", callId: "killed", ts, play: "acme/p-01", stage: "publish", mode: "twin", args: ["workflows", "publish", wf()], class: "gated", pid: 2 ** 30, host: hostname(), deadline: ts })}\n`);
+    keepSpent(t.f, ref);
+    rmSync(path());
+    let sent = 0;
+    answer((args) => (is(args, "workflows publish") ? (sent++, undefined) : undefined));
+    const stopped = await step();
+    expect(stopped).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(stopped.statusMessage).toContain("gw client resolve-call acme killed ");
+    expect([sent, live()]).toEqual([0, null]);
   }, 60_000);
 
   test("when the lost one lands, gw retry finds it live and records it, and nobody has to say so", async () => {
