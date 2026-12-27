@@ -4,14 +4,14 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { settledItems } from "../src/core/blocked-build.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
-import { decideGate, openDecisions, pendingRulings, reopenGate } from "../src/core/gates.ts";
+import { openDecisions, pendingRulings, reopenGate } from "../src/core/gates.ts";
 import { personsWords } from "../src/core/open-decisions.ts";
 import { PLANNER_FILE } from "../src/core/gate-decisions.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;

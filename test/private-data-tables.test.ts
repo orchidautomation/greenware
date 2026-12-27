@@ -83,6 +83,14 @@ describe("audience filters in a committed file (ORCHID-765)", () => {
   test("a count query: the list goes, the rule stays", () => {
     const shown = hideQuery('count from people where industry = "Software" and email not in ("jo@northwind.example", "sam@globex.example") and domain != "initech.example"');
     expect(shown).toBe('count from people where industry = "Software" and email not in ("[hidden-by-greenware: 2 opt-out values]") and domain != "[hidden-by-greenware: 1 opt-out value]"');
+    for (const [query, kept] of [
+      ['email not_in ("jo@northwind.example", "sam@globex.example")', 'email not_in ("[hidden-by-greenware: 2 opt-out values]")'],
+      ['not (email in ("jo@northwind.example", "sam@globex.example"))', 'not (email in ("[hidden-by-greenware: 2 opt-out values]"))'],
+      ['not domain in ("northwind.example", "globex.example") and country in ("Germany", "France", "Spain")', 'not domain in ("[hidden-by-greenware: 2 opt-out values]") and country in ("Germany", "France", "Spain")'],
+      ['country = "Germany" and not (org_name = "Northwind" or domain contains "globex.example")', 'country = "Germany" and not (org_name = "[hidden-by-greenware: 1 opt-out value]" or domain contains "[hidden-by-greenware: 1 opt-out value]")'],
+      ['org_name = "Northwind" and not country = "Germany"', 'org_name = "Northwind" and not country = "Germany"'],
+      ['not opportunities.exists(stage = "Closed Won") and domain = "northwind.example"', 'not opportunities.exists(stage = "Closed Won") and domain = "northwind.example"'],
+    ] as const) expect(hideQuery(`count from people where ${query}`)).toBe(`count from people where ${kept}`);
     const plain = 'count from companies where industry != "Consulting" and employees > 100';
     expect(hideQuery(plain)).toBe(plain);
   });

@@ -10,7 +10,6 @@ import { answerOf, clayx } from "../src/clay/clayx.ts";
 import { draftFacts, draftWrites } from "../src/core/draft-reach.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { parseGoLive } from "../src/core/golive.ts";
 import { ungatedWrites, withGoLive } from "../src/core/made-guard.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
@@ -20,7 +19,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { recordPersonTodoDone } from "../src/core/setup.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(120_000);
 let t: TempFactory;

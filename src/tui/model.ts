@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { boardOrder, stageCells } from "../cli/board.ts";
 import type { Factory } from "../core/factory.ts";
-import { inspectRun } from "../core/lease.ts";
+import { inspectRun, unrun } from "../core/lease.ts";
 import { readJson } from "../core/fsutil.ts";
 import { damageFrom, type PlayDamage } from "../core/gate-replan.ts";
 import { inOnePass, isHeld } from "../core/hold.ts";
@@ -10,7 +10,7 @@ import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { loadQuestions, openQuestions } from "../core/questions.ts";
-import { creditEstimate, creditsShort, spentCredits, spentLine } from "../core/credits.ts";
+import { creditEstimate, creditsShort, spentCredits, spentLine, unknownCost } from "../core/credits.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { readSnapshot } from "../core/snapshot.ts";
 import { Contract, type PlayState, type Question } from "../core/schemas.ts";
@@ -54,8 +54,8 @@ function waitingSince(f: Factory, play: PlayState, dead: boolean): string | null
   return ev?.ts ?? play.updatedAt;
 }
 
-/** What `gw show` and the inbox call stopped partway: a play that says it runs, with nobody running it (ORCHID-781). */
-export const runDied = (f: Factory, play: PlayState): boolean => play.status === "running" && inspectRun(f, play).state === "stale";
+/** What `gw show` and the inbox call stopped partway or not started: nobody runs it (ORCHID-781). Asked at every refresh, so it starts no `ps`. */
+export const runDied = (f: Factory, play: PlayState): boolean => (play.status === "running" && inspectRun(f, play, { ps: false }).state === "stale") || unrun(f, play);
 
 /** One play's row. Throws when one of the files it's made from can't be read. */
 function boardRow(f: Factory, play: PlayState, now = Date.now()): BoardRow {
@@ -96,7 +96,7 @@ export function loadBoard(f: Factory, now = Date.now(), client?: string): BoardM
   const damaged = damagedPlays(f, client);
   const bad = new Set(damaged.map((d) => d.ref));
   let questions = 0;
-  const rows = boardOrder(listPlays(f, client).filter((p) => !bad.has(refString(p))), f).flatMap((play) => {
+  const rows = boardOrder(listPlays(f, client).filter((p) => !bad.has(refString(p))), f, { ps: false }).flatMap((play) => {
     try {
       const row = boardRow(f, play, now);
       if (play.status === "waiting_human") questions += openQuestions(loadQuestions(f, play)).length;
@@ -297,7 +297,7 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
     case "Cost": {
       const lines: DetailLine[] = [
         { text: "Credits", tone: "heading" },
-        { text: `Per run:           ${creditEstimate(f, play) ? creditsShort(creditEstimate(f, play)) : "not measured yet"}` },
+        { text: `Per run:           ${creditEstimate(f, play)?.total == null ? unknownCost(f, play) : creditsShort(creditEstimate(f, play))}` },
         { text: `Spent in tests:    ${spentLine(f, play)}  (${spentCredits(f, play).metered} metered runs)` },
         { text: `Build loops:       ${play.buildLoops} of ${f.config.maxBuildLoops}` },
       ];

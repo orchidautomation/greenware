@@ -12,8 +12,10 @@ import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { type Factory, PACKAGE_ROOT, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { tellAboutWait } from "../core/notices.ts";
+import { unsentWords } from "../core/pane-text.ts";
 import { goesOnUnasked } from "../core/pick-up.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { oneLine } from "../core/reasons.ts";
 import { appendEvent, loadPlay, playDir, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
 import { FactoryError } from "../core/fsutil.ts";
@@ -26,8 +28,10 @@ import { gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { buildFixableFindings, noBuildLoopLeft, stoppedOn } from "../core/checks.ts";
 import { hyperlink, playUrl } from "./chrome.ts";
 import { ChromeReporter } from "./reporter.ts";
-import { tidyStagePane } from "./layout.ts";
+import { claimDriver, driverOf, type Lease } from "../core/lease.ts";
+import { superseded, tidyLeftWindows, tidyStagePane, titleOldWindow } from "./layout.ts";
 import { ensureMaestro, maestroMessage } from "./maestro.ts";
+import { noSuspend } from "./no-suspend.ts";
 import { MaestroMail } from "./maestro-mail.ts";
 import { diedLongAgo, goesOnByItself, pendingWait, readSettingsAgain, sameWait, stillGoesOn, stopWaiting } from "../core/wait-out.ts";
 import { codeStamp, type CodeStamp, LOADED_CODE, sameStamp, stampLabel, updateInProgress } from "../core/engine-version.ts";
@@ -127,7 +131,16 @@ export function activitySentence(e: { type: string; stage?: string | null; data:
     case "note":
       // The driver picked up an update (ORCHID-289) or waits to, or left something open for the person; every other note is bookkeeping.
       if (d.maestro === "left an old pane") return "Left an old maestro pane open: Greenware can't tell that nobody uses it. Close it when you're done with it";
+      if (d.why === "stashed draft") return "Left a finished stage's pane open: a draft of yours is stashed there. Press Ctrl+S in it to get it back, copy it, then close the pane";
+      if (d.stagePane === "left open" && d.why !== "shell in use") return "Left a finished stage's pane open: Greenware can't read all of what stands in Claude's box there, and it may be yours. Copy it, then close the pane";
       if (d.stagePane === "left open") return "Left a stage's pane open: it's in use, so it's yours now. Close it when you're done with it";
+      if (d.stagePane === "still working") return "The Claude in the pane left open is still working, and can change this play's files. Press Esc there, once every few seconds, until it stops. If its box then shows the stage's instructions, don't press Enter: that starts the work again";
+      if (d.stagePane === "stopped working") return "Stopped the Claude in the pane left open. If its box shows the stage's instructions, don't press Enter: that starts the work again";
+      if (d.stagePane === "moved") return "Moved a pane that's yours to its own tab, to make room for the next stage. Close it when you're done with it";
+      if (d.stagePane === "closed with unsent words") return "Closed a finished stage's pane. You had typed something there and not sent it: it's kept for two weeks in .greenware/panes in the factory's folder";
+      if (d.stagePane === "closed, box unclear") return "Closed a finished stage's pane. Text stood in Claude's box there, and Greenware can't tell whether it was yours or Claude's suggestion. What the pane showed last is in .greenware/panes in the factory's folder";
+      if (d.maestro === "stays in the old tab") return "The maestro is still in this play's old tab, with your conversation: Greenware moves no pane you're in";
+      if (d.herdr === "left a stage's Claude") return "Left a stage's Claude open in this play's old tab. It closes when the play goes on, and words you haven't sent there are kept";
       if (d.herdr === "left a tab open") return "Left this play's old tab open: it has a pane Greenware didn't make, or one in use";
       if (d.reload === "waiting") return reloadWaitsFor(String(d.file ?? "the file it names"));
       return typeof d.reload === "string" && d.reload !== "failed" ? `Picked up the updated Greenware (${d.reload})` : null;
@@ -152,9 +165,9 @@ function nowLines(play: PlayState, open: number, maestro: boolean, died?: string
   if (died) return [cutShortLine(play), `Why: ${died}.`];
   switch (play.status) {
     case "running":
-      return [`${title} is running. Nothing needed from you.`];
+      return [`${title} is running.${play.attention ? "" : " Nothing needed from you."}`];
     case "ready":
-      return [pendingWait(play) ? `${play.statusMessage} Nothing needed from you.` : `${title} is next. Nothing needed from you.`];
+      return [`${pendingWait(play) ? play.statusMessage : `${title} is next.`}${play.attention ? "" : " Nothing needed from you."}`];
     case "waiting_human":
       if (isHeld(play)) return [play.statusMessage ?? "Which client is it for?", "What it needs is in gw show."];
       if (play.stage === "plan") return [headline(play.statusMessage ?? "Plan is waiting for a suppression list.", 120)];
@@ -234,7 +247,7 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   top.push("", `${tone}${one(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play, replan, run)}`)}${c.reset}`);
   const priced = creditEstimate(f, play);
   const { total: spent, assumed: unshown } = spentCredits(f, play);
-  const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, priced ? `cost ${creditsShort(priced)}` : "cost not measured yet", `${spent} credit${spent === 1 ? "" : "s"} spent${unshown ? ` (${unshown} assumed)` : ""}`].filter(Boolean).join(" · ");
+  const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, priced?.total == null ? "cost per run not known yet" : `cost ${creditsShort(priced)}`, `${spent} credit${spent === 1 ? "" : "s"} spent${unshown ? ` (${unshown} assumed)` : ""}`].filter(Boolean).join(" · ");
   top.push(...wrapHanging(facts, width).map((l) => `${c.dim}${l}${c.reset}`));
 
   const questions = loadQuestions(f, play);
@@ -247,8 +260,13 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   const change = changeAssumed(f, play);
   const now: string[] = ["", `${c.bold}Now${c.reset}`];
   for (const l of nowLines(play, open.length, maestro, died)) now.push(...wrap(l, width, "  "));
-  if (play.attention) now.push(`${c.yellow}${one(`! ${play.attention}`, "  ")}${c.reset}`);
+  // Whole: it may end with what to do.
+  if (play.attention) now.push(...wrap(`! ${play.attention}`, width, "  ").map((l) => `${c.yellow}${l}${c.reset}`));
   const step = humanNext(play, nextStep(f, play));
+  for (const { words, file } of unsentWords(f, play).slice(0, 1)) {
+    const what = words === null ? "You had typed something to a stage's agent and not sent it when its pane closed. It looks like it holds a password or key, so it isn't shown here." : `You hadn't sent this to a stage's agent when its pane closed: "${truncate(oneLine(words), 300)}"`;
+    now.push(...wrap(`${what} It's kept in ${file}.`, width, "  "));
+  }
   if (play.status === "done") {
     const made = deliverables(f, play);
     if (made) now.push(...withCommand("deliverables:", made));
@@ -355,7 +373,11 @@ export interface WatchOptions {
   settleMs?: number;
   /** For tests: what the driver calls to move the play on (default: the engine's advance). */
   advance?: typeof advance;
+  /** When the driver closes the old windows nobody uses (default 20 s after it starts: a Herdr that restarted has its shells up by then). */
+  tidyAfterMs?: number;
 }
+
+const TIDY_AFTER_MS = 20_000;
 
 /** The wait for a reload in one line, for the play's activity and Herdr's agent list (which keeps 200 characters). */
 const reloadWaitsFor = (file: string) => `Waiting to load the updated Greenware: delete ${file}`;
@@ -394,10 +416,16 @@ function execSelf(): void {
  * The viewer/driver loop that runs in a play's root pane:
  * render the play, mirror it into Herdr's chrome (reporter.ts: sidebar row, titles, toasts), and (when driving)
  * advance the engine whenever the play is ready.
+ *
+ * One process drives a play: it reports in first (lease.ts claimDriver) and until it ends no other window does more than
+ * show the play. One whose tab was opened anew meanwhile stops, so a window that wakes up late never runs the play twice.
  */
 export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promise<void> {
   const driving = o.drive;
-  if (driving) recoverIfStale(f, ref);
+  let driver: Lease | null = null;
+  let canSuspend = driving ? noSuspend() : null;
+  const began = Date.now();
+  let tidied = false;
   let last = "";
   let advancing: Promise<unknown> | null = null;
   let tidying: Promise<void> | null = null;
@@ -408,6 +436,10 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   const waitsOn = () => reloadWaits?.file;
   let driverError: Error | null = null; // an advance() that failed outside the engine's own handling stops the driver
   let shown: PlayState | null = null; // as last read
+  // In a play's tab, gw's command stays in the pane's history: once this viewer has ended, that line and the prompt after it
+  // say that nobody typed there since (backAtPrompt). So what the pane shows is scrolled up, not wiped, before the first
+  // screen and whenever the size changed: a pane that grows takes lines back from its history.
+  let drawnAt = "";
   let again = false; // read on the next tick though no file moved: a run ended, or what stops this driver changed
   // A run whose process died moves no file, so a running play's lease is looked at every time (not this driver's own).
   const run = () => (shown?.status === "running" && !advancing ? runAsRead(f, shown, { ps: false }).state : "");
@@ -431,12 +463,14 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     chrome?.tick(said, att, creditsToken(priced?.total, priced?.atLeast), n);
     const waits = [reloadWaits?.why, mail?.held].flatMap((why) => (why ? wrap(why, termWidth()) : []));
     const screen = [renderPlay(f, said, { driving, ...(waits.length ? { height: (process.stdout.rows || 40) - waits.length - 1 } : {}) }), ...(waits.length ? ["", ...waits.map((l) => `${C.yellow}${l}${C.reset}`)] : [])].join("\n");
-    if (screen !== last) {
-      (o.render ?? ((s) => process.stdout.write(`\x1b[H\x1b[2J${s}\n`)))(screen);
+    const size = `${process.stdout.columns}x${process.stdout.rows}`;
+    if (screen !== last || (driving && size !== drawnAt)) {
+      (o.render ?? ((s) => process.stdout.write(`${driving && size !== drawnAt ? "\n".repeat(process.stdout.rows || 0) : ""}\x1b[H\x1b[2J${s}\n`)))(screen);
+      drawnAt = size;
       last = screen;
     }
     // The driver keeps the tab's layout: a stage's pane goes once its agent ended, or the play has moved past it.
-    if (driving && o.herdr && play.herdr.stagePaneId && !advancing && !tidying) {
+    if (driver && o.herdr && play.herdr.stagePaneId && !advancing && !tidying) {
       // Herdr unreachable: the pane stays until the next look or the next stage.
       tidying = tidyStagePane(f, o.herdr, ref).then(() => {}, () => {}).finally(() => {
         tidying = null;
@@ -444,7 +478,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       });
     }
     const goesOn = goesOnByItself(f, play); // a wait that is over, or a login that works again
-    if (mayAdvance && driving && ((goesOnUnasked(f, play) && !pendingWait(play)) || (goesOn && play.status !== "running")) && !advancing && !tidying && !reloadFailed && !reloadWaits) {
+    if (mayAdvance && driver && ((goesOnUnasked(f, play) && !pendingWait(play)) || (goesOn && play.status !== "running")) && !advancing && !tidying && !reloadFailed && !reloadWaits) {
       if (goesOn && pendingWait(play)) {
         // The wait may have lasted days: what the person set meanwhile holds for this try.
         try {
@@ -482,7 +516,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   // settled, the driver re-execs itself in place so the play's next stage runs on the new code. Never mid-stage.
   const loaded = LOADED_CODE;
   let seen: { stamp: CodeStamp; since: number } | null = null;
-    const reloadIfUpdated = (): boolean => {
+  const reloadIfUpdated = (): boolean => {
     if (!loaded || reloadFailed || advancing || tidying) return false;
     const now = codeStamp();
     if (!now || updateInProgress()) {
@@ -511,10 +545,15 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     }
     reloadWaits = null;
     if (driving) appendEvent(f, ref, "note", { reload: change, from: loaded.version, to: now.version });
+    // The new copy is this same process, and reports in itself.
+    driver?.release();
+    driver = null;
+    canSuspend?.();
     try {
       (o.reload ?? execSelf)();
       return true;
     } catch (e) {
+      canSuspend = driving ? noSuspend() : null;
       // Stop starting stages: the engine's version check catches a changed version, but not a pull that keeps it,
       // so this driver keeps watching on the old code and the person restarts the pane (the note says why).
       reloadFailed = true;
@@ -523,41 +562,76 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     }
   };
   const wantMaestro = Boolean(driving && o.herdr && o.paneId && f.config.herdr.maestro);
-  for (let n = 0; o.maxTicks === undefined || n < o.maxTicks; n++) {
-    // The first tick only renders; the maestro starts before any stage, so stage panes open in the right column, under the viewer.
-    const mayAdvance = n > 0 || !wantMaestro;
-    const read = changes.due() || again;
-    if (read) {
-      again = false;
-      await tick(mayAdvance, n);
-    } else chrome?.idle(n);
-    // After a read too: recoverIfStale also sees a reused pid, which run() can't everywhere.
-    if (mayAdvance && driving && !advancing && (read || (run() === "stale" && !diedLongAgo(shown!, runAsRead(f, shown!, { ps: false }))))) recoverIfStale(f, ref);
-    if (driverError || terminalGone()) break;
-    if (await mail?.deliver(n)) again = true;
-    const waited = waitsOn();
-    if (n > 0 && reloadIfUpdated()) return;
-    if (waitsOn() !== waited) again = true;
-    if (n === 0 && wantMaestro) {
-      try {
-        const maestro = await ensureMaestro(f, o.herdr!, loadPlay(f, ref), o.paneId!);
-        mail = new MaestroMail(f, o.herdr!, ref, maestro);
-        if (chrome) chrome.maestroPaneId = maestro.paneId;
-      } catch (e) {
-        // The play runs without one: stages split off the viewer as before.
-        appendEvent(f, ref, "note", { maestro: "failed to start", error: (e as Error).message.slice(0, 300) });
+  let maestroTried = false;
+  let lost = false; // another window took the play over: this one drives it no more, whatever becomes of that one
+  const replaced = () => driving && !advancing && !tidying && (lost || Boolean(o.herdr && o.paneId && superseded(o.herdr, loadPlay(f, ref), o.paneId)));
+  try {
+    for (let n = 0; o.maxTicks === undefined || n < o.maxTicks; n++) {
+      const moved = changes.due();
+      // Paused all the same (kill -STOP), and another window took the play over meanwhile.
+      if (driver && !driver.held()) {
+        driver = null;
+        lost = driverOf(f, ref) !== null;
+        again = true;
       }
-      again = true;
-      continue;
+      // Now and then the claim itself is tried: only that sees a reused pid everywhere, and it may start a `ps`.
+      const free = driving && !driver && (n % 30 === 0 || !driverOf(f, ref, { ps: false }));
+      if ((moved || again || free) && replaced()) {
+        console.log(`${refString(ref)} runs in its other tab now, so this window stopped. You can close it.`);
+        if (o.herdr && o.paneId) titleOldWindow(o.herdr, ref, o.paneId);
+        return;
+      }
+      if (free && (driver = claimDriver(f, ref))) {
+        recoverIfStale(f, ref);
+        again = true;
+      }
+      const read = moved || again;
+      // The first tick only renders; the maestro starts before any stage, so stage panes open in the right column, under the viewer.
+      const mayAdvance = driver !== null && (maestroTried || !wantMaestro);
+      if (read) {
+        again = false;
+        await tick(mayAdvance, n);
+      } else chrome?.idle(n);
+      // After a read too: recoverIfStale also sees a reused pid, which run() can't everywhere.
+      if (mayAdvance && !advancing && (read || (run() === "stale" && !diedLongAgo(shown!, runAsRead(f, shown!, { ps: false }))))) recoverIfStale(f, ref);
+      if (driverError || terminalGone()) break;
+      if (await mail?.deliver(n)) again = true;
+      const waited = waitsOn();
+      if (n > 0 && reloadIfUpdated()) return;
+      if (waitsOn() !== waited) again = true;
+      if (driver && wantMaestro && !maestroTried) {
+        maestroTried = true;
+        try {
+          const maestro = await ensureMaestro(f, o.herdr!, loadPlay(f, ref), o.paneId!);
+          mail = new MaestroMail(f, o.herdr!, ref, maestro);
+          if (chrome) chrome.maestroPaneId = maestro.paneId;
+        } catch (e) {
+          // The play runs without one: stages split off the viewer as before.
+          appendEvent(f, ref, "note", { maestro: "failed to start", error: (e as Error).message.slice(0, 300) });
+        }
+        again = true;
+        continue;
+      }
+      if (driver && o.herdr && !tidied && Date.now() - began >= (o.tidyAfterMs ?? TIDY_AFTER_MS)) {
+        tidied = true;
+        try {
+          tidyLeftWindows(f, o.herdr, ref.client);
+        } catch {
+          /* Herdr unreachable: at the next start */
+        }
+      }
+      await Bun.sleep(o.intervalMs ?? 1000);
     }
-    await Bun.sleep(o.intervalMs ?? 1000);
-  }
-  // A closed window too: the run goes on, stage after stage, until the play needs a person. advance() releases the lease.
-  if (tidying) await tidying;
-  if (advancing) await advancing;
-  if (driverError) {
-    const name = refString(ref);
-    const line = (driverError as Error).message.split("\n")[0]!.slice(0, 300);
-    throw new FactoryError(`The driver for ${name} stopped: ${line}. gw logs ${name} has the details; gw herdr open ${name} starts it again.`);
+    // A closed window too: the run goes on, stage after stage, until the play needs a person. advance() releases the lease.
+    if (tidying) await tidying;
+    if (advancing) await advancing;
+    if (driverError) {
+      const name = refString(ref);
+      const line = (driverError as Error).message.split("\n")[0]!.slice(0, 300);
+      throw new FactoryError(`The driver for ${name} stopped: ${line}. gw logs ${name} has the details; gw herdr open ${name} starts it again.`);
+    }
+  } finally {
+    canSuspend?.();
+    driver?.release();
   }
 }

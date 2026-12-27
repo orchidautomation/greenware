@@ -5,7 +5,7 @@ import { MOST_PLAN_LINES } from "./expected-stops.ts";
 import { adviseOnCredits, costCapWarnings, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { clientDir, type Factory, loadClient } from "./factory.ts";
 import { askLines, type GateAList, gateAList, riskLines } from "./gate-asks.ts";
-import { acceptanceWhy, chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, listedAfterGateA, loadApproval, notCheckedLine, openDecisions, ownNumbers } from "./gates.ts";
+import { acceptanceIds, acceptanceWhy, chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, listedAfterGateA, loadApproval, type NotChecked, notCheckedLine, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { specLists, uncheckedNow } from "./held-lists.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -21,7 +21,9 @@ import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
 import { meaningLines } from "./field-meaning-checks.ts";
 import { humanAnswered } from "./requirements.ts";
+import { exportCommands, resultsLine } from "./gate-b-ways.ts";
 import { owedLines } from "./owed.ts";
+import { readyFlag } from "./ready-reason.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
 import { loadPrereqs, personTodos, reopenedTodos } from "./setup.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
@@ -522,7 +524,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
   const listed = listedAfterGateA(f, play);
   const replan: ReviewLine[] = listed ? [{ text: `Can't be published as planned: the plan compares with a list. To plan it again: ${listed.command}`, tone: "bad" }] : [];
   const gotLine: ReviewLine[] = got ? [{ text: got.text, ...(got.tone ? { tone: got.tone } : {}) }] : [];
-  return [...plainLines([...ledger, ...confirmed, ...asked, ...(got?.tone === "bad" ? gotLine : []), ...late, ...replan, ...(got?.tone === "bad" ? [] : gotLine), ...owedLines(f, play), ...laterLines(f, play), ...named("B"), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...optOutListLines(f, play, "B"), ...sendLines(f, play, "B"), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
+  return [...plainLines([...ledger, ...confirmed, ...asked, ...(got?.tone === "bad" ? gotLine : []), ...late, ...replan, ...(got?.tone === "bad" ? [] : gotLine), ...owedLines(f, play), ...laterLines(f, play), ...named("B"), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...optOutListLines(f, play, "B"), ...sendLines(f, play, "B"), ...exportCommands(f, play).map((x): ReviewLine => ({ text: resultsLine(x, false) })), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
 }
 
 /** That the client's rep list changed after this play was built, and which files stay out of git because they name a rep, for Gate B and wherever a published play is shown. */
@@ -768,7 +770,7 @@ export interface GateBReport {
   builtSteps: string[];
   /** Rulings made about earlier drafts, no longer shown as applying. */
   otherRulings: number;
-  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; notChecked?: { ids: string[]; because: string }; unverifiedHoldouts: Array<{ id: string; evidence: string }>; weak: Weak; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
+  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; notChecked?: NotChecked; unverifiedHoldouts: Array<{ id: string; evidence: string }>; weak: Weak; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
   /** Where the agent's prose (verification.md, audit.md) or contract.json disagrees with the engine's records. */
   mismatches: string[];
   /** Records that are missing or unreadable. */
@@ -966,9 +968,9 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     if (r.madeEventsNote?.fix) lines.push({ text: `  To have it tested before you publish: ${r.madeEventsNote.fix}`, tone: "dim" });
     if (r.coverage?.holdoutsDecision) lines.push({ text: `  ${r.coverage.holdoutsDecision} (holdout ${r.coverage.excusedHoldoutIds.join(", ")} not passed)`, tone: "warn" });
     if (r.coverage?.notChecked) lines.push({ text: `  ${notCheckedLine(r.coverage.notChecked)}`, tone: "warn" });
-    if (r.coverage?.requiresFailedAcceptance) lines.push({ text: `  ${r.coverage.failedIds.length}/${r.coverage.total} assertions FAILED (${r.coverage.failedIds.join(", ")}): publishing needs --accept-failed "<reason>"`, tone: "bad" });
+    if (r.coverage?.requiresFailedAcceptance) lines.push({ text: `  ${r.coverage.failedIds.length}/${r.coverage.total} assertions FAILED (${r.coverage.failedIds.join(", ")}): publishing needs${readyFlag("--accept-failed", r.coverage.failedIds)}`, tone: "bad" });
     if (r.coverage?.requiresAcceptance) {
-      lines.push({ text: `  ${cut(acceptanceWhy(r.coverage).join("; "), 1200)}: publishing needs --accept-unverified "<reason>"`, tone: "warn" });
+      lines.push({ text: `  ${cut(acceptanceWhy(r.coverage).join("; "), 1200)}: publishing needs${readyFlag("--accept-unverified", acceptanceIds(r.coverage))}`, tone: "warn" });
     }
     for (const a of r.assertions) {
       const disposition = a.ruled ? " (ruled on by a person)" : r.underRuling.some((x) => x.finding === a.id) ? " (under your earlier ruling, below)" : "";

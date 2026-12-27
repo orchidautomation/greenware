@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { reopenGate } from "../src/core/gates.ts";
 import { SETTINGS_NODE } from "../src/core/open-settings.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -16,7 +16,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { loadSetup, personTodos, recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext, StageRunResult } from "../src/runner/types.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(60_000);

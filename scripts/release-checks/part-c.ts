@@ -83,7 +83,8 @@ export interface Waits {
 /** Sends a made-up row to a webhook of the throwaway workflow; the HTTP status, or 0 without an answer. The address is a secret: it is never shown or kept. */
 async function post(url: string, row: string): Promise<number> {
   try {
-    const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ check: row }), redirect: "manual", signal: AbortSignal.timeout(20_000) });
+    // A connection of its own: one kept from the post before, minutes ago, may be closed, and that would look like no answer.
+    const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ check: row }), redirect: "manual", keepalive: false, signal: AbortSignal.timeout(20_000) });
     await r.body?.cancel();
     return r.status;
   } catch {

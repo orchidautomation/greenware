@@ -1,3 +1,4 @@
+import { readingPart } from "./reading-progress.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { allPages, clayx, clayxReads } from "../clay/clayx.ts";
@@ -244,6 +245,15 @@ function canReuseCached(prev: WorkspaceAudience | undefined, listedUpdatedAt: st
 }
 
 export async function refreshWorkspace(f: Factory, clientId: string): Promise<WorkspaceFacts> {
+  const done = readingPart("its fields and saved audiences");
+  try {
+    return await readWorkspace(f, clientId);
+  } finally {
+    done();
+  }
+}
+
+async function readWorkspace(f: Factory, clientId: string): Promise<WorkspaceFacts> {
   const client = loadClient(f, clientId);
   const o = { factory: f, client, stage: "human" as const, mode: f.config.clay };
   const counts = ["companies", "people", "deals"];

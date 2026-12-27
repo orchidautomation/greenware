@@ -19,6 +19,7 @@ import {
   EXIT_WORKSPACE,
   factoryAudiences,
   permittedStages,
+  readRetry,
 } from "../src/clay/clayx.ts";
 import { ClayTargetError, renderClayTargetError, resolveClayTarget, splitClientFlag } from "../src/clay/target.ts";
 import { bunProcess } from "../src/cli/drive.ts";
@@ -549,6 +550,98 @@ echo '{"workspace":{"id":"ws_demo"},"id":"'"$3"'","ok":true}'
     // A segment write re-checks the login even right after a passed check.
     clayx(["audiences", "create", "--entity-type", "companies", "--name", "[GREENWARE] X", "--filter", JSON.stringify({ type: "GroupOp", combinationMode: "And", items: [] })], o);
     expect(calls().filter((c) => c === "whoami").length).toBe(2);
+  });
+
+  /** Clay whose record searches take a moment, note when each starts and ends, and break for the first `breaks` of them. */
+  const searches = (breaks: number) => fakeClayBin(t.f.root, `"audiences records") echo + >> "${t.f.root}/open.txt"; n=$(grep -c + "${t.f.root}/open.txt"); sleep 0.15; echo - >> "${t.f.root}/open.txt"
+    if [ "$n" -le ${breaks} ]; then echo '{"error":{"code":"internal_error","message":"Internal server error"}}' >&2; exit 5; fi; echo '{"count":7}';;
+  "functions get") echo x >> "${t.f.root}/small.txt"; echo '{"id":"'"$3"'"}';;`);
+  const counts = (n: number) => Array.from({ length: n }, (_, i) => ["audiences", "records", "search-count", "--query", `count from people where employees = ${i}`]);
+  const mostAtOnce = () => { let [open, most] = [0, 0]; for (const x of readFileSync(join(t.f.root, "open.txt"), "utf8").trim().split("\n")) most = Math.max(most, (open += x === "+" ? 1 : -1)); return most; };
+
+  test("searches of companies and people go out two at a time, whoever asks, and small reads don't wait for them", async () => {
+    t = tempFactory();
+    process.env.GW_CLAY_BIN = searches(0);
+    const o = { factory: t.f, client: loadClient(t.f, "acme"), stage: "human" as const, mode: "live" as const };
+    const [a, b] = await Promise.all([clayxReads([...counts(5), ["functions", "get", "t_1"]], o), clayxReads(counts(3), o, 6)]);
+    expect([...a.slice(0, 5), ...b].map((r) => (r.json as { count: number }).count)).toEqual(Array(8).fill(7));
+    expect((a[5]!.json as { id: string }).id).toBe("t_1");
+    expect(mostAtOnce()).toBe(2);
+  });
+
+  test("counts of deals are small: they don't wait for the large ones, and no more than six small reads go out at once", async () => {
+    t = tempFactory();
+    process.env.GW_CLAY_BIN = searches(0);
+    const o = { factory: t.f, client: loadClient(t.f, "acme"), stage: "human" as const, mode: "live" as const };
+    const deals = (where: string) => ["audiences", "records", "search-count", "--query", `count from opportunities where ${where}`];
+    const eight = Array.from({ length: 8 }, (_, i) => deals(`stage = "${i}"`));
+    await Promise.all([clayxReads(eight, o, 8), clayxReads(eight, o, 8)]);
+    expect(mostAtOnce()).toBe(6);
+    rmSync(join(t.f.root, "open.txt"));
+    // By companies that have such a deal, it is a search of the companies.
+    await clayxReads(Array.from({ length: 5 }, () => ["audiences", "records", "search-count", "--query", "count from companies where opportunities.exists(is_won = true)"]), o, 6);
+    expect(mostAtOnce()).toBe(2);
+  });
+
+  test("a count Clay breaks on is asked again, and one that keeps breaking is a failure with no count", async () => {
+    t = tempFactory();
+    const before = readRetry.waitsMs;
+    readRetry.waitsMs = [10, 20, 30];
+    try {
+      const o = { factory: t.f, client: loadClient(t.f, "acme"), stage: "human" as const, mode: "live" as const };
+      const reset = (breaks: number) => { rmSync(join(t.f.root, "open.txt"), { force: true }); process.env.GW_CLAY_BIN = searches(breaks); };
+      for (const once of [async () => clayx(counts(1)[0]!, o), async () => (await clayxReads(counts(1), o))[0]!]) {
+        reset(3);
+        const back = await once();
+        expect([back.exitCode, back.json]).toEqual([0, { count: 7 }]);
+        reset(99);
+        const gone = await once();
+        expect([gone.exitCode, gone.json, errorOf(gone).message]).toEqual([5, undefined, "Internal server error"]);
+        expect(readFileSync(join(t.f.root, "open.txt"), "utf8").match(/\+/g)).toHaveLength(4);
+      }
+    } finally {
+      readRetry.waitsMs = before;
+    }
+  });
+
+  test("any read Clay breaks on while others are out is asked again alone, and when Clay is down the rest aren't", async () => {
+    t = tempFactory();
+    const before = readRetry.waitsMs;
+    readRetry.waitsMs = [10, 10];
+    const ids = ["t_1", "t_2", "t_3", "t_4", "t_5", "t_6", "t_7", "t_8"];
+    const o = { factory: t.f, client: loadClient(t.f, "acme"), stage: "human" as const, mode: "live" as const };
+    const asked = () => readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").split("\n").filter((x) => x.startsWith("functions get"));
+    const broken = `echo '{"error":{"code":"internal_error","message":"Internal server error"}}' >&2; exit 1`;
+    try {
+      // Odd ones break the first time.
+      process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"functions get") if [ $(( \${3#t_} % 2 )) = 1 ] && [ ! -e "${t.f.root}/$3" ]; then touch "${t.f.root}/$3"; ${broken}; fi; echo '{"id":"'"$3"'"}';;`);
+      const back = await clayxReads(ids.map((id) => ["functions", "get", id]), o);
+      expect(back.map((r) => (r.json as { id: string }).id)).toEqual(ids);
+      expect(asked().slice(8)).toEqual(["functions get t_1", "functions get t_3", "functions get t_5", "functions get t_7"]);
+      rmSync(join(t.f.root, "clay-calls.txt"));
+      process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"functions get") ${broken};;`);
+      const down = await clayxReads(ids.map((id) => ["functions", "get", id]), o);
+      expect(down.map((r) => [r.exitCode, errorOf(r).message])).toEqual(ids.map(() => [1, "Internal server error"]));
+      // Two more tries for three of them, and none for the other five.
+      expect(asked()).toHaveLength(8 + 6);
+    } finally {
+      readRetry.waitsMs = before;
+    }
+  });
+
+  test("an argument no program can be given is refused with its size, live and simulated, and Clay isn't asked", async () => {
+    t = tempFactory();
+    process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"audiences records") echo '{"count":7}';;`);
+    const filter = JSON.stringify({ type: "GroupOp", combinationMode: "Or", items: Array.from({ length: 40_000 }, (_, i) => ({ type: "BinOp", key: "id", operator: "Equal", value: i })) });
+    const args = ["audiences", "records", "search-count", "--entity-type", "companies", "--filter", filter];
+    for (const mode of ["live", "twin"] as const) {
+      const o = { factory: t.f, client: loadClient(t.f, "acme"), stage: "human" as const, mode };
+      for (const r of [clayx(args, o), (await clayxReads([args], o))[0]!]) {
+        expect([mode, r.exitCode, errorOf(r).code]).toEqual([mode, EXIT_DENIED, "argument_too_long"]);
+        expect(errorOf(r).message).toMatch(/^the value of --filter is \d\.\d MB, and this computer passes a program at most \d+ KB in one argument, so Clay was not asked$/);
+      }
+    }
+    expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).not.toContain("search-count");
   });
 
   test("a passed workspace check is shared across processes for reads (agent gw clay calls are separate processes)", () => {

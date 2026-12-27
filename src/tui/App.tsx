@@ -1,4 +1,4 @@
-import { type RGBA, type ScrollBoxRenderable, SyntaxStyle } from "@opentui/core";
+import { type BoxRenderable, type RGBA, type ScrollBoxRenderable, SyntaxStyle, type TextRenderable } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { VERSION } from "../version.ts";
@@ -10,10 +10,11 @@ import { wrapColumns } from "../cli/format.ts";
 import { pageOf, rowsOf } from "../cli/read-to-end.ts";
 import { sincePlanLines } from "../core/decided.ts";
 import { gateSummary, plainText } from "../core/review.ts";
-import { approvalSteps, takeStep } from "../core/approval-steps.ts";
+import { approvalSteps, givenWith, stepLines, takeStep } from "../core/approval-steps.ts";
 import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
 import { type ApprovalStep, ListChanged, StepNeeded } from "../core/setup.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
+import { wrapReflow } from "../cli/format.ts";
 import { statusCell } from "../cli/views.ts";
 import { createPlay, loadPlay } from "../core/play.ts";
 import { askWhich, type NamedClient, namesOthers, otherClientsNamed, pickedClient, pickOne } from "../core/named-clients.ts";
@@ -24,7 +25,7 @@ import { oneLine } from "../core/reasons.ts";
 import { goesOnByItself, pendingWait } from "../core/wait-out.ts";
 import { playUrl } from "../herdr/chrome.ts";
 import { Changes, type See, seeBoard, seePlay } from "../core/changes.ts";
-import { runAsRead } from "../core/lease.ts";
+import { runAsRead, unrun } from "../core/lease.ts";
 import { keepItems, keepModel } from "./keep.ts";
 import { clientLines, detailLines, readStopped, reviewOnDisk } from "./panel.ts";
 import { inlineSpans } from "./markdown.ts";
@@ -122,10 +123,8 @@ type View = "board" | "inbox" | "gates" | "client";
 interface Taken {
   keys: string[];
   gives: ReturnType<ApprovalStep["gives"]>;
-  /** Reasons they let stand as typed. */
-  asIs: string[];
 }
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** The questions as they read when the box opened (questionsPrint). */ print: string | null; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string[]; hash: string; /** As on a rejection: typing reject here sends the words back. */ print: string | null; /** The review this step is about, kept as shown once approve is typed at its end. */ review: OpenedReview; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[]; /** The reason they gave that reads like a wait or a no. */ doubt?: string } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** The questions as they read when the box opened (questionsPrint). */ print: string | null; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string[]; hash: string; /** As on a rejection: typing reject here sends the words back. */ print: string | null; /** The review this step is about, kept as shown once approve is typed at its end. */ review: OpenedReview; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[] } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -219,8 +218,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   };
   /** Looks at the files' times every second, and reads and draws only when one moved. */
   const inPanel = () => (view() === "client" ? null : shown());
-  // A run whose process died moves no file, and every view says that it stopped.
-  const runs = () => rows().map((r) => (r.play.status === "running" ? runAsRead(f, r.play, { ps: false }).state : "")).join();
+  // A run whose process died moves no file, nor does a play nobody starts, and every view says so.
+  const runs = () => rows().map((r) => (r.play.status === "running" ? runAsRead(f, r.play, { ps: false }).state : unrun(f, r.play))).join();
   // All of a damaged play too, so that it comes back once its file reads again.
   const seeAll = (see: See) => {
     seeBoard(see, f, props.client, inPanel());
@@ -396,21 +395,58 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
 
   /** Ask one thing the approval needs, in plain words. Only its word, typed whole, or a reason gives it. */
   const askStep = (m: Extract<Mode, { kind: "step" }>, problem = "") => {
-    const step = m.steps[0]!;
+    // Another step, a reason shown back included, is read from its top.
+    if (!problem) setStepAt(TOP);
     setMode(m);
-    setNotice([problem, ...step.lines, `${step.ask}${m.doubt ? ", or type as is to keep that reason" : ""}. Nothing typed, or esc, leaves the gate open.`].filter(Boolean).join("\n"));
+    setNotice(problem);
+  };
+  /** Where in a step's text the person is, how many of its rows were drawn, from the top on, and whether the window cut the last page. */
+  const TOP = { top: 0, drawn: 0, cut: false };
+  const [stepAt, setStepAt] = createSignal(TOP);
+  const stepText = createMemo((): string[] => {
+    const m = mode();
+    if (m.kind !== "step") return [];
+    const step = m.steps[0]!;
+    return [...stepLines(step), /nothing typed/.test(step.ask) ? `${step.ask}, and so does esc.` : `${step.ask}. Nothing typed, or esc, leaves the gate open.`].flatMap((l) => wrapReflow(l, dims().width, 2));
+  });
+  /** The rows a step's text may take: the rest is the board's header, its tabs, a sliver of the play, and the prompt. */
+  const noticeRows = () => (notice() ? wrapReflow(notice(), dims().width).length : 0);
+  const stepRoom = () => Math.max(3, dims().height - 10 - noticeRows());
+  const stepPage = () => stepText().slice(stepAt().top, stepAt().top + stepRoom());
+  const stepBelow = () => Math.max(0, stepText().length - stepAt().top - stepRoom());
+  // Text wrapped to another width is another text: from its top again.
+  createEffect(on(() => `${dims().width}x${dims().height}`, () => setStepAt(TOP), { defer: true }));
+  // What the window has no room for is tried again once there may be room.
+  createEffect(on(notice, () => setStepAt((s) => (s.cut ? { ...s, cut: false } : s)), { defer: true }));
+  /** No room for the plays above a step's text, which they would show through. */
+  const stepAlone = () => mode().kind === "step" && dims().height < stepRoom() + noticeRows() + 6;
+  /** Its end has been on screen, after all before it: until then nothing typed is taken. */
+  const stepRead = () => stepText().length > 0 && stepAt().drawn >= stepText().length;
+  /** The step's rows were just drawn: they count as read when all of them are inside the window, and so do the ones before. */
+  const stepDrawn = (box: BoxRenderable) => {
+    const rows = box.getChildren() as TextRenderable[];
+    const { top, drawn, cut } = stepAt();
+    const page = stepPage();
+    if (mode().kind !== "step" || rows.length !== page.length || rows.some((r, i) => r.plainText !== (page[i] || " "))) return;
+    const whole = box.screenY >= 0 && rows.every((r, i) => r.screenY === box.screenY + i && r.height === 1 && r.screenY < dims().height - 1 && r.scrollWidth <= Math.min(r.width, dims().width));
+    const to = whole && top <= drawn ? Math.max(drawn, top + page.length) : drawn;
+    if (to !== drawn || cut === whole) queueMicrotask(() => setStepAt((s) => (s.top === top && s.drawn === drawn ? { top, drawn: to, cut: !whole } : s)));
+  };
+  /** Turn its pages. The next one comes only once this one was drawn: keys pressed ahead skip nothing. */
+  const turnStep = (pages: number) => {
+    if (pages > 0 && stepAt().drawn < stepAt().top + stepPage().length) return;
+    setStepAt((s) => ({ ...s, top: Math.max(0, Math.min(s.top + pages * stepRoom(), Math.max(0, stepText().length - stepRoom()))) }));
   };
 
   /** Approve the review the confirm step opened on, as the popup does, with all the person typed for it. */
   const approve = (m: Extract<Mode, { kind: "approve" }>, stands: boolean) => {
     const [client, id] = m.ref.split("/") as [string, string];
     const { comment, asIs = [] } = approveWith(m.held, stands ? "as is" : "approve");
-    const taken = m.taken ?? { keys: [], gives: {}, asIs: [] };
-    const stood = [...asIs, ...taken.asIs];
+    const taken = m.taken ?? { keys: [], gives: {} };
     let error: unknown;
     act((report) => {
       try {
-        decideGate(f, { client, id }, { ...m.consents, ...taken.gives, gate: m.gate, decision: "approved", comment, asIs: stood.length ? stood : undefined, expectedArtifactHash: m.hash, report });
+        decideGate(f, { client, id }, { ...m.consents, ...taken.gives, gate: m.gate, decision: "approved", comment, asIs: asIs.length ? asIs : undefined, expectedArtifactHash: m.hash, report });
       } catch (e) {
         error = e;
         // The whole new list doesn't fit a notice: the confirm step shows it, from its start.
@@ -419,19 +455,13 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       props.actions.kick({ client, id });
     }, `Approved Gate ${m.gate} for ${m.ref}`);
     if (error instanceof StepNeeded && error.step) return askStep({ kind: "step", ref: m.ref, of: m, stands, steps: [error.step] });
-    if (!(error instanceof WordsRefused)) return;
-    if (!error.isReason || error.parts.asked.length) return keepWords(m, error);
-    // One of their reasons: it is asked for again, and the rest of what they typed stands.
-    const doubt = error.words;
-    const gave = (x: ApprovalStep) => (taken.gives as Record<string, unknown>)[Object.keys(x.gives(doubt))[0]!] === doubt;
-    const step = approvalSteps(f, loadPlay(f, { client, id }), m.gate).find((x) => x.word === null && gave(x));
-    if (step) askStep({ kind: "step", ref: m.ref, of: { ...m, taken: { ...taken, keys: taken.keys.filter((k) => k !== step.key) } }, stands, steps: [step], doubt }, error.why);
-    else keepWords(m, error);
+    if (error instanceof WordsRefused) keepWords(m, error);
   };
 
   const submit = (value: string) => {
     const m = mode();
     const text = value.trim();
+    const readStep = m.kind === "step" && stepRead();
     setMode({ kind: "normal" });
     setDraft("");
     if (m.kind === "answer") {
@@ -480,12 +510,18 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     }
     if (m.kind === "step") {
       const step = m.steps[0]!;
-      const was = m.of.taken ?? { keys: [], gives: {}, asIs: [] };
+      if (!readStep) {
+        setMode(m);
+        if (!text) return void turnStep(1);
+        return setNotice(stepAt().cut ? "Not taken yet: this window is too small to show it. Make it larger." : stepBelow() ? "Not taken yet: there is more below. Press enter to read on, then type it." : "Not taken yet: you typed it before this was on screen. Read it, then type it again.");
+      }
+      const was = m.of.taken ?? { keys: [], gives: {} };
       if (!text) return setNotice(`Nothing was approved: ${m.ref} stays at Gate ${m.of.gate}.`);
-      const stand = m.doubt !== undefined && /^as[ -]is$/i.test(text) ? m.doubt : undefined;
-      const took = takeStep(step, stand ?? text);
+      const took = takeStep(step, text);
       if ("problem" in took) return askStep(m, took.problem);
-      const of = { ...m.of, taken: { keys: [...was.keys, step.key], gives: { ...was.gives, ...took.gives }, asIs: stand ? [...was.asIs, stand] : was.asIs } };
+      // Their own words: shown back, and the next thing typed is the yes to them or nothing.
+      if ("confirm" in took) return askStep({ ...m, steps: [took.confirm, ...m.steps.slice(1)] });
+      const of = { ...m.of, taken: { keys: [...was.keys, step.key], gives: givenWith(was.gives, took.gives) } };
       return m.steps.length > 1 ? askStep({ kind: "step", ref: m.ref, of, stands: m.stands, steps: m.steps.slice(1) }) : approve(of, m.stands);
     }
     if (m.kind === "reject") {
@@ -518,6 +554,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         setMode({ kind: "normal" });
         setDraft("");
       } else if (key.name === "return" || key.name === "enter") submit(draft());
+      else if (mode().kind === "step" && ["pagedown", "down", "pageup", "up"].includes(key.name)) turnStep(key.name.endsWith("down") ? 1 : -1);
       else if (key.name === "down" || key.name === "up") scrollSummary(key.name === "down" ? 1 : -1);
       else if (key.name === "pagedown" || key.name === "pageup") scrollSummary((key.name === "pagedown" ? 1 : -1) * Math.max(1, rowsShown() - 1));
       else if (key.name === "backspace") setDraft((d) => d.slice(0, -1));
@@ -639,6 +676,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     }
     if (m.kind === "reject") return `Reject Gate ${m.gate} for ${m.ref}: what should change? ›`;
     if (m.kind === "approve") return m.held && (m.held.needed || m.held.aside.length || m.held.open.length) ? `${m.held.canStand ? `${m.held.needed || m.held.aside.length ? "as is · " : ""}${m.held.needed ? "" : "approve · "}` : m.held.open.length ? `your ruling on ${m.held.open.join(", ")} · ` : ""}reject · cancel ›` : `Approve Gate ${m.gate} for ${m.ref}? Type approve to confirm ›`;
+    if (m.kind === "step" && stepAt().cut && !stepRead()) return "This window is too small to show it: make it larger ›";
+    if (m.kind === "step" && !stepRead() && stepBelow()) return `enter for the rest (${stepBelow()} more line${stepBelow() === 1 ? "" : "s"}) ›`;
     if (m.kind === "step") return m.steps[0]!.word ? `Type ${m.steps[0]!.word} ›` : "Your reason ›";
     if (m.kind === "idea") return `New raw idea for ${m.client} ›`;
     if (m.kind === "whose") return `${askWhich(m.client, m.others)} enter = ${m.client} ›`;
@@ -735,7 +774,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         </Show>
       </box>
 
-      <box flexDirection="row" flexGrow={1} visible={panels()}>
+      <box flexDirection="row" flexGrow={1} visible={panels() && !stepAlone()}>
         <box flexDirection="column" width={leftWidth()} border borderStyle="rounded" borderColor={C.dim} title={view() === "inbox" ? " Questions " : view() === "gates" ? " Waiting at a gate " : props.client ? ` ${props.client}'s plays ` : " Plays "}>
           <Show when={view() === "inbox"}>
             <Show when={inbox().length + stopped().length} fallback={<text fg={C.dim}> Inbox zero. Nothing is waiting on you.</text>}>
@@ -853,6 +892,17 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
 
       <Show when={notice()}>
         <text fg={C.warn} wrapMode="word" flexShrink={0}>{notice()}</text>
+      </Show>
+      <Show when={mode().kind === "step"}>
+        <box
+          flexDirection="column"
+          flexShrink={0}
+          renderAfter={function (this: BoxRenderable) {
+            stepDrawn(this);
+          }}
+        >
+          <For each={stepAt().cut ? [] : stepPage()}>{(l) => <text fg={C.warn} wrapMode="none" flexShrink={0}>{l || " "}</text>}</For>
+        </box>
       </Show>
       <Show when={mode().kind === "approve"}>
         <box flexDirection="column" flexShrink={0}>

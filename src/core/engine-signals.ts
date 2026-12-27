@@ -418,7 +418,7 @@ function createOne(f: Factory, ref: PlayRef, s: SignalPrereq, where: string): st
   const setup = loadSetup(f, ref);
   if (!setup) {
     const problem = setupProblem(f, ref);
-    return problem ? `${problem}, so ${s.key} can't be recorded. ${hasFactorySecret(f.root) ? SETUP_REPAIR(where) : "Copy the original .greenware/secret in (see above), then gw retry."}` : `setup.json is missing, so Gate A didn't finish. Approve Gate A again.`;
+    return problem ? `${problem}, so ${s.key} can't be recorded. ${hasFactorySecret(f.root) ? SETUP_REPAIR(where, problem) : "Copy the original .greenware/secret in (see above), then gw retry."}` : `setup.json is missing, so Gate A didn't finish. Approve Gate A again.`;
   }
   const done = setup.external.find((x) => x.key === s.key && x.status === "done");
   if (done) {

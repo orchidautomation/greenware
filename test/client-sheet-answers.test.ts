@@ -23,7 +23,7 @@ afterEach(() => t.cleanup());
 
 const AT = "2026-12-01T00:00:00.000Z";
 const flat = (lines: readonly string[]) => Bun.stripANSI(lines.join(" ")).replace(/\s+/g, " ");
-const found = (owners: FoundOwner[], reps = loadReps(t.f, "acme").reps) => writeSignedRecord(t.f, join(clientDir(t.f, "acme"), "reps", "reps.json"), "reps.json", { reps, found: { at: AT, owners, noOwner: 0, partial: false }, versions: loadReps(t.f, "acme").versions });
+const found = (owners: FoundOwner[], reps = loadReps(t.f, "acme").reps) => writeSignedRecord(t.f, join(clientDir(t.f, "acme"), "reps", "reps.json"), "reps.json", { reps, found: { at: AT, workspace: "ws_demo", owners, noOwner: 0, partial: false }, versions: loadReps(t.f, "acme").versions });
 const owner = (n: number, over: Partial<FoundOwner> = {}): FoundOwner => ({ ownerId: `own${n}`, won: n, open: 1, ...over });
 const POOL = ["Kim Lee", "Lou Ray", "Mia Ott", "Ned Fox", "Ola Berg", "Pia Holm"];
 const mail = (name: string) => `${name.split(" ")[0]!.toLowerCase()}@acme.example`;

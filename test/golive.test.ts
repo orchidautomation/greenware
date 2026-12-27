@@ -8,7 +8,7 @@ import { injectFault } from "../src/clay/twin-faults.ts";
 import { snapshotOf } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { approvalPath, decideGate, gateHash, isGateApproved, reopenGate, reviewGate } from "../src/core/gates.ts";
+import { approvalPath, gateHash, isGateApproved, reopenGate, reviewGate } from "../src/core/gates.ts";
 import { firstLiveCheck, neverTurnsOn, RUN_MODE_REPLAN } from "../src/core/gate-steps.ts";
 import { type DoorSwitch, type DraftView, checkedPlanTriggers, editDoor, goLiveClaims, nodeFacts, parseGoLive, resolve, runModeErrors, signedTriggerNames, stepsBefore } from "../src/core/golive.ts";
 import { gateReplan, inFlightReplans } from "../src/core/gate-replan.ts";
@@ -23,7 +23,7 @@ import { validateStage } from "../src/core/validate.ts";
 import { systemClock } from "../src/core/wait-out.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { agreeing, approveShown, callRecord, decideShown, type TempFactory, tempFactory, planRow } from "./helpers.ts";
+import { agreeing, decideConfirmed as decideGate, approveShown, callRecord, decideShown, type TempFactory, tempFactory, planRow } from "./helpers.ts";
 
 let t: TempFactory;
 const realExec = ClayTwin.prototype.exec;

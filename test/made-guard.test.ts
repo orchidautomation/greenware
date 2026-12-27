@@ -10,7 +10,7 @@ import { ClayTwin, outsideCallsPath } from "../src/clay/twin.ts";
 import { clearFaults, injectFault, loadTwinConfig, saveTwinConfig } from "../src/clay/twin-faults.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate, reviewGate } from "../src/core/gates.ts";
+import { reviewGate } from "../src/core/gates.ts";
 import { type GoLiveEdit, parseGoLive } from "../src/core/golive.ts";
 import { type DraftSteps, draftStepLines, staysOffLines, type GateStep, NO_STEPS } from "../src/core/gate-steps.ts";
 import { addMadeEvents, testableCommand } from "../src/core/made-events.ts";
@@ -27,7 +27,7 @@ import { readToDeclare } from "../src/core/declarations.ts";
 import { declareReadOnly, loadReadOnly, whatClayShows } from "../src/core/read-only-functions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;

@@ -7,12 +7,12 @@ import { confirmedLines, confirmedOpening } from "../core/confirmed.ts";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
-import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
+import { otherClientsPinning, sharedWorkspaceMessage, withOtherClients } from "../core/workspace-owner.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, lostClients, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCounts, utc } from "../core/cuts.ts";
 import { type ApprovalComment, decideGate, gateACommand, isGateApproved, pendingRulings, tryReview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
-import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
+import { creditEstimate, creditsShort, othersLine, spentCredits, unknownCost } from "../core/credits.ts";
 import { creditLimit } from "../core/meter.ts";
 import { printable } from "../core/printable.ts";
 import { readinessWarning } from "../core/readiness.ts";
@@ -21,23 +21,25 @@ import { gateReviewLines, laterLines, repsChangedLines, underLead } from "../cor
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
-import { holderName, inspectRun, knownPid } from "../core/lease.ts";
+import { holderName, inspectRun, knownPid, looksSilent } from "../core/lease.ts";
+import type { SilentRun } from "../core/silent.ts";
 import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
-import { boundTo, nextStep } from "../core/next.ts";
+import { boundTo, nextStep, waysOf } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { goesOn, goesOnInTime } from "../core/pick-up.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { resultsLine } from "../core/gate-b-ways.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { BUILT_GRAPH } from "../core/built-graph.ts";
 import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
 import { ADVISED, splitAdvice } from "../core/advice.ts";
-import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, expectFlag, loadQuestions, markShown, openQuestions, type ReadFrom, takesDefault } from "../core/questions.ts";
+import { acceptAllDefaults, acceptedDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, assumedTitle, changeAssumed, expectFlag, loadQuestions, markShown, openQuestions, type ReadFrom, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
 import { hideSecrets, refuseSecrets, refuseSplitSecret, shownBack, type Vouched, withoutTypedSecrets } from "../core/secrets.ts";
-import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
+import { herdrCommand, openPlay, REPORT_IN_MS, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { diskProblem } from "../core/disk.ts";
@@ -58,7 +60,7 @@ import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, 
 import { printLine, printRaw, wasRead } from "./raw-output.ts";
 import { bunProcess, carryOn, detachRun, emit, type Io, KEEP_WAITING, landing, leaveWaiting, nextLines, runHere, waitFor } from "./drive.ts";
 import { awaitsClayLogin, diedLongAgo, goesOnByItself, longDead, loginWait, pendingWait, stillInTurn } from "../core/wait-out.ts";
-import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, soundStep, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
+import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, soundStep, runLines, showHeadline, waysLines, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, otherWordCommand, removesClient, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 import { gwClay, shownAnswer } from "./gw-clay.ts";
@@ -192,7 +194,7 @@ Decide
         [--waive-field-budget <token>] [--waive-field-map <token>]
         [--waive-gold '<reason>' | --reuse-waive-gold |
         --accept-unverified '<reason>' | --accept-failed '<reason>']
-        [--ack-no-standards]
+        [--confirm <code>] [--ack-no-standards]
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
         [--expect <gate hash>] [--not-a-secret] [--no-run | --detach] [--json]
       approve a gate (A: plan, B: publishing)
@@ -200,8 +202,11 @@ Decide
       "ship it"), or, at A, rulings on what is open. Anything else approves
       nothing and prints two commands to choose from
       --as-is: approve exactly what the gate shows, now; the words in --comment
-      and the reasons go on record and change nothing. A person's to add, never
-      an agent's
+      go on record and change nothing. A person's to add, never an agent's
+      A reason in your own words limits and delays nothing. It approves nothing
+      the first time: gw shows it back with the command that is your yes to
+      exactly those words, which holds --confirm <code>. The reason in a command
+      gw prints needs no second yes
       When the planner asked for rulings (needs-ruling.md) or a requirement is
       blocked, --comment '<your rulings>' is required and goes to Build: one
       per line (or ; between them), each starting with its number or key
@@ -250,25 +255,27 @@ Decide
       shows which were accepted, which were sent to Build, and which a later
       passing run confirmed fixed
   gw reopen <client>/<play> --gate A|B --comment '...'
-        [--approve [--as-is]] [--expect <print>] [--not-a-secret]
-        [--no-run | --detach] [--json]
+        [--approve [--as-is]] [--expect <print>] [--looked <code>]
+        [--not-a-secret] [--no-run | --detach] [--json]
       void a passed gate from a blocked, manual or stopped play
       Back to the revision stage with your rulings as feedback. --approve
       (workflow A): your ruling approves an in-scope replan only, never a
-      validation retry; --as-is as for gw reject
+      validation retry; --as-is as for gw reject. --looked as for gw retry
   gw test-more <client>/<play> [--credits <n>] [--no-run | --detach] [--json]
       go on testing the draft that waits at Gate B, or that Verify stopped on
       What is proven stays proven, and no build loop is used. --credits adds
       that many to what this play's tests may use (maxCreditsPerPlay), for this
       play only. A person's command, refused in a stage session
   gw retry <client>/<play> [--from <stage>] [--fresh-budget] [--clear-rows]
-        [--detach] [--json]
+        [--looked <code>] [--detach] [--json]
       re-run a blocked or manual play, or resume one
       (--from build after Gate A); resumes a stopped one where it was, or
       recovers an interrupted run. A plain retry keeps the build loop count;
       --from <stage> or --fresh-budget starts a fresh maxBuildLoops budget. A
       stop that waits for your ruling (gw accept) takes only --from.
-      --clear-rows drops the test rows a Gate B rejection required
+      --clear-rows drops the test rows a Gate B rejection required.
+      --looked says you looked in Clay for what the play's message names, where
+      nothing can be recorded: the code is in that message
   gw todo done <client>/<play> <key> [--value '<value>'] [--not-a-secret]
         [--json]
       record a to-do of yours as done
@@ -410,11 +417,15 @@ Clients
       active", or "005... = left, Riley Novak takes over". Words that don't
       say all of that are shown back as gw reads them, and nothing is saved
   gw client resolve-call <id> <call-id> happened|did-not-happen
-        [--note '...'] [--not-a-secret] [--json]
+        [--note '...'] [--use <id>] [--not-a-secret] [--json]
       record what a Clay call that never answered did
       once you have checked Clay (gw show and gw doctor print the call id and
-      this command); appended to the ledger once, and the call is no longer
-      reported as interrupted. A person runs it, never an agent
+      this command); appended to the ledger, and the call is no longer
+      reported as interrupted. A call that happened is never sent again by
+      itself: for a workflow or an audience, gw prints the one Build will use.
+      Another answer is taken while Clay shows none, several, or one that Build
+      hasn't worked on yet; --use names the right one by its id. A person runs
+      it, never an agent
   gw client precedent <id> [--forget <key>... [--branch]] [--json]
       what earlier plays established for the client
       (answers.md): verified requirements and answers marked --standing,
@@ -475,9 +486,10 @@ Clay
       checked is asked at the terminal: no flag answers it. New signals
       start paused and new schedules are paused right after creation. The action
       is recorded in your name
-  gw retire <client>/<play> [--confirm]
+  gw retire <client>/<play> [--confirm [--shown <code>]]
       retire a play's Clay resources
-      Previews owned resources. After unpublishing in Clay, confirm to archive
+      Previews owned resources and prints the command that confirms exactly
+      those (--shown). After unpublishing in Clay, confirm to archive
       audiences and hide private fields; shared fields stay in use
 
 Herdr (runner=herdr: every client is a workspace, every play a tab, every stage
@@ -690,7 +702,8 @@ const cleanFields = (pairs: Array<[string, string | null | undefined]>, width: n
 const readingPairs = (r: NonNullable<ReturnType<typeof currentReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
 
 function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
-  const play = loadPlay(f, ref);
+  const saved = loadPlay(f, ref);
+  const play = saved.statusMessage ? { ...saved, statusMessage: withOtherClients(f, ref.client, saved.statusMessage) } : saved;
   // What it needs can't be told, and its gate can't be approved.
   const damage = playDamage(f, play);
   if (damage) throw new FactoryError(`${refString(ref)} is damaged: ${damage.problem}. next: gw doctor`);
@@ -715,16 +728,17 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const gateA = play.stage === "gate_a" ? tryReview(f, ref, "A") : null;
   const gateB = play.stage === "gate_b" ? tryReview(f, ref, "B") : null;
   const found = boundTo(forReader(nextStep(f, play, run)), (gateA ?? gateB)?.hash);
-  const next = !replan && gateA?.list && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(play, gateA.list.asks, gateA.hash) } : found;
+  const next = !replan && gateA?.list && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(f, play, gateA.list.asks, gateA.hash) } : found;
   say(bold(oneLine(showHeadline(play, width, replan, run))));
   // What was confirmed on real records, before anything else about a play at Gate B (ORCHID-782).
   const confirmed = play.stage === "gate_b" ? confirmedOpening(f, play) : [];
   if (confirmed.length) say(yellow(block(confirmed.join(" "), "")));
   say("");
   // The next step's own approval, with every flag this gate asks for: a bare one would be refused as pasted.
-  const approval = [next, ...(next.alternatives ?? [])].find((n) => n.command?.startsWith("gw approve "))?.command;
+  const approval = next.command?.startsWith("gw approve ") ? next.command : undefined;
+  const ways = waysOf(next);
   const priced = creditEstimate(f, play);
-  const estimate = priced?.source === "draft" ? `${creditsShort(priced)} estimated` : creditsShort(priced);
+  const estimate = priced?.total == null ? unknownCost(f, play, priced) : priced.source === "draft" ? `${creditsShort(priced)} estimated` : creditsShort(priced);
   const spent = spentCredits(f, play);
   const others = othersLine(f, play);
   const stamp = builtByStamp(play);
@@ -774,8 +788,9 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const assumed = assumedAnswers(loadQuestions(f, ref));
   const change = changeAssumed(f, play);
   if (assumed.length && change) {
-    say(`\n${bold("assumed answers")} ${dim("(defaults and the agent's own answers; you typed none of these):")}`);
-    for (const x of assumed) say(block(assumedLine(x), "  "));
+    const took = acceptedDefaults(f, ref);
+    say(`\n${bold("assumed answers")} ${dim(`(${assumedTitle(took)}):`)}`);
+    for (const x of assumed) say(block(assumedLine(x, took), "  "));
     markShown(f, ref, assumed);
     say(dim(`  change one: ${change}`));
   }
@@ -804,6 +819,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     if (gateB) {
       say(dim(`gate B hash ${gateB.hash}`));
       if (!replan && approval) say(dim(`approve with: ${forPerson(approval)}`));
+      if (!replan && ways.length) for (const l of waysLines(ways, width, "to approve:")) say(dim(l));
     }
     for (const l of gateReviewLines(f, play, "B", gateB, { planLines: Infinity })) say(l.lead ? wrapReflow(`  ${l.text}`, width, underLead(l)).join("\n") : block(l.text, "  "));
   } else if (existsSync(join(playDir(f, ref), "published.json"))) {
@@ -811,6 +827,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     const owed = [...owedLines(f, play), ...laterLines(f, play)];
     if (owed.length) say("");
     for (const l of owed) say(block(l.text, l.tone === "heading" ? "" : "  "));
+    if (play.status === "done") for (const c of next.results ?? []) say(`\n${resultsLine(c, true)}`);
   }
   if (play.stage !== "gate_b") for (const l of repsChangedLines(f, play)) say(`\n${yellow(block(l.text, ""))}`);
   // The detail: the engine's full words (status, validator errors, why this next step), for reading, not scanning.
@@ -824,11 +841,12 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     for (const e of last.errors) detail.push(...wrap(oneLine(`error: ${e}`), width, "    "));
   }
   if (next.reason) detail.push(...wrap(oneLine(`why this next step: ${next.reason}`), width, "  "));
-  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
+  for (const a of next.alternatives ?? []) if (a.command && !ways.includes(a)) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
   if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
   if (next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
   const step = humanNext(play, next, "review");
   if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
+  if (ways.length) for (const l of waysLines(ways, width)) say(l);
   // Last: only a review that was printed to its end counts as shown.
   if (wasRead(1)) (gateA ?? gateB)?.printed();
   return 0;
@@ -872,6 +890,16 @@ function unreferencedBuildEvidence(f: Factory, ref: PlayRef): string[] {
 }
 
 const playState = (p: PlayState) => ({ stage: p.stage, status: p.status });
+
+/** Said on stderr before a wait that a person or a script would otherwise wonder about. */
+const sayWatching = (x: SilentRun[], ms: number): void =>
+  console.error(`Checking whether ${[...new Set(x.map((r) => holderName(r.lease)))].join(" and ")} still answer${x.length === 1 ? "s" : ""} (up to ${Math.ceil(ms / 1000)} s): ${x.map((r) => refString(r.ref)).join(", ")}`);
+
+/** For the inbox: looks at every play whose process has said nothing for too long, so the list has those that don't answer. */
+async function watchForSilent(f: Factory, client?: string): Promise<void> {
+  const { silentCandidates, watchSilent } = await import("../core/silent.ts");
+  await watchSilent(f, silentCandidates(f, client), sayWatching);
+}
 
 /** Severity for `gw run` over several plays: a failure, then a play needing a fix, then busy, then fine. */
 function worse(a: number, b: number): number {
@@ -1195,6 +1223,16 @@ async function main(argv: string[], io: Io): Promise<number> {
         const due = new Set(listPlays(f).filter((x) => statuses.includes(x.status)).map(refString));
         return damaged.filter((d) => due.has(d.ref)).map((d) => ({ command: "run", ref: d.ref, ok: false, error: { code: "refused", message: `it is damaged: ${d.problem}` } }));
       };
+      /**
+       * The plays among these whose process has them and doesn't answer: said, and exit 3, or a scheduled gw run would end
+       * well every time while the play stands still. Last, because it may take a moment to be sure.
+       */
+      const silent = async (refs: PlayRef[]) => {
+        const { silentMessage, stopCommand, watchSilent } = await import("../core/silent.ts");
+        const found = await watchSilent(f, refs, sayWatching);
+        for (const x of found) console.error(`gw: ${refString(x.ref)}: ${silentMessage(x)}`);
+        return found.map((x) => ({ ref: refString(x.ref), lease: { ...x.lease, pid: knownPid(x.lease.pid) }, message: silentMessage(x), next: stopCommand(x) }));
+      };
       const sayHeld = () => {
         if (io.json) return;
         for (const h of held) io.print(heldLine(h));
@@ -1206,17 +1244,19 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (!active.length && !held.length && !damaged.length && !io.json) io.print("No active plays.");
         const results: Record<string, unknown>[] = missed("ready", "running");
         let code = results.length ? 3 : 0;
+        const until = Date.now() + REPORT_IN_MS; // for all of them together
         for (const x of active) {
           if (p.positional[0]) releaseHold(f, x);
-          if (!playDamage(f, x)) openPlay(f, x);
+          if (!playDamage(f, x)) openPlay(f, x, until);
           const r = landing(f, { command: "run", ref: x, play: loadPlay(f, x), from: playState(x), t0: nowIso() });
           if (!io.json) for (const l of r.text) io.print(l);
           results.push(r.json);
           code = worse(code, r.code);
         }
         sayHeld();
-        if (io.json) io.emit(p.positional[0] && results[0] ? results[0] : { command: "run", results, held, ...(damaged.length ? { damaged } : {}) });
-        return code;
+        const notAnswering = p.positional[0] ? [] : await silent(active);
+        if (io.json) io.emit(p.positional[0] && results[0] ? results[0] : { command: "run", results, held, ...(notAnswering.length ? { notAnswering } : {}), ...(damaged.length ? { damaged } : {}) });
+        return notAnswering.length ? worse(code, 3) : code;
       }
       if (p.positional[0]) {
         const ref = refArg(p.positional[0], f);
@@ -1233,16 +1273,21 @@ async function main(argv: string[], io: Io): Promise<number> {
       const plays = listPlays(f).filter(sound);
       const ready = plays.filter((x) => goesOnByItself(f, x) || (!pendingWait(x) && goesOnInTime(f, x)));
       /** The plays another gw has in hand: said, and no failure, so a scheduled gw run beside others ends well. Not in `results`, which is what this run did. */
-      const alreadyRunning: { ref: string; lease: Omit<PlayBusyError["lease"], "pid"> & { pid: number | null } }[] = [];
-      const leave = (x: PlayRef, lease: PlayBusyError["lease"]) => {
-        if (!io.json) io.print(`${refString(x)} is already being run by ${holderName(lease)}, so this gw run leaves it alone.`);
-        alreadyRunning.push({ ref: refString(x), lease: { ...lease, pid: knownPid(lease.pid) } });
+      const inHand: { ref: PlayRef; lease: PlayBusyError["lease"]; said: boolean }[] = [];
+      const sayLeft = (x: (typeof inHand)[number]) => {
+        if (!io.json && !x.said) io.print(`${refString(x.ref)} is already being run by ${holderName(x.lease)}, so this gw run leaves it alone.`);
+        x.said = true;
+      };
+      const leave = (ref: PlayRef, lease: PlayBusyError["lease"]) => {
+        const x = { ref, lease, said: false };
+        inHand.push(x);
+        if (!looksSilent(lease)) sayLeft(x); // else once it is known whether that process still answers
       };
       for (const x of plays.filter((p) => p.status === "running" && !ready.includes(p) && !isHeld(p))) {
         const run = inspectRun(f, x);
         if (run.state === "live" && run.lease) leave(x, run.lease);
       }
-      if (!ready.length && !alreadyRunning.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
+      if (!ready.length && !inHand.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
       // Every ready play runs, whatever the others do; the exit code is the worst of them.
       const results: Record<string, unknown>[] = missed("ready");
       let code = results.length ? 3 : 0;
@@ -1282,8 +1327,12 @@ async function main(argv: string[], io: Io): Promise<number> {
         }
       }
       sayHeld();
-      if (io.json) io.emit({ command: "run", results, held, ...(alreadyRunning.length ? { alreadyRunning } : {}), ...(damaged.length ? { damaged } : {}) });
-      return code;
+      const notAnswering = await silent(inHand.map((x) => x.ref));
+      const others = inHand.filter((x) => !notAnswering.some((n) => n.ref === refString(x.ref)));
+      others.forEach(sayLeft);
+      const alreadyRunning = others.map(({ ref, lease }) => ({ ref: refString(ref), lease: { ...lease, pid: knownPid(lease.pid) } }));
+      if (io.json) io.emit({ command: "run", results, held, ...(alreadyRunning.length ? { alreadyRunning } : {}), ...(notAnswering.length ? { notAnswering } : {}), ...(damaged.length ? { damaged } : {}) });
+      return notAnswering.length ? worse(code, 3) : code;
     }
     case "wait": {
       const ref = existingPlay(f, need(p.positional[0], "play"));
@@ -1325,6 +1374,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (p.bool("all") || p.bool("line")) throw new UsageError("--notify sends notices and lists nothing, so it goes without --all and --line");
         const { notifyWaiting } = await import("../core/notices.ts");
         const { failedLine, notifyLines } = await import("./notify-view.ts");
+        await watchForSilent(f, client);
         const report = await notifyWaiting(f, { client });
         if (io.json) io.emit({ command: "inbox notify", ok: !report.failed.length, ...report });
         else for (const l of notifyLines(f, report)) io.print(l);
@@ -1334,6 +1384,8 @@ async function main(argv: string[], io: Io): Promise<number> {
         }
         return report.failed.length ? 1 : 0;
       }
+      // Not for the one line Herdr's tab bar asks for all the time: that goes by what was found before.
+      if (!p.bool("line")) await watchForSilent(f, client);
       const items = listInbox(f, { client, includeHidden: p.bool("all") });
       if (p.bool("line")) {
         const line = inboxLine(items.filter((x) => !x.ack));
@@ -1658,8 +1710,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       markShown(f, ref, q.questions);
       io.print("");
       if (open.length && soundStep(f, play).action !== "repair") {
-        io.print(dim(`  or take every default: gw answer ${r} --defaults${expectFlag(f, ref, q)}`));
-        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"${expectFlag(f, ref, q)}` }, width));
+        // The command that settles the visit; one question at a time is the other way (ORCHID-793).
+        const [each, id] = open.length === 1 ? ["it", open[0]!.id] : ["each", "<Qn>"];
+        io.print(dim(`  answer ${each} in your own words: gw answer ${r} ${id} "<your answer>"${expectFlag(f, ref, q)}`));
+        io.print(dim("  or take every default:"));
+        io.print(fittedNext({ command: `gw answer ${r} --defaults${expectFlag(f, ref, q)}` }, width));
       } else {
         const step = humanNext(play, soundStep(f, play));
         if (step) io.print(fittedNext(step, width));
@@ -1739,7 +1794,8 @@ async function main(argv: string[], io: Io): Promise<number> {
     }
     case "retire": {
       const { retirePlay } = await import("../core/actions.ts");
-      for (const line of retirePlay(f, existingPlay(f, need(p.positional[0], "play")), p.bool("confirm"))) io.print(line);
+      if (p.str("shown") && !p.bool("confirm")) throw new UsageError("--shown goes with --confirm: gw retire prints both once it has shown you what it would change");
+      for (const line of retirePlay(f, existingPlay(f, need(p.positional[0], "play")), p.bool("confirm"), p.str("shown"))) io.print(line);
       return 0;
     }
     case "action": {
@@ -1773,9 +1829,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       let covered: string | undefined;
       let ledger: string[] | undefined;
       try {
-        const { asPerson } = await import("./person.ts");
-        const decided = await asPerson((agreed) => decideGate(f, ref, {
-          agreed,
+        const { asPerson, withReason } = await import("./person.ts");
+        const decided = await withReason((yes) => asPerson((agreed) => decideGate(f, ref, {
           gate,
           decision: cmd === "approve" ? "approved" : "rejected",
           comment: p.str("comment"),
@@ -1784,6 +1839,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           waiveFieldMap: cmd === "approve" ? p.str("waive-field-map") : undefined,
           approveReplan: cmd === "reject" && p.bool("approve"),
           asIs: p.bool("as-is"),
+          confirmed: cmd === "approve" ? p.str("confirm") : undefined,
           to: cmd === "reject" ? p.str("to") : undefined,
           rows: cmd === "reject" && p.str("rows") !== undefined ? p.str("rows")!.split(",").map((x) => x.trim()) : undefined,
           waiveGold: cmd === "approve" ? (p.bool("reuse-waive-gold") ? "" : p.str("waive-gold")) : undefined,
@@ -1804,7 +1860,9 @@ async function main(argv: string[], io: Io): Promise<number> {
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
           expectedArtifactHash: cmd === "approve" ? p.str("expect") : undefined,
           readFrom: cmd === "reject" ? readFrom(p.str("expect"), gate) : undefined,
-        }));
+          ...yes,
+          agreed,
+        })));
         if (!decided) return 1;
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
@@ -1866,7 +1924,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const comment = need(p.str("comment"), '--comment "<rulings>"');
       let answers: AnswerRuling[] | undefined;
       try {
-        reopenGate(f, ref, { gate, comment, vouched: vouched(ref), readFrom: readFrom(p.str("expect"), gate), approve: p.bool("approve"), asIs: p.bool("as-is"), answered: (a) => void (answers = a) });
+        reopenGate(f, ref, { gate, comment, vouched: vouched(ref), readFrom: readFrom(p.str("expect"), gate), approve: p.bool("approve"), asIs: p.bool("as-is"), looked: p.str("looked"), answered: (a) => void (answers = a) });
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
@@ -1882,9 +1940,12 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       // A run stopped by a signal leaves the play ready with an interrupted attempt: retry just runs it on. So does a
       // play an older gw left "Interrupted" after a crash between stages, whose last attempt had succeeded (ORCHID-567).
-      const interrupted = before.status === "ready" && (pendingWait(before) !== undefined || before.attempts.at(-1)?.outcome === "interrupted" || /^Interrupted: /.test(before.statusMessage ?? ""));
+      // Nor does one whose window in Herdr hasn't started it need resetting: a second retry starts it (ORCHID-781). Elsewhere
+      // a ready play is waiting its turn (gw idea --no-run), which gw run gives it.
+      const interrupted = pendingWait(before) !== undefined || before.attempts.at(-1)?.outcome === "interrupted" || /^Interrupted: /.test(before.statusMessage ?? "");
+      const waits = before.status === "ready" && (interrupted || (usingHerdr(f) && inspectRun(f, before).state === "idle"));
       try {
-        if (!interrupted || from || p.bool("clear-rows") || p.bool("fresh-budget")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget") });
+        if (!waits || from || p.bool("clear-rows") || p.bool("fresh-budget") || p.str("looked")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget"), looked: p.str("looked") });
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
@@ -2090,7 +2151,8 @@ async function printToEnd(client: string, lines: readonly string[], send: string
 async function sheetSince(f: Factory, cid: string): Promise<void> {
   const { cutShortSays, offerSheetOnce, recordShown, refreshSheet } = await import("../core/client-sheet.ts");
   const { dim, nextCommand, termWidth } = await import("./format.ts");
-  const { sheet, changes, grown } = await refreshSheet(f, cid);
+  const { showReading } = await import("./progress.ts");
+  const { sheet, changes, grown } = await showReading(`${cid}'s Clay`, () => refreshSheet(f, cid));
   const unread = [...sheet.gaps, ...sheet.unread].filter((g) => g.why.includes("couldn't read"));
   if (sheet.interrupted) {
     console.log(wrapHanging(`! ${cutShortSays(sheet.interrupted)}`, termWidth()).join("\n"));
@@ -2366,7 +2428,8 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "refresh") {
     const { audiencesNote, refreshWorkspace } = await import("../core/workspace.ts");
-    const w = await refreshWorkspace(f, cid);
+    const { showReading } = await import("./progress.ts");
+    const w = await showReading(`${cid}'s Clay`, () => refreshWorkspace(f, cid));
     const n = (o: Record<string, unknown[]>) => Object.values(o).reduce((a, x) => a + x.length, 0);
     const note = audiencesNote(w);
     if (note) {
@@ -2694,20 +2757,28 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     // A person's answer to a Clay call that never answered (ORCHID-450). Stage agents can't reach `gw client` (their Bash is
     // `gw clay *`); this refuses them anyway.
     if (process.env.GW_STAGE || process.env.GW_STAGE_PROOF) throw new UsageError("gw client resolve-call is for a person who has checked Clay; run it from a shell without GW_STAGE or GW_STAGE_PROOF");
-    const { readLedger, RESOLUTION_NOTE_CAP, resolveInterruptedCall } = await import("../core/ledger.ts");
+    const { readLedger, RESOLUTION_NOTE_CAP } = await import("../core/ledger.ts");
     const { userInfo } = await import("node:os");
     const callId = need(p.positional[1], "<call-id>");
     const outcome = need(p.positional[2], "happened or did-not-happen");
     if (outcome !== "happened" && outcome !== "did-not-happen") throw new UsageError(`gw client resolve-call needs happened or did-not-happen, not "${outcome}"`);
     const noteText = p.str("note")?.trim();
     if (noteText !== undefined && (noteText.length > RESOLUTION_NOTE_CAP || /[\r\n]/.test(noteText))) throw new UsageError(`--note is one line of at most ${RESOLUTION_NOTE_CAP} characters`);
-    const r = resolveInterruptedCall(f, cid, callId, outcome, { by: userInfo().username, note: noteText, vouched: vouchedWords(p, argv.slice(2), { subject: cid, others: [outcome, ...[...readLedger(f, cid).interrupted, ...readLedger(f, cid).calls].flatMap((c) => c.callId ?? [])] }) });
+    const { recordAnswer } = await import("../core/said-done.ts");
+    const { call: r, second, uses, tells, same } = recordAnswer(f, cid, callId, outcome, { by: userInfo().username, note: noteText, use: p.str("use")?.trim() || undefined, vouched: vouchedWords(p, argv.slice(2), { subject: cid, others: [outcome, ...[...readLedger(f, cid).interrupted, ...readLedger(f, cid).calls].flatMap((c) => c.callId ?? [])] }) });
     const call = { ts: r.ts, play: r.play, stage: r.stage, args: r.args, class: r.class };
     if (io.json) {
-      io.emit({ command: "client resolve-call", client: cid, callId, resolution: r.resolution, call });
+      io.emit({ command: "client resolve-call", client: cid, callId, resolution: r.resolution, call, ...(same ? { alreadyRecorded: true } : {}), ...(uses ? { uses } : {}), ...(tells ? { tells } : {}) });
+      return 0;
+    }
+    if (same) {
+      console.log(`${green("✓")} ${cid}: call ${callId} was already recorded as ${outcome} (${r.resolution.by}, ${r.resolution.ts.slice(0, 10)}), and Greenware goes by that. Nothing was added to the ledger.`);
+      if (tells) note(tells);
       return 0;
     }
     console.log(`${green("✓")} ${cid}: recorded call ${callId} (${r.ts} ${r.play ?? "(no play)"} ${r.stage}: clay ${r.args.join(" ")}) as ${outcome} (${r.resolution.by}, ${r.resolution.ts.slice(0, 10)}).`);
+    if (second) note(`The answer before it, by ${second.by} on ${second.on}, was "happened"; ${second.words}. It stays in the ledger, and this one counts.`);
+    if (tells) note(tells);
     note("gw show and gw doctor no longer list it. The answer is a new line in the client's ledger; the call's own line is unchanged.");
     return 0;
   }

@@ -13,13 +13,12 @@ import { readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { bootId, hostName, procStartTime } from "../src/core/lease.ts";
 import { pinWorkspace } from "../src/core/onboard.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
-import { createPlay, loadPlay, readEvents, refString } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, readEvents, refString } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { callRecord, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, callRecord, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses.
 setDefaultTimeout(30_000);
@@ -207,6 +206,11 @@ test("gw client resolve-call records the OS user, prints the call and refuses wh
   const out = JSON.parse(ok.stdout.toString());
   expect(out).toMatchObject({ command: "client resolve-call", client: "acme", callId: A, resolution: { outcome: "did-not-happen", by: userInfo().username, note: "no workflow in Clay" }, call: { stage: "build", play: "acme/p1" } });
   expect(readLedger(t.f, "acme").interrupted).toEqual([]);
+  // The same answer again succeeds and adds nothing; another one is refused.
+  const answered = bytes();
+  const same = gw({}, "client", "resolve-call", "acme", A, "did-not-happen");
+  expect([same.exitCode, same.stdout.toString()]).toEqual([0, expect.stringContaining(`call ${A} was already recorded as did-not-happen`)]);
+  expect(bytes()).toBe(answered);
   const again = gw({}, "client", "resolve-call", "acme", A, "happened");
   expect(again.exitCode).toBe(1);
   expect(again.stderr.toString()).toContain("already recorded as did-not-happen");
@@ -311,6 +315,10 @@ test("two clients pinned to one workspace: every Clay call for either is refused
       expect(r.exitCode).toBe(EXIT_WORKSPACE);
       expect(JSON.parse(r.stderr).error).toMatchObject({ code: "workspace_shared", details: { clients: [other], retryable: false } });
     }
+    // The play's files go to git: they don't say which other client it is.
+    const events = readFileSync(join(playDir(t.f, o.play), "events.jsonl"), "utf8");
+    expect(events).toContain("already pinned to another client (gw doctor names it)");
+    expect(events).not.toContain(other);
     expect(clayx(["workflows", "list", "--help"], o).stderr).not.toContain("workspace_shared"); // help changes nothing
     expect(sharedWorkspaceCheck(t.f, id)).toMatchObject({ ok: false, detail: expect.stringContaining(`also pinned to client ${other}`) });
   }

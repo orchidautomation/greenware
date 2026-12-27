@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { acceptFindings, advance } from "../src/core/engine.ts";
 import { decide, holdoutsDecision } from "../src/core/decisions.ts";
-import { decideGate, gateBCoverage, loadApproval, missingGold } from "../src/core/gates.ts";
+import { gateBCoverage, loadApproval, missingGold } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -12,7 +12,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { approveShown, decideShown, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { decideConfirmed as decideGate, approveShown, decideShown, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 /**
  * ORCHID-281: a client's standing "no holdouts" decision (gw client decide <id> verify.holdouts "none: <reason>")
@@ -128,7 +128,7 @@ test("without the decision, an approval of the list as shown goes ahead, on reco
   expect(loadApproval(t.f, ref, "A")).toMatchObject({ acceptedByYes: next.gate!.accepts });
   expect(loadApproval(t.f, ref, "A")?.waiveGold).toBeUndefined();
   await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
-  expect(nextStep(t.f, loadPlay(t.f, ref)).command).toContain('--accept-unverified "<the user\'s reason>"');
+  expect(nextStep(t.f, loadPlay(t.f, ref)).command).toContain('--accept-unverified "Accepted without confirmation on real records: A2"');
   expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout whose gold data was missing at Gate A, so it didn't pass/);
 }, 60_000);
 

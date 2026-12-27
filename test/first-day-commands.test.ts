@@ -27,6 +27,7 @@ const PROSE = [
   "gw retry 1/1 to run 1 again",
   "gw retry 1/1 --from build for a fresh loop budget",
   "gw received 1", // a signal, in the reason a run stopped
+  "gw published nothing now", // what Publish says beside a live version it did not make
   "gw check, 1", // a table heading
   "gw bench: replayed play without holdouts",
   "gw test-data add --signal-event", // names the flag, in a stage prompt
@@ -228,7 +229,7 @@ test("every command gw prints as a next step is one gw accepts as pasted", () =>
   const all = suggestions();
   // The collector still sees the source: these come from a property, a helper, a call and a sentence.
   const texts = all.map((s) => s.text);
-  for (const seen of ["gw run 1/1 --detach", "gw doctor", 'gw approve 1/1 --gate B --accept-unverified "<the user\'s reason>"', "gw client login 1", "gw start"]) expect(texts).toContain(seen);
+  for (const seen of ["gw run 1/1 --detach", "gw doctor", "gw client login 1", "gw start"]) expect(texts).toContain(seen);
   expect(all.length).toBeGreaterThan(150);
 
   const failures = all.flatMap(({ at, text }) => {

@@ -6,6 +6,8 @@ import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { hostName, leasePath } from "../src/core/lease.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import type { PlayWait } from "../src/core/schemas.ts";
+import { nextStep } from "../src/core/next.ts";
+import { listInbox } from "../src/core/inbox.ts";
 import { runWatch } from "../src/herdr/watch.ts";
 import { App } from "../src/tui/App.tsx";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -26,9 +28,9 @@ afterEach(() => {
   setup = undefined;
   t?.cleanup();
 });
-/** How many files of the factory were read since the last call. */
+/** How many files of the factory were read since the last call. A window's look at its own claim on the play (lease.ts driverOf) isn't one: it says, every time, that no other window took it over. */
 function factoryReads(): number {
-  const n = reads.mock.calls.filter((c) => String(c[0]).startsWith(t.f.root)).length;
+  const n = reads.mock.calls.filter((c) => String(c[0]).startsWith(t.f.root) && !String(c[0]).startsWith(join(t.f.root, ".greenware", "drivers"))).length;
   reads.mockClear();
   return n;
 }
@@ -104,6 +106,19 @@ test("a run that died long ago doesn't make the play window read it again and ag
   await runWatch(t.f, P, { drive: true, herdr: null, intervalMs: LOOK, maxTicks: 50, render: () => void screens++, advance: async () => loadPlay(t.f, P) });
   expect(reads.mock.calls.filter((c) => String(c[0]) === state)).toEqual([]);
   expect(screens).toBe(1);
+});
+
+test("in Herdr a wait that is over and that no window goes on with is said, with what starts it", () => {
+  for (const [left, action, stopped] of [[3_600_000, "wait", 0], [-30_000, "wait", 0], [-120_000, "open_tab", 1]] as const) {
+    waits(left);
+    const f = { ...t.f, config: { ...t.f.config, runner: "herdr" as const } };
+    // A wait is written when it starts, long before it ends.
+    const at = new Date(Date.now() - 24 * 3_600_000).toISOString();
+    writeSignedRecord(f, join(playDir(f, P), "state.json"), "state.json", { ...loadPlay(f, P), updatedAt: at });
+    expect(nextStep(f, loadPlay(f, P)).action).toBe(action);
+    expect(listInbox(f).filter((x) => x.kind === "stopped")).toHaveLength(stopped);
+    t.cleanup();
+  }
 });
 
 test("the board tries again when a start came to nothing", async () => {

@@ -5,6 +5,7 @@
  */
 import type { Factory } from "../core/factory.ts";
 import { FactoryError } from "../core/factory.ts";
+import { resultsLine } from "../core/gate-b-ways.ts";
 import { playDamage } from "../core/inbox.ts";
 import type { RunInspection } from "../core/lease.ts";
 import { type Next, nextStep, showFirst } from "../core/next.ts";
@@ -164,7 +165,8 @@ export function landedText(play: PlayState, n: Next, opts: { detached?: { pid: n
     const first = (play.statusMessage ?? "").split(" · ")[0]!.replace(/^Gate B: /, "");
     return [...wrapReflow(`${refString(play)} is ${statusPhrase(play)}${first ? `: ${first}` : ""}`, width).map(yellow), ...detailLines(play, width, 8), nextFor(play, n, width)];
   }
-  return [whereLine(play, n, width), ...detailLines(play, width), nextFor(play, n, width)];
+  const results = play.status === "done" ? (n.results ?? []).map((c) => resultsLine(c, true)) : [];
+  return [whereLine(play, n, width), ...detailLines(play, width), ...results, nextFor(play, n, width)];
 }
 
 /** A step's command with how the refused one was to go on (`--no-run`), where it takes that: pasted, it holds back the same. */
