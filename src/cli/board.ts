@@ -3,7 +3,7 @@ import { gateBNeeds } from "../core/owed.ts";
 import type { Factory } from "../core/factory.ts";
 import { inOnePass } from "../core/hold.ts";
 import { playDamage } from "../core/inbox.ts";
-import { inspectRun } from "../core/lease.ts";
+import { inspectRun, unrun } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
 import { PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { refString } from "../core/play.ts";
@@ -63,13 +63,13 @@ export function stageWords(play: PlayState, cells: string[], room: number): stri
  * then running, then stopped, then done; each group keeps the plays' own order. With the factory, a play whose
  * run died counts as needing someone.
  */
-export function boardOrder(plays: PlayState[], f?: Factory): PlayState[] {
-  const rank = (p: PlayState) => (f && runDied(f, p) ? 0 : attentionRank(p));
+export function boardOrder(plays: PlayState[], f?: Factory, o: { ps?: boolean } = {}): PlayState[] {
+  const rank = (p: PlayState) => (f && runDied(f, p, o) ? 0 : attentionRank(p));
   return plays.map((p, i) => ({ p, i, r: rank(p) })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.p);
 }
 
-/** Its state says running, but the engine finds nobody running it. */
-const runDied = (f: Factory, play: PlayState): boolean => inspectRun(f, play).state === "stale";
+/** Its state says running, but the engine finds nobody running it; or nobody has started it (unrun). */
+const runDied = (f: Factory, play: PlayState, o: { ps?: boolean } = {}): boolean => inspectRun(f, play, o).state === "stale" || unrun(f, play);
 
 /**
  * Whether play refs are links: color is on (a terminal, NO_COLOR unset), the same rule as format.ts's colors,
@@ -112,7 +112,7 @@ export function renderBoard(plays: PlayState[], width: number | BoardOptions = t
       const p = plays.find((x) => refString(x) === d.ref);
       return [refCell(d.ref), p ? stageStrip(p) : "", `damaged · ${d.problem}`];
     }),
-    ...boardOrder(undamaged(plays, damaged), f).map((p) => [refCell(refString(p)), stageStrip(p, f ? runDied(f, p) : false), statusCell(p, f ? gateReplan(f, p) : null, f ? inspectRun(f, p) : undefined, f ? gateBNeeds(f, p)?.short : null)]),
+    ...boardOrder(undamaged(plays, damaged), f).map((p) => [refCell(refString(p)), stageStrip(p, f ? runDied(f, p) : false), statusCell(p, f ? gateReplan(f, p) : null, f ? (unrun(f, p) ? { state: "stale", reason: "" } : inspectRun(f, p)) : undefined, f ? gateBNeeds(f, p)?.short : null)]),
   ];
   return table(["PLAY", "STAGES", "STATUS"], rows, { width: w });
 }

@@ -187,34 +187,54 @@ export function nextCommand(command: string, why?: string): string {
   return [nextLine(lines[0]!, lines.length === 1 ? head : undefined), ...lines.slice(1).map((l) => `      ${l}`)].join("\n");
 }
 
+const GRAPHEMES = new Intl.Segmenter();
+/**
+ * The columns a text takes on a terminal: a Japanese, Chinese or Korean character and an emoji take two, a combining mark
+ * none. An emoji made of several counts as all of them, which is what a terminal that doesn't join them draws.
+ */
+export const columns = (s: string): number =>
+  /^[\x20-\x7e]*$/.test(s) ? s.length : [...GRAPHEMES.segment(s)].reduce((n, { segment: g }) => n + Math.max(Bun.stringWidth(g), [...g].reduce((m, c) => m + Bun.stringWidth(c), 0)), 0);
+
+/** As much of a word as `room` columns take, at least one character, never splitting one. */
+function takeColumns(word: string, room: number): string {
+  let took = "";
+  let n = 0;
+  for (const { segment: g } of GRAPHEMES.segment(word)) {
+    n += columns(g);
+    if (took && n > room) break;
+    took += g;
+  }
+  return took;
+}
+
 /**
  * Word-wrap plain text to `width` columns, for prose that must be read whole (a question, a reviewer's line)
  * rather than cut. Each input line keeps its own leading spaces, and its continuation lines get those plus
- * `indent` more. A word longer than a line (a path) is split.
+ * `indent` more. A word longer than a line (a path, a sentence in Japanese) is split.
  */
 export function wrapReflow(s: string, width = termWidth(), indent = 0): string[] {
   const out: string[] = [];
   for (const raw of s.split("\n")) {
-    if (raw.length <= width) {
+    if (columns(raw) <= width) {
       out.push(raw.trimEnd()); // fits: kept as written, aligned columns included
       continue;
     }
-    const lead = /^\s*/.exec(raw)![0];
+    // Leading spaces that leave no room for the text are dropped.
+    const own = /^\s*/.exec(raw)![0];
+    const lead = columns(own) + indent + 10 <= width ? own : "";
     // Split at the last space before each word, so runs of spaces (aligned labels) stay with the word before.
     const words = raw.trim().split(/ (?=\S)/).filter(Boolean);
     if (!words.length) {
       out.push("");
       continue;
     }
-    const first = lead;
-    const rest = lead + " ".repeat(indent);
-    let line = first;
+    const rest = lead + " ".repeat(indent + 10 <= width ? indent : 0);
+    let line = lead;
     let fresh = true;
-    const room = (pre: string) => Math.max(10, width - pre.length);
     for (let w of words) {
       for (;;) {
         const sep = fresh ? "" : " ";
-        if (line.length + sep.length + w.length <= width) {
+        if (columns(line) + sep.length + columns(w) <= width) {
           line += sep + w;
           fresh = false;
           break;
@@ -226,9 +246,9 @@ export function wrapReflow(s: string, width = termWidth(), indent = 0): string[]
           continue;
         }
         // An empty line and a word still too long: split the word.
-        const take = room(line);
-        out.push(line + w.slice(0, take));
-        w = w.slice(take);
+        const part = takeColumns(w, width - columns(line));
+        out.push(line + part);
+        w = w.slice(part.length);
         line = rest;
         if (!w) break;
       }

@@ -1171,7 +1171,7 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
   const calls = publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits, unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, approval?.uncheckedCalls);
   if (calls) {
     const live = elsewhere();
-    return { ok: false, error: `${calls}. ${live ? `gw published nothing now. ${live}` : "Nothing was published"}` };
+    return { ok: false, error: live ? `${calls}. gw published nothing now. ${live}` : `${calls}. Nothing was published` };
   }
   // Last of all, so it is as new as it can be: a play approved beside this one may have gone live since.
   const beside = liveBesides(f, play, snap.workflowId, approval);

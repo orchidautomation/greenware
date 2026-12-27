@@ -40,7 +40,7 @@ Read the status (the word after the stage) to know whose turn it is:
 
 | Status | Whose turn | What to run |
 | --- | --- | --- |
-| `ready` | Greenware's; nothing is running it yet | `gw run <client>/<play>` (or wait for the next scheduled `gw run`) |
+| `ready` | Greenware's; nothing is running it yet | `gw run <client>/<play>` (or wait for the next scheduled `gw run`); with Herdr its tab runs it, and `gw herdr open <client>/<play>` starts one that nothing runs |
 | `ready`: "Waiting until 16:02: …" | Greenware's: it [tries again by itself](#when-a-play-waits-by-itself) | Nothing, or `gw wait <client>/<play>` |
 | `running` | Greenware's | `gw wait <client>/<play>`; if it says **interrupted**, the next `gw run` [goes on with it](#when-the-run-itself-died) |
 | `waiting_human` | Yours: questions, a list Plan needs, or which client the idea is for | `gw questions <client>/<play>`, then `gw answer`; at Decompose, `gw show <client>/<play>` |
@@ -357,7 +357,9 @@ Goes ahead without past results, in your words: "We have no checked list of past
 
 Greenware takes a few plain sentences this way: "We have no past results", "We don't have any past results", "No historical data yet", each with or without "yes", "approve" or "go ahead". Your sentence is kept as you typed it, and Gate B shows `Not checked against past results, because "We have no checked list of past results" (A2)` for the checks that had no data. It is a yes to the missing data only: a risk or anything else on the list that you weren't shown is still shown first, and the command it prints keeps your sentence.
 
-Anything else ("go ahead without it", "we can't share this", "I don't want this") approves nothing, because it could be about something else or an objection. The message says what to type, and ends in the command that goes ahead without the data.
+Anything else ("go ahead without it", "we can't share this", "I don't want this") approves nothing, because it could be about something else or an objection. The message says what to type, and has the command that goes ahead without the data. Your words are the reason in it. When they ask something, or say no or wait ("don't skip it"), it has a blank to fill in instead. The message ends in `gw reject`, unless your words clearly say to go on.
+
+In the popup or on the board you can also type `approve` after other words, such as "Skip it, it's only a pilot". They are then set aside and aren't your reason, and Gate B shows them: `Not checked against past results: Gate A was approved with no reason given. Written there: "Skip it, it's only a pilot" (A2)`.
 
 If something is missing, nothing is approved, and one message names all of it:
 
@@ -1249,6 +1251,8 @@ Some gates need more than `approve`: a holdout nobody verified, a client with no
 
 At Gate A the review lists everything your approval says yes to (to-dos Build needs, tables it uses, fields it duplicates or adds past the limit, checks with no gold data), and `approve` answers all of it at once. Only what the list couldn't show is asked for after that.
 
+When what is asked is longer than the window, it stops at each screenful: `enter for the rest (9 more lines) ›`. Nothing you type is taken until its end has been on screen. On the board the arrow and page keys go back up. A window too small for even one line of it says so and takes nothing until you make it larger.
+
 | Gate | It asks when | You type | The flag |
 | --- | --- | --- | --- |
 | A | approving changes a saved audience's filter, and the review didn't list it | `update` | `--update-audience` |
@@ -1703,10 +1707,10 @@ Nothing was published, and the earlier approval no longer counts. Decide again: 
 | `blocked`: "needs you to sign in" | Run the command it names (`gw client login <client>` or `claude auth login`), as the user that runs `gw` (for cron, the cron user). The play [goes on by itself](#when-a-login-expires) |
 | `blocked`: "stopped waiting: …" | It [waited](#when-a-play-waits-by-itself) as long as it may. When the service works again, `gw retry` |
 | `blocked`: "was cut off 2 times" | Its run [died twice](#when-the-run-itself-died) in one stage. Read `gw logs <client>/<play>`, then `gw retry` |
-| `blocked`: "Clay holds the publish for approval" | Greenware ended between Clay's question and its own yes. Approve or decline it in Clay, then `gw retry` |
+| `blocked`: "Clay holds the publish for approval" | Greenware ended between Clay's question and its own yes. Approve or decline it in Clay, then the `gw retry … --looked` command in the message |
 | `blocked`: "Greenware was cut off while it asked Clay to publish" | The workflow isn't live, but Clay may hold the request for approval. Approve or decline it in Clay, record it with the command it names, then `gw retry` |
-| `blocked`: "Greenware can't tell which Clay calls it made" | The client's `ledger.jsonl` was replaced or cut short during the stage. Look in Clay for what the stage left there, then `gw retry` |
-| `blocked`: "may or may not have reached Clay" | A Clay call has no known result, so nothing was sent again. Look in Clay, record what you found with the command it names (if it names one), then `gw retry` |
+| `blocked`: "Greenware can't tell which Clay calls it made" | The client's `ledger.jsonl` was replaced or cut short during the stage, or an older Greenware began it. Look in Clay for what the message names, then the `gw retry … --looked` command in it |
+| `blocked`: "may or may not have reached Clay" | A Clay call has no known result, so nothing was sent again. Look in Clay, record what you found with the command it names (if it names one), then `gw retry`, which refuses until then. If you can't tell, leave it: the play waits and nothing is sent |
 | `damaged · <file>: <reason>` | One of the play's files, or its client's, can't be read. The other plays are fine. `gw doctor` says which file and how to put it back ([details](/reference/troubleshooting#a-play-or-a-client-is-damaged)) |
 | `gate`, and the next step is `gw client login <client>` | The client's Clay login expired. Sign in first, then approve |
 | `stopped` | A person stopped it with `gw stop`: `gw retry` resumes it where it was |
@@ -1896,7 +1900,7 @@ gw resume            # go on with every play whose run died, one after another
 gw resume --detach   # the same, in the background
 ```
 
-One command for every client. It goes on with the plays whose run died without a person ending it: the machine went down, `gw` was killed, or its terminal closed. It also applies an approval or your last answer at Clarify when it was saved just before `gw` was cut off (see [If gw stops partway](#if-gw-stops-partway)). The next plain `gw run` does that too, along with every other ready play; `gw resume` runs only the ones that were cut off, and those whose [wait](#when-a-play-waits-by-itself) is over. It leaves the others alone and says why. Like `gw run`, it runs one play at a time, also with `--detach`, however many died. One that died more than 24 hours ago is left, with its `gw retry` command. A play whose `state.json` is damaged is named and not run, and the exit code is then `1`:
+One command for every client. It goes on with the plays whose run died without a person ending it: the machine went down, `gw` was killed, or its terminal closed. It also applies an approval or your last answer at Clarify when it was saved just before `gw` was cut off (see [If gw stops partway](#if-gw-stops-partway)). The next plain `gw run` does that too, along with every other ready play; `gw resume` runs only the ones that were cut off, and those whose [wait](#when-a-play-waits-by-itself) is over. A play that still waits, and whose background process went down with the machine, gets a new one. It leaves the others alone and says why. Like `gw run`, it runs one play at a time, also with `--detach`, however many died. One that died more than 24 hours ago is left, with its `gw retry` command. A play whose `state.json` is damaged is named and not run, and the exit code is then `1`:
 
 ```text
 $ gw resume
@@ -2200,6 +2204,7 @@ It names the play, what it needs and the one command to run:
 | stopped for another reason | `Build stopped and can't go on by itself. Run: gw show acme/lookalikes-01` |
 | lost the process that ran it | `Build stopped partway: the gw process that ran it is gone. Run: gw retry acme/lookalikes-01` |
 | was interrupted, and nothing is running it | `Build was interrupted, and nothing is running it. Run: gw run acme/lookalikes-01` (with Herdr: `gw herdr open acme/lookalikes-01`) |
+| hasn't started a minute after it got ready (Herdr) | `Build hasn't started, and nothing is running it. Run: gw herdr open acme/lookalikes-01` |
 | has a file gw can't read | `One of its files can't be read. Run: gw doctor` |
 | is live and holds an old opt-out list | `It is live and may contact people on the opt-out list you saved. Run: gw pause acme/lookalikes-01` |
 | was paused, and something can still start it | `Something can still start it, though gw pause stopped it. Run: gw pause acme/lookalikes-01` |

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Factory } from "./factory.ts";
 import { writeAtomic } from "./fsutil.ts";
-import { bootId, hostName, leaseExpiry, newRunId, pidAlive, procStartTime } from "./lease.ts";
+import { bootId, hostName, leaseExpiry, newRunId, pidAlive, procStartTime, refreshHeld } from "./lease.ts";
 
 /**
  * A test and an edit never overlap (ORCHID-752). The test guard judges a draft and then Clay runs it, so an edit that
@@ -205,6 +205,7 @@ export function holdDrafts(f: Pick<Factory, "root">, client: string, use: DraftU
         else rmSync(path, { force: true });
         return { busy: holds ?? found[0]! };
       }
+      refreshHeld(); // this can take minutes, and no timer runs meanwhile
       Bun.sleepSync(Math.min(POLL_MS, waitMs));
       waited = true;
     }
