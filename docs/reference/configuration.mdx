@@ -50,7 +50,7 @@ The schema lives in `src/core/schemas.ts` (`FactoryConfig`). A key you leave out
 | `maxQuestionsPerRound` | `5` | P1/P2 questions per Clarify round; Clarify assumes the rest with their defaults and shows them at Gate A. P0 questions are always asked and don't count |
 | `maxStageAttempts` | `2` | Attempts per stage; an invalid artifact gets one retry with the validation errors, then the play goes to `manual`. With a higher value, a retry that fails with exactly the errors it was given stops the play then: another attempt would run on the same inputs |
 | `maxBuildLoops` | `3` | Fix rounds: Verify/Audit trips back to Build, `gw accept --fix` rounds and Gate B rejections share it, so `3` allows three rounds (four Builds). When none is left the play stops for a person, and only `gw retry --from <stage>` or `--fresh-budget` starts a new budget. |
-| `maxUnverifiedShare` | `0.3` | Fraction from 0 through 1. Gate B requires a separate reason to approve when the fraction of assertions that did not pass (unverified or failed) is **above** this value. It applies to workflow, function and routine plays. |
+| `maxUnverifiedShare` | `0.3` | Fraction from 0 through 1. It matters only for holdouts the client's standing `verify.holdouts` decision covers, which need no reason at Gate B until the fraction of assertions that did not pass (unverified or failed) is **above** this value. Every other check that nothing confirmed needs [a reason](/guides/running-plays#what-each-check-was-confirmed-by) whatever the fraction. It applies to workflow, function and routine plays. |
 | `minRealRowsPerAssertion` | `3` | Positive integer. Distinct real rows that must have completed the assertion's approved path node before Verify can pass it, for workflow, function and routine plays. |
 | `maxCreditsPerPlay` | `500` | The one hard limit on the Clay data plus action credits the play's test runs may spend, on what Clay metered, never on an estimate. The first run of a draft is one row; later calls are sized from the costliest run measured, and one that wouldn't fit is refused with the rows that would (`budget_would_exceed`, `runsThatFit`). Runs you or the client's automation started don't count. A run whose cost Clay never shows (paused, `waiting` for 10 minutes, or with no usable figure) counts as an assumed cost: the costliest run measured, or a tenth of this limit while none is. Nothing new starts once spend reaches the limit (`budget_exhausted`), while an earlier test run is unfinished (`budget_unverifiable`), or when the call can't be bounded (`budget_unbounded`). A run already going can pass it, so a play can go over by up to one run; set it that much lower if the figure is strict. |
 | `maxSearchResultsPerPlay` | `1000` | Most records a one-off search play may page out of Clay Search. Each record counts against the workspace's results quota |
@@ -59,10 +59,6 @@ The schema lives in `src/core/schemas.ts` (`FactoryConfig`). A key you leave out
 `gw init [folder] --runner <r> --clay <c>` sets `runner` and `clay` when it creates the file.
 
 ### models and effort
-
-:::note[New in v0.8.0]
-Per-agent keys, the `onboarding`, `shortlist` and `maestro` keys, the unknown-key error and `gw models` arrived in v0.8.0. On v0.7.0, `models` takes only `strong` and `mid`, `agents.effort` takes tiers and stage ids, and unknown keys are ignored.
-:::
 
 Which Claude model each agent runs on (`models`), and how hard it thinks per turn (`agents.effort`). Both take the same keys:
 
@@ -98,15 +94,15 @@ agents:
 `gw models` shows what every agent runs with and which key set it:
 
 ```txt
-agent       tier    model   from                  effort  from
-decompose   strong  opus    models.strong (tier)  low     agents.effort.decompose
-clarify     strong  opus    models.strong (tier)  medium  agents.effort.strong (tier)
+AGENT       TIER    MODEL   FROM             EFFORT  FROM
+decompose   strong  opus    models.strong    low     agents.effort.decompose
+clarify     strong  opus    models.strong    medium  agents.effort.strong
 …
-verify      mid     opus    models.verify         medium  agents.effort.mid (tier)
-document    mid     haiku   models.document       medium  agents.effort.mid (tier)
-onboarding  strong  opus    models.strong (tier)  medium  agents.effort.strong (tier)
-shortlist   mid     sonnet  models.mid (tier)     medium  agents.effort.mid (tier)
-maestro     mid     sonnet  models.mid (tier)     medium  agents.effort.mid (tier)
+verify      mid     opus    models.verify    medium  agents.effort.mid
+document    mid     haiku   models.document  medium  agents.effort.mid
+onboarding  strong  opus    models.strong    medium  agents.effort.strong
+shortlist   mid     sonnet  models.mid       medium  agents.effort.mid
+maestro     mid     sonnet  models.mid       medium  agents.effort.mid
 ```
 
 Until `onboarding` is set, client research keeps reading an older `agents.effort.research` (shown as `legacy; set onboarding`). `gw client research --model <m>` and `gw client functions --model <m>` override the model for one run.
@@ -175,7 +171,7 @@ clayConfigHome: .clay
 | `GW_CLAY` | Override `clay` for this command: `live` or `twin`; any other value is an error (exit 2) |
 | `GW_SCENARIO` | The twin and scripted scenario (default `lookalikes`; also `no-audiences`) |
 | `GW_TWIN_RUN_TICKS` | Twin only: how many later reads a new workflow run stays pending or running for (default 0, runs finish at once). The `runTicks` setting in `.greenware/twin/config.json` wins |
-| `GW_TWIN_WORKSPACE` | `seeded` makes a new twin workspace start with one saved audience (`audseg_closedwon45d`) and the Active Customer field, which the scripted `lookalikes` scenario and `gw demo` expect. By default a twin workspace starts empty, like a fresh Clay one |
+| `GW_TWIN_WORKSPACE` | `seeded` makes a new twin workspace start with one saved audience (`audseg_closedwon45d`) and the Active Customer field, which the scripted `lookalikes` scenario and `gw demo` expect. `realistic` starts it with a large invented client (see [a realistic workspace](/concepts#a-realistic-workspace)). By default a twin workspace starts empty, like a fresh Clay one. A twin workspace keeps the one it began with, so set this before the client's first `gw client login` or other Clay call |
 | `GW_TWIN_WORKSPACE_NAME` | The workspace name the twin reports (default `<client name> (twin)`). Set it to another company's name to see the workspace-name check refuse it |
 | `GW_CLIENT` | The client `gw clay` uses when run by a person outside a play, if `--client` isn't given. With several clients and neither set, `gw clay` refuses to guess. Stage agents and Herdr panes get their play's client here whatever your shell exported, so an exported `GW_CLIENT` never reaches them |
 | `GW_DEBUG` | Set to `1` to print the stack trace of an internal error instead of the one-line `gw: internal error: …` |

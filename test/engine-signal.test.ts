@@ -25,7 +25,7 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { loadSetup, personTodos, recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { fakeClayBin, type TempFactory, tempFactory, callRecord } from "./helpers.ts";
+import { callRecord, decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(30_000);
 
@@ -436,7 +436,7 @@ test("or the person keeps the old one for the new plan: their word is recorded, 
   for (const stage of ["build", "verify", "audit"]) expect([stage, prompts[stage]]).toEqual([stage, expect.stringMatching(kept)]);
   expect(engineSignalLines(t.f, ref).join()).toMatch(kept);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
-  decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true, acceptUnverified: "Simulated Clay has too few records", ackTodos: personTodos(t.f, ref).filter((x) => !x.done).map((x) => x.key) });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true, acceptUnverified: "Simulated Clay has too few records", ackTodos: personTodos(t.f, ref).filter((x) => !x.done).map((x) => x.key) });
   await advance(t.f, ref, { runner, maxSteps: 30 });
   expect(prompts.document).toMatch(kept);
   expect(readFileSync(join(playDir(t.f, ref), "ops.md"), "utf8")).toMatch(kept);
@@ -578,6 +578,8 @@ test("a signal deleted in Clay under an unchanged plan is created again on the p
   const again = "gw todo recreate acme/sig-deleted signal.news";
   replanned(ref);
   expect(() => recreateSignal(t.f, ref, "signal.news", "dana")).toThrow("is still in Clay, so it isn't created again");
+  // A password typed where the signal's key goes is never printed back.
+  expect(() => recreateSignal(t.f, ref, "password: hunter2-Zk9", "dana")).toThrow("has no signal … in its plan. Its signals: signal.news");
   injectFault(t.f.root, { command: "signals get", kind: "error", exitCode: 4, code: "rate_limited", message: "slow down" });
   expect(() => recreateSignal(t.f, ref, "signal.news", "dana")).toThrow("Clay couldn't say whether");
   const first = claim().triggerId!;

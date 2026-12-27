@@ -189,3 +189,16 @@ test("a lease naming this host's live but unrelated pid is taken over, and the p
     s.stop();
   }
 });
+
+test("a run that ends between reading the play and its lease isn't called cut short", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  const lease = take(ref, "run-a");
+  const read = savePlay(t.f, { ...loadPlay(t.f, ref), status: "running" });
+  savePlay(t.f, { ...read, status: "ready" });
+  lease.release();
+  expect(inspectRun(t.f, read).state).toBe("idle");
+  // One that is still running by its own account, with nobody behind it, was.
+  savePlay(t.f, read);
+  expect(inspectRun(t.f, read).state).toBe("stale");
+});

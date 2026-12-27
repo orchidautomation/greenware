@@ -21,9 +21,9 @@ Add golden records to the standards where a mistake is expensive. Each one is an
 
 ```bash
 gw client standard acme customer.definition \
-  --rule "Active, paused and in-trial accounts are customers; churned over 12 months ago are not" \
+  --rule 'Active, paused and in-trial accounts are customers; churned over 12 months ago are not' \
   --impl "Account.Type in (Customer, Paused, Trial)" \
-  --golden "companies:1042=excluded as customer;companies:2077=excluded as customer (acquired sub-brand)"
+  --golden 'companies:1042=excluded as customer;companies:2077=excluded as customer (acquired sub-brand)'
 ```
 
 ```text
@@ -54,7 +54,7 @@ And for every standard the plan applies that has golden records, `contract.json`
 
 Verify runs those records through the draft. A golden record that comes out wrong fails the assertion, however good the rest looks.
 
-Verify loads golden records into the draft's test dataset as record rows, and Clay accepts those only on a segment trigger (`audience_segment` or `audience_scheduled`). A plan whose only trigger is a webhook, a CSV or a schedule can't run them that way ("Only audience triggers hold record test samples"), so Plan fails it rather than let Gate A approve a test Verify can't run. Plan reads the trigger from `prereqs.json` `triggers`, where each trigger states its `name`, `need`, Clay `type` and `recordOrigin`; it never reads the type from prose. The plan either adds a segment entry point or makes the `std:` assertion a node test of the gate logic, with the golden record's fields as inputs. A plan with an `audience_signal` trigger passes without either, because you [add each golden record as a signal event](/guides/running-plays#real-events-for-a-signal-trigger) after Build. For the node test:
+Verify loads golden records into the draft's test dataset as record rows, and Clay accepts those only on a segment trigger (`audience_segment` or `audience_scheduled`). A plan whose only trigger is a webhook, a CSV or a schedule can't run them that way ("Only audience triggers hold record test samples"), so Plan fails it rather than let Gate A approve a test Verify can't run. Plan reads the trigger from `prereqs.json` `triggers`, where each trigger states its `name`, `need`, Clay `type` and `recordOrigin`; it never reads the type from prose. The plan either adds a segment entry point or makes the `std:` assertion a node test of the gate logic, with the golden record's fields as inputs. A plan with an `audience_signal` trigger passes without either, because Greenware [gives each golden record a test event](/guides/running-plays#real-events-for-a-signal-trigger) after Build. For the node test:
 
 ```json
 { "id": "A5", "statement": "std:customer.definition: companies 1042 and 2077 come out excluded as customers", "kind": "deterministic", "tool": "gw clay workflows nodes test <wf> <suppression node> --inputs gold/golden.json", "status": "pending" }
@@ -65,7 +65,7 @@ Verify loads golden records into the draft's test dataset as record rows, and Cl
 In [a practice factory](index.md#try-any-recipe-on-the-twin-first), the recorded plan maps each standard to a node, but its contract has no `std:` assertion. Set `customer.definition` with the two golden records above and start a play:
 
 ```text
-$ gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id lal-std
+$ gw idea acme 'lookalikes off last 45 days of closed-won, routed to AEs' --id lal-std
 $ gw answer acme/lal-std --defaults
 acme/lal-std is manual (needs you) at Plan: Plan failed validation after the agent saw the errors (…
 next: Plan failed validation after the agent saw the errors (contract.json needs an assertion tagged
@@ -123,12 +123,18 @@ The pattern is the same each time: find a question the play's own output can't a
 
 ### When Verify can't score it
 
-Gate A won't approve a plan whose holdout file is missing (`gw: Gate A needs gold data: A2: provide gold/closed_won.csv …`) unless you waive it with a reason: `--waive-gold "<reason>"`. The assertion that needed it (A2 in the lookalikes contract, the backtest) then comes back `unverified`, and Gate B says so:
+Gate A lists a holdout file that is missing (`no gold data: A2: provide gold/closed_won.csv …`), and approving with the command it prints accepts that. The assertion that needed it (A2 in the lookalikes contract, the backtest) then comes back `unverified`, and Gate B says so:
 
 ```text
-acme/lookalikes-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin25
-  · 1 assertion unverified
-  · holdout A2 waived at Gate A
+acme/lookalikes-01 is at Gate B: Nothing was confirmed on real records: 0 of 4 checks, though 3
+real records were tested.
+  · Of the 4 checks: 1 on real records but resting on something simulated Clay assumed, 2 by reading the
+    workflow, 1 not confirmed.
+  · Verify says of A2: insufficient matching gold/closed_won.csv rows for the temporal backtest.
+  · Publishing turns on its trigger (audience_scheduled) and changes node "Play settings"
+    mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "live".
+  · approve publishing wf_twin1 at snapshot snap_twin27
+  · holdout A2 had no gold data at Gate A
   · --accept-unverified "<reason>" and --ack-no-standards (no client standards apply) required
 ```
 
@@ -138,7 +144,7 @@ Unverified is not passed, and a bare `gw approve --gate B` is refused. If that a
 
 ```bash
 gw client gold acme closed_won --csv ~/.greenware/app/examples/csv/gold-closed-won.csv
-gw reject acme/lookalikes-01 --gate B --to verify --comment "closed_won holdout added; run the A2 backtest"
+gw reject acme/lookalikes-01 --gate B --to verify --comment 'closed_won holdout added; run the A2 backtest'
 ```
 
 With real agents, Verify now scores A2. On a practice run A2 stays `unverified` after the rejection, because the practice agents replay a recording.
@@ -148,10 +154,10 @@ With real agents, Verify now scores A2. On a practice run A2 stays `unverified` 
 Some clients have none to give (no closed-won history yet, no labeled outcomes). Record that once, with the reason, instead of waiving at every gate of every play:
 
 ```bash
-gw client decide acme verify.holdouts "none: first quarter on Clay, no closed-won history yet"
+gw client decide acme verify.holdouts 'none: first quarter on Clay, no closed-won history yet'
 ```
 
-While it stands, Gate A approves a holdout-less plan without `--waive-gold`, and Gate B approves without `--accept-unverified` for those holdouts alone. Both gates still show `Proceeding without holdouts: client decision by <who> on <date>: <reason>`, and the approval records it. Everything else is unchanged: holdouts that didn't pass still count toward `maxUnverifiedShare`, and a failed assertion still needs `--accept-failed`. `gw client decide acme verify.holdouts required` revokes it, and the gates ask again. Only a person outside a play stage can record it. Onboarding (`gw client research`, `gw start`, `gw client status`) offers the holdouts first, with the exact `gw client gold` command for the client's plan (`--audience` or `--csv`).
+While it stands, Gate A doesn't list the missing holdout, and Gate B approves without `--accept-unverified` for those holdouts alone. Both gates still show `Proceeding without holdouts: client decision by <who> on <date>: <reason>`, and the approval records it. Everything else is unchanged: holdouts that didn't pass still count toward `maxUnverifiedShare`, and a failed assertion still needs `--accept-failed`. `gw client decide acme verify.holdouts required` revokes it, and the gates ask again. Only a person outside a play stage can record it. Onboarding (`gw client research`, `gw start`, `gw client status`) offers the holdouts first, with the exact `gw client gold` command for the client's plan (`--audience` or `--csv`).
 
 ### When a holdout fails and the loops run out
 
@@ -159,7 +165,7 @@ A holdout Verify ran and that did not hold (the backtest lands at 35%, say) fail
 
 ```bash
 gw retry acme/lookalikes-01 --from build                   # a fresh loop budget: Build gets the last fix list (the newest feedback/verify-<timestamp>.md)
-gw reopen acme/lookalikes-01 --gate A --comment "similarity on tech stack and business model, not size"   # the contract or plan was wrong
+gw reopen acme/lookalikes-01 --gate A --comment 'similarity on tech stack and business model, not size'   # the contract or plan was wrong
 ```
 
 A plain `gw retry` keeps the loop count, so a crash or a Clay error in the middle of the loops doesn't hand out a second budget. `--from <stage>` and `--fresh-budget` are the two ways to start over on purpose.
@@ -168,11 +174,11 @@ A plain `gw retry` keeps the loop count, so a crash or a Clay error in the middl
 
 ```bash
 gw client standards acme                                   # what's set
-gw client standard acme customer.definition --rule "Active, paused and in-trial accounts are customers" --golden "companies:1042=excluded as customer"
+gw client standard acme customer.definition --rule 'Active, paused and in-trial accounts are customers' --golden 'companies:1042=excluded as customer'
 gw client status acme                                      # core standards, golden records, holdouts
 gw client gold acme closed_won --csv ~/.greenware/app/examples/csv/gold-closed-won.csv
 gw client gold acme known_bad --csv ~/.greenware/app/examples/csv/gold-known-bad.csv
-gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-02
+gw idea acme 'lookalikes off last 45 days of closed-won, routed to AEs' --id lookalikes-02
 gw answer acme/lookalikes-02 --defaults
 gw show acme/lookalikes-02                                 # Gate A: plan.md ## Standards, std: assertions
 ```

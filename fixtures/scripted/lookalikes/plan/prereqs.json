@@ -14,5 +14,6 @@
     {"entityType":"companies","name":"[GREENWARE] {{ledgerPlay}}: qualified","description":"Candidates awaiting AE review","role":"output","expectedCount":"0 → grows","key":"audience.output.qualified","filter":"field:[GREENWARE] {{ledgerPlay}}: Status=held:pending_ae_review"}
   ],
   "records": [],
-  "external": []
+  "external": [],
+  "risks": []
 }

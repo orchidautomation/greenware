@@ -6,6 +6,7 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { approveSheet, buildSheet, collectSheet } from "../src/core/client-sheet.ts";
 import { clientDir, type Factory, loadClient } from "../src/core/factory.ts";
 import { approvedProfile, ICP_STANDARD, icpDecision, icpPart, keepAgentReading, notKnown, previewCorrections, profileLine } from "../src/core/icp.ts";
 import { AgentReading, readTogether } from "../src/core/icp-reading.ts";
@@ -255,20 +256,66 @@ test("while the profile is a question, research's guess at it isn't adopted, and
   expect(c.rule()).toStartWith("Not known yet:");
 });
 
+/** The client page as a person sees it, and a yes to it. */
+const page = (f: Factory) => buildSheet(f, "acme");
+const approve = (f: Factory, ...corrections: string[]) => approveSheet(f, "acme", { expect: page(f).hash, corrections, by: "dana" });
+const line = (f: Factory, key: string) => page(f).sections.flatMap((x) => x.facts.map((y) => ({ ...y, key: `${x.id}.${y.key}` }))).find((x) => x.key === key);
+const GUESS = { key: ICP_STANDARD, rule: "Companies whose industry is Music or Entertainment.", implementation: "" };
+
+test("on the client page a plain yes saves \"not known yet\" too, and leaves research's guess waiting", async () => {
+  const c = stated(ACME, MUSIC);
+  await collectSheet(c.f, "acme");
+  writeFileSync(c.file("standards.proposed.json"), JSON.stringify({ standards: [GUESS, { key: "persona.default", rule: "VP Sales", implementation: "" }] }));
+  expect(line(c.f, "icp.rule")).toMatchObject({ state: "proposed", says: "Who it sells to: not known yet. No play targets by a customer profile." });
+  expect(line(c.f, "icp.question")!.says).toContain(ACME);
+  // The guess is on the page nowhere, so nobody says yes to it unseen.
+  expect([line(c.f, `rules.${ICP_STANDARD}`), JSON.stringify(page(c.f)).includes(GUESS.rule)]).toEqual([undefined, false]);
+  expect(approve(c.f).kind).toBe("approved");
+  expect(c.rule()).toStartWith("Not known yet:");
+  expect(loadStandards(c.f, "acme").find((x) => x.key === "persona.default")?.rule).toBe("VP Sales");
+  expect(JSON.parse(readFileSync(c.file("standards.proposed.json"), "utf8")).standards).toEqual([GUESS]);
+  expect(line(c.f, "icp.rule")).toMatchObject({ state: "confirmed", says: "Who it sells to: not known yet. No play targets by a customer profile." });
+  // Another yes to the same page changes nothing.
+  expect(approve(c.f)).toMatchObject({ kind: "approved", saves: false });
+});
+
+test("on the client page a profile few wins fit is a question with the facts, and only its own answer targets by it", async () => {
+  const c = stated("Music or Entertainment");
+  await collectSheet(c.f, "acme");
+  const rule = line(c.f, "icp.rule")!;
+  expect([rule.ask!.question, rule.ask!.recommended, rule.ask!.options.length]).toEqual(["Acme: is what it stated who it sells to? Few of its past wins fit.", rule.ask!.options[0], 2]);
+  expect(rule.ask!.options.map((x) => x.split(".")[0])).toEqual(["Not known yet", "Target what was stated"]);
+  expect(rule.evidence).toContain("1 of its 91 past wins (1%) fit. Counted: 91 won and 45 lost companies in the last 12 months. The wins, most first: industries Software (60), Retail (30), Music (1); countries United States (61), Canada (30); employees 51–200 (61), 201–500 (30).");
+  approve(c.f);
+  expect(c.rule()).toStartWith("Not known yet:");
+  expect(approvedProfile(c.f, "acme")).toBeNull();
+  // Whoever knows answers it there later.
+  const other = stated("Music or Entertainment");
+  await collectSheet(other.f, "acme");
+  expect(approve(other.f, "icp.rule=2").kind).toBe("approved");
+  expect(approvedProfile(other.f, "acme")!.rule.industries).toEqual(["entertainment", "music"]);
+});
+
 test("deal types that are Salesforce record type ids are said to be that, with where their names are, and an id answers", async () => {
   const [mine, renewals] = ["0123x000000QaBcAAK", "0123x000000ReNwAAK"];
-  const c = stated("Software", undefined, [g(30, 20, 120, "United States", "Software"), g(20, 5, 120, "United States", "Software")].map((x, i) => ({ ...x, type: [mine, renewals][i]! })));
-  const d = await c.page();
-  const where = "Those are Salesforce record type ids. Their names are in Salesforce Setup, under Object Manager, Opportunity, Record Types: open one, and its id is in the page's address. Answer with the id that means new business.";
-  expect([d.nameTypes, icpPart.section(c.f, "acme")!.facts.find((x) => x.key === "deal_type")!.evidence]).toEqual([[mine, renewals], expect.stringContaining(where)]);
-  expect(printed(c.f, "icp", "acme")).toContain(`${where}\nTo name the new-business deal types ("${mine}", "${renewals}"):`);
+  const types = [g(30, 20, 120, "United States", "Software"), g(20, 5, 120, "United States", "Software")];
+  const c = stated("Software", undefined, types.map((x, i) => ({ ...x, type: [mine, renewals][i]! })));
+  await collectSheet(c.f, "acme");
+  const where = "Those are Salesforce record type ids. Their names are in Salesforce Setup, under Object Manager, Opportunity, Record Types: open one, and its id is in the page's address.";
+  // Wherever the types are named: the page's own line for them, the profile's, and the command.
+  expect(line(c.f, "fields.new_business")).toMatchObject({ state: "gap", evidence: expect.stringContaining(`"${mine}"`) });
+  for (const key of ["fields.new_business", "icp.deal_type"]) expect(line(c.f, key)!.evidence).toContain(`${where} To say so, correct `);
+  expect(icpDecision(c.f, "acme")!.nameTypes).toEqual([mine, renewals]);
+  expect(printed(c.f, "icp", "acme")).toContain(`${where}\nTo say which deal types are new business ("${mine}", "${renewals}"), correct fields.new_business on the client sheet to the id that means it:  gw client sheet acme`);
   // As the page's address shows it, three characters short.
-  c.yes({ deal_type: mine.slice(0, 15) });
-  expect((await c.page()).nameTypes).toBeNull();
-  expect(icpPart.section(c.f, "acme")!.facts.find((x) => x.key === "deal_type")!.says).toBe(`New business ("${mine}") is counted apart from renewals and expansions.`);
-  // A name of one's own is no id, and neither is one a letter short.
+  expect(approve(c.f, `fields.new_business=${mine.slice(0, 15)}`).kind).toBe("reread");
+  await collectSheet(c.f, "acme");
+  expect(line(c.f, "fields.new_business")!.says).toContain(`"${mine}"`);
+  expect([icpDecision(c.f, "acme")!.nameTypes, line(c.f, "icp.deal_type")!.says]).toEqual([null, "New business is counted apart from renewals and expansions."]);
+  // An id nobody has is refused, and a name of one's own is no id; neither is one a letter short.
+  expect(() => approve(c.f, "fields.new_business=0123x000000ZzZz")).toThrow("holds no value");
   for (const type of ["Partner", mine.slice(0, 14)]) {
-    const own = stated("Software", undefined, [{ ...g(30, 20, 120, "United States", "Software"), type }]);
+    const own = stated("Software", undefined, types.map((x, i) => ({ ...x, type: [type, "Other"][i]! })));
     expect((await own.page()).typesAre).toBeNull();
   }
 });

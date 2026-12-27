@@ -15,6 +15,8 @@ const Signal = z.object({
 const Schedule = z.object({
   id: z.string(), name: z.string(), prompt: z.string(), scheduleConfig: z.record(z.string(), z.unknown()), status: z.enum(["active", "paused", "completed"]),
   permissionMode: z.enum(["tier_1", "tier_2", "tier_3"]), hasRun: z.boolean(), nextRunAt: z.string().nullable(), lastRunAt: z.string().nullable(), createdAt: z.string(), updatedAt: z.string(),
+  // The task a schedule started that is still under way: pausing the schedule leaves it running.
+  currentTask: z.object({ id: z.string(), status: z.string() }).nullish(),
 });
 const Rule = z.object({
   id: z.string(), name: z.string(), enabled: z.boolean(), metric: z.string(), revision: z.number(),
@@ -201,6 +203,9 @@ export function twinLifecycle(key: string, c: LifecycleContext): Result {
       if (typeof config === "string") return invalid(config);
       found.scheduleConfig = input.scheduleConfig as Record<string, unknown>;
       nextRun = config.next;
+      // Clay's help: saving a cadence with a later endDate is what revives a completed schedule.
+      const end = (found.scheduleConfig.value as { endDate?: unknown }).endDate;
+      if (found.status === "completed" && (typeof end !== "string" || Date.parse(end) > Date.parse(c.now()))) found.status = "active";
     }
     if (typeof input.name === "string") found.name = input.name;
     if (typeof input.prompt === "string") found.prompt = input.prompt;

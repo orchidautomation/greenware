@@ -69,25 +69,34 @@ test("a play from Clarify to done through the deciding commands, each one styled
   refusal(gw("approve", "acme/la-01", "--gate", "A"), "gw: acme/la-01 is not waiting at Gate A: it's waiting on answers in Clarify.", "gw questions acme/la-01");
 
   const all = gw("answer", "acme/la-01", "--defaults");
-  styled(all, "✓ Took the defaults for Q2 on acme/la-01", "gw approve acme/la-01 --gate A");
+  styled(all, "✓ Took the defaults for Q2 on acme/la-01", "→ gw show acme/la-01");
+  // None of these answers shows the gate's list, so none hands over a yes to it: gw show prints the list and the command.
+  expect(all.out).not.toContain("gw approve");
+  for (const args of [["questions", "acme/la-01"], ["run", "acme/la-01"], ["inbox"]]) {
+    const { out } = gw(...args);
+    expect([args[0], out.includes("gw show acme/la-01"), out.includes("gw approve")]).toEqual([args[0], true, false]);
+  }
   expect(all.lines).toContain("All questions answered.");
   expect(all.lines).toContain("acme/la-01 is at Gate A: review spec, contract and plan, then approve or reject");
   expect(all.out).toContain("or gw reject acme/la-01 --gate A");
 
-  styled(gw("reject", "acme/la-01", "--gate", "A", "--comment", "drop the EU rows from the seed list"), "✓ Rejected Gate A for acme/la-01: back to Plan with your comment", "gw approve acme/la-01 --gate A");
-  refusal(gw("approve", "acme/la-01", "--gate", "B"), "gw: acme/la-01 is not waiting at Gate B: it's at Gate A.", "gw approve acme/la-01 --gate A");
+  styled(gw("reject", "acme/la-01", "--gate", "A", "--comment", "drop the EU rows from the seed list"), "✓ Rejected Gate A for acme/la-01: back to Plan with your comment", "→ gw show acme/la-01");
+  refusal(gw("approve", "acme/la-01", "--gate", "B"), "gw: acme/la-01 is not waiting at Gate B: it's at Gate A.", "gw show acme/la-01");
 
   const a = gw("approve", "acme/la-01", "--gate", "A");
-  styled(a, "✓ Approved Gate A for acme/la-01", "gw approve acme/la-01 --gate B --ack-no-standards");
+  styled(a, "✓ Approved Gate A for acme/la-01", "→ gw show acme/la-01");
   expect(a.lines.some((l) => l.startsWith("acme/la-01 is at Gate B: "))).toBe(true);
   expect(a.out).toContain("or gw reject acme/la-01 --gate B");
 
-  refusal(gw("retry", "acme/la-01"), "gw: acme/la-01 is gate; only blocked, manual or stopped plays can be retried.", "gw approve acme/la-01 --gate B --ack-no-standards");
-  refusal(gw("reopen", "acme/la-01", "--gate", "A", "--comment", "use the APAC list"), 'gw: acme/la-01 is at Gate B; reopen is for blocked, manual or stopped plays. To change it: gw reject acme/la-01 --gate B --to plan --comment "use the APAC list"', "gw approve acme/la-01 --gate B --ack-no-standards");
+  refusal(gw("retry", "acme/la-01"), "gw: acme/la-01 is gate; only blocked, manual or stopped plays can be retried.", "gw show acme/la-01");
+  refusal(gw("reopen", "acme/la-01", "--gate", "A", "--comment", "use the APAC list"), 'gw: acme/la-01 is at Gate B; reopen is for blocked, manual or stopped plays. To change it: gw reject acme/la-01 --gate B --to plan --comment "use the APAC list"', "gw show acme/la-01");
 
+  gw("show", "acme/la-01");
   const b = gw("approve", "acme/la-01", "--gate", "B", "--ack-no-standards");
   expect(b.code).toBe(0);
   expect(b.lines[0]).toBe("✓ Approved Gate B for acme/la-01");
+  // Without a hash the answer says which review that covered, after what was recorded.
+  expect(b.lines.slice(1).join(" ")).toStartWith("This approval covers the Gate B review shown at ");
   expect(b.lines.some((l) => l.startsWith("acme/la-01 is done"))).toBe(true);
   expect(b.lines.at(-1)).toStartWith("next: gw ");
   for (const l of b.lines) expect(visibleLength(l)).toBeLessThanOrEqual(80);
@@ -98,7 +107,8 @@ test("stop and retry say what they did and how to undo it", () => {
   const stop = gw("stop", "acme/rt-01", "--comment", "waiting on the AE territory list");
   expect(stop.code).toBe(0);
   styled(stop, "✓ Stopped acme/rt-01 at Clarify. Nothing runs it until you retry.", "gw retry acme/rt-01");
-  expect(stop.lines[1]).toBe("acme/rt-01 is stopped at Clarify: waiting on the AE territory list");
+  expect(stop.lines[1]).toBe("  comment: waiting on the AE territory list");
+  expect(stop.lines[2]).toBe("acme/rt-01 is stopped at Clarify: waiting on the AE territory list");
 
   const retry = gw("retry", "acme/rt-01");
   expect(retry.code).toBe(0);

@@ -6,7 +6,7 @@ import { appendEvent, createPlay, listPlays, listPlaysWithProblems, loadPlay, lo
 import { acquireLease } from "../src/core/lease.ts";
 import { FactoryError, loadClient } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
-import { acceptAllDefaults, loadQuestions, openQuestions, READING_QUESTION } from "../src/core/questions.ts";
+import { acceptAllDefaults, loadQuestions, markShown, openQuestions, READING_QUESTION } from "../src/core/questions.ts";
 import { correctReading, decideGate, pendingRulings } from "../src/core/gates.ts";
 import { inboxPopup, gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -51,6 +51,8 @@ test("the reading can be corrected while Clarify waits: the correction is a bind
   expect(readdirSync(join(playDir(t.f, ref), "feedback")).some((n) => /^gate-reading-.*\.md$/.test(n))).toBe(true);
   const reread = await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") });
   expect(reread).toMatchObject({ stage: "clarify", status: "waiting_human" });
+  expect(() => acceptAllDefaults(t.f, ref)).toThrow("no default was taken"); // nobody has seen what it asks now
+  markShown(t.f, ref, loadQuestions(t.f, ref)!.questions);
   acceptAllDefaults(t.f, ref);
   expect(() => correctReading(t.f, ref, "too late")).toThrow(/while Clarify waits.*Gate A/);
 });

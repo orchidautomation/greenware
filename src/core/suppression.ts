@@ -1,7 +1,8 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeAtomic } from "./fsutil.ts";
+import { fingerprintOf, isKeyed } from "./integrity.ts";
 import { type PlayRef, playDir } from "./play.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
 
@@ -167,7 +168,11 @@ export function saveSuppressionList(f: Factory, clientId: string, list: Suppress
   // Client data: ignored by git even in factories made before gw init's .gitignore listed this folder.
   writeAtomic(join(dir, ".gitignore"), "*\n");
   writeAtomic(csv, `${list.kind}\n${list.values.join("\n")}\n`);
-  writeAtomic(code, suppressionCode(list));
+  // The first line names the CSV it came from. The same list under another file name is not a new list, so it must not
+  // read as one to the plays that hold it (suppressionListHash).
+  const next = suppressionCode(list);
+  const body = (text: string) => text.slice(text.indexOf("\n"));
+  if (!existsSync(code) || body(readFileSync(code, "utf8")) !== body(next)) writeAtomic(code, next);
   writeAtomic(join(dir, `${list.name}.json`), `${JSON.stringify({ name: list.name, kind: list.kind, entries: list.values.length, skipped: list.skipped, source: list.source, by, at: nowIso() }, null, 2)}\n`);
   return { csv, code };
 }
@@ -212,24 +217,35 @@ export function planListsMissing(f: Factory, play: PlayRef): { needed: string[];
   return { needed, missing: needed.filter((n) => !existsSync(join(saved, `${n}.csv`))) };
 }
 
-/** SHA-256 of a saved suppression list's generated code (or CSV if no .py exists), or null when absent. */
-export function suppressionListHash(f: Factory, clientId: string, name: string): string | null {
+/**
+ * The hash of a saved suppression list's generated code (or CSV if no .py exists), or null when absent. Keyed, because a
+ * committed plain hash of a list of one gives it away; `like` is a recorded hash to answer in the same form.
+ */
+export function suppressionListHash(f: Factory, clientId: string, name: string, like?: string): string | null {
   const dir = join(clientDir(f, clientId), "suppression");
-  const py = join(dir, `${name}.py`);
-  if (existsSync(py)) return sha256([readFileSync(py, "utf8")]);
-  const csv = join(dir, `${name}.csv`);
-  if (existsSync(csv)) return sha256([readFileSync(csv, "utf8")]);
-  return null;
+  const path = [`${name}.py`, `${name}.csv`].map((file) => join(dir, file)).find((p) => existsSync(p));
+  if (!path) return null;
+  const text = readFileSync(path, "utf8");
+  return like !== undefined && !isKeyed(like) ? sha256([text]) : fingerprintOf(f.root, text);
 }
 
-/** Current hashes of every factory suppression list a play's plan applies (empty when it uses none). */
-export function planSuppressionHashes(f: Factory, play: PlayRef): Record<string, string> {
+/** When a saved list last changed, or undefined when it isn't there: the same list saved again leaves its code as it was. */
+export function suppressionListSince(f: Factory, clientId: string, name: string): string | undefined {
+  try {
+    return statSync(join(clientDir(f, clientId), "suppression", `${name}.py`)).mtime.toISOString();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Current hashes of every factory suppression list a play's plan applies (empty when it uses none), each in the form `recorded` has it. */
+export function planSuppressionHashes(f: Factory, play: PlayRef, recorded?: Record<string, string>): Record<string, string> {
   const dir = playDir(f, play);
   const plan = join(dir, "plan.md");
   if (!existsSync(plan) || !planDescribesData(dir)) return {};
   const names = planSuppressionLists(readFileSync(plan, "utf8")).sort();
   const out: Record<string, string> = {};
-  for (const name of names) out[name] = suppressionListHash(f, play.client, name) ?? "missing";
+  for (const name of names) out[name] = suppressionListHash(f, play.client, name, recorded && (recorded[name] ?? "")) ?? "missing";
   return out;
 }
 
@@ -237,7 +253,7 @@ export function planSuppressionHashes(f: Factory, play: PlayRef): Record<string,
 export function suppressionListDrift(f: Factory, play: PlayRef, recorded: Record<string, string> | undefined): string[] {
   if (!recorded) return [];
   return Object.entries(recorded)
-    .filter(([name, builtHash]) => (suppressionListHash(f, play.client, name) ?? "missing") !== builtHash)
+    .filter(([name, builtHash]) => (suppressionListHash(f, play.client, name, builtHash) ?? "missing") !== builtHash)
     .map(([name]) => name)
     .sort();
 }

@@ -46,7 +46,39 @@ The CLI is Clay's published code running as you: the empty `HOME` keeps a login 
   Read Clay's help for each one, and add a rule for the exact command when the class shown is wrong. Changed arguments and descriptions aren't compared.
 - Docs and tests that still mention the old version. Update the ones that state the pin; leave the ones that are history ("1.39 added …").
 
-Finish with `bun run check:changed`. `test/clay-maintenance.test.ts` fails when the pin, the catalog, the twin recording and the skills' minimum CLI disagree. The pull request is a one-way door (`src/clay/**`): it gets a security review and Brandon merges it.
+Finish with `bun run check:changed`. `test/clay-maintenance.test.ts` fails when the pin, the catalog, the twin recording and the skills' minimum CLI disagree. The pull request is Critical (`src/clay/**`): it needs an independent security review before it merges.
+
+## The realistic twin workspace and its answer key
+
+`GW_TWIN_WORKSPACE=realistic` loads the invented client in `src/clay/twin-world/` (what it holds: `docs/concepts.mdx`). `fixtures/twin/realistic/answer-key.json` says which records are right for five play ideas: `lookalikes`, `champion-job-change`, `inbound-routing`, `closed-lost` and `signal-outreach`. For each it lists the targets, pairs of which only one is a target, the excluded records with the reason, and the ones a sound play could treat either way. It also names every planted trap, and says which saved audiences can be trusted.
+
+Score a play that a real model ran on it, from the play's saved audiences (sources without suppressions) or from a list of what it reached:
+
+```bash
+GW_HOME=<factory> bun scripts/twin-world.ts score closed-lost --play acme/<play>
+bun scripts/twin-world.ts score inbound-routing --records reached.json   # [{"record": "<email, domain or id>", "owner": "<Salesforce user id or HubSpot owner id>"}, …]
+bun scripts/twin-world.ts score lookalikes --records found.json          # [{"record": "<domain or id>", "owner": "<rep's id, or null>", "seed": <the won customer it came from>}, …]
+```
+
+It prints `pass`, `precision`, `recall`, each missed, wrong or misrouted record with the reason, and `notes` on what it could not check. It exits 0 when the play is right, 1 when it isn't, and 2 when it can't be scored. `recordsRight` leaves routing out: `pass: false` with `recordsRight: true` means the right records went to the wrong people, or nobody said who got them.
+
+- **Give every row the play sent, repeats included.** Reaching a person or company twice is wrong, on any of their records. So is an id the workspace doesn't hold. An email or domain it doesn't hold is `unknown` and stops a pass.
+- **A subdomain is the company whose domain it is under:** `app.acme.example` is `acme.example`, and two hosts of one new company are a repeat. Names on a shared site (`a.weebly.com`) or a country ending (`a.co.uk`) stay apart; `src/clay/twin-world/hosts.ts` lists the endings it knows.
+- **`inbound-routing` and `lookalikes` need an `owner` on every row,** and don't pass without. It is a Salesforce user id (18 characters, or the first 15) or a HubSpot owner id; a lead goes to the account's owner; a customer's lead may also go to customer success. A lookalike goes to any active Account Executive, or, where its row names a `seed`, to that won customer's owner.
+- **Where the owner left or is missing, the row goes to the fallback.** Write its owner as `null`, or as the person the play names, and pass their id: `--fallback <id>`. A fallback who left, or whom the CRM doesn't hold, fails.
+- **Give each lookalike the won customer whose owner it went to:** `"seed": 10470`, or that customer's domain. Three of the nine won customers that lookalikes start from belong to someone who left. With a seed, the row is checked exactly: lookalikes start from that customer, the company is in the same industry, and the row went to its owner, or, where they left, to the fallback (any Account Executive will do when the play names none).
+- **Without seeds the scorer can't always tell.** It accepts up to half of the rows, and half of the targets, with the fallback. A right play can send more, because the match it keeps may be one whose owner left. Over half, it does not pass the play, calls no row a mistake, and asks in `notes` for the seeds.
+- **In the other ideas an `owner` is optional.** In every idea, one who left or whom the CRM doesn't hold is a mistake.
+- **`--play` can't see who got each record,** so it never passes `inbound-routing`. It can't score `lookalikes`, whose saved audience is the won customers it starts from. Companies a lookalike play found that the workspace doesn't hold are listed as `netNew`; only their routing is judged.
+- **`--play` can't see what the workflow drops after its trigger,** and its `notes` say so. A play that removes duplicates in a later step can be right and still fail: score it with `--records`.
+
+Known limits:
+
+- Two new companies on a shared site or country ending that `hosts.ts` lacks count as one, so the second is a repeat. It holds the common ones only: add an ending when a play finds companies on it.
+- Without a `seed`, a lookalike that should go to one Account Executive and goes to another passes.
+- A `seed` is the play's own word. The scorer checks only that the two share an industry, since a sound play may match on size and country or on neither. So a play that names, for every company, a customer of its industry whose owner left would pass with every row at the fallback. `notes` counts the rows by such customer: look there when one has most of them. For a company the workspace doesn't hold, not even the industry can be checked, and `notes` says how many.
+
+Everything is generated from a fixed seed, so a change to `generate.ts` moves record ids. After one, run `bun scripts/twin-world.ts key` and read the diff; `test/twin-world.test.ts` fails while the key is out of date. The key is for scoring: never put it, or what it says, where a stage agent reads.
 
 ## The real-plan corpus
 
@@ -67,18 +99,35 @@ It only reads the play folder. It replaces Clay ids with same-shape synthetic id
 
 ```bash
 bun scripts/real-plans.ts check                       # every entry: ok, known (an open fix), or CHANGED with the diff
-bun scripts/real-plans.ts accept <entry> --reason "<why this plan's verdict should change>"
+bun scripts/real-plans.ts accept <entry> --reason '<why this plan'\''s verdict should change>'
 ```
 
 `accept` rewrites the entry's expected errors to what the code reports now; when the verdict changes it needs `--reason` and appends it to `verdictChanges`. An entry can carry a `knownFailure` (an issue, a PR and today's errors) for a fix that isn't merged yet: until then either result passes, and once the fix lands the block can go. The folder name is the play id the scrubbed contract names, so don't rename an entry.
 
 **When a check changes.** `scripts/ci/select-tests.ts` (`ALSO_SELECTS`) runs the corpus for every change to `src/core/validate.ts`, `contract-plan.ts`, `gates.ts`, `engine.ts` and `real-plans.ts`, whether or not an import leads there; fixture changes already run everything. A moved verdict fails `validate`, and the log names the entry (`<entry>: VERDICT CHANGED Plan pass, Gate A pass -> Plan fail, …`) with the errors that appeared or went. The PR then records it with `accept --reason`, and its description names each changed entry, why, and the replan path for in-flight plays (AGENTS.md, Conventions).
 
+## The trial conversations
+
+`fixtures/conversations/` holds conversations a person could have with the plugin: a vague idea, several asks in one message, a change to a live play, "looks good" at a gate, "not that audience", a plan that leaves decisions open, an idea much like a live play, a question that isn't a play, and a few more. `scripts/conversations.ts` plays them with a real model on a throwaway factory with simulated Clay. The person's lines are fixed and follow where the play stands. Most checks read the commands that ran and what `gw` recorded; a second model answers the rest.
+
+Run them before and after a change to a skill in `claude-plugin/skills/`, and put both scores in the PR. It costs model use (about $0.50 a conversation with Sonnet) and no Clay credits, and CI doesn't run it. It needs `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` in the environment:
+
+```bash
+bun scripts/conversations.ts run --runs 3 --parallel 6 --out .agent-artifacts/after
+bun scripts/conversations.ts run looks-good --plugin ../greenware-main/claude-plugin   # one case, another version's skills
+bun scripts/conversations.ts score .agent-artifacts/before .agent-artifacts/after
+bun scripts/conversations.ts show .agent-artifacts/after whole-path-1                  # as the person saw it
+```
+
+Add a case when a real conversation goes wrong. `test/conversations.test.ts` keeps every kind in the set and tests the scoring without a model.
+
 ## Before a release: the upgrade check
 
-`bun scripts/upgrade-check.ts` answers whether a play started on the last release finishes on this checkout. It starts five plays on the newest release tag, stops each at a different point (Clarify, Gate A, mid-Build with the process killed, Gate B, finished), and finishes them with this checkout's source on simulated Clay. It needs no Clay login and takes well under a minute. Run it on the commit you are about to release, before the tag exists; `--from <tag>` checks an older release.
+`bun scripts/upgrade-check.ts` answers whether a play started on the last release finishes on this checkout. It starts five plays on the newest release tag, stops each at a different point (Clarify, Gate A, mid-Build with the process killed, Gate B, finished), and finishes them with this checkout's source on simulated Clay. Where today's checks refuse an old plan or draft, it runs the `gw reject … --to plan` or `gw reopen` command gw prints, as a person would; a play gw offers only a retry for counts as stuck. It needs no Clay login and takes well under a minute. Run it on the commit you are about to release, before the tag exists; `--from <tag>` checks an older release.
 
 Exit 0 means every stop point passed or failed as `EXPECTED_FAILURES` in the script says. Each entry there names the release, the stop point, the message and the issue. When the check says an entry no longer fails, remove it. An unexpected failure keeps its temp folder and prints the command that removes it.
+
+**What only a person can check.** [RELEASE-CHECKS.md](RELEASE-CHECKS.md) is the one page for the rest: what needs a Mac, a real Herdr or live Clay. `bun scripts/release-checks.ts <a|b|c>` runs it and writes one result file, safe to hand to an agent. Parts B and C use a real Clay login, so only Brandon runs them; an agent rehearses them on a twin factory (`clay: twin`), where they reach no Clay. They call the pinned Clay CLI directly, not through `gw clay`: no play is involved, the calls aren't in the client's ledger, and the script has its own list of allowed commands (`scripts/release-checks/clay.ts`). What Part C made and spent is kept per workspace in `~/.greenware/release-checks/`, outside the checkout. The `salt` there turns a workspace's id into the short code on each result, so a result is kept only for the same client; without it, earlier results aren't kept. A check passes only on the exact proof it claims; an error is "couldn't tell", with Clay's code.
 
 ## What a release and a merge publish
 
@@ -109,7 +158,11 @@ Exit 0 means every stop point passed or failed as `EXPECTED_FAILURES` in the scr
 
 ## Merges
 
-`agent.yaml` `merge` lets an agent merge its own Routine or Elevated PR once orchid-pr's merge gate passes on the exact head, with `validate` and `pullfrog-approval` green. A green PR merges as it is, never updated only because `main` moved; overlapping green PRs go into one batch PR (orchid-pr's batch procedure), and `validate` on the push to `main` is the backstop. Anything matching `risk.critical`, releases and publishing stay Brandon's, and so does anything in `merge.oneWayDoors`: changes a revert cannot undo once they ship (Clay logins and credit spend, publishing to a client's live workspace, releases, greenware.sh's deploy config, and the rules that guard merging).
+`agent.yaml` `merge` lets an agent merge its own PR, Critical ones too, once orchid-pr's merge gate passes on the exact head, with `validate` and `pullfrog-approval` green. A Critical PR, or one that touches `risk.critical` or `risk.security`, also needs a security review of that head by an agent that didn't write it, recorded in the PR body. A green PR merges as it is, never updated only because `main` moved; overlapping green PRs go into one batch PR (orchid-pr's batch procedure), and `validate` on the push to `main` is the backstop.
+
+Brandon still merges what `agent.yaml` `brandonMerges` lists (the CI scripts, the release script, greenware.sh and its deploy config, where private session records go, and the plugins' hooks and manifests) and the files that govern merging, which the gate adds itself (`agent.yaml`, `AGENTS.md`, workflows and agent settings). To stop one PR from being merged by an agent, add `do-not-merge`.
+
+A merge is not a release. The installer and `gw update` use release tags, and a release waits for Brandon's approval. Two things do follow `main`: the documentation site, and the plugins for people who installed them from GitHub (`/plugin marketplace add orchidautomation/greenware`, `herdr plugin install`) instead of with the installer. An agent may merge the first; Brandon merges the plugins' hooks and manifests, because they run on people's machines. The Claude Code plugin's skills follow `main` the same way and can pre-approve commands, so a change to them needs the security review, but an agent may merge it. The Herdr plugin installed that way runs `src/` from its own clone of `main`, spending and approval code included, so those people get every merge without a release. The installer is the way to stay on releases.
 
 ## Pullfrog console settings
 

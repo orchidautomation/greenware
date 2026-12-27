@@ -139,7 +139,7 @@ describe("a play tab's layout (ORCHID-282)", () => {
     t.f.config.herdr.maestro = false;
     const play = createPlay(t.f, "acme", "lookalikes off closed-won");
     savePlay(t.f, { ...loadPlay(t.f, play), stage: "plan", status: "manual", herdr: { stagePaneId: "w1:pS", stageAgent: "gw-x" } });
-    const { herdr, calls } = fake();
+    const { herdr, calls } = fake({ agents: { "gw-x": "w1:pS" } });
     const watch = () => runWatch(t.f, play, { drive: true, herdr, paneId: "w1:p1", maxTicks: 2, intervalMs: 5, render: () => {} });
     await watch();
     expect(calls().some(is("pane", "close"))).toBe(false);
@@ -173,11 +173,12 @@ describe("a play tab's layout (ORCHID-282)", () => {
       // The board's driver starts the maestro on its first tick.
       await runWatch(t.f, play, { drive: true, herdr, paneId: p.herdr.viewerPaneId!, maxTicks: 1, intervalMs: 5, render: () => {} });
       const c = calls().slice(before);
-      return { p, splits: c.filter(is("pane", "split")).map((x) => [x[2] === p.herdr.viewerPaneId ? "board" : x[2], ...shape(x)]), swaps: c.filter(is("pane", "swap")).length, c };
+      return { p, splits: c.filter(is("pane", "split")).map((x) => [x[2] === p.herdr.viewerPaneId ? "board" : x[2], ...shape(x)]), row: herdr.paneList(p.herdr.workspaceId!).filter((x) => x.tab_id === p.herdr.tabId).length, moves: c.filter(is("pane", "move")).map((x) => x[2] === p.herdr.viewerPaneId), swaps: c.filter(is("pane", "swap")).length, c };
     };
     const first = await build();
     expect(first.splits).toEqual([["board", PLAY_LAYOUT.maestro.direction, String(PLAY_LAYOUT.maestro.ratio)]]);
-    expect(first.swaps).toBe(1); // the maestro moved to the left
+    // The board moved right of the maestro, out of the tab and back; a swap would take the person's focus (ORCHID-781).
+    expect([first.moves, first.swaps, first.row]).toEqual([[true, true], 0, 2]);
 
     // The board pane was closed (or Herdr lost it): the play's tab is half there, maestro and all.
     herdr.paneClose(first.p.herdr.viewerPaneId!);
@@ -186,7 +187,7 @@ describe("a play tab's layout (ORCHID-282)", () => {
     expect(second.p.herdr.tabId).not.toBe(first.p.herdr.tabId);
     expect(second.p.herdr.stagePaneId).toBeUndefined();
     expect(second.splits).toEqual(first.splits); // a fresh maestro, in the same place, at the same ratio
-    expect(second.swaps).toBe(1);
+    expect([second.moves, second.swaps, second.row]).toEqual([[true, true], 0, 2]);
     expect(second.c.filter(is("agent", "start")).map((x) => x[2])).toEqual([maestroName(play)]);
 
     // While the board is live, reopening changes nothing.

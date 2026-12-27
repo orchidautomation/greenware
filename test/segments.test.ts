@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
+import { ClayUnavailableError, clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { creditLines } from "../src/core/credits.ts";
 import { clientDir, loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
+import { gateReplan } from "../src/core/gate-replan.ts";
+import { decideGate } from "../src/core/gates.ts";
+import { keyedHash } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { SegmentContract } from "../src/core/schemas.ts";
@@ -79,9 +82,20 @@ test("the counted filter and entity are sent unchanged to create; retry reads ba
   expect(saveSegment(t.f, ref)).toBe("audseg_new");
   expect(creates()).toBe(1);
   const ledger = readFileSync(join(clientDir(t.f, ref.client), "ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((line) => JSON.parse(line));
-  const counted = ledger.find((entry) => entry.args[2] === "search-count" && entry.args[3] === "--entity-type").args;
-  expect(ledger.find((entry) => entry.args[2] === "search-count" && entry.args[3] === "--query").args[4]).toBe(contract.query);
-  expect(JSON.parse(counted[6])).toEqual({
+  // What Clay was sent: the counted filter, and the same one again to create.
+  const sent = readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").trim().split("\n");
+  expect(sent).toContain(`audiences records search-count --query ${contract.query}`);
+  const counted = sent.find((line) => line.startsWith("audiences records search-count --entity-type companies --filter "))!.split(" --filter ")[1]!;
+  expect(sent.filter((line) => line.startsWith("audiences create ")).map((line) => line.split(" --filter ")[1])).toEqual([counted]);
+  // The ledger proves the same without keeping the filter: its hash is made with the factory's secret (ORCHID-765).
+  const call = (...words: string[]) => ledger.find((entry) => words.every((w) => entry.args.includes(w)));
+  const mac = (value: string) => keyedHash(t.f.root, value);
+  expect(call("search-count", "--query")).toMatchObject({ args: ["audiences", "records", "search-count", "--query", "[hidden-by-greenware: query]"], inputMacs: { "--query": mac(contract.query) } });
+  expect(call("search-count", "--filter").inputMacs).toEqual({ "--filter": mac(counted) });
+  expect(call("create").inputMacs).toEqual({ "--filter": mac(counted) });
+  expect(mac(counted)).not.toBe(mac(counted.replace("2888755680", "2888755681")));
+  expect(JSON.stringify(ledger)).not.toContain("2888755680");
+  expect(JSON.parse(counted)).toEqual({
     type: "GroupOp", combinationMode: "And", items: [{
       type: "BinOp", key: "origin_source_id", dataPath: ["account_entity_field_values", "field", "origin_source_id"],
       operator: "Equal", value: "2888755680", entityType: "ACCOUNT",
@@ -155,6 +169,24 @@ test("missing contract, unscoped name, unsupported entity, DSL, wrong bounds, an
   expect(validateSegmentContract(dir)).toHaveLength(1);
 });
 
+test("a list in the segment's filter is refused once per condition, and names nobody; Gate A doesn't save it", () => {
+  const not = (value: unknown) => ({ type: "BinOp", key: "domain", dataPath: ["domain"], operator: "NotEqual", value });
+  const filter = { type: "GroupOp", combinationMode: "And", items: [not(["globex.example", "initech.example"]), not("globex.example; initech.example"), not("globex.example")] };
+  writeJson(join(dir, "segment.json"), { ...contract, filter });
+  const errors = validateSegmentContract(dir);
+  expect(errors).toHaveLength(2);
+  for (const e of errors) expect(e).toStartWith("segment.json: the filter compares domain with a list under NotEqual");
+  expect(errors.join()).not.toMatch(/globex|initech/);
+  // As a gw that let a list through left it: counted, and waiting at Gate A.
+  writeJson(join(dir, "segment-count.json"), {});
+  gate();
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow('gw reject acme/approved-companies --gate A --comment "write one condition per value, or use ContainAny"');
+  expect(existsSync(join(dir, "segment-saved.json"))).toBe(false);
+  expect(gateReplan(t.f, loadPlay(t.f, ref))).toMatchObject({ gate: "A", command: expect.stringContaining("gw reject") });
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "write one condition per value, or use ContainAny" });
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "spec", status: "ready" });
+});
+
 test("a DSL/AST count or sample mismatch fails the count, and blocks the Gate A save before anything is listed or created", () => {
   const path = join(dir, "segment-count.json");
   const astOnly = `if [[ "$3" == search-ids ]]; then echo '{"data":[101,102,103]}'; else echo '{"count":3}'; fi`;
@@ -189,6 +221,14 @@ test("no missing, out-of-range, failed, or malformed count can follow an earlier
     expect(checkSegmentCount(t.f, ref)).toEqual([]);
     fake(`"audiences records") ${reply};;`);
     expect(checkSegmentCount(t.f, ref).join(" ")).toContain(failure!);
+    expect(existsSync(path)).toBe(false);
+  }
+  // Clay couldn't be read, so the play waits and counts again (ORCHID-761). The earlier pass is gone by then too.
+  for (const [exit, code] of [[5, "network_error"], [4, "rate_limited"], [1, "server_error"], [3, "auth_required"]] as const) {
+    fake(`${records(3)}`);
+    expect(checkSegmentCount(t.f, ref)).toEqual([]);
+    fake(`"audiences records") echo '{"error":{"code":"${code}","message":"m"}}' >&2; exit ${exit};;`);
+    expect(() => checkSegmentCount(t.f, ref)).toThrow(ClayUnavailableError);
     expect(existsSync(path)).toBe(false);
   }
   gate();

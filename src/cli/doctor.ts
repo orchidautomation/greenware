@@ -3,20 +3,25 @@ import { commented } from "../core/comments.ts";
 import { damagedPlays } from "../core/inbox.ts";
 import { clientReadiness } from "../core/readiness.ts";
 import { repositoryAround } from "./update.ts";
+import { openAgain, putBack } from "./file-fix.ts";
 import { forPerson } from "./views.ts";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseDocument } from "yaml";
 import { clayConfigHome, clientDir, clientIdMismatch, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, lostClients, PACKAGE_ROOT } from "../core/factory.ts";
+import { shortLedger, unreadLines } from "../core/ledger-notes.ts";
+import { lostLines, lostOfClient, spentRecordProblem } from "../core/spent-record.ts";
 import { interruptedLine, readLedger, resolveCallCommand } from "../core/ledger.ts";
 import { otherClientsPinning } from "../core/workspace-owner.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
 import { isPlayScopedEntry, readAnswers } from "../core/requirements.ts";
-import { hasFactorySecret, MISSING_SECRET_HINT } from "../core/integrity.ts";
+import { isThere } from "../core/disk.ts";
+import { hasFactorySecret, secretHint, secretPath } from "../core/integrity.ts";
+import { signedFile } from "../core/signed-files.ts";
 import { workspaceDoubt } from "../core/onboard.ts";
 import { printable } from "../core/printable.ts";
-import { listPlaysWithProblems, playDir, playDirs, refString } from "../core/play.ts";
+import { listPlays, listPlaysWithProblems, playDir, playDirs, refString } from "../core/play.ts";
 import { workspaceFileProblem } from "../core/workspace.ts";
 import { loadPrereqs, loadSetup } from "../core/setup.ts";
 import { Herdr } from "../herdr/cli.ts";
@@ -346,11 +351,6 @@ export function playScopedPrecedentChecks(f: Factory): Check[] {
   return checks;
 }
 
-/** How to get back into a folder this user can't open: restoring it from git wouldn't help. */
-function reopen(f: Factory, d: PlayDamage, folder: string): string | null {
-  return /no permission to read/.test(d.problem) ? `chmod -R u+rwX '${join(f.root, folder).replaceAll("'", `'\\''`)}' (with sudo if another user owns it), then run gw doctor again` : null;
-}
-
 /** A play one unreadable file stops: the file, what is wrong with it, and how to put it back. */
 function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
   const inPlay = d.file?.startsWith("plays/");
@@ -358,11 +358,14 @@ function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
     name: `play ${d.ref}`,
     ok: false,
     detail: `${d.file ? join(f.root, d.file) : "one of its files"} can't be read, so gw can't show or run this play: ${d.problem.replace(`${d.file}: `, "")}`,
-    fix: reopen(f, d, inPlay ? `plays/${d.ref}` : `clients/${d.client}`) ?? (inPlay
+    fix: openAgain(f, d, inPlay ? `plays/${d.ref}` : `clients/${d.client}`) ?? (inPlay && d.problem.includes("only its idea was saved")
+      ? `give gw idea the words in plays/${d.ref}/idea.md again and it finishes this play, or restore ${d.file} from git if it was there; then run gw doctor again`
+      : inPlay
       ? `restore ${d.file} from git, or move plays/${d.ref} out of plays/, then run gw doctor again`
-      : d.file && !existsSync(join(f.root, d.file))
+      // Not existsSync, which says a link whose file is gone isn't there: the client's folder is, and git can't bring its ledger back.
+      : d.file && !lstatSync(join(f.root, d.file), { throwIfNoEntry: false })
       ? `put the client's folder back as clients/${d.client}, then run gw doctor again`
-      : `${d.file ? `fix ${d.file} by hand or restore it from git` : "fix the file the message is about"}, then run gw doctor again`),
+      : d.file ? putBack(f, d.file) : "fix the file the message is about, then run gw doctor again"),
   };
 }
 
@@ -370,7 +373,7 @@ function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
 function unreadableClientCheck(f: Factory, id: string, e: unknown): Check {
   const damage = damageFrom(f, { client: id, id }, e);
   const { file, problem } = damage;
-  return { name: `client ${id}`, ok: false, detail: `can't be read, so its plays can't go on: ${problem}`, fix: reopen(f, damage, `clients/${id}`) ?? `fix ${file ?? `the file in clients/${id} the message is about`} by hand or restore it from git, then run gw doctor again` };
+  return { name: `client ${id}`, ok: false, detail: `can't be read, so its plays can't go on: ${problem}`, fix: openAgain(f, damage, `clients/${id}`) ?? putBack(f, file ?? `the file in clients/${id} the message is about`) };
 }
 
 /** Remove the retired factory key only after preserving the original file, mirroring the trust fix's backup discipline. */
@@ -411,12 +414,45 @@ export function sharedWorkspaceCheck(f: Factory, id: string): Check | null {
   };
 }
 
+/** A play whose own signed record holds more than the ledger does. A note: gw goes on with what the record says. */
+export function shortLedgerChecks(f: Factory, id: string): Check[] {
+  return listPlays(f, id).flatMap((play) => {
+    const short = shortLedger(f, play);
+    const problem = spentRecordProblem(f, play);
+    const copy = `.greenware/spent/${refString(play)}.json`;
+    return short ? [{
+      name: `client ${id} ledger`,
+      ok: null,
+      detail: short,
+      fix: problem === "unreadable"
+        ? openAgain(f, { ref: refString(play), client: id, id: play.id, file: copy, problem: "no permission to read" }, ".greenware/spent") ?? `give your user permission to read ${copy}`
+        : problem
+        ? `put ${copy} back from a backup, or compare the play's spend with its runs in Clay`
+        : lostLines(f, play).length
+          ? `an older, emptied or new clients/${id}/ledger.jsonl is in the place of the one gw wrote: put the newest copy back if you have one. gw counts what the play's record says either way`
+          : `put a backup of clients/${id}/ledger.jsonl back if you have one; else read what the play's runs cost in Clay before you approve anything`,
+    }] : [];
+  });
+}
+
+/** Lines of the ledger that hold no record. A note: one is left by a `gw` killed as it wrote, and nothing may be lost by it. */
+export function unreadLedgerCheck(f: Factory, id: string): Check | null {
+  const unread = unreadLines(f, id);
+  if (!unread) return null;
+  return {
+    name: `client ${id} ledger`,
+    ok: null,
+    detail: `${unread}, so what they say was spent, or left unanswered, isn't counted`,
+    fix: "mend those lines by hand, or from a backup of the file (it is never in git); compare with the workspace's credit usage in Clay when you can't",
+  };
+}
+
 /**
  * Clay calls the ledger saw start but never answer (ORCHID-239): `gw` was killed, crashed or timed out mid-call,
  * and Clay may have done the work and spent credits. A note, not a failure: the record stays in the ledger.
  */
 export function interruptedCallsCheck(f: Factory, id: string): Check | null {
-  const { interrupted } = readLedger(f, id);
+  const { interrupted } = readLedger(f, id, undefined, lostOfClient(f, id));
   if (!interrupted.length) return null;
   const last = interrupted.at(-1)!;
   const n = interrupted.length;
@@ -452,10 +488,22 @@ export function stageSettingsCheck(f: Factory): Check | null {
 /**
  * `gw doctor`'s factory secret check: a factory whose signing secret is gone can't verify a single record, so say
  * that once, with where to copy the secret from, instead of reporting every play as edited outside the engine. A
- * factory with no play has signed nothing: gw makes the secret with the first one, so its absence is no problem.
+ * factory with no play has signed nothing: gw makes the secret with the first one, so its absence is no problem. A
+ * damaged one is, because the first play is refused over it.
  */
 export function factorySecretCheck(f: Factory): Check | null {
-  if (hasFactorySecret(f.root) || !playDirs(f).length) return null;
+  const empty = !playDirs(f).length;
+  if (hasFactorySecret(f.root)) return null;
+  const absent = !isThere(secretPath(f.root));
+  let signed: string | null = null;
+  try {
+    if (empty && absent) signed = signedFile(f.root);
+  } catch (e) {
+    return { name: "factory secret", ok: false, detail: `it is missing, and gw couldn't check whether anything here was signed with it: ${(e as Error).message}`, fix: "make that readable, then run gw doctor again" };
+  }
+  if (empty && absent && !signed) return null;
+  const hint = `${secretHint(f.root)}${signed ? `. ${signed} was signed with it` : ""}`;
+  const unreadable = hint.includes("can't be read");
   const { unverified } = listPlaysWithProblems(f);
   const shown = unverified.slice(0, 3).map((x) => refString(x.ref)).join(", ");
   const plays = unverified.length
@@ -464,8 +512,8 @@ export function factorySecretCheck(f: Factory): Check | null {
   return {
     name: "factory secret",
     ok: false,
-    detail: `${MISSING_SECRET_HINT}.${plays}`,
-    fix: "copy the original .greenware/secret into this factory (a secure channel, never git), then run gw doctor again",
+    detail: `${hint}.${plays}`,
+    fix: unreadable ? "chmod 700 .greenware && chmod 600 .greenware/secret   # in the factory's folder; with sudo chown first if another user owns them" : empty && !signed ? "gw doctor --fix" : "copy the original .greenware/secret into this factory (a secure channel, never git), then run gw doctor again",
   };
 }
 
@@ -615,6 +663,9 @@ export function runDoctor(bun = bunCheck()): Check[] {
     // The same check stops its next play from starting; here it is found before someone tries.
     const doubt = workspaceDoubt(c);
     if (doubt) checks.push({ name: `client ${id} workspace`, ok: false, detail: `${c.clayWorkspaceId} may not be ${printable(c.name)}'s, and nobody has confirmed it: ${printable(doubt)}`, fix: `gw client login ${id}` });
+    checks.push(...shortLedgerChecks(f, id));
+    const unread = unreadLedgerCheck(f, id);
+    if (unread) checks.push(unread);
     const interrupted = interruptedCallsCheck(f, id);
     if (interrupted) checks.push(interrupted);
     const facts = workspaceFactsCheck(f, id);
@@ -664,6 +715,8 @@ export function runDoctor(bun = bunCheck()): Check[] {
 
 /** The command a fix is, without what is said about it; null when the fix is in words. */
 export function fixCommand(fix: string | undefined): string | null {
+  // A quoted path can hold a " # ", and what is said about the command has no quote in it.
+  if (/^(chmod|sudo) /.test(fix ?? "")) return fix!.replace(/\s+# [^']*$/, "");
   return fix?.startsWith("gw ") ? fix.split(/\s+# /)[0]!.trim() : null;
 }
 

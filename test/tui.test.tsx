@@ -127,8 +127,7 @@ test("one key never approves: a wrong word or escape leaves the gate open, and t
   const s = await render(kicked);
   s.mockInput.pressKey("a");
   const frame = await untilRendered(s, () => s.captureCharFrame().includes("Type approve to confirm"));
-  expect(frame).toContain("Verification (verification.json)");
-  expect(frame).toContain("passed");
+  expect(frame).toContain("confirmed on real records");
   await s.mockInput.typeText("yes");
   s.mockInput.pressEnter();
   await untilRendered(s, () => s.captureCharFrame().includes("Not approved"));
@@ -140,5 +139,6 @@ test("one key never approves: a wrong word or escape leaves the gate open, and t
   expect(loadPlay(t.f, p).stage).toBe("gate_b");
   expect(kicked).toEqual([]);
   const lines = detailLines(t.f, loadPlay(t.f, p), "Review").map((l) => l.text).join("\n");
+  expect(lines).toContain("Verification (verification.json)");
   expect(lines).toContain("Audit (audit.json)");
 }, 30_000);
