@@ -314,6 +314,7 @@ The first command finishes the move. The second stops both plays.
 - "git already has …": the file was committed or added before. The command takes it out of git and leaves it on disk. If it was ever pushed, sign in again so the old login stops working.
 - "git already has … with private data in": each file is named with why: `client data` (a kind of file a new factory ignores), `people's contacts` (five or more addresses), or `a list of companies`. The command stops tracking them and leaves them on disk.
 - "files hold a key git has or would commit": this comes first and lists every file. Revoke each key where it was made and put a new one in Clay: Greenware never rewrites git history. Don't take it out of a file in a play folder by hand. `gw` signs its own records and an approval covers the play's files, so an edited one stops the play. `gw doctor` says which files you can edit.
+- "a value that looks generated: check whether it's a key": a note. Nothing beside the value says it is a key, and a sheet's, a base's or a list's id looks the same. Open the file: an id can stay. If one is a key, revoke it where it was made and put a new one in Clay.
 - "git would commit … with private data in": the same, for a file that isn't in git yet. The command adds a line for it to `.gitignore`.
 - "can name people or companies a play reaches or leaves out": a note. `plan.md`, `prereqs.json`, `spec.md`, `contract.json` and `golive.md` hold what you approved, exactly, and an older `gw` also wrote them in `setup.json`, `workspace.json`, `audiences.json` and `research.md`. Leave the files in git and keep the repository private.
 - "line 40 of .gitignore (build/) keeps each play's build/graph.json … out of git": a line of your own ignores every `build` folder, also the one with Greenware's record of what was built. Name the folder you mean, such as `/build/`.
@@ -326,6 +327,8 @@ The first command finishes the move. The second stops both plays.
 ```
 
 A stage or a person read a node or column, where Greenware shows `[hidden-by-greenware: …]` instead of a key, and sent it back. Clay was not called. Leave that setting out of the update: `nodes update` changes only the settings you send. To change the key itself, edit it in Clay. In `golive.md`, the same placeholder stops the plan: edit a setting that holds no credential, or change this one in Clay by hand.
+
+When the message says "a generated value, which may be a key or an id", Greenware hid it for its looks alone, as in `[hidden-by-greenware: a generated value, …]`. If it is an id the stage has to send, such as a Google Sheet's or an Airtable base's, read it in Clay and give the stage the id itself: in your answer to its question, in `clients/<id>/CLAUDE.md`, or in the comment of `gw reopen`. If it is a key, change it in Clay.
 
 ### "changed after Build: a hidden value in … changed"
 

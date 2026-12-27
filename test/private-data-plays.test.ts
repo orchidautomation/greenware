@@ -194,9 +194,11 @@ test("every shape with every name through gw clay-read and a whole play to Gate 
   const PLAIN = "Winter-horses";
   const isWord = (name: string) => /^[A-Za-z_]\w*$/.test(name);
   const inputs = Object.fromEntries(SECRET_NAMES.flatMap((name, i) => [[name, i % 2 ? KEY : PLAIN], [`${name} ${i}`, { type: "static", value: i % 2 ? PLAIN : KEY }]]));
-  const code = ["cfg = {}", ...SECRET_NAMES.filter(isWord).map((name) => `${name} = "${PLAIN}"`), ...SECRET_NAMES.map((name) => `cfg[${JSON.stringify(name)}] = "${KEY}"`), `zone = "${KEY}"`].join("\n");
+  // Services that take the key as `api`, `apiId` or a name of their own.
+  const URLS = ["api", "apiId", "api_id", "zone"].map((name) => `https://api.example.com/v1?q=1&${name}=${KEY}`);
+  const code = ["cfg = {}", ...SECRET_NAMES.filter(isWord).map((name) => `${name} = "${PLAIN}"`), ...SECRET_NAMES.map((name) => `cfg[${JSON.stringify(name)}] = "${KEY}"`), `zone = "${KEY}"`, ...URLS.map((url, i) => `u${i} = "${url}"`)].join("\n");
   await toGateB((wf) => {
-    setTrigger(wf, { inputs: { ...inputs, api_key: { type: "static", value: KEY }, zone: KEY } });
+    setTrigger(wf, { inputs: { ...inputs, api_key: { type: "static", value: KEY }, zone: KEY, ...Object.fromEntries(URLS.map((url, i) => [`url_${i}`, url])) } });
     const node = graphOf(wf).nodes.find((n) => n.code)!;
     clay("build", "workflows", "nodes", "update", wf, node.id, "--input", JSON.stringify({ code: `${code}\n${node.code}` }));
     clay("build", "workflows", "nodes", "get", wf, node.id);
@@ -204,7 +206,7 @@ test("every shape with every name through gw clay-read and a whole play to Gate 
   expect(draftDrift(t.f, ref, "human")).toEqual([]);
 
   // As a stage and a person read a table, through the command itself.
-  const columns = SHAPES.flatMap(([, make]) => [...SECRET_NAMES.flatMap((name) => [make(name, PLAIN), make(name, KEY)]), ...OTHER_NAMES.map((name) => make(name, KEY))]).filter((x) => x !== null);
+  const columns = SHAPES.flatMap(([, make]) => [...SECRET_NAMES.flatMap((name) => [make(name, PLAIN), make(name, KEY)]), ...OTHER_NAMES.map((name) => make(name, KEY))]).concat(URLS.map((url) => ({ url, formulaText: `"${url}&d=" + {{f_1}}` }))).filter((x) => x !== null);
   const answer = join(t.f.root, "..", `columns-${process.pid}.json`);
   writeFileSync(answer, JSON.stringify({ data: columns, workspace: { id: "ws_demo" } }));
   const bin = fakeClayBin(t.f.root, `  "tables columns") cat "${answer}";;`);
@@ -223,10 +225,11 @@ test("every shape with every name through gw clay-read and a whole play to Gate 
   expect(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8")).toMatch(/"inputs\.api_key\.value":\s*"[0-9a-f]{64}"/);
   Bun.spawnSync(["git", "add", "-A"], { cwd: t.f.root });
   expect(ignoreLinesCheck(t.f)?.detail ?? "").not.toContain("key");
-  // And one that is there, under a name with no word for it, is found.
+  // One that is there is found: by its name it is a key; for its looks alone it is only to be checked.
   write("plays/acme/p-01/notes.md", `Zone ${KEY}\n`);
   write("clients/acme/crm.json", JSON.stringify({ "Apollo Key": PLAIN }));
-  expect(ignoreLinesCheck(t.f)!.detail).toStartWith("2 files hold a key git has or would commit: clients/acme/crm.json, plays/acme/p-01/notes.md");
+  expect(ignoreLinesCheck(t.f)!.detail).toStartWith("a file holds a key git has or would commit: clients/acme/crm.json. ");
+  expect(ignoreLinesCheck(t.f)!.detail).toContain("a file has a value that looks generated: check whether it's a key: plays/acme/p-01/notes.md");
 });
 
 test("a play with awkward ordinary names runs to the end, and its records read as Clay has them", async () => {

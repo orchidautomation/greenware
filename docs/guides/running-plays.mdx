@@ -228,7 +228,8 @@ Gate A is a person's approval of what they read, not whatever is on disk later. 
 `gw show` prints the whole filter of each audience the plan uses, in words, recipes and reused saved audiences included. Read those lines before you approve: Clay gets exactly that filter.
 
 ```txt
-    [GREENWARE] Fit (source), left out: stop@globex.example, globex.example
+    [GREENWARE] Fit (source), left out: stop@globex.example
+    [GREENWARE] Fit (source), left out where domain contains: globex.example
     [GREENWARE] Fit (source): country is "United States"
     [GREENWARE] Renewals (source): owner_email is not "jo@acme.example" or country is "Canada"
 ```

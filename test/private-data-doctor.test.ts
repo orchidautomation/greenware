@@ -103,6 +103,24 @@ describe("what an older gw wrote in a play's files", () => {
     expect(ignoreLinesCheck(t.f)).toBeNull(); // as gw writes it now
   });
 
+  test("an id in research.md is a note to check, never a key to revoke; the same value under a key's name is one", () => {
+    t = tempFactory();
+    git("init", "-q");
+    const IDS = ["appZk7Qw9Lm2Xv5Rt", "5f8b2c3d4e5f60718293a4b5", "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms", "9f8b2c3d4e5f60718293a4b5c6d7e8f9", "cam_Zk7Qw9Lm2Xv5Rt8Yp"];
+    for (const id of IDS) {
+      write("plays/acme/p-01/research.md", `# Research\n\nThe list is ${id}, kept by sales.\n`);
+      git("add", "-A");
+      const check = ignoreLinesCheck(t.f);
+      expect([id, check?.ok ?? null]).toEqual([id, null]);
+      expect(JSON.stringify(check) ?? "").not.toMatch(/revoke|holds a key/);
+    }
+    expect(ignoreLinesCheck(t.f)!.detail).toBe("a file has a value that looks generated: check whether it's a key: plays/acme/p-01/research.md");
+    expect(ignoreLinesCheck(t.f)!.fix).toStartWith("open the file and look at its long mixed values");
+    write("plays/acme/p-01/research.md", `The Lusha API key is ${IDS[4]}\n`);
+    expect(ignoreLinesCheck(t.f)!.ok).toBe(false);
+    expect(ignoreLinesCheck(t.f)!.fix).toStartWith("revoke the key");
+  });
+
   test("files that name who a play reaches or leaves out are named as such: a note, and git keeps them", () => {
     t = tempFactory();
     git("init", "-q");

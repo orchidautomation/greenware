@@ -210,8 +210,14 @@ describe("what Clay answers reaches a model without the credentials in it (ORCHI
         for (const args of [["workflows", "nodes", "update", "wf_1", "wfn_2", "--input", input], ["workflows", "nodes", "update", "wf_1", "wfn_2", `--input=${input}`]]) {
           const r = clayx(args, o);
           expect([r.exitCode, JSON.parse(r.stderr).error.code]).toEqual([EXIT_DENIED, "hidden_value_in_write"]);
+          expect(r.stderr).toContain("where Clay has a credential");
         }
       }
+      // Hidden for its looks alone, it may be a sheet's id: the refusal says so, and how to give it.
+      const id = clayx(["workflows", "nodes", "update", "wf_1", "wfn_2", "--input", JSON.stringify(hideClay({ zone: KEY }))], o);
+      expect(id.exitCode).toBe(EXIT_DENIED);
+      expect(id.stderr).toContain("may be a key or an id");
+      expect(id.stderr).toContain("clients/acme/CLAUDE.md");
     } finally {
       process.chdir(cwd);
     }
