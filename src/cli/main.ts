@@ -220,9 +220,9 @@ Decide
       send a gate back with what to change
       To Plan (workflow A), Spec (segment/function A) or Build (B). --to picks
       the stage: A decompose|research|spec|plan (native routes: decompose|spec),
-      B spec|plan|build|verify (workflows). At A, "Qn: <answer>" lines in the comment
-      replace the assumed answers they name. --rows <ids> (B, to build or
-      verify): test rows Verify must re-run, checked against the draft's test
+      B spec|plan|build|verify (workflows). At A, "Qn: <answer>" lines in the
+      comment replace the assumed answers they name. --rows <ids> (B, to build
+      or verify): test rows Verify must re-run, checked against the draft's test
       dataset; ids typed in the comment are only words. --approve (workflow A)
       takes a "Plan limit: cap 25 -> 10" comment line and covers that replan
       only, never a prose ruling or a validation retry. Any other line is
