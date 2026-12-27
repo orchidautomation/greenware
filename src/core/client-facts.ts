@@ -65,6 +65,16 @@ export const madeFrom = (section: SheetSection, data: unknown): SheetSection => 
 /** The section with other words, still holding the data it was made from. */
 export const reworded = (section: SheetSection, over: Partial<SheetSection>): SheetSection => madeFrom({ ...section, ...over }, section[MADE_FROM]);
 
+/** What a person's words would save, worked out before the yes, for words that don't say all of it themselves. */
+export interface ReadBack {
+  /** What saving it would mean, in plain lines a person can say yes to. */
+  lines: string[];
+  /** The corrections that save exactly that, by fact key: the words to send with the yes. */
+  say: Record<string, string>;
+  /** What `accept` gets as `corrections.expect` in place of the section's hash, when the part tells this reading apart itself. */
+  expect?: string;
+}
+
 export interface ClientPart {
   id: SheetSection["id"];
   /** Reads the client's Clay with free, read-only calls. Returns what it couldn't read, in plain words. */
@@ -74,9 +84,19 @@ export interface ClientPart {
   /**
    * Records a person's yes, with their corrections by fact key. Throws on a key it doesn't have. `shown` is the section
    * exactly as it was on the page the person approved: a part saves nothing that isn't in it, and saves it from the data
-   * the section was made from (`MADE_FROM`).
+   * the section was made from (`MADE_FROM`). A part whose section has none is handed the yes only while its section still
+   * has the hash that was shown. `preview`: nothing of the client's is saved, this is the copy a person is shown first, and
+   * it has no Clay login. What Clay says now is then what the page read (`shown`); only the yes itself asks Clay again.
    */
-  accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string, shown?: SheetSection): void;
+  accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string, shown?: SheetSection, preview?: boolean): void;
+  /**
+   * What these corrections would save, when the words alone don't say it (a count Clay has to make, a name that was
+   * guessed at). Null when they do. The sheet shows it and takes the yes afterwards. It saves nothing a play reads, may
+   * make free reads the first time, and answers the same words on the same page with the same reading and no call.
+   */
+  readBack?(f: Factory, clientId: string, corrections: Record<string, string>, shown: SheetSection): ReadBack | null;
+  /** Its lines hold names or addresses of people (the client's reps): the page shows them, and no file a person commits keeps them. */
+  private?: true;
   /**
    * Fact keys whose correction makes everything read so far out of date (which deals are new business). The sheet hands
    * such a correction over alone, collects this part and those after it again, and shows the new page; nothing is

@@ -1,4 +1,4 @@
-import { type ClientSheet, collectSheet, approveSheet, buildSheet, parseCorrections, previewSheet, recordShown, type SheetChange, type SheetGap, type SheetOutcome } from "../core/client-sheet.ts";
+import { type ClientSheet, collectSheet, approveSheet, buildSheet, parseCorrections, previewSheet, readCorrections, recordShown, type SheetChange, type SheetRead, type SheetGap, type SheetOutcome } from "../core/client-sheet.ts";
 import type { ClientPart, SheetFact } from "../core/client-facts.ts";
 import { type Factory, FactoryError } from "../core/factory.ts";
 import { gateBStandardsProblem } from "../core/gates.ts";
@@ -151,6 +151,11 @@ export function changeLines(changes: readonly SheetChange[], width = termWidth()
   return changes.flatMap((c) => [`  ${c.key}`, ...said("was:", c.before).map(dim), ...said("now:", c.after)]);
 }
 
+/** What somebody's words would save, whole, before they are asked for the yes. */
+function readLines(reads: readonly SheetRead[], width: number): string[] {
+  return reads.flatMap((x) => ["", `  ${x.keys.join(", ")}`, ...x.lines.flatMap((l) => wrap(oneLine(l), width, "    "))]);
+}
+
 /** Show the page, reading first what nobody has read yet or what failed the last time. `again`: read everything. */
 export async function showSheet(f: Factory, client: string, { parts, again = false }: { parts?: readonly ClientPart[]; again?: boolean } = {}): Promise<ClientSheet> {
   await collectSheet(f, client, { parts, onlyMissing: !again });
@@ -233,6 +238,19 @@ export async function approve(f: Factory, client: string, a: { expect: string; c
       next: again(sheet.hash, outcome.kept),
     };
   }
+  if (outcome.kind === "read") {
+    if (outcome.hash !== outcome.sheet.hash) recordShown(f, outcome.sheet, outcome.hash);
+    return {
+      outcome,
+      lines: [
+        ...wrap(outcome.again ? "Nothing is saved: this isn't what you read. Your words would save this:" : "Nothing is saved yet. Your words would save this:", width).map((l) => yellow(l)),
+        ...readLines(outcome.reads, width),
+        "",
+        ...wrap("If that is right, this approves the whole sheet with it:", width),
+      ],
+      next: again(outcome.hash, outcome.corrections),
+    };
+  }
   recordShown(f, outcome.sheet);
   const { sheet, changes } = outcome;
   const by = sheet.approved?.current ? `Nothing was approved again: ${sheet.approved.by} approved ${client}'s sheet on ${day(sheet.approved.at)}.` : null;
@@ -269,9 +287,15 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
       }
     }
   };
-  /** Everything the corrections would change, as it will read: shown before the yes. */
+  /** Everything the corrections would change, as it will read: shown before the yes, which is then a yes to exactly that. */
+  let code = sheet.hash;
   const showSaved = () => {
+    code = sheet.hash;
     if (!corrections.length) return;
+    const read = readCorrections(f, client, corrections, parts);
+    [corrections, code] = [read.corrections, read.hash];
+    if (code !== sheet.hash) recordShown(f, sheet, code);
+    if (read.reads.length) say(["Your words would save this:", ...readLines(read.reads, width), ""]);
     const o = previewSheet(f, client, { expect: sheet.hash, corrections, parts });
     if (o.kind === "approved") say([`On Enter this will be saved${o.same.length ? ` (${o.same.join(", ")} already ${o.same.length === 1 ? "says" : "say"} that)` : ""}:`, ...changeLines([...o.corrected, ...o.moved], width)]);
     if (o.kind === "reread") say([...wrap(`On Enter ${o.saved.join(", ")} will be saved and ${client} read again with it, before anything else is approved.`, width), ...(o.kept.length ? wrap(`Waiting for that: ${o.kept.join(", ")}`, width) : [])]);
@@ -279,7 +303,7 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
   for (;;) {
     const typed = (await ask(`Press Enter to approve${corrections.length ? ` with ${count(corrections.length, "correction")}` : ""}, or fix a line (<line>=<what is right>) › `))?.trim();
     if (typed === undefined || /^(?:n|no|stop|q|quit)$/i.test(typed)) {
-      if (corrections.length) log(nextCommand(approveCommand(client, sheet.hash, corrections)));
+      if (corrections.length) log(nextCommand(approveCommand(client, code, corrections)));
       return false;
     }
     if (typed && !/^(?:y|yes|ok)$/i.test(typed)) {
@@ -288,11 +312,11 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
       continue;
     }
     try {
-      const { outcome, lines } = await approve(f, client, { expect: sheet.hash, corrections, parts, width });
+      const { outcome, lines } = await approve(f, client, { expect: code, corrections, parts, width });
       say(lines);
       if (outcome.kind === "approved") return true;
       sheet = outcome.sheet;
-      keepGood(outcome.kind === "reread" ? outcome.kept : corrections);
+      keepGood(outcome.kind === "reread" ? outcome.kept : outcome.kind === "read" ? outcome.corrections : corrections);
     } catch (e) {
       // Taken a moment ago and refused now: keep what still can be, and show it before asking for the yes again.
       log(yellow(`  ${(e as Error).message}`));

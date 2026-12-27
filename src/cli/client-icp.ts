@@ -95,8 +95,7 @@ function show(f: Factory, cid: string, d: IcpDecision, s: SheetSection, read: st
     console.log(d.options.length > 1 ? `Option 1:  ${d.accept}` : `To approve:  ${d.accept}`);
     d.options.slice(1).forEach((o, i) => console.log(`Option ${i + 2}:  ${chooseCommand(cid, d.hash, o)}`));
   } else if (d.state === "proposed" || d.options.length) d.options.filter((o) => !o.recommended).forEach((o) => console.log(`${o.label}:  ${chooseCommand(cid, d.hash, o)}`));
-  // Types can hold commas and spaces, so one is quoted for the shell as it is.
-  if (d.nameTypes) console.log(`To name the new-business deal types (${d.nameTypes.slice(0, 6).map((x) => `"${printable(x)}"`).join(", ")}):  gw client icp ${cid} --accept --expect ${d.hash} --set ${shellArg(`deal_type=${d.nameTypes[0]!}`)}`);
+  if (d.nameTypes) console.log(`To say which deal types are new business (${d.nameTypes.slice(0, 6).map((x) => `"${printable(x)}"`).join(", ")}), correct fields.new_business on the client sheet:  gw client sheet ${cid}`);
   const counts = d.state !== "confirmed" && !details;
   if (d.state !== "confirmed" && !d.restated && !d.nameTypes) console.log(`${d.accept || d.options.length ? "To correct a part and see what that saves" : "To give the profile yourself"}:  gw client icp ${cid} --set ${d.accept || d.options.length ? "size=50-1,000" : shellArg("rule=50-1,000 employees in the United States")}`);
   console.log(dim(counts ? "Every count behind this:" : "To read the deals again:"));
@@ -146,7 +145,7 @@ export async function icpCommand(f: Factory, cid: string, p: Parsed, io: Io): Pr
   const set = corrections(p.list("set"));
   const accepting = p.bool("accept");
   const expect = p.str("expect");
-  if ("deal_type" in set && !accepting) throw new UsageError("--set deal_type changes every count, so it needs --accept");
+  if ("deal_type" in set) throw new UsageError(`which deals are new business is a line of the client sheet: correct fields.new_business there. gw client sheet ${cid} prints it with the command`);
   if (expect !== undefined && !accepting) throw new UsageError("--expect names the profile you approve, so it needs --accept");
   if ("expect" in set) throw new UsageError("--expect is a flag of its own: --accept --expect <hash>");
   if (accepting && p.bool("refresh")) throw new UsageError("--refresh reads new counts to look at first: run it alone, then --accept");
@@ -167,16 +166,14 @@ export async function icpCommand(f: Factory, cid: string, p: Parsed, io: Io): Pr
   }
   if (accepting) {
     icpPart.accept(f, cid, { ...set, ...(expect === undefined ? {} : { expect }) }, process.env.USER ?? "human");
-    // New deal types change every count: read again and show them, for a yes that rests on them.
-    if (set.deal_type !== undefined) failed = await collect();
-    else if (!io.json) {
+    if (!io.json) {
       showSaved(f, cid);
       return 0;
     }
   } else {
     const now = icpDecision(f, cid);
     if (p.bool("refresh") || !now) failed = await collect();
-    else if (now.restated) failed = await collect(", because the stated profile changed");
+    else if (now.restated) failed = await collect(", because what it rests on changed");
   }
   const s = icpPart.section(f, cid);
   const d = icpDecision(f, cid);

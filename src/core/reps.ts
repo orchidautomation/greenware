@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { type ClayCallResult, clayxReads } from "../clay/clayx.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import type { ClientPart, SheetFact, SheetSection } from "./client-facts.ts";
+import type { ClientPart, ReadBack, SheetFact, SheetSection } from "./client-facts.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeAtomic } from "./fsutil.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
@@ -456,4 +456,11 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
   saveReps(f, clientId, [...proposedReps(r).filter((p) => !(p.ownerId in corrections)), ...said.map((x) => x.rep)], by);
 }
 
-export const repsPart: ClientPart = { id: "reps", collect, section, accept };
+/** For the sheet: what words that don't say all of it would save. The full words save exactly that, so they are what the yes sends. */
+function readBack(_f: Factory, _clientId: string, corrections: Record<string, string>): ReadBack | null {
+  const said = Object.entries(corrections).filter(([, v]) => v.trim().toLowerCase() !== HOLD_FOR_NOW).map(([key, v]) => ({ key, rep: readRep(key, v), words: v }));
+  const unsaid = said.filter((x) => !saysInFull(x.rep, x.words));
+  return unsaid.length ? { lines: unsaid.map((x) => readsAs([x.rep])), say: { ...corrections, ...Object.fromEntries(unsaid.map((x) => [x.key, repWords(x.rep)])) } } : null;
+}
+
+export const repsPart: ClientPart = { id: "reps", collect, section, accept, readBack, private: true };

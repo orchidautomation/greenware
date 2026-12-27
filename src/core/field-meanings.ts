@@ -168,7 +168,9 @@ const NEGATED = /\b(?:not|non|never|no|un|without|isn t|wasn t)\b/;
 const LOST = /\b(?:lost|disqualified|unqualified|not won|never won)\b/;
 /** A stage named as won. "Not Won" and "Closed Lost - Competitor Won" aren't. */
 const isWonName = (s: string) => /\bwon\b/.test(s) && !LOST.test(s) && !NEGATED.test(s);
-const isNewBusiness = (s: string) => /\bnew (?:business|logo|customer|biz|client)\b|^new$/.test(s) && !NEGATED.test(s);
+/** The one place that says what a deal type's name means: the ideal customer check counts by what this section ends up with. */
+const RENEWAL = /renew|expan|up ?sell|cross ?sell|add ?on|existing|upgrade|downgrade|extension|amend|churn|contraction/;
+const isNewBusiness = (s: string) => /\bnew\b|newbusiness|newlogo|acquisition/.test(s) && !RENEWAL.test(s) && !NEGATED.test(s);
 const CUSTOMER = /\b(?:customer|client|active|current)\b/;
 const NOT_CUSTOMER = /\b(?:former|past|previous|churned|churn|ex|non|not|no|prospect|inactive|lost|never)\b/;
 const isBlocked = (s: string) => /^(?:yes|true|1|y|dnc)$|^(?:do not|don t|never) (?:contact|email|call|mail)\b|^(?:opted out|opt out|unsubscribed)\b/.test(s);
@@ -270,7 +272,10 @@ export async function collectFieldMeanings(f: Factory, client: ClientConfig): Pr
   const plain = (re: RegExp) => deals.filter((x) => /^(?:text|select|single_select|unknown)$/.test(x.dataType) && named(x, re));
   const best = (list: Values[], is: (s: string) => boolean) => list.find((x) => x.seen.some((v) => is(terms(v.value)))) ?? list.find((x) => x.seen.length) ?? list[0];
   const stages = await values(plain(/\bstage\b/).slice(0, 4).map((field) => ({ entityType: "deals" as const, field })));
-  const types = await values(plain(/\b(?:record|deal|opportunity) type\b|^type$/).slice(0, 4).map((field) => ({ entityType: "deals" as const, field })));
+  // A field somebody mapped as the deal type answers before one that is only called so.
+  const concepts = conceptFields(readSource(f, client.id));
+  const mapped = ["deal_type", "opportunity_type"].flatMap((c) => { const e = concepts[c]; return isMapped(e) && e.entityType === "deals" ? deals.filter((x) => x.id === e.id) : []; });
+  const types = await values((mapped.length ? mapped.slice(0, 1) : plain(/\b(?:record|deal|opportunity) type\b|^type$|^dealtype$/).slice(0, 4)).map((field) => ({ entityType: "deals" as const, field })));
   const stage = best(stages, isWonName);
   const type = best(types, isNewBusiness);
   if (fields.deals && !stage && !problems.some((p) => p.includes("deals field"))) problems.push("which deals are won: the workspace has no deal stage field");
@@ -335,8 +340,8 @@ export async function collectFieldMeanings(f: Factory, client: ClientConfig): Pr
     if (unclear.length) meanings.closed_unclear = { ...meaning(stage, unclear), ask: unclearAsk(stage.seen, unclear) };
     if (open.length && won.length) meanings.open_deal = meaning(stage, open.map((v) => v.value));
   }
-  if (type && type.seen.length > 1) {
-    const picked = type.seen.filter((v) => isNewBusiness(terms(v.value))).map((v) => v.value);
+  const picked = type?.seen.filter((v) => isNewBusiness(terms(v.value))).map((v) => v.value) ?? [];
+  if (type && (type.seen.length > 1 || picked.length)) {
     meanings.new_business = { ...meaning(type, picked), ...(picked.length ? {} : { problem: unread(type, "new business") }) };
   }
 
@@ -645,6 +650,17 @@ function fieldsSection(f: Factory, clientId: string): SheetSection | null {
   return facts.length ? madeFrom({ id: "fields", title: "What the client's fields mean", facts, hash: factsHash(facts) }, source) : null;
 }
 
+/**
+ * Which deals are new business, as the page has it now: what a person approved, or the guess a yes would save. Null when
+ * nothing says. The ideal customer check counts by this and keeps no list of its own.
+ */
+export function newBusiness(f: Factory, clientId: string): Pick<Meaning, "entityType" | "field" | "values" | "seen"> | null {
+  const line = fieldLines(readSource(f, clientId)).find((x) => x.key === "new_business");
+  return line?.base ?? null;
+}
+/** Whether the deal types were ever read here. */
+export const meaningsRead = (f: Factory, clientId: string): boolean => loadReading(f, clientId) !== null || loadMeanings(f, clientId) !== null;
+
 /** What `fields.yaml` says now about a concept, for the file plays read: the map wins over the page it was approved on. Null when it says nothing. */
 export function conceptSays(f: Factory, clientId: string, key: string): string | null {
   const e = loadFieldMap(f, clientId)[key];
@@ -707,7 +723,9 @@ function fieldNamed(typed: string): { entity?: FieldEntity; value: string } {
 const meant = (m: Meanings) => Object.entries(m).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, v.entityType, v.field.id, [...v.values].sort(), v.seen.map((x) => x.value).sort(), k === "open_deal" ? v.values.filter((x) => isWon(v, x)).sort() : []]);
 
 /** Another field for one of these changes which values were read at all, so the page is read again before it is approved. */
-const REREADS = Object.values(MEANT_BY);
+const REFIELDS = Object.values(MEANT_BY);
+/** And which deals are new business changes every count behind the ideal customer check. */
+const REREADS = [...REFIELDS, "new_business"];
 
 function acceptFields(f: Factory, clientId: string, corrections: Record<string, string>, by: string, page?: SheetSection): void {
   const section = page ?? fieldsSection(f, clientId);
@@ -717,9 +735,10 @@ function acceptFields(f: Factory, clientId: string, corrections: Record<string, 
   const source = section[MADE_FROM] as Source;
   const lines = fieldLines(source).filter((x) => section.facts.some((y) => y.key === x.key));
   withClientLock(f, clientId, () => {
-    // A field to read again is recorded alone: nothing else on the page is approved with it.
+    // A line to read again by is recorded alone: nothing else on the page is approved with it.
     const reread = Object.keys(corrections).some((k) => REREADS.includes(k));
-    const next = reread ? {} : approvedMeanings(lines, corrections);
+    const own = corrections.new_business === undefined ? {} : approvedMeanings(lines.filter((x) => x.key === "new_business"), { new_business: corrections.new_business });
+    const next = reread ? { ...loadMeanings(f, clientId), ...own } : approvedMeanings(lines, corrections);
     for (const [key, typed] of Object.entries(corrections)) {
       if (isMeaning(key)) continue;
       const was = conceptFields(source)[key];
@@ -730,10 +749,10 @@ function acceptFields(f: Factory, clientId: string, corrections: Record<string, 
         ambiguous: (entities) => `"${value}" is a field of ${entities.join(" and ")}; say which: ${entities.map((e) => `--correct "fields.${key}=${e}: ${value}"`).join(" or ")}`,
       });
     }
-    if (reread) return;
     // Only fields the page showed as there: one Clay no longer has is a gap on it, and stays undecided.
-    if (existsSync(path(f, clientId, "fields.proposed.yaml"))) resolveFieldProposal(f, clientId, "accept", { shown: source.proposed, only: (concept) => lines.some((x) => x.key === concept && x.state !== "gap") });
+    if (!reread && existsSync(path(f, clientId, "fields.proposed.yaml"))) resolveFieldProposal(f, clientId, "accept", { shown: source.proposed, only: (concept) => lines.some((x) => x.key === concept && x.state !== "gap") });
     const file = loadFile(f, clientId);
+    if (reread && !Object.keys(own).length) return;
     if (!Bun.deepEquals(meant(next), meant(file?.versions.at(-1)?.meanings ?? {}))) {
       const wrote = { versions: [...(file?.versions ?? []), { at: nowIso(), by, meanings: next }] };
       writeJson(path(f, clientId, MEANINGS_FILE), wrote);
