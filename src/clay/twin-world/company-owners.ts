@@ -4,7 +4,7 @@ import { type Deal, SMALL, type TwinWorld } from "../twin-records.ts";
  * The small workspace as a client has it whose deals say nothing of who owns them (`GW_TWIN_WORKSPACE=company-owners`,
  * ORCHID-793): the deals hold only Clay's own fields, each company has its owner's CRM ID, and no Clay user is linked to
  * the CRM. One owner has about 96% of the companies, as a CRM's default owner does; fifty others share the rest, and
- * three have none. Four people have two companies each: two of them companies of different owners. That is the shape a real workspace with Salesforce connected had. ASSUMED: the ids of the deal fields that
+ * three have none. Four people have two companies each, two of them companies of different owners, and one person has none. That is the shape a real workspace with Salesforce connected had. ASSUMED: the ids of the deal fields that
  * the small workspace doesn't list.
  */
 export const COMPANY_OWNERS = "company-owners";
@@ -32,6 +32,9 @@ const PEOPLE = [
   { id: 107, at: "northwind.example", also: 1_049, name: ["Kofi", "Mensah"], title: "Chief of Staff" },
 ] as const;
 
+/** Somebody Clay has no company for. */
+const ALONE = { id: 108, fields: { first_name: "Lena", last_name: "Brandt", email: null, job_title: "Consultant", company_domain: null, country: "United States" } };
+
 /** The client's saved audience (audseg_closedwon45d): the two companies with a won deal, Riley's and Sam's. Its recording in the small workspace has no condition. */
 export const SOURCE_FILTER = { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "is_won", dataPath: ["opportunity", "field", "is_won"], operator: "True", entityType: "CUSTOM" }] };
 
@@ -50,7 +53,7 @@ function build(): TwinWorld {
   };
   return {
     ...SMALL,
-    records: { companies, people: [...SMALL.records.people, ...PEOPLE.map(({ id, at, name: [first, last], title }) => ({ id, fields: { first_name: first, last_name: last, email: `${first.toLowerCase()}@${at}`, job_title: title, company_domain: at, country: "United States" } }))] },
+    records: { companies, people: [...SMALL.records.people, ...PEOPLE.map(({ id, at, name: [first, last], title }) => ({ id, fields: { first_name: first, last_name: last, email: `${first.toLowerCase()}@${at}`, job_title: title, company_domain: at, country: "United States" } })), ALONE] },
     alsoAt: Object.fromEntries(PEOPLE.map((x) => [x.id, [x.also]])),
     dealFields: [
       { id: "deal_name", name: "Deal Name", dataType: "text" },

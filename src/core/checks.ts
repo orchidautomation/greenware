@@ -17,7 +17,7 @@ import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
-import { onRepList, repsGraphErrors } from "./play-reps.ts";
+import { onRepList, repsGraphErrors, twoCompaniesCheck } from "./play-reps.ts";
 import { draftSends, planned } from "./send-to.ts";
 import { draftFacts } from "./draft-reach.ts";
 import { type LedgerCall, personRowIds, readLedger, resolveCallCommand } from "./ledger.ts";
@@ -1051,7 +1051,7 @@ function publishPlay(f: Factory, play: PlayState): PublishResult {
       : "";
     writeAtomic(
       join(dir, "ops.md"),
-      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n${keptSignals(f, play).map((x) => `- Signal it listens to, kept by a person in place of the plan's own: ${x}\n`).join("")}- Measured credits per run: ${measuredLine(f, play)}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${notes?.lines.length ? `\n## Not all of it runs\n\n${notes.lines.map((l) => `- ${l}`).join("\n")}\n` : ""}${notes?.unsure ? `\n## What Greenware couldn't check\n\n${notes.unsure.map((l) => `- ${l}`).join("\n")}\n` : ""}${firstLiveCheck(f, play, confirmed.url ?? `workflow ${snap.workflowId} in Clay`, `gw clay --client ${play.client} workflows runs list ${snap.workflowId}`)}${stillLive(approval)}`,
+      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n${keptSignals(f, play).map((x) => `- Signal it listens to, kept by a person in place of the plan's own: ${x}\n`).join("")}- Measured credits per run: ${measuredLine(f, play)}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${notes?.lines.length ? `\n## Not all of it runs\n\n${notes.lines.map((l) => `- ${l}`).join("\n")}\n` : ""}${notes?.unsure ? `\n## What Greenware couldn't check\n\n${notes.unsure.map((l) => `- ${l}`).join("\n")}\n` : ""}${firstLiveCheck(f, play, confirmed.url ?? `workflow ${snap.workflowId} in Clay`, `gw clay --client ${play.client} workflows runs list ${snap.workflowId}`)}${twoCompaniesCheck(f, play)}${stillLive(approval)}`,
     );
     settleSeenLive(f, play, confirmed.publishedSnapshotId ?? "?");
     // The functions this workflow calls, as Gate B approved them: gw check warns when one changes (ORCHID-294).

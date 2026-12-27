@@ -301,6 +301,11 @@ def _owners(value):
     key = _key(value)
     return [key] if key else []
 
+def _is_id(key):
+    """Whether it can be an owner's ID. Clay's own ID of a company is a number, which no owner has where the list has none, and a record is no ID at all."""
+    number = key.isdigit() and REPS and not any(x.isdigit() for x in REPS)
+    return key.replace("_", "").replace("-", "").isalnum() and not number
+
 def _active(answer, key):
     """True or False when the CRM's answer says so of this very person, else None."""
     said, rest = [], [answer]
@@ -325,9 +330,19 @@ def _get(context, name):
 
 # look_up is never empty: with nobody to ask about it is an ID that matches nobody, so the lookup finds nothing and doesn't fail.
 def handler(context):
-    owners = _owners(_get(context, "owner_id"))
-    key = owners[0] if len(owners) == 1 else ""
-    to, email, name, before, reason = REPS.get(key) or ("", "", "", "", "held: owner " + key + " isn't on the client's rep list" if key else "held: this person's companies have different owners: " + ", ".join(owners) if owners else "held: this record has no owner")
+    given = _get(context, "owner_id")
+    owners = _owners(given)
+    odd = [x for x in owners if not _is_id(x)]
+    key = owners[0] if len(owners) == 1 and not odd else ""
+    if odd:
+        nobody = "held: this step got " + (odd[0] if odd[0].isalnum() and len(odd[0]) <= 18 else "a value") + ", which isn't an owner ID"
+    elif owners:
+        nobody = "held: owner " + key + " isn't on the client's rep list" if key else "held: this person's companies have different owners: " + ", ".join(owners)
+    elif isinstance(given, (list, tuple)):
+        nobody = "held: this person's companies have no owner" if given else "held: no owner was read for this person: no company in Clay, or one that couldn't be read"
+    else:
+        nobody = "held: this record has no owner"
+    to, email, name, before, reason = REPS.get(key) or ("", "", "", "", nobody)
     answer = _get(context, "crm")
     if to and CRM and answer is None:
         reason = "not decided yet: ask the CRM about owner " + to

@@ -176,19 +176,25 @@ function scopeOf(entity: EntityType, fieldsOf: FieldsOf): Scope {
 const ACCOUNT_FIELD = /^account\.(\w+)$/;
 
 const NO_COMPANY: TwinRecord = { id: 0, fields: {} };
-/**
- * The companies a person (by its domain, and `alsoAt`) or the one a deal (by its id) is linked to. ASSUMED: one linked to no
- * company reads every company field as blank, and where two companies share a domain a person belongs to the older record.
- */
-function companiesOf(r: TwinRecord): TwinRecord[] {
-  const { companyId } = r as Partial<Deal>;
-  const own = RECORDS.companies.find((c) => (companyId === undefined ? c.fields.domain !== null && c.fields.domain === r.fields.company_domain : c.id === companyId));
-  const more = companyId === undefined ? (world.alsoAt?.[r.id] ?? []).flatMap((id) => RECORDS.companies.filter((c) => c.id === id)) : [];
-  const all = own ? [own, ...more] : more;
-  return all.length ? all : [NO_COMPANY];
+/** The companies a person is linked to: by its domain, and `alsoAt`. ASSUMED: where two companies share a domain, a person belongs to the older record. */
+export function companiesOf(person: TwinRecord): TwinRecord[] {
+  const own = RECORDS.companies.find((c) => c.fields.domain !== null && c.fields.domain === person.fields.company_domain);
+  return [...(own ? [own] : []), ...(world.alsoAt?.[person.id] ?? []).flatMap((id) => RECORDS.companies.filter((c) => c.id === id))];
 }
-/** A test of a record's company holds when any of its companies meets it, as Clay's does (seen in a people filter, 2026-12-27). */
-const ofAnyCompany = (test: (r: TwinRecord & { company: TwinRecord }) => boolean | null): Test => (r) => settle(companiesOf(r).map((company) => () => test({ ...r, company })), r, true);
+/** A record with the one company its conditions are judged on: null for a person who has none. */
+type Linked = TwinRecord & { company?: TwinRecord | null };
+/**
+ * A test of a record's company holds when any of its companies meets it, and what an And group asks holds of one and the same
+ * company. A person without a company meets no such condition, Empty included. All three were seen in people filters on real
+ * Clay on 2026-12-27. ASSUMED: the query language does the same, and a deal without a company reads its fields as blank.
+ */
+const onOneCompany = (test: Test): Test => (r) => {
+  if ("company" in r) return test(r);
+  const { companyId } = r as Partial<Deal>;
+  const all = companyId === undefined ? companiesOf(r) : [RECORDS.companies.find((c) => c.id === companyId) ?? NO_COMPANY];
+  return settle((all.length ? all : [null]).map((company) => () => test({ ...r, company } as Linked)), r, true);
+};
+const ofAnyCompany = (test: (r: TwinRecord & { company: TwinRecord }) => boolean | null): Test => onOneCompany((r) => { const { company } = r as Linked; return company ? test({ ...r, company }) : false; });
 
 /** Refuses a field the workspace doesn't have, by name: a search on one is an error, never a count of 0 or of everything. */
 function assertField(scope: Scope, id: string): void {
@@ -397,6 +403,8 @@ function compileWhere(text: string, root: Scope): Test {
     return { date: anchor - Number(count) * DAY };
   };
 
+  /** Whether the comparison being read names a field of the linked company. */
+  let asksCompany = false;
   const operand = (): Operand => {
     const t = tokens[at++];
     if (!t) throw new InvalidScope("the query ends where a value was expected");
@@ -410,6 +418,7 @@ function compileWhere(text: string, root: Scope): Test {
     const linked = scope.account && peek()?.text !== "(" ? ACCOUNT_FIELD.exec(t.text)?.[1] : undefined;
     if (linked) {
       assertField(scope.account!, linked);
+      asksCompany = true;
       return { field: linked, ofAccount: true };
     }
     if (t.text.includes(".") || peek()?.text === "(") throw new UnmodelledScope(`"${t.text}" on ${scope.label} (across records it models opportunities.exists(…), activities.exists(…) and signals.<type>.exists(…) on companies, and account.<field> on people and opportunities)`);
@@ -481,8 +490,9 @@ function compileWhere(text: string, root: Scope): Test {
   const comparison = (): Test => {
     if (scope.label === "opportunities" && !(scope.account && ACCOUNT_FIELD.test(peek()?.text ?? ""))) return dealComparison();
     if (scope.label === "activities" || scope.label === "signals") return eventComparison();
+    asksCompany = false;
     const test = recordComparison();
-    return scope.account ? ofAnyCompany(test) : test;
+    return asksCompany ? ofAnyCompany(test) : test;
   };
   const recordComparison = (): Test => {
     const read = (o: Operand) => (record: TwinRecord & { company?: TwinRecord }): Value => {
@@ -583,7 +593,8 @@ function compileWhere(text: string, root: Scope): Test {
       at++;
       parts.push(unary());
     }
-    return (r) => settle(parts, r, false);
+    const all: Test = (r) => settle(parts, r, false);
+    return scope.account && parts.length > 1 ? onOneCompany(all) : all;
   };
   const or = (): Test => {
     const parts = [and()];
@@ -717,7 +728,8 @@ function filterTest(node: unknown, entity: EntityType, scope: Scope): Test {
     // One And group's deal leaves match one deal, as one opportunities.exists(…) does; an Or is met by any one of them.
     const dealTests = leaves.map(dealLeafTest);
     if (dealTests.length) tests.push(companyHasDeal((d) => settle(dealTests, d, or)));
-    return (r) => settle(tests, r, or);
+    const all: Test = (r) => settle(tests, r, or);
+    return scope.account && !or ? onOneCompany(all) : all;
   }
   if (n.type !== "BinOp") {
     if (n.type === "ColOp" && pathOf(n)[0] === "opportunity") throw new InvalidScope('a ColOp cannot collect "opportunity"; put the deal fields\' BinOps directly in the And group');

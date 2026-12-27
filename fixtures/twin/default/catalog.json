@@ -44,7 +44,8 @@
     { "packageId": "pkg_clay", "actionKey": "lookup-audiences-record", "displayName": "Look up record in Audiences", "category": "audiences",
       "inputParameters": [
         { "schemaVersion": 2, "name": "entity_type", "displayName": "Entity type", "type": "select", "required": true, "typeSettings": { "type": "select", "constant": true, "options": [ { "value": "companies", "displayName": "Companies" }, { "value": "people", "displayName": "People" } ] } },
-        { "schemaVersion": 2, "name": "domain", "displayName": "Domain", "type": "text", "required": true, "typeSettings": { "type": "text" } } ],
+        { "schemaVersion": 2, "name": "domain", "displayName": "Domain", "type": "text", "required": false, "typeSettings": { "type": "text" } },
+        { "schemaVersion": 2, "name": "id", "displayName": "Record ID", "description": "Clay's own ID of the record, in place of the domain.", "type": "text", "required": false, "typeSettings": { "type": "text" } } ],
       "outputParameters": [ { "outputPath": "found", "type": "boolean" }, { "outputPath": "record.fields", "type": "object" } ],
       "creditsPerRun": 0 },
     { "packageId": "pkg_clay", "actionKey": "upsert-audiences-record", "displayName": "Write to Audiences", "category": "audiences",

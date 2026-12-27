@@ -51,7 +51,7 @@ import { audienceText, heldAudienceLines, planAudiencesSinceGateA } from "./plan
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
 import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists, section } from "./validate.ts";
-import { keptRepsLine, leftSinceBuild, nothingHandedOff, ownerFieldMovedLine, ownersFromLine, ownerUnseenLine, repsChangedLine, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
+import { companiesGivenLine, keptRepsLine, leftSinceBuild, nothingHandedOff, ownerFieldMovedLine, ownersFromLine, ownerUnseenLine, repsChangedLine, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
 import { namedLines } from "./live-workflows.ts";
 import { sendLines } from "./send-to.ts";
 import { listTestText, nobodyCleared } from "./list-tests.ts";
@@ -504,6 +504,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
   const report = gateBReport(f, play, opened?.steps);
   const trusts = trustsListLine(f, play);
   const unseen = ownerUnseenLine(f, play);
+  const companies = companiesGivenLine(f, play);
   const fieldMoved = ownerFieldMovedLine(f, play);
   const got = play.deliverable === "workflow" ? whoGotRows(f, play) : null;
   // What was confirmed comes before everything else a person reads here (ORCHID-782); only a ledger that isn't whole comes first.
@@ -514,7 +515,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
   const listed = listedAfterGateA(f, play);
   const replan: ReviewLine[] = listed ? [{ text: `Can't be published as planned: the plan compares with a list. To plan it again: ${listed.command}`, tone: "bad" }] : [];
   const gotLine: ReviewLine[] = got ? [{ text: got.text, ...(got.tone ? { tone: got.tone } : {}) }] : [];
-  return [...plainLines([...ledger, ...(fieldMoved ? [{ text: fieldMoved, tone: "bad" as const }] : []), ...confirmed, ...(got?.tone === "bad" ? gotLine : []), ...late, ...replan, ...(got?.tone === "bad" ? [] : gotLine), ...owedLines(f, play), ...laterLines(f, play), ...named("B"), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), ...(unseen ? [{ text: unseen, tone: "warn" as const }] : []), target, ...cost, ...optOutListLines(f, play, "B"), ...sendLines(f, play, "B"), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
+  return [...plainLines([...ledger, ...(fieldMoved ? [{ text: fieldMoved, tone: "bad" as const }] : []), ...confirmed, ...(got?.tone === "bad" ? gotLine : []), ...late, ...replan, ...(got?.tone === "bad" ? [] : gotLine), ...owedLines(f, play), ...laterLines(f, play), ...named("B"), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), ...(unseen ? [{ text: unseen, tone: "warn" as const }] : []), ...(companies ? [companies] : []), target, ...cost, ...optOutListLines(f, play, "B"), ...sendLines(f, play, "B"), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
 }
 
 /** That the client's rep list changed after this play was built, and which files stay out of git because they name a rep, for Gate B and wherever a published play is shown. */

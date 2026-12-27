@@ -1276,7 +1276,7 @@ export class ClayTwin {
     if (!this.followsGraph()) return;
     // ASSUMED: a test-data run's batch id. Its form is recorded only for a CSV upload ("csv_upload:job_1").
     const batchId = `test_data:${runs[0]?.id ?? ""}`;
-    const input = (run: z.infer<typeof Run>) => triggerOutput(trigger.testRows.find((r) => r.id === run.rowId)!);
+    const input = (run: z.infer<typeof Run>) => triggerOutput(trigger.testRows.find((r) => r.id === run.rowId)!, trigger.settings.entityType === "CONTACT" ? "people" : "companies");
     for (const run of runs) Object.assign(run, { triggerId: trigger.id, batchId });
     const started = runs.filter((run) => run.status !== "failed");
     const ran = runGraph(this.world(s, w, { spent: 0 }), started.map((run) => ({ outputs: { [trigger.nodeId]: input(run) } })));

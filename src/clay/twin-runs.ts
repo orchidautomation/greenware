@@ -4,7 +4,7 @@ import { nodeFacts } from "../core/golive.ts";
 import { actionReach } from "./action-reach.ts";
 import { handoffAnswer } from "./twin-crm.ts";
 import { directoryAnswer } from "./twin-directory.ts";
-import { deals, type EntityType, RECORDS } from "./twin-records.ts";
+import { companiesOf, deals, type EntityType, RECORDS } from "./twin-records.ts";
 import { isObject, outputProblem, pick, resultSchema, schemaOf, simulate, simulatedId } from "./twin-simulate.ts";
 import { z } from "zod";
 
@@ -591,7 +591,9 @@ function tool(world: World, n: Node, c: Call): Outcome {
   if (action.actionKey === "lookup-audiences-record") {
     const entity: EntityType = /contact|people|person/i.test(String(c.inputs.entity_type ?? "")) ? "people" : "companies";
     const domain = String(c.inputs.domain ?? "").trim().toLowerCase();
-    const hits = domain ? RECORDS[entity].filter((r) => (entity === "people" ? r.fields.company_domain : r.fields.domain) === domain) : [];
+    const id = String(c.inputs.id ?? "").trim();
+    // ASSUMED: it takes a record's own ID, as Clay's guide says a write does (lookupFields|id). Its inputs aren't recorded.
+    const hits = id ? RECORDS[entity].filter((r) => String(r.id) === id) : domain ? RECORDS[entity].filter((r) => (entity === "people" ? r.fields.company_domain : r.fields.domain) === domain) : [];
     const records = hits.map((r) => ({ fields: { id: r.id, ...r.fields } }));
     // `found` and `record` are the catalog's outputs; `records[]` is where the mechanics reference (4.4) reads them.
     return done({ found: hits.length > 0, record: records[0] ?? null, records }, `read from this workspace's stored ${entity}`);
@@ -682,8 +684,16 @@ function workflowFunction(world: World, id: string, calls: Call[], depth: number
   });
 }
 
-/** What a trigger hands the first step. ASSUMED for a record row: its fields at `$` and again under `$.fields`, the two forms the mechanics reference reads. */
-export function triggerOutput(row: { inputs: Record<string, unknown>; record?: { id: number } }): Record<string, unknown> {
+/**
+ * What a trigger hands the first step. A person comes as `{ fields, accounts: [{ id }] }`, and each account's ID is Clay's own
+ * company record ID, with no owner and no domain (seen in real runs on 2026-12-27; some also gave `name`). ASSUMED: `accounts`
+ * holds all of a person's companies: every person seen had one there. ASSUMED for a company's row: its fields at `$` and again
+ * under `$.fields`, the two forms the mechanics reference reads.
+ */
+export function triggerOutput(row: { inputs: Record<string, unknown>; record?: { id: number } }, entity: EntityType = "companies"): Record<string, unknown> {
   if (!row.record || isObject(row.inputs.fields)) return { ...row.inputs };
+  const { id } = row.record;
+  const person = entity === "people" ? RECORDS.people.find((r) => r.id === id) : undefined;
+  if (entity === "people") return { fields: { id, ...row.inputs }, accounts: person ? companiesOf(person).map((c) => ({ id: c.id })) : [] };
   return { id: row.record.id, ...row.inputs, fields: { id: row.record.id, ...row.inputs } };
 }
