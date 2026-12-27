@@ -18,7 +18,7 @@ import { gatesPopup } from "../src/herdr/interactive.ts";
 import { runWatch } from "../src/herdr/watch.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { loadBoard } from "../src/tui/model.ts";
-import { factoryAtGateA, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { decideShown, factoryAtGateA, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -96,7 +96,7 @@ describe("no gate is approved while the client's ledger can't be read", () => {
           refused();
           fs.chmodSync(ledger(), 0o600);
         }
-        approve();
+        decideShown(t.f, P, { gate, decision: "approved", ...said });
         expect(loadApproval(t.f, P, gate)).toMatchObject({ decision: "approved" });
         if (gate === "A") await advance(t.f, P, { runner });
       }

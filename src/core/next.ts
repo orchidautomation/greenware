@@ -723,6 +723,17 @@ export const boundTo = (n: Next, hash: string | null | undefined): Next => ({
   ...(n.alternatives ? { alternatives: n.alternatives.map((a) => boundTo(a, hash)) } : {}),
 });
 
+/** A step printed where the gate's review isn't: `gw show` prints that review and the approval bound to it, so nobody is handed a yes to a list they weren't shown. */
+export function showFirst(n: Next): Next {
+  const unseen = (command: string | null) => (command && !command.includes(" --expect ") ? /^gw approve (\S+)/.exec(command)?.[1] : undefined);
+  const ref = unseen(n.command);
+  return {
+    ...n,
+    command: ref ? `gw show ${ref}` : n.command,
+    ...(n.alternatives ? { alternatives: n.alternatives.filter((a) => !unseen(a.command)) } : {}),
+  };
+}
+
 /** `next: <reason> → <command> · or <command> (<reason>)`, one line. */
 export function renderNext(n: Next): string {
   const head = n.command ? `${n.reason} → ${n.command}` : n.reason;

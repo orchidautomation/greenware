@@ -7,14 +7,17 @@ import { pauseArgs } from "../src/clay/live-pause.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { addResource } from "../src/clay/resources.ts";
 import { pauseCommand, pauseLines, previewLines, resumeCommand } from "../src/cli/pause.ts";
+import { advance } from "../src/core/engine.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { clientDir, type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
 import { loadPause, pausePath, provenPause } from "../src/core/pause-record.ts";
 import { type AlsoStarts, pausePlay, previewResume, resumePlay } from "../src/core/pause.ts";
-import { loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { checkClient } from "../src/core/check.ts";
 import { listInbox } from "../src/core/inbox.ts";
+import { acceptAllDefaults } from "../src/core/questions.ts";
 import { saveSuppressionList, suppressionListHash } from "../src/core/suppression.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, type TempFactory, tempFactory } from "./helpers.ts";
 import { addRuns, addWorkflow, clonePlay, editPublished, editTwin, publishedPlay, republishWith, sendStep, signSnapshot, twinState } from "./twin-post-publish.ts";
 
 // gw pause and gw resume (ORCHID-762), on the twin: a play is published once, and each test changes a copy of its factory.
@@ -660,3 +663,29 @@ test("gw resume starts nothing without a person's yes at a terminal", async () =
   expect(await run({ yes: false, tty: true, answer: "y" })).toMatchObject({ code: 0, out: expect.stringContaining("✓ Resumed acme/lookalikes, so it is sending again.") });
   expect(status(trigger)).toBe("live");
 });
+
+test("after a reboot, gw resume goes on with the interrupted Build and leaves the paused live play paused", async () => {
+  await pausePlay(f, ref);
+  const cut = createPlay(f, "acme", "lookalikes off last 45 days of closed-won", { id: "cut-off" });
+  const runner = new ScriptedRunner("lookalikes");
+  await advance(f, cut, { runner });
+  acceptAllDefaults(f, cut);
+  await advance(f, cut, { runner });
+  approveShown(f, cut);
+  // The machine went down during Build: the play says it runs, and no process has it.
+  savePlay(f, { ...loadPlay(f, cut), stage: "build", status: "running" });
+  const before = sent().length;
+
+  const env: Record<string, string | undefined> = { ...process.env, GW_HOME: f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_SCENARIO: "lookalikes", GW_NO_UPDATE_CHECK: "1" };
+  for (const k of ["GW_STAGE", "GW_PLAY", "GW_STAGE_PROOF"]) delete env[k];
+  const p = Bun.spawn([process.execPath, join(import.meta.dir, "..", "src", "cli", "main.ts"), "resume"], { env, stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  expect([code, err.includes("gw:")]).toEqual([0, false]);
+  expect(out).toContain("resuming acme/cut-off (Build): its run died");
+  expect(out.match(/^resuming /gm)).toHaveLength(1);
+  expect(loadPlay(f, cut)).toMatchObject({ stage: "gate_b", status: "gate" });
+  // Nothing asked Clay to start the live play again: only its name with gw resume does.
+  expect(status(trigger)).toBe("paused");
+  expect(sent()).toHaveLength(before);
+  expect(provenPause(f, ref)?.starts.map((x) => x.id)).toEqual([trigger]);
+}, 60_000);

@@ -33,7 +33,7 @@ gw show acme/lookalikes-01     # one play in full, ending with the next step
 ```txt
 acme/lookalikes-01  Gate A · gate · Gate A: review spec, contract and plan, then approve or reject · …
 …
-next: Gate A is the user's decision: show them spec.md, contract.json, plan.md, … → gw approve acme/lookalikes-01 --gate A · or gw reject acme/lookalikes-01 --gate A --comment "<their words>" …
+next: Gate A is your decision: review spec.md, contract.json, plan.md, … → gw show acme/lookalikes-01 · or gw reject acme/lookalikes-01 --gate A --comment "<their words>" …
 ```
 
 Read the status (the word after the stage) to know whose turn it is:
@@ -221,7 +221,7 @@ Gate A is where you approve the plan before anything is built:
 
 ```txt
 acme/lookalikes-01  Gate A · gate · Gate A: review spec, contract and plan, then approve or reject · requirements: 2 verified · 1 inferred · 1 guesses · 0 blocked · 2 assumed answers to check (gw show acme/lookalikes-01)
-next: Review plays/acme/lookalikes-01/plan.md, then: gw approve acme/lookalikes-01 --gate A
+next: Review plays/acme/lookalikes-01/plan.md, then: gw show acme/lookalikes-01
 ```
 
 Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming both hashes and the changed files; the board and the Herdr popup pass the hash of what they showed you. At Gate A the hash also covers the list below: a missing file, a risk or a saved audience can change while the plan stays the same. Approving Gate A without `--expect` works when that list has nothing for you to accept. At Gate B the hash also covers what Clay shows of the draft's steps, and [approving reads them again](#what-approving-gate-b-checks).
@@ -1030,7 +1030,7 @@ A stage reads the newest five files in `feedback/` (by modification time), and a
 
 ```txt
 acme/lookalikes-01  Gate B · gate · Gate B: approve publishing wf_twin1 at snapshot snap_twin17 · 1 assertion unverified
-next: Review plays/acme/lookalikes-01/verification.md, then: gw approve acme/lookalikes-01 --gate B --ack-no-standards
+next: Review plays/acme/lookalikes-01/verification.md, then: gw show acme/lookalikes-01
 ```
 
 `gw show acme/lookalikes-01` prints each assertion's verdict, evidence and rows from the engine's records (`verification.json`, `contract.json`), the audit from `audit.json`, the planned-vs-built graph diff Build recorded (a heading saying whether the draft builds the approved graph, then each difference it kept with its reason), the measured data and action credits per run, what the tests have spent against the limit (and how much of that is assumed, because Clay hasn't shown it), what runs you started yourself cost, on a line of their own because the limit leaves them out (`not counted: 600 credits in 1 other run of this workflow that no test call of the play started`), and any line where `verification.md` or `audit.md` says something else. Read those first, then the agents' write-ups in `verification.md` and `audit.md`. The board's `a` key opens the same review and asks you to type `approve`, then for [anything the gate still needs](#what-an-approval-can-ask-for); one key never approves. Then approve publishing that exact snapshot:
@@ -1184,7 +1184,7 @@ If that is what you want live: gw approve acme/lookalikes-01 --gate B --expect 3
 ```
 
 - **With `--expect <hash>`** only that review counts. The hash you read before doesn't work again while Clay shows something else.
-- **Without it** the approval is about the last review somebody opened with `gw show`, the popup or the board, or that a refusal printed. When nobody opened one, it is about the list the play reached Gate B with, and it is refused once, to show you the review, if that list held news: a step that began to send since it was tested, or something Clay gave no answer about. A script that runs `gw approve` with no hash still works while Clay shows the same. The answer then says which review the approval covered and when it was shown: `This approval covers the Gate B review shown at 2026-08-14 09:12 UTC, hash 3849f2a4…`. The play's `approvals/B.json` keeps both.
+- **Without it** the approval is about the last review somebody opened with `gw show`, the popup or the board, or that a refusal printed. When nobody opened one since the play reached Gate B, the first approval is refused once, in a terminal, a script and the popup alike: it prints the whole review and the command with its `--expect`. So a script that approves runs `gw show` first. The answer then says which review the approval covered and when it was shown: `This approval covers the Gate B review shown at 2026-08-14 09:12 UTC, hash 3849f2a4…`. The play's `approvals/B.json` keeps both.
 - **When Clay gives no answer**, Greenware asks again after a short wait, up to four times and for about 10 seconds in all. If there is still none, the review names the part it couldn't read and has a hash of its own. Approving it means you approve without knowing what that part does, so a Clay that stays silent never leaves a play stuck.
 
 [What to do when it is refused](/reference/troubleshooting#gate-b-nothing-was-approved-because-clay-shows-something-other-than-the-review).
@@ -1537,7 +1537,7 @@ left acme/lookalikes-01 (Clarify): waits for you
 left acme/tam-01 (Decompose): a person stopped it
 ```
 
-A play that runs on another computer sharing the factory is left while that computer's heartbeat is less than two minutes old. With a play named it is another command: `gw resume <client>/<play>` starts a live play again that you [paused](/guides/live-plays). Running `gw resume` again is harmless: a play that has moved on isn't picked up a second time. To have the machine do it by itself, see [Headless, cron and CI](/cookbook/headless-cron-and-ci).
+A play that runs on another computer sharing the factory is left while that computer's heartbeat is less than two minutes old. With a play named it is another command: `gw resume <client>/<play>` starts a live play again that you [paused](/guides/live-plays), so it is sending again. Without a name, `gw resume` never starts a paused live play, after a reboot either. Running `gw resume` again is harmless: a play that has moved on isn't picked up a second time. To have the machine do it by itself, see [Headless, cron and CI](/cookbook/headless-cron-and-ci).
 
 ### Stop
 

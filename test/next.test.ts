@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { nextFor } from "../src/cli/decide.ts";
-import { nextStep, renderNext } from "../src/core/next.ts";
+import { boundTo, nextStep, renderNext, showFirst } from "../src/core/next.ts";
 import { reportHash } from "../src/core/verify-evidence.ts";
 import { createPlay, loadPlay, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import type { PlayState, StageId } from "../src/core/schemas.ts";
@@ -210,4 +210,14 @@ test("renderNext is one line: reason → command, alternatives after · or", () 
   expect(renderNext({ action: "approve_gate", command: "gw approve a/b --gate A", needsHuman: true, reason: "R", alternatives: [{ action: "reject_gate", command: "gw reject a/b --gate A", needsHuman: true, reason: "changes" }] })).toBe(
     "next: R → gw approve a/b --gate A · or gw reject a/b --gate A (changes)",
   );
+});
+
+test("where the gate's review isn't shown, the next step is gw show: an approval stands only with the hash of what was shown", () => {
+  const reject = { action: "reject_gate", command: "gw reject a/b --gate B", needsHuman: true, reason: "changes" } as const;
+  const bare = { action: "approve_gate", command: 'gw approve a/b --gate B --ack-no-standards', needsHuman: true, reason: "R", alternatives: [reject, { ...reject, action: "approve_gate", command: "gw approve a/b --gate B --accept-unverified x" }] } as const;
+  expect(showFirst({ ...bare, alternatives: [...bare.alternatives] })).toEqual({ ...bare, command: "gw show a/b", alternatives: [reject] });
+  const seen = boundTo({ ...bare, alternatives: [reject] }, "abc");
+  expect(seen.command).toEndWith(" --expect abc");
+  expect(showFirst(seen)).toEqual(seen);
+  expect(showFirst({ ...reject })).toEqual(reject);
 });

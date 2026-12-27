@@ -161,6 +161,7 @@ gw stop acme/rule-01 --comment "AE team on offsite until Monday"                
 gw retry acme/rule-01                             # back at Gate A
 gw approve acme/rule-01 --gate A --comment "looks good" --waive-gold "practice run"
 gw reject acme/rule-01 --gate B --comment "Rep task due next business day, not same day"   # Build runs again, back to Gate B
+gw show acme/rule-01                              # read the new Gate B review
 gw approve acme/rule-01 --gate B --accept-unverified "practice run" --ack-no-standards
 ```
 
