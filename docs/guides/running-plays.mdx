@@ -1148,6 +1148,8 @@ It stopped at "Rank": 1 of the 3 real records that were run failed there (no own
 test runs on this draft, so it can't say how they ended.
 ```
 
+When no real record was tested at all, because every test was refused, the play first [goes back to Build once](/reference/troubleshooting#gate-b-greenware-runs-no-test-through-the-whole-draft) if Build can fix the cause. If it still can't be tested, Gate B says so in its opening, with the step and the reason.
+
 A step can be meant to stop: the plan says a failed lookup ends the run, so Verify feeds the step a failed lookup and declares that test. Greenware reads the run itself. The declaration holds only when the step stopped with the error Verify named, and the approved plan or contract asks for it in the words Verify quotes. Gate B then says so:
 
 ```txt

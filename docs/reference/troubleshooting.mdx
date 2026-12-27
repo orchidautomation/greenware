@@ -949,7 +949,7 @@ The step "Suppression check" calls the table function t_suppress, and Clay gave 
 
 An earlier [`gw client read-only`](/reference/cli#gw-client-read-only) doesn't count while the read fails. It counts again when Clay answers as it did then, and nobody has to say it twice. If the message says `so that answer is over`, Clay has shown something else since. Look at what changed before you say it again.
 
-The play doesn't stop. Verify reports what the test would have shown as `unverified`. To have it tested, send the play back to Build so every write sits behind a rules route on `run_mode` = `live`, with `run_mode` fixed at `test` in a merge step ([the rule](/guides/running-plays#real-events-for-a-signal-trigger)). When the message names a table function or an agent that Clay doesn't show in full, and it only reads, the command it prints is enough. Events that really happened, added with `--signal-event`, are never refused.
+The play doesn't stop. Verify reports what the test would have shown as `unverified`. Gate B prints a command when one can get it tested. For a write that nothing holds off, that sends the play back to Build so every write sits behind a rules route on `run_mode` = `live`, with `run_mode` fixed at `test` in a merge step ([the rule](/guides/running-plays#real-events-for-a-signal-trigger)). When the message names a table function or an agent that Clay doesn't show in full, and it only reads, the command it prints is enough. Events that really happened, added with `--signal-event`, are never refused.
 
 ### A test row is refused: `test_rows_refused`
 
@@ -991,6 +991,30 @@ Build checks these fields:
 | A `waterfall` with a `waterfallConfig` | `providers`, each with `actionKey` and `actionPackageId` |
 | A `subworkflow_call` step | `subworkflowId` |
 | An `agent` step | `agentPrompt` or `agentClaygentId` |
+
+A play that an older `gw` built keeps going after you update. What happens depends on where it is:
+
+- **At Verify, on simulated Clay:** the draft no longer validates, so the play [goes to Build](#verify-goes-back-to-build-clay-refuses-the-draft) before any test and comes back corrected.
+- **At Verify, on live Clay:** Verify runs. If the field kept every test off your real records, the play [goes back to Build once](#gate-b-greenware-runs-no-test-through-the-whole-draft).
+- **Waiting at Gate B:** it stays there. The review names the step and the field, and prints the `gw reject … --to build` command that has Build correct it.
+- **Published:** nothing changes. Build checks it the next time you change the play.
+
+### Gate B: "Greenware runs no test through the whole draft"
+
+```txt
+Nothing was confirmed on real records: 0 of 10 checks, and no real record was tested.
+Greenware runs no test through the whole draft, because "Find account" is a step Greenware can't read, so it can't tell what it does: it has no "toolType" in its tools entry (it has "type": "clay_action" instead). Build was sent this once, and it is still so.
+```
+
+No real record was tested, because a test would have run a step that may leave Clay, or one Greenware can't judge. The line names up to three of those steps and says why for each.
+
+When Build can fix the cause (a wrongly named field, or a write with no live-run check before it), the play goes back to Build by itself, once for each plan. The reason is in `feedback/verify-….md`. If a test is still refused after that, or no build loop is left, the play goes on to Gate B, which prints the way back:
+
+```txt
+To have Build correct this and the steps tested before you publish: gw reject acme/lookalikes-01 --gate B --to build --comment "Correct the wrongly named field of each step Greenware can't read"
+```
+
+When no command is printed, Build can't change what stands in the way. A table function, a Claygent or a `GET` to a fixed address may be one you can [vouch for](/reference/cli#gw-client-read-only), and the review prints that command beside the step. For anything else, approve with your reason, then try it on [a few records first](/guides/running-plays#steps-no-test-proves).
 
 ### Build goes back to Plan: "the plan didn't say how the workflow is switched on"
 

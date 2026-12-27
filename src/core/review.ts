@@ -26,6 +26,8 @@ import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings, ruledOnFailure } from "./rulings.ts";
 import { profileDeparture } from "./icp.ts";
 import { underRuling } from "./blocked-build.ts";
+import { CANT_READ } from "./draft-reach.ts";
+import { sendBackCommand } from "./untested.ts";
 import { type DraftSteps, draftStepLines, draftSteps, staysOffLines } from "./gate-steps.ts";
 import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
@@ -611,6 +613,8 @@ export interface GateBReport {
   madeEvents?: { text: string; rowIds: string[] };
   /** Why those events hold no real record, or why there were none; `fix` is the command that makes them testable. */
   madeEventsNote?: { text: string; fix?: string };
+  /** The command that has Build correct what keeps a test off a step, when Build can. */
+  sendBack?: string;
   /** Workflows and functions: every step that may send or write, or that Greenware can't judge, with what its tests say of it (ORCHID-752). */
   draftSteps?: DraftSteps;
   /** audit.json, numbered as `gw accept --fix` names them (F1 first). */
@@ -730,8 +734,12 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   const madeRows = tested.filter((id) => made.has(id));
   const madeText = play && madeRows.length ? madeEventsText(f, play, madeRows) : null;
   const madeNote = play?.deliverable === "workflow" ? madeEventsNote(f, play) : null;
+  const madeFix = play && madeNote && loadMadeEvents(f, play)?.source === "none" ? testableCommand(`${play.client}/${play.id}`, madeNote) : undefined;
   const auditValue = audit.value;
   if (auditValue?.verdict === "pass" && auditValue.findings.some((x) => x.severity === "blocker")) problems.push("audit.json says pass but lists a blocker: do not treat the audit as clean");
+  const shownSteps = play && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) ? steps ?? draftSteps(f, play) : undefined;
+  // Read from the steps as they are now, so a play that reached Gate B under an older Greenware is told too.
+  const fixes = play?.deliverable === "workflow" ? (["field", "gate"] as const).filter((x) => (x === "field" && shownSteps?.steps.some((s) => s.why?.includes(CANT_READ))) || (play.untested?.snapshotId === verification.value?.snapshotId && play.untested?.fixes.includes(x))) : [];
   return {
     verifiedSnapshotId: verification.value?.snapshotId ?? null,
     publishesSnapshotId: publishes,
@@ -750,8 +758,9 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
     ...(play && verification.value?.realRecordsTested && !verification.value.suppliersRead ? { uncheckedRows: { fix: `gw reject ${play.client}/${play.id} --gate B${play.deliverable === "workflow" ? " --to verify" : ""} --comment "Check who supplied the test rows"` } } : {}),
     ...(signalEventRows.length ? { signalEventRows } : {}),
     ...(madeText ? { madeEvents: { text: madeText, rowIds: madeRows } } : {}),
-    ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote) } : {}) } } : {}),
-    ...(play && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) ? { draftSteps: steps ?? draftSteps(f, play) } : {}),
+    ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(madeFix ? { fix: madeFix } : {}) } } : {}),
+    ...(shownSteps ? { draftSteps: shownSteps } : {}),
+    ...(play && fixes.length ? { sendBack: sendBackCommand(`${play.client}/${play.id}`, fixes) } : {}),
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),
     underRuling: play ? [...underRuling(f, play)].filter(([, x]) => !x.changed).map(([finding, x]) => ({ finding, text: x.text, ruling: `${x.ruling.id}: ${x.ruling.what} (${x.ruling.by})` })) : [],
@@ -798,6 +807,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
   }
   if (r.goLive) goLiveLines(r.goLive).forEach((text, i) => lines.push({ text, tone: i === 0 ? "heading" : text.includes("Go-live edit [one-way]") ? "warn" : undefined }));
   for (const x of r.draftSteps ? draftStepLines(r.draftSteps) : []) lines.push({ text: x.text, ...(x.heading ? { tone: "heading" as const } : { tone: "warn" as const }) });
+  if (r.sendBack && r.sendBack !== r.madeEventsNote?.fix) lines.push({ text: `To have Build correct this and the steps tested before you publish: ${r.sendBack}`, tone: "dim" });
   for (const m of r.mismatches) lines.push({ text: `! ${m}`, tone: "bad" });
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {

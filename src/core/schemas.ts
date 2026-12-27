@@ -203,6 +203,10 @@ export const PlayState = z.object({
    * step, its error, and Build's answer when it changed nothing. Gate B says so while plan, step and error are the same (ORCHID-782).
    */
   firstStepSent: z.object({ plan: z.string(), step: z.string(), error: z.string().optional(), answer: z.string().optional() }).optional().catch(undefined),
+  /** Why no test could take a real record through this draft, when none did (untested.ts): Gate B says it. `fixes`: what of it Build can put right. */
+  untested: z.object({ snapshotId: z.string(), steps: z.array(z.string()), fixes: z.array(z.enum(["field", "gate"])) }).optional().catch(undefined),
+  /** The plan (a hash of plan.md) whose Build was sent those causes, which happens once. */
+  untestedSent: z.string().optional().catch(undefined),
   /** Keys of requirements.json that were blocked when Research finished: leaving blocked takes a person's ruling that names the key. */
   blockedAtResearch: z.array(z.string()).optional(),
   /**

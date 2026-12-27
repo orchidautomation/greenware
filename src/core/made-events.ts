@@ -11,7 +11,8 @@ import type { RowSource } from "./row-source.ts";
 import { nowIso, readJson, writeAtomic } from "./fsutil.ts";
 import { inventedRecord, inventor } from "./invented.ts";
 import { signalEventRowIds } from "./ledger.ts";
-import { draftFacts, NO_ANSWER, type ReadJson, signalTriggers } from "./draft-reach.ts";
+import { sendBackCommand } from "./untested.ts";
+import { CANT_READ, draftFacts, NO_ANSWER, type ReadJson, signalTriggers } from "./draft-reach.ts";
 import { digestOf, type EventRule, eventRule, loadMadeEvents, MADE_LABEL, type MadeEvent, type MadeEvents, saveMadeEvents as save, stricter } from "./made-guard.ts";
 import { oneLineOf, rawPrereqs } from "./open-settings.ts";
 import { appendEvent, playDir, refString } from "./play.ts";
@@ -577,8 +578,17 @@ export function noteMadeInOps(f: Factory, play: PlayState): void {
 const unquoted = (why: string) => why.replace(/(gw client read-only [\w-]+ )?"[^"]*"/g, (whole, command?: string) => (command ? whole : '""'));
 /** The command that declares what stood in the way. A step's or a column's own name is never read as one. */
 const declareCommand = (why: string) => /gw client read-only [\w-]+ (?:[\w-]+|"https:\/\/[^"]+")(?: --play [\w-]+)?/.exec(unquoted(why))?.[0];
-/** How to have Greenware test what it couldn't, for the person at Gate B. */
-export const testableCommand = (ref: string, why = "") => declareCommand(why) ? `only if it changes nothing: ${declareCommand(why)} && gw reject ${ref} --gate B --to verify --comment "test it now"` : unquoted(why).includes(NO_ANSWER) ? `gw reject ${ref} --gate B --to verify --comment "test it now"` : why.includes(FULL) ? `gw test-data ${ref} delete --rows <ids> --confirm && gw reject ${ref} --gate B --to verify --comment "test on new events"` : `gw reject ${ref} --gate B --to build --comment "In the tested draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step"`;
+/** How to have Greenware test what it couldn't, for the person at Gate B. None when nothing they can type would get it tested. */
+export function testableCommand(ref: string, why = ""): string | undefined {
+  const said = unquoted(why);
+  const again = `gw reject ${ref} --gate B --to verify --comment`;
+  if (declareCommand(why)) return `only if it changes nothing: ${declareCommand(why)} && ${again} "test it now"`;
+  if (said.includes(NO_ANSWER)) return `${again} "test it now"`;
+  if (why.includes(FULL)) return `gw test-data ${ref} delete --rows <ids> --confirm && ${again} "test on new events"`;
+  if (said.includes(CANT_READ)) return sendBackCommand(ref, ["field"]);
+  // A step nobody can judge needs no live-run check, and Build leaves it without one, so asking for one gets nothing tested.
+  return /Greenware can't (?:tell|prove)/.test(said) ? undefined : sendBackCommand(ref, ["gate"]);
+}
 
 /** What Verify is told about the events: which row is on which branch, and what they may and may not prove. */
 export function madeEventsPrompt(f: Factory, play: PlayState): string {

@@ -207,8 +207,16 @@ function stoppedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
 export function confirmedOpening(f: Factory, play: PlayState): string[] {
   const c = confirmedChecks(f, play);
   if (!c) return [];
-  const warning = stoppedLine(f, play, c);
-  return [confirmedLine(c), ...(warning ? [warning] : [])];
+  const warnings = [stoppedLine(f, play, c), untestedLine(f, play, c)];
+  return [confirmedLine(c), ...warnings.filter((x): x is string => x !== null)];
+}
+
+/** Why no test took a real record through this draft; null when one did, or when a test was allowed. */
+function untestedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
+  const u = play.untested;
+  if (!u || c.realRecords || u.snapshotId !== snapshotOf(f, play)?.snapshotId) return null;
+  const sent = u.fixes.length && existsSync(join(playDir(f, play), "plan.md")) && play.untestedSent === planHash(f, play);
+  return `Greenware runs no test through the whole draft, because ${u.steps.map((x) => cut(errorShown(x), 300)).join("; ")}.${sent ? " Build was sent this once, and it is still so." : ""}`;
 }
 
 /** The same warning, that nothing was confirmed on real records, and the checks nobody can vouch for, in the few words the popup has room for beside its prompt. */
@@ -260,7 +268,7 @@ export function confirmedLines(f: Factory, play: PlayState, opts: { published?: 
   const others = otherCounts(c, false);
   // "0 of 10" already says that every check is unconfirmed.
   const rest = !others.length || c.by.unverified.length === c.total ? null : `Of the ${c.total === 1 ? "1 check" : `${c.total} checks`}: ${others.join(", ")}.`;
-  const why = (!c.stopped || allPassedLater(c.stopped)) && c.why ? `Verify says of ${c.why.id}: ${cut(c.why.evidence, 200)}.` : null;
+  const why = (!c.stopped || allPassedLater(c.stopped)) && !untestedLine(f, play, c) && c.why ? `Verify says of ${c.why.id}: ${cut(c.why.evidence, 200)}.` : null;
   return [...opening, rest, why, ...stops, opts.published ? null : turnsOn(f, play)].filter((x): x is string => x !== null);
 }
 

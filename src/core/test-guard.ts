@@ -304,7 +304,7 @@ function writesOutside(graph: Graph, wf: string, scope: RunScope, outside: Outsi
   // The same rule as prompts/stages/verify.md: which live-run check is off, and why one step alone never proves it.
   const sure = found.some((w) => isKnown(w) || w.kind === "spreads");
   const lookup = found.some((w) => !isKnown(w) && w.kind !== "spreads" && !w.field) ? `. ${sure ? "A refused step" : "One"} that only looks something up needs no live-run check, so never add one to get it tested: it stays not tested, and Gate B lists it` : "";
-  const field = found.some((w) => w.field) ? ". A wrongly named field is Build's to correct, not a reason to leave the step untested: name the step and the field in your finding" : "";
+  const field = found.some((w) => w.field) ? ". A wrongly named field is Build's to correct, and when it keeps every test off the real records Greenware sends it there once by itself: mark what only this step could show unverified, with the field's name in the evidence" : "";
   const route = scope.kind === "step"
     ? ". A test of one step skips the live-run check before a write, so never test the writing step itself: only a run of the whole draft ends at a check that is off"
     : scope.replay ? ". This request reuses another run, whose values may open any live-run check, so a check that is off proves nothing here: deny it in Clay and start the test again without a source run"

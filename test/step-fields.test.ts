@@ -1,15 +1,19 @@
 /** A wrongly named field in a built step is caught at Build, and a test refused for one names it (ORCHID-796). */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
+import { confirmedOpening } from "../src/core/confirmed.ts";
 import { type DraftFacts, draftWrites, leavesClay } from "../src/core/draft-reach.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { nodeFacts, nodeReach } from "../src/core/golive.ts";
-import { decideGate } from "../src/core/gates.ts";
-import { createPlay, loadPlay, playDir, type PlayRef, readEvents } from "../src/core/play.ts";
+import { decideGate, gateReview } from "../src/core/gates.ts";
+import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
+import { testableCommand } from "../src/core/made-events.ts";
+import { gateReviewLines } from "../src/core/review.ts";
+import { sendBackCommand } from "../src/core/untested.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { fieldProblems, stepFieldErrors, TOOL_TYPES } from "../src/core/step-fields.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -190,4 +194,120 @@ describe("Build", () => {
     expect(readEvents(t!.f, REF).filter((e) => e.type === "stage.retry")).toHaveLength(1);
     expect(playDir(t!.f, REF)).toContain(REF.id);
   });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A play whose Build an older Greenware passed
+
+/** Changes the draft where simulated Clay keeps it, with no command: what an older Greenware's Build left behind. */
+function leftBehind(wf: string, name: string, change: (node: Body) => void) {
+  const at = join(t!.f.root, ".greenware/twin/state.json");
+  const state = JSON.parse(readFileSync(at, "utf8")) as { workflows: Record<string, { nodes: Body[] }> };
+  change(state.workflows[wf]!.nodes.find((n) => n.name === name)!);
+  writeFileSync(at, JSON.stringify(state));
+}
+const wrongTool = (node: Body) => { const [{ toolType, ...rest }] = node.tools as [Body]; node.tools = [{ type: toolType, ...rest }]; };
+/** A waterfall whose one provider has `key` for `actionKey`: simulated Clay's validation says nothing of it. */
+const wrongProvider = (node: Body) => { Object.assign(node, { nodeType: "waterfall", waterfallConfig: { providers: [{ id: "a", key: "enrich-company", actionPackageId: "pkg_clay" }] } }); delete node.tools; };
+const rightTool = (node: Body) => { delete node.waterfallConfig; Object.assign(node, { nodeType: "tool", tools: [{ toolType: "clay_action", ...SOQL, inputMappingConfig: { domain: { type: "reference", expression: "{{domain}}" } } }] }); };
+/** Verify with every test refused: it confirms nothing. */
+function nothingTested(dir: string) {
+  const { snapshotId } = JSON.parse(readFileSync(join(dir, "snapshot.json"), "utf8")) as { snapshotId: string };
+  const { assertions } = JSON.parse(readFileSync(join(dir, "contract.json"), "utf8")) as { assertions: { id: string }[] };
+  writeFileSync(join(dir, "verification.json"), JSON.stringify({ snapshotId, realRecordsTested: 0, runs: [], verdicts: assertions.map(({ id }) => ({ id, status: "unverified", evidence: "every test was refused" })) }));
+  writeFileSync(join(dir, "verification.md"), ["Summary", "Assertions", "Real records tested", "Cost observed", "Fix list"].map((h) => `## ${h}\n\nnone\n`).join("\n"));
+  return { ok: true as const };
+}
+const lists = (dir: string) => readdirSync(join(dir, "feedback")).filter((x) => x.startsWith("verify-")).sort().map((x) => readFileSync(join(dir, "feedback", x), "utf8"));
+/** The review as `gw show` opens it: its steps are read from Clay then. */
+const review = () => gateReviewLines(t!.f, loadPlay(t!.f, REF), "B", { steps: gateReview(t!.f, REF, "B")!.steps }).map((l) => l.text).join("\n");
+
+describe("a play already past Build", () => {
+  test("at Verify, a draft simulated Clay now refuses goes to Build by itself, is corrected, and goes on", async () => {
+    await atGateA();
+    const run = runner((ctx, attempt) => { if (attempt > 1) rename(builtIn(ctx.dir).workflowId, true); });
+    await advance(t!.f, REF, { runner: run, maxSteps: 1 });
+    const dir = playDir(t!.f, REF);
+    leftBehind(builtIn(dir).workflowId, STEP, wrongTool);
+    await advance(t!.f, REF, { runner: run, maxSteps: 1 });
+    expect(loadPlay(t!.f, REF)).toMatchObject({ stage: "build", status: "ready", buildLoops: 1 });
+    expect(lists(dir).at(-1)).toContain('has no "toolType" in its tools entry (it has "type": "clay_action" instead)');
+    expect(await advance(t!.f, REF, { runner: run })).toMatchObject({ stage: "gate_b", status: "gate", buildLoops: 1 });
+  });
+
+  test("when a cause Build can fix kept every test off the real records, it goes back once for each plan, and Gate B then says nothing was tested and why", async () => {
+    await atGateA();
+    const seen: string[] = [];
+    const run: Runner = { name: "refused", runStage: async (ctx) => {
+      seen.push(ctx.stage);
+      if (ctx.stage === "verify") return nothingTested(ctx.dir);
+      if (ctx.stage === "build" && seen.filter((s) => s === "build").length > 1) leftBehind(builtIn(ctx.dir).workflowId, STEP, rightTool);
+      return scripted.runStage(ctx);
+    } };
+    // Each Build leaves a sound draft, and each time Verify meets the wrong field.
+    const spoiled = async () => {
+      await advance(t!.f, REF, { runner: run, maxSteps: 1 });
+      expect(loadPlay(t!.f, REF)).toMatchObject({ stage: "verify", status: "ready" });
+      leftBehind(builtIn(playDir(t!.f, REF)).workflowId, STEP, wrongProvider);
+      return advance(t!.f, REF, { runner: run, maxSteps: 1 });
+    };
+    expect(await spoiled()).toMatchObject({ stage: "build", status: "ready", buildLoops: 1 });
+    const [sent, ...more] = lists(playDir(t!.f, REF));
+    expect(more).toEqual([]);
+    expect(sent).toContain(`No test could run on a real record, because of this: the step "${STEP}"`);
+    expect(sent).toContain('has no "actionKey" in provider 1 of its waterfallConfig (it has "key": "enrich-company" instead)');
+    expect(sent).toContain("is sent once");
+    // The second time it goes on.
+    expect((await spoiled()).stage).toBe("audit");
+    const play = await advance(t!.f, REF, { runner: run });
+    expect(play).toMatchObject({ stage: "gate_b", status: "gate", buildLoops: 1 });
+    expect(seen.filter((s) => s === "build")).toHaveLength(2);
+    const opening = confirmedOpening(t!.f, play).join("\n");
+    expect(opening).toContain("Nothing was confirmed on real records");
+    expect(opening).toMatch(new RegExp(`Greenware runs no test through the whole draft, because "${STEP}" is a step Greenware can't read, so it can't tell what it does: it has no "actionKey".* Build was sent this once, and it is still so\\.`));
+    // The command it prints can work: it names what Build has to correct, and starts Build.
+    const command = 'gw reject acme/wrong-field --gate B --to build --comment "Correct the wrongly named field of each step Greenware can\'t read"';
+    expect(review()).toContain(command);
+    expect(review()).not.toContain("put every write behind");
+    decideGate(t!.f, REF, { gate: "B", decision: "rejected", to: "build", comment: "Correct the wrongly named field of each step Greenware can't read" });
+    expect(loadPlay(t!.f, REF)).toMatchObject({ stage: "build", status: "ready" });
+    // A play that says nothing of it (one an older Greenware brought here) opens as before.
+    expect(confirmedOpening(t!.f, { ...play, untested: undefined }).join("\n")).not.toContain("runs no test");
+  }, 90_000);
+
+  test("with no build loop left, it goes on to Gate B, which says why", async () => {
+    await atGateA();
+    t!.f.config.maxBuildLoops = 0;
+    const run: Runner = { name: "refused", runStage: async (ctx) => (ctx.stage === "verify" ? nothingTested(ctx.dir) : scripted.runStage(ctx)) };
+    await advance(t!.f, REF, { runner: run, maxSteps: 1 });
+    leftBehind(builtIn(playDir(t!.f, REF)).workflowId, STEP, wrongProvider);
+    const play = await advance(t!.f, REF, { runner: run });
+    expect(play).toMatchObject({ stage: "gate_b", status: "gate", buildLoops: 0 });
+    const opening = confirmedOpening(t!.f, play).join("\n");
+    expect(opening).toContain("Greenware runs no test through the whole draft");
+    expect(opening).not.toContain("Build was sent this");
+  });
+
+  test("at Gate B it stays there, and the review names the field and prints the way back; once published nothing touches it", async () => {
+    await atGateA();
+    const at = await advance(t!.f, REF, { runner: scripted });
+    expect(at).toMatchObject({ stage: "gate_b", status: "gate" });
+    const wf = builtIn(playDir(t!.f, REF)).workflowId;
+    leftBehind(wf, STEP, wrongProvider);
+    expect(await advance(t!.f, REF, { runner: scripted })).toMatchObject({ stage: "gate_b", status: "gate" });
+    expect(review()).toContain('has no "actionKey" in provider 1 of its waterfallConfig');
+    expect(review()).toContain("--gate B --to build --comment \"Correct the wrongly named field");
+    leftBehind(wf, STEP, rightTool);
+    savePlay(t!.f, { ...loadPlay(t!.f, REF), stage: "document", status: "done" });
+    leftBehind(wf, STEP, wrongTool);
+    expect(await advance(t!.f, REF, { runner: scripted })).toMatchObject({ status: "done" });
+  }, 90_000);
+});
+
+test("the command printed for a signal's untested events is one that can work, or none", () => {
+  const ref = "acme/p";
+  expect(testableCommand(ref, `The step "Look up" is a step Greenware can't read, so it can't tell what it does: it has no "toolType" in its tools entry`)).toBe(sendBackCommand(ref, ["field"]));
+  expect(testableCommand(ref, 'The step "Tell sales" writes or sends outside Clay (slack-send), and the tested draft doesn\'t hold it off, so a test would really do it')).toBe(sendBackCommand(ref, ["gate"]));
+  // Nobody can settle these, and a live-run check before one gets nothing tested.
+  for (const why of ['runs the action "acme-lookup", and Greenware can\'t tell whether it only reads: it isn\'t in the list', "may write or send (use-ai): Greenware can't prove it only reads"]) expect(testableCommand(ref, `The step "X" ${why}`)).toBeUndefined();
 });

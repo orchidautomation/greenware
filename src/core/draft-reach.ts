@@ -210,6 +210,9 @@ function getsOnly(body: Raw): string | undefined {
 
 type Finding = Omit<WriteStep, "name" | "id">;
 
+/** How the reason starts for a step with a wrongly named field, which Build can correct. */
+export const CANT_READ = "is a step Greenware can't read";
+
 /** Why nobody can say whether an action writes. Only an AI step is known to be able to: its tools are its own. */
 function cantTellAction(pkg: string, action: string, tool: string): string {
   if (isUseAi(pkg, action)) return `may write or send (${action}): Greenware can't prove it only reads`;
@@ -240,7 +243,7 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
   const name = nameOf(body);
   // A wrongly named field is what stands between Greenware and the step, so that is said, not what the step might do.
   const hidden = hiddenBy(body);
-  const unreadable: Finding | undefined = hidden ? { why: `is a step Greenware can't read, so it can't tell what it does: it ${hidden}`, kind: "unsure", what: "a step with a wrongly named field", field: true } : undefined;
+  const unreadable: Finding | undefined = hidden ? { why: `${CANT_READ}, so it can't tell what it does: it ${hidden}`, kind: "unsure", what: "a step with a wrongly named field", field: true } : undefined;
   if (!nodeType) return [{ id, name, ...(unreadable ?? { why: "is of a type Greenware doesn't know", kind: "unsure" }) }];
   const found: Finding[] = tools.flatMap((tool): Finding[] => {
     const fn = FUNCTION.exec(tool);
