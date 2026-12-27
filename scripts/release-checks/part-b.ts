@@ -87,6 +87,8 @@ export function price(action: Obj | undefined): number | null {
 const id = (x: Obj) => String(x.id ?? "");
 /** One that was deleted since, or that a list still names: Clay's own "not found" and nothing else. */
 const isGone = (a: Answer) => a.exitCode === 6 && a.error?.code === "not_found";
+/** B5 reads no more users than this. */
+const MOST_USERS = 50;
 const skips = (gone: number, listed: number) => (gone ? ` ${gone} of the ${listed} listed ${gone === 1 ? "is" : "are"} gone from Clay and ${gone === 1 ? "was" : "were"} skipped.` : "");
 /** The count in an answer. NaN, which equals nothing, when Clay refused or gave none. */
 const counted = (a: Answer | undefined): number => {
@@ -267,13 +269,28 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
 
   await check(C.users, async (ran): Promise<Outcome> => {
     const [users] = await clay.asked(ran, [["users", "list"]]);
-    const some = data(need(users!, "list its users")).slice(0, 5).map(id).filter(Boolean);
-    if (!some.length) return { verdict: "couldn't tell", why: "Clay lists no users here." };
-    const links = await clay.asked(ran, some.map((u) => ["users", "external-ids", u]));
-    const bad = refusedBy(links);
-    if (bad) return { verdict: "fail", why: `Clay wouldn't say (${said(bad)}).` };
-    const linked = links.filter((a) => list(obj(a.json).identities).some((x) => x.externalId)).length;
-    return linked ? { verdict: "pass", why: `${linked} of the first ${some.length} Clay users are linked to a CRM owner.` } : { verdict: "fail", why: `None of the first ${some.length} Clay users is linked to a CRM owner.` };
+    if (!Array.isArray(obj(need(users!, "list its users").json).data)) return { verdict: "fail", why: "Clay's list of users has another shape than gw reads." };
+    const all = data(users!).map(id).filter(Boolean);
+    if (!all.length) return { verdict: "couldn't tell", why: "Clay lists no users here." };
+    const show = (u: string) => ["users", "external-ids", u];
+    const some = all.slice(0, MOST_USERS);
+    await clay.agree(some.map(show), some.length > 1 ? "It stops at the first one that is linked:" : undefined);
+    let [read, gone] = [0, 0];
+    const of = () => `Clay users read, of ${all.length} listed,`;
+    for (const u of some) {
+      const a = clay.run(ran, show(u));
+      if (isGone(a)) {
+        gone++;
+        continue;
+      }
+      if (refusedBy([a])) return { verdict: "fail", why: `Clay wouldn't say (${said(a)}).` };
+      read++;
+      // Nobody linked is an empty list. Anything else without an ID in it is an answer gw can't read.
+      const { identities } = obj(a.json);
+      if (!Array.isArray(identities) || list(identities).some((x) => !["string", "number"].includes(typeof x.externalId) || x.externalId === "")) return { verdict: "fail", why: `Clay's answer about a user has another shape than gw reads.${skips(gone, all.length)}` };
+      if (identities.length) return { verdict: "pass", why: `One of the ${read} ${of()} is linked to a CRM owner.${skips(gone, all.length)}` };
+    }
+    return { verdict: "couldn't tell", why: `${read ? `None of the ${read} ${of()} is linked to a CRM owner` : "No Clay user could be read"}, so this says nothing about Clay's answer for one who is.${skips(gone, all.length)}` };
   });
 
   await check(C.filters, async (ran): Promise<Outcome> => {
@@ -359,17 +376,18 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
     if (!ids.length) return { verdict: "couldn't tell", why: "This client has no published workflow function." };
     const answers = await clay.asked(ran, ids.map((wf) => ["workflows", "get", wf]));
     const there = answers.flatMap((a, i) => (isGone(a) ? [] : [{ wf: ids[i]!, snapshot: obj(need(a, "show the function").json).publishedSnapshotId }]));
-    const skipped = skips(ids.length - there.length, ids.length);
-    if (!there.length) return { verdict: "couldn't tell", why: `No function could be read.${skipped}` };
+    // People keep functions they never finished: one without a published snapshot says nothing about Clay.
+    const live = there.flatMap(({ wf, snapshot }) => (typeof snapshot === "string" ? [{ wf, snapshot }] : []));
+    const draft = there.length - live.length;
+    const skipped = `${skips(ids.length - there.length, ids.length)}${draft ? ` ${draft} of the ${ids.length} listed ${draft === 1 ? "has" : "have"} no published snapshot and ${draft === 1 ? "was" : "were"} skipped.` : ""}`;
+    if (!live.length) return { verdict: "couldn't tell", why: `No function could be read.${skipped}` };
     let [read, seen] = [0, 0];
     const looked = () => ` Functions read: ${read} of ${ids.length}.${skipped}`;
     const steps = (wf: string, snapshot: string) => ["workflows", "snapshots", "get", wf, snapshot];
     const now = (wf: string) => ["workflows", "graph", "get", wf, "--mode", "full"];
-    const reads = there.flatMap(({ wf, snapshot }) => (typeof snapshot === "string" ? [steps(wf, snapshot), now(wf)] : []));
-    if (reads.length) await clay.agree(reads, there.length > 1 ? "It stops at the first function that has a tool step, and reads the draft of that one only:" : undefined);
-    for (const { wf, snapshot } of there) {
+    await clay.agree(live.flatMap(({ wf, snapshot }) => [steps(wf, snapshot), now(wf)]), live.length > 1 ? "It stops at the first function that has a tool step, and reads the draft of that one only:" : undefined);
+    for (const { wf, snapshot } of live) {
       read++;
-      if (typeof snapshot !== "string") return { verdict: "fail", why: `Clay lists the function as published, but gives no published snapshot for it.${looked()}` };
       const published = clay.run(ran, steps(wf, snapshot));
       if (refusedBy([published])) return { verdict: "fail", why: `Clay wouldn't show the snapshot (${said(published)}).${looked()}` };
       const nodes = list(obj(published.json).nodes);
@@ -377,9 +395,9 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
       seen += nodes.length;
       const tools = nodes.filter((s) => s.nodeType === "tool");
       if (!tools.length) continue;
-      const draft = clay.run(ran, now(wf));
+      const today = clay.run(ran, now(wf));
       const bare = tools.filter((s) => ![...within(s)].some((x) => typeof x.actionKey === "string" || typeof x.tableId === "string" || typeof x.toolId === "string" || typeof x.workflowId === "string"));
-      const same = new Set(list(obj(draft.json).nodes).map(id));
+      const same = new Set(list(obj(today.json).nodes).map(id));
       return bare.length ? { verdict: "fail", why: `${bare.length} of ${tools.length} tool steps don't say what they run.${looked()}` } : { verdict: "pass", why: `All ${tools.length} tool steps say what they run; ${nodes.filter((s) => same.has(id(s))).length} of ${nodes.length} steps are in the draft too.${looked()}` };
     }
     return { verdict: "couldn't tell", why: `The snapshots show ${seen} steps, but none is a tool step.${looked()}` };
@@ -455,16 +473,13 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
     const text = best("text")[0];
     // What Clay refuses on a select field shows on any of them; what it does with a blank only on one with blanks.
     const selects = best("select").length ? best("select") : sized.filter((f) => f.type === "select").slice(0, 1);
-    let flag = flags[0];
-    if (flags.length > 1) {
-      clay.io.say("\n  These yes/no fields are a yes on some records and not on others:");
-      flags.forEach((f, i) => clay.io.say(`  ${i + 1}. ${JSON.stringify(f.name)} on ${f.entity}: ${f.blank} of ${total[f.entity]} no, or not filled in`));
-      flag = flags[Number(((await clay.io.ask("  Which one shall be counted? Any will do. Type its number: ")) ?? "").trim() || NaN) - 1];
-    }
+    // Any of them does, so nobody is asked. The name is for the screen only.
+    const flag = flags[0];
+    if (flag) clay.io.say(`\n  The yes/no field counted here is ${JSON.stringify(flag.name)} on ${flag.entity}: ${flag.blank} of ${total[flag.entity]} no, or not filled in.`);
     const open: string[] = [];
     const few = `with fewer than ${ENOUGH} blank records, one that changes looks like an answer (try another client)`;
     const none = (what: string) => `none was found that ${what}${no ? `, and Clay refused is_null on one (${said(no)})` : ""}: ${few}`;
-    if (!flag) open.push(`the yes/no field, because ${flags.length ? "you picked none" : none(`isn't a yes on ${ENOUGH} records or more and is one on others`)}`);
+    if (!flag) open.push(`the yes/no field, because ${none(`isn't a yes on ${ENOUGH} records or more and is one on others`)}`);
     if (!text) open.push(`the text field, because ${none(`is blank on ${ENOUGH} records or more and filled on others`)}`);
     // A value it really holds. Clay's help doesn't list select fields for this read: without one, a refused Equal may mean the value.
     const listed = (selects.length ? await clay.asked(ran, selects.map((f) => ["audiences", "fields", "list-values", f.id, "--entity-type", f.entity, "--limit", String(MOST + 2)]), { rows: true, note: "The values of a select field, to count by. They aren't shown:" }) : []).map((values, i) => {
