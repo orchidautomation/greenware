@@ -221,7 +221,7 @@ function owedAtPublish(f: Factory, play: PlayState): Next | null {
   const owed = publishStop(f, play);
   if (!owed) return null;
   const keys = owed.without?.keys ?? [];
-  const around: Next[] = owed.without ? [{ action: "reopen", command: owed.without.command, needsHuman: true, reason: `only if the user says to publish without ${keys.join(" and ")}: it is built and checked again, and they say so at Gate B with ${keys.map((k) => `--ack-todo ${k}`).join(" ")}` }] : [];
+  const around: Next[] = owed.without ? [{ action: "reopen", command: owed.without.command, needsHuman: true, reason: `only if the user says to publish without ${keys.join(" and ")}: it is built and checked again, and Gate B takes that yes with ${keys.map((k) => `--ack-todo ${k}`).join(" ")}` }] : [];
   const then: Next = owed.rebuild ? { action: "reopen", command: owed.rebuild, needsHuman: true, reason: "once every value is recorded: Build puts them in" } : { action: "retry", command: `gw retry ${refString(play)}`, needsHuman: false, reason: "once it is recorded: this publishes" };
   return { action: owed.record ? "record_todo" : "reopen", command: owed.record ?? owed.rebuild, needsHuman: true, reason: `nothing is published: ${owed.problem.split(". Then ")[0]}`, review: existing(f, play, ["prereqs.json"]), alternatives: [...(owed.record ? [then] : []), ...around] };
 }
