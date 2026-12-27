@@ -7,7 +7,7 @@ import { audienceMapWarnings, audiencesPart, loadAudienceMap, recheckAudienceMap
 import type { FieldNames } from "../src/core/audience-roles.ts";
 import { type Factory, FactoryError, loadClient } from "../src/core/factory.ts";
 import { saysOptOut } from "../src/core/opt-out-words.ts";
-import { audienceItem, fieldItem, optOutEntries, optOutLines, optOutWarnings, settleOptOuts, standing } from "../src/core/opt-outs.ts";
+import { audienceItem, fieldItem, optOutEntries, optOutLines, optOutWarnings, settleOptOuts, standing } from "../src/core/audience-opt-outs.ts";
 import type { OptOutItem, OptOuts, OptOutValue } from "../src/core/schemas.ts";
 import { and, aud, company, fakeWorkspace, type FakeWorkspace, messyWorkspace, person } from "./fake-workspace.ts";
 import { tempFactory } from "./helpers.ts";

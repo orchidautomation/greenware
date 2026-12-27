@@ -23,7 +23,7 @@ import { type AudienceMap, type AudienceMapCut, type AudienceMapEntry, type Audi
 import { buildsFunction } from "./pipeline.ts";
 import { listPlays, playDir } from "./play.ts";
 import { spaced } from "./opt-out-words.ts";
-import { all, audienceItem, FEW_VALUES, fieldItem, leaf, neverKey, optOutEntries, optOutLines, optOutWarnings, settleOptOuts, standing, yesNo } from "./opt-outs.ts";
+import { all, audienceItem, FEW_VALUES, fieldItem, leaf, neverKey, optOutEntries, optOutLines, optOutWarnings, settleOptOuts, standing, yesNo } from "./audience-opt-outs.ts";
 import { oneLine } from "./reasons.ts";
 import { loadStandards, setStandard, standardsIn, withClientLock } from "./standards.ts";
 import { suppressionLists } from "./suppression.ts";
@@ -34,7 +34,7 @@ const ENTITIES: readonly Entity[] = ["companies", "people"];
 
 /** What each role holds first; the other kind of record gets an entry of its own when the client has one. */
 const HOLDS: Record<Role, Entity> = { customers: "companies", open_deals: "companies", recent_wins: "companies", lost_deals: "companies", fits_profile: "companies", never_contact: "people", contacted_recently: "people" };
-/** What a play that sends must not run without: an entry that matches nobody is a gap, never an empty list. With Audiences, who opted out is settled on a list of its own (opt-outs.ts). */
+/** What a play that sends must not run without: an entry that matches nobody is a gap, never an empty list. With Audiences, who opted out is settled on a list of its own (audience-opt-outs.ts). */
 const REQUIRED: readonly string[] = ["customers", "never_contact", "never_contact_companies"];
 const required = (map: AudienceMap) => (map.optOuts ? ["customers"] : REQUIRED);
 /** Record ids are compared up to this many; past it the question gives counts only. */
