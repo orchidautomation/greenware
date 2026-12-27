@@ -11,7 +11,7 @@ import { playDir, type PlayRef } from "./play.ts";
 import { oneLine } from "./reasons.ts";
 import { type Assertion, Contract, type PlayState, Verification } from "./schemas.ts";
 import { errorShown } from "./secrets.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { shownSnapshot } from "./snapshot.ts";
 import { rowlessCheck } from "./trigger-plan.ts";
 
 /**
@@ -217,7 +217,7 @@ export function confirmedOpening(f: Factory, play: PlayState): string[] {
 /** Why no test took a real record through this draft, or that Greenware couldn't tell; null when one did, or when a test was allowed. */
 function untestedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
   const u = play.untested;
-  if (!u || c.realRecords || u.snapshotId !== snapshotOf(f, play)?.snapshotId) return null;
+  if (!u || c.realRecords || u.snapshotId !== shownSnapshot(f, play)?.snapshotId) return null;
   if (u.unread) return "Greenware couldn't read the draft in Clay after its tests, so it can't tell whether a step in it kept every test off the real records.";
   const sent = u.fixes.length && existsSync(join(playDir(f, play), "plan.md")) && play.untestedSent === planHash(f, play);
   return `Greenware runs no test through the whole draft, because ${u.steps.map((x) => cut(errorShown(x), 300)).join("; ")}.${sent ? " Build was sent this once, and it is still so." : ""}`;
@@ -248,7 +248,7 @@ export function confirmedInShort(c: Confirmed): string[] {
 function turnsOn(f: Factory, play: PlayState): string | null {
   if (buildsFunction(play.deliverable)) return "Publishing makes this function available to every workflow in the workspace.";
   if (play.deliverable !== "workflow") return null;
-  const v = goLiveView(f, play, snapshotOf(f, play));
+  const v = goLiveView(f, play, shownSnapshot(f, play));
   const triggers = v.triggers.map((t) => `${t.type}${t.audience ? ` on ${t.audience}` : ""}${t.schedule ? `, ${t.schedule}` : ""}`);
   const edits = v.edits.slice(0, 3).map((e) => cut(e, 160));
   if (!triggers.length && !edits.length) return null;
@@ -260,7 +260,7 @@ function turnsOn(f: Factory, play: PlayState): string | null {
 function stopsToCheck(f: Factory, play: PlayState): string[] {
   const report = readJson(join(playDir(f, play), "verification.json"), Verification);
   if (!report.expectedStops?.length) return [];
-  return expectedStopLines(report, new Map(Object.entries(snapshotOf(f, play)?.draftNodes ?? {}).map(([id, n]) => [id, n.name])));
+  return expectedStopLines(report, new Map(Object.entries(shownSnapshot(f, play)?.draftNodes ?? {}).map(([id, n]) => [id, n.name])));
 }
 
 /** Gate B's opening in full: `confirmedOpening`, then, when nothing was confirmed on real records, what else was, why nothing was, and what publishing turns on. */
