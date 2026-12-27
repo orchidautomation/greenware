@@ -8,18 +8,19 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "../core/factory.ts";
 import { type LedgerStart, readLedger, resolveCallCommand } from "../core/ledger.ts";
-import { isGateApproved, openGateReview, pendingRulings } from "../core/gates.ts";
+import { gateReview, isGateApproved, pendingRulings } from "../core/gates.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
 import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
 import { isHeld } from "../core/hold.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
-import { type Next, nextStep } from "../core/next.ts";
+import { boundTo, type Next, nextStep, showFirst } from "../core/next.ts";
 import { playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { owedTodos } from "../core/owed.ts";
-import { loadReading, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
+import { type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
+import { currentReading } from "../core/reading.ts";
 import { assumedAnswers, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
 import { waitingSince } from "../core/waits.ts";
 import type { AttemptStamp, PlayEvent, PlayState } from "../core/schemas.ts";
@@ -160,19 +161,20 @@ export function showJson(f: Factory, play: PlayState) {
   const dir = playDir(f, play);
   const gate = stageDef(play.stage).gate;
   let gateJson: { id: "A" | "B"; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; summary: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
+  let now: ReturnType<typeof gateReview> = null;
   if (gate) {
     const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
-    const opened = openGateReview(f, play, gate);
+    now = gateReview(f, play, gate);
     gateJson = {
       id: gate,
       approved: isGateApproved(f, play, gate),
-      hash: opened.hash,
+      hash: now?.hash ?? null,
       creditWarning: gateCreditWarning(f, play, gate),
       needsRuling: pending.needsRuling,
       blocked: pending.blocked.map((b) => ({ key: b.key, need: b.need, ...(b.recommendation ? { recommendation: b.recommendation } : {}) })),
       review: gateReviewFiles(f, play, gate),
-      summary: gateReviewLines(f, play, gate, opened.steps).map((l) => l.text),
-      ...(gate === "B" ? { report: gateBReport(f, play, opened.steps) } : {}),
+      summary: gateReviewLines(f, play, gate, now).map((l) => l.text),
+      ...(gate === "B" ? { report: gateBReport(f, play, now?.steps) } : {}),
       replan: replanJson(f, play),
     };
   }
@@ -186,7 +188,7 @@ export function showJson(f: Factory, play: PlayState) {
     idea: play.idea,
     blueprint: play.blueprint,
     dir,
-    reading: loadReading(f, play),
+    reading: currentReading(f, play),
     artifacts: ARTIFACTS.filter((x) => existsSync(join(dir, x))),
     openQuestions: openQuestions(loadQuestions(f, play)).map((q) => q.id),
     assumed: assumedAnswers(loadQuestions(f, play)).map((x) => ({ id: x.id, priority: x.priority, question: x.question, answer: x.answer ?? null, by: x.answeredBy === "agent" ? "agent" : "default", change: changeAssumed(play, x.id) })),
@@ -201,7 +203,7 @@ export function showJson(f: Factory, play: PlayState) {
     credits: credits(f, play),
     interruptedClayCalls: interruptedClayCalls(f, play).map(({ callId, ts, stage, args, class: cls }) => ({ callId, ts, stage, args, class: cls })),
     buildLoops: play.buildLoops,
-    next: nextStep(f, play, r),
+    next: boundTo(nextStep(f, play, r), now?.hash),
   };
 }
 
@@ -223,7 +225,7 @@ export function questionsJson(f: Factory, play: PlayState) {
   const q = loadQuestions(f, play);
   return {
     ref: refString(play),
-    reading: loadReading(f, play),
+    reading: currentReading(f, play),
     open: openQuestions(q).map((x) => x.id),
     questions: (q?.questions ?? []).map((x) => ({
       id: x.id,
@@ -367,9 +369,11 @@ const DECIDE: ReadonlySet<string> = new Set(["approve_gate", "reject_gate", "rul
 
 /**
  * The step a person takes, as a command and a short hint, or null when nothing is left to run. `board`
- * points decisions at `gw show` (read first, then decide); `show` gives the decision's own command.
+ * points decisions at `gw show` (read first, then decide); `show` gives the decision's own command, but an approval only
+ * with the hash of what was shown; `review` is under the review itself, where every command stands.
  */
-export function humanNext(play: PlayState, n: Next, view: "board" | "show" = "show"): { command: string; hint?: string } | null {
+export function humanNext(play: PlayState, step: Next, view: "board" | "show" | "review" = "show"): { command: string; hint?: string } | null {
+  const n = view === "review" ? step : showFirst(step);
   if (!n.command) return null;
   const ref = refString(play);
   // Never the bare gw run: a person says which client first, and gw show has both commands.

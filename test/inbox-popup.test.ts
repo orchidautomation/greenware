@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
 import { advance } from "../src/core/engine.ts";
 import { correctReading } from "../src/core/gates.ts";
 import { createPlay, loadPlay } from "../src/core/play.ts";
-import { acceptAllDefaults, answerQuestion, loadQuestions } from "../src/core/questions.ts";
+import { acceptAllDefaults, answerQuestion, loadQuestions, questionsPath } from "../src/core/questions.ts";
 import { inboxPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -51,6 +52,26 @@ test("Enter in a popup left open never replaces an answer the person gave elsewh
   expect(q2.answer).toBe("Yes: add each seed's direct competitors too");
   expect(q2.answeredBy).toBe("human");
   expect(out).toContain("Q2 was answered meanwhile");
+}, 30_000);
+
+test("Enter never records a default that was not on screen (ORCHID-757)", async () => {
+  const ref = await waiting();
+  const out = await inbox(["", ""], () => {
+    const path = questionsPath(t.f, ref);
+    const file = JSON.parse(readFileSync(path, "utf8"));
+    file.questions[0].default = "Nobody was shown this";
+    writeFileSync(path, JSON.stringify(file));
+  });
+  expect(out).toContain("Q1's default changed while this popup was open");
+  expect(loadQuestions(t.f, ref)!.questions[0]).toMatchObject({ id: "Q1", status: "open" });
+}, 30_000);
+
+test("a skip says the question was answered meanwhile when it was, and that it stays open when it does (ORCHID-757)", async () => {
+  const ref = await waiting();
+  const out = await inbox(["", "s", "s"], () => void answerQuestion(t.f, ref, "Q1", "EMEA only"));
+  expect(out).toContain("Q1 was answered meanwhile (EMEA only)");
+  expect(out).not.toContain("Skipped Q1");
+  expect(out).toContain("Skipped Q2: it stays open.");
 }, 30_000);
 
 test("a play that moved on while the popup was open is reported, not a crash", async () => {

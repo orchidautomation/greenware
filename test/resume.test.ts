@@ -98,7 +98,7 @@ test("two at once run a dead play once", async () => {
 
 test("--detach runs them in the background, one at a time however many died", async () => {
   t = tempFactory();
-  const refs = ["one", "two", "three"].map((id) => play(id, { status: "running" }));
+  const refs = ["one", "two", "three"].map((id, i) => play(id, { status: "running", createdAt: `2026-01-0${i + 1}T09:00:00.000Z` })); // they run oldest first
   const r = await resume("--detach", "--json");
   expect(r.code).toBe(0);
   const said = JSON.parse(r.out) as { resumed: { ref: string; ok: boolean; queued: boolean }[]; background: { pid: number; log: string } };

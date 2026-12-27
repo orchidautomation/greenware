@@ -10,7 +10,7 @@ import { clayBinEnv } from "../clay/bin.ts";
 import { advance, interruptCurrentRun, PlayBusyError, type RunStageOptions } from "../core/engine.ts";
 import { BUN_RUN_FLAGS, type Factory, FactoryError, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { attemptChild, inspectRun, killGroupSync, openAttempt } from "../core/lease.ts";
-import { type Next, nextStep, renderNext } from "../core/next.ts";
+import { type Next, nextStep, renderNext, showFirst } from "../core/next.ts";
 import { tellAboutWait } from "../core/notices.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { engineSkew } from "../core/engine-version.ts";
@@ -43,7 +43,7 @@ export function emit(io: Io, r: Result): number {
 
 /** Text lines for the next step: the `next:` line, and where the files to review are. */
 export function nextLines(f: Factory, play: PlayState, n: Next): string[] {
-  const lines = [renderNext(forReader(n))];
+  const lines = [renderNext(forReader(showFirst(n)))];
   if (n.review?.length) lines.push(`review in ${playDir(f, play)}: ${n.review.join(", ")}`);
   return lines;
 }

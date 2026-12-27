@@ -5,7 +5,7 @@ import type { Factory } from "./factory.ts";
 import { type DoorSwitch, inputKey, isCallTo, isDryRun, literal, nodeFacts, nodeReach } from "./golive.ts";
 import { nodeFingerprint } from "./graph-diff.ts";
 import { columnCall, httpCall } from "./http-step.ts";
-import { asksOtherwise, lookupAddress } from "./lookup-address.ts";
+import { lookupAddress } from "./lookup-address.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { canonical } from "./integrity.ts";
 import { playDir, type PlayRef } from "./play.ts";
@@ -161,7 +161,7 @@ const nothing = (v: unknown) => v === null || v === undefined || (isRecord(v) &&
 /**
  * The one address a step only GETs, when the draft fixes all of it: method, address and headers, with only values of
  * query fields coming from a record. Undefined for anything else, a body or a setting it doesn't know included. The
- * address holds every query field, so it is all there is to vouch for. With each of those values fixed, http-step.ts has
+ * address holds every query field and every header, so it is all there is to vouch for. With each of those values fixed, http-step.ts has
  * to find a plain GET: whatever else it can't tell for sure, nobody is asked to vouch for.
  */
 function getsOnly(body: Raw): string | undefined {
@@ -177,6 +177,7 @@ function getsOnly(body: Raw): string | undefined {
   let address: string | undefined;
   const query: [string, string | null][] = [];
   const settled: Raw = {};
+  const headers: [string, string][] = [];
   for (const [key, set] of Object.entries(config)) {
     if (nothing(set)) continue;
     const name = key.split("|").slice(1).join("|");
@@ -187,7 +188,8 @@ function getsOnly(body: Raw): string | undefined {
       if (address !== undefined || fixed(value) === undefined) return undefined;
       address = fixed(value);
     } else if (/^headers?$/i.test(group(key))) {
-      if (!fields?.every(([k, v]) => fixed(v) !== undefined && !asksOtherwise(k))) return undefined;
+      if (!fields?.every(([, v]) => fixed(v) !== undefined)) return undefined;
+      headers.push(...fields.map(([k, v]): [string, string] => [k, fixed(v)!]));
     } else if (/^(?:params?|query.*)$/i.test(group(key))) {
       if (name && isRecord(set) && set.type === "reference") {
         query.push([name, null]);
@@ -198,7 +200,7 @@ function getsOnly(body: Raw): string | undefined {
     } else if (!SENDING.test(key) || (typeof value !== "boolean" && typeof value !== "number")) return undefined;
   }
   const plain = { ...body, tools: [{ ...tool, inputMappingConfig: { ...config, ...settled } }] };
-  return address === undefined || httpCall(plain, str(tool.actionKey)).does !== "reads" ? undefined : (lookupAddress(address, query) ?? undefined);
+  return address === undefined || httpCall(plain, str(tool.actionKey)).does !== "reads" ? undefined : (lookupAddress(address, query, headers) ?? undefined);
 }
 
 type Finding = Omit<WriteStep, "name" | "id">;

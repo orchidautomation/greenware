@@ -13,6 +13,7 @@ import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } fr
 import { keepFilter, keptAt } from "./kept-filter.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
+import { visible } from "./reasons.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { planListsMissing } from "./suppression.ts";
 import { recipeReviewEntries } from "./audience-recipes.ts";
@@ -478,6 +479,17 @@ interface AudienceChange {
   textForm?: boolean;
 }
 
+/** Gate A shows something else than what the person said yes to: nothing was approved, and `why` says what changed, without the new list. */
+export class ListChanged extends FactoryError {
+  /** `command` approves the gate as it is now, where the refusal prints one. */
+  constructor(readonly why: string, message: string, readonly command?: string) {
+    super(message);
+  }
+}
+
+/** A saved audience approving would change, as Clay holds it now, and the lines that show the change. */
+export interface SavedAudienceChange extends AudienceChange { lines: string[] }
+
 /** Other plays of the client that run on an audience: changing its filter changes theirs too. */
 function otherPlaysUsing(f: Factory, ref: PlayRef, id: string): string[] {
   const made = loadResources(f, loadClient(f, ref.client)).find((r) => r.kind === "audience" && r.id === id)?.play;
@@ -489,22 +501,17 @@ function otherPlaysUsing(f: Factory, ref: PlayRef, id: string): string[] {
   return [...new Set([...(made ? [made] : []), ...using])].filter((p) => p !== refString(ref)).sort();
 }
 
-/** Gate A stops before it changes a saved audience the person didn't name. `command` approves again with every one of them named. */
-export class AudienceConsentError extends StepNeeded {
-  constructor(message: string, readonly command: string | undefined, step: ApprovalStep) {
-    super(message, step);
-  }
-}
-
 export interface AudienceConsent {
   /** `--update-audience`: the saved audiences the person lets this approval change to the reviewed filter. */
   updateAudiences?: string[];
   /** The new fields the gate's list showed for the plan's field-budget request. Approving accepts exactly those; a token typed with --waive-field-budget works as before. */
   shownFields?: readonly string[];
-  /** The approval as typed, with a yes to these saved audiences too: the command a refusal prints. */
-  command?: (updateAudiences: string[]) => string;
+  /** Whether the person was shown this change as Clay holds it now. A filter someone edited since is never replaced on a yes to the old one. */
+  wasShown?: (change: SavedAudienceChange) => boolean;
+  /** Put these changes on the gate's list, and give the command that approves with them: a refusal shows both. */
+  showInstead?: (changes: SavedAudienceChange[]) => string;
   /** Only read what approving would change in saved audiences, for the gate to ask about. Nothing is written. */
-  preview?: (changes: { id: string; lines: string[] }[]) => void;
+  preview?: (changes: SavedAudienceChange[]) => void;
   /** Lines for the person approving: what a change replaces, and a tolerance the DSL/AST proof used. */
   report?: (line: string) => void;
 }
@@ -685,7 +692,7 @@ export function applySetup(
   for (const r of reused) {
     if (consented.has(r.id) && sameFilter(r.saved, r.reviewed)) consent.report?.(`audience ${JSON.stringify(r.name)} (${r.id}) already has the reviewed filter; nothing to update`);
   }
-  const changes = reused.filter((r) => !sameFilter(r.saved, r.reviewed)).map((c) => {
+  const withLines = (c: AudienceChange) => {
     const size = (scope: string[]) => {
       const n = (call(["audiences", "records", "search-count", "--entity-type", c.entityType, ...scope]) as { count?: unknown } | undefined)?.count;
       if (typeof n !== "number") throw new FactoryError(`Gate A can't count audience ${c.id} (${c.name}), so it can't show what the change does. No prerequisites were created.`);
@@ -701,24 +708,24 @@ export function applySetup(
       ...(c.textForm ? ["  the same cut, which an older Greenware saved with its value as text: the reviewed filter gives it in the field's own type"] : []),
       ...filterDiff(c.saved, c.reviewed),
       ...(others.length ? [`  also used by ${others.join(", ")}: the change reaches ${others.length === 1 ? "it" : "them"} too`] : []),
-    ];
+    ].map(visible);
     return { ...c, savedCount, reviewedCount, lines };
-  });
+  };
+  const changes = reused.filter((r) => !sameFilter(r.saved, r.reviewed)).map(withLines);
   if (consent.preview) {
-    consent.preview(changes.map(({ id, lines }) => ({ id, lines })));
+    consent.preview(changes);
     return { fieldBudgetWaiver: undefined, tableConsent: undefined, undoAudienceUpdates: () => null };
   }
-  if (changes.some((c) => !consented.has(c.id))) {
-    const ids = [...new Set(changes.map((c) => c.id))];
-    const command = consent.command?.(ids);
-    throw new AudienceConsentError(`Gate A won't change a saved audience without your consent. The saved filter differs from the reviewed AST:\n${changes.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, ${command ? `this approves with it: ${command}` : `approve again with ${ids.map((id) => `--update-audience ${id}`).join(" ")}`}. Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut). No prerequisites were created.`, command, {
-      key: "audiences",
-      lines: ["Approving changes the filter of a saved audience in Clay:", ...changes.flatMap((c) => c.lines)],
-      ask: `Type update to change ${changes.length === 1 ? "it" : `these ${changes.length}`}`,
-      word: "update",
-      gives: () => ({ updateAudiences: ids }),
-    });
-  }
+  /** The refusal to change a saved audience the person hasn't said yes to as it is now: `why`, the change as it is now, and the command that agrees to it. */
+  const ask = (why: string, now: SavedAudienceChange[]) => {
+    const command = consent.showInstead?.(now);
+    // A short place shows the reason alone, so it leaves out the words that lead in to the change.
+    return new ListChanged(why.replace(/ [^.]*:$/, ""), `${why}\n${now.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, ${command ? `this approves with it: ${command}\n` : `approve again with ${now.map((c) => `--update-audience ${c.id}`).join(" ")}. `}Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut).`, command);
+  };
+  const movedSince = (c: AudienceChange) => `Someone changed the saved audience ${visible(JSON.stringify(c.name))} (${c.id}) in Clay after you were shown it, so its filter wasn't replaced and nothing was approved. This is the change now:`;
+  if (changes.some((c) => !consented.has(c.id))) throw ask("Gate A won't change a saved audience without your consent. No prerequisites were created. The saved filter differs from the reviewed AST:", changes);
+  const moved = changes.find((c) => consent.wasShown && !consent.wasShown(c));
+  if (moved) throw ask(movedSince(moved), changes);
 
   // Existing tables.
   const uses = prereqs.existingTables;
@@ -841,6 +848,11 @@ export function applySetup(
 
     // Consented updates come after every create, so the least can fail once a saved filter has changed.
     for (const c of changes) {
+      // Read once more right before the write: a colleague's edit made since is theirs, and the person hasn't seen it.
+      const fresh = readFilter(c.id);
+      if (!fresh || typeof fresh !== "object") throw new FactoryError(`Clay didn't show the saved filter of audience ${JSON.stringify(c.name)} (${c.id}) right before it was to be replaced, so it was left as it is and nothing was approved. Approve again in a moment.`);
+      if (sameFilter(fresh, c.reviewed)) continue; // someone already made the same change
+      if (canonical(fresh) !== canonical(c.saved)) throw ask(movedSince(c), changes.map((x) => (x.id === c.id ? withLines({ ...x, saved: fresh }) : x)));
       // Written ahead, so the replaced filter is on record even if gw is stopped mid-approval.
       const [from, to] = [keepFilter(f.root, c.saved), keepFilter(f.root, c.reviewed)];
       appendEvent(f, ref, "note", { audienceUpdate: { id: c.id, name: c.name, from: from.shown, to: to.shown, ...(from.hash ? { fromHash: from.hash } : {}), ...(to.hash ? { toHash: to.hash } : {}), savedCount: c.savedCount, reviewedCount: c.reviewedCount } }, "gate_a");
@@ -904,7 +916,9 @@ export function applySetup(
     const why = e instanceof Error ? e.message : String(e);
     if (created.length) appendEvent(f, ref, "note", { setupPartial: { created, error: why } }, "gate_a");
     const left = created.length ? ` Already created in Clay before it failed (nothing is approved; the next approval reuses them): ${created.join("; ")}.` : "";
-    throw new (e instanceof ClayUnavailableError ? ClayUnavailableError : FactoryError)(`${why}${left}${stuck ? ` ${stuck}` : ""}`);
+    const whole = `${why}${left}${stuck ? ` ${stuck}` : ""}`;
+    if (e instanceof ListChanged) throw new ListChanged(e.why, whole, e.command);
+    throw new (e instanceof ClayUnavailableError ? ClayUnavailableError : FactoryError)(whole);
   }
   return { fieldBudgetWaiver: waiver, tableConsent, undoAudienceUpdates };
 }

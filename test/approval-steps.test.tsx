@@ -20,7 +20,7 @@ import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
 import { withClientFields } from "./field-facts.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(60_000);
@@ -73,12 +73,6 @@ async function gateAWithEverything(): Promise<PlayRef> {
   }));
   return ref;
 }
-/**
- * What Gate A asks for on its own: how it asks, and what gives it. Its review lists the rest and approve answers all of
- * it (ORCHID-739). The saved audience changed after that list was made, so only the approval's own read of Clay finds it.
- */
-const GATE_A: [says: string, type: string][] = [["Type update to change it", "update"]];
-
 /** A Gate B next to a live workflow, with an unverified holdout, no standards and a to-do nobody did. */
 async function gateBWithEverything(): Promise<PlayRef> {
   t = tempFactory();
@@ -86,7 +80,7 @@ async function gateBWithEverything(): Promise<PlayRef> {
   const v1 = await gateA("v1");
   decideGate(t.f, v1, { gate: "A", decision: "approved", waiveGold: REASON });
   await advance(t.f, v1, { runner: scripted });
-  decideGate(t.f, v1, { gate: "B", decision: "approved", acceptUnverified: REASON, ackNoStandards: true });
+  decideShown(t.f, v1, { gate: "B", decision: "approved", acceptUnverified: REASON, ackNoStandards: true });
   await advance(t.f, v1, { runner: scripted });
   const ref = await gateA("p-01");
   editPrereqs(ref, (p) => ({ ...p, external: [{ key: "slack.connect", what: "Connect Slack in Clay", neededBy: "launch" }] }));
@@ -147,19 +141,54 @@ async function board() {
 }
 
 describe("each thing an approval needs is asked for on its own, and only its word or a reason gives it (ORCHID-781)", () => {
-  for (const [gate, make, steps] of [["A", gateAWithEverything, GATE_A], ["B", gateBWithEverything, GATE_B]] as const) {
+  /**
+   * Gate A asks nothing on its own: its review lists everything and approve answers all of it (ORCHID-739). Here someone
+   * changed a saved audience after that list was made, so only the approval's own read of Clay finds it: nothing is
+   * approved until they have read the list with the change in it.
+   */
+  const recordedAtA = (ref: PlayRef) => {
+    const a = loadApproval(t.f, ref, "A")!;
+    expect(a).toMatchObject({ acknowledgedTodos: ["crm.hubspot"], fieldMapWaiver: { fields: [{ field: "[GREENWARE] Account Tier" }] } });
+    // Shown and accepted by the yes, never recorded as a reason they typed.
+    expect(a.acceptedByYes?.map((x) => x.kind)).toEqual(["gold", "field_budget"]);
+    expect(a.waiveGold).toBeUndefined();
+    expect(a.fieldBudgetWaiver?.token).toBeString();
+  };
+
+  test("the board, Gate A", async () => {
+    const ref = await gateAWithEverything();
+    const b = await board();
+    for (let i = 0; i < 3 && !(await b.frame()).includes("▸ acme/p-01"); i++) await b.key("j");
+    await b.key("a");
+    for (const no of ["", "yes"]) {
+      await b.say(no);
+      expect(loadApproval(t.f, ref, "A")).toBeNull();
+    }
+    await b.key("a");
+    expect(await b.say("approve")).toContain("Gate A won't change a saved audience without your consent");
+    expect(loadApproval(t.f, ref, "A")).toBeNull();
+    expect(await b.key("a")).toContain('approving changes a saved audience: audience "Closed won"');
+    expect(await b.say("approve")).toContain("Approved Gate A for acme/p-01");
+    recordedAtA(ref);
+  });
+
+  test("the popup, Gate A", async () => {
+    const ref = await gateAWithEverything();
+    for (const no of ["", "yes"]) {
+      await popup([no]);
+      expect(loadApproval(t.f, ref, "A")).toBeNull();
+    }
+    expect(await popup(["approve"])).toContain("Gate A won't change a saved audience without your consent");
+    expect(loadApproval(t.f, ref, "A")).toBeNull();
+    expect(await popup(["approve"])).toContain('approving changes a saved audience: audience "Closed won"');
+    recordedAtA(ref);
+  });
+
+  for (const [gate, make, steps] of [["B", gateBWithEverything, GATE_B]] as const) {
     const recorded = (ref: PlayRef) => {
       const a = loadApproval(t.f, ref, gate)!;
-      if (gate === "A") {
-        expect(a).toMatchObject({ acknowledgedTodos: ["crm.hubspot"], fieldMapWaiver: { fields: [{ field: "[GREENWARE] Account Tier" }] } });
-        // Shown and accepted by the yes, never recorded as a reason they typed.
-        expect(a.acceptedByYes?.map((x) => x.kind)).toEqual(["gold", "field_budget"]);
-        expect(a.waiveGold).toBeUndefined();
-        expect(a.fieldBudgetWaiver?.token).toBeString();
-      } else {
-        expect(a).toMatchObject({ acceptUnverified: REASON, acknowledgedNoStandards: true, acknowledgedTodos: ["slack.connect"] });
-        expect(a.acknowledgedLive).toHaveLength(1);
-      }
+      expect(a).toMatchObject({ acceptUnverified: REASON, acknowledgedNoStandards: true, acknowledgedTodos: ["slack.connect"] });
+      expect(a.acknowledgedLive).toHaveLength(1);
     };
 
     test(`the board, Gate ${gate}`, async () => {

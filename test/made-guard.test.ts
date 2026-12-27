@@ -10,7 +10,7 @@ import { ClayTwin, outsideCallsPath } from "../src/clay/twin.ts";
 import { clearFaults, injectFault, loadTwinConfig, saveTwinConfig } from "../src/clay/twin-faults.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate, openGateReview } from "../src/core/gates.ts";
+import { decideGate, reviewGate } from "../src/core/gates.ts";
 import { type GoLiveEdit, parseGoLive } from "../src/core/golive.ts";
 import { type DraftSteps, draftStepLines, type GateStep, NO_STEPS } from "../src/core/gate-steps.ts";
 import { addMadeEvents, testableCommand } from "../src/core/made-events.ts";
@@ -614,7 +614,7 @@ describe("on simulated Clay", () => {
 
     // Brought here by a gw that kept no such list: it is read when a person opens the review.
     const forget = () => rmSync(join(playDir(t.f, play), ".greenware", "gate-review.json"));
-    const opened = () => (openGateReview(t.f, play, "B"), shown());
+    const opened = () => (reviewGate(t.f, play, "B"), shown());
     forget();
     expect(shown().join("\n")).toContain("Greenware hasn't read this draft's steps for Gate B yet");
     expect(opened()).toContain(said(`${tested.size} test rows`));

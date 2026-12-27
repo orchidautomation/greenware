@@ -7,7 +7,7 @@ import { decideGate, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { factoryAt, tempFactory, type TempFactory, wsFacts } from "./helpers.ts";
+import { decideShown, factoryAt, tempFactory, type TempFactory, wsFacts } from "./helpers.ts";
 
 // ORCHID-770, part 2: Clay's own validation of the draft comes before the question at Gate B.
 
@@ -73,7 +73,7 @@ test("a check that couldn't be read says so, and gw retry asks Clay again withou
     expect(stopped).toMatchObject({ stage: "gate_b", status: "blocked", buildLoops: 0 });
     expect(stopped.statusMessage).toContain("says nothing about the draft");
     expect(nextStep(t.f, stopped)).toMatchObject({ command: "gw retry acme/p-01", needsHuman: false });
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The sample has no holdout data", ackNoStandards: true })).toThrow();
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The sample has no holdout data", ackNoStandards: true })).toThrow();
     resetForRetry(t.f, ref);
   }
   const attempts = loadPlay(t.f, ref).attemptSeq;
@@ -121,7 +121,7 @@ test("a function play is checked before Gate B, and one Clay refuses to convert 
   validation = null;
   expect(await advance(t.f, fn, { runner: scripted })).toMatchObject({ stage: "gate_b", status: "gate" });
 
-  const approve = () => decideGate(t.f, fn, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
+  const approve = () => decideShown(t.f, fn, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
   approve();
   let refused = 0;
   ClayTwin.prototype.exec = function (args, cwd, scenario) {
@@ -140,7 +140,7 @@ test("a function play is checked before Gate B, and one Clay refuses to convert 
 describe("a function Clay refuses to convert", () => {
   const fn = { client: "acme", id: "fn-01" };
   const scripted = new ScriptedRunner("function");
-  const approve = () => decideGate(t.f, fn, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
+  const approve = () => decideShown(t.f, fn, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
   const go = (maxSteps?: number) => advance(t.f, fn, { runner: scripted, ...(maxSteps ? { maxSteps } : {}) });
   const retry = () => (resetForRetry(t.f, fn), go(1));
   const error = (message: string, code = "validation_error") => JSON.stringify({ error: { code, message } });

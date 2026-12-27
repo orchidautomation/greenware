@@ -9,7 +9,7 @@ import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, lostClients, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCutCounts } from "../core/cuts.ts";
-import { type ApprovalComment, decideGate, gateACommand, isGateApproved, openGateReview, pendingRulings } from "../core/gates.ts";
+import { type ApprovalComment, decideGate, gateACommand, gateReview, isGateApproved, pendingRulings } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { readinessWarning } from "../core/readiness.ts";
@@ -19,12 +19,13 @@ import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
 import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
-import { nextStep } from "../core/next.ts";
+import { boundTo, nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { BUILT_GRAPH } from "../core/built-graph.ts";
-import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
+import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
+import { currentReading } from "../core/reading.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
@@ -204,7 +205,8 @@ Decide
       Test runs are sized from what earlier ones cost
       --expect <hash>: approve only the review gw show printed; refuses, naming
       what changed, if the files moved since or (B) Clay shows other steps.
-      Without it, B counts the last review somebody opened
+      Without it, B counts the last review somebody opened, and refuses once,
+      showing it, if nobody did
   gw reject <client>/<play> --gate A|B --comment "what to change"
         [--approve [--as-is] | --to <stage>] [--rows <ids>]
         [--not-a-secret] [--no-run | --detach] [--json]
@@ -632,7 +634,7 @@ function stageArg(v: string | undefined): StageId | undefined {
  */
 const cleanFields = (pairs: Array<[string, string | null | undefined]>, width: number) => fields(pairs.map(([k, v]) => [oneLine(k), v && oneLine(v)]), width);
 /** "does: finds lookalikes" as a label and its value. */
-const readingPairs = (r: NonNullable<ReturnType<typeof loadReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
+const readingPairs = (r: NonNullable<ReturnType<typeof currentReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
 
 function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const play = loadPlay(f, ref);
@@ -650,16 +652,14 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const block = (text: string, indent = "  ") => wrap(oneLine(text), width, indent).join("\n");
   const run = inspectRun(f, play);
   const replan = gateReplan(f, play);
-  const found = forReader(nextStep(f, play, run));
   // At Gate A the last line is the whole approval: a yes to everything its list shows, bound to what is on screen.
-  const gateAHash = play.stage === "gate_a" ? openGateReview(f, ref, "A").hash : null;
-  const next = !replan && found.gate && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(play, found.gate.asks, gateAHash) } : found;
+  const gateA = play.stage === "gate_a" ? gateReview(f, ref, "A") : null;
+  const gateB = play.stage === "gate_b" ? gateReview(f, ref, "B") : null;
+  const found = boundTo(forReader(nextStep(f, play, run)), (gateA ?? gateB)?.hash);
+  const next = !replan && gateA?.list && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(play, gateA.list.asks, gateA.hash) } : found;
   say(bold(oneLine(showHeadline(play, width, replan, run))));
   say("");
   // The next step's own approval, with every flag this gate asks for: a bare one would be refused as pasted.
-  let reviewed: string | undefined;
-  /** An approval of Gate B names the review printed here: without its hash it is about whichever was opened last. */
-  const withHash = (command: string) => (reviewed && command.startsWith("gw approve ") ? `${command} --expect ${reviewed}` : command);
   const approval = [next, ...(next.alternatives ?? [])].find((n) => n.command?.startsWith("gw approve "))?.command;
   const priced = creditEstimate(f, play);
   const estimate = priced?.source === "draft" ? `${creditsShort(priced)} estimated` : creditsShort(priced);
@@ -703,7 +703,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     for (const c of replan.checks) say(red(block(`- ${c}`, "  ")));
     say(dim(block(`replan: ${forPerson(replan.command)}  (back to ${stageDef(replan.to).title}; put any rulings you've already made in --comment)`, "")));
   }
-  const reading = loadReading(f, ref);
+  const reading = currentReading(f, ref);
   if (reading) {
     say(`\n${bold("reading:")}\n${cleanFields(readingPairs(reading), width - 2).replace(/^/gm, "  ")}`);
   }
@@ -718,7 +718,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   }
   if (play.stage === "gate_a") {
     say(`\n${bold("gate A")} ${dim(`approved: ${isGateApproved(f, ref, "A")}`)}`);
-    if (gateAHash) say(dim(`gate A hash ${gateAHash}`));
+    if (gateA) say(dim(`gate A hash ${gateA.hash}`));
     const pending = pendingRulings(f, ref);
     if (pending.needsRuling) say(`${yellow("the planner needs your ruling (needs-ruling.md):")}\n${pending.needsRuling.split("\n").map((l) => block(l, "  │ ")).join("\n")}`);
     if (pending.unreadable) say(red(block(`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`, "")));
@@ -726,7 +726,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     const cuts = loadCutCounts(playDir(f, ref));
     if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => block(cutLine(c))).join("\n")}`);
     // Last, so the list of what approving needs stands right before the command that answers it.
-    for (const l of gateReviewLines(f, play, "A")) say(block(l.text));
+    for (const l of gateReviewLines(f, play, "A", gateA)) say(block(l.text));
   }
   const signals = play.stage === "gate_a" ? [] : engineSignalLines(f, ref);
   if (signals.length) {
@@ -738,13 +738,11 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   for (const x of stopped) say(block(`needs a human: ${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`, ""));
   if (play.stage === "gate_b") {
     say(`\n${bold("gate B")} ${dim(`approved: ${isGateApproved(f, ref, "B")}`)}`);
-    const { hash, steps } = openGateReview(f, ref, "B");
-    if (hash) {
-      reviewed = hash;
-      say(dim(`gate B hash ${hash}`));
-      if (!replan && approval) say(dim(`approve with: ${forPerson(approval)} --expect ${hash}`));
+    if (gateB) {
+      say(dim(`gate B hash ${gateB.hash}`));
+      if (!replan && approval) say(dim(`approve with: ${forPerson(approval)}`));
     }
-    for (const l of gateReviewLines(f, play, "B", steps)) say(block(l.text, "  "));
+    for (const l of gateReviewLines(f, play, "B", gateB)) say(block(l.text, "  "));
   } else if (existsSync(join(playDir(f, ref), "published.json"))) {
     for (const l of play.liveNotes?.lines ?? []) say(`\n${play.liveNotes!.wrong ? red(block(l, "")) : yellow(block(l, ""))}`);
     const owed = [...owedLines(f, play), ...laterLines(f, play)];
@@ -763,11 +761,11 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     for (const e of last.errors) detail.push(...wrap(oneLine(`error: ${e}`), width, "    "));
   }
   if (next.reason) detail.push(...wrap(oneLine(`why this next step: ${next.reason}`), width, "  "));
-  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${withHash(forPerson(a.command))}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
+  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
   if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
   if (next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
-  const step = humanNext(play, next, "show");
-  if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext({ ...step, command: withHash(step.command) }, width)}`);
+  const step = humanNext(play, next, "review");
+  if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
   return 0;
 }
 
@@ -1556,7 +1554,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const open = openQuestions(q);
       io.print(bold(open.length ? `${r}: ${open.length} question${open.length === 1 ? "" : "s"} waiting on you${q.round ? ` (Clarify round ${q.round})` : ""}` : `${r}: every question is answered`));
-      const reading = loadReading(f, ref);
+      const reading = currentReading(f, ref);
       if (reading) {
         io.print(`\nHow the agent read your idea:\n${cleanFields(readingPairs(reading), width - 2).replace(/^/gm, "  ")}`);
         io.print(dim(`  wrong? gw answer ${r} reading "what it should be"`));
@@ -2112,7 +2110,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const { ttyAsker } = await import("./tty.ts");
     const asker = process.stdin.isTTY ? ttyAsker() : undefined;
     try {
-      await clientLogin(f, cid, { workspace: p.str("workspace"), yes: p.bool("yes"), ask: asker?.question });
+      await clientLogin(f, cid, { workspace: p.str("workspace"), yes: p.bool("yes"), ask: asker && ((q) => asker.question(q)) });
     } finally {
       asker?.close();
     }
