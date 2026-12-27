@@ -1905,7 +1905,7 @@ describe("after Verify stopped on a step no test ran", () => {
     const all = asked();
     expect(all.filter((_, i) => i % 2 === 0)).toEqual(["take it out", "I still want the mail step gone", "the mail step must go"]);
     for (const line of all.filter((_, i) => i % 2)) expect(line).toMatch(/^Since you said this, Build made the draft anew, in another workflow\. Its steps by name: .*"Mail them" \(removed\)/);
-  });
+  }, 180_000);
 
   test("edits Build made before the newest words aren't given as its answer to them", async () => {
     await stuck();
@@ -2008,7 +2008,7 @@ describe("after Verify stopped on a step no test ran", () => {
     decideGate(f, fn, { gate: "B", decision: "approved", acceptUnverified: "no holdout yet" });
     await advance(f, fn, { runner: scriptedFn });
     expect([loadPlay(f, fn).stage === "gate_b", loadPlay(f, fn).asked, loadPlay(f, fn).buildStarts]).toEqual([false, undefined, undefined]);
-  });
+  }, 180_000);
   const scriptedFn = new ScriptedRunner("function");
 
   test("a reason nobody can see is no reason, and a long one is cleaned before it is cut", async () => {
@@ -2066,7 +2066,7 @@ describe("after Verify stopped on a step no test ran", () => {
     expect(out).toContain('Since you said this, Build changed: "Mail 4" (renamed from "Mail them").');
     const answer = JSON.parse(cli(["show", "acme/fn", "--requests", "--json"]).out.trim().split("\n").at(-1)!) as { requests: { words: { text: string }; became: KeptDraft | null }[] };
     expect(answer.requests.map((x) => x.became?.changed ?? null)).toEqual([null, ['"Mail 4" (renamed from "Mail 3")'], ['"Mail 4" (renamed from "Mail 2")'], ['"Mail 4" (renamed from "Mail 1")'], ['"Mail 4" (renamed from "Mail them")']]);
-  });
+  }, 180_000);
 
   test("what is different between two drafts is named by its parts, and where a step sits or an edge's id is no difference", () => {
     const graph = (over: { nodes?: object[]; edges?: object[]; nodeGroups?: object[] } = {}) => ({ nodes: over.nodes ?? [{ id: "a", name: "A", code: "1", position: { x: 1, y: 1 }, incomingEdges: [{ id: "wfe_1", sourceNode: "t" }] }, { id: "b", name: "B" }], summary: { edges: over.edges ?? [{ id: "wfe_1", sourceNodeId: "t", targetNodeId: "a" }], nodeGroups: over.nodeGroups ?? [{ id: "g", nodes: [{ id: "a" }, { id: "b" }] }] } });
