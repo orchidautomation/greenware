@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
-import { loadClient } from "../src/core/factory.ts";
+import { addClient, loadClient } from "../src/core/factory.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
 import { ledgerPath, readLedger } from "../src/core/ledger.ts";
 import { markLedger } from "../src/core/ledger-mark.ts";
@@ -514,6 +514,47 @@ describe("a person's own workflow of the same name", () => {
         expect(made.id).not.toBe(own);
       });
     }
+  });
+});
+
+describe("what the answer's look in Clay says", () => {
+  test("a workspace another client shares is named as the reason, with what to do, and nothing waits for Clay", async () => {
+    await midBuild();
+    const CREATE = ["workflows", "create", "--name", "made once"];
+    const id = cutOff(CREATE, true);
+    addClient(t.f, { id: "beta", name: "Beta" });
+    const yaml = join(t.f.root, "clients", "beta", "client.yaml");
+    writeFileSync(yaml, readFileSync(yaml, "utf8").replace(/^clayWorkspaceId:.*$/m, "clayWorkspaceId: ws_demo"));
+    const { tells } = say(id, "happened");
+    expect(tells).toContain("Greenware didn't look it up. Clay workspace ws_demo is already pinned to client beta");
+    expect(tells).toContain("gw client login acme");
+    expect(tells).not.toContain("didn't answer");
+    expect(() => say(id, "did-not-happen")).toThrow("already pinned to client beta");
+    const held = settleSaid(t.f, { ...loadPlay(t.f, P), status: "ready" });
+    expect(held.status).toBe("blocked");
+    expect(held.statusMessage).toContain("already pinned to client beta");
+    expect(held.statusMessage).not.toMatch(/didn't answer|When Clay answers/);
+  });
+
+  test("an audience no call of the play has named since can still be taken back", async () => {
+    const d = await midBuild();
+    const id = cutOff(KINDS["an audience"]!.args(d), true);
+    expect(say(id, "happened").uses).toBeDefined();
+    settleSaid(t.f, { ...loadPlay(t.f, P), status: "ready" });
+    // An edit that names another thing doesn't count.
+    expect(clay(["workflows", "nodes", "update", d.wf, d.step, "--input", '{"description":"other"}']).exitCode).toBe(0);
+    expect(say(id, "did-not-happen").second).toMatchObject({ by: "pat" });
+  });
+
+  test("an audience used only inside an input the ledger leaves out counts as worked on, so its answer stays", async () => {
+    const d = await midBuild();
+    const id = cutOff(KINDS["an audience"]!.args(d), true);
+    const made = say(id, "happened").uses!.id;
+    settleSaid(t.f, { ...loadPlay(t.f, P), status: "ready" });
+    expect(clay(["workflows", "nodes", "update", d.wf, d.step, "--input", JSON.stringify({ description: `reads ${made}` })]).exitCode).toBe(0);
+    const line = readFileSync(ledgerPath(t.f, "acme"), "utf8").trim().split("\n").filter((l) => l.includes("nodes")).at(-1)!;
+    expect(line).not.toContain(made);
+    expect(() => say(id, "did-not-happen")).toThrow("has worked on it since, so that answer is final");
   });
 });
 

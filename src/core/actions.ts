@@ -121,7 +121,7 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean): string[]
       if (found.state === "adopted") lines.push(`Found ${r.kind} ${found.resource.id} (${r.name}), left by a create that timed out.`);
       else if (found.state === "gone") lines.push(found.older ? `The earlier create of ${r.kind} ${JSON.stringify(r.name)} never finished. ${found.older.map((x) => x.id).join(", ")} of that name was in Clay before it, so it stays as it is.` : `No ${r.kind} named ${JSON.stringify(r.name)} exists in Clay; the earlier create never finished.`);
       else if (found.state === "ambiguous") blockers.push(`Clay holds several ${r.kind} resources named ${JSON.stringify(r.name)} (${found.ids.join(", ")}) after a create timed out. Remove the extras in Clay, keep none or one, then rerun.`);
-      else left.push(`Unconfirmed ${r.kind} create${r.name ? ` named ${JSON.stringify(r.name)}` : ""}: ${found.reason}. Look for it in Clay.`);
+      else left.push(`Unconfirmed ${r.kind} create${r.name ? ` named ${JSON.stringify(r.name)}` : ""}: ${found.reason}. ${found.ask ? `Nothing was done to it. ${found.ask}` : "Look for it in Clay"}.`);
     }
     const resources = ownedResources(f, ref).filter(({ resource: r }) => !r.pending);
     const snap = snapshotOf(f, ref);

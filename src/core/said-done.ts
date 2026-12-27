@@ -1,5 +1,6 @@
-import { clayReads } from "../clay/clayx.ts";
-import { callName, type Found, foundLine, isRegistered, lookFor, madeBy, recordedBy, saidCalls, type SaidCall, settledAs, type Shown, stillThere, whyNot } from "../clay/said.ts";
+import { clayReads, pendingCreate } from "../clay/clayx.ts";
+import { type Found, foundLine, whyNot } from "../clay/made-by.ts";
+import { callName, isRegistered, lookFor, madeBy, namesId, recordedBy, saidCalls, type SaidCall, settledAs, type Shown, stillThere, unreadWords } from "../clay/said.ts";
 import { addResource, forgetMadeBy, loadResources } from "../clay/resources.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { type LedgerCall, type LedgerResolution, type LedgerStart, readLedger, type ResolutionOutcome, resolveInterruptedCall, unanswered } from "./ledger.ts";
@@ -55,7 +56,7 @@ export function settleSaid(f: Factory, play: PlayState): PlayState {
     if (before && !(registered && play.stage === "build" && before.ids.length)) continue;
     const s = before ? stillThere(f, c, before.ids, readsFor(f, c)) : lookFor(f, c, readsFor(f, c));
     const said = `${title} wasn't started: ${recordedBy(c)} (\`${callName(c)}\`)`;
-    if (s.state === "unread") return setStatus(f, play, "blocked", `${said}, and Greenware couldn't look it up: ${s.why}. Nothing is sent again by itself. When Clay answers again: gw retry ${refString(play)}`);
+    if (s.state === "unread") return setStatus(f, play, "blocked", `${said}, and ${unreadWords(s)}${s.refused ? " Nothing is sent again by itself. Then" : ". Nothing is sent again by itself. When Clay answers again:"} gw retry ${refString(play)}`);
     if (s.state === "none" || s.state === "several") return setStatus(f, play, "blocked", `${said}, but ${shownWords(s)}, so nothing is sent again by itself. ${again(play.client, c, s)}`);
     const ids = s.state === "seen" ? s.ids : [];
     if (!before && registered && ids[0]) {
@@ -70,11 +71,11 @@ export function settleSaid(f: Factory, play: PlayState): PlayState {
   return play;
 }
 
-/** Whether the play has changed something in what a call made since, or may have: any call that names it, except a read. */
+/** Whether the play has worked on what a call made since, or may have: any call that names it anywhere, except a read. One that can't be told counts. */
 function changedSince(f: Factory, c: SaidCall, id: string): boolean {
   const ledger = readLedger(f, parseRef(c.play!).client);
   const sent = [...ledger.calls.filter((x) => x.exitCode === 0 || unanswered(x)), ...ledger.interrupted, ...ledger.inFlight, ...ledger.resolved];
-  return sent.some((x: LedgerCall | LedgerStart) => x.play === c.play && x.mode === c.mode && x.callId !== c.callId && !["read", "sizing"].includes(x.class) && Date.parse(x.ts) >= Date.parse(c.ts) && x.args.some((a) => a.includes(id)));
+  return sent.some((x: LedgerCall | LedgerStart) => x.play === c.play && x.mode === c.mode && x.callId !== c.callId && !["read", "sizing"].includes(x.class) && Date.parse(x.ts) >= Date.parse(c.ts) && namesId(f.root, x, id) !== false);
 }
 
 /** A call that didn't happen made nothing: what was taken for it is no longer the play's, unless the play has worked on it. */
@@ -85,13 +86,18 @@ function forgetUntouched(f: Factory, c: SaidCall): void {
   if (taken.length && !taken.some((r) => changedSince(f, c, r.id))) forgetMadeBy(f, client, c.callId);
 }
 
-interface Second { first: SaidCall; shows: string[]; words: string; found?: Found }
+interface Second { by: LedgerResolution; shows: string[]; words: string; found?: Found }
 /**
  * Whether a person may answer again for a call they said had happened: when Clay, read right now, shows none or several,
  * or the one it shows is still untouched by the play. Returns what it shows; throws with the reason otherwise.
  */
 function mayAnswerAgain(f: Factory, clientId: string, callId: string, outcome: ResolutionOutcome, use: string | undefined): Second | null {
   const first = firstAnswer(f, clientId, callId);
+  if (!(first && isRegistered(first)) && pendingCreate({ factory: f, client: loadClient(f, clientId), stage: "human", mode: f.config.clay }, callId)) {
+    // gw asked about this create and named what Clay shows. It looks again before it uses anything (reconcilePending).
+    const said = callOf(f, clientId, callId)?.resolution;
+    return said?.outcome === "happened" ? { by: said, shows: [], words: "Greenware still couldn't tell which one it made" } : null;
+  }
   if (!first) {
     if (use) throw new FactoryError(`--use confirms one that Greenware has shown you, so record that it happened first, without it: gw client resolve-call ${clientId} ${callId} happened`);
     return null;
@@ -100,7 +106,7 @@ function mayAnswerAgain(f: Factory, clientId: string, callId: string, outcome: R
   const was = `Call ${callId} was already recorded as happened by ${first.resolution.by} at ${first.resolution.ts}`;
   if (use && !isRegistered(first)) throw new FactoryError(`--use names a workflow or an audience that a call created, and \`${callName(first)}\` made neither. Nothing was changed.`);
   const s = lookFor(f, first, clay);
-  if (s.state === "unread") throw new FactoryError(`${was}, and Greenware couldn't read in Clay whether that still holds: ${s.why}. Nothing was changed; try again when Clay answers.`);
+  if (s.state === "unread") throw new FactoryError(s.refused ? `${was}. ${unreadWords(s)} Nothing was changed; then run this again.` : `${was}, and Greenware couldn't read in Clay whether that still holds: ${s.why}. Nothing was changed; try again when Clay answers.`);
   if (s.state === "no-trace") throw new FactoryError(`${was}, and nothing in Clay says otherwise that Greenware can read. That answer is final. If the change isn't there, make it in Clay yourself, then gw retry ${first.play}.`);
   if (s.state === "seen") {
     const shows = `${was}, and Clay shows it: ${s.found ? foundLine(s.found) : s.ids.join(", ")}`;
@@ -112,18 +118,18 @@ function mayAnswerAgain(f: Factory, clientId: string, callId: string, outcome: R
   if (outcome === "happened" && isRegistered(first)) {
     if (!use) throw new FactoryError(`${was}, but ${words}. Name the one it made by its id: ${useCommand(clientId, first)}`);
     const now = lookFor(f, { ...first, resolution: { ...first.resolution, use } }, clay);
-    if (now.state === "unread") throw new FactoryError(`Greenware couldn't look ${use} up: ${now.why}. Nothing was changed; try again when Clay answers.`);
+    if (now.state === "unread") throw new FactoryError(now.refused ? `${unreadWords(now)} Nothing was changed; then run this again.` : `Greenware couldn't look ${use} up: ${now.why}. Nothing was changed; try again when Clay answers.`);
     if (now.state !== "seen" || !now.found) throw new FactoryError(`Greenware can't use ${use}: ${now.state === "none" || now.state === "several" ? shownWords(now) : "Clay doesn't show it"}. Nothing was changed. If none of them is what it made: ${didNot(clientId, first)}`);
-    return { first, shows: s.state === "none" ? [] : s.ids, words, found: now.found };
+    return { by: first.resolution, shows: s.state === "none" ? [] : s.ids, words, found: now.found };
   }
-  return { first, shows: s.state === "none" ? [] : s.ids, words };
+  return { by: first.resolution, shows: s.state === "none" ? [] : s.ids, words };
 }
 
 function firstAnswer(f: Factory, clientId: string, callId: string): SaidCall | undefined {
   const play = callOf(f, clientId, callId)?.play;
   return play ? saidCalls(f, parseRef(play)).find((c) => c.callId === callId && c.resolution.outcome === "happened") : undefined;
 }
-const callOf = (f: Factory, clientId: string, callId: string): LedgerCall | LedgerStart | undefined => {
+const callOf = (f: Factory, clientId: string, callId: string): ((LedgerCall | LedgerStart) & { resolution?: LedgerResolution }) | undefined => {
   const ledger = readLedger(f, clientId);
   return [...ledger.resolved, ...ledger.calls, ...ledger.interrupted].find((c) => c.callId === callId);
 };
@@ -156,7 +162,7 @@ export function recordAnswer(f: Factory, clientId: string, callId: string, outco
   const tells = !c || !s ? undefined
     : uses ? `Build will use ${foundLine(uses)}. If that isn't what the call made, say so before gw retry: ${didNot(clientId, c)}, or for another one ${useCommand(clientId, c)}`
     : s.state === "none" || s.state === "several" ? `${shownWords(s)}. ${again(clientId, c, s)}`
-    : s.state === "unread" ? `Greenware couldn't look up what it made: ${s.why}. gw retry ${c.play} looks again before Build starts`
+    : s.state === "unread" ? s.refused ? `${unreadWords(s)} Then gw retry ${c.play} looks before Build starts` : `Greenware couldn't look up what it made: ${s.why}. gw retry ${c.play} looks again before Build starts`
     : undefined;
-  return { call, second: second && { by: second.first.resolution.by, on: second.first.resolution.ts.slice(0, 10), words: second.words }, ...(uses ? { uses } : {}), ...(tells ? { tells } : {}) };
+  return { call, second: second && { by: second.by.by, on: second.by.ts.slice(0, 10), words: second.words }, ...(uses ? { uses } : {}), ...(tells ? { tells } : {}) };
 }

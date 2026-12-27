@@ -57,6 +57,8 @@ export interface SentCall {
   call: string;
   /** What it leaves in Clay: a step's name, each test row. */
   left?: string[];
+  /** Each workflow and audience the call names anywhere. An older gw's line has none. */
+  ids?: string[];
 }
 
 export interface LedgerCall {

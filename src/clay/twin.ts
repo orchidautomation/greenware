@@ -768,7 +768,7 @@ export class ClayTwin {
         if (!["text", "number", "email", "url", "date", "boolean"].includes(dataType)) return invalid("--data-type must be one of: text, number, email, url, date, boolean.");
         let unique = name!;
         for (let n = 2; fields.some(f => f?.name === unique); n++) unique = `${name} (${n})`;
-        const field = { id: `audf_twin_${s.fields.length || "new"}`, name: unique, entityType: entity!, dataType, hidden: false, fieldType: "scalar", description: "", isDefaultField: false, isSystemField: false };
+        const field = { id: `audf_twin_${s.fields.length || "new"}`, name: unique, entityType: entity!, dataType, hidden: false, fieldType: "scalar", description: "", isDefaultField: false, isSystemField: false, createdAt: new Date().toISOString() };
         s.fields.push(field);
         return commit(field);
       }

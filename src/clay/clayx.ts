@@ -29,7 +29,8 @@ import { readClayVersion } from "./catalog.ts";
 import { clayBin } from "./bin.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
 import { addPendingResource, addResource, dropPendingResource, type FactoryResource, loadResources, markResourceRetired, pendingResource, type ResourceKind, workflowScope } from "./resources.ts";
-import { answerShape, type CallPart, callName, callTarget, type ClayReads, type Found, foundLine, isRegistered, judge, lookFor, madeBy, recordedBefore, recordedBy, sentCall, settledAs, stillThere, whyNot } from "./said.ts";
+import { answerShape, type CallPart, callName, callTarget, type ClayReads, isRegistered, lookFor, madeBy, recordedBefore, recordedBy, sentCall, settledAs, stillThere, unreadWords } from "./said.ts";
+import { canBeMadeBy, type Found, foundLine, whyNot } from "./made-by.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, signalEventCommand } from "./triggers.ts";
 import { cachedSnapshots, type HeldTest, RUNS, testRefusal } from "../core/test-guard.ts";
 import { type DraftHold, holdDrafts, SETTLE_S } from "../core/draft-lock.ts";
@@ -666,14 +667,18 @@ const sending = (args: string[], stdin: string | undefined, { path }: Classified
 
 /** Reads of Clay outside the ledger, for what a recorded call left there. Another client's workspace is never read. */
 export function clayReads(o: ClayCallOptions): ClayReads {
+  let refused: string | undefined;
   const json = (args: string[]) => {
-    if (workspaceSharedDenial(o, classify(args))) return undefined;
+    refused = workspaceSharedDenial(o, classify(args))?.denied;
+    if (refused) return undefined;
     const r = exec(args, o);
     const body = r.exitCode === 0 ? parseJson(r.stdout) : undefined;
     const from = workspaceIdOf(body);
-    return from && o.client.clayWorkspaceId && from !== o.client.clayWorkspaceId ? undefined : body;
+    if (!from || !o.client.clayWorkspaceId || from === o.client.clayWorkspaceId) return body;
+    refused = `Clay answered for workspace ${from}, and ${o.client.id}'s is ${o.client.clayWorkspaceId}. Sign ${o.client.id} in to its own: gw client login ${o.client.id}.`;
+    return undefined;
   };
-  return { json, rows: (args) => allPages<Record<string, unknown>>((cursor) => json([...args, ...cursor])), owned: loadResources(o.factory, o.client) };
+  return { json, rows: (args) => allPages<Record<string, unknown>>((cursor) => json([...args, ...cursor])), owned: loadResources(o.factory, o.client), refused: () => refused };
 }
 
 /**
@@ -686,6 +691,8 @@ function saidDone(o: ClayCallOptions, p: { runArgs: string[]; stdin?: string; cl
   const before = recordedBefore(o.factory, play, sending(p.runArgs, p.stdin, p.classified), (args, n) => splitArgs(args, n) as CallPart[]);
   if (!before) return null;
   const { call } = before;
+  // A signal, a schedule or the like that Clay answered unclearly is found again, and asked about, by its pending entry.
+  if (!isRegistered(call) && pendingCreate(o, call.callId)) return null;
   const name = callName(call);
   const refuse = (why: string) => ({
     result: denial(o, p.classified, EXIT_DENIED, "recorded_call_unsettled", `${recordedBy(call)} (\`${name}\`), and ${why}; nothing was sent`, {
@@ -698,16 +705,16 @@ function saidDone(o: ClayCallOptions, p: { runArgs: string[]; stdin?: string; cl
   if (!isRegistered(call)) {
     // What was found when the stage started may have been removed since.
     const s = ids.length ? stillThere(o.factory, call, ids, clayReads(o)) : lookFor(o.factory, call, clayReads(o));
-    if (s.state === "unread") return refuse(`Greenware couldn't look it up: ${s.why}`);
+    if (s.state === "unread") return refuse(unreadWords(s));
     if (ids.length && s.state === "none") return refuse(`what it made (${ids.join(", ")}) is no longer in Clay. If this play still needs it, a person records that: gw client resolve-call ${o.client.id} ${call.callId} did-not-happen`);
     gone = s.state === "no-trace" && s.gone === true;
   } else if (ids.length) {
     const s = stillThere(o.factory, call, ids, clayReads(o));
-    if (s.state === "unread") return refuse(`Greenware couldn't look it up: ${s.why}`);
+    if (s.state === "unread") return refuse(unreadWords(s));
     if (s.state !== "seen") return refuse(`what it made (${ids.join(", ")}) is no longer in Clay. If this play still needs it, a person records that: gw client resolve-call ${o.client.id} ${call.callId} did-not-happen`);
   } else {
     const s = lookFor(o.factory, call, clayReads(o));
-    if (s.state !== "seen") return refuse(s.state === "unread" ? `Greenware couldn't look it up: ${s.why}` : "Clay doesn't show one result that is certainly its own");
+    if (s.state !== "seen") return refuse(s.state === "unread" ? unreadWords(s) : "Clay doesn't show one result that is certainly its own");
     if (!s.own && call.resolution.showed !== s.ids[0]) return refuse(`Clay shows ${s.found ? foundLine(s.found) : s.ids[0]}, which nobody has confirmed`);
     ids = s.ids;
     addResource(o.factory, o.client, madeBy(call, ids[0]!, loadResources(o.factory, o.client)));
@@ -2571,7 +2578,8 @@ type Readback =
   /** `older`: those of its name that were there before the create was sent. */
   | { state: "gone"; older?: Found[] }
   | { state: "ambiguous"; ids: string[] }
-  | { state: "unreadable"; reason: string }
+  /** `ask`: what a person records or does to settle it. */
+  | { state: "unreadable"; reason: string; ask?: string }
   | { state: "refused"; result: ClayCallResult };
 
 function readbackArgs(r: FactoryResource): string[] | null {
@@ -2613,21 +2621,35 @@ export function allPages<T>(read: (cursor: string[]) => unknown): T[] | null {
   return null;
 }
 
+interface CreateOf { call?: string; since?: string; outcome?: "happened" | "did-not-happen"; use?: string; stage?: string; answerable?: boolean }
 /** The create a pending entry stands for: its id in the ledger, when it was sent, and what a person recorded of it. An older gw's entry has neither, so the ledger is asked by name. */
-function createOf(o: ClayCallOptions, pending: FactoryResource): { call?: string; since?: string; outcome?: "happened" | "did-not-happen" } {
+function createOf(o: ClayCallOptions, pending: FactoryResource): CreateOf {
   const calls = readLedger(o.factory, o.client.id).calls.filter((c) => c.callId && c.play === pending.play && c.mode === (pending.mode ?? o.mode) && (pending.call ? c.callId === pending.call : unansweredCall(c)));
   const c = calls.filter((x) => {
     const path = classify(x.args).path;
     return pending.call !== undefined || (createdKind(path) === pending.kind && requestedName(pending.kind, x.args, path.length) === pending.name);
   }).at(-1);
-  return { call: pending.call ?? c?.callId, since: pending.since ?? c?.began, outcome: c?.resolution?.outcome };
+  return { call: pending.call ?? c?.callId, since: pending.since ?? c?.began, outcome: c?.resolution?.outcome, use: c?.resolution?.use, stage: c?.stage, answerable: !!c && unansweredCall(c) };
+}
+/** The entry of a create that Clay answered unclearly and nobody has settled yet, by its call. */
+export const pendingCreate = (o: ClayCallOptions, callId: string): FactoryResource | undefined =>
+  loadResources(o.factory, o.client).find((r) => r.pending && (r.call ? r.call === callId : createOf(o, r).call === callId));
+
+/** How a person settles what a create made. Build's own workflows and audiences are shown to them as they answer (said-done.ts). */
+function askAbout(o: ClayCallOptions, kind: ResourceKind, c: CreateOf, only?: Found): string {
+  if (!c.call || !c.answerable) return "If it isn't this play's, give it another name in Clay, then run this again";
+  if ((kind === "workflow" || kind === "audience") && AGENT_WRITES.has(c.stage ?? "")) return `Look in Clay and record what became of the create: ${resolveCallCommand(o.client.id, c.call)}. Then run this again`;
+  const record = `gw client resolve-call ${o.client.id} ${c.call}`;
+  const use = only?.why === "undated" && /^[\w:-]+$/.test(only.id) ? `If that is what the create made: ${record} happened --use ${only.id}. If it isn't` : only ? "It isn't used, so record that the create made nothing" : "If the create made nothing";
+  return `${use}: ${record} did-not-happen. Then run this again`;
 }
 
 /**
  * Settle a pending create by reading Clay back for the exact name: exactly one match that the registry
  * doesn't already own is adopted (the pending entry becomes a real one), none means Clay never made it
  * (the pending entry is dropped), several or an unreadable list leave it for a person. One that was there before the
- * create was sent isn't what it made, and a published workflow is never adopted (said.ts, judge).
+ * create was sent isn't what it made, a published workflow is never adopted, and one Clay doesn't date is a person's to confirm
+ * (made-by.ts).
  */
 export function reconcilePending(o: ClayCallOptions, pending: FactoryResource): Readback {
   const list = readbackArgs(pending);
@@ -2636,7 +2658,9 @@ export function reconcilePending(o: ClayCallOptions, pending: FactoryResource): 
   const shared = workspaceSharedDenial(o, classify(list ?? []));
   if (shared) return { state: "refused", result: shared };
   if (!pending.name || !list) return { state: "unreadable", reason: `${pending.kind} "${pending.name}" can't be looked up by name` };
-  const { call, since, outcome } = createOf(o, pending);
+  const create = createOf(o, pending);
+  const { call, since, outcome } = create;
+  const use = outcome === "happened" ? create.use : undefined;
   if (outcome === "did-not-happen") {
     dropPendingResource(o.factory, o.client, pending);
     return { state: "gone" };
@@ -2649,7 +2673,7 @@ export function reconcilePending(o: ClayCallOptions, pending: FactoryResource): 
     return r.exitCode === 0 ? parseJson(r.stdout) : undefined;
   });
   if (!rows) return { state: "unreadable", reason: `\`clay ${list.slice(0, 2).join(" ")}\` didn't answer with a complete list (exit ${exitCode})` };
-  const found = rows.filter((row) => row?.name === pending.name && typeof row.id === "string" && !owned.has(`${pending.kind}:${row.id}`));
+  const found = rows.filter((row) => (use ? row?.id === use : row?.name === pending.name) && typeof row.id === "string" && !owned.has(`${pending.kind}:${row.id}`));
   const read = (args: string[]) => {
     const r = exec(args, o, 30_000);
     return r.exitCode === 0 ? parseJson(r.stdout) : undefined;
@@ -2657,18 +2681,23 @@ export function reconcilePending(o: ClayCallOptions, pending: FactoryResource): 
   const could: Found[] = [];
   const older: Found[] = [];
   for (const row of found) {
-    const j = judge(pending.kind, row, since, read);
+    const j = canBeMadeBy({ kind: pending.kind, row, since, read });
     if ("unread" in j) return { state: "unreadable", reason: j.unread };
     (j.found.why === "older" ? older : could).push(j.found);
   }
   if (could.length > 1) return { state: "ambiguous", ids: could.map((x) => x.id) };
+  if (!could.length && outcome === "happened") {
+    // A person said that Clay made it, so it isn't made a second time because it can't be found.
+    const shown = older.length ? `it holds ${older.map(foundLine).join("; ")}, which was there before the create` : use ? `it holds no ${use} that is free` : "it holds none of that name";
+    return { state: "unreadable", reason: shown, ask: askAbout(o, pending.kind, create) };
+  }
   if (!could.length) {
     dropPendingResource(o.factory, o.client, pending);
     return { state: "gone", ...(older.length ? { older } : {}) };
   }
   const only = could[0]!;
-  // Of the other kinds Greenware takes over nothing that runs, and Clay doesn't date all of them.
-  if (only.why && !(only.why === "undated" && !["workflow", "audience"].includes(pending.kind))) return { state: "unreadable", reason: `it holds ${foundLine(only)}, and ${whyNot(only)}` };
+  // The person confirmed this very one, so only its unknown time stops counting.
+  if (only.why && !(use && only.why === "undated")) return { state: "unreadable", reason: `it holds ${foundLine(only)}, and ${whyNot(only)}`, ask: askAbout(o, pending.kind, create, only) };
   const hit = found.find((x) => x.id === only.id)!;
   const { pending: _pending, call: _call, since: _since, ...rest } = pending;
   const resource: FactoryResource = { ...rest, ...(call ? { fromCall: call } : {}), id: hit.id, name: pending.name, entityType: hit.entityType ?? pending.entityType, dataType: hit.dataType ?? pending.dataType };
@@ -2707,11 +2736,10 @@ function adoptPendingCreate(o: ClayCallOptions, args: string[], classified: Clas
     return { exitCode: 0, stdout: `${JSON.stringify(json)}\n`, stderr: "", json, classified };
   }
   const why = read.state === "ambiguous" ? `Clay holds several ${kind} resources named ${JSON.stringify(name)} (${read.ids.join(", ")})` : read.reason;
-  const { call } = createOf(o, pending);
-  const record = call && (kind === "workflow" || kind === "audience") ? resolveCallCommand(o.client.id, call) : null;
-  return denial(o, classified, EXIT_DENIED, "pending_create_unresolved", `An earlier create of ${kind} ${JSON.stringify(name)} timed out or answered unreadably, and Clay can't settle it: ${why}`, {
+  const ask = read.state === "unreadable" ? read.ask : undefined;
+  return denial(o, classified, EXIT_DENIED, "pending_create_unresolved", `An earlier create of ${kind} ${JSON.stringify(name)} timed out or answered unreadably, and Clay can't settle it: ${why}${ask ? `. ${ask}` : ""}`, {
     retryable: false,
-    hint: `do not create it again${record ? `, and use none of these. Stop and record it as a blocker: a person looks in Clay and records what became of the create (${record}), then gw retry goes on` : "; a person finds it in Clay and removes the duplicate, or runs gw retire to clean up"}`,
+    hint: `do not create it again${ask ? ", and don't use what Clay shows. Stop and record this message as a blocker: only a person settles it" : "; a person finds it in Clay and removes the duplicate, or runs gw retire to clean up"}`,
   });
 }
 

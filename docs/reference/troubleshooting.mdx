@@ -2032,7 +2032,19 @@ When the workflow a step, a trigger or test rows were for is no longer in Clay, 
 
 "Greenware couldn't look it up" means that Clay didn't answer. Nothing was started; run `gw retry <client>/<play>` when it does.
 
+"Greenware didn't look it up" means that waiting won't help: the client's Clay workspace is pinned to another client too, or Clay answered for another workspace. The message names it and says what to do. [Give each client its own workspace](#workspace_shared-exit-78-or-is-already-pinned-to-client), then run the command again.
+
 For an edit, nothing in Clay says whether it was this call, so the answer is final. If the change isn't there, make it in Clay yourself, then `gw retry <client>/<play>`.
+
+### "An earlier create … timed out or answered unreadably"
+
+```txt
+Unconfirmed signal create named "Funding rounds": it holds "Funding rounds" (sig_abc123), created at a time Clay doesn't say, and Clay doesn't say when it was created. Nothing was done to it. If that is what the create made: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a happened --use sig_abc123. If it isn't: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen. Then run this again.
+```
+
+A create of a field, a signal, a schedule, an alert, a routine, a workflow or an audience got no clear answer, and Clay now shows one of that name. Greenware takes it for the play's own only when Clay says that it was created after the call was sent. Otherwise it may be yours, and `gw retire` would hide or pause it. Look at it in Clay, run the command that fits, then run the first command again. After `did-not-happen` it stays as it is, and the play makes its own if it still needs one.
+
+An entry with no call to record says to give that one another name in Clay, if it isn't the play's.
 
 ### "Greenware can't tell it from a new call"
 
