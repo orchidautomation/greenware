@@ -885,6 +885,9 @@ function checkAcceptanceCriteria(dir: string, assertionIds: string[], errors: st
 
 const NAMED_TRIGGER_EDIT = 'trigger <type> "<name>" <path>: <JSON from> → <JSON to>';
 
+/** A step named for an opt-out list, as Build names it. */
+const LIST_STEP = /^\s*\[GREENWARE\]\s*suppress(?:ion)?\s*:/i;
+
 /**
  * golive.md, when Plan writes one, is the edits Publish applies after Gate B: every line with an arrow must be one it
  * can apply, and a trigger edit must name one of the triggers the plan declares (ORCHID-431). An unnamed edit is
@@ -895,6 +898,9 @@ function checkGoLive(dir: string, errors: string[], triggers: readonly PlanTrigg
   if (!plan) return;
   errors.push(...plan.errors);
   for (const e of plan.edits) {
+    if (e.target.kind === "node" && LIST_STEP.test(e.target.name)) {
+      errors.push(`golive.md line ${e.line} changes "${e.target.name}", the step that holds an opt-out list, so what goes live could leave out other people than what was tested. Take that edit out: nothing about whom a workflow leaves out changes at go-live`);
+    }
     if (e.target.kind !== "trigger") continue;
     const target = e.target;
     const ofType = triggers.filter((t) => t.type === target.triggerType);

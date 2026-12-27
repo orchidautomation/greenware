@@ -32,7 +32,7 @@ import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
-import { draftDrift, DraftUnread, unknownLists, onlyCutDrift, onlyIdleLists, rebuildCommand } from "./freeze.ts";
+import { draftDrift, DraftUnread, unknownLists, onlyCutDrift, onlyListFix, rebuildCommand } from "./freeze.ts";
 import { approveGoingLive } from "./live-lists.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
@@ -1474,7 +1474,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   if (d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
     const drift = atGateB(() => draftDrift(f, ref, "human"));
-    if (onlyIdleLists(drift)) throw new FactoryError(`Gate B: ${drift.join("; ")}.`);
+    if (onlyListFix(drift)) throw new FactoryError(`Gate B: ${drift.join("; ")}.`);
     if (drift.length) {
       throw new FactoryError(onlyCutDrift(drift)
         ? `Gate B: ${drift.join("; ")}. Restore it and approve again: a changed Gate A cut is a person's to restore, never by Build, so rejecting to Build would only spend another Build and Verify.`

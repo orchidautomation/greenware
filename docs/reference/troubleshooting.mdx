@@ -1660,7 +1660,7 @@ Build then records the draft again, and needs no other change to pass.
 
 ### "uses what the step … finds" (Build, Gate B)
 
-The step that holds an opt-out list only answers `suppressed`: true or false. The message says that no later step reads that answer, so the list would do nothing and people on it would go on like everyone else. Build is told how to act on it: a rule step on `suppressed`, whose route for people on the list reaches no step outside Clay, and in a function no result with their data. For a function or routine, that step has to be inside the group. If Build stops on it twice, run `gw retry <client>/<play>`, or reject with where people on the list should be left out.
+The step that holds an opt-out list only answers `suppressed`: true or false. The message says that no later step reads that answer, so the list would do nothing and people on it would go on like everyone else. Build is told how to act on it: a rule step on `suppressed`, whose route for people on the list leads to a step of their own and to nothing that contacts them, writes to Audiences or gives their data back. For a function or routine, that step has to be inside the group. If Build stops on it twice, run `gw retry <client>/<play>`, or reject with where people on the list should be left out.
 
 ### "nothing is pinned to the input" or "is pinned to a step that doesn't run before it" (Build)
 
@@ -1669,6 +1669,14 @@ An opt-out list step looks people up by its `email` or `domain` input. With noth
 ### "the function doesn't give the answer back" (Build)
 
 The function's spec says `Opt-out list: suppression/<name> (the caller decides)`, so it only has to say who is on the list. Its last step doesn't pass `suppressed` on, so no caller would ever hear it. Build adds it to the output. If the function should leave people out itself, reopen Gate A (`gw reopen <client>/<play> --gate A --comment "<why>"`) and have those words taken out of the line.
+
+### "a step that holds an opt-out list" or "a step that acts on an opt-out list" (Plan, Build, Gate B, Publish)
+
+A line in `golive.md` changes the step that holds an opt-out list, or the rule that sends people on it another way. What goes live could then leave out other people than what Verify tested, so it is refused; there is no override. Plan takes the line out by itself. Later, run the command in the message: `gw reopen <client>/<play> --gate A --comment "take the edit to the opt-out list step out of golive.md"`. If the list check itself is wrong, reject to Build with what it should do.
+
+### "what would go live no longer leaves out the people it did when it was built" (Gate B, Publish)
+
+Greenware read the draft in Clay again, with the changes in `golive.md` applied, and a list that Gate B said it applies no longer stops everybody on it. Somebody changed a step in Clay, or `golive.md`, since Build. The message names the list and the step that can still run for them. Nothing was approved or published. Look at that step, then run the command in the message: `gw reject` at Gate B, or `gw reopen` at Publish. Build and Verify then run again.
 
 ### "an earlier gw built this draft, and this one needs its opt-out list step to leave people out" (Gate B, Publish)
 

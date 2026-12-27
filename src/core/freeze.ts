@@ -6,13 +6,13 @@ import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { edgesContent, nodeFingerprint } from "./graph-diff.ts";
-import { nodeFacts, stepsBefore } from "./golive.ts";
+import { goLiveEdits, nodeFacts, stepsBefore } from "./golive.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import type { SnapshotRecord } from "./schemas.ts";
 import { loadSetup } from "./setup.ts";
 import { readSnapshot, snapshotOf } from "./snapshot.ts";
 import { suppressionListDrift } from "./suppression.ts";
-import { idleLists, specLists, type StepLists, stepLists, uncheckedNow } from "./held-lists.ts";
+import { idleLists, listEdits, listVerdicts, specLists, type StepLists, stepLists, uncheckedNow } from "./held-lists.ts";
 
 /**
  * The reviewed draft stays frozen from Gate A to Publish. Live Clay takes no snapshot for a settings-only
@@ -29,6 +29,8 @@ export interface DraftFreeze {
   triggerSettings: Record<string, Settings>;
   workflowSettings: Settings;
   draftNodes: Fingerprints;
+  /** The graph as it was read. */
+  graph: unknown;
 }
 
 /** Fields Clay recomputes or rotates; they say nothing about how the trigger behaves. */
@@ -78,7 +80,7 @@ export function readDraftFreeze(f: Factory, ref: PlayRef, workflowId: string, st
     if (trigger.exitCode !== 0 || !trigger.json || typeof trigger.json !== "object") return `Cannot read trigger ${id}'s settings (triggers get exit ${trigger.exitCode})`;
     triggerSettings[id] = Object.fromEntries(Object.entries(trigger.json as Settings).filter(([key]) => !VOLATILE.has(key)));
   }
-  return { triggerSettings, workflowSettings, draftNodes };
+  return { triggerSettings, workflowSettings, draftNodes, graph: body };
 }
 
 function short(value: unknown): string {
@@ -160,8 +162,20 @@ export function onlyCutDrift(drift: string[]): boolean {
 
 /** How a draft is named that an earlier gw built with a list step that leaves nobody out: nothing of it changed. */
 const LISTS_IDLE = "an earlier gw built this draft, and this one needs its opt-out list step to leave people out";
-/** True when nothing about the draft changed, and it is only sent back for its list step. */
-export const onlyIdleLists = (drift: string[]): boolean => drift.length > 0 && drift.every((d) => d.startsWith(LISTS_IDLE));
+/** How it is named that the go-live edits decide otherwise about a list than what a person was shown. */
+const LISTS_LIVE = "what would go live no longer leaves out the people it did when it was built";
+/** True when nothing about the draft in Clay changed: it goes back for its opt-out lists, and each reason says how. */
+export const onlyListFix = (drift: string[]): boolean => drift.length > 0 && drift.every((d) => d.startsWith(LISTS_IDLE) || d.startsWith(LISTS_LIVE));
+
+/** What goes live, by the draft as Clay holds it now with the go-live edits applied: a list Gate B says it applies still stops everyone on it. */
+function listsGoingLive(f: Factory, ref: PlayRef, stage: "publish" | "human", snap: SnapshotRecord, graph: unknown): string[] {
+  const members = snap.functionTarget?.nodeIds;
+  const edits = members ? [] : goLiveEdits(f, ref);
+  if (typeof edits === "string") return []; // Gate B and Publish both refuse those first
+  const { applied, onlyChecked } = listVerdicts(graph, edits, members, members ? specLists(f, ref).callers : []);
+  const lost = Object.keys(snap.appliedLists ?? {}).filter((name) => !Object.hasOwn(applied, name)).map((name) => `the opt-out list "${name}" was applied. ${onlyChecked[name]?.why ?? "No step holds it now"}. Build checks it again: ${rebuildCommand(f, ref, stage, "check the opt-out lists again")}`);
+  return [...listEdits(ref, graph, edits, members), ...lost].map((why) => `${LISTS_LIVE}: ${why}`);
+}
 
 /** The saved cuts Gate A approved, re-read from Clay: any filter that no longer matches setup.json. */
 export function audienceFilterDrift(f: Factory, ref: PlayRef, stage: "publish" | "human"): string[] {
@@ -221,6 +235,7 @@ function readDrift(f: Factory, ref: PlayRef, stage: "publish" | "human", snap: S
   if (!snap.triggerSettings || !snap.workflowSettings) return [...errors, `snapshot.json records no trigger or workflow settings (it predates the draft freeze); Build records them on its next run: ${recordCommand(f, ref, stage)}`];
   const live = readDraftFreeze(f, ref, snap.workflowId, stage);
   if (typeof live === "string") return [...errors, live];
+  if (lists) errors.push(...listsGoingLive(f, ref, stage, snap, live.graph));
   return [...errors, ...triggerDrift(snap.triggerSettings, live.triggerSettings).map((d) => d.text), ...workflowDrift(snap.workflowSettings, live.workflowSettings)];
 }
 

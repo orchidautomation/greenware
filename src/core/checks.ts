@@ -19,7 +19,7 @@ import { type LedgerCall, readLedger } from "./ledger.ts";
 import { canonical } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { ownLists, publishProblem, rebuildListsCommand, submittedProblem } from "./live-lists.ts";
-import { type BuiltLists, builtLists, stepScript } from "./held-lists.ts";
+import { type BuiltLists, builtLists, specLists, stepScript } from "./held-lists.ts";
 import { rememberListCheck } from "./list-checks.ts";
 import { functionEvidenceHash, readSnapshot, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
@@ -31,8 +31,8 @@ import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./
 import { rowlessCheck } from "./trigger-plan.ts";
 import { draftTriggerTypes, isCommand, recordRealRows, rowlessPassErrors, verifyCalls } from "./verify-evidence.ts";
 import { runSearch } from "./searches.ts";
-import { draftDrift, draftLists, DraftUnread, unknownLists, onlyCutDrift, onlyIdleLists, needsFreezeRecord, readDraftFreeze, rebuildCommand, recordMissingAudienceFilters } from "./freeze.ts";
-import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
+import { draftDrift, draftLists, DraftUnread, unknownLists, onlyCutDrift, onlyListFix, needsFreezeRecord, readDraftFreeze, rebuildCommand, recordMissingAudienceFilters } from "./freeze.ts";
+import { buildTriggerNames, checkedPlanTriggers, type GoLiveEdit, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished } from "./golive-publish.ts";
 import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from "./credits.ts";
@@ -286,10 +286,12 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const unrecorded = recordMissingAudienceFilters(f, play);
   if (unrecorded) return [unrecorded];
   let planTriggers: Record<string, string> | undefined;
+  let goLiveChanges: GoLiveEdit[] = [];
   if (play.deliverable === "workflow") {
     // The tested draft keeps the test values: golive.md's edits are Publish's to apply, after Gate B.
     const edits = goLiveEdits(f, play);
     if (typeof edits === "string") return [goLiveReplanMessage(play, edits)];
+    goLiveChanges = edits;
     const checked = checkedPlanTriggers(
       buildTriggerNames(dir),
       loadPrereqs(dir)?.triggers ?? [],
@@ -313,8 +315,13 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       const graph = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
       if (graph.exitCode !== 0) return [`could not read the built function to record which opt-out lists it holds: ${errorMessage(graph.stderr)}`];
       graphBody = graph.json;
+      // Only a function that leaves a list to its caller needs its outputs read; a Clay without them has none bound.
+      if (specLists(f, play).callers.length) {
+        const outputs = checkRead(f, play, "build", ["workflows", "get-outputs", wf]);
+        if (outputs.exitCode === 0) graphBody = { ...(graphBody as object), outputRefs: (outputs.json as { outputRefs?: unknown } | undefined)?.outputRefs };
+      }
     }
-    lists = builtLists(f, play, graphBody, members ?? undefined);
+    lists = builtLists(f, play, graphBody, members ?? undefined, goLiveChanges);
     if (lists.errors.length) return lists.errors;
   }
   const takenAt = nowIso();
@@ -334,7 +341,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       ...(planTriggers ? { planTriggers } : {}),
       workflowSettings: freeze.workflowSettings,
       // Recorded also when it holds none: every later check then knows Build looked.
-      ...(lists ? { suppressionHashes: lists.hashes, suppressionFrom: "steps" as const, ...(lists.unknown.length ? { uncheckedLists: lists.unknown, ...(lists.unnamed ? { uncheckedUnnamed: true as const } : {}) } : {}), ...(Object.keys(lists.onlyChecked).length ? { onlyCheckedLists: lists.onlyChecked } : {}) } : {}),
+      ...(lists ? { suppressionHashes: lists.hashes, suppressionFrom: "steps" as const, ...(lists.unknown.length ? { uncheckedLists: lists.unknown, ...(lists.unnamed ? { uncheckedUnnamed: true as const } : {}) } : {}), ...(Object.keys(lists.onlyChecked).length ? { onlyCheckedLists: lists.onlyChecked } : {}), ...(Object.keys(lists.applied).length ? { appliedLists: lists.applied } : {}) } : {}),
       draftNodes: freeze.draftNodes,
       ...(planDiff ? { planGraph: planDiff } : {}),
       takenAt,
@@ -435,7 +442,10 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   }
   // A node test's run has no ledger receipt, so a routine tested only node by node is bound to the snapshot's completed runs.
   const tested = runIds.size ? [...runIds] : rowless ? [...validRuns] : [];
-  if (!tested.length || !target.nodeIds.every((id) => exercised.has(id))) {
+  // No row of a real source gets to a step that only people on an opt-out list reach. Gate B says it wasn't run.
+  const aside = new Set(Object.values(snap.appliedLists ?? {}).flatMap((x) => x.aside ?? []));
+  const untested = target.nodeIds.filter((id) => !exercised.has(id));
+  if (!tested.length || !untested.every((id) => aside.has(id))) {
     return [rowless
       ? "No completed test run or node test covers every function group member on the reviewed snapshot"
       : "No completed real-source test coverage for every function group member on the reviewed snapshot"];
@@ -466,7 +476,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   recordRealRows(dir, realRows.size);
   const artifactsHash = functionEvidenceHash(dir);
   if (!artifactsHash) return ["The function build or verification evidence disappeared during Verify"];
-  writeSignedRecord(f, join(dir, "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, functionTarget: { ...target, tested: { runIds: tested, artifactsHash } } }));
+  writeSignedRecord(f, join(dir, "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, functionTarget: { ...target, tested: { runIds: tested, artifactsHash, ...(untested.length ? { untested } : {}) } } }));
   return [];
 }
 
@@ -956,7 +966,7 @@ function wentLiveWrong(workflowId: string, snapshotId: string, back: string | { 
 
 /** Why Publish stopped on drift. A changed Gate A cut is a person's to restore (then gw retry); any other drift reopens Gate B. */
 function driftError(drift: string[]): string {
-  if (onlyIdleLists(drift)) return `${drift.join("; ")}. Nothing was published`;
+  if (onlyListFix(drift)) return `${drift.join("; ")}. Nothing was published`;
   return onlyCutDrift(drift)
     ? `a Gate A cut changed in Clay after Gate B (${drift.join("; ")}); restore it as shown, then gw retry`
     : `the reviewed draft changed after Gate B (${drift.join("; ")}); gw reopen --gate B, then re-verify and re-approve`;

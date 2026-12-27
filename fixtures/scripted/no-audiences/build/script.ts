@@ -36,8 +36,10 @@ const res = node("result", {
   name: "[GREENWARE] result",
   code: 'def handler(context):\n    return {"domain": context.get_input("domain"), "status": context.get_input("status"), "buyers": context.get_input("buyers") or []}\n',
   outputSchema: { domain: "string", status: "string" },
-  incomingEdges: [{ sourceNode: ppl }, { sourceNode: fit, ruleId: "suppressed" }],
+  incomingEdges: [{ sourceNode: ppl }],
 });
+// Whoever is on the list ends here: a result of its own, so the export never holds them.
+const out = node("suppressed", { nodeType: "code", name: "[GREENWARE] on the opt-out list", code: 'def handler(context):\n    return {"status": "suppressed"}\n', outputSchema: { status: "string" }, incomingEdges: [{ sourceNode: fit, ruleId: "suppressed" }] });
 const v = gw("workflows", "graph", "validate", wf);
 if (!v.valid) throw new Error(`graph invalid: ${JSON.stringify(v.errors)}`);
 
@@ -54,6 +56,7 @@ writeFileSync(
         { id: fit, name: "Not suppressed, hard ICP filters, fit >= 70", nodeType: "conditional" },
         { id: ppl, name: "Find buyers by persona (max 3)", nodeType: "tool" },
         { id: res, name: "[GREENWARE] result", nodeType: "code" },
+        { id: out, name: "[GREENWARE] on the opt-out list", nodeType: "code" },
       ],
       claims: ["A1", "A3", "A4"],
       planDeltas: [
@@ -71,5 +74,5 @@ writeFileSync(
 );
 writeFileSync(
   "build.md",
-  `# Build\n\n## Built\nDraft workflow ${wf}: CSV trigger → similar companies → [GREENWARE] suppress: customers (the factory list) → ICP/fit conditional (default route records rejected) → buyers by persona → [GREENWARE] result, exported to deliverables/results.csv.\n\n## Deviations from plan\nNone.\n\n## Open issues\nFit threshold is untested against gold data.\n`,
+  `# Build\n\n## Built\nDraft workflow ${wf}: CSV trigger → similar companies → [GREENWARE] suppress: customers (the factory list) → ICP/fit conditional → buyers by persona → [GREENWARE] result, exported to deliverables/results.csv. An account on the opt-out list ends in [GREENWARE] on the opt-out list instead, which is not exported.\n\n## Deviations from plan\nNone.\n\n## Open issues\nFit threshold is untested against gold data.\n`,
 );

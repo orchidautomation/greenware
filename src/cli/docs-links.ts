@@ -58,6 +58,8 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/Nobody said yes to that at Gate B/, "nobody-said-yes-to-that-at-gate-b-publish"],
   [/reads like an opt-out list, and nothing reads it as one/, "reads-like-an-opt-out-list-and-nothing-reads-it-as-one-spec-gate-a"],
   [/uses what the step .* finds, so whoever is on the list/, "uses-what-the-step--finds-build-gate-b"],
+  [/, (?:a|the) step that (?:holds|acts on) an opt-out list, so what goes live/, "a-step-that-holds-an-opt-out-list-or-a-step-that-acts-on-an-opt-out-list-plan-build-gate-b-publish"],
+  [/what would go live no longer leaves out the people it did/, "what-would-go-live-no-longer-leaves-out-the-people-it-did-when-it-was-built-gate-b-publish"],
   [/^(?:Publish: )?(?:Gate B: )?an earlier gw built this draft/, "an-earlier-gw-built-this-draft-and-this-one-needs-its-opt-out-list-step-to-leave-people-out-gate-b-publish"],
   [/nothing is pinned to the input|is pinned to a step that doesn't run before it/, "nothing-is-pinned-to-the-input-or-is-pinned-to-a-step-that-doesnt-run-before-it-build"],
   [/the function doesn't give the answer back/, "the-function-doesnt-give-the-answer-back-build"],

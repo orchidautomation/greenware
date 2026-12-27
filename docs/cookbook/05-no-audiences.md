@@ -156,7 +156,7 @@ gw export acme/csv-01                         # → plays/acme/csv-01/deliverabl
 
 **Running the CSV each week is your step, in Clay.** `gw clay workflows triggers csv run` is a spend-class command, and `gw clay` lets people run reads and save `[GREENWARE]` audiences only. `gw` refuses it with `stage_permission_denied` (exit 77). Upload the week's export to the published workflow's CSV trigger in the Clay app. [`closed-won-seeds.csv`](https://github.com/orchidautomation/greenware/blob/main/examples/csv/closed-won-seeds.csv) shows the shape: one row per seed, with its domain and owner AE. Two things to know about CSV runs: a run executes the **current draft**, and it is not idempotent, so check the runs list before you rerun after a timeout.
 
-`gw export` reads the runs back through Clay's run export: one row per completed run with the `[GREENWARE] result` node's output. `--status` picks which runs (default `completed`). Simulated Clay doesn't model run exports, so on a practice run `gw export` stops with `twin_unsupported`.
+`gw export` reads the runs back through Clay's run export: one row per completed run with the `[GREENWARE] result` node's output. An account on an opt-out list never gets to that node, so it has no result there. `--status` picks which runs (default `completed`). Simulated Clay doesn't model run exports, so on a practice run `gw export` stops with `twin_unsupported`.
 
 ## Cost levers
 

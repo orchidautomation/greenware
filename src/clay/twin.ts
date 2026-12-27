@@ -1795,8 +1795,8 @@ export class ClayTwin {
         const members = w.nodes.filter((n) => group.nodeIds.includes(n.id));
         const inputs = members.flatMap((n) => edgesOf(n).filter((e) => !group.nodeIds.includes(e.sourceNode)));
         if (members.length !== group.nodeIds.length || inputs.length !== 1 ||
-            members.some((n) => edgesOf(n).length !== 1 || allEdges(w).filter((e) => e.sourceNodeId === n.id).length > 1)) {
-          return fail(80, "twin_unsupported", "The twin only converts a single-entry chain of grouped nodes");
+            members.some((n) => edgesOf(n).length !== 1 || (n.nodeType !== "conditional" && allEdges(w).filter((e) => e.sourceNodeId === n.id).length > 1))) {
+          return fail(80, "twin_unsupported", "The twin only converts grouped nodes with one way in that branch at a rule step and don't join again");
         }
         const fn = Workflow.parse({ id: this.id(s, "wf"), type: "subworkflow", name: flag(args, "name") ?? group.name, createdAt: new Date().toISOString() });
         const trigger = Trigger.parse({ id: this.id(s, "trg"), nodeId: this.id(s, "tn"), triggerType: "manual" });

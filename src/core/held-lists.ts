@@ -3,10 +3,11 @@ import { join } from "node:path";
 import type { Factory } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { type GraphNode, graphNodes } from "./function-contracts.ts";
-import { type PlayRef, playDir } from "./play.ts";
+import { type PlayRef, playDir, refString } from "./play.ts";
 import { optOutLines } from "./opt-out-lines.ts";
 import { quoted } from "./printable.ts";
-import { listInput, listUse } from "./list-use.ts";
+import type { GoLiveEdit } from "./golive.ts";
+import { listEditErrors, listInput, listPaths, listUse, withEdits } from "./list-use.ts";
 import type { SnapshotRecord } from "./schemas.ts";
 import { namedLists, stepNamedFor, suppressionListHash, suppressionLists } from "./suppression.ts";
 
@@ -134,12 +135,19 @@ const saveFirst = (client: string, name: string | null) => `a person saves it fi
 
 /** What a snapshot keeps of a list nobody can see stop anyone. */
 type Checked = NonNullable<SnapshotRecord["onlyCheckedLists"]>[string];
+type Applied = NonNullable<SnapshotRecord["appliedLists"]>[string];
 
-export interface BuiltLists extends StepLists {
-  /** What Build has to put right. */
-  errors: string[];
+/** What becomes of the people on each list a draft holds. */
+export interface ListVerdicts {
+  /** Lists nobody on them gets past, and what a person still has to know about each. */
+  applied: Record<string, Applied>;
   /** Lists whose answer a later step reads, and Greenware can't see that anything stops whoever is on them. */
   onlyChecked: Record<string, Checked>;
+}
+
+export interface BuiltLists extends StepLists, ListVerdicts {
+  /** What Build has to put right. */
+  errors: string[];
 }
 
 /** The inputs a list step may look people up by. Its own code says which; hidden, it is one of the two. */
@@ -172,18 +180,39 @@ export function idleLists(graph: unknown, members?: readonly string[], callers: 
   });
 }
 
-/** Which lists Gate B can't say are applied, and why. */
-function onlyChecked(graph: unknown, members: readonly string[] | undefined, callers: readonly string[]): Record<string, Checked> {
-  const out: Record<string, Checked> = {};
-  for (const x of usedLists(graph, members)) for (const name of x.lists) {
-    if (x.stops && x.input === null) continue;
-    const node = x.input === null ? x.by?.id ?? x.node : x.node;
-    out[name] = callers.includes(name) ? { why: "The caller must stop people on it", node, caller: true }
-      : x.input !== null ? { why: `Greenware can't see where the step ${x.step} gets its ${x.fields.join(" or ")}`, node }
-      : { why: `Greenware can't see that ${quoted(x.by?.name ?? "any step")} stops whoever is on it${x.past === undefined ? "" : `: ${quoted(x.past)} can still run for them`}`, node };
+/**
+ * What Gate B says of each list the steps of a draft hold, on the graph as its go-live edits leave it: "applies" only
+ * when no path lets anybody on it through (listPaths). `callers`: lists spec.md leaves to whoever calls the function.
+ */
+export function listVerdicts(draft: unknown, edits: readonly GoLiveEdit[] = [], members?: readonly string[], callers: readonly string[] = []): ListVerdicts {
+  const graph = withEdits(draft, edits);
+  const applied: Record<string, Applied> = {};
+  const checked: Record<string, Checked> = {};
+  const used = usedLists(graph, members);
+  for (const name of new Set(used.flatMap((x) => x.lists))) {
+    const steps = used.filter((x) => x.lists.includes(name));
+    const p = listPaths(graph, steps.map((x) => ({ id: x.node, fields: x.fields })), members);
+    const more = { ...(p.before.length ? { before: p.before } : {}), ...(p.reaches.length ? { reaches: p.reaches } : {}) };
+    const lost = steps.find((x) => x.input !== null);
+    const x = lost ?? steps[0]!;
+    if (p.applies && !lost) {
+      applied[name] = { from: String(graphNodes(graph).find((n) => String(n.id) === x.node)?.name ?? x.node), ...more, ...(p.aside.length ? { aside: p.aside } : {}) };
+      continue;
+    }
+    const node = lost ? x.node : p.step ?? x.by ?? x.node;
+    const step = node === x.node ? "any step" : quoted(String(graphNodes(graph).find((n) => String(n.id) === node)?.name ?? node));
+    const caller = callers.includes(name);
+    checked[name] = lost ? { why: `Greenware can't see where the step ${x.step} gets its ${x.fields.join(" or ")}`, node }
+      : caller && !p.contact && !p.blind && steps.every((y) => y.handed) ? { why: "The caller must stop people on it", node, caller: true, ...more }
+      : caller && !p.contact && !p.blind ? { why: "The caller must stop people on it, and Greenware can't see that the function gives them the answer", node }
+      : { why: `Greenware can't see that ${step} stops whoever is on it${p.doubt ? `: ${p.doubt}` : p.contact && quoted(p.contact) !== step ? `: ${quoted(p.contact)} can still run for them` : ""}`, node };
   }
-  return out;
+  return { applied, onlyChecked: checked };
 }
+
+/** Go-live edits that would change whom a draft leaves out, each with the way back: Plan writes golive.md, so only a new plan takes one out. */
+export const listEdits = (ref: PlayRef, graph: unknown, edits: readonly GoLiveEdit[], members?: readonly string[]): string[] =>
+  listEditErrors(graph, usedLists(graph, members).map((x) => x.node), edits).map((e) => `${e}: gw reopen ${refString(ref)} --gate A --comment "take the edit to the opt-out list step out of golive.md"`);
 
 /** Why Build couldn't tell which lists some steps hold, as far as it matters now: hidden steps nobody named for a list are asked about once one is saved. */
 export const uncheckedNow = (f: Factory, client: string, snap: Pick<SnapshotRecord, "uncheckedLists" | "uncheckedUnnamed">): string[] =>
@@ -193,7 +222,7 @@ export const uncheckedNow = (f: Factory, client: string, snap: Pick<SnapshotReco
  * What Build records of the draft it just built: every list its steps hold, whoever asked for them, and what is wrong
  * with one. `members`: the steps of a function, whose spec says which lists they hold; a workflow's plan is checked apart.
  */
-export function builtLists(f: Factory, ref: PlayRef, graph: unknown, members?: readonly string[]): BuiltLists {
+export function builtLists(f: Factory, ref: PlayRef, graph: unknown, members?: readonly string[], edits: readonly GoLiveEdit[] = []): BuiltLists {
   const held = stepLists(f, ref.client, [graph], members);
   const { lists: spec, callers } = members ? specLists(f, ref) : { lists: [], callers: [] };
   const file = (name: string) => join("clients", ref.client, "suppression", `${name}.py`);
@@ -216,5 +245,6 @@ export function builtLists(f: Factory, ref: PlayRef, graph: unknown, members?: r
   }
   // A hand-written step is replaced first.
   if (!held.foreign) errors.push(...idleLists(graph, members, callers));
-  return { ...held, errors, onlyChecked: onlyChecked(graph, members, callers) };
+  errors.push(...listEdits(ref, graph, edits, members));
+  return { ...held, errors, ...listVerdicts(graph, edits, members, callers) };
 }

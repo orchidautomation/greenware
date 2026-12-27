@@ -122,7 +122,7 @@ A to-do in `prereqs.json` `external` about saving the lists (`suppression.save`,
 gw export initech/lookalikes-csv
 ```
 
-reads the play's `[GREENWARE] result` node through `clay workflows runs export` and writes `deliverables/results.csv`. `--status` picks which runs (default `completed`). It's a read, so it needs no gate. Simulated Clay doesn't model run exports, so `gw export` works against a live workspace only.
+reads the play's `[GREENWARE] result` node through `clay workflows runs export` and writes `deliverables/results.csv`. `--status` picks which runs (default `completed`). A run for somebody on an opt-out list ends in another node, so it has no result in the file. It's a read, so it needs no gate. Simulated Clay doesn't model run exports, so `gw export` works against a live workspace only.
 
 ## Holdouts from a CRM
 
@@ -157,7 +157,7 @@ gw approve initech/lookalikes-csv --gate A --waive-gold "practice run"
 gw approve initech/lookalikes-csv --gate B --accept-unverified "practice run" --ack-no-standards
 ```
 
-The built workflow has a CSV trigger, a `[GREENWARE] suppress: customers` node and a `[GREENWARE] result` node.
+The built workflow has a CSV trigger, a `[GREENWARE] suppress: customers` node and a `[GREENWARE] result` node. An account on the list ends in `[GREENWARE] on the opt-out list` instead.
 
 - `gw client suppression … --yes` saves only at a terminal. Run from a script or an agent, it's refused and nothing is saved.
 - `--waive-gold` and `--accept-unverified` cover the test data a practice client doesn't have.

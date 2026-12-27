@@ -6,6 +6,7 @@ import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { specLists, uncheckedNow } from "./held-lists.ts";
 import { buildsFunction } from "./pipeline.ts";
+import { quoted } from "./printable.ts";
 import { type PlayRef, playDir, readEvents } from "./play.ts";
 import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
@@ -302,8 +303,8 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
 
 /**
  * Which opt-out lists a play applies: by its spec at Gate A, and by what its steps hold and do at Gate B. Always said of a
- * function or routine; of a workflow, whose plan has them, at Gate B when it holds any. "Applies" is for the one shape
- * that shows whoever is on the list is stopped (list-use.ts); anything else "checks" it, with the step to look at.
+ * function or routine; of a workflow, whose plan has them, at Gate B when it holds any. "Applies" is for a draft with no
+ * path that lets anybody on the list through (list-use.ts); anything else "checks" it, with the step to look at.
  */
 function optOutListLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   const fn = buildsFunction(play.deliverable);
@@ -315,24 +316,43 @@ function optOutListLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLi
   const lists = recorded ? Object.keys(snap!.suppressionHashes ?? {}).sort() : spec.lists;
   const unknown = recorded ? uncheckedNow(f, play.client, snap!) : [];
   if (!fn && !lists.length) return [];
+  // Said also when nothing is asked about it: hidden steps with no saved list to compare them with are still not known.
+  const hidden = recorded && !lists.length ? snap!.uncheckedLists ?? [] : unknown;
+  const applies = (x: string) => (recorded && snap!.appliedLists && Object.hasOwn(snap!.appliedLists, x) ? snap!.appliedLists[x] : undefined);
+  const still = (x: { before?: string[]; reaches?: string[] }) => [
+    ...(x.before?.length ? [`${x.before.map(quoted).join(" and ")} run${x.before.length === 1 ? "s" : ""} before it`] : []),
+    ...(x.reaches?.length ? [`people on the list still reach: ${x.reaches.map(quoted).join(", ")}`] : []),
+  ];
   const loose = new Map(lists.flatMap((x): Array<[string, { why: string; node?: string; caller?: true }]> => {
     const kept = recorded ? snap!.onlyCheckedLists?.[x] : undefined;
-    if (kept) return [[x, kept]];
-    if (!recorded && spec.callers.includes(x)) return [[x, { why: "The caller must stop people on it", caller: true }]];
+    if (kept) return [[x, { ...kept, why: [kept.why, ...still(kept)].join("; ") }]];
+    if (applies(x)) return [];
+    if (!recorded && spec.callers.includes(x)) return [[x, { why: "The caller must stop people on it: the function itself won't stop anyone", caller: true }]];
     // Built by an earlier gw: its spec names the list, and nothing says what its steps do with it.
-    return gate === "B" && !recorded ? [[x, { why: "An earlier gw built it and didn't record what its steps do, so that is only what spec.md says. Approving reads its steps" }]] : [];
+    return gate === "B" ? [[x, { why: "An earlier gw built it and didn't record what its steps do, so that is only what spec.md says. Approving reads its steps" }]] : [];
   }));
   const applied = lists.filter((x) => !loose.has(x));
   const others = saved.filter((x) => !lists.includes(x));
   const note = lists.length ? (others.length ? ` (also saved: ${others.join(", ")})` : "") : ` (${saved.length ? `saved: ${saved.join(", ")}` : "none saved"})`;
   const missing = lists.filter((x) => !saved.includes(x)).map((x) => `"${x}" isn't saved yet: gw client suppression ${play.client} ${x} --csv <file>`);
   const start = `Opt-out lists this ${fn ? "function" : "workflow"}`;
-  const more = [...missing, ...unknown];
+  const more = [...missing, ...hidden];
+  const said = (x: string) => {
+    const a = applies(x);
+    const rest = a ? still(a) : [];
+    return `${x}${a?.before?.length ? ` from ${quoted(a.from)} on` : ""}${rest.length ? `; ${rest.join("; ")}` : ""}`;
+  };
+  const plain = applied.filter((x) => said(x) === x);
+  const named = applied.filter((x) => said(x) !== x);
+  const first = plain.length ? [plain.join(", ")] : named.length ? [said(named.shift()!)] : [];
+  const untested = (snap?.functionTarget?.tested?.untested ?? []).map((id) => quoted(snap!.draftNodes?.[id]?.name || id));
   return [
     ...(applied.length || !loose.size ? [{
-      text: [`${start} applies: ${applied.join(", ") || (unknown.length ? "not known" : "none")}${note}`, ...more].join("; "),
+      text: [`${start} applies: ${first[0] ?? (hidden.length ? "not known" : "none")}${note}`, ...more].join("; "),
       ...((saved.length && !lists.length) || more.length ? { tone: "warn" as const } : {}),
     }] : []),
+    ...named.map((x) => ({ text: `${start} applies: ${said(x)}` })),
+    ...(untested.length ? [{ text: `No test ran ${untested.join(" or ")}: only people on an opt-out list get to ${untested.length === 1 ? "it" : "them"}` }] : []),
     ...[...loose].map(([name, x], i) => ({
       // The first line says the rest too, when no list is applied; the command is always last.
       text: [`${start} checks: ${name}${i || applied.length ? "" : note}`, x.why, ...(i || applied.length ? [] : more), ...(x.node && !x.caller ? [`Look at it: gw clay --client ${play.client} workflows nodes get ${snap!.workflowId} ${x.node}`] : [])].join(". "),

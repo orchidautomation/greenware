@@ -26,6 +26,7 @@
 8. Tool (clay_action): find contacts by persona, max 3. [to verify]
 9. Code: review card.
 10. Code: [GREENWARE] result: domain, status, fit, buyers, reviewing AE (the run export's columns).
+11. Code: [GREENWARE] on the opt-out list: only `status: suppressed`, for an account on the list. It is not in the export.
 
 ## Graph
 
@@ -34,10 +35,11 @@
 | csv_upload | trigger | Find similar companies |
 | Find similar companies | tool | [GREENWARE] suppress: customers |
 | [GREENWARE] suppress: customers | code | Not suppressed, hard ICP filters, fit >= 70 |
-| Not suppressed, hard ICP filters, fit >= 70 | conditional | Find buyers by persona (max 3), [GREENWARE] result |
+| Not suppressed, hard ICP filters, fit >= 70 | conditional | Find buyers by persona (max 3), [GREENWARE] on the opt-out list |
 | Find buyers by persona (max 3) | tool | Code: review card |
 | Code: review card | code | [GREENWARE] result |
 | [GREENWARE] result | code | — |
+| [GREENWARE] on the opt-out list | code | — |
 
 Linear with two rejection branches; see workflow.mmd. Approval re-entry is a second workflow (agreed at Gate A if multi-trigger isn't enabled).
 
