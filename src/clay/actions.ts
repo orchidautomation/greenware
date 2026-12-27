@@ -2,7 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { isSharedLedgerField } from "../core/field-budget.ts";
-import { playDir, playDirs, type PlayRef, refString } from "../core/play.ts";
+import { loadApproval } from "../core/gates.ts";
+import { livePlay } from "../core/live-plays.ts";
+import { listPlays, playDir, playDirs, type PlayRef, readEvents, refString } from "../core/play.ts";
 import { loadSetup } from "../core/setup.ts";
 import { recipeAudienceKeep } from "../core/audience-recipes.ts";
 import { resourcesNow, saidAgainst } from "./answers.ts";
@@ -53,11 +55,11 @@ export function ownedResources(f: Factory, ref: PlayRef, also: FactoryResource[]
   for (const other of playDirs(f, ref.client)) {
     if (other.id === ref.id || !existsSync(join(playDir(f, other), "setup.json"))) continue;
     const setup = loadSetup(f, other);
-    if (!setup) throw new FactoryError(`Cannot verify setup.json for ${refString(other)}; check which resources it uses before cleanup.`);
+    if (!setup) throw new FactoryError(`Cannot verify setup.json for ${refString(other)}, so gw can't tell which audiences and fields it uses: restore plays/${refString(other)}/setup.json from git or undo the edit, then run this again.`);
     for (const id of Object.values(setup.fields)) reused.set(`field:${id}`, refString(other));
     for (const id of [...Object.values(setup.audiences), ...setup.existingAudiences]) reused.set(`audience:${id}`, refString(other));
   }
-  return [...resourcesNow(f, client), ...also].filter((r) => r.play === refString(ref)).map((r) => {
+  const owned = [...resourcesNow(f, client), ...also].filter((r) => r.play === refString(ref)).map((r) => {
     if ((r.workspaceId && r.workspaceId !== client.clayWorkspaceId) || (r.mode && r.mode !== f.config.clay)) {
       throw new FactoryError(`${r.kind} ${r.id} was created in a different workspace or Clay mode; check the client's pin and mode.`);
     }
@@ -67,7 +69,35 @@ export function ownedResources(f: Factory, ref: PlayRef, also: FactoryResource[]
       : r.kind === "audience" ? recipeAudienceKeep(f, ref.client, r.id, ref) : null;
     return { resource: r, keep };
   });
+  const unknown = owned.some(({ resource: r, keep }) => !keep && !r.retiredAt && (r.kind === "audience" || r.kind === "field")) ? withoutSetup(f, ref) : null;
+  if (unknown) {
+    const { name, live } = unknown;
+    throw new FactoryError(
+      `${name} ${live ? "is live" : "is past Gate A"} and has no setup.json, so gw can't tell which of ${refString(ref)}'s audiences and fields it uses: restore plays/${name}/setup.json from git, then run this again. Without a copy, ${
+        live ? `look in Clay which audiences and fields ${name} uses before you archive or hide any there yourself`
+          : `a person has Gate A write it again (the steps are under "setup.json isn't valid JSON" at https://docs.greenware.sh/reference/troubleshooting) or, if ${name} isn't going on, stops it: gw stop ${name} --comment "<why>"`
+      }.`,
+    );
+  }
+  return owned;
 }
+
+/**
+ * Another workflow play of the client that uses things in Clay, and whose record of what is gone: one that is live, or one
+ * in flight whose Gate A was approved. One a person stopped uses nothing until it goes on; a live one runs whatever its status.
+ */
+function withoutSetup(f: Factory, ref: PlayRef): { name: string; live: boolean } | null {
+  for (const play of listPlays(f, ref.client)) {
+    if (play.id === ref.id || play.deliverable !== "workflow" || play.status === "retired" || existsSync(join(playDir(f, play), "setup.json"))) continue;
+    const live = livePlay(f, play) !== null;
+    if (live || (play.status !== "stopped" && gateAWasApproved(f, play))) return { name: refString(play), live };
+  }
+  return null;
+}
+
+/** By its history or, when that is gone, its signed record: a play Gate A only ever rejected has made nothing. */
+const gateAWasApproved = (f: Factory, play: PlayRef): boolean =>
+  loadApproval(f, play, "A")?.decision === "approved" || readEvents(f, play).some((e) => e.type === "gate.decided" && e.data.gate === "A" && e.data.decision === "approved");
 
 /** Whose a target is: this play's, another play's (`play` names it), or nobody's the factory knows. */
 function ownership(f: Factory, ref: PlayRef, kind: TargetKind, id: string): { state: "mine" | "other" | "unowned"; play?: string } {

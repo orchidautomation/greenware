@@ -21,7 +21,7 @@ setDefaultTimeout(110_000);
 const REF = { client: "acme", id: "p-01" };
 const RILEY = "005SIM000000001AAA";
 /** The sample play's own rep task, as both gates show it at the end. */
-const SEED = { text: "Rep task: seed AE → a Clay user, not checked against your rep list", tone: "warn" as const };
+const SEED = { text: "Rep task: seed AE → a Clay user, not checked against your rep list. Check in Clay who that is: the confirmed list holds CRM owners.", tone: "warn" as const };
 /** The steps of the sample play that the plan says send nothing, which share one line. */
 const NOBODY = "the plan says these only read or save in Clay; Build refuses any it can see sending.";
 const quiet = (...more: string[]) => ({ text: `${["Find similar companies", "Suppression check", "Find buyers by persona (max 3)", ...more, "Audiences: pending_ae_review", "Audiences: rejected"].join(", ")} → nobody: ${NOBODY}` });
@@ -294,7 +294,7 @@ test("Gate A shows every row that names somebody, whatever its type says", async
     if (type !== "webhook") expect(shown(type, "nobody")).toEqual([expect.objectContaining({ text: expect.stringContaining(`→ nobody: ${NOBODY}`) })]);
     else expect(shown(type, "nobody")).toEqual([{ text: "Tell the team → nobody, says the plan, and the plan's own words for it say that it may send. Check what it does.", tone: "warn" }]);
   }
-  for (const [type, gets] of [["rep task", "a Clay user"], ["tool", "a Clay user"], ["rep task", "a system: Clay rep tasks"], ["tool", "a system: Clay rep tasks"], ["rep task", "the prospect"]] as const) expect(shown(type, gets)).toEqual([{ text: "Tell the team → a Clay user, not checked against your rep list", tone: "warn" }]);
+  for (const [type, gets] of [["rep task", "a Clay user"], ["tool", "a Clay user"], ["rep task", "a system: Clay rep tasks"], ["tool", "a system: Clay rep tasks"], ["rep task", "the prospect"]] as const) expect(shown(type, gets)).toEqual([{ text: "Tell the team → a Clay user, not checked against your rep list. Check in Clay who that is: the confirmed list holds CRM owners.", tone: "warn" }]);
   expect(shown("rep task", "fixed: Dana Lee")).toEqual([{ text: "Tell the team → fixed: Dana Lee" }]);
 });
 

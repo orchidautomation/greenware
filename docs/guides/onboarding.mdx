@@ -166,9 +166,21 @@ Research ends with one page: the client's ideal customer beside its own wins, wh
 
 ```txt
 $ gw client sheet acme
-Acme: 3 known, 7 guesses, 13 gaps (read 2026-12-27)
+acme: 1 question for you, 3 known, 4 guesses, 13 gaps (read 2026-12-27)
 Not approved yet. Fix what is wrong and approve it once; every later play uses
 it.
+
+1 question first (nothing is approved until you answer it)
+  ? Which company size is right? Clay's business context says 200–2,000
+    employees, and research proposes 50–1,000 employees.
+    1. Clay's business context: Field service companies with 200–2,000
+       employees in North America.
+    2. Research: Field service businesses in North America, mid-market (about
+       50 to 1,000 employees): confirm the size band with a closed-won backtest.
+    To answer: --correct "rules.icp.company.default=<number>"
+
+Nothing below needs an answer from you. Correct a guess if it is wrong. A gap is
+what gw couldn't find out, and it doesn't stop you from approving.
 
 Ideal customer profile
   gap    There is no profile to approve yet.
@@ -190,12 +202,6 @@ Sales reps
   …
 
 What the client's fields mean
-  guess  In the company field "Active Customer", yes means a current customer.
-         fields.customer_value; no, or not filled in, for 2 of 2 companies with
-         a closed-won deal; yes on 0 companies; no, or not filled in, on 3; if
-         no means it, correct this line to "no"
-  guess  The customer field is the company field "Active Customer".
-         fields.customer; audf_customer, boolean; on for 0 of 3 companies
   gap    New business: not known yet.
          fields.new_business; no value of "Opportunity Type" reads as new
          business: it holds "0125g000000QkXtAAK" (2), "0125g000000QkXyAAK" (1)
@@ -205,12 +211,15 @@ What the client's fields mean
 With every line's key, evidence and full list of values:
   gw client sheet acme --all
 
+1 question still open. Nothing is approved until you answer it.
 To fix lines while approving, add for each: --correct
 "rules.customer.definition=<what is right>"
-next: gw client approve acme --expect 3ca30c99e87b
+next: gw client approve acme --expect a26e75bb31fe \
+        --correct "rules.icp.company.default=<1 or 2>"
 ```
 
-- **Questions** are at the top, when there are any: places where the evidence disagrees. Most have a recommended answer, which approving takes. Pick another by its number. One without a recommendation needs your answer before anything is approved.
+- **Questions** are at the top, when there are any, and the first line counts them: they are all that waits for you. They are places where the evidence disagrees. Most have a recommended answer, which approving takes. Pick another by its number. One without a recommendation needs your answer before anything is approved.
+- **Two sources with another company size** are one of those questions. When Clay's business context and research's proposal each give one size in numbers and the two differ, the page shows both texts whole, and Enter settles nothing. The number saves that text as the rule, and so does its source (`Clay`, `research`) or its size (`200-2,000`). For any other size, write the whole rule with the size in it, such as `HVAC companies with 300-900 employees`. gw refuses other words and asks again, also when a sentence with a size asks or doubts (`not sure, maybe 200-2000 employees?`, `ask Dana, 200-2000 employees`). To save such words exactly as they are, put them in double quotes: `"companies that ask for quotes, 200-2000 employees"`. gw compares nothing it would have to guess: a text with no numbers ("mid-market") or with two sizes asks no question.
 - **An owner Clay names two ways** is a question that shows each person with the deals that say so, and recommends neither. Approving as recommended holds what that owner has. Pick a person by number, or write who it is:
 
   ```txt
@@ -256,12 +265,26 @@ In a terminal, `gw start` and the Herdr popup, the page stops at each screenful,
 
 An owner who waits for your decision while the rep on the list keeps the work is counted apart: `1 owner waits for your decision: the rep who has the work now keeps it until you choose.`
 
-In `gw start` and the popup you can type a correction at any of those stops; it is taken once you have read to the end. An agent, a pipe or a file gets the whole page at once.
+In `gw start` and the popup you type at the prompt itself, without `--correct`. While one question is open, type the answer as it is:
+
+```txt
+1 question still open. What 1 owner owns stays held until you say who that is.
+Press Enter to approve, type your answer, or fix a line (<line>=<what is right>) › Riley Novak, riley@acme.example, active
+On Enter this will be saved:
+  reps.005SIM000000001AAA
+    was: 005SIM000000001AAA isn't on the list, so what they own is held
+    now: 005SIM000000001AAA is Riley Novak, riley@acme.example, active
+```
+
+With several open, start with the line you mean: `reps.005SIM000000001AAA=Riley Novak, riley@acme.example, active`. When you leave the name out, gw prints your words behind the name of each line that takes them, ready to type. If none does, it asks the questions again. A number alone (`2`) answers the one question that has such an answer, and changes what you answered before; when several have it, gw asks which. What it shows before your Enter is what your words change, and nothing else.
+
+You can type a correction at any of those stops too; it is taken once you have read to the end. An agent, a pipe or a file gets the whole page at once.
 
 Fix lines and approve in one command. Name each line by its key:
 
 ```bash
 gw client approve acme --expect 55fd02aac545 \
+  --correct 'rules.icp.company.default=1' \
   --correct 'rules.persona.default=Heads of field service at companies with 50 or more technicians'
 ```
 
@@ -282,7 +305,7 @@ If that is right, this approves the whole sheet with it:
 next: gw client approve acme --expect 0ca250446914 --correct "icp.size=50-1,000"
 ```
 
-What you type is saved as you typed it, and a line you keep isn't touched. gw refuses an email address or a phone number in a correction, except on a rep's own line: the reps' names and addresses are on the page and in `reps/`, which git ignores, and the approval's record says only that the line was approved. When a rule already in force, or one research proposed, holds one, the page shows a note in its place and `standards.json` keeps it: a [suppression list](#suppression-lists) is a better home. A password or key is never shown or saved: a correction that looks like it holds one is refused, and a proposed rule that does stays off the page's yes, with the line saying how to settle it. In guided setup (`gw start`) each correction is checked as you type it, and you see what will be saved before you say yes. Enter never approves a page that is missing something you typed: after a refused correction it asks once more, and one gw can't show the result of yet is kept until it can, or until you type `drop`.
+What you type is saved as you typed it, and a line you keep isn't touched. gw refuses an email address or a phone number in a correction, except on a rep's own line: the reps' names and addresses are on the page and in `reps/`, which git ignores, and the approval's record says only that the line was approved. No email address is ever saved in a client standard, not even one at the client's own domain: reps go on the rep list. A rule research proposed with one in it stays off the page's yes, with the line saying how to settle it, and one in Clay's profile is saved as `(email left out)`. When a rule already in force holds an address, or any rule a phone number, the page shows a note in its place and `standards.json` keeps it: a [suppression list](#suppression-lists) is a better home. A password or key is never shown or saved: a correction that looks like it holds one is refused, and a proposed rule that does stays off the page's yes, with the line saying how to settle it. In guided setup (`gw start`) each correction is checked as you type it, and you see what will be saved before you say yes. Enter never approves a page that is missing something you typed: after a refused correction it asks once more, and one gw can't show the result of yet is kept until it can, or until you type `drop`.
 
 The code ties your yes to the page you read, counts included, and nothing is saved that wasn't on it. The page always ends with its code, also once it is approved, so you can correct one line later the same way. If an approval is cut short (the computer goes off), the next page says so, and so do `gw client status` and `gw idea`, until one goes through. If anything on it changed since, gw prints the change, approves nothing, and ends with the same command for the new page, your words in it. Every play started afterwards uses the corrected lines. Plays already running keep the field meanings they started with, but a changed rule or mapped field makes Gate A ask again for a play that is at it or past it, and gw names those plays with the command each one needs. Correcting which field holds customers or do-not-contact changes which values were read, so gw saves that one correction, reads the client again and shows you the new page. It does the same when you correct closed-won and a yes/no field holds the customers, because that field is compared with the companies you won. Plays you start from then on already use the saved correction, also before you approve the new page: their `client-facts.md` has the corrected line, marked `(corrected on 2026-12-27 by dana; the page had not been approved again when this play started)`. A rep who changed is marked there by owner ID, never by name: `reps/reps.json` beside it holds the list. A running play gets rep changes too, because its workflow needs the list as it is now, and its line then says `after this play started`.
 
@@ -401,6 +424,15 @@ icp.company.default    v1   Field service businesses in North America, mid-marke
 
 next: gw client standard acme customer.definition --rule "…" \
         --golden "companies:<record id>=<expected>"
+```
+
+When Clay's business context and research give two company sizes and nobody has said which is right, it names both, says that it took research's, and prints the command that takes the one in Clay:
+
+```txt
+Two company sizes: Clay's business context says 200–2,000 employees, and
+research proposes 50–1,000 employees. This took research's. To take the one in
+Clay instead:
+  gw client standard acme icp.company.default --rule "Field service companies with 200–2,000 employees in North America."
 ```
 
 The twin's sample play then reaches Gate A with a `## Standards` table in its plan that names the node for each one, for example `` | `customer.definition` | node 4, Suppression check (`t_suppress`) | … | ``.
