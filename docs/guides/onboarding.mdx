@@ -240,12 +240,12 @@ next: gw client approve acme --expect 55fd02aac545
 
   To leave one undecided, answer that line with `hold for now`. That holds for this yes only: the next yes without it saves the guess.
 - A **known** line is one a person approved, or one every record agrees on (here, "Is Won" is on for every deal in that stage and for no other). One deal that disagrees, or that the flag is blank on, makes it a guess with its counts. So does a won flag that is on for no deal at all: nobody keeps it, so the stages' names are what is left to go by.
-- A stage is an open one only when the CRM's closed flag is off for every deal in it. Any other that neither its name nor the won flag explains is a question that names it with its deals: `"Signed" (9 deals) is closed, and nothing says whether those deals were won or lost. How do they count?`, or `Nothing says for every deal at "Signed" (40 deals, 39 closed) whether it is open, won or lost.` The recommended answer counts it as none of these, and from then on every play that keeps won deals out names that stage at Gate A. Answer `2` for won, `3` for lost or, where some deals aren't closed, `4` for open. When several stages differ, put each in the line it belongs to: `--correct "fields.closed_won=Closed Won, Signed"`. The ones you don't name stay unclear, also when you answer `none`, and the output says which. You can still count all of those as open later: `--correct "fields.closed_unclear=As open"` (or `As closed-won`, `As closed-lost`).
+- A stage is an open one only when the CRM's closed flag is off for every deal in it. Any other that neither its name nor the won flag explains is a question that names it with its deals: `"Signed" (9 deals) is closed, and nothing says whether those deals were won or lost. How do they count?`, or `Nothing says for every deal at "Signed" (40 deals, 39 closed) whether it is open, won or lost.` The recommended answer counts it as none of these, and from then on every play that keeps won deals out names that stage at Gate A. Answer `2` for won, `3` for lost or, where some deals aren't closed, `4` for open. When several stages differ, put each in the line it belongs to: `--correct 'fields.closed_won=Closed Won, Signed'`. The ones you don't name stay unclear, also when you answer `none`, and the output says which. You can still count all of those as open later: `--correct 'fields.closed_unclear=As open'` (or `As closed-won`, `As closed-lost`).
 - When every deal at a stage you approved as lost or open has since been won, or every one at an open stage has been closed, the next refresh asks how that stage counts now.
 - A deal stage means one thing: closed-won, closed-lost, open, or none of these. When you count one as won, gw takes it out of the others and prints that under `Changed with it:`.
 - Every line is shown whole, however long, and no rule is ever left off the page. When a field holds more values than fit in a sentence, the line says how many more, and `--all` lists each one with its count.
-- An ideal customer gw can't turn into limits it can count ("founders we like") is a question. Approving without an answer saves "not known yet": no play targets by those words, and each asks whom to target. Give the limits to answer it: `--correct "icp.size=50-1,000"`.
-- A yes/no field for customers or do-not-contact has a line that says which of the two counts: `In the person field "OK to contact", yes means do not contact.`, with how many records say yes and how many say no. gw starts from yes and never guesses from the field's name, so check this line. If it is the other way round: `--correct "fields.do_not_contact_value=no"`. When the counts disagree with yes, the page asks instead: when yes is on for more than half of all people in a do-not-contact field, or when a customer field is yes less often among the companies with a closed-won deal than among the others. That question has no recommended answer, and nothing is approved until you give one. In `gw start`, type `1` or `2`. The command on the page has a blank for it: `--correct "fields.do_not_contact_value=<1 or 2>"`.
+- An ideal customer gw can't turn into limits it can count ("founders we like") is a question. Approving without an answer saves "not known yet": no play targets by those words, and each asks whom to target. Give the limits to answer it: `--correct 'icp.size=50-1,000'`.
+- A yes/no field for customers or do-not-contact has a line that says which of the two counts: `In the person field "OK to contact", yes means do not contact.`, with how many records say yes and how many say no. gw starts from yes and never guesses from the field's name, so check this line. If it is the other way round: `--correct 'fields.do_not_contact_value=no'`. When the counts disagree with yes, the page asks instead: when yes is on for more than half of all people in a do-not-contact field, or when a customer field is yes less often among the companies with a closed-won deal than among the others. That question has no recommended answer, and nothing is approved until you give one. In `gw start`, type `1` or `2`. The command on the page has a blank for it: `--correct 'fields.do_not_contact_value=<1 or 2>'`.
 - What gw counted that speaks against a line is always under it, also after you approved it: `off for 12 of 40 companies with a closed-won deal` under a customer field, or `of 5 "Rejected" deals, 5 marked won` under closed-lost. A play that keeps customers out by that field reaches those 12.
 - A **gap** is something nobody could read or tell. Here the deal type holds Salesforce ids, which don't say what they mean. It counts as nothing, and doesn't hold up the rest. If you know the answer, give it with `--correct`. If Clay couldn't be read, the page is read again the next time you open it. Approving while a rule is not set says so, because plays then leave nobody out by it.
 
@@ -270,7 +270,7 @@ gw client approve acme --expect 55fd02aac545 \
 Some words don't say everything they would save: a company size that Clay has to count, or a rep without "active" or "left". gw then shows what they would save and approves nothing, until you run the command it ends with:
 
 ```txt
-$ gw client approve acme --expect 55fd02aac545 --correct "icp.size=50-1,000"
+$ gw client approve acme --expect 55fd02aac545 --correct 'icp.size=50-1,000'
 Nothing is saved yet. Your words would save this:
 
   icp.size
@@ -281,7 +281,7 @@ Nothing is saved yet. Your words would save this:
     is ruled out.
 
 If that is right, this approves the whole sheet with it:
-next: gw client approve acme --expect 0ca250446914 --correct "icp.size=50-1,000"
+next: gw client approve acme --expect 0ca250446914 --correct 'icp.size=50-1,000'
 ```
 
 What you type is saved as you typed it, and a line you keep isn't touched. gw refuses an email address or a phone number in a correction, except on a rep's own line: the reps' names and addresses are on the page and in `reps/`, which git ignores, and the approval's record says only that the line was approved. When a rule already in force, or one research proposed, holds one, the page shows a note in its place and `standards.json` keeps it: a [suppression list](#suppression-lists) is a better home. A password or key is never shown or saved: a correction that looks like it holds one is refused, and a proposed rule that does stays off the page's yes, with the line saying how to settle it. In guided setup (`gw start`) each correction is checked as you type it, and you see what will be saved before you say yes. Enter never approves a page that is missing something you typed: after a refused correction it asks once more, and one gw can't show the result of yet is kept until it can, or until you type `drop`.
@@ -492,7 +492,7 @@ The wins open the decision; you make it. Copy the command under the option you w
 gw client approve acme --expect <code> --correct 'fields.new_business=New Logo, Outbound'
 ```
 
-In a Salesforce CRM the types can be ids such as `0123x000000QaBcAAK`. Those are record types. Their names are in Salesforce Setup, under Object Manager, Opportunity, Record Types: open one, and its id is in the page's address. Answer with the id that means new business (`--correct "fields.new_business=0123x000000QaBcAAK"`; the first 15 characters are enough).
+In a Salesforce CRM the types can be ids such as `0123x000000QaBcAAK`. Those are record types. Their names are in Salesforce Setup, under Object Manager, Opportunity, Record Types: open one, and its id is in the page's address. Answer with the id that means new business (`--correct 'fields.new_business=0123x000000QaBcAAK'`; the first 15 characters are enough).
 
 To change a part, say which. gw shows what it would save, and saves it only with the command printed there:
 
@@ -556,7 +556,7 @@ Answer with as many as are right, in one command. It shows what that saves befor
 gw client icp acme --set "industries=Software, Retail"
 ```
 
-On the client sheet it is the same one question, with the same choices by number: `--correct "icp.industries=2"`, or `--correct "icp.industries=Software, Retail"` for several. When it is the size or the country that leaves the wins out, gw asks about that instead.
+On the client sheet it is the same one question, with the same choices by number: `--correct 'icp.industries=2'`, or `--correct 'icp.industries=Software, Retail'` for several. When it is the size or the country that leaves the wins out, gw asks about that instead.
 
 A plain yes approves "not known yet". The `icp.company.default` standard then says so in those words, in place of what it said before, every play asks whom to target, and what the client rules out stays ruled out. Answer whenever you know, or with `--set rule=stated` if the client means what it stated.
 

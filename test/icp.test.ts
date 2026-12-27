@@ -410,7 +410,7 @@ test("50,000 deals: pages of ids, a capped random sample that says so, and few c
 
 test("a page of ids that can't be read is never the end of the list", async () => {
   // The first 10,000 come, the next page doesn't. Counted on those alone, every number would look right and be wrong.
-  for (const [broken, why] of [[{ idsFailPast: 10_000 }, "boom"], [{ idsRepeat: true }, "a page of its list repeated the one before"]] as const) {
+  for (const [broken, why] of [[{ idsFailPast: 10_000 }, "boom"], [{ idsRepeat: true }, "a page of its list repeated the one before"], [{ idsNoList: 10_000 }, "a page of its list held no ids"]] as const) {
     const { f } = client({ name: "huge", ...broken }, "500-2,000 employees");
     expect(await collect(f)).toEqual([expect.stringMatching(new RegExp(`^Clay couldn't say which companies .*\\(${why}\\)`))]);
     expect(icpDecision(f, "acme")).toBeNull();

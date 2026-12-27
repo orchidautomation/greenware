@@ -36,6 +36,8 @@ export interface Scenario {
   idsShort?: number;
   /** Every page after the first is the first again. */
   idsRepeat?: true;
+  /** A page after this many ids answers without a list. */
+  idsNoList?: number;
   /** The first records read is refused with a rate limit. */
   rateLimited?: true;
   /** Every audiences call is refused, as on a plan without them. */
@@ -207,6 +209,7 @@ export function answer(argv: string[], s: Scenario, log: string): void {
     const size = Number(flag("--limit") ?? 50);
     if (size > 10_000) return fail(2, "validation_error", "--limit must be less than or equal to 10000");
     if (s.idsFailPast !== undefined && Number(flag("--cursor") ?? 0) >= s.idsFailPast) return fail(5, "server_error", "boom");
+    if (s.idsNoList !== undefined && Number(flag("--cursor") ?? 0) >= s.idsNoList) return ok({});
     if (s.idsShort) rows = rows.slice(0, -s.idsShort);
     const at = s.idsRepeat ? 0 : Number(flag("--cursor") ?? 0);
     return ok({ data: rows.slice(at, at + size).map((r) => r.id), ...(at + size < rows.length ? { cursor: String(at + size) } : {}) });
