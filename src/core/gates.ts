@@ -2560,8 +2560,7 @@ function checkAddresses(f: Factory, state: PlayState, d: GateDecision): GateDeci
   const whole = needed.length === linesOf(d.comment ?? "").flatMap((line) => rule?.needs(line) ?? []).length;
   const alone = rule && needed.length && whole ? repAnswersAlone(f, state, d.comment!, rule, d.decision === "rejected") : null;
   refuseAddresses(f, state, rule, alone ? others : [d.comment, ...others], to);
-  if (!alone) return d;
-  if (d.decision === "approved") return d;
+  if (!alone || d.decision === "approved") return d;
   const list = `Who the client's reps are goes on their own private list: gw client reps ${state.client}`;
   const quoted = alone.said.map((x) => `"${x}"`).join(", ");
   if (!alone.rest) throw new FactoryError(`Nothing was rejected: ${quoted} only ${alone.said.length === 1 ? "says" : "say"} who the client's reps are, and a rejection keeps its words in the play. ${list}. To send the plan back, say what is wrong with it: ${sayWhatIsWrong("reject", state, d.gate, d.vouched?.typed)}`);
