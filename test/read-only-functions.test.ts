@@ -314,3 +314,11 @@ describe("Gate A asks only about what Clay doesn't show", () => {
     expect(existsSync(join(t.f.root, "clay-calls.txt"))).toBe(false);
   });
 });
+
+test("a declaration says that Gate B of a play that is already built goes by its last Build", () => {
+  t = tempFactory();
+  catalog();
+  createPlay(t.f, "acme", "lookalikes", { id: "p-01" });
+  const said = cli(["client", "read-only", "acme", "t_suppress", "--play", "p-01"], t.f.root);
+  expect(said).toContain("What Gate B says of a draft that is already built comes from its last Build, so this counts there from the next one.");
+});

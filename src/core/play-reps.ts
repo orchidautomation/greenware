@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { clayxReads } from "../clay/clayx.ts";
@@ -8,11 +7,12 @@ import { loadClient, type Factory, FactoryError } from "./factory.ts";
 import { writeArtifact } from "./artifacts.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
-import { type Before, keepOutOfGit, keptOutOfGit, writtenSince } from "./kept-out.ts";
+import { type Before, inGit, keepOutOfGit, keptOutOfGit, outAnyway, takeOff, writtenSince } from "./kept-out.ts";
 import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, SETTINGS_NODE } from "./open-settings.ts";
 import { type GraphEdge, nodeKind, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import { appendEvent, listPlays, type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { goLiveEdits } from "./golive.ts";
+import { handedOn, neededFiles } from "./needed-files.ts";
 import { withGoLive } from "./made-guard.ts";
 import { isSetAside, linesOf, oneLine, quoteArg, setAsideWithout } from "./reasons.ts";
 import {
@@ -106,7 +106,8 @@ function wordsIn(dir: string, file: string, list: RepsRecord): string[] {
 /**
  * Keep each file that an agent just wrote and that names a rep out of git (kept-out.ts). It guards privacy in the
  * person's own repository, and no words show for sure whom a name means, so it never fails a stage, stops a play or
- * touches the file: the gates and `gw show` say which files, and why (keptRepsLine). `from`: as in writtenSince.
+ * touches the file: the gates and `gw show` say which files, and why (keptRepsLine). A file that a gate or a later stage
+ * needs stays in git, or the play would be stuck on the next computer. `from`: as in writtenSince.
  */
 export function keepRepsOut(f: Factory, play: PlayState, before: Before, from?: number): void {
   try {
@@ -114,9 +115,13 @@ export function keepRepsOut(f: Factory, play: PlayState, before: Before, from?: 
     const list = readable(f, play.client);
     if (typeof list === "string") return;
     const dir = playDir(f, play);
-    const written = writtenSince(dir, before, from).filter((x) => !isTheirs(x));
-    const out = written.filter((x) => wordsIn(dir, x, list).length);
-    keepOutOfGit(dir, before, written, out);
+    takeOffNeeded(f, play);
+    const needed = neededFiles(play.deliverable);
+    const written = writtenSince(dir, before, from).filter((x) => !isTheirs(x) && !needed.has(x));
+    const naming = written.filter((x) => wordsIn(dir, x, list).length);
+    const anyway = outAnyway(dir, naming);
+    const out = naming.filter((x) => !anyway.has(x));
+    keepOutOfGit(dir, before, [...written, ...needed], out);
     // The log is committed: it says which files, never whom they name.
     if (out.length) appendEvent(f, play, "note", { message: `Greenware keeps ${out.join(", ")} out of git: ${out.length === 1 ? "it names" : "they name"} the client's reps` }, play.stage);
   } catch (e) {
@@ -124,18 +129,35 @@ export function keepRepsOut(f: Factory, play: PlayState, before: Before, from?: 
   }
 }
 
-/** Which files stay out of git because they name a rep, with the words gw means, or null. */
-export function keptRepsLine(f: Factory, play: PlayRef): string | null {
+/**
+ * Take the files that a gate or a later stage needs off the list, which an earlier version of gw put there. It runs
+ * wherever a play goes on or its gate is shown, so that the person's next commit has them.
+ */
+export function takeOffNeeded(f: Factory, play: PlayRef & Pick<PlayState, "deliverable">): void {
+  try {
+    takeOff(playDir(f, play), [...neededFiles(play.deliverable)]);
+  } catch { /* a .gitignore that can't be written stops no play */ }
+}
+
+/** Which files stay out of git because they name a rep, with the words gw means, and which name one and go in all the same; or null. */
+export function keptRepsLine(f: Factory, play: PlayState): string | null {
   const dir = playDir(f, play);
-  const files = keptOutOfGit(dir).sort();
-  if (!files.length) return null;
+  const needed = neededFiles(play.deliverable);
+  const listedHere = keptOutOfGit(dir).filter((x) => !needed.has(x)).sort();
+  const anyway = outAnyway(dir, listedHere);
+  const files = listedHere.filter((x) => !anyway.has(x));
   const list = readable(f, play.client);
   const words = (x: string) => (typeof list === "string" ? [] : wordsIn(dir, x, list));
-  const each = files.slice(0, 10).map((x) => { const w = words(x); return `${oneLine(x)}${w.length ? ` (${w.slice(0, 3).join(", ")}${w.length > 3 ? ` and ${w.length - 3} more` : ""})` : ""}`; });
-  const { GIT_DIR: _, GIT_WORK_TREE: __, GIT_INDEX_FILE: ___, ...env } = process.env;
-  const had = (spawnSync("git", ["--literal-pathspecs", "ls-files", "-z", "--", ...files], { cwd: dir, encoding: "utf8", env, timeout: 20_000 }).stdout ?? "").split("\0").filter(Boolean);
-  return `Greenware keeps ${listed(files.length, "file")} of this play out of git, because ${files.length === 1 ? "it names" : "they name"} the client's reps: ${each.join("; ")}${files.length > 10 ? `; and ${files.length - 10} more` : ""}. Nothing else changes. To commit one anyway, delete its line in ${relative(f.root, join(dir, ".gitignore"))}` +
-    (had.length ? `. Git has ${had.map(oneLine).join(", ")} already, and keeps taking it until you run: git -C ${quoteArg(dir)} rm --cached -- ${had.map((x) => quoteArg(x)).join(" ")}` : "");
+  const meant = (x: string) => { const w = words(x); return `${oneLine(x)}${w.length ? ` (${w.slice(0, 3).join(", ")}${w.length > 3 ? ` and ${w.length - 3} more` : ""})` : ""}`; };
+  const naming = usesReps(f, play) ? handedOn(play.deliverable).filter((x) => !isTheirs(x) && existsSync(join(dir, x)) && words(x).length) : [];
+  const also = outAnyway(dir, naming);
+  const saved = naming.filter((x) => !also.has(x));
+  const goesIn = saved.length ? `${[saved.slice(0, -1).map(meant).join(", "), meant(saved.at(-1)!)].filter(Boolean).join(" and ")} ${saved.length === 1 ? "names" : "name"} the client's reps and ${saved.length === 1 ? "is" : "are"} saved to git all the same, because this play can't go on from another computer without ${saved.length === 1 ? "it" : "them"}` : "";
+  if (!files.length) return goesIn || null;
+  const each = files.slice(0, 10).map(meant);
+  const had = inGit(dir, files);
+  return `Greenware keeps ${listed(files.length, "file")} of this play out of git, because ${files.length === 1 ? "it names" : "they name"} the client's reps: ${each.join("; ")}${files.length > 10 ? `; and ${files.length - 10} more` : ""}. ${goesIn ? `${goesIn}. ` : ""}Nothing else changes. To commit one anyway, delete its line in ${relative(f.root, join(dir, ".gitignore"))}` +
+    (had.length ? `. Git has ${had.map(oneLine).join(", ")} already, so ${had.length === 1 ? "it is" : "they are"} still in the repository, on GitHub too if it was pushed. Taking ${had.length === 1 ? "it" : "them"} out deletes ${had.length === 1 ? "the copy" : "the copies"} on disk at the next pull, on this computer too once the commit is merged. Copy ${had.length === 1 ? "the file" : "the files"} first, then run: git -C ${quoteArg(dir)} rm --cached -- ${had.map((x) => quoteArg(x)).join(" ")}` : "");
 }
 
 /** Files of the play a person may commit, which Plan writes. */

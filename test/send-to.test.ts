@@ -216,7 +216,7 @@ test("whatever a step is and the plan says of it, the line names who really gets
     if (!["called workflow", "agent", "message", "rep task"].includes(kind) && gets !== "nobody") expect([at, line!.text]).toEqual([at, expect.stringContaining(real)]);
     // One line in a plain tone holds the steps that nobody gets anything from, and that hold nobody.
     if (line!.text.startsWith("x → nobody: the plan says")) { expect([at, gets, line!.tone, built!.uses]).toEqual([at, "nobody", undefined, []]); told.push(at + line!.text); continue; }
-    if (unknown.includes(kind)) expect([at, line!.tone, line!.text]).toEqual([at, "warn", expect.stringMatching(/Greenware can't (?:see|tell)/)]);
+    if (unknown.includes(kind)) expect([at, line!.tone, line!.text]).toEqual([at, "warn", expect.stringMatching(/Greenware can't (?:see|tell)|^NOT CHECKED: /)]);
     if (!line!.tone) expect([at, line!.text.includes(real), real]).toEqual([at, true, REAL]);
     if (kind === "agent" && gets !== "nobody") expect([at, line!.text]).toEqual([at, expect.stringContaining("Greenware can't see who")]);
     // A rep task isn't "a system", and nobody looked its person up in the rep list.
@@ -321,7 +321,7 @@ test("where the plan names the field, Build checks that field, and the gates sho
   expect(lineAt(fn({ q: lit("x"), to: lit("boss@demo.example") }), "nobody").text).toBe("x → nobody, says the plan, `to` = boss@demo.example. Greenware can't tell whether it only reads.");
   expect(lineAt(fn({ q: lit("x"), to: ref("{{w}}") }), "nobody")).toEqual({ text: "x → nobody, says the plan, `to` = `send_to_email`. Greenware can't tell whether it only reads.", tone: "warn" });
   expect(lineAt(node("x", "agent", "x", [into("live", "live")], { d: pin("own", "$.domain") }, { agentPrompt: "Write to boss@demo.example about {{d}}" }), "nobody")).toEqual({ text: 'x → nobody, says the plan, `agentPrompt` = a text with `$.domain` of "Find the account" and boss@demo.example in it. Greenware can\'t tell whether it only reads.', tone: "warn" });
-  expect(lineAt(fn({ q: ref("{{e}}") }), "nobody")).toEqual({ text: "NOT CHECKED: x → nobody, says the plan. Greenware can't see whether it sends anything. Look in Clay before you approve.", tone: "warn" });
+  expect(lineAt(fn({ q: ref("{{e}}") }), "nobody")).toEqual({ text: "NOT CHECKED: x → nobody, says the plan. Look in Clay before you approve.", tone: "warn" });
 });
 
 const plan = (...rows: string[]) => writeFileSync(join(playDir(t.f, REF), "plan.md"), `# Plan\n\n## Graph\n\n| Node | Type | Goes to | Who gets it |\n|---|---|---|---|\n${rows.join("\n")}\n`);

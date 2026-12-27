@@ -7,7 +7,7 @@ import { nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
-import { noteApprovedList, repsReadBack, repsRuling } from "./play-reps.ts";
+import { noteApprovedList, repsReadBack, repsRuling, takeOffNeeded } from "./play-reps.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { Approval, Contract, type Deliverable, type FactoryConfig, type PlayState, type StageId, Verification } from "./schemas.ts";
@@ -194,6 +194,7 @@ function previews(f: Factory, ref: PlayRef, gate: "A" | "B"): GatePreview[] {
 /** Record the gate as it stands for the surface that shows it, and return the hash it printed (null when it can't be taken). */
 export function recordGatePreview(f: Factory, ref: PlayRef, gate: "A" | "B"): string | null {
   try {
+    takeOffNeeded(f, loadPlay(f, ref));
     const fp = gateFingerprint(f, ref, gate);
     const kept = previews(f, ref, gate).filter((x) => x.hash !== fp.hash);
     writeJson(previewPath(f, ref, gate), { previews: [{ hash: fp.hash, files: fp.files, at: nowIso() }, ...kept].slice(0, PREVIEW_KEEP) });

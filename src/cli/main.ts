@@ -13,6 +13,7 @@ import { type ApprovalComment, decideGate, isGateApproved, pendingRulings, recor
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { readinessWarning } from "../core/readiness.ts";
+import { takeOffNeeded } from "../core/play-reps.ts";
 import { gateReviewLines, laterLines, repsChangedLines } from "../core/review.ts";
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
@@ -588,6 +589,7 @@ const readingPairs = (r: NonNullable<ReturnType<typeof loadReading>>) => reading
 
 function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const play = loadPlay(f, ref);
+  takeOffNeeded(f, play);
   if (io.json) {
     io.emit(showJson(f, play));
     return 0;
@@ -2325,7 +2327,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     console.log(revoke
       ? r.changed ? `${green("✓")} ${called} counts as a write again in every play of ${cid}.` : `${called} wasn't declared read-only for ${cid}. Nothing changed.`
       : r.changed ? `${green("✓")} ${called} counts as read-only ${holds}, until Clay shows a change to it. A column or a tool that Clay shows to write still counts as a write.` : `${called} is already declared read-only ${holds}, as it is now.`);
-    if (!revoke) note(`You vouch that ${r.vouch}. ${WRONG_DECLARATION[0]!.toUpperCase()}${WRONG_DECLARATION.slice(1)}.${r.play ? " Clay doesn't show everything it does, so the next play asks again." : ""} To take it back: gw client read-only ${cid} ${r.id} --revoke`);
+    if (!revoke) note(`You vouch that ${r.vouch}. ${WRONG_DECLARATION[0]!.toUpperCase()}${WRONG_DECLARATION.slice(1)}. What Gate B says of a draft that is already built comes from its last Build, so this counts there from the next one.${r.play ? " Clay doesn't show everything it does, so the next play asks again." : ""} To take it back: gw client read-only ${cid} ${r.id} --revoke`);
     return 0;
   }
   if (sub === "reps") {
