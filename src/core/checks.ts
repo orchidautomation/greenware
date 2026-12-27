@@ -18,7 +18,7 @@ import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
-import { onRepList, repsGraphErrors } from "./play-reps.ts";
+import { keepGraphOut, onRepList, repsGraphErrors } from "./play-reps.ts";
 import { draftSends, planned } from "./send-to.ts";
 import { draftFacts } from "./draft-reach.ts";
 import { type LedgerCall, personRowIds, readLedger, resolveCallCommand } from "./ledger.ts";
@@ -403,6 +403,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     }),
   );
   writeBuiltGraph(f, play, { workflowId: wf, snapshotId: latest.id }, freeze.graph);
+  keepGraphOut(f, play, { written: true });
   // The signed state names the draft too, so a snapshot.json of another workflow or an earlier Build is told apart.
   savePlay(f, { ...loadPlay(f, play), builtDraft: { workflowId: wf, snapshotId: latest.id, takenAt } });
   const d = clay(f, play, "build", ["workflows", "diagram", wf]);
