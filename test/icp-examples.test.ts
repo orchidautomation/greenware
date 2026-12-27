@@ -493,9 +493,9 @@ test("more than one market can be picked by its number, in the command and at th
   expect(sheetLines(c.f, page(c.f)).join(" ").replace(/\s+/g, " ")).toContain('--correct "icp.industries=<number>" (more than one: "<number>, <number>")');
   for (const [typed, want] of [["2", ["software"]], ["2, 3", ["retail", "software"]], ["3 and 2", ["retail", "software"]]] as const) {
     const own = await strayed(READS);
-    const answers = [typed, "", ""];
+    const answers = [typed, "", "", ""];
     const log: string[] = [];
-    expect([typed, await reviewSheet(own.f, "acme", async () => answers.shift() ?? "", (l) => log.push(l))]).toEqual([typed, true]);
+    expect([typed, await reviewSheet(own.f, "acme", async () => answers.shift() ?? null, (l) => log.push(l))]).toEqual([typed, true]);
     expect(log.join("\n")).not.toContain("names a line of the sheet");
     expect([...approvedProfile(own.f, "acme")!.rule.industries!].sort()).toEqual([...want]);
   }
