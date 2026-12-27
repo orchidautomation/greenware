@@ -448,6 +448,7 @@ jq '{resourceId, workflowNodeId}' created-trigger.json
 - Several segment triggers may share **one trigger node** when they have the same type and the same outgoing edge. Scheduled triggers must also share the schedule. Pass `workflowNodeId` to share a node. Never mix `audience_segment` and `audience_scheduled` on one node.
 - `batchProcessing: {"batchSize": n}` on `audience_scheduled` makes each run process the next n unprocessed members and then auto-pause. `null` reruns the **whole segment** on every run. Read it back with `triggers get` and quote the `batchSize` before publishing. Turning batching back on after `null` normally reruns everyone, so treat that as a full-segment cost.
 - Audience triggers expose record fields under `$.fields.*`, or `$.*` when flattened. Read `triggers get` and its `outputSchema`.
+- A people trigger gives `{ "fields": {…}, "accounts": [{ "id": 123456789 }] }`, in some runs with a `name` beside the `id`. `id` is Clay's own record ID of a company the person belongs to, not the CRM's. There is no owner, domain or other company field: look the company up in Audiences by that ID. Not proven: that `accounts` lists all companies of a person who has several.
 
 **Scheduled** (`CLI §workflows triggers create`):
 - `scheduleConfig` takes one of two shapes:

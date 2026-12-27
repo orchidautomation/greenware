@@ -466,3 +466,39 @@ test("where the deals have no owner, an account agent gives the company's own, a
     if (was === undefined) delete process.env.GW_TWIN_WORKSPACE; else process.env.GW_TWIN_WORKSPACE = was;
   }
 });
+
+test("a people trigger gives a person's own fields and the record IDs of their companies: no owner and no domain", () => {
+  const was = process.env.GW_TWIN_WORKSPACE;
+  process.env.GW_TWIN_WORKSPACE = "company-owners";
+  try {
+    const d = draft({ triggerType: "audience_scheduled", entityType: "CONTACT", inputSchema: inputs({ first_name: { type: "string" } }) });
+    const echo = d.node({ nodeType: "code", name: "Echo", inputSchema: inputs({ accounts: pin(d.start, "$.accounts", "array"), name: pin(d.start, "$.fields.first_name"), flat: pin(d.start, "$.first_name") }), code: 'def handler(context):\n    return {"got": [context.get_input(k) for k in ("name", "accounts", "flat")]}\n', outputSchema: { got: "array" }, incomingEdges: [{ sourceNode: d.start }] });
+    const read = d.node({ nodeType: "tool", name: "Read one", inputSchema: inputs({ id: pin(d.start, "$.accounts[0].id", "number") }), tools: action("lookup-audiences-record", { entity_type: lit("companies"), id: ref("{{id}}") }), incomingEdges: [{ sourceNode: echo }] });
+    const [kofi, lena] = run(d.wf, [{ recordId: 107 }, { recordId: 108 }]) as [string, string];
+    const got = (id: string) => steps(d.wf, id, "--node-id", echo)[0]!.stepOutputs.got;
+    // Two companies, each only its record ID, and nothing of the person outside `fields`.
+    expect(got(kofi)).toEqual(["Kofi", [{ id: expect.any(Number) }, { id: expect.any(Number) }], null]);
+    expect(got(lena)).toEqual(["Lena", [], null]);
+    // The owner is on the company, found by that ID.
+    expect(JSON.stringify(steps(d.wf, kofi, "--node-id", read)[0]!.stepOutputs)).toContain("005SIM");
+  } finally {
+    if (was === undefined) delete process.env.GW_TWIN_WORKSPACE; else process.env.GW_TWIN_WORKSPACE = was;
+  }
+});
+
+test("a filter on people judges all its conditions on the company on one company, and somebody with no company meets none", () => {
+  const was = process.env.GW_TWIN_WORKSPACE;
+  process.env.GW_TWIN_WORKSPACE = "company-owners";
+  try {
+    const group = (combinationMode: string, ...items: object[]) => ({ type: "GroupOp", combinationMode, items });
+    const owner = (operator: string, value?: string) => ({ type: "BinOp", key: "sfdc_owner_id", dataPath: ["account_entity_field_values", "field", "sfdc_owner_id"], operator, ...(value ? { value } : {}), entityType: "ACCOUNT" });
+    const named = (value: string) => ({ type: "BinOp", key: "first_name", dataPath: ["contact_entity_field_values", "field", "first_name"], operator: "Equal", value, entityType: "CONTACT" });
+    const count = (...items: object[]) => clay("audiences", "records", "search-count", "--entity-type", "people", "--filter", JSON.stringify(group("And", ...items))).count as number;
+    // Lena has no company: neither with an owner nor without one.
+    expect([count(named("Lena")), count(named("Lena"), group("Or", owner("Empty"), owner("NotEmpty"))), count(named("Lena"), owner("Empty"))]).toEqual([1, 0, 0]);
+    // Ines has one company with an owner and one without: each is met by one of them, both by none, however deep they stand.
+    expect([count(named("Ines"), owner("Empty")), count(named("Ines"), owner("NotEmpty")), count(named("Ines"), owner("Empty"), owner("NotEmpty")), count(group("And", named("Ines"), owner("Empty")), owner("NotEmpty"))]).toEqual([1, 1, 0, 0]);
+  } finally {
+    if (was === undefined) delete process.env.GW_TWIN_WORKSPACE; else process.env.GW_TWIN_WORKSPACE = was;
+  }
+});
