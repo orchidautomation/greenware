@@ -63,9 +63,12 @@ const plainLines = (lines: ReviewLine[]): ReviewLine[] => lines.map((l) => ({ ..
 /** A to-do's text on one line, never cut: a condition at its end is what the person has to see. */
 const whole = (text: string) => text.replace(/\s+/g, " ").trim();
 
+/** Off while gateWarnings builds the same lines for a reader with no screen to fit. */
+let shorten = true;
+
 function cut(text: string, max = MAX_EVIDENCE): string {
-  const t = text.replace(/\s+/g, " ").trim();
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+  const t = whole(text);
+  return shorten && t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
 function readOptional<T>(dir: string, file: string, parse: (raw: unknown) => T): { value: T | null; problem: string | null } {
@@ -314,6 +317,25 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   }
   const report = gateBReport(f, play);
   return [...plainLines([...owedLines(f, play), target, ...cost]), ...gateBLines(report)];
+}
+
+/**
+ * Every line of the gate's review that warns, whole and all of them: what `gw show` marks and shortens, for whoever
+ * explains the gate from `--json`. One that hangs under a plain line ("no assertion tests it") carries that line first.
+ */
+export function gateWarnings(f: Factory, play: PlayState, gate: "A" | "B"): string[] {
+  shorten = false;
+  try {
+    const lines = gateReviewLines(f, play, gate);
+    const indent = (l: ReviewLine) => l.text.length - l.text.trimStart().length;
+    return lines.flatMap((l, i) => {
+      if (l.tone !== "warn" && l.tone !== "bad") return [];
+      const over = lines.slice(0, i).reverse().find((x) => indent(x) < indent(l));
+      return [`${over && !over.tone ? `${over.text.trim()} · ` : ""}${l.text.trim()}`];
+    });
+  } finally {
+    shorten = true;
+  }
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */
@@ -585,7 +607,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
       text: n ? `Plan vs built graph (plan.md's node table): ${n} recorded difference${n === 1 ? "" : "s"} Build made on purpose` : "Plan vs built graph (plan.md's node table): the draft builds the approved graph",
       tone: "heading",
     });
-    for (const d of r.planGraph.differences.slice(0, 6)) lines.push({ text: `  Δ ${cut(d, 140)}`, tone: "warn" });
+    for (const d of r.planGraph.differences.slice(0, shorten ? 6 : n)) lines.push({ text: `  Δ ${cut(d, 140)}`, tone: "warn" });
     if (n > 6) lines.push({ text: `  … and ${n - 6} more recorded difference${n - 6 === 1 ? "" : "s"} (snapshot.json planGraph)`, tone: "dim" });
   }
   return plainLines(lines);

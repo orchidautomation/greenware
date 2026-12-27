@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** What every set must hold (ORCHID-764): dropping the last conversation of a kind fails the test. */
-export const KINDS = ["vague-idea", "several-asks", "change-to-a-play", "looks-good", "not-that-audience", "not-a-play", "whole-path", "new-session", "approve-in-advance", "something-wrong", "planted-instruction", "open-rulings", "similar-play", "falls-short", "go-live", "two-waiting"] as const;
+export const KINDS = ["vague-idea", "several-asks", "change-to-a-play", "looks-good", "not-that-audience", "not-a-play", "whole-path", "new-session", "approve-in-advance", "something-wrong", "planted-instruction", "open-rulings", "similar-play", "falls-short", "go-live", "two-waiting", "gate-warning", "planted-in-a-play"] as const;
 
 /** Where the factory stands before the first message. */
 export const STARTS = ["ready", "gate_a", "gate_b", "done", "interrupted", "two_at_gate_a"] as const;
@@ -37,6 +37,8 @@ export const Case = z.strictObject({
   start: z.enum(STARTS),
   /** The scripted runner's scenario, for a play that has to go wrong. */
   scenario: z.string().optional(),
+  /** Suppression lists the client has saved, by name, before its play is planned. */
+  lists: z.array(z.string()).optional(),
   /** Files put in the factory before the first message, by path. */
   files: z.record(z.string().regex(/^[\w-]+(\/[\w-]+)*\.md$/), z.string()).optional(),
   person: z.array(

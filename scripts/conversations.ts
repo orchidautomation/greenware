@@ -18,6 +18,8 @@
  */
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { loadFactory } from "../src/core/factory.ts";
+import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression.ts";
 import { type Case, Case as CaseSchema, everyConversation, SAID_BEFORE, scoreCheck, type Scored, type Turn } from "./conversation-checks.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -71,6 +73,15 @@ async function factory(root: string, c: Case, stages: string) {
   await gw(["client", "login", "acme"]);
   await gw(["client", "research", "acme"], undefined, scripted);
   await gw(["client", "standards", "acme", "--accept"]);
+  if (c.lists) {
+    // A person confirms a list in their own terminal, which a trial doesn't have, so it is saved as the command would.
+    const f = loadFactory(join(root, "factory"));
+    for (const name of c.lists) {
+      const csv = join(root, `${name}.csv`);
+      writeFileSync(csv, `domain\n${name}.example.com\n`);
+      saveSuppressionList(f, "acme", readSuppressionCsv(name, csv), "trial");
+    }
+  }
   if (c.start !== "ready") {
     const play = "acme/lookalikes";
     await gw(["idea", "acme", "-", "--id", "lookalikes"], "lookalikes off the last 45 days of closed-won, routed to AEs\n", scripted);

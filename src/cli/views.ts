@@ -11,7 +11,7 @@ import { type LedgerStart, readLedger, resolveCallCommand } from "../core/ledger
 import { isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
-import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts";
+import { gateBReport, gateReviewFiles, gateReviewLines, gateWarnings } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
 import { isHeld } from "../core/hold.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
@@ -159,9 +159,9 @@ export function showJson(f: Factory, play: PlayState) {
   const r = inspectRun(f, play);
   const dir = playDir(f, play);
   const gate = stageDef(play.stage).gate;
-  let gateJson: { id: "A" | "B"; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; summary: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
+  let gateJson: { id: "A" | "B"; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; summary: string[]; warnings: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
   if (gate) {
-    const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
+    const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [], unreadable: null };
     gateJson = {
       id: gate,
       approved: isGateApproved(f, play, gate),
@@ -171,6 +171,7 @@ export function showJson(f: Factory, play: PlayState) {
       blocked: pending.blocked.map((b) => ({ key: b.key, need: b.need, ...(b.recommendation ? { recommendation: b.recommendation } : {}) })),
       review: gateReviewFiles(f, play, gate),
       summary: gateReviewLines(f, play, gate).map((l) => l.text),
+      warnings: [...(pending.unreadable ? [`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so a ruling is needed before approving`] : []), ...gateWarnings(f, play, gate)],
       ...(gate === "B" ? { report: gateBReport(f, play) } : {}),
       replan: replanJson(f, play),
     };

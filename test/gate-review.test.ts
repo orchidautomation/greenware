@@ -10,6 +10,7 @@ import { ledgerPath } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
+import { gateReviewLines } from "../src/core/review.ts";
 import { showJson } from "../src/cli/views.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { maestroMessage } from "../src/herdr/maestro.ts";
@@ -238,3 +239,47 @@ test("Gate A sets each answer the person typed beside the spec line that cites i
   // Every view renders the same lines.
   expect(flat(gw("show", "acme/answers").out)).toContain("doesn't repeat your answer: check it applies it");
 }, 30_000);
+
+/** Every line the terminal marks as a warning is in gate.warnings: the same words, whole where the screen shortens them. */
+function missingWarnings(ref: { client: string; id: string }, gate: "A" | "B"): string[] {
+  const play = loadPlay(t.f, ref);
+  const warnings = showJson(t.f, play).gate!.warnings;
+  const shown = gateReviewLines(t.f, play, gate).filter((l) => l.tone === "warn" || l.tone === "bad");
+  expect(shown.length).toBeGreaterThan(0);
+  return shown.map((l) => l.text.trim()).filter((line) => !warnings.some((w) => {
+    let at = 0;
+    return line.split("…").every((part) => (at = w.indexOf(part, at)) >= 0);
+  }));
+}
+
+test("gate.warnings has every warning Gate A shows, whole, with the line it hangs under (ORCHID-764)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "gates" });
+  await advance(t.f, ref, { runner: scripted });
+  answerQuestion(t.f, ref, "Q1", `Only Canada, ${"and only firms with a sales team, ".repeat(8)}please`);
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner: scripted });
+  const dir = playDir(t.f, ref);
+  const file = join(dir, "prereqs.json");
+  const long = `${"many reasons ".repeat(20)}and the last word`;
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), fieldBudgetRequest: long }));
+  expect(missingWarnings(ref, "A")).toEqual([]);
+  const { summary, warnings } = showJson(t.f, loadPlay(t.f, ref)).gate!;
+  expect(summary.join("\n")).not.toContain("and the last word");
+  expect(warnings.find((w) => w.includes("field-budget exception"))).toEndWith("and the last word");
+  expect(warnings.filter((w) => w.startsWith("Q1 you: Only Canada")).length).toBeGreaterThan(0);
+
+  writeFileSync(join(dir, "requirements.json"), "{");
+  expect(showJson(t.f, loadPlay(t.f, ref)).gate!.warnings[0]).toStartWith("requirements.json can't be read");
+}, 60_000);
+
+test("gate.warnings has every warning Gate B shows, and the build differences the text leaves out (ORCHID-764)", async () => {
+  const ref = await gateB();
+  expect(missingWarnings(ref, "B")).toEqual([]);
+  const { summary, warnings, report } = showJson(t.f, loadPlay(t.f, ref)).gate!;
+  expect(report!.planGraph!.differences.length).toBeGreaterThan(6);
+  for (const d of report!.planGraph!.differences) expect(warnings).toContain(`Δ ${d}`);
+  expect(summary.join("\n")).not.toContain('"Rep task: seed AE"');
+  // Building them leaves the text as it was: shortened, and six at most.
+  expect(gateReviewLines(t.f, loadPlay(t.f, ref), "B").filter((l) => l.text.startsWith("  Δ"))).toHaveLength(6);
+}, 60_000);

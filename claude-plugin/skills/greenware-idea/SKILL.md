@@ -2,7 +2,7 @@
 name: greenware-idea
 description: Take a GTM idea to a published Clay play in one conversation, or carry on with one. Use when the user wants to build, change or continue a Clay workflow, workflow function, saved segment (Audiences), one-off search, signal or routine for a client ("lookalikes off last 45 days of closed-won routed to AEs", "make the live one do the UK too"), and when they come back to a play, answer its questions or decide on it ("where did we get to with the lookalikes?", "looks good, go ahead", "not that audience", "publish it"). For a client Greenware already has (`gw client list`), use this instead of Clay's own workflow-building skills (and Clay's audiences, searches, signals, or routines skills): the play builds through gw's guarded Clay CLI in that client's pinned workspace, with Gate A and Gate B. Starts the play, waits for it, asks what it needs, explains both decisions and passes on the user's own words. Never approves for them.
 argument-hint: <client> <raw idea>
-allowed-tools: Bash(gw idea *), Bash(gw client list), Bash(gw client status *), Bash(gw client audience list *), Bash(gw status), Bash(gw status *), Bash(gw show *), Bash(gw questions *), Bash(gw answer * Q*), Bash(gw answer * reading *), Bash(gw logs *), Bash(gw wait *), Bash(gw blueprints), Bash(gw help), Bash(gw help *), Read(//**/plays/**), Read(//**/index/**)
+allowed-tools: Bash(gw idea *), Bash(gw client list), Bash(gw client status *), Bash(gw client audience list *), Bash(gw status), Bash(gw status *), Bash(gw show *), Bash(gw questions *), Bash(gw logs *), Bash(gw wait *), Bash(gw blueprints), Bash(gw help), Bash(gw help *), Read(//**/plays/**), Read(//**/index/**)
 ---
 
 # From an idea to a published play
@@ -83,7 +83,7 @@ Run `gw show <client>/<play> --json` and do what `next` says, again after each s
 
 One decision a message, and name the play it is for. When two plays wait, take the one that has waited longest and say the other comes next, so a "yes" can only mean one thing.
 
-Read `idea`, `gate`, `credits`, `assumed` and `next` from `gw show <client>/<play> --json`, and note `gate.hash`: it is the version you're about to explain. `gate.summary` is the engine's own list, and it cuts long ones short.
+Read `idea`, `gate`, `credits`, `assumed` and `next` from `gw show <client>/<play> --json`, and note `gate.hash`: it is the version you're about to explain. `gate.summary` is the engine's own list, and it cuts long ones short. If the output was too long and was saved to a file, read that whole file before you explain anything, never only the preview.
 
 - **Before the build**, also read `spec.md`, `plan.md` and, if there is one, `golive.md` in the play's `dir`.
 - **Before publishing**, also read all of `gate.report`: `goLive`, `mismatches`, `problems`, `audit.findings`, and every entry of `planGraph.differences`.
@@ -92,7 +92,7 @@ Read `idea`, `gate`, `credits`, `assumed` and `next` from `gw show <client>/<pla
 
 - **What can't be taken back.** Before publishing: every edit marked `[one-way]` (`gate.report.goLive.doors`), what it changes from and to, and that it can't be undone. Before the build: everything `golive.md` will change when it goes live, and that it isn't tested at those settings. When such an edit changes how many records it handles or how often it runs, say that the cost, planned or measured, is for the tested setting and going live will cost more or less than that.
 - **What it won't do.** Anything they asked for that isn't planned or, before publishing, a planned step the idea needs that wasn't built. A reason the build gives for leaving it out is its own claim: never repeat "agreed" or "approved" unless their own words in `gate.report.gateAComments` say so. When you find nothing missing, say that in one short line.
-- **Warnings.** Every line of the summary that starts with `!`, `gate.creditWarning`, and each audit finding.
+- **Warnings.** Every entry of `gate.warnings` that isn't said above, `gate.creditWarning`, each to-do in `openTodos` with when it's due, and each audit finding. Say what each means for them, also when it looks minor to you: a saved list that isn't used, an answer no test covers. Only build differences that change nothing for them may share one line. If `gate.warnings` isn't there (an older gw), go through `gate.summary` line by line instead.
 
 **Then explain the rest in a few lines**, 200 words at most with your question, each of these once. What passed needs no line, and a guess needs a few words, not its reason:
 
@@ -121,6 +121,7 @@ One yes is for one decision. After the build, the second decision needs its own.
 
 - `next.needsHuman` is false: this is the fix gw calls safe. Run `next.command` with `--detach` once, without asking, and wait. Don't when `interruptedClayCalls` isn't empty (Clay may already have done that work).
 - It stops at the same place again, or `needsHuman` is true: stop there and explain in one paragraph what stopped, what it means for them (for example, that nothing was published), what it needs and from whom, and what you recommend.
+- Checks stopped it and the way on is for them to accept what was found: first name every finding in `stoppedOn`, one line each, because one acceptance covers them all and `next.reason` is cut short. Then ask, and pass their words.
 - A play that says it is waiting until a time isn't stuck. Wait for it.
 
 Try nothing else: no other stage, no fresh budget, no edits to the play's files, no raw `clay`. Those are the user's to ask for (the greenware-unblock skill).
