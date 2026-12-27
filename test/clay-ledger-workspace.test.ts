@@ -14,7 +14,7 @@ import { bootId, hostName, procStartTime } from "../src/core/lease.ts";
 import { pinWorkspace } from "../src/core/onboard.ts";
 import { advance } from "../src/core/engine.ts";
 import { decideGate } from "../src/core/gates.ts";
-import { createPlay, loadPlay, readEvents, refString } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, readEvents, refString } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -311,6 +311,10 @@ test("two clients pinned to one workspace: every Clay call for either is refused
       expect(r.exitCode).toBe(EXIT_WORKSPACE);
       expect(JSON.parse(r.stderr).error).toMatchObject({ code: "workspace_shared", details: { clients: [other], retryable: false } });
     }
+    // The play's files go to git: they don't say which other client it is.
+    const events = readFileSync(join(playDir(t.f, o.play), "events.jsonl"), "utf8");
+    expect(events).toContain("already pinned to another client (gw doctor names it)");
+    expect(events).not.toContain(other);
     expect(clayx(["workflows", "list", "--help"], o).stderr).not.toContain("workspace_shared"); // help changes nothing
     expect(sharedWorkspaceCheck(t.f, id)).toMatchObject({ ok: false, detail: expect.stringContaining(`also pinned to client ${other}`) });
   }

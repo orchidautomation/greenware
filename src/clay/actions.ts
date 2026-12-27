@@ -45,7 +45,8 @@ export function workflowOwner(f: Factory, clientId: string, id: string): string 
   return null;
 }
 
-export function ownedResources(f: Factory, ref: PlayRef) {
+/** `also`: what the play would take besides, once a person confirms it. */
+export function ownedResources(f: Factory, ref: PlayRef, also: FactoryResource[] = []) {
   const client = loadClient(f, ref.client);
   const reused = new Map<string, string>();
   for (const other of playDirs(f, ref.client)) {
@@ -55,7 +56,7 @@ export function ownedResources(f: Factory, ref: PlayRef) {
     for (const id of Object.values(setup.fields)) reused.set(`field:${id}`, refString(other));
     for (const id of [...Object.values(setup.audiences), ...setup.existingAudiences]) reused.set(`audience:${id}`, refString(other));
   }
-  return loadResources(f, client).filter((r) => r.play === refString(ref)).map((r) => {
+  return [...loadResources(f, client), ...also].filter((r) => r.play === refString(ref)).map((r) => {
     if ((r.workspaceId && r.workspaceId !== client.clayWorkspaceId) || (r.mode && r.mode !== f.config.clay)) {
       throw new FactoryError(`${r.kind} ${r.id} was created in a different workspace or Clay mode; check the client's pin and mode.`);
     }

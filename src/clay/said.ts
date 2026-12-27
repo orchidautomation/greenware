@@ -85,13 +85,14 @@ function leftBehind(c: Sending): string[] {
 const rowForm = (r: Record<string, unknown>): string =>
   r.recordId !== undefined ? canonical(["record", String(r.recordId)]) : canonical(["inputs", r.inputs ?? {}]);
 
-/** The workflows and audiences a call names anywhere: in its words, its input, or a file it sends. */
-function idsNamed(c: Sending): string[] {
+/** What a call names anywhere, in its words, its input, or a file it sends: workflows, audiences, and anything of the registry (`known`). */
+function idsNamed(c: Sending, known: string[]): string[] {
   const texts = [c.stdin ?? "", ...c.parts.flatMap((x) => {
     const value = "word" in x ? x.word : (x.value ?? "");
     return "flag" in x && c.isFile(x.flag) && existsSync(value) ? [readFileSync(value, "utf8")] : [value];
   })];
-  return [...new Set(texts.flatMap((t) => t.match(/(?<![A-Za-z0-9])(?:wf|audseg|aud)_[A-Za-z0-9_-]+/g) ?? []))];
+  const whole = (t: string, id: string) => t.split(id).some((after, i, all) => i > 0 && !/^[\w-]/.test(after) && !/[A-Za-z0-9]$/.test(all[i - 1]!));
+  return [...new Set([...texts.flatMap((t) => t.match(/(?<![A-Za-z0-9])(?:wf|audseg|aud)_[A-Za-z0-9_-]+/g) ?? []), ...known.filter((id) => id && texts.some((t) => whole(t, id)))])];
 }
 const usesHash = (root: string, callId: string, id: string): string | null => keyedHash(root, `${callId}\nnames ${id}`);
 /** Whether a call named this id. Null when that can't be told: it held something the ledger leaves out, and no hashes of this factory's secret. */
@@ -102,12 +103,12 @@ export function namesId(root: string, c: LedgerCall | LedgerStart, id: string): 
 }
 
 /** For a call's started line: hashes to know the same call again by, and to find in Clay what it leaves. Nothing without the factory's secret. */
-export function sentCall(root: string, callId: string, c: Sending): { sent?: SentCall } {
+export function sentCall(root: string, callId: string, c: Sending, known: string[] = []): { sent?: SentCall } {
   const key = keyName(root);
   if (!key) return {};
   const hash = (what: string) => keyedHash(root, `${callId}\n${what}`)!;
   const left = leftBehind(c).map(hash);
-  return { sent: { key, call: hash(changeOf(c.path, c.parts, c.stdin, c.isFile)), ids: idsNamed(c).map((id) => usesHash(root, callId, id)!), ...(left.length ? { left } : {}) } };
+  return { sent: { key, call: hash(changeOf(c.path, c.parts, c.stdin, c.isFile)), ids: idsNamed(c, known).map((id) => usesHash(root, callId, id)!), ...(left.length ? { left } : {}) } };
 }
 
 const HIDDEN = /\[hidden-by-greenware[:\]]|\[test rows\]/;

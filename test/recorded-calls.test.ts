@@ -6,11 +6,12 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
-import { loadResources } from "../src/clay/resources.ts";
+import { addResource, loadResources } from "../src/clay/resources.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { messageNow } from "../src/core/confirmed.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { addClient, loadClient } from "../src/core/factory.ts";
+import { appendJsonl } from "../src/core/fsutil.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
 import { ledgerPath, readLedger } from "../src/core/ledger.ts";
 import { markLedger } from "../src/core/ledger-mark.ts";
@@ -335,7 +336,7 @@ describe("Clay doesn't bear out that it happened", () => {
   test("an answer Clay bears out needs no other, and so is one nothing in Clay speaks to", async () => {
     const d = await midBuild();
     const id = cutOff(CREATE, true);
-    expect(say(id, "happened").tells).toMatch(/^Build will use "made once" \(wf_\w+\), created 20.* UTC, not published\. If that isn't what the call made, say so before gw retry: gw client resolve-call acme \S+ did-not-happen/);
+    expect(say(id, "happened").tells).toMatch(/^Build will use "made once" \(wf_\w+\), created 20.* UTC, not published\. If that isn't what the call made, you can correct it until Build has changed something in Clay with it: gw client resolve-call acme \S+ did-not-happen/);
     expect(() => say(id, "happened")).toThrow(/Clay shows it: "made once" \(wf_\w+\).*Nothing has to be recorded again/);
     const edit = cutOff(["workflows", "nodes", "update", d.wf, d.step, "--input", '{"description":"once"}'], false);
     say(edit, "happened");
@@ -546,6 +547,24 @@ describe("a person's own workflow of the same name", () => {
 });
 
 describe("what the answer's look in Clay says", () => {
+  test("something of the registry named only inside an input the ledger leaves out counts as used", async () => {
+    const d = await midBuild();
+    const client = loadClient(t.f, "acme");
+    const ts = new Date().toISOString();
+    appendJsonl(ledgerPath(t.f, "acme"), { ts, play: "acme/p-01", stage: "build", mode: "twin", args: ["signals", "create", "--name", "Tier"], class: "live", exitCode: 81, callId: "c1", unanswered: true });
+    addResource(t.f, client, { kind: "signal", id: "td_tier", name: "Tier", fromCall: "c1", takenAt: ts, since: ts, play: "acme/p-01", stage: "build", createdAt: ts, mode: "twin" });
+    const edit = (words: string) => expect(clay(["workflows", "nodes", "update", d.wf, d.step, "--input", JSON.stringify({ description: words })]).exitCode).toBe(0);
+    edit("reads td_tier");
+    const before = readFileSync(ledgerPath(t.f, "acme"), "utf8");
+    expect(before).not.toContain("td_tier");
+    expect(() => say("c1", "did-not-happen")).toThrow("acme/p-01 has changed something in Clay with the signal td_tier since");
+    expect(readFileSync(ledgerPath(t.f, "acme"), "utf8")).toBe(before);
+    // An input that names something else doesn't count.
+    rewrite((e) => (JSON.stringify(e).includes('"nodes","update"') ? null : e));
+    edit("reads td_tier2");
+    expect(say("c1", "did-not-happen").tells).toContain("no longer counts the signal td_tier as this play's");
+  });
+
   test("a workspace another client shares is named as the reason, with what to do, and nothing waits for Clay", async () => {
     await midBuild();
     const CREATE = ["workflows", "create", "--name", "made once"];

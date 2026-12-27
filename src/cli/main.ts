@@ -470,9 +470,10 @@ Clay
       checked is asked at the terminal: no flag answers it. New signals
       start paused and new schedules are paused right after creation. The action
       is recorded in your name
-  gw retire <client>/<play> [--confirm]
+  gw retire <client>/<play> [--confirm [--shown <code>]]
       retire a play's Clay resources
-      Previews owned resources. After unpublishing in Clay, confirm to archive
+      Previews owned resources and prints the command that confirms exactly
+      those (--shown). After unpublishing in Clay, confirm to archive
       audiences and hide private fields; shared fields stay in use
 
 Herdr (runner=herdr: every client is a workspace, every play a tab, every stage
@@ -1757,7 +1758,8 @@ async function main(argv: string[], io: Io): Promise<number> {
     }
     case "retire": {
       const { retirePlay } = await import("../core/actions.ts");
-      for (const line of retirePlay(f, existingPlay(f, need(p.positional[0], "play")), p.bool("confirm"))) io.print(line);
+      if (p.str("shown") && !p.bool("confirm")) throw new UsageError("--shown goes with --confirm: gw retire prints both once it has shown you what it would change");
+      for (const line of retirePlay(f, existingPlay(f, need(p.positional[0], "play")), p.bool("confirm"), p.str("shown"))) io.print(line);
       return 0;
     }
     case "action": {

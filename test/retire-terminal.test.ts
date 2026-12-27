@@ -268,7 +268,7 @@ test("retire reads a pending create back by name, adopts it and cleans it up", (
 });
 
 test("retire leaves an audience alone that was there before the create whose name it has, or that Clay doesn't date (ORCHID-761)", () => {
-  for (const [dated, says] of [[',"createdAt":"2025-06-01T00:00:00.000Z"', "audseg_theirs of that name was in Clay before it, so it stays as it is"], ["", "Clay doesn't say when it was created"]] as const) {
+  for (const [dated, says] of [[',"createdAt":"2025-06-01T00:00:00.000Z"', "audseg_theirs of that name was in Clay before the create of audience \"Theirs\", so it stays as it is"], ["", "Clay doesn't say when it was created"]] as const) {
     const { f, client, play } = stopped();
     f.config.clay = "live";
     process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[{"id":"audseg_theirs","name":"Theirs","entityType":"companies"${dated}}]}';;

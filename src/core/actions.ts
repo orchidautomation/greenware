@@ -1,12 +1,15 @@
 import { userInfo } from "node:os";
-import { clayReads, clayx, type ClayCallResult, errorEnvelope, nameNow, notFound, reconcilePending, WorkspaceSharedError } from "../clay/clayx.ts";
+import { clayReads, clayx, type ClayCallResult, errorEnvelope, lookAtPending, nameNow, notFound, type Readback, settlePending, WorkspaceSharedError } from "../clay/clayx.ts";
 import { DESTRUCTIVE_ACTIONS, ownedResources, personActionDenial } from "../clay/actions.ts";
 import { classify } from "../clay/classes.ts";
+import { foundLine } from "../clay/made-by.ts";
 import { type FactoryResource, markResourceRetired, workflowScope } from "../clay/resources.ts";
+import { sha256 } from "./fsutil.ts";
 import { snapshotOf } from "./checks.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { acquireLease, newRunId, PlayBusyError } from "./lease.ts";
 import { checkedStart } from "./live-lists.ts";
+import { ownJudgment } from "./said-done.ts";
 import { appendEvent, loadPlay, type PlayRef, refString, setStatus } from "./play.ts";
 import type { ClientConfig } from "./schemas.ts";
 
@@ -97,13 +100,25 @@ export function runPersonAction(f: Factory, ref: PlayRef, args: string[], confir
   }
 }
 
+/** What is said of a create nothing in Clay is left to take for. gw knows only that nothing has that name now. */
+function goneLine(r: FactoryResource, seen: Extract<Readback, { state: "gone" }>, confirm: boolean): string {
+  const name = JSON.stringify(r.name);
+  if (seen.said) return `A person recorded that the create of ${r.kind} ${name} made nothing, so whatever has that name in Clay stays as it is.`;
+  const none = seen.older ? `${seen.older.map((x) => x.id).join(", ")} of that name was in Clay before the create of ${r.kind} ${name}, so it stays as it is, and nothing else has that name now.`
+    : `Clay shows no ${r.kind} named ${name} now, and the create of it got no clear answer.`;
+  return `${none} ${confirm ? "Greenware no longer looks for it. If somebody renamed what the create made, change that in Clay yourself." : `If somebody renamed what the create made, give it the name ${name} again in Clay, then run this again. Once you confirm, Greenware no longer looks for it.`}`;
+}
+
 /**
  * `gw retire`: preview, then (with --confirm) clean up every Clay resource the play's registry entries name.
  * Confirming retires the play first, so nothing resumes it while cleanup is half done; rerunning `gw retire
  * --confirm` resumes, skipping entries already retired and treating a resource Clay no longer has as done. Each is shown
  * under the name Clay has for it now, so a person sees what they change; what can't be shown isn't changed.
+ *
+ * The preview records nothing: whose something is, is settled only once every check of the confirmed run has passed.
+ * `shown`: the code the preview printed. It stands for what the person saw, so a name that changed since stops the run.
  */
-export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean): string[] {
+export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean, shown?: string): string[] {
   if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError("Retirement must be run by a person outside a stage session.");
   const lease = acquireLease(f, ref, newRunId());
   if ("busy" in lease) throw new PlayBusyError(ref, lease.busy);
@@ -114,17 +129,20 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean): string[]
     const lines: string[] = [];
     const blockers: string[] = [];
     const left: string[] = [];
+    const looks: { pending: FactoryResource; seen: Readback }[] = [];
     for (const { resource: r } of ownedResources(f, ref)) {
       if (!r.pending || r.retiredAt) continue;
-      const found = reconcilePending(read, r);
+      const found = lookAtPending(read, r);
+      looks.push({ pending: r, seen: found });
       // Another client's workspace: stop before any other Clay call, preview included. The pending entry stays.
       if (found.state === "refused") throw new WorkspaceSharedError(`${found.result.denied ?? "The client's Clay workspace is shared with another client."} No cleanup was performed.`);
       if (found.state === "adopted") lines.push(`Found ${r.kind} ${found.resource.id} (${r.name}), left by a create that timed out.`);
-      else if (found.state === "gone") lines.push(found.older ? `The earlier create of ${r.kind} ${JSON.stringify(r.name)} never finished. ${found.older.map((x) => x.id).join(", ")} of that name was in Clay before it, so it stays as it is.` : `No ${r.kind} named ${JSON.stringify(r.name)} exists in Clay; the earlier create never finished.`);
-      else if (found.state === "ambiguous") blockers.push(`Clay holds several ${r.kind} resources named ${JSON.stringify(r.name)} (${found.ids.join(", ")}) after a create timed out. Remove the extras in Clay, keep none or one, then rerun.`);
+      else if (found.state === "gone") lines.push(goneLine(r, found, confirm));
+      else if (found.state === "ambiguous") blockers.push(`Clay holds several ${r.kind} resources named ${JSON.stringify(r.name)} after a create that got no clear answer: ${found.found.map(foundLine).join("; ")}. ${found.ask}.`);
       else left.push(`Unconfirmed ${r.kind} create${r.name ? ` named ${JSON.stringify(r.name)}` : ""}: ${found.reason}. ${found.ask ? `Nothing was done to it. ${found.ask}` : "Look for it in Clay"}.`);
     }
-    const resources = ownedResources(f, ref).filter(({ resource: r }) => !r.pending);
+    const taking = looks.flatMap(({ seen }) => (seen.state === "adopted" ? [seen.resource] : []));
+    const resources = ownedResources(f, ref, taking).filter(({ resource: r }) => !r.pending);
     const snap = snapshotOf(f, ref);
     if (play.status === "done" && play.deliverable === "workflow" && !snap) throw new FactoryError("Cannot verify the signed workflow snapshot for this completed play. No cleanup was performed.");
     if (snap && !resources.some(({ resource: r }) => r.kind === "workflow" && r.id === snap.workflowId)) {
@@ -134,9 +152,15 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean): string[]
     const clay = clayReads(read);
     const lists = new Map<string, Record<string, unknown>[] | null>();
     const plain = (name: string) => JSON.stringify(name.replace(/\s+/g, " ").slice(0, 80)).slice(1, -1);
+    /** Each thing this changes, with the name Clay has for it, as this run shows it. */
+    const names: string[] = [];
+    let renamed: string | undefined;
     /** ` (Tier)`: its name in Clay. `changes`: this retires it, so it must be read. */
     const called = (r: FactoryResource, changes = false): string => {
       const now = nameNow(clay, r, lists);
+      const name = "name" in now ? now.name : null;
+      if (changes) names.push(JSON.stringify([r.kind, r.id, name]));
+      if (changes && name !== null && name !== r.name) renamed ??= `Clay calls ${r.kind} ${r.id} "${plain(name)}" now${r.name ? `, and Greenware recorded it as "${plain(r.name)}"` : ""}`;
       const was = r.name ? `; Greenware recorded it as ${plain(r.name)}` : "";
       if ("name" in now) return now.name === r.name ? ` (${plain(now.name)})` : ` (${plain(now.name)}${was})`;
       if ("gone" in now) return ` (no longer in Clay's list${was})`;
@@ -148,6 +172,8 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean): string[]
     if (done) lines.push(`Already retired: ${done} resource(s).`);
     for (const { resource: r, keep } of resources) {
       if (r.retiredAt) continue;
+      const judged = confirm ? null : ownJudgment(f, ref.client, r) ?? (taking.includes(r) && !r.fromCall ? `Greenware judges ${r.kind} ${r.id} to be this play's own from its name and the time it was created. If it isn't, give it another name in Clay before you confirm.` : null);
+      if (judged) lines.push(judged);
       if (keep) lines.push(`Keep ${r.kind} ${r.id}${called(r)}: ${keep}.`);
       else if (r.kind === "workflow") {
         const { blocker } = workflowLiveness(f, ref, client, r.id, "No cleanup was performed.");
@@ -171,8 +197,14 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean): string[]
         left.push(`Still live in Clay: ${r.kind} ${r.id}${called(r)}. The Clay CLI cannot remove it; remove it in Clay if it should go.`);
       } else throw new FactoryError(`Cannot retire ${r.kind} ${r.id}: invalid kind or entity type in resources.json. No cleanup was performed.`);
     }
-    if (!confirm) return [...lines, ...blockers, ...left, "Preview only. Review the IDs, then pass --confirm to apply."];
+    const code = sha256([...names.sort(), ...writes.map((w) => w.args.join(" ")).sort()]).slice(0, 6);
+    const command = `gw retire ${refString(ref)}`;
+    if (!confirm) return [...lines, ...blockers, ...left, `Preview only: nothing was changed. ${blockers.length ? "Settle what is in the way, then run it again." : `Review the names and the IDs, then confirm exactly these: ${command} --confirm --shown ${code}`}`];
     if (blockers.length) throw new FactoryError(`${blockers.join(" ")} No cleanup was performed.`);
+    if (shown !== undefined && shown !== code) throw new FactoryError(`What Clay shows isn't what the preview showed you: something was renamed, added or removed since. No cleanup was performed. Look again: ${command}`);
+    // Without the code, nothing says that the person saw another name than the one gw recorded.
+    if (shown === undefined && renamed) throw new FactoryError(`${renamed}. No cleanup was performed. Look at it first: ${command} shows it, and prints the command that confirms it.`);
+    for (const { pending, seen } of looks) settlePending(read, pending, seen);
     const by = userInfo().username;
     if (play.status !== "retired") {
       appendEvent(f, ref, "note", { retired: { by, from: play.status, message: play.statusMessage ?? null } }, play.stage);
@@ -184,7 +216,7 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean): string[]
         markResourceRetired(f, client, w.kind, w.id);
         continue;
       }
-      throw new FactoryError(`Retirement stopped at ${w.args.join(" ")}: ${result.stderr.trim() || `Clay exit ${result.exitCode}`}. Earlier successful actions are in the ledger. Inspect Clay, then run gw retire ${refString(ref)} --confirm again to resume; finished resources are skipped.`);
+      throw new FactoryError(`Retirement stopped at ${w.args.join(" ")}: ${result.stderr.trim() || `Clay exit ${result.exitCode}`}. Earlier successful actions are in the ledger. Inspect Clay, then run ${command} again and the command it prints to resume; finished resources are skipped.`);
     }
     setStatus(f, play, "retired", `Retired by ${by}${left.length ? `; ${left.length} resource(s) left in Clay` : ""}`);
     appendEvent(f, ref, "note", { retirement: { confirmedBy: by, actions: writes.map((w) => w.args) } });
