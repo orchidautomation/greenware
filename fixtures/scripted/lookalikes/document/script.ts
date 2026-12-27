@@ -1,6 +1,8 @@
 // Scripted Document: the briefs name this play's own fields and workflow, as an agent writing them would.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseRef } from "../../../../src/core/play.ts";
+import { declaredOutputs } from "../../../../src/core/result-columns.ts";
+import { RESULT_NODE } from "../../../../src/core/validate.ts";
 
 const { client, id } = parseRef(process.env.GW_PLAY ?? "");
 const published = JSON.parse(readFileSync("published.json", "utf8")) as { workflowId?: string };
@@ -37,6 +39,16 @@ if (existsSync("audience-live.json")) {
     const readme = "deliverables/README.md";
     writeFileSync(readme, readFileSync(readme, "utf8").replace(/\n## Cost/, `\n${lines.join("\n\n")}\n\n## Cost`));
   }
+}
+
+// A play that ends in a results file names the file's columns; the names come from the step a test added to the build.
+const { nodes } = JSON.parse(readFileSync("build.json", "utf8")) as { nodes: Array<{ id: string; name: string }> };
+const result = nodes.find((n) => n.name === RESULT_NODE);
+if (result) {
+  const readme = "deliverables/README.md";
+  const columns = declaredOutputs(".", result.id);
+  const line = `Columns of \`deliverables/results.csv\`: ${(columns.length ? columns : ["domain", "status"]).map((c) => `\`${c}\``).join(", ")}.`;
+  writeFileSync(readme, readFileSync(readme, "utf8").replace(/\n## How to change it/, `\n${line}\n\n## How to change it`));
 }
 
 // Events Greenware made for a signal are never called real: the README says so in the engine's words.

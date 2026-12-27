@@ -1964,6 +1964,14 @@ When the body of an HTTP step still says `"mode": "test"` once `golive.md`'s edi
 
 Tests never take a step off this list, with one exception: a save to Audiences that a test ran as it is now, while nothing live in the workspace starts from Audiences.
 
+A save inside a function counts only once a test ran that save. A function can take another branch and still complete, so its step stays on the list until each save in there has run in some test:
+
+```txt
+  "Update the account": calls a function that runs "Mark handled", which writes to Audiences. Tests ran it for 1 test row. It completed there, but inside the function: "Mark handled" ran in no test. Once live, it writes to real records in Audiences
+```
+
+This stops nothing. To clear it, reject to Verify and ask for a test row that takes that branch, or approve and look at the first live runs. Real Clay's runs don't show what ran inside a function, so there the line always says that Greenware can't tell. The same goes for a table function, and for an agent that may save.
+
 A function or a Claygent can change while the draft that calls it stays the same. When a step didn't send or write outside Clay in the last test and does now, Gate B says that first:
 
 ```txt
@@ -2979,7 +2987,43 @@ Plays that end in a `[GREENWARE] result` node (every play on a workspace without
 
 ```bash
 gw export acme/lookalikes-csv                       # → deliverables/results.csv
-gw export acme/lookalikes-csv --status completed    # only completed runs
+gw export acme/lookalikes-csv --test-runs           # every run, tests marked → deliverables/results-with-tests.csv
+```
+
+```txt
+✓ Results of wf_twin2 (node nd_twin18) → …/plays/acme/lookalikes-csv/deliverables/results.csv
+  10 rows: domain, status, buyers
+  3 test runs left out (--test-runs writes them too, marked, to results-with-tests.csv)
+```
+
+The file has a row per live run and a column per field the result node returned, and the play's `deliverables/README.md` names those columns. If a result has no field the README names, the command says which. Before the play is published it has no live runs, so the export stops and names the `--test-runs` form:
+
+```txt
+gw: acme/lookalikes-csv isn't published, so it has no live runs. No CSV was written. Its 3 completed test runs were left out: to see them, marked, gw export acme/lookalikes-csv --test-runs
+```
+
+Don't hand `results-with-tests.csv` to a client: `greenware_test_run` says which rows are tests.
+
+`results.csv` holds only runs Greenware knows are live. When its record of the tests has a gap, it writes no file and says what is missing, for example in a copy of the factory, which has no ledger:
+
+```txt
+gw: Greenware can't tell test runs from live ones for 10 of the 10 completed runs since acme/lookalikes-csv went live: clients/acme/ledger.jsonl here has no record of the publish, as in a copy of the factory, so it may lack its tests too. No CSV was written. To export every run all the same, each of these marked "unknown" in greenware_test_run: gw export acme/lookalikes-csv --test-runs
+```
+
+Run it in the factory that published the play, or go through the rows marked `unknown` before you use them.
+
+Cells that a spreadsheet could read as a formula, such as `=HYPERLINK(…)`, start with an apostrophe, and the command says how many. Numbers and phone numbers stay as they are.
+
+Live runs that failed or are still going have no row. The command counts them and names them, so you know the file is partial:
+
+```txt
+  ⚠ The file is partial: it has only completed runs. Not in it: 1 running live run (wfr_31), 2 failed live runs (wfr_28, wfr_30)
+```
+
+Exporting again replaces the file Greenware wrote. If you changed it in the meantime, say with notes of your own, your version is kept beside the new one under the date you last saved it:
+
+```txt
+  The older file wasn't as Greenware last wrote it, so it's kept: …/deliverables/results-2026-12-09-1015.csv
 ```
 
 For such a play Gate B prints this command, so you know how you'll get the results before you publish, and so do `gw show` and the message a finished play ends with:

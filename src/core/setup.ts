@@ -6,6 +6,7 @@ import { allPages, ClayUnavailableError, clayx, isClayUnavailableExit, lookAtPen
 import { carryOut, saidOfNamed } from "../clay/answers.ts";
 import { foundLine } from "../clay/made-by.ts";
 import { loadResources, pendingResource } from "../clay/resources.ts";
+import { hasApprovedCopy } from "./approved-files.ts";
 import { filterDiff, sameFilter } from "./audience-filter.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
 import { fieldConditions, fieldFilter, fieldFilterErrors } from "./field-filter.ts";
@@ -64,7 +65,11 @@ function againFrom(dir: string): string {
   // A published play is never planned again: that would only build a second workflow (gw reopen refuses it).
   const over = status === "done" ? "finished" : status === "retired" ? "retired" : null;
   if (over || stage === "document" || existsSync(join(dir, "published.json"))) {
-    return `Restore it from git${over ? "" : `, then gw retry ${ref}`}. ${ref} is ${over ?? "already published"}, so gw doesn't plan it again`;
+    const why = `${ref} is ${over ?? "already published"}, so gw doesn't plan it again`;
+    if (over) return `Restore it from git. ${why}`;
+    return hasApprovedCopy(dir, "prereqs.json")
+      ? `To put back the copy kept when Gate A was approved: gw retry ${ref}. If it stops here again, restore the file from git or a backup first. ${why}`
+      : `Restore it from git or a backup, then gw retry ${ref}. ${why}. With neither, leave the play as it is: its workflow stays in Clay as published, and only the play's write-up is missing`;
   }
   const again = '--comment "write the damaged file again"';
   // What gw retry and gw reopen take is a play that has stopped.
@@ -74,7 +79,8 @@ function againFrom(dir: string): string {
     : stage === "gate_a" ? `${stop}gw retry ${ref} --from plan`
     : ["build", "verify", "audit", "gate_b", "publish"].includes(String(stage)) ? `${stop}gw reopen ${ref} --gate A ${again}`
     : status === "running" ? `${stop}gw retry ${ref}`
-    : `gw ${status === "ready" ? "run" : "retry"} ${ref}`;
+    // One that waits for answers to its questions hasn't stopped, so there is nothing to retry.
+    : `gw ${status === "ready" || status === "waiting_human" ? "run" : "retry"} ${ref}`;
   return `Restore it from git, or have it written again: ${way}`;
 }
 
@@ -613,6 +619,28 @@ export function recordPersonTodoDone(f: Factory, ref: PlayRef, key: string, opts
   return recordTodoDone(f, ref, key, { value: opts.value, by: opts.by ?? process.env.USER ?? "human", vouched: opts.vouched, noValue: opts.noValue || (answered && !!before.noValue) });
 }
 
+/** A short filter (`field:Tier=A`) as Clay takes it, once its field is there. */
+function fullFilter(entityType: "people" | "companies", value: string, type: Prereqs["fields"][number]["dataType"], fieldId?: string): unknown {
+  const dp = DATA_PATH[entityType];
+  return {
+    type: "GroupOp",
+    combinationMode: "And",
+    items: fieldConditions(type, value)!.map((c) => ({ type: "BinOp", key: fieldId, dataPath: [dp.path, "field", fieldId], ...c, entityType: dp.entity })),
+  };
+}
+
+/** The filter the plan has for the audience of that name, as its create asks for it. Undefined when the plan has none, or its field isn't on record. */
+export function plannedFilter(f: Factory, ref: PlayRef, name: string, entityType: string | undefined): unknown {
+  const prereqs = loadPrereqs(playDir(f, ref));
+  const a = prereqs?.audiences.find((x) => x.name === name && (!entityType || x.entityType === entityType));
+  if (!prereqs || !a) return undefined;
+  const short = fieldFilter(a.filter);
+  if (!short) return a.filter;
+  const type = prereqs.fields.find((x) => x.entityType === a.entityType && x.name === short.field)?.dataType;
+  const field = loadResources(f, loadClient(f, ref.client)).filter((r) => r.kind === "field" && !r.pending && !r.retiredAt && r.name === short.field && r.entityType === a.entityType);
+  return type && field.length === 1 ? fullFilter(a.entityType, short.value, type, field[0]!.id) : undefined;
+}
+
 const DATA_PATH: Record<"people" | "companies", { path: string; entity: string }> = {
   people: { path: "contact_entity_field_values", entity: "CONTACT" },
   companies: { path: "account_entity_field_values", entity: "ACCOUNT" },
@@ -818,14 +846,7 @@ export function applySetup(
   /** The filter Clay gets. `asText` is how a short filter was written before ORCHID-747, whatever the field's type. */
   const filterFor = (a: Prereqs["audiences"][number], fieldId?: string, asText = false): unknown => {
     const symbolic = symbolicFilter(a);
-    if (!symbolic) return a.filter;
-    const dp = DATA_PATH[a.entityType];
-    const type = asText ? "text" : wanted.get(fieldKey(a.entityType, symbolic.field))!.dataType;
-    return {
-      type: "GroupOp",
-      combinationMode: "And",
-      items: fieldConditions(type, symbolic.value)!.map((c) => ({ type: "BinOp", key: fieldId, dataPath: [dp.path, "field", fieldId], ...c, entityType: dp.entity })),
-    };
+    return symbolic ? fullFilter(a.entityType, symbolic.value, asText ? "text" : wanted.get(fieldKey(a.entityType, symbolic.field))!.dataType, fieldId) : a.filter;
   };
 
   // Audiences: every DSL/AST pair is proved, and a saved audience this play reuses (by its "id", or by name) is

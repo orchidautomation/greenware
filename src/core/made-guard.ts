@@ -256,6 +256,8 @@ export interface LiveStep extends Omit<StepNow, "writes"> {
   writes?: true;
   /** All it does is write to Clay's own Audiences. */
   audiences?: true;
+  /** What it saves there is saved inside a function or by an agent, so a run in which it completed may not have saved it. */
+  savesInside?: true;
   /** What the body of its call says of the mode once golive.md's edits are in, when that is "test". */
   testBody?: string;
   /** Whether a run gets to it once golive.md's edits are in; null when that can't be read. */
@@ -295,7 +297,7 @@ export function liveSteps(graph: unknown, facts: DraftFacts, edits: readonly GoL
     if (!worst) return within.length ? [{ ...now, why: within[0]!.why, live: false, within, quiet: true as const }] : [];
     return [{
       ...now, why: allOf(writes), live: runs && runs.has(now.id),
-      ...(isKnown(worst) ? { writes: true as const } : {}), ...(outside.length ? {} : { audiences: true as const }), ...(worst.testBody ? { testBody: worst.testBody } : {}),
+      ...(isKnown(worst) ? { writes: true as const } : {}), ...(outside.length ? {} : { audiences: true as const }), ...(writes.some((w) => w.inside) ? { savesInside: true as const } : {}), ...(worst.testBody ? { testBody: worst.testBody } : {}),
       ...(runs && !runsNow ? { off: inTests.has(now.id) ? { why: "it runs only in tests" } : offOf(shut.get(now.id)), ...(never.has(now.id) ? { never: never.get(now.id)! } : {}) } : {}),
       ...(within.length ? { within } : {}),
     }];

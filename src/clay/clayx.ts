@@ -2668,11 +2668,18 @@ function recordResource(o: ClayCallOptions, args: string[], classified: Classifi
 }
 
 /** A create that failed ambiguously (exit 1, 5 or 81) may still have finished in Clay: leave a pending entry to read back later. */
-function recordAmbiguousCreate(o: ClayCallOptions, args: string[], classified: Classified, sent: { call?: string; since: string }): void {
-  const kind = createdKind(classified.path);
-  if (!kind || kind === "function") return;
+function recordAmbiguousCreate(o: ClayCallOptions, args: string[], sent: { call?: string; since: string }): void {
+  const asked = askedFor(o, args, sent);
+  if (asked) addPendingResource(o.factory, o.client, asked);
+}
+
+/** The registry's entry for what a create asked Clay to make, without the id nobody knows. Null when the call creates nothing gw looks for. */
+export function askedFor(o: ClayCallOptions, args: string[], sent: { call?: string; since: string }): Omit<FactoryResource, "id" | "pending"> | null {
+  const classified = classify(args);
+  const kind = classified.help ? null : createdKind(classified.path);
+  if (!kind || kind === "function") return null;
   const flags = argParts(args, classified.path.length).flags;
-  addPendingResource(o.factory, o.client, {
+  return {
     kind,
     name: requestedName(kind, args, classified.path.length),
     entityType: flags.get("--entity-type"),
@@ -2684,7 +2691,7 @@ function recordAmbiguousCreate(o: ClayCallOptions, args: string[], classified: C
     workspaceId: o.client.clayWorkspaceId ?? undefined,
     mode: o.mode,
     ...sent,
-  });
+  };
 }
 
 /** Commands that end a registered resource's life; once Clay confirms one, retire skips that entry. */
@@ -3044,7 +3051,7 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
     if (result.exitCode === 0) {
       if (o.play && classified.path.join(" ") === "workflows runs get") meterRun(o, json, workflowScope(o.factory, o.client, o.play).ids, asked);
       recordResource(o, args, classified, json, sent);
-    } else if (!definitelyNotAccepted(result)) recordAmbiguousCreate(o, args, classified, sent);
+    } else if (!definitelyNotAccepted(result)) recordAmbiguousCreate(o, args, sent);
   }
   const fake = raw.exitCode === 0 && !classified.help ? falseSuccess(classified.path, json) : null;
   if (fake) result = { ...result, exitCode: 2, stderr: errorEnvelope("validation_error", fake) };
