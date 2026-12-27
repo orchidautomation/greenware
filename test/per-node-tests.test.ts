@@ -66,7 +66,7 @@ test("re-testing a fixed node from a Verify run pays for that node's path, not t
   expect(metered(d.t.f, d.play).buildTestCredits).toBe(oneNode);
 });
 
-test("a downstream path isn't priced ahead: what it metered uses up Build's allowance, and the play's limit stops the next one", () => {
+test("what a downstream path metered uses up Build's allowance, and Verify runs one only while a run as costly still fits the play's limit", () => {
   const d = chain(6);
   const source: string = json(clayx(["workflows", "test-data", "run", d.wf, "--rows", d.row], d.verify)).data[0].run.id;
   d.settle(source);
@@ -79,8 +79,12 @@ test("a downstream path isn't priced ahead: what it metered uses up Build's allo
   expect([d.spent() - before, metered(d.t.f, d.play).buildTestCredits]).toEqual([path, path]);
   const after = clayx(["workflows", "nodes", "test", d.wf, d.nodes[5]!, "--source-run", source], d.build);
   expect([after.exitCode, errorOf(after).code]).toEqual([EXIT_BUDGET, "build_test_allowance"]);
-  // Verify is held to the play's limit on the same metered figure.
-  d.t.f.config.maxCreditsPerPlay = d.spent() + 1;
+  // Verify is held to the play's limit on the same metered figure: refused one credit short of it, and run at exactly it (ORCHID-799).
+  const spent = d.spent();
+  d.t.f.config.maxCreditsPerPlay = spent + path - 1;
+  const short = clayx(fromFirst, d.verify);
+  expect([short.exitCode, errorOf(short).code, d.spent()]).toEqual([EXIT_BUDGET, "budget_would_exceed", spent]);
+  d.t.f.config.maxCreditsPerPlay = spent + path;
   expect(clayx(fromFirst, d.verify).exitCode).toBe(0);
   expect(errorOf(clayx(fromFirst, d.verify)).code).toBe("budget_exhausted");
 });
