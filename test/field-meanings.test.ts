@@ -530,7 +530,7 @@ for (const [how, first, then, values, says] of [
     const now = told("between");
     expect(now.meanings.closed_won!.values).toEqual([...values]);
     expect(now.line("closed_won")).toBe(`- \`fields.closed_won\`: Closed-won means the deal field "Deal Stage" is ${says}. ${NOT_AGAIN}`);
-    expect(now.facts).toContain("A line marked **(corrected …)** was changed after that");
+    expect(now.facts).toContain("A line marked **(corrected …)** was changed after that: it is what holds for this play. Nobody had approved the page with it when this play started.");
     // A line nobody touched is still an approved one.
     expect(now.line("customer_value")).toBe('- `fields.customer_value`: In the company field "Active Customer", yes means a current customer.');
     // The play that was running keeps what it started with, in both files.
@@ -566,10 +566,20 @@ test("another customer field saved and not approved again is marked too, and the
   writeFileSync(join(clientDir(t.f, "acme"), "workspace.json"), JSON.stringify({ collectedAt: "2026-01-01T00:00:00.000Z", workspaceId: "ws_demo", recordCounts: {}, audiences: {}, fields: { companies: [{ id: "audf_prospect", name: "Active Prospect", dataType: "boolean" }] }, audiencesAvailable: true, findLeadsEnabled: null, workflowsCanWriteTableRows: false, planTier: null }));
   await collectSheet(t.f, "acme");
   approve();
-  expect((await correct("customer=Active Prospect")).kind).toBe("reread");
+  const running = told("running");
+  const saved = await correct("customer=Active Prospect");
+  if (saved.kind !== "reread") throw new Error("not read again");
+  expect(saved.changed).toContainEqual({ key: "fields.customer_value", before: expect.stringContaining("Active Customer"), after: null });
   const now = told("between");
   expect(now.line("customer")).toBe(`- \`fields.customer\`: The customer field is the company field "Active Prospect". ${NOT_AGAIN}`);
   expect([now.line("customer_value"), now.meanings.customer_value]).toEqual([undefined, undefined]);
+  // Approved since: the play that was running has the new field, and its file doesn't say nobody ever approved it.
+  await collectSheet(t.f, "acme");
+  expect((await correct("customer_value=yes")).kind).toBe("approved");
+  prepareStageContext(t.f, loadPlay(t.f, { client: "acme", id: "running" }));
+  const read = readFileSync(join(running.dir, ".greenware", "context", "client", "client-facts.md"), "utf8");
+  expect(read).toContain("Active Prospect");
+  expect(read).toContain("Nobody had approved the page with it when this play started.");
 });
 
 test("corrected before any approval: a refusal names the file that holds the value", async () => {
@@ -597,6 +607,17 @@ test("counting an unclear stage as won shows what closed-won becomes, before and
   }, (l) => said.push(l));
   expect(text()).toContain(`so nothing is approved yet. New plays already use this correction. ${becomes}`);
   expect(loadMeanings(t.f, "acme")!.closed_won!.values).toEqual(["Closed Won", "Paid"]);
+});
+
+test("a line a saved correction takes away is listed with nothing after it, in print and as data", async () => {
+  twoWonStages();
+  await collectSheet(t.f, "acme");
+  const unclear = fact("closed_unclear")!.says;
+  const o = await cliApprove(t.f, "acme", { expect: buildSheet(t.f, "acme").hash, corrections: ["closed_unclear=2"], width: 80 });
+  if (o.outcome.kind !== "reread") throw new Error("not read again");
+  expect(o.outcome.changed.map((x) => [x.key, x.after === null])).toEqual(expect.arrayContaining([["fields.closed_won", false], ["fields.closed_unclear", true]]));
+  expect(o.outcome.changed.every((x) => x.key.startsWith("fields."))).toBe(true);
+  expect(o.lines.join(" ").replace(/\s+/g, " ")).toContain(`fields.closed_unclear was: ${unclear} now: nothing`);
 });
 
 test("a stage correction that leaves closed-won as it is reads nothing again", async () => {
