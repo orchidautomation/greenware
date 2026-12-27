@@ -65,7 +65,7 @@ import { clayList, LOOP_FROM, writeList } from "./fix-list.ts";
 import { capReasons, changedSinceRefused, type DraftRefusal, GO_LIVE_REFUSED, refusedDraft, reopenForDraft, SAME_REFUSAL, sameReason } from "./publish-refusal.ts";
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
 import { overlapNote, publishInTurn } from "./overlap.ts";
-import { answered as clarifyAnswered, endUnapplied, pickUp, voidApproval } from "./pick-up.ts";
+import { answered as clarifyAnswered, endUnapplied, pickUp, voidApproval, wordsOf } from "./pick-up.ts";
 import { decidedSinceApproval } from "./shown.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
@@ -690,8 +690,9 @@ function openGate(f: Factory, moved: PlayState): PlayState {
       free.length && `once ${free.length === 1 ? "it's" : "they're"} done, ${free.map((x) => `gw todo done ${ref} ${x.key}`).join(" && ")}, or approve with ${free.map((x) => `--ack-todo ${x.key}`).join(" ")} to publish anyway`,
     ].filter(Boolean).join("; ")}` : "";
     const overlap = overlapNote(f, moved);
-    const decided = moved.askAgain ? decidedSinceApproval(f, moved, loadApproval(f, moved, "B")?.shown) : [];
-    const again = moved.askAgain ? `${moved.askAgain} · ${decided.length ? `Changed since you approved: ${decided.join("; ")} · ` : ""}` : "";
+    const ended = moved.askAgain ? loadApproval(f, moved, "B") : null;
+    const decided = moved.askAgain ? decidedSinceApproval(f, moved, ended?.shown) : [];
+    const again = moved.askAgain ? `${moved.askAgain}${ended ? wordsOf(ended) : ""} · ${decided.length ? `Changed since you approved: ${decided.join("; ")} · ` : ""}` : "";
     return setStatus(f, { ...moved, askAgain: undefined }, "gate", `${again}${gateBMessage(f, moved)}${askedAgain(f, moved)}${tested ? ` · ${tested}` : ""}${waits}${audience}${under ? ` · ${under} finding${plural(under)} under your earlier rulings (gw show)` : ""}${accepted}${fixed}${live}${overlap ? ` · ${overlap}` : ""}${warning ? ` · ${warning}` : ""}`);
   }
   throw new Error(`${def.title} is no gate`);
