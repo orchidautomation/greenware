@@ -44,7 +44,7 @@ import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { diskProblem } from "../core/disk.ts";
 import { damageFrom, gateReplan, inFlightReplans, type PlayDamage, uncheckedReplan } from "../core/gate-replan.ts";
-import { SETUP_WITHOUT_COPY } from "../core/setup.ts";
+import { loadSetup, setupProblem, SETUP_WITHOUT_COPY } from "../core/setup.ts";
 import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { commandOf, type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageError, withoutOwnComment } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
@@ -709,6 +709,16 @@ const cleanFields = (pairs: Array<[string, string | null | undefined]>, width: n
 /** "does: finds lookalikes" as a label and its value. */
 const readingPairs = (r: NonNullable<ReturnType<typeof currentReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
 
+/** A retired play's setup.json no longer stops anything, so `playDamage` leaves it out, but `gw show` reads it. */
+function setupDamage(f: Factory, play: PlayState): PlayDamage | null {
+  try {
+    loadSetup(f, play);
+    return null;
+  } catch (e) {
+    return damageFrom(f, play, e);
+  }
+}
+
 /** `gw show` for a play whose setup.json can't be read: what its other files still say, what is damaged, and the way on. */
 function showWithoutSetup(f: Factory, io: Io, play: PlayState, damage: PlayDamage): number {
   if (io.json) {
@@ -734,7 +744,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
   const saved = loadPlay(f, ref);
   const play = saved.statusMessage ? { ...saved, statusMessage: withOtherClients(f, ref.client, saved.statusMessage) } : saved;
   // What it needs can't be told, and its gate can't be approved.
-  const damage = playDamage(f, play);
+  const damage = playDamage(f, play) ?? setupDamage(f, play);
   if (damage?.file?.endsWith("/setup.json")) return showWithoutSetup(f, io, play, damage);
   if (damage) throw new FactoryError(`${refString(ref)} is damaged: ${damage.problem}. next: gw doctor`);
   takeOffNeeded(f, play);
@@ -793,6 +803,9 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
     for (const l of settleLines(held)) say(`  ${l}`);
     return 0;
   }
+  // No run stops on it any more, so nothing else would say that what the file holds isn't counted.
+  const edited = play.status === "done" || play.status === "retired" ? setupProblem(f, play) : null;
+  if (edited) say(`\n${yellow(block(`${edited}, so gw ignores it and the to-dos recorded in it: restore it from git or undo the edit.`, ""))}`);
   const orphaned = unreferencedBuildEvidence(f, ref);
   if (full && orphaned.length) say(`\n${dim(`note: unreferenced files in build/ or evidence/: ${orphaned.map(oneLine).join(", ")}`)}`);
   const interrupted = interruptedWarning(play.client, interruptedClayCalls(f, play));
