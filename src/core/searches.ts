@@ -1,6 +1,6 @@
 import { writeSignedRecord } from "./artifacts.ts";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { z } from "zod";
 import { clayx, type ClayCallOptions, definitelyNotAccepted, notFound } from "../clay/clayx.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
@@ -10,8 +10,9 @@ import { hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integ
 import { writeNativeOps } from "./handoff.ts";
 import { sameApproval } from "./journal.ts";
 import { createExclusive } from "./lease.ts";
-import { type LedgerCall, type LedgerStart, readLedger } from "./ledger.ts";
+import { type LedgerCall, type LedgerStart, readLedger, unanswered } from "./ledger.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
+import { lostOfClient } from "./spent-record.ts";
 import { type FactoryConfig, SearchContract, SearchSize } from "./schemas.ts";
 
 /**
@@ -135,18 +136,52 @@ const Journal = z.object({
 });
 type Journal = z.infer<typeof Journal>;
 
-/** An agent may read these messages, so neither asks for a file to be moved: a person's steps are in the docs. */
-const PERSON_LOOKS = 'A person has to look at that file first: the steps are under "A one-off search stopped before its end" at https://docs.greenware.sh/reference/troubleshooting';
+/** An agent may read this message, so it doesn't ask for a file to be moved: a person's steps are in the docs. */
+export const PERSON_LOOKS = 'A person has to look at that file first: the steps are under "A one-off search stopped before its end" at https://docs.greenware.sh/reference/troubleshooting';
 
-/** The record of an earlier start of this search, or null. An empty file is one a full disk cut short, before Clay was asked anything. */
-function readJournal(path: string): Journal | null {
-  if (!existsSync(path) || !readFile(path).trim()) return null;
-  return readJson(path, Journal, `It is never in git, and starting the search again would count against the results quota again. What it found so far is in deliverables/results.json. ${PERSON_LOOKS}`);
+/**
+ * The record of an earlier start of this search. `at` is null when nothing was started, or nothing was paid for. A record
+ * that is missing, empty or unreadable says nothing itself, so that takes the ledger without a page request that Clay may
+ * have run, and no saved results. Otherwise `unknown` says what was paid for already: starting over would pay for it again.
+ */
+function readJournal(f: Factory, ref: PlayRef): { at: Journal | null; unknown?: string } {
+  const path = searchJournal(f, ref);
+  const text = existsSync(path) ? readFile(path).trim() : null;
+  try {
+    if (text) return { at: Journal.parse(JSON.parse(text)) };
+  } catch {
+    /* said below */
+  }
+  const file = join(playDir(f, ref), "deliverables", "results.json");
+  const pages = paidPages(f, ref);
+  if (!pages.length && !existsSync(file)) return { at: null };
+  let saved = "No results are saved";
+  if (existsSync(file)) {
+    try {
+      const n = readJson(file, z.object({ records: z.array(z.unknown()) })).records.length;
+      saved = `${n} record${n === 1 ? " is" : "s are"} saved in deliverables/results.json`;
+    } catch {
+      saved = "deliverables/results.json is there but can't be read";
+    }
+  }
+  const up = pages.reduce((sum, c) => sum + (Number(c.args[c.args.indexOf("--limit") + 1]) || PAGE_MAX), 0);
+  const paid = pages.length ? `gw's ledger has ${pages.length} page${pages.length === 1 ? "" : "s"} of it, for up to ${up} record${up === 1 ? "" : "s"} already paid for from the workspace's results quota` : "those were already paid for from the workspace's results quota";
+  return { at: null, unknown: `gw's own record of how far it got (${relative(f.root, path)}) ${text === null ? "is missing" : text ? "can't be read" : "is empty"}. ${saved}, and ${paid}` };
+}
+
+/** This play's requests for a page that Clay ran, or may have. One it refused used nothing. */
+function paidPages(f: Factory, ref: PlayRef): { args: string[] }[] {
+  const { calls, interrupted, inFlight, resolved } = readLedger(f, ref.client, Date.now(), lostOfClient(f, ref.client));
+  return [
+    ...calls.filter((c) => !c.denied && (c.exitCode === 0 || unanswered(c)) && c.resolution?.outcome !== "did-not-happen"),
+    ...interrupted, ...inFlight, ...resolved.filter((c) => c.resolution.outcome === "happened"),
+  ].filter((c) => c.play === refString(ref) && c.mode === f.config.clay && c.args.slice(0, 3).join(" ") === "searches query-mode run");
 }
 
 /** Whether running this search again after a failure loses nothing: no page was asked for without an answer, and it hasn't ended. */
 export function searchGoesOn(f: Factory, ref: PlayRef): boolean {
-  const at = readJournal(searchJournal(f, ref));
+  const { at, unknown } = readJournal(f, ref);
+  if (unknown) return false;
   return !at?.searchId || (at.asking === undefined && !at.ended && (at.paged !== undefined || at.resumable === true));
 }
 
@@ -158,9 +193,11 @@ const Results = z.object({
   stoppedBecause: z.string(),
   periodQuota: Quota.nullable(),
   records: z.array(z.record(z.string(), z.unknown())),
+  earlierResults: z.string().optional(),
 });
 /** `stoppedBecause` while there is more to page. */
 const UNFINISHED = "unfinished";
+const NEW_PLAY = "to get the rest, start a new play. It pages from the first record, and that counts against the quota again.";
 
 function csvCell(v: unknown): string {
   const s = v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
@@ -184,7 +221,9 @@ export function runSearch(f: Factory, ref: PlayRef): string | null {
   const cap = Math.min(contract.maxResults, f.config.maxSearchResultsPerPlay);
   const path = searchJournal(f, play);
   const stamp = { review: approval.artifactHash, approvedAt: approval.at };
-  let at = readJournal(path);
+  const before = readJournal(f, play);
+  if (before.unknown) return `${SEARCH_ENDED}: ${before.unknown}. gw won't run it again, and leaves what is saved as it is; ${NEW_PLAY}`;
+  let { at } = before;
   if (at && at.review === approval.artifactHash && existsSync(join(dir, "published.json"))) {
     if (!existsSync(join(dir, "ops.md"))) writeNativeOps(f, play);
     return null;
@@ -198,7 +237,7 @@ export function runSearch(f: Factory, ref: PlayRef): string | null {
   if (!at) {
     mkdirSync(dirname(path), { recursive: true });
     rmSync(path, { force: true });
-    if (!createExclusive(path, JSON.stringify(stamp))) return "Another run of this play is starting its search. Nothing was started; gw retry goes on from it.";
+    if (!createExclusive(path, JSON.stringify(stamp), true)) return "Another run of this play is starting its search. Nothing was started; gw retry goes on from it.";
     const created = clayx(["searches", "query-mode", "create", "--query", contract.query], options);
     const handle = Handle.safeParse(created.json);
     if (created.exitCode !== 0 && definitelyNotAccepted(created)) {
@@ -209,12 +248,14 @@ export function runSearch(f: Factory, ref: PlayRef): string | null {
       return `Clay didn't confirm that it started the search (${created.exitCode ? `${errorCode(created.stderr)}, exit ${created.exitCode}` : "an unexpected response"}). No page was asked for, so nothing was used; gw retry starts it again.`;
     }
     at = { ...stamp, searchId: handle.data.searchId, paged: 0, lost: 0 };
-    writeJson(path, at);
+    writeJson(path, at, true);
   }
 
   const searchId = at.searchId!;
   const file = join(dir, "deliverables", "results.json");
   const saved = savedResults(file, searchId);
+  // Records of another search were paid for as well: they keep their own files.
+  const earlier = saved ? saved.earlierResults : setAside(file);
   const records = saved?.records ?? [];
   let quota = saved?.periodQuota ?? undefined;
   // "error" is what a stop writes just before the journal says the search ended.
@@ -224,23 +265,27 @@ export function runSearch(f: Factory, ref: PlayRef): string | null {
   let paged = Math.max(at.paged ?? 0, records.length);
   const note = (more: Partial<Journal> = {}) => {
     at = { ...at!, ...stamp, paged, lost, asking: undefined, askedAfter: undefined, ...more };
-    writeJson(path, at);
+    // On disk before Clay is asked for the next page: what is paid for has to be known after a power cut too.
+    writeJson(path, at, true);
   };
+  /** Records paid for that aren't in results.json: it was moved, or changed, since they were saved. */
+  const notHere = () => Math.max(0, paged - records.length);
   const save = () => writeJson(file, {
     query: contract.query, entityType: contract.entityType, searchId, maxResults: cap, count: records.length, stoppedBecause,
-    ...(lost ? { mayBeMissing: lost } : {}), periodQuota: quota ?? null, ranAt: nowIso(), records,
-  });
+    ...(lost ? { mayBeMissing: lost } : {}), ...(notHere() ? { paidNotHere: notHere() } : {}), ...(earlier ? { earlierResults: earlier } : {}),
+    periodQuota: quota ?? null, ranAt: nowIso(), records,
+  }, true);
   const saveAll = () => {
     save();
     const columns = [...new Set(records.flatMap((r) => Object.keys(r)))];
     writeAtomic(join(dir, "deliverables", "results.csv"), [columns, ...records.map((r) => columns.map((c) => r[c]))].map((row) => row.map(csvCell).join(",")).join("\n") + "\n");
   };
   /** What a person has, and what it cost them. */
-  const kept = () => `${records.length ? `${records.length} record${records.length === 1 ? " is" : "s are"} saved in deliverables/results.json and results.csv` : "No record was saved"}. ${at!.paged === undefined ? "How much of the workspace's results quota it used isn't known" : `The search used ${paged} of the workspace's results quota`}${lost ? `, and up to ${lost} more if Clay did run the page that got no answer` : ""}`;
+  const kept = () => `${records.length ? `${records.length} record${records.length === 1 ? " is" : "s are"} saved in deliverables/results.json and results.csv` : "No record was saved"}. ${at!.paged === undefined ? "How much of the workspace's results quota it used isn't known" : `The search used ${paged} of the workspace's results quota`}${notHere() ? `, ${notHere()} of them for records that are no longer in results.json` : ""}${lost ? `, and up to ${lost} more if Clay did run the page that got no answer` : ""}`;
   const end = (why: string): string => {
     stoppedBecause = "error";
     saveAll();
-    const ended = `${SEARCH_ENDED}: ${why}. ${kept()}. gw won't run it again; to get the rest, start a new play. It pages from the first record, and that counts against the quota again.`;
+    const ended = `${SEARCH_ENDED}: ${why}. ${kept()}. gw won't run it again; ${NEW_PLAY}`;
     note({ ended });
     return ended;
   };
@@ -297,7 +342,7 @@ export function runSearch(f: Factory, ref: PlayRef): string | null {
   }
   saveAll();
   writeJson(join(dir, "published.json"), {
-    deliverable: "one_off_search", results: "deliverables/results.json", count: records.length, stoppedBecause, searchId, ...(lost ? { mayBeMissing: lost } : {}),
+    deliverable: "one_off_search", results: "deliverables/results.json", count: records.length, stoppedBecause, searchId, ...(lost ? { mayBeMissing: lost } : {}), ...(notHere() ? { paidNotHere: notHere() } : {}),
     approvedBy: approval.by, approvedAt: approval.at, ranAt: nowIso(),
   });
   writeNativeOps(f, play);
@@ -323,4 +368,16 @@ function savedResults(file: string, searchId: string): z.infer<typeof Results> |
   if (!existsSync(file)) return null;
   const saved = readJson(file, Results.partial(), `It is never in git, and the records in it aren't paged again. ${PERSON_LOOKS}`);
   return saved.searchId === searchId ? readJson(file, Results) : null;
+}
+
+/** Gives the results of an earlier search a name of their own, and says which. Undefined when there are none. */
+function setAside(file: string): string | undefined {
+  if (!existsSync(file)) return undefined;
+  const named = (n: number, ext = "json") => join(dirname(file), `results-earlier-${n}.${ext}`);
+  let n = 1;
+  while (existsSync(named(n)) || existsSync(named(n, "csv"))) n++;
+  renameSync(file, named(n));
+  const csv = file.replace(/json$/, "csv");
+  if (existsSync(csv)) renameSync(csv, named(n, "csv"));
+  return `deliverables/results-earlier-${n}.json`;
 }

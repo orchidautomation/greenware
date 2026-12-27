@@ -8,7 +8,7 @@ import { type GateAList, gateAList } from "./gate-asks.ts";
 import { oneLine } from "./reasons.ts";
 import { isNumberName } from "./open-decisions.ts";
 import { neverOnCommand } from "./gate-steps.ts";
-import { gateAArtifactProblem, gateApprovalProblem, gateBCoverage, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, listedAfterGateA, loadApproval, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
+import { backToGateA, gateAArtifactProblem, gateApprovalProblem, gateBCoverage, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, listedAfterGateA, loadApproval, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { newPlanCommand } from "./made-guard.ts";
@@ -24,12 +24,12 @@ import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
 import { assumedAnswers, loadQuestions, openQuestions } from "./questions.ts";
 import { BuildRecord, type PlayState } from "./schemas.ts";
-import { SEARCH_ENDED } from "./searches.ts";
+import { PERSON_LOOKS, SEARCH_ENDED } from "./searches.ts";
 import { ideaCommandLine } from "./secrets.ts";
 import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
 import { owedSummary, owedTodos } from "./owed.ts";
-import { NOT_JSON, loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.ts";
+import { loadPrereqs, loadSetup, NOT_JSON, pendingBuildTodos, personTodos, SETUP_WITHOUT_COPY } from "./setup.ts";
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { WENT_LIVE } from "./live-version.ts";
@@ -344,11 +344,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         };
       }
       // Publish goes by Gate A too: once a rule or a mapped field changed, approving Gate B would only stop the play there.
-      if (gate === "B" && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) && existsSync(join(playDir(f, play), "approvals", "A.json")) && !isGateApproved(f, play, "A")) {
+      if (gate === "B" && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) && !isGateApproved(f, play, "A")) {
         return {
-          // gw reopen takes only a play that has stopped, and a function's Gate B rejection goes to Build, not Plan.
           action: "reject_gate",
-          command: play.deliverable === "workflow" ? `gw reject ${ref} --gate B --to plan --comment "<what changed>"` : `gw stop ${ref} --comment "Gate A no longer holds" && gw reopen ${ref} --gate A --comment "<what changed>"`,
+          command: backToGateA(play),
           needsHuman: true,
           reason: `what Gate A approved no longer holds, so nothing publishes on it (${cut(gateAArtifactProblem(f, play, play)?.checks.join("; ") ?? gateApprovalProblem(f, play, "A"), 300)}). Sending it back to Plan has it planned, approved at Gate A, built and checked again under what is true now`,
           review: gateReviewFiles(f, play, "B"),
@@ -571,12 +570,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       }
       if (play.status === "blocked" && msg.includes(NOT_JSON)) {
         return {
-          action: "approve_gate",
-          command: `gw reopen ${ref} --gate A --comment "approve again, setup.json was damaged"`,
+          action: "retry",
+          command: `gw retry ${ref}`,
           needsHuman: true,
-          reason: "setup.json, Gate A's record of what it made, is cut short, so Gate A no longer counts: approving it again finds what was made and writes the record again; or restore the file from git, then retry. To-dos recorded with gw todo done need recording again",
-          review: existing(f, play, GATE_A_FILES),
-          alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: "after the file is restored from git" }],
+          reason: `setup.json, Gate A's record of what this play has in Clay, is damaged, so nothing is approved or created until it is back: restore the file from git, then retry. ${SETUP_WITHOUT_COPY}`,
         };
       }
       // A changed Gate A cut is a person's to restore: Build may not change its filter, so reopening Gate B would loop.
@@ -636,6 +633,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         const logs: Next = { action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" };
         // A new play pages from the first record, which costs the quota again: the user's call.
         if (said.startsWith(SEARCH_ENDED)) return { action: "new_play", command: ideaCommandLine(play.client, play.idea), needsHuman: true, reason: oneLine(said), alternatives: [logs] };
+        if (said.includes(PERSON_LOOKS)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `${oneLine(said)}. After those steps gw retry goes on with the search's next page`, alternatives: [logs] };
         if (/gw retry (goes on|starts|runs)/.test(said)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: oneLine(said), alternatives: [logs] };
       }
       if (play.status === "blocked" && play.stage === "build" && msg.startsWith(BUILD_BLOCKED)) {
@@ -820,7 +818,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       if (play.deliverable === "segment") return { action: "none", command: null, needsHuman: false, reason: "saved audience; read segment-saved.json for its ID and segment-count.json for its measured membership" };
       if (play.deliverable === "function") return { action: "none", command: null, needsHuman: false, reason: "published reusable function; read published.json for the function ID" };
       if (play.deliverable === "routine") return { action: "none", command: null, needsHuman: false, reason: "published function registered as a routine; read published.json for the routine and function IDs" };
-      if (play.deliverable === "one_off_search") return { action: "none", command: null, needsHuman: false, reason: "search finished; read deliverables/results.json (or results.csv) and its stoppedBecause, and mayBeMissing if it is there" };
+      if (play.deliverable === "one_off_search") return { action: "none", command: null, needsHuman: false, reason: "search finished; read deliverables/results.json (or results.csv) and its stoppedBecause, and mayBeMissing and paidNotHere if they are there" };
       return { action: "none", command: null, needsHuman: false, reason: `done${play.liveNotes ? `; ${play.liveNotes.wrong ? "it is live, but a step that writes or sends stays off" : play.liveNotes.lines.length ? "read which steps stay off" : "read what couldn't be checked"} (gw show ${ref})` : ""}; read deliverables/README.md${exportsResults(f, play) ? `; results: gw export ${ref}` : ""}${owedSummary(f, play) ? `; ${owedSummary(f, play)} (gw show ${ref})` : ""}` };
   }
 }

@@ -427,9 +427,9 @@ prereqs.json: audience "[GREENWARE] Fit" compares email with a list under NotEqu
 An audience meant to leave several people out may leave out none of them. The message shows the conditions to write instead. Several addresses or domains in one text (`"stop@globex.example, never@initech.example"`) are a list too, and the message then says `(several values in one text)`. A name with a comma, such as `Globex, Inc.`, is one value.
 
 - **At Plan,** the next attempt gets the message and corrects the plan. The message is saved with the play, so it says `<value 1>` in place of each value.
-- **At Gate A,** the message ends with the command that plans it again: `gw reject <client>/<play> --gate A --to plan --comment 'write one condition per value, or use ContainAny'`.
-- **At Gate B,** for a plan an older `gw` approved: the approval is refused, because Publish would stop. `gw show` leads with `gw reject <client>/<play> --gate B --to plan --comment '…'`.
-- **At Build, Verify, Audit or Publish,** for such a plan: the stage stops with `gw reopen <client>/<play> --gate A --comment '…'`, which is also the play's next step. `gw retry` would stop again in the same place. A play whose publish was already sent to Clay finishes.
+- **At Gate A,** the message ends with the command that plans it again: `gw reject <client>/<play> --gate A --to plan --comment "write one condition per value, or use ContainAny"`.
+- **At Gate B,** for a plan an older `gw` approved: the approval is refused, because Publish would stop. `gw show` leads with `gw reject <client>/<play> --gate B --to plan --comment "…"`.
+- **At Build, Verify, Audit or Publish,** for such a plan: the stage stops with `gw reopen <client>/<play> --gate A --comment "…"`, which is also the play's next step. `gw retry` would stop again in the same place. A play whose publish was already sent to Clay finishes.
 
 Before you send a play back from Gate B or later, know what it costs: the play is planned, built and verified again, and the tests are run and paid for again. `gw recheck` lists every play in flight that this stops.
 
@@ -2298,7 +2298,13 @@ Your rejection or reopening went through, but this question's answer didn't chan
 
 ### "approvals/A.json is empty, cut short or not JSON"
 
-The approval file was damaged (a full disk, a killed process, a bad merge), so that gate counts as not approved. Restore the file from git and `gw retry <client>/<play>`, or run the command `next:` prints and approve again: `gw reopen`, or, when the play waits at Gate B and it is `A.json`, `gw reject … --gate B --to plan`. Other plays aren't affected.
+The approval file was damaged (a full disk, a killed process, a bad merge), so that gate counts as not approved. Restore the file from git and `gw retry <client>/<play>`, or run the command `next:` prints and approve again. Other plays aren't affected.
+
+At Gate B, `gw approve` refuses while the record of the Gate A approval (`approvals/A.json`) is damaged or missing, because nothing publishes without it:
+
+```txt
+gw: Gate B: nothing was approved, because the record of its Gate A approval (approvals/A.json) is missing. Restore the file from git and approve again, or have the play planned and approved at Gate A again: gw reject acme/news-lookalikes-01 --gate B --to plan --comment "<what changed>"
+```
 
 ### "Gate A changed since you reviewed it"
 
@@ -2453,17 +2459,21 @@ The same words name any engine-signed file: `approvals/A.json failed signature v
 ### "setup.json isn't valid JSON"
 
 ```txt
-acme/news-lookalikes-01 is blocked at Build: setup.json, Gate A's record of what it made, is cut short, so Gate A no longer counts
-next: … → gw reopen acme/news-lookalikes-01 --gate A --comment "approve again, setup.json was damaged"
-  or gw retry acme/news-lookalikes-01
-     (after the file is restored from git)
+gw: Gate A: nothing was approved, because acme/news-lookalikes-01 is damaged (plays/acme/news-lookalikes-01/setup.json isn't valid JSON (cut short, or edited by hand?), so gw can't know any more which signals acme/news-lookalikes-01 already has in Clay, or which of its to-dos are done. Nothing is approved or created until that is settled). next: gw doctor
 ```
 
-The file was damaged after it was written (a disk error, a bad merge, a hand edit), so the engine ignores it and Gate A no longer counts. The best way back is git, because the file also holds what you recorded with `gw todo done`: `git checkout <commit> -- plays/<client>/<play>/setup.json`, then `gw retry <client>/<play>`.
+The file was damaged after it was written (a disk error, a bad merge, a hand edit). It is the only place that says which signals you made yourself and which to-dos you recorded with `gw todo done`, so the play stops, at either gate and before any stage. Gate A isn't opened over it, because approving could make a second signal beside yours. Restore it from git: `git checkout <commit> -- plays/<client>/<play>/setup.json`, then `gw retry <client>/<play>`, or approve if the play waits at a gate.
 
-Without a copy, run the command `next:` shows and approve Gate A again. gw finds the fields and audiences it already made, creates nothing twice, and writes the file again. Then record your to-dos again. At Gate B the command is `gw reject <client>/<play> --gate B --to plan --comment '…'`, and the play is approved at Gate A, built and checked again.
+Without a copy, settle by hand what `gw` can't know:
 
-"`…/setup.json isn't valid JSON, so gw can't tell whether <client>/<play> uses this audience too`" is about another play of the same client: approving would change a saved audience's filter, and that play may run on it. Nothing was approved. Restore that play's file from git, then approve again.
+1. Look in Clay for signals this play already has: `gw clay signals list`. Note the `sig_` id of each.
+2. Move `setup.json` out of the play's folder. `gw` then knows nothing of your signals and to-dos until you name them again.
+3. Bring the play back to Gate A. If it waits at Gate A, it is there. At Gate B: `gw reject <client>/<play> --gate B --to plan --comment 'approve again, setup.json was damaged'`. Blocked at Plan: `gw retry <client>/<play>`. Blocked at a later stage: `gw reopen <client>/<play> --gate A --comment 'approve again, setup.json was damaged'`.
+4. Approve without running on: `gw approve <client>/<play> --gate A --no-run`. `gw` finds the fields and audiences it already made and writes the file again.
+5. Name each signal from step 1, and record your other to-dos: `gw todo done <client>/<play> <key> --value '<its sig_ id>'`. Skip this and the next step makes a second signal.
+6. `gw run <client>/<play>`.
+
+The same message can name another play of the same client: approving would change a saved audience's filter, and that play may run on it. Nothing was approved. Settle that play's file first, then approve again.
 
 ### "Verify needs an engine-signed snapshot"
 
@@ -2936,7 +2946,7 @@ Every page of a search counts against the workspace's results quota, and Clay's 
 | `Clay refused the next page of the search (rate_limited), and that page was not used` | Nothing is missing. A rate limit, an outage or a lost login is waited out by itself. | `gw retry` goes on from there |
 | `Clay didn't confirm that it started the search` | No page was asked for, so nothing was used. | `gw retry` starts it again |
 | `Clay gave no usable answer to a page of 500 (network_error). 501 records are saved …` | Clay may have run that page without its records arriving. It counts against the maximum you approved, so the search never uses more than that. | `gw retry` goes on with the page after it |
-| `This search ended early and can't go on: …` | The unanswered page may have used up the maximum you approved, Clay no longer has the search, or an older `gw` left it half-way. The message says what was kept and what it used of the quota. | Read `deliverables/results.json`, or start a new play with the command `gw show` prints. A new play pages from the first record and uses the quota again. |
+| `This search ended early and can't go on: …` | The unanswered page may have used up the maximum you approved, Clay no longer has the search, an older `gw` left it half-way, or Greenware's own record of the search is missing, empty or can't be read. The message says what was kept and what it used of the quota. | Read `deliverables/results.json`, or start a new play with the command `gw show` prints. A new play pages from the first record and uses the quota again. |
 
 The same holds when `gw` was killed or the computer restarted in the middle of a page. When records may be missing, `mayBeMissing` in `results.json` and `published.json`, and a line in `ops.md`, say how many at most:
 
@@ -2944,10 +2954,22 @@ The same holds when `gw` was killed or the computer restarted in the middle of a
 - Up to 500 records may be missing: Clay gave no answer to a page of that size, so it may count against the quota without its records.
 ```
 
-`results.json` and Greenware's own record of the search (`.greenware/search-runs/<client>/<play>.json`) are never in git. If either can't be read, the play stops and asks for a person, because each way on costs something:
+`results.json` and Greenware's own record of the search (`.greenware/search-runs/<client>/<play>.json`) are never in git, so a damaged one can't be brought back:
 
-- **`results.json` can't be read:** copy out any records you can still see in it, then move it out of the play's folder. `gw retry` goes on with the search's next page. The records in the old file aren't paged again.
-- **Greenware's record of the search can't be read:** look at `deliverables/results.json` first, which holds what the search found. If that is enough, stop there. Otherwise move the record out of `.greenware/search-runs/<client>/`, and `gw retry` starts the search again from its first page, which counts against the quota again.
+- **Greenware's record of the search is missing, empty or can't be read:** Greenware then can't know which page comes next. If the ledger has no page of this search and no results are saved, nothing was paid for, and the search simply starts. Otherwise it never runs again in this play, and what is saved stays as it is:
+
+  ```txt
+  This search ended early and can't go on: gw's own record of how far it got (.greenware/search-runs/acme/fintech-search-01.json) is empty. 501 records are saved in deliverables/results.json, and gw's ledger has 2 pages of it, for up to 501 records already paid for from the workspace's results quota. gw won't run it again, and leaves what is saved as it is; to get the rest, start a new play. It pages from the first record, and that counts against the quota again.
+  ```
+
+  Read `deliverables/results.json` first. For the rest, `next:` has the command for a new play, which pays for the records you already have a second time. Moving the record away or deleting it changes nothing: the ledger still has the pages.
+- **`results.json` can't be read:** the play stops and `next:` says a person is needed. Copy out any records you can still see in it, then move it out of the play's folder. `gw retry` goes on with the search's next page. **The records in the old file are lost to this play:** they were paid for, Clay doesn't give them out again, and the new `results.json` starts after them. `paidNotHere` in `results.json` and `published.json`, and a line in `ops.md`, say how many:
+
+  ```txt
+  - 501 records were paid for from the quota and aren't in these results: `results.json` was moved or changed since they were saved.
+  ```
+
+If `results.json` holds the records of another search when a search saves its first page, that file is kept as `results-earlier-1.json` (and its CSV beside it), and `earlierResults` in the new file names it.
 
 ### Saving a segment at Gate A was cut short, or Clay's answer never came
 
@@ -2955,17 +2977,22 @@ The same holds when `gw` was killed or the computer restarted in the middle of a
 gw: Segment creation failed (exit 81): … Clay shows no audience named "[GREENWARE] Closed-won Q4" yet, and nothing was approved. Approve again: gw looks for it first and creates it only if it still isn't there.
 ```
 
-Run the approve command `gw show` prints again. This is also the whole fix when `gw approve` was stopped or the computer restarted in the middle of a save. Greenware keeps on record that it asked Clay for the segment, so the next approval first looks the name up, with free reads:
+Run the approve command `gw show` prints again. This is also the whole fix when `gw approve` was stopped or the computer restarted in the middle of a save. Greenware keeps on record that it asked Clay for the segment, and when, so the next approval first looks the name up, with free reads:
 
-- **Clay has it, exactly as approved:** it is used, and no other is created. `gw` says so: `Clay already has "[GREENWARE] Closed-won Q4" (audseg_…) exactly as approved, from an earlier save of this play`.
-- **Clay has none:** one is created. If the earlier save was seconds ago it may still be on its way, so `gw` first looks for it for up to 30 seconds.
+- **Clay has the audience this play made:** it is used, and no other is created. `gw` says so: `Clay already has "[GREENWARE] Closed-won Q4" (audseg_…) exactly as approved, from an earlier save of this play`. It counts as this play's only if Clay confirmed its id to `gw`, or if it is exactly as approved and was made while this play's own request could have been running.
+- **Clay has none:** one is created, but not while the earlier request may still be on its way. A request can run for 3 minutes, also after `gw` was stopped, and what it made can take 30 seconds more to show:
+
+  ```txt
+  An earlier save of "[GREENWARE] Closed-won Q4" got no answer from Clay, and what it made may still show up there for up to 154 seconds. Looking for it until then (about 14:05) before creating one. You can stop this and approve again later: nothing is lost, and nothing is created twice.
+  ```
 
 Otherwise nothing is created or changed, and the message says what to do:
 
 | Message | What to do |
 |---|---|
-| `Clay holds 2 audiences named "…"` | Remove the extras in Clay, then approve again. |
-| `An audience named "…" already exists` | It isn't this play's. Reject Gate A with a new segment name; the command is in the message. |
+| `Clay holds 2 audiences named "…"` | `gw` can't tell which one is this play's. Remove the extras in Clay, then approve again. |
+| `An audience named "…" (audseg_…) already exists` | It isn't known to be this play's: `gw` has no record of making it, it was made at another time, or Clay doesn't say when. `gw` doesn't use it, and `gw retire` won't archive it. Reject Gate A with a new segment name; the command is in the message. If you know nobody uses that audience, you can delete it in Clay and approve again instead. |
+| `The audience this play saved (…) is no longer in Clay, and another one named "…" already exists` | Somebody deleted this play's audience, and the other one is theirs. Reject Gate A with a new segment name. |
 | `… exists in Clay but isn't the approved segment` | Its filter or type differs from the one you reviewed. Reject with a new name, or rename that audience in Clay and approve again. |
 | `The audience this play saved (…) was changed in Clay` | Change it back in Clay and approve again, or reject with a new name. |
 | `Another approval is saving a segment for …` | Wait for it to finish, then approve again. |

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { accessSync, appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, appendFileSync, closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
@@ -97,19 +97,39 @@ export function requireReadable(path: string): void {
   accessSync(path, constants.R_OK);
 }
 
-/** Write a file atomically (temp file + rename) so watchers never see a half-written file. */
-export function writeAtomic(path: string, content: string, mode?: number): void {
+/**
+ * Write a file atomically (temp file + rename) so watchers never see a half-written file. `durable`: it is on disk before
+ * this returns, so a power cut can't leave the file as it was before, or empty.
+ */
+export function writeAtomic(path: string, content: string, mode?: number, durable = false): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, content, mode === undefined ? undefined : { mode });
+  if (durable) flush(tmp);
   renameSync(tmp, path);
+  if (durable) {
+    try {
+      flush(dirname(path));
+    } catch {
+      /* some file systems can't do it for a folder; the file itself is on disk */
+    }
+  }
+}
+
+function flush(path: string): void {
+  const fd = openSync(path, "r");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Whether `name` is the temp file a killed `writeAtomic` left while writing the file `of` in the same folder. */
 export const isTempOf = (name: string, of: string): boolean => name.startsWith(`${of}.`) && /^\d+\.\d{13}\.tmp$/.test(name.slice(of.length + 1));
 
-export function writeJson(path: string, value: unknown): void {
-  writeAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
+export function writeJson(path: string, value: unknown, durable = false): void {
+  writeAtomic(path, `${JSON.stringify(value, null, 2)}\n`, undefined, durable);
 }
 
 /**

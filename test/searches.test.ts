@@ -310,10 +310,15 @@ test("results.json changed or gone since: what the search used stays used, and a
   writeFileSync(join(dir, "deliverables", "results.json"), "{");
   const bad = await retry();
   expect(bad.statusMessage).toMatch(/results\.json is not valid JSON.*the records in it aren't paged again\. A person has to look at that file first/);
-  expect(nextStep(t.f, bad)).toMatchObject({ action: "retry" });
+  expect(nextStep(t.f, bad)).toMatchObject({ action: "retry", command: "gw retry acme/search-01", needsHuman: true });
+  expect(nextStep(t.f, bad).reason).toMatch(/results\.json is not valid JSON.*A person has to look at that file first.*After those steps gw retry goes on/);
   rmSync(join(dir, "deliverables", "results.json"));
   expect(await retry()).toMatchObject({ status: "done" });
   expect(asked()).toEqual([1, 500, 1]);
+  // What was paid for and is no longer there is said wherever the results are.
+  expect(results()).toMatchObject({ count: 1, paidNotHere: 999 });
+  expect(JSON.parse(readFileSync(join(dir, "published.json"), "utf8"))).toMatchObject({ paidNotHere: 999 });
+  expect(readFileSync(join(dir, "ops.md"), "utf8")).toContain("999 records were paid for from the quota and aren't in these results");
 });
 
 test("an empty record of the search, as a full disk leaves it, stands for nothing asked: gw retry runs the search", async () => {
@@ -322,6 +327,56 @@ test("an empty record of the search, as a full disk leaves it, stands for nothin
   mkdirSync(dirname(journal()), { recursive: true });
   writeFileSync(journal(), "");
   expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
+});
+
+test("a record of the search that says nothing never pays for the same records again: it stops, says what was paid for, and leaves the results alone", async () => {
+  await killedAfterFirstPage((j) => j);
+  const before = readFileSync(join(dir, "deliverables", "results.json"), "utf8");
+  for (const [left, why] of [["", "is empty"], ["{", "can't be read"], [null, "is missing"]] as const) {
+    if (left === null) rmSync(journal());
+    else writeFileSync(journal(), left);
+    const p = await retry();
+    expect(p.status).toBe("blocked");
+    expect(p.statusMessage).toContain(`gw's own record of how far it got (.greenware/search-runs/acme/search-01.json) ${why}. 1 record is saved in deliverables/results.json, and gw's ledger has 2 pages of it, for up to 501 records already paid for`);
+    const n = nextStep(t.f, p);
+    expect(n).toMatchObject({ action: "new_play", command: 'gw idea acme "Find financial services companies"', needsHuman: true });
+    expect(n.reason).toContain("up to 501 records already paid for");
+    expect(n.reason).toContain("start a new play");
+    expect(readFileSync(join(dir, "deliverables", "results.json"), "utf8")).toBe(before);
+  }
+  // Either of the two is enough: the ledger alone, then the results alone.
+  rmSync(join(dir, "deliverables", "results.json"));
+  expect((await retry()).statusMessage).toContain("No results are saved, and gw's ledger has 2 pages of it");
+  writeFileSync(join(dir, "deliverables", "results.json"), before);
+  const lines = join(clientDir(t.f, "acme"), "ledger.jsonl");
+  writeFileSync(lines, readFileSync(lines, "utf8").split("\n").filter((l) => !l.includes('"query-mode","run"')).join("\n"));
+  rmSync(join(t.f.root, ".greenware", "spent"), { recursive: true, force: true });
+  expect((await retry()).statusMessage).toContain("1 record is saved in deliverables/results.json, and ");
+  expect(creates()).toBe(1);
+  expect(asked().length).toBeLessThanOrEqual(2);
+}, 30_000);
+
+test("results of another search keep a file of their own when this one saves its first page", async () => {
+  liveSearch(handle, `if [[ ! -f ${t.f.root}/slow ]]; then touch ${t.f.root}/slow; ${refuse("rate_limited", 4)}; fi; ${oneRecord}`);
+  await toGate();
+  await approvedAfterGate();
+  const old = JSON.stringify({ searchId: "search_old", stoppedBecause: "error", periodQuota: null, records: [{ clay_company_id: 7 }] });
+  mkdirSync(join(dir, "deliverables"), { recursive: true });
+  writeFileSync(join(dir, "deliverables", "results.json"), old);
+  writeFileSync(join(dir, "deliverables", "results.csv"), "clay_company_id\n7\n");
+  expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
+  expect(results()).toMatchObject({ searchId: "search_live1", earlierResults: "deliverables/results-earlier-1.json" });
+  expect(readFileSync(join(dir, "deliverables", "results-earlier-1.json"), "utf8")).toBe(old);
+  expect(readFileSync(join(dir, "deliverables", "results-earlier-1.csv"), "utf8")).toContain("7");
+});
+
+test("a page that Clay refused was not paid for, so a lost record of the search costs nothing: gw retry starts it", async () => {
+  liveSearch(handle, `if [[ ! -f ${t.f.root}/slow ]]; then touch ${t.f.root}/slow; ${refuse("rate_limited", 4)}; fi; ${oneRecord}`);
+  await toGate();
+  await approvedAfterGate();
+  writeFileSync(journal(), "");
+  expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
+  expect(creates()).toBe(2);
 });
 
 test("a search an older gw left half-way is not paged again, and its next step is a new play", async () => {

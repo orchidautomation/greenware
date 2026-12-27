@@ -6,10 +6,12 @@ import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from 
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { soundStep } from "../src/cli/views.ts";
 import { loadResources } from "../src/clay/resources.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate, isGateApproved, reopenGate } from "../src/core/gates.ts";
+import { playDamage } from "../src/core/inbox.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -54,34 +56,59 @@ afterAll(() => {
   for (const dir of Object.values(saved)) rmSync(dir, { recursive: true, force: true });
 });
 
-test("a cut-short setup.json before Build: Gate A stops counting, and approving it again finds what was made", async () => {
+/** What stands in Clay and in gw's list of it, to show that nothing was made. */
+const madeNow = () => loadResources(t.f, loadClient(t.f, "acme")).map((r) => r.id);
+
+test("a cut-short setup.json before Build: nothing runs, retry is the step, and the restored file takes the play on", async () => {
   from("approved");
-  const made = loadResources(t.f, loadClient(t.f, "acme")).map((r) => r.id);
-  const before = loadSetup(t.f, ref)!;
+  const whole = readFileSync(at("setup.json"), "utf8");
+  const made = madeNow();
   cut(at("setup.json"));
-  expect(loadSetup(t.f, ref)).toBeNull();
+  expect(() => loadSetup(t.f, ref)).toThrow(/setup\.json isn't valid JSON.*gw can't know any more which signals acme\/la-01 already has in Clay, or which of its to-dos are done\. Nothing is approved or created until that is settled\. Restore it from git$/);
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
   const play = await advance(t.f, ref, { runner, maxSteps: 1 });
   expect(play.status).toBe("blocked");
-  expect(play.statusMessage).toStartWith("setup.json isn't valid JSON (cut short, or edited by hand?), so the engine ignores it and Gate A no longer counts. Restore it from git, then gw retry acme/la-01.");
-  expect(step()).toMatchObject({ action: "approve_gate", needsHuman: true, command: 'gw reopen acme/la-01 --gate A --comment "approve again, setup.json was damaged"', alternatives: [{ command: "gw retry acme/la-01" }] });
+  expect(play.statusMessage).toContain("Restore it from git, then gw retry acme/la-01.");
+  expect(step()).toMatchObject({ action: "retry", needsHuman: true, command: "gw retry acme/la-01" });
+  expect(step().reason).toContain("a person first looks in Clay for the signals this play already has");
+  expect(madeNow()).toEqual(made);
 
-  reopenGate(t.f, ref, { gate: "A", comment: "approve again, setup.json was damaged" });
-  await advance(t.f, ref, { runner });
-  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
-  decideGate(t.f, ref, { gate: "A", decision: "approved" });
-  expect(isGateApproved(t.f, ref, "A")).toBe(true);
-  expect(loadSetup(t.f, ref)).toMatchObject({ audiences: before.audiences, fields: before.fields });
-  expect(loadResources(t.f, loadClient(t.f, "acme")).map((r) => r.id)).toEqual(made);
+  writeFileSync(at("setup.json"), whole);
+  resetForRetry(t.f, ref);
+  expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
 });
 
-for (const file of ["setup.json", "approvals/A.json"]) {
-  test(`a cut-short ${file} at Gate B: the way on is a rejection to Plan, which the gate takes`, async () => {
+for (const [name, gate] of [["gateA", "A"], ["gateB", "B"]] as const) {
+  test(`a cut-short setup.json at Gate ${gate}: the gate names the damage, and approving is refused before anything is created`, () => {
     from("gateB");
-    cut(at(file));
+    const setup = readFileSync(at("setup.json"), "utf8");
+    if (name === "gateA") {
+      t.cleanup();
+      from("gateA");
+      writeFileSync(at("setup.json"), setup);
+    }
+    cut(at("setup.json"));
+    const made = madeNow();
+    const play = loadPlay(t.f, ref);
+    expect(playDamage(t.f, play)?.problem).toMatch(/^plays\/acme\/la-01\/setup\.json isn't valid JSON.*can't know any more which signals/);
+    expect(soundStep(t.f, play)).toMatchObject({ action: "repair", command: "gw doctor", needsHuman: true });
+    expect(() => decideGate(t.f, ref, { gate, decision: "approved" })).toThrow(new RegExp(`Gate ${gate}: nothing was approved, because acme/la-01 is damaged .*which signals.*next: gw doctor`));
+    expect(madeNow()).toEqual(made);
+    expect(loadPlay(t.f, ref)).toMatchObject({ stage: play.stage, status: "gate" });
+    writeFileSync(at("setup.json"), setup);
+    expect(playDamage(t.f, play)).toBeNull();
+  });
+}
+
+for (const [what, damage] of [["cut-short", () => cut(at("approvals/A.json"))], ["missing", () => rmSync(at("approvals/A.json"))]] as const) {
+  test(`a ${what} approvals/A.json at Gate B: approving is refused there, and the command it gives leads back to Gate A`, async () => {
+    from("gateB");
+    damage();
     expect(isGateApproved(t.f, ref, "A")).toBe(false);
-    const next = step();
-    expect(next).toMatchObject({ action: "reject_gate", needsHuman: true, command: 'gw reject acme/la-01 --gate B --to plan --comment "<what changed>"' });
+    const command = 'gw reject acme/la-01 --gate B --to plan --comment "<what changed>"';
+    expect(step()).toMatchObject({ action: "reject_gate", needsHuman: true, command });
+    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow(`(approvals/A.json) is ${what === "missing" ? "missing" : "damaged"}. Restore the file from git and approve again, or have the play planned and approved at Gate A again: ${command}`);
+    expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
     expect(() => reopenGate(t.f, ref, { gate: "A", comment: "again" })).toThrow("reopen is for blocked, manual or stopped plays");
     decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "plan", comment: "approve again" });
     expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_a", status: "gate" });

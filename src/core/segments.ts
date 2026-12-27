@@ -2,7 +2,7 @@ import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { clayx, type ClayCallOptions, ClayUnavailableError, definitelyNotAccepted, notFound, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { CALL_RUNS_MS, clayx, type ClayCallOptions, ClayUnavailableError, definitelyNotAccepted, notFound, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { addResource, loadResources } from "../clay/resources.ts";
 import { SETTLE_S } from "./draft-lock.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
@@ -10,9 +10,11 @@ import { listConditions, listError } from "./filter-lists.ts";
 import { badFileError, nowIso, readFile, readJson, sha256, writeJson } from "./fsutil.ts";
 import { canonical, signRecord, verifyRecord } from "./integrity.ts";
 import { acquireLease, createExclusive, holderName, newRunId } from "./lease.ts";
+import { readLedger, unanswered } from "./ledger.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { SegmentContract, SegmentCount } from "./schemas.ts";
 import { verifyDslAstCut } from "./setup.ts";
+import { clockTime } from "./wait-out.ts";
 import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 
 function readContract(dir: string) {
@@ -173,7 +175,7 @@ function isCountedAudience(saved: z.infer<typeof SavedAudience>, contract: Segme
   return saved.name === contract.name && saved.entityType.toLowerCase() === contract.entityType && sameFilter(contract.filter, saved.filter, contract.entityType);
 }
 
-const SavedAudience = z.object({ id: z.string().min(1), name: z.string(), entityType: z.string(), filter: z.record(z.string(), z.unknown()) });
+const SavedAudience = z.object({ id: z.string().min(1), name: z.string(), entityType: z.string(), filter: z.record(z.string(), z.unknown()), createdAt: z.string().optional().catch(undefined) });
 type SavedAudience = z.infer<typeof SavedAudience>;
 const Claim = z.object({ play: z.string().optional(), id: z.string().min(1).optional() });
 
@@ -188,12 +190,33 @@ function readClaim(path: string): z.infer<typeof Claim> | null {
   }
 }
 
+/** How far this computer's clock and Clay's may be apart. No audience had the name when the create was sent, so one a moment older by Clay's clock is no other. */
+const CLOCKS_APART_MS = 2 * 60_000;
+
+/** A create under a name that Clay may have acted on. It was sent at `from`; what it made shows in Clay by `by`. */
+interface SentCreate { play: string | null; from: number; by: number }
+
+/** Those the ledger has. One Clay refused, or a person recorded as did-not-happen, made nothing. */
+function sentCreates(f: Factory, options: ClayCallOptions, nameKey: string, settleMs: number): SentCreate[] {
+  const { calls, interrupted, inFlight, resolved } = readLedger(f, options.client.id);
+  const same = (c: { mode: string; args: string[] }) => c.mode === options.mode && c.args?.[0] === "audiences" && c.args[1] === "create" &&
+    c.args[c.args.indexOf("--name") + 1]?.trim().toLowerCase() === nameKey;
+  return [
+    ...calls.filter((c) => same(c) && !c.denied && (c.exitCode === 0 || unanswered(c)) && c.resolution?.outcome !== "did-not-happen")
+      .map((c) => ({ play: c.play, from: Date.parse(c.began ?? c.ts), by: Date.parse(c.ts) + settleMs })),
+    // The `clay` process outlives a gw that was killed, so only the call's own deadline says when it is over.
+    ...[...interrupted, ...inFlight, ...resolved.filter((c) => c.resolution.outcome === "happened")].filter(same)
+      .map((c) => ({ play: c.play, from: Date.parse(c.ts), by: Date.parse(c.deadline) + settleMs })),
+  ];
+}
+
 /**
  * Save the approved segment as an audience, once. The claim is written before Clay is asked to create anything and stays
- * until Clay's answer is known, so an approval after a kill, a timeout or an unreadable answer looks the name up first:
- * the exact approved segment is taken as this play's, and a create is sent only when no audience has the name. An
- * audience that only shares the name is never changed or taken over. `settleMs`: how long a create without an answer
- * gets to show in Clay before another may be sent.
+ * until Clay's answer is known, so an approval after a kill, a timeout or an unreadable answer looks the name up first.
+ * Only an audience gw's own record shows to be this play's is used: the id Clay confirmed, or, when no answer came, the
+ * exact approved segment made while a create of this play could have been running. Every other audience of that name is
+ * named and left alone. A create is sent only when no audience has the name and no earlier one can still arrive.
+ * `settleMs`: how long after a call is over what it made may take to show in Clay.
  */
 export function saveSegment(f: Factory, ref: PlayRef, report?: (line: string) => void, settleMs = SETTLE_S * 1000): string {
   const { dir, contract, binding, options } = inputs(f, ref, "gate_a");
@@ -241,13 +264,19 @@ function createOrFind(
     writeJson(path, { ...reservation, id: a.id });
     return a;
   };
-  /** The audience a create of this play left under the name, or null when there is none. Throws when what is there can't be it. */
-  const ownAudience = (found: { id: string }[], before = ""): SavedAudience | null => {
+  /** The audience a create of this play left under the name, or null when there is none. Throws when what is there isn't known to be it. */
+  const ownAudience = (found: { id: string }[], confirmed?: string, before = ""): SavedAudience | null => {
     if (!found.length) return null;
-    if (found.length > 1) throw new FactoryError(`${before}Clay holds ${found.length} audiences named "${contract.name}" (${found.map((a) => a.id).join(", ")}). Remove the extras in Clay, then approve again. No other was created.`);
+    if (confirmed) found = found.filter((a) => a.id === confirmed);
+    if (found.length > 1) throw new FactoryError(`${before}Clay holds ${found.length} audiences named "${contract.name}" (${found.map((a) => a.id).join(", ")}). gw can't tell which one is this play's. Remove the extras in Clay, then approve again. No other was created.`);
     const audience = read(found[0]!.id);
     if (!audience || !isCountedAudience(audience, contract)) throw new FactoryError(`${before}An audience named "${contract.name}" (${found[0]!.id}) exists in Clay but isn't the approved segment; it wasn't changed. ${newName}`);
-    return audience;
+    if (confirmed) return audience;
+    const made = Date.parse(audience.createdAt ?? "");
+    const mine = sentCreates(f, options, nameKey, settleMs).filter((c) => c.play === binding.play);
+    if (mine.some((c) => made >= c.from - CLOCKS_APART_MS && made <= c.by)) return audience;
+    const when = Number.isNaN(made) ? "Clay doesn't say when it was made" : mine.length ? `it was made at ${new Date(made).toISOString()}, not while this play was saving its segment` : "gw has no record that this play made it";
+    throw new FactoryError(`${before}An audience named "${contract.name}" (${audience.id}) already exists, and ${when}, so it isn't taken for this play's. It wasn't changed. ${newName}`);
   };
 
   const claim = readClaim(path);
@@ -261,18 +290,25 @@ function createOrFind(
       throw new FactoryError(`The audience this play saved (${claim.id}) was changed in Clay and is no longer "${contract.name}" as approved. No other was created. Change it back in Clay and approve again, or save another. ${newName}`);
     }
     if (!notFound(r)) call(options, ["audiences", "get", claim.id]);
+    if (found.length) throw new FactoryError(`The audience this play saved (${claim.id}) is no longer in Clay, and another one named "${contract.name}" already exists (${found.map((a) => a.id).join(", ")}). It isn't this play's, so it wasn't changed. ${newName}`);
   }
   // A create that got no answer may still be on its way.
   if (!found.length && claim && !claim.id) {
-    const left = () => settleMs - Math.max(0, Date.now() - statSync(path).mtimeMs);
-    if (left() > 0) report?.(`An earlier save of "${contract.name}" got no answer from Clay. Looking for it for up to ${Math.ceil(left() / 1000)} seconds before creating one.`);
+    // The claim is written just before its create is sent. Without the ledger's line for it, it counts as sent then.
+    const claimed = statSync(path).mtimeMs;
+    const sent = sentCreates(f, options, nameKey, settleMs).filter((c) => c.from >= Math.floor(claimed) && Number.isFinite(c.by));
+    const by = sent.length ? Math.max(...sent.map((c) => c.by)) : claimed + CALL_RUNS_MS + settleMs;
+    const left = () => by - Date.now();
+    if (left() > 0) {
+      report?.(`An earlier save of "${contract.name}" got no answer from Clay, and what it made may still show up there for up to ${Math.ceil(left() / 1000)} seconds. Looking for it until then (about ${clockTime(by, Date.now())}) before creating one. You can stop this and approve again later: nothing is lost, and nothing is created twice.`);
+    }
     while (!found.length && left() > 0) {
-      Bun.sleepSync(Math.min(5_000, left()));
+      Bun.sleepSync(Math.min(left() > 60_000 ? 15_000 : 5_000, left()));
       found = look();
     }
   }
-  if (found.length && !ours) throw new FactoryError(`An audience named "${contract.name}" already exists; it wasn't changed. ${newName}`);
-  const left = ownAudience(found);
+  if (found.length && !ours) throw new FactoryError(`An audience named "${contract.name}" already exists (${found.map((a) => a.id).join(", ")}); it wasn't changed. ${newName}`);
+  const left = ownAudience(found, claim?.id);
   if (left) {
     report?.(`Clay already has "${contract.name}" (${left.id}) exactly as approved, from an earlier save of this play: used as it is, and no other was created.`);
     return keep(left);
@@ -289,9 +325,7 @@ function createOrFind(
     rmSync(path, { force: true });
     throw new FactoryError(`${why}Nothing was approved.`);
   }
-  // The wait before another create counts from here.
-  writeJson(path, reservation);
-  const now = ownAudience(look(), why);
+  const now = ownAudience(look(), undefined, why);
   if (now) return keep(now);
   throw new FactoryError(`${why}Clay shows no audience named "${contract.name}" yet, and nothing was approved. Approve again: gw looks for it first and creates it only if it still isn't there.`);
 }

@@ -7,6 +7,7 @@ import { gateAArtifactProblem, gateBStandardsProblem, listedAfterGateA } from ".
 import { neverTurnsOn } from "./gate-steps.ts";
 import { goLiveEdits } from "./golive.ts";
 import { stageDef } from "./pipeline.ts";
+import { loadSetup } from "./setup.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import type { PlayState, StageId } from "./schemas.ts";
@@ -144,6 +145,7 @@ export function requireFiles(f: Factory, play: PlayState): void {
   const file = join(clientDir(f, play.client), "client.yaml");
   if (!existsSync(file)) throw new FactoryError(`${file} is missing: the client's folder was renamed, moved or can't be opened`);
   loadClient(f, play.client);
+  loadSetup(f, play); // what this play has in Clay already: no gate opens and nothing is made without it
 }
 
 /** A play in flight this gw can't take forward as it stands, and the one command that fixes it (`gw recheck`). */

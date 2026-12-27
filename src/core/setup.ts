@@ -265,12 +265,15 @@ export function goLiveProblem(f: Factory, ref: PlayRef, snapshotAt: string, afte
   return `${parts.join(". Also, ")}. ${open.length ? `Then ${way}` : `${way[0]!.toUpperCase()}${way.slice(1)}`}`;
 }
 
-/** The engine-signed setup record for a play; an unsigned, edited or cut-short one is ignored, and Gate A stops counting (setupProblem says why). */
+/**
+ * The engine-signed setup record for a play; an unsigned or edited one is ignored. One that isn't JSON throws: read as
+ * "nothing made", it would have gw make a second signal beside the one a person recorded there.
+ */
 export function loadSetup(f: Factory, ref: PlayRef): SetupRecord | null {
   const p = join(playDir(f, ref), "setup.json");
   if (!existsSync(p)) return null;
   const text = readFile(p);
-  if (!isJson(text)) return null;
+  if (!isJson(text)) throw new FactoryError(`${p} ${NO_JSON}, so gw can't know any more which signals ${refString(ref)} already has in Clay, or which of its to-dos are done. Nothing is approved or created until that is settled. Restore it from git`);
   const raw = JSON.parse(text) as Record<string, unknown>;
   return raw && verifyRecord(f.root, raw) ? SetupRecord.parse(raw) : null;
 }
@@ -284,8 +287,9 @@ export function setupProblem(f: Factory, ref: PlayRef): string | null {
   return existsSync(p) ? setupTextProblem(f, readFileSync(p, "utf8")) : null;
 }
 
-/** How `setupProblem` starts for a setup.json that isn't JSON; next.ts names the way on. */
-export const NOT_JSON = "setup.json isn't valid JSON";
+const NO_JSON = "isn't valid JSON (cut short, or edited by hand?)";
+/** What every message about a setup.json that isn't JSON says; next.ts names the way on. */
+export const NOT_JSON = `setup.json ${NO_JSON}`;
 
 /** `setupProblem` for setup.json's text as read: a writer checks the very bytes it is about to re-sign. */
 function setupTextProblem(f: Factory, text: string): string | null {
@@ -293,7 +297,7 @@ function setupTextProblem(f: Factory, text: string): string | null {
   try {
     raw = JSON.parse(text);
   } catch {
-    return `${NOT_JSON} (cut short, or edited by hand?)`;
+    return NOT_JSON;
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return `setup.json isn't a setup record (edited by hand?)`;
   if (!verifyRecord(f.root, raw as Record<string, unknown>)) return unverifiedRecordProblem(f.root, "setup.json");
@@ -389,10 +393,13 @@ export function reopenSignalTodo(f: Factory, ref: PlayRef, key: string): void {
   writeSignedRecord(f, join(playDir(f, ref), "setup.json"), "setup.json", { ...setup, external } as unknown as Record<string, unknown>);
 }
 
+/** An agent may read this, so it doesn't ask for the file to be moved: a person's steps are in the docs. */
+export const SETUP_WITHOUT_COPY = 'Without a copy, a person first looks in Clay for the signals this play already has: the steps are under "setup.json isn\'t valid JSON" at https://docs.greenware.sh/reference/troubleshooting';
+
 /** How to recover a setup.json `setupProblem` says the engine ignores: `problem` is what it said. */
 export const SETUP_REPAIR = (where: string, problem: string) =>
   problem.startsWith(NOT_JSON)
-    ? `Restore it from git, then gw retry ${where}. Without a copy, approve Gate A again: that finds what was made and writes the file again.`
+    ? `Restore it from git, then gw retry ${where}. ${SETUP_WITHOUT_COPY}`
     : `Undo the edit (restore the values that were changed; the signature covers the content, not the file's date), then gw retry ${where}. To record a person's to-do, use gw todo done ${where} <key> --value "<value>", never a hand edit.`;
 
 /**
@@ -532,8 +539,6 @@ function otherPlaysUsing(f: Factory, ref: PlayRef, id: string): string[] {
   const using = playDirs(f, ref.client).filter((other) => {
     if (!existsSync(join(playDir(f, other), "setup.json"))) return false;
     const setup = loadSetup(f, other);
-    // One cut short could name this audience too: a filter another play runs on is never changed on a guess.
-    if (!setup && !isJson(readFile(join(playDir(f, other), "setup.json")))) throw new FactoryError(`${join(playDir(f, other), "setup.json")} isn't valid JSON, so gw can't tell whether ${refString(other)} uses this audience too. Restore it from git, then approve again.`);
     return !!setup && [...Object.values(setup.audiences), ...setup.existingAudiences].includes(id);
   }).map(refString);
   return [...new Set([...(made ? [made] : []), ...using])].filter((p) => p !== refString(ref)).sort();

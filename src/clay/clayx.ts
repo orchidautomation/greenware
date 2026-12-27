@@ -664,6 +664,8 @@ function inert(classified: Classified): boolean {
 
 /** Margin past clayx's own time limit after which a started call can no longer be running. */
 const START_GRACE_MS = 60_000;
+/** The longest a call with no limit of its own can run, which is also its `deadline` in the ledger. */
+export const CALL_RUNS_MS = DEFAULT_CALL_TIMEOUT_MS + START_GRACE_MS;
 
 /**
  * Write-ahead (ORCHID-239): before a call that can change Clay or spend credits reaches the CLI, the ledger gets a

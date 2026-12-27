@@ -488,6 +488,27 @@ test("a sig_ id a person recorded survives an unchanged replan; a changed config
   expect(sent("signals create")).toHaveLength(1);
 });
 
+test("a damaged setup.json never leads to a second signal: Gate A refuses, and without a copy the person names theirs first", async () => {
+  t = tempFactory({ gold: true });
+  const { ref, value } = await byHand("sig-cut");
+  replanned(ref);
+  const p = join(playDir(t.f, ref), "setup.json");
+  writeFileSync(p, readFileSync(p, "utf8").slice(0, 300));
+  expect(() => approve(ref)).toThrow(/nothing was approved, because acme\/sig-cut is damaged .*which signals acme\/sig-cut already has in Clay/);
+  expect(() => createApprovedSignals(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage: "build", status: "ready" }))).toThrow("isn't valid JSON");
+  expect(sent("signals create")).toHaveLength(1);
+  savePlay(t.f, { ...loadPlay(t.f, ref), stage: "gate_a", status: "gate" });
+
+  // The documented steps: the file out of the way, approve without running on, name the signal, then run.
+  rmSync(p);
+  approve(ref);
+  expect(external(ref)).toMatchObject({ status: "pending" });
+  recordPersonTodoDone(t.f, ref, "signal.news", { value, by: "dana" });
+  await build(ref);
+  expect(external(ref)).toMatchObject({ status: "done", value });
+  expect(sent("signals create")).toHaveLength(1);
+});
+
 test("an older setup.json doesn't say what a recorded id was for: Gate A says so and asks, and doesn't create a second signal", async () => {
   t = tempFactory({ gold: true });
   const { ref, value } = await byHand("sig-old");

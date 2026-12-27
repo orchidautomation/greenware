@@ -85,7 +85,7 @@ export interface LedgerCall {
   rowsChecked?: true;
   /** Rows Clay itself drew from the trigger's own source on this call, by id. No other row can carry one of these ids. */
   clayRows?: string[];
-  /** Of a call that changes test rows, or creates the workflow: when its started line was written. Read from that line, never written here. */
+  /** Of a call that changes test rows, or creates a workflow or an audience: when its started line was written. Read from that line, never written here. */
   began?: string;
   /** The approval request Clay held a signal-event add on, and a digest of each event it holds. */
   heldSignalAdd?: string;
@@ -234,7 +234,7 @@ export function ledgerOf(text: string, now = Date.now(), lost: readonly unknown[
       continue;
     }
     if (typeof e.callId === "string") answered.add(e.callId);
-    const began = Array.isArray(e.args) && e.callId && ["workflows test-data add", "workflows create"].some((x) => e.args!.join(" ").startsWith(x)) ? started.get(e.callId)?.ts : undefined;
+    const began = Array.isArray(e.args) && e.callId && ["workflows test-data add", "workflows create", "audiences create"].some((x) => e.args!.join(" ").startsWith(x)) ? started.get(e.callId)?.ts : undefined;
     calls.push((began ? { ...e, began } : e) as LedgerCall);
   }
   const interrupted: LedgerStart[] = [];
