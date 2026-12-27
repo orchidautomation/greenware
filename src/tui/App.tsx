@@ -289,6 +289,12 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     }
   });
   const detailKept = createMemo((was: DetailLine[] | undefined) => keepItems(was, detail()));
+  /** Where the Now panel's next command starts, and what stands after it; the end when there is none. */
+  const nextAt = () => {
+    const at = tab() === "Now" || view() === "client" ? detail().map((l) => l.text.startsWith("next: ")).lastIndexOf(true) : -1;
+    return at < 0 ? detail().length : detail()[at - 1]?.text.startsWith("Press ") ? at - 1 : at;
+  };
+  const detailLine = (line: DetailLine) => (line.md !== undefined ? <markdown content={line.md} syntaxStyle={mdStyle} conceal tableOptions={{ borderStyle: "rounded", widthMode: "full", wrapMode: "word", columnFitter: "balanced" }} /> : <Line line={line} wrap={view() === "client" || tab() !== "Log"} />);
   /** Keep the selection in view as j/k move it. */
   let playList: ScrollBoxRenderable | undefined;
   let questionList: ScrollBoxRenderable | undefined;
@@ -849,9 +855,13 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
             <box flexDirection="row" height={1} visible={view() !== "client"}>
               <For each={tabsShown()}>{(t) => <text fg={t === tab() ? C.fg : C.dim} attributes={t === tab() ? BADGE : 0} wrapMode="none">{t === "…" ? "…" : ` ${t} `}</text>}</For>
             </box>
-            <scrollbox flexGrow={1} ref={(r: ScrollBoxRenderable) => (detailBox = r)} stickyScroll={tab() === "Log" && view() !== "client"} stickyStart="bottom">
-              <For each={detailKept()}>{(line) => (line.md !== undefined ? <markdown content={line.md} syntaxStyle={mdStyle} conceal tableOptions={{ borderStyle: "rounded", widthMode: "full", wrapMode: "word", columnFitter: "balanced" }} /> : <Line line={line} wrap={view() === "client" || tab() !== "Log"} />)}</For>
+            <scrollbox flexGrow={nextAt() < detail().length ? 0 : 1} ref={(r: ScrollBoxRenderable) => (detailBox = r)} stickyScroll={tab() === "Log" && view() !== "client"} stickyStart="bottom">
+              <For each={detailKept().slice(0, nextAt())}>{detailLine}</For>
             </scrollbox>
+            {/* Below the lines that scroll, so however long they are, what to do next stays in view. */}
+            <box flexDirection="column" flexShrink={0}>
+              <For each={detailKept().slice(nextAt())}>{detailLine}</For>
+            </box>
           </box>
         </Show>
       </box>

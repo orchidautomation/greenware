@@ -2,9 +2,91 @@
 
 The graph behind the table in `07-handoffs.md`. A test runs these queries and this code on simulated Clay for every row of that table. No live Salesforce was used, so prove the output paths on accounts known to be in the CRM before go-live (07, rule 7). It leaves out the live-run check that goes before each write (07, rule 8). Add it, and send the step before the write there instead: a code step's `transition_to` names its target, so change that name too.
 
-It also leaves out the client's rep list (07, "Who gets it"). Where the graph says "active owner", send the owner's ID through `[GREENWARE] reps`, then **Find the rep** and **Rep active?** on its `rep_id`, and use that `rep_id` as the task's `OwnerId`. In `owned`, return an inactive owner's ID instead of a hold, because the list may name who takes over.
+It also leaves out who may get the work. Wherever the graph below hands something to a rep, put the steps of the next section in between: bring the owners of its three ways (`owner` of the account, `owner` of the lead, `new_owner`) together in one merge step, `owner_id`, and split again after **Anyone to get it?**. In `owned`, return an inactive owner's ID instead of a hold, because the list may name who takes over. **Find the rep** and **Rep active?** are then not needed.
 
-Copy the shared code as it is. Change the subject, the queries' extra filters and the client's country endings. For HubSpot, keep the shape: clean the domain, look up, compare, check the owner, look for people before a new record, look for the open task, write, check the send. The section "The graph" is also in the cookbook page `route-to-reps`, and the two must stay the same.
+## The steps every handoff goes through
+
+`<name>` stands for the id of the step with that name, and `<who.py>` for the text of that file, unchanged. A test builds exactly this and Build accepts it. In the plan's `## Graph` table, the last column says who gets what each step sends:
+
+```md
+| Node | Type | Goes to | Who gets it |
+|---|---|---|---|
+| Look them up | tool | [GREENWARE] who gets this | nobody |
+| [GREENWARE] who gets this | code | Anyone to get it? | — |
+| Create the task | tool | — | rep |
+```
+
+```json
+[
+  { "name": "[GREENWARE] who to look up", "nodeType": "code", "code": "<who.py>",
+    "outputSchema": { "send_to": "string", "send_to_email": "string", "rep_name": "string", "took_over_from": "string", "look_up": "string", "reason": "string" },
+    "inputSchema": { "type": "object", "properties": { "owner_id": { "type": "string", "sourceNodeId": "<Owner>", "sourcePath": "$.owner_id" } } },
+    "incomingEdges": [{ "sourceNode": "<Owner>" }] },
+  { "name": "Look them up", "nodeType": "tool",
+    "tools": [{ "toolType": "clay_action", "actionPackageId": "d0c0a70d-7c1e-40de-b214-9d8d82672770", "actionKey": "salesforce-lookup-via-soql",
+      "inputMappingConfig": { "soql_query": { "type": "reference", "expression": "SELECT Id, IsActive FROM User WHERE Id = '{{look_up}}' LIMIT 1" } } }],
+    "inputSchema": { "type": "object", "properties": { "look_up": { "type": "string", "sourceNodeId": "<[GREENWARE] who to look up>", "sourcePath": "$.look_up" } } },
+    "incomingEdges": [{ "sourceNode": "<[GREENWARE] who to look up>" }] },
+  { "name": "[GREENWARE] who gets this", "nodeType": "code", "code": "<who.py>",
+    "outputSchema": { "send_to": "string", "send_to_email": "string", "rep_name": "string", "took_over_from": "string", "look_up": "string", "reason": "string" },
+    "inputSchema": { "type": "object", "properties": {
+      "owner_id": { "type": "string", "sourceNodeId": "<Owner>", "sourcePath": "$.owner_id" },
+      "crm": { "type": "object", "sourceNodeId": "<Look them up>", "sourcePath": "$" } } },
+    "incomingEdges": [{ "sourceNode": "<Look them up>" }] },
+  { "name": "Anyone to get it?", "nodeType": "conditional", "conditionalMode": "rules",
+    "inputSchema": { "type": "object", "properties": { "send_to": { "type": "string", "sourceNodeId": "<[GREENWARE] who gets this>", "sourcePath": "$.send_to" } } },
+    "rulesConditionalConfig": { "rules": [{ "id": "someone", "name": "Someone", "condition": { "type": "GroupOp", "combinationMode": "And", "items": [{ "type": "BinOp", "dataPath": ["send_to"], "operator": "NotEqual", "value": "" }] } }] },
+    "incomingEdges": [{ "sourceNode": "<[GREENWARE] who gets this>" }] },
+  { "name": "Held: nobody to get it", "nodeType": "code", "code": "def handler(context):\n    return {\"status\": context.get_input(\"reason\")}\n",
+    "outputSchema": { "status": "string" },
+    "inputSchema": { "type": "object", "properties": { "reason": { "type": "string", "sourceNodeId": "<[GREENWARE] who gets this>", "sourcePath": "$.reason" } } },
+    "incomingEdges": [{ "sourceNode": "<Anyone to get it?>", "isDefaultRoute": true }] },
+  { "name": "Live run?", "nodeType": "conditional", "conditionalMode": "rules",
+    "inputSchema": { "type": "object", "properties": { "run_mode": { "type": "string", "sourceNodeId": "<Run mode>", "sourcePath": "$.run_mode" } } },
+    "rulesConditionalConfig": { "rules": [{ "id": "live", "name": "Live", "condition": { "type": "GroupOp", "combinationMode": "And", "items": [{ "type": "BinOp", "dataPath": ["run_mode"], "operator": "Equal", "value": "live" }] } }] },
+    "incomingEdges": [{ "sourceNode": "<Anyone to get it?>", "ruleId": "someone" }] },
+  { "name": "Would hand it over", "nodeType": "code", "code": "def handler(context):\n    return {\"status\": \"test: \" + context.get_input(\"send_to\")}\n",
+    "outputSchema": { "status": "string" },
+    "inputSchema": { "type": "object", "properties": { "send_to": { "type": "string", "sourceNodeId": "<[GREENWARE] who gets this>", "sourcePath": "$.send_to" } } },
+    "incomingEdges": [{ "sourceNode": "<Live run?>", "isDefaultRoute": true }] },
+  { "name": "Create the task", "nodeType": "tool",
+    "tools": [{ "toolType": "clay_action", "actionPackageId": "d0c0a70d-7c1e-40de-b214-9d8d82672770", "actionKey": "create-object",
+      "inputMappingConfig": {
+        "object_type": { "type": "static", "value": "Task" },
+        "object_fields|OwnerId": { "type": "reference", "expression": "{{send_to}}" },
+        "object_fields|WhatId": { "type": "reference", "expression": "{{account}}" },
+        "object_fields|Subject": { "type": "reference", "expression": "Lookalike review: {{domain}}" } } }],
+    "inputSchema": { "type": "object", "properties": {
+      "send_to": { "type": "string", "sourceNodeId": "<[GREENWARE] who gets this>", "sourcePath": "$.send_to" },
+      "account": { "type": "string", "sourceNodeId": "<Owner>", "sourcePath": "$.account" },
+      "domain": { "type": "string", "sourceNodeId": "<Owner>", "sourcePath": "$.domain" } } },
+    "incomingEdges": [{ "sourceNode": "<Live run?>", "ruleId": "live" }] }
+]
+```
+
+**Another tool.** Only the field that says who gets it changes, and it is always pinned straight to **who gets this**:
+
+| Handoff | Field | Pinned to | When it is empty |
+|---|---|---|---|
+| Salesforce record | `object_fields\|OwnerId` | `$.send_to` | the record goes to whoever connected Salesforce [CRM] |
+| HubSpot task | `fields\|hubspot_owner_id` | `$.send_to` | a task that belongs to nobody [CRM] |
+| Slack message | `recipient`, with `recipientType` fixed at `email` | `$.send_to_email` | not known: nobody has seen what live Clay does |
+| Email, with whatever action the client has | the address field, which the plan names (`rep, in to`) | `$.send_to_email` | not known: no email action is recorded |
+
+So **Anyone to get it?** always stands on the only way in, for Slack as for a CRM. Build refuses a `rep` step without it.
+
+- **HubSpot**: the lookup is `hubspot-find-owner` with `ownerId` bound to `{{look_up}}`.
+- **No CRM in the workflow**: leave out the first two steps, put `<who-no-crm.py>` in **who gets this**, and give it no `crm`.
+- **Two answers from one step**: `send_to` and `send_to_email` are the same person, filled or empty together.
+- **A conditional in code mode** works too, with exactly this code and `"transitionId": "someone"` on the way out: `if context.get_input("send_to"):` then `context.transition_to("Live run?", "someone")`.
+- **Refused in a `rep` step**: the owner on the record, a whole record, `took_over_from`, and an ID that a code step, merge or lookup passes on. Naming the rep in a message's text is fine.
+- **Every other step** keeps its own recipient: a digest is `fixed: <channel>`, an email to the prospect is `the prospect`, a webhook or a CRM field is `a system: <name>`. The gates show what it really uses, and say so when that is the record's owner and nobody checked it.
+- **A tool whose recipient field isn't in the table above** needs the plan to name the field, as the action calls it: `rep, in to`, `the prospect, in to`, `a system: hooks.example, in url`. Build then checks that field, and the gates show it alone. Without it the step is shown with every field and a warning, and no tested row counts for the rep. A fixed value is never shown in full, because it may be a key: only an email address, a channel or user id, or a web address cut to its host.
+- **A Clay rep task** goes to a Clay user, whom the list doesn't hold: `a Clay user`, or `fixed: <person>` for one of them.
+- **Outreach**: `owner_id` of `outreach-create-task` takes Outreach's own number for a user, which the list doesn't hold. Hand it to the rep in Slack or the CRM, or name one user: `fixed: <number>`.
+- **A called function** that sends takes `send_to` or `send_to_email` as an input and sends to that alone. It never looks the owner up again.
+
+Copy the shared code as it is. Change the subject, the queries' extra filters and the client's country endings. For HubSpot, keep the shape: clean the domain, look up, compare, check the owner, look for people before a new record, look for the open task, write, check the send. The section "The graph" is also in the cookbook page `route-to-reps`, and the two must stay the same. It leaves out the steps above: in a play that hands work to the client's reps, the owners it finds go into **who to look up** and **who gets this**, and its tasks and leads bind `{{send_to}}` where it says `{{owner}}` or `{{new_owner}}`.
 
 ## Each account's latest won new-business deal, with its owner
 

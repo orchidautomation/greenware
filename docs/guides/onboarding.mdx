@@ -99,6 +99,7 @@ It writes:
 - `clients/acme/research/deals-profile.json`, `activities-summary.json` and `signals.json`: deal stage, type and owner distributions, activity groups by type and source, and configured signals. The engine writes these after the web research step; the play's Research stage can read them, the web agent can't. Deal distributions keep the top 20 buckets per field, and activity counts are for up to 25 records per entity type, not the whole workspace. A null result means a read was unavailable, not that Clay returned no records.
 - `clients/acme/functions.md`: the shortlist. Plans must include a `## Function reuse` table, and an id the catalog doesn't have fails the Plan stage. That covers table functions (`t_…`) and workflow functions (`wf_…`, also written `function:wf_…` or `workflow:wf_…`); a workflow counts only once it's published as a function (`clay workflows groups publish-as-function`), because only those are in the catalog.
 - `clients/acme/standards.proposed.json`: the standards research proposes.
+- `clients/acme/icp-reading.proposed.json`: how the agent reads the client's own customer profile, line by line. You see it, and approve it or not, in [`gw client icp`](#check-the-customer-profile-against-the-wins).
 
 Options: `--domain <company.com>` if the client was added without one, `--model <m>` to pick the research model.
 
@@ -161,13 +162,24 @@ Resolve the **(confirm)** items in `CLAUDE.md` before the first play. Clarify an
 
 ## 4. Read the client sheet and approve it
 
-Research ends with one page: who must never be contacted, the rules plays follow, and what the client's own fields mean. `gw client sheet acme` shows it again. On the scripted twin:
+Research ends with one page: the client's ideal customer beside its own wins, who must never be contacted, its sales reps, the rules plays follow, and what its own fields mean. `gw client sheet acme` shows it again. On the scripted twin:
 
 ```txt
 $ gw client sheet acme
-acme: 2 known, 6 guesses, 1 gap (read 2026-12-25)
+Acme: 2 known, 7 guesses, 12 gaps (read 2026-12-27)
 Not approved yet. Fix what is wrong and approve it once; every later play uses
 it.
+
+1 question first (approving takes the recommended answer)
+  ? Who is owner 005SIM000000001AAA? Write "Riley Novak, riley@acme.example,
+    active", or for someone who left "left, Riley Novak takes over"
+    1. hold for now (recommended)
+    To answer, for example: --correct "reps.005SIM000000001AAA=Riley Novak,
+    riley@acme.example, active"
+
+Ideal customer profile
+  gap    There is no profile to approve yet.
+  …
 
 Who must never be contacted
   guess  Never prospect customers, open opportunities, partners or competitors
@@ -179,9 +191,12 @@ Who must never be contacted
   …
 
 What the client's fields mean
+  guess  In the company field "Active Customer", yes means a current customer.
+         fields.customer_value; off for 2 of 2 companies with a closed-won deal;
+         yes on 0 companies, no on 0, blank on 3; if no means it, correct this
+         line to "no"
   guess  The customer field is the company field "Active Customer".
-         fields.customer; audf_customer, boolean; on for 0 of 3 companies; off
-         for 2 with a closed-won deal
+         fields.customer; audf_customer, boolean; on for 0 of 3 companies
   gap    New business: not known yet.
          fields.new_business; no value of "Opportunity Type" reads as new
          business: it holds "0125g000000QkXtAAK" (2), "0125g000000QkXyAAK" (1)
@@ -193,28 +208,109 @@ With every line's key, evidence and full list of values:
 
 To fix lines while approving, add for each: --correct
 "rules.customer.definition=<what is right>"
-next: gw client approve acme --expect f4c4c3205b07
+next: gw client approve acme --expect 55fd02aac545
 ```
 
-- **Questions** are at the top, when there are any: places where the evidence disagrees. Each has a recommended answer, which approving takes. Pick another by its number.
-- A **guess** has its evidence under it. Read these.
+- **Questions** are at the top, when there are any: places where the evidence disagrees. Most have a recommended answer, which approving takes. Pick another by its number. One without a recommendation needs your answer before anything is approved.
+- **An owner Clay names two ways** is a question that shows each person with the deals that say so, and recommends neither. Approving as recommended holds what that owner has. Pick a person by number, or write who it is:
+
+  ```txt
+    ? Who is owner 005SIM000000001AAA? Clay names 2 people: Riley Novak,
+      riley@acme.example (9 won deals); Pat Osei, pat@acme.example (1 open deal).
+      What they own stays held until somebody chooses. Pick one, or write "Riley
+      Novak, riley@acme.example, active", or for someone who left "left, Riley
+      Novak takes over"
+      1. Riley Novak, riley@acme.example, active
+      2. Pat Osei, pat@acme.example, active
+      3. hold for now (recommended)
+  ```
+
+- **A rep you confirmed whom Clay now calls someone else** is asked about too, with `decide later` recommended. The rep on your list keeps getting the work until you choose.
+- **A number means the answer you saw at it.** gw turns it into that answer's own words as soon as it reads it. If the page changed before your yes, the command it prints has the person's name in it, never the number. When the new page no longer has that answer, gw says `Not kept`, and you answer again.
+- A **guess** has its evidence under it. Read these. A rep with `not known whether they still work there` is one Clay doesn't show as an active user: approving says that they do, and they get the work. The page names all of them again beside the approve command, `gw start` counts them where you press Enter, and the result says who they were:
+
+  ```txt
+  Approving says this rep still works there and gives them the work they own: Sam
+  Idris (005SIM000000002AAA). If one left, correct that line instead.
+  ```
+
+  To leave one undecided, answer that line with `hold for now`. That holds for this yes only: the next yes without it saves the guess.
 - A **known** line is one a person approved, or one every record agrees on (here, "Is Won" is on for every deal in that stage and for no other). One deal that disagrees, or that the flag is blank on, makes it a guess with its counts. So does a won flag that is on for no deal at all: nobody keeps it, so the stages' names are what is left to go by.
-- A deal stage means one thing: closed-won, closed-lost or open. When you count one as won, gw takes it out of the other two and prints that under `Changed with it:`.
+- A stage is an open one only when the CRM's closed flag is off for every deal in it. Any other that neither its name nor the won flag explains is a question that names it with its deals: `"Signed" (9 deals) is closed, and nothing says whether those deals were won or lost. How do they count?`, or `Nothing says for every deal at "Signed" (40 deals, 39 closed) whether it is open, won or lost.` The recommended answer counts it as none of these, and from then on every play that keeps won deals out names that stage at Gate A. Answer `2` for won, `3` for lost or, where some deals aren't closed, `4` for open. When several stages differ, put each in the line it belongs to: `--correct "fields.closed_won=Closed Won, Signed"`. The ones you don't name stay unclear, also when you answer `none`, and the output says which. You can still count all of those as open later: `--correct "fields.closed_unclear=As open"` (or `As closed-won`, `As closed-lost`).
+- When every deal at a stage you approved as lost or open has since been won, or every one at an open stage has been closed, the next refresh asks how that stage counts now.
+- A deal stage means one thing: closed-won, closed-lost, open, or none of these. When you count one as won, gw takes it out of the others and prints that under `Changed with it:`.
 - Every line is shown whole, however long, and no rule is ever left off the page. When a field holds more values than fit in a sentence, the line says how many more, and `--all` lists each one with its count.
+- An ideal customer gw can't turn into limits it can count ("founders we like") is shown as a rule instead, and plays follow the words as they stand. Give the limits to replace it: `--correct "icp.size=50-1,000"`.
+- A yes/no field for customers or do-not-contact has a line that says which of the two counts: `In the person field "OK to contact", yes means do not contact.`, with how many records say yes and how many say no. gw starts from yes and never guesses from the field's name, so check this line. If it is the other way round: `--correct "fields.do_not_contact_value=no"`. When the counts disagree with yes, the page asks instead: when yes is on for more than half of all people in a do-not-contact field, or when a customer field is yes less often among the companies with a closed-won deal than among the others. That question has no recommended answer, and nothing is approved until you give one. In `gw start`, type `1` or `2`. The command on the page has a blank for it: `--correct "fields.do_not_contact_value=<1 or 2>"`.
+- What gw counted that speaks against a line is always under it, also after you approved it: `off for 12 of 40 companies with a closed-won deal` under a customer field, or `of 5 "Rejected" deals, 5 marked won` under closed-lost. A play that keeps customers out by that field reaches those 12.
 - A **gap** is something nobody could read or tell. Here the deal type holds Salesforce ids, which don't say what they mean. It counts as nothing, and doesn't hold up the rest. If you know the answer, give it with `--correct`. If Clay couldn't be read, the page is read again the next time you open it. Approving while a rule is not set says so, because plays then leave nobody out by it.
+
+In a terminal, `gw start` and the Herdr popup, the page stops at each screenful, because your yes covers all of it. Press Enter for more, or `n` to stop. The approve command, or the question that takes your yes, only comes after the last line. Beside it gw repeats what you leave open:
+
+```txt
+12 questions still open. What 12 owners own stays held until you say who they
+are.
+```
+
+An owner who waits for your decision while the rep on the list keeps the work is counted apart: `1 owner waits for your decision: the rep who has the work now keeps it until you choose.`
+
+In `gw start` and the popup you can type a correction at any of those stops; it is taken once you have read to the end. An agent, a pipe or a file gets the whole page at once.
 
 Fix lines and approve in one command. Name each line by its key:
 
 ```bash
-gw client approve acme --expect f4c4c3205b07 \
+gw client approve acme --expect 55fd02aac545 \
   --correct 'rules.persona.default=Heads of field service at companies with 50 or more technicians'
 ```
 
-What you type is saved as you typed it, and a line you keep isn't touched. gw refuses an email address or a phone number in a correction. When a rule already in force, or one research proposed, holds one, the page shows a note in its place and `standards.json` keeps it: a [suppression list](#suppression-lists) is a better home. A password or key is never shown or saved: a correction that looks like it holds one is refused, and a proposed rule that does stays off the page's yes, with the line saying how to settle it. In guided setup (`gw start`) each correction is checked as you type it, and you see what will be saved before you say yes.
+Some words don't say everything they would save: a company size that Clay has to count, or a rep without "active" or "left". gw then shows what they would save and approves nothing, until you run the command it ends with:
 
-The code ties your yes to the page you read, counts included, and nothing is saved that wasn't on it. The page always ends with its code, also once it is approved, so you can correct one line later the same way. If an approval is cut short (the computer goes off), the next page says so, and approving it puts that right. If anything on it changed since, gw prints the change, approves nothing, and ends with the same command for the new page, your words in it. Every play started afterwards uses the corrected lines. Plays already running keep the field meanings they started with, but a changed rule or mapped field makes Gate A ask again for a play that is at it or past it, and gw names those plays with the command each one needs. Correcting which field holds customers or do-not-contact changes which values were read, so gw saves that one correction, reads the client again and shows you the new page.
+```txt
+$ gw client approve acme --expect 55fd02aac545 --correct "icp.size=50-1,000"
+Nothing is saved yet. Your words would save this:
 
-`gw client refresh acme` later reads the client again and shows only the lines that changed. No change, no question. A client you onboarded before the sheet existed keeps working; its next refresh or idea mentions the page once.
+  icp.size
+    Every play would follow: Companies with 50–1,000 employees.
+    270 companies in Clay match it. Its share of the past wins is counted at the
+    next reading.
+    Plays target: 50–1,000 employees; any country; any industry. Never: nothing
+    is ruled out.
+
+If that is right, this approves the whole sheet with it:
+next: gw client approve acme --expect 0ca250446914 --correct "icp.size=50-1,000"
+```
+
+What you type is saved as you typed it, and a line you keep isn't touched. gw refuses an email address or a phone number in a correction, except on a rep's own line: the reps' names and addresses are on the page and in `reps/`, which git ignores, and the approval's record says only that the line was approved. When a rule already in force, or one research proposed, holds one, the page shows a note in its place and `standards.json` keeps it: a [suppression list](#suppression-lists) is a better home. A password or key is never shown or saved: a correction that looks like it holds one is refused, and a proposed rule that does stays off the page's yes, with the line saying how to settle it. In guided setup (`gw start`) each correction is checked as you type it, and you see what will be saved before you say yes. Enter never approves a page that is missing something you typed: after a refused correction it asks once more, and one gw can't show the result of yet is kept until it can, or until you type `drop`.
+
+The code ties your yes to the page you read, counts included, and nothing is saved that wasn't on it. The page always ends with its code, also once it is approved, so you can correct one line later the same way. If an approval is cut short (the computer goes off), the next page says so, and so do `gw client status` and `gw idea`, until one goes through. If anything on it changed since, gw prints the change, approves nothing, and ends with the same command for the new page, your words in it. Every play started afterwards uses the corrected lines. Plays already running keep the field meanings they started with, but a changed rule or mapped field makes Gate A ask again for a play that is at it or past it, and gw names those plays with the command each one needs. Correcting which field holds customers or do-not-contact changes which values were read, so gw saves that one correction, reads the client again and shows you the new page. It does the same when you correct closed-won and a yes/no field holds the customers, because that field is compared with the companies you won. Plays you start from then on already use the saved correction, also before you approve the new page: their `client-facts.md` has the corrected line, marked `(corrected on 2026-12-27 by dana; the page had not been approved again when this play started)`. A rep who changed is marked there by owner ID, never by name: `reps/reps.json` beside it holds the list. A running play gets rep changes too, because its workflow needs the list as it is now, and its line then says `after this play started`.
+
+`gw client refresh acme` later reads the client again and shows only the lines that changed. No change, no question. A count that speaks against a line you approved, and is new or has grown, is shown too: `off for 20 of 100 companies with a closed-won deal`. The line holds until you correct it, and approving again settles the new count. When every deal at a stage you approved as open has since been won, it says so and asks whether that stage counts as closed-won now:
+
+```txt
+  fields.open_deal
+    was: An open deal means the deal field "Stage" is "Demo" or "Legal".
+    now: An open deal means the deal field "Stage" is "Demo".
+    asked: approved as open, and every deal there has since been won:
+           "Legal" (5)
+    Every deal at "Legal" (5) has been won since a person approved that stage
+       as open. Does it count as closed-won now?
+    1. As closed-won (recommended)
+    2. Still as open
+```
+
+A line nobody has confirmed says how sure it is, and why: `guess`, `asked`, `gap`, or `known` when every record agrees. A new deal owner, for example, is a guess until you say yes to it:
+
+```txt
+  reps.005SIM000000002AAA
+    was: nothing
+    now: 005SIM000000002AAA is Sam Idris, sam@acme.example, not known
+           whether they still work there
+    guess: the deals themselves; 2 won and 1 open deal
+```
+
+A line without one of those words was confirmed by a person, for example with `gw client reps`.
+
+A client you onboarded before the sheet existed keeps working; its next refresh or idea mentions the page once.
 
 ### What a play does with a field meaning
 
@@ -229,10 +325,51 @@ prereqs.json "[GREENWARE] won" leaves out "Contract Signed", but the client's cl
 That line is the only way for a play to mean something else, and you read it at Gate A next to what the cut leaves out. A saved segment or a search has no plan, so it gives the reason as `departsFrom` in `segment.json` or `search.json`. When gw can't tell what a cut does with a field, it refuses nothing and says so at Gate A:
 
 ```txt
-prereqs.json "[GREENWARE] won" compares "Stage" in a way gw doesn't read (`stage contains "Won"`), so gw can't tell whether it uses the values a person approved: compare it with "Stage" in client-facts.md.
+prereqs.json "[GREENWARE] won" compares `stage contains "Won"` in a way gw doesn't read, so gw can't tell whether it uses the approved values: see "Stage" in client-facts.md.
 ```
 
-The same goes for a saved audience the plan reuses by its id: Gate A shows its filter when it compares one of these fields. A plan may name the CRM's own flag beside the values (`stage = "Closed Won" or is_won = true`) when the counts show that together they pick exactly the deals you approved.
+The line names the file the play has. For a client whose page nobody has approved, that is `field-meanings.json`, which holds the values saved so far, or `fields.yaml` when there is only a field map.
+
+The same goes for a saved audience the plan reuses by its id: Gate A shows its filter when it compares one of these fields.
+
+A plan may also cut by the CRM's own flag, alone or beside the values (`stage = "Closed Won" or is_won = true`). The flag can change on any deal without the stage changing, so gw never passes such a cut in silence. If the counts you approved, and the latest ones, show that it picks other deals, the plan fails. Otherwise Gate A has a line with what the flag was on for in the latest count:
+
+```txt
+prereqs.json "[GREENWARE] won" (also plan.md) cuts by `is_won = true`: "Is Won" fitted exactly the client's closed-won deals (counted 2026-12-20).
+```
+
+When it doesn't fit, the line names the stages: `on for 6 of 20 "Demo" deals, changed since approval`.
+
+A line has about 40 words at most, and says first who gets in. A cut with more to say gets further lines that start with `also, by "Stage":`. They come after the first line of everything else, so nothing important waits behind a long list. A long list names every value that is marked won or reads like the meaning (`GDPR erasure request` in a do-not-contact field), however few records hold it, then the largest others up to five. It ends with how many records are behind the rest and the command that lists them: `and 3 more, 180 people: gw client sheet acme --all`. Stages with every deal marked won are listed first, and the line says so once: `64 are all marked won: "Partner" (200), "Paid" (180), …`.
+
+A cut that keeps customers, won deals or do-not-contact people out has a line for whoever still gets in:
+
+```txt
+prereqs.json "[GREENWARE] prospects" cuts by "Email Preference": lets in "Do Not Email" (7 people): nobody has said what that value means.
+prereqs.json "[GREENWARE] prospects" cuts by "Stage": lets in "Closed Won" in part: `close_date >= today() - interval 45 day` decides who.
+```
+
+The first is a value that came into Clay after you approved the sheet, or a stage you left unclear. The second is a condition beside the values: every customer won more than 45 days ago gets in. An audience the plan marks as `suppression` is read the other way round: who isn't in it gets in. So `limit 10`, or one more condition anywhere in the cut, has a line there. `opportunities.exists(stage = "Closed Won") and region = "EMEA"` leaves out the customers in EMEA only:
+
+```txt
+prereqs.json "[GREENWARE] customers" cuts by "Stage": lets in "Closed Won" in part: `region = "EMEA"` decides who is left out, and everyone else still gets in.
+```
+
+A **yes/no field** you mapped as the customer or do-not-contact field is held to the same rules, with the answer you approved on the sheet. Where yes means do not contact, `opted_out != true` and `opted_out = false` both keep those people out. Where no does, `ok_to_contact = true` does, and `ok_to_contact != true` has a line that says who gets in. `opted_out = 1`, `= "Yes"` and the name alone are comparisons gw doesn't read.
+
+Until somebody has approved what a mapped field means (which of yes and no, or which codes of a number field), a play that uses it has one line for all of them, and gw claims nothing about who gets in:
+
+```txt
+prereqs.json "[GREENWARE] prospects" cuts by "OK to contact" (`ok_to_contact = true`), and nobody has confirmed whether yes or no means "do not contact", so gw can't say who gets in. Settle it on the client's sheet: `gw client sheet acme`.
+```
+
+A cut passes without a line only in a few exact shapes:
+
+- one `opportunities.exists(…)`, the query's only condition on deals, with `stage in (…)` or `stage = …` holding exactly the values of one meaning
+- one `not opportunities.exists(stage in (…))` with those values and nothing beside them
+- for a customer, do-not-contact or new-business field, one `in`, `=`, `not in` or `!=` on the counted records, or one `in` or `=` inside an `exists`, with exactly the approved values, and nothing beside them inside a `not`
+
+Even those have a line when somebody a person never decided about gets past them, or when the audience is made of do-not-contact people. Other conditions must be joined with `and`. Of the deal fields they may use only the close date, the created date, the amount and the owner. Every other deal field is named in the line (`It also uses "Win/Loss" (…)`), and so is a company or person field compared with an approved value or a deal's outcome, in any capitals or as a pattern (`last_deal_stage = "Closed Won"`, `last_deal_stage like "%won%"`). Every other cut that touches a settled field has one line that says what it takes. A play about deals at one open stage gets `cuts by "Stage": takes "Proposal" only.`
 
 ### The rules plays follow
 
@@ -298,7 +435,7 @@ The plan's `## Standards` row for each one must quote the value or node that sat
 
 ### Check the customer profile against the wins
 
-A client's stated customer profile is often older than its sales. `gw client icp` counts the companies the client won and lost in the last 12 months and sets them beside what it says. It reads the profile from `icp.company.default`, else from `CLAUDE.md` or Clay's business context.
+A client's stated customer profile is often older than its sales. The client sheet shows it beside the wins, and approving the sheet approves it. `gw client icp` is the same check on its own, for one that needs a closer look or changes later. It counts the companies the client won and lost in the last 12 months and sets them beside what it says. It reads the profile from `icp.company.default`, else from the client's own words (a `CLAUDE.md` you edited, or Clay's business context) when research read them, else from research's proposed standard, `CLAUDE.md` or Clay. Approve the profile, on the sheet or here, before you run `gw client standards acme --accept` on its own: accepting puts research's rewording of the profile in force, and the reading of the client's own words is then no longer used.
 
 ```bash
 gw client icp acme
@@ -345,10 +482,10 @@ The wins open the decision; you make it. Copy the command under the option you w
 
 - **Is the gap on purpose?** A client moving upmarket has old wins below its profile. Keep the stated one: gw remembers the answer and doesn't ask again for the same change.
 - **Why is nothing recommended?** When the deals can't settle something, gw keeps what the client said and says why in one line under `Check first`: too few companies, one bad quarter, no lost deals recorded, much of the money there.
-- **Is it new business?** When Clay's deal types don't say, the output names them. Tell it once, look at the new counts, then approve with the hash printed there:
+- **Is it new business?** When Clay's deal types don't say, the output names them. Tell it once, on the client sheet, which is where every play reads it. gw saves that line alone, counts the wins again and shows the new page:
 
 ```bash
-gw client icp acme --accept --expect <hash> --set deal_type="New Logo, Outbound"
+gw client approve acme --expect <code> --correct "fields.new_business=New Logo, Outbound"
 ```
 
 To change a part, say which. gw shows what it would save, and saves it only with the command printed there:
@@ -362,7 +499,8 @@ Not saved yet. With your corrections, every play would follow:
 
   Companies with 50–1,000 employees, based in the United States or Canada, whose
   industry is "Hospital and Health Care". Also, as stated and not checked
-  against deals: exclude our customers.
+  against deals (the limits above win over any other target or number here;
+  whatever is ruled out here stays ruled out): exclude our customers.
   130 companies in Clay match it. Its share of the past wins is counted at the
   next reading.
   Plays target: 50–1,000 employees; United States or Canada; Hospital and Health
@@ -374,7 +512,61 @@ Not saved yet. With your corrections, every play would follow:
 To save exactly this:  gw client icp acme --accept --expect a7144341dfd9 --set size=50-1,000
 ```
 
-gw reads a market as a target only when it knows every word around it. "Construction companies in the US, 50-500 employees" is three limits. Beside any other word ("Canada is a stretch", "non-US", "Tier 3") a market is kept in the client's words, targeted by nothing, and quoted under `Check first`. gw then recommends nothing until you settle it with `--set`, since the rest may be wider than what the client said. "US only" means the US and nowhere else.
+#### How the client's words are read
+
+Code can't read free text safely: a "no" can stand anywhere near the market it means, and "we are based in Canada" wants nothing there. So gw reads a market as a target by itself only when the whole block around it is a bare list of markets and sizes. A block is everything between two headings, or the whole text when there are none. A profile written like this needs nothing from you:
+
+```txt
+## Target
+- Construction companies
+- 50-500 employees
+- United States
+
+## Never
+- Retail
+```
+
+What stands under a heading like `Never`, `Exclude` or `Not a fit` is all ruled out. Any other block ("We sell to retail companies", "Canada is a stretch", "We avoid retail", `Canada: none`, ❌) is in doubt as a whole. So is one under a heading that could be about the client itself, such as `Company` or `Staff`: write `Target companies` instead. gw targets nothing in it, recommends nothing, and shows the client's lines in full with one question:
+
+```txt
+Read so far: any size; any country; any industry.
+Never: not settled for the lines below.
+
+Which of these are targets, and which never?
+  Commercial HVAC and construction contractors in the US, 20-200 employees,
+  running ServiceTitan. No residential-only shops.
+To answer ("any" where there is no limit, "none" where nothing is ruled out),
+and see what that saves:
+  gw client icp acme --set size="<a range>" --set countries="<names>" --set industries="<names>" --set never="<what is ruled out>"
+```
+
+Fill in each part. gw shows the profile that makes and names every market in the lines that you left out, then saves it with the command printed there.
+
+Most of the time you don't have to type it, because the research agent has proposed how to read those lines. Each target whose line says more than gw can read then stands just above the yes, beside that whole line:
+
+```txt
+Plays target: 20–200 employees; United States; Construction.
+Never: only what is in words, below.
+What else the lines below say is kept in words, and in no filter.
+gw can't check this, so plays may still find such companies: No residential-only
+shops.
+
+Check first
+- Construction, United States and 20–200 employees are targets only because the
+  agent read this line so: "Commercial HVAC and construction contractors in the
+  US, 20-200 employees, running ServiceTitan. No residential-only shops". It
+  took this for a "never": "No residential-only shops".
+
+To approve:  gw client icp acme --accept --expect 61d01a38264d
+```
+
+Read those lines first: an agent can take "Canada was a push for us through 2024 and we have since handed it to a reseller" for a target, and only you can tell. The client's other lines are above them, each with what was made of it or `left out, and kept in words only`, so nothing the client said goes missing. `the agent found nothing ruled out` after `Never:` means just that: look for a "no" it missed.
+
+One yes approves them all, and gw doesn't ask again. To change something, correct the part it sets (`--set industries="Construction, Consumer Services"`). A change the deals suggest is shown beside them and never marked `(recommended)`, because the counts rest on a reading only the agent could make: you pick one of the two options.
+
+`Every industry is searched in every country.` is said when the profile names more than one of each. "Construction in the US, retail in Canada" becomes one filter, so plays also look for retail in the US.
+
+gw checks the agent's reading before you see it. Each quote has to be in one line word for word, and each name has to be one Clay's companies hold (or a real country). A target is refused while a "no" or a word of doubt in its line, its heading or the lines around it isn't accounted for. The agent gets one more try; what still doesn't hold becomes the question above.
 
 What the client rules out ("never contact union contractors") is kept word for word whichever option you take, and never proposed. What the standard already said about applying the profile ("minus the Do Not Target list") is shown too, and stays after the filter.
 
@@ -538,7 +730,7 @@ If the client's plays will hand work to reps, confirm who they are now. Otherwis
 gw client reps acme
 ```
 
-It lists who owns the client's won and open deals. Give each a name, a work email and `active`, or say who left and who takes over: [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list).
+It lists who owns the client's won and open deals. Give each a name, a work email and `active`, or say who left and who takes over: [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list). The client sheet has the same list. When your yes to it changes who gets what, gw lists the plays that hand work to those reps, each with the command that moves it to the new list. A published play keeps sending to the earlier rep until you run its command.
 
 ### Suppression lists
 
@@ -586,8 +778,8 @@ Each fact about a client is written in one file. Everything else that shows it i
 | Which of the client's fields holds a concept (tier, owner, customer flag) | `fields.yaml` | `gw client approve --correct 'fields.<concept>=…'`, `gw client decide <id> fields.<concept>` |
 | Which values mean closed-won, closed-lost, new business, a customer, do not contact | `field-meanings.json` | `gw client approve --correct 'fields.closed_won=…'` |
 | What a person approved, when, and their words | `sheet-approvals.jsonl` | `gw client approve` adds a line |
-| The approved customer profile, with its filter, count and date | `icp.json` | `gw client icp <id>`, then the `--accept` command it prints |
-| The client's sales reps | `reps/` | `gw client reps` |
+| The approved customer profile, with its filter, count and date | `icp.json` | `gw client approve --correct "icp.size=…"`, or `gw client icp <id>` and the `--accept` command it prints |
+| The client's sales reps | `reps/` | `gw client approve --correct "reps.<owner id>=…"`, `gw client reps` |
 | What a person says only reads | `read-only-functions.json` | `gw client read-only` |
 | Saved audiences, record counts, field ids and types | `workspace.json` | `gw client refresh`; gw only, never by hand |
 | The audience cuts approved plays ran on | `audience-recipes.json` | Gate B; `gw client audience forget` |
