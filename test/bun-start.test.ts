@@ -407,6 +407,11 @@ const STARTS_IN: Record<string, string> = {
   'src/core/lease.ts: spawnSync("/usr/sbin/sysctl")': '"/"',
   'src/core/lease.ts: spawnSync("/bin/ps")': '"/"',
   // Maintainers' scripts.
+  "scripts/release-checks.ts: spawnSync(process.execPath)": "tmpdir()",
+  "scripts/release-checks/part-a.ts: Bun.spawn(argv)": "o.cwd",
+  "scripts/release-checks/part-a.ts: Bun.spawn([process.execPath, main, ...args])": "o.cwd",
+  "scripts/release-checks/part-a.ts: Bun.spawn([process.execPath, main, ...IDEA])": "f.root",
+  'scripts/release-checks/part-a.ts: spawnSync("gw")': "tmpdir()",
   "scripts/setup.ts: spawnSync(\"bun\")": "root",
   "scripts/clay-cli-watch.ts: spawnSync(bun)": "dir",
   // The factory folder, or the throwaway checkout or temp folder it made.
@@ -422,6 +427,9 @@ const STARTS_HERE: Record<string, string> = {
 
 /** Programs that are none of the three. A line here, or above, stands for one start unless TIMES says how many. */
 const OTHER_PROGRAMS: Record<string, string> = {
+  'scripts/release-checks/part-a.ts: spawnSync("sh")': "find and cksum, in the throwaway factory",
+  'scripts/release-checks/part-a.ts: spawnSync("crontab")': "crontab, to read it and to write it back",
+  'scripts/release-checks/part-a.ts: spawnSync("diff")': "diff, of an install and this checkout",
   "src/cli/doctor.ts: spawnSync(bin)": "claude, herdr",
   "src/cli/doctor.ts: spawnSync(cmd)": "git, gh",
   "src/cli/doctor.ts: spawnSync(h.bin)": "herdr",

@@ -40,7 +40,7 @@ export interface GateAsk {
   /** A consent: the flag that gives it, and nothing else does. */
   flag?: { name: ConsentFlag; value: string };
   /** A saved audience: which filter the person was shown, and the one it is replaced with. The approval replaces no other. */
-  change?: { saved: string; reviewed: string };
+  change?: { saved: string; reviewed: string; reach?: string };
 }
 
 /** Something the person allowed before the play went back to Plan by itself, which their next approval gives again. */
@@ -94,7 +94,7 @@ export function consentAsks(f: Factory, play: PlayState): GateAsk[] {
     ...todos.filter((x) => !seen.includes(x.key)).map((x): GateAsk => ({ kind: "todo", flag: { name: "--ack-todo", value: x.key }, text: `${x.key}: Build stops until you do this: ${whole(x.what)}` })),
     ...(prereqs?.existingTables ?? []).filter((use) => !allowed.includes(use)).map((use): GateAsk => ({ kind: "table", flag: { name: "--allow-table", value: use }, text: `${use}: ${use.startsWith("source:") ? "the workflow reads this table's rows" : "you import a CSV into this table by hand"}` })),
     ...(map.length ? [{ kind: "field_map", flag: { name: "--waive-field-map", value: fieldMapToken(f, play, gateHash(f, play, "A"), map) }, text: `approving creates new fields that duplicate ones the client has: ${map.map((r) => `"${oneLine(r.field)}" (fields.${r.concept}: ${stop(r.reason)})`).join("; ")}` } satisfies GateAsk] : []),
-    ...loadAudienceChanges(f, play).map((c): GateAsk => ({ kind: "audience", flag: { name: "--update-audience", value: c.id }, change: { saved: c.saved, reviewed: c.reviewed }, text: `approving changes a saved audience: ${c.lines.map((l) => oneLine(l)).join("; ")}` })),
+    ...loadAudienceChanges(f, play).map((c): GateAsk => ({ kind: "audience", flag: { name: "--update-audience", value: c.id }, change: { saved: c.saved, reviewed: c.reviewed, ...(c.reach ? { reach: c.reach } : {}) }, text: `approving changes a saved audience: ${c.lines.map((l) => oneLine(l)).join("; ")}` })),
   ], "text");
 }
 
@@ -227,7 +227,7 @@ const AUDIENCE_CHANGES = "audience-changes.json";
 export const AudienceChanges = z.object({
   /** The reviewed artifacts these were read for: a changed plan has none until the gate reads them again. */
   hash: z.string(),
-  changes: z.array(z.object({ id: z.string(), lines: z.array(z.string()), /** Fingerprints of the saved filter these lines show, and of the one that replaces it. */ saved: z.string(), reviewed: z.string() })),
+  changes: z.array(z.object({ id: z.string(), lines: z.array(z.string()), /** Fingerprints of the saved filter these lines show, and of the one that replaces it. */ saved: z.string(), reviewed: z.string(), /** And of the live plays they name, when there are any. */ reach: z.string().optional() })),
   mac: z.string().optional(),
 });
 
@@ -240,9 +240,12 @@ export const audienceChangesPath = (f: Factory, ref: PlayRef): string => join(f.
 /** What a filter is, for telling whether it is still the one the person was shown. */
 export const filterMark = (filter: unknown): string => sha256([canonical(filter ?? null)]);
 
+/** The same for the live plays a change reaches; none when it reaches none. */
+export const reachMark = (reach: readonly string[]): string | undefined => (reach.length ? sha256([canonical(reach)]) : undefined);
+
 /** Keep what approving would change in saved audiences, read just now, for the list to show. */
 export function noteAudienceChanges(f: Factory, play: PlayState, changes: readonly SavedAudienceChange[]): void {
-  writeSignedRecord(f, audienceChangesPath(f, play), AUDIENCE_CHANGES, { hash: gateHash(f, play, "A"), changes: changes.map(({ id, lines, saved, reviewed }) => ({ id, lines, saved: filterMark(saved), reviewed: filterMark(reviewed) })) });
+  writeSignedRecord(f, audienceChangesPath(f, play), AUDIENCE_CHANGES, { hash: gateHash(f, play, "A"), changes: changes.map(({ id, lines, saved, reviewed, reach }) => ({ id, lines, saved: filterMark(saved), reviewed: filterMark(reviewed), ...(reach.length ? { reach: reachMark(reach) } : {}) })) });
 }
 
 /** The same changes, for a gate whose own words changed and nothing the filters are in. */

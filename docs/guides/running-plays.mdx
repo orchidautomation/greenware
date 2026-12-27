@@ -1158,7 +1158,7 @@ Gate B's first line says how many of the contract's checks were confirmed on rea
 | by reading the workflow | the draft itself shows it, like the order of two steps |
 | not confirmed, failed | nothing showed it, or it didn't hold |
 
-When a test row failed anywhere on this draft, the next line says so, on every one of those screens. Greenware reads every test run its own ledger names, so it counts a failed one whether or not Verify's report mentions it, and whether or not the same record passed later. A run it can't read is counted too:
+When a test row failed anywhere on this draft, the next line says so, on every one of those screens. Greenware reads every test run its own ledger names, so it counts a failed one whether or not Verify's report mentions it, and whether or not the same record passed later. A test on simulated Clay never counts for a play that is now on live Clay. A run it can't read is counted too:
 
 ```txt
 3 of 3 checks were confirmed on real records.
@@ -1166,7 +1166,24 @@ It stopped at "Rank": 1 of the 3 real records that were run failed there (no own
 test runs on this draft, so it can't say how they ended.
 ```
 
-An error that looks like it holds a key or a password is neither saved nor shown.
+When you fix what stopped the records and have them tested again, the failures stay counted, and the line says which records passed since:
+
+```txt
+3 of 3 checks were confirmed on real records.
+It stopped at "Rank": all 3 real records that were run failed there (no owner). 2 of them passed in a later run; 1
+has not passed since.
+```
+
+`Passed in a later run` means that a run which finished later completed the step the record had failed at. When the later run took another way, the line says so instead, because that shows nothing of the step:
+
+```txt
+It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner). In a later run it didn't
+reach "Rank".
+```
+
+A record that has not passed since, or didn't reach the step, is still an open problem: look at it before you publish.
+
+An error that looks like it holds a key or a password is neither saved nor shown, and control characters in an error are taken out.
 
 When nothing was confirmed on real records, that is the first thing you read, then what stopped it, what else was confirmed and what publishing turns on:
 
