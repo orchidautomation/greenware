@@ -105,6 +105,9 @@ export function fieldProblems(body: Raw): FieldProblem[] {
   });
 }
 
+/** What is wrong with a tool entry's `toolType`, as simulated Clay says it: `has no "toolType" in its tools entry (…)`. */
+export const toolTypeProblem = (tool: Raw): string | undefined => fieldProblems({ nodeType: "tool", tools: [tool] }).find((x) => x.field === "toolType")?.says;
+
 /** What Greenware can't read of a step, in a few words after its name, when that is why it can't tell what the step does. */
 export function hiddenBy(body: Raw): string | undefined {
   const hides = fieldProblems(body).filter((x) => x.hides);

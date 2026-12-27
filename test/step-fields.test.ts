@@ -3,6 +3,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
+import { ClayTwin } from "../src/clay/twin.ts";
 import { type DraftFacts, draftWrites, leavesClay } from "../src/core/draft-reach.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
@@ -108,6 +109,32 @@ describe("why a test is refused", () => {
     expect(why({ nodeType: "teleport" })).toMatchObject([{ kind: "unsure", why: 'is a "teleport" step, and Greenware can\'t tell what that does' }]);
     expect(why({ nodeType: "tool", tools: [{ toolType: "clay_action", actionKey: "use-ai", actionPackageId: "pkg_clay" }] })[0]!.why).toBe("may write or send (use-ai): Greenware can't prove it only reads");
   });
+});
+
+test("simulated Clay refuses a tool of no known type when it validates, and stops the step when it runs", () => {
+  t = tempFactory();
+  const call = (...args: string[]) => {
+    const r = new ClayTwin(t!.f.root).exec(args, t!.f.root)!;
+    return { code: r.exitCode, json: (r.stdout ? JSON.parse(r.stdout) : {}) as Record<string, any> };
+  };
+  const wf = call("workflows", "create", "--name", "Draft").json.id as string;
+  const start = call("workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: "csv_upload" })).json.workflowNodeId as string;
+  // Clay's documentation lets a step be written in outline first, so creating it is no error.
+  const made = call("workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Find account", tools: [{ type: "clay_action", ...SOQL, inputMappingConfig: { domain: lit("a.example") } }], incomingEdges: [{ sourceNode: start }] }));
+  expect(made.code).toBe(0);
+  const node = made.json.nodeId as string;
+  const says = 'has no "toolType" in its tools entry (it has "type": "clay_action" instead)';
+  const refused = call("workflows", "graph", "validate", wf);
+  expect(refused.json.valid).toBe(false);
+  expect(refused.json.errors).toEqual([{ code: "tool_not_configured", message: `Tool node "Find account" ${says}`, nodeId: node }]);
+  const tested = () => {
+    const run = call("workflows", "nodes", "test", wf, node, "--inputs", "{}").json;
+    return JSON.stringify(call("workflows", "runs", "steps", wf, run.workflowRunId ?? run.runId ?? run.id).json);
+  };
+  expect(tested()).toContain("the tool node has no");
+  expect(call("workflows", "nodes", "update", wf, node, "--input", JSON.stringify({ tools: [{ toolType: "clay_action", ...SOQL, inputMappingConfig: { domain: lit("a.example") } }] })).code).toBe(0);
+  expect(call("workflows", "graph", "validate", wf).json.valid).toBe(true);
+  expect(tested()).toContain('"completed"');
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
