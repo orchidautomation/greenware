@@ -312,7 +312,8 @@ ONCE LIVE, IT ACTS OUTSIDE CLAY (the plan's words)
     ! Can't be undone: switches the run mode of "Play settings" from "test" to "live". What it lets
       out stays out
 WHO   Once live, this acts outside Clay:
-        ! Rep task: seed AE → a Clay user, not checked against your rep list
+        ! Rep task: seed AE → a Clay user, not checked against your rep list. Check in Clay who that
+          is: the confirmed list holds CRM owners.
         Add buyers to the email campaign → a system: Smartlead
         Tell the AE in Slack → fixed: C0SALES
         Email each buyer → the prospect (in `to`)
@@ -587,7 +588,7 @@ Once live, this acts outside Clay:
   Tell the team → fixed: C0SALES
   Email the rep → rep (in `to`), as the client's rep list says, or nobody
   Create the lead → a system: Salesforce, owner: whoever connected Salesforce
-  Call them → a Clay user, not checked against your rep list
+  Call them → a Clay user, not checked against your rep list. Check in Clay who that is: the confirmed list holds CRM owners.
   Suppression check, Find buyers → nobody: the plan says these only read or save in Clay; Build refuses any it can see sending.
 ```
 
@@ -1964,7 +1965,31 @@ A step may already have run, in a test an older `gw` started. The line then says
 
 Two steps with the same name are told apart by Clay's id for each. A play that an older `gw` brought to Gate B gets the same list when you open its review; until then the panes say that Greenware hasn't read it yet.
 
-After Publish, `ops.md` has a **First live check** with the same steps, read from Clay again after publishing: pick two or three records you know, pause the trigger if you want the check to come first, run the workflow on them in Clay, and look at what arrived. Only a person starts it.
+After Publish, `ops.md` has a **First live check** with the same steps, read from Clay again after publishing: pick two or three records you know, run `gw pause <client>/<play>` if you want the check to come first, run the workflow on them in Clay, and look at what arrived. Only a person starts it.
+
+The approval's last screen and `gw show` print it whole, under the link to the workflow in Clay:
+
+```txt
+acme/lookalikes-01 is done: read deliverables/README.md
+
+Live in Clay:
+  https://app.clay.com/workflows/wf_twin1
+
+First live check
+  Greenware's tests don't prove these 2 steps, because a test can't take back a
+  message or a record:
+
+  - "Write to Audiences: skipped:below_fit": writes to Audiences
+  - "Write to Audiences: held:pending_ae_review": writes to Audiences
+
+  A person starts the first real run, on two or three records they choose by
+  name:
+  …
+
+next: gw check acme   # reads in Clay what runs now
+```
+
+It says `Live in Clay` only when the publish is on record with its version. A play you paused says `Published, and paused with gw pause on <date>` with the `gw resume` that starts it again. One whose record is missing, or names another workflow or no version, says `Not confirmed live` and why. One where the run mode keeps off a step that writes or sends says `Published, but not all of it runs`. This is what Greenware recorded; `gw check` reads what Clay runs now.
 
 Each line gives the reason Greenware had for not running the step. For a function or an agent that Clay doesn't show in full, it ends with the command that settles it. Gate A asks about the ones the plan reuses; one that Build added shows up here first:
 

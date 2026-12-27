@@ -63,12 +63,17 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││WHO                                                     │
 │                                        ││  Once live, this acts outside Clay:                    │
 │                                        ││    ! Rep task: seed AE → a Clay user, not checked      │
-│                                        ││    against your rep list                               │
+│                                        ││    against your rep list. Check in Clay who that is:   │
+│                                        ││    the confirmed list holds CRM owners.                │
 │                                        ││    Find similar companies, Suppression check, Find     │
 │                                        ││    buyers by persona (max 3), Audiences:               │
 │                                        ││    pending_ae_review, Audiences: rejected → nobody: the│
 │                                        ││    plan says these only read or save in Clay; Build    │
 │                                        ││    refuses any it can see sending.                     │
+│                                        ││  ! Opt-outs: Greenware can't tell which opt-out field  │
+│                                        ││  or list this play uses, or whether it uses one. Nor   │
+│                                        ││  has it confirmed that a second record with the same   │
+│                                        ││  email is checked.                                     │
 │                                        ││  Clay has 3 records in audseg_closedwon45d (source),   │
 │                                        ││  counted YYYY-MM-DD hh:mm UTC; the plan expected ~40   │
 │                                        ││  seeds                                                 │
@@ -91,14 +96,14 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││  Approving accepts this guess, which nobody confirmed: │
 │                                        ││    Buyer titles: VP+ in revenue ops and marketing (    │
 │                                        ││    decides: Which contacts match the buyer personas?)  │
-│                                        ││  Approving keeps these 5 answers, which you didn't     │
-│                                        ││  type:                                                 │
+│                                        ││  Approving keeps these 5 answers, defaults and the     │
+│                                        ││  agent's own:                                          │
 │                                        ││    Q1 Which hard ICP filters must every lookalike pass │
 │                                        ││    (geography, headcount band)? US + Canada, 50-1000   │
-│                                        ││    employees, B2B software (the default)               │
+│                                        ││    employees, B2B software (you accepted the default)  │
 │                                        ││    Q2 Should the workflow also add the seed account's  │
 │                                        ││    direct competitors as candidates? No (similar       │
-│                                        ││    companies only) (the default)                       │
+│                                        ││    companies only) (you accepted the default)          │
 │                                        ││    Q3 What marks an opportunity as closed-won?         │
 │                                        ││    Opportunity stage = Closed Won (client CLAUDE.md,   │
 │                                        ││    Systems) (the agent's answer)                       │
@@ -120,11 +125,6 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││  your idea, before the plan; the goal, as spec.md      │
 │                                        ││  writes it; the planner's notes on cost (plan.md). To  │
 │                                        ││  read them: gw show acme/la-01 --details               │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │

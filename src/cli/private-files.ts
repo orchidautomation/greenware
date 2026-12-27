@@ -9,7 +9,7 @@ import { FACTORY_GITIGNORE, type Factory } from "../core/factory.ts";
 import { PlayBusyError, withPlayLease } from "../core/lease.ts";
 import type { PlayRef } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
-import { hideFilter, hideQuery } from "../core/kept-filter.ts";
+import { hideFilter, namesLeftOut } from "../core/kept-filter.ts";
 import { GENERATED_VALUE, hexBesideService, hideClay, hideCredentials, hideEvent, hideKeys, hidePeople, hidePrivate } from "../core/private-data.ts";
 import { decided, git } from "./git-asked.ts";
 
@@ -66,7 +66,7 @@ function namesPeople(path: string, text: string): boolean {
   } catch {
     // Read as text, below.
   }
-  if (hideQuery(text) !== hidePeople(text)) return true;
+  if (namesLeftOut(text)) return true;
   return [...text.matchAll(SAID_CONDITION)].some(([, key, operator, said]) => {
     try {
       const condition = { key, operator, value: JSON.parse(said!) as unknown };

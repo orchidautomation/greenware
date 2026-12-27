@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
+import { emailsIn } from "./contact-details.ts";
 import { appendJsonl, nowIso, readFile, removeFile, writeAtomic, writeJson, zodIssues } from "./fsutil.ts";
 import { oneLine } from "./reasons.ts";
 import { ruleExamples } from "./rule-examples.ts";
@@ -242,12 +243,20 @@ export const ProposedStandards = z.object({
   standards: z.array(z.object({ key: Standard.shape.key, rule: z.string().min(1), implementation: z.string().default("") })),
 });
 
+/** No email address is saved in a standard: its files are committed to git, and every stage agent reads them. */
+export const noEmail = (clientId: string, email: string): string =>
+  `"${email}" is an email address, and a client's rules never hold one: their files are committed to git. Reps go on the rep list: gw client reps ${clientId}. To keep people out of every play, put them on a list: gw client suppression ${clientId} <list> --csv <file>`;
+function refuseEmails(clientId: string, text: string, had = ""): void {
+  const found = emailsIn(text).find((x) => !emailsIn(had).includes(x));
+  if (found) throw new FactoryError(noEmail(clientId, found));
+}
+
 /** A rule as a list shows it. One that may hold a password or key is only named: it is in the file. */
 export const shownRule = (rule: string): string => (findSecrets(rule).length ? "(not shown: it looks like it holds a password or key)" : rule);
 
 /**
  * Adopt clients/<id>/standards.proposed.json: each proposal becomes (or updates) a versioned standard. One that looks like
- * it holds a secret stops all of them. A customer profile a person already approved beside the client's wins stays:
+ * it holds a secret or an email address stops all of them. A customer profile a person already approved beside the client's wins stays:
  * research's guess would replace it and cancel the approval.
  */
 export function acceptProposedStandards(f: Factory, clientId: string, by?: string, vouched: Vouched = { goOn: `gw client standards ${clientId} --accept --not-a-secret` }): Standard[] {
@@ -257,6 +266,8 @@ export function acceptProposedStandards(f: Factory, clientId: string, by?: strin
     const proposed = parseClientJson(readFile(p), ProposedStandards, clientId, "standards.proposed.json");
     const inFile = `It is still in that file, where research wrote it, and gw doesn't change it. A person has to edit it out of the file, and replace it in the tool it is for if it is a real one; then accept the standards again.`;
     for (const s of proposed.standards) refuseSecrets(`${s.rule}\n${s.implementation}`, `The proposed ${s.key} (clients/${clientId}/standards.proposed.json)`, { ...vouched, inFile });
+    const mail = proposed.standards.find((s) => emailsIn(`${s.rule}\n${s.implementation}`).length);
+    if (mail) throw new FactoryError(`Nothing was accepted: ${noEmail(clientId, emailsIn(`${mail.rule}\n${mail.implementation}`)[0]!)}. It is in the proposed ${mail.key}: take it out of clients/${clientId}/standards.proposed.json and accept again`);
     // Required here because icp.ts imports this module.
     const { approvedProfile, ICP_STANDARD } = require("./icp.ts") as typeof import("./icp.ts");
     const keep = approvedProfile(f, clientId) ? ICP_STANDARD : null;
@@ -285,7 +296,7 @@ function path(f: Factory, clientId: string): string {
 /** The client's standards, `[]` when it has none. A file that can't be read throws a ClientFileError, never `[]`. */
 export function loadStandards(f: Factory, clientId: string): Standard[] {
   const p = path(f, clientId);
-  return existsSync(p) ? parseClientJson(readFile(p), File, clientId, "standards.json").standards : [];
+  return existsSync(p) ? parseClientJson(withoutCount(readFile(p)), File, clientId, "standards.json").standards : [];
 }
 
 /** The client a play folder (`plays/<client>/<play>`) belongs to, for a message about its snapshot. */
@@ -295,7 +306,7 @@ export const clientOfPlay = (dir: string): string => basename(dirname(resolve(di
 export function standardsIn(dir: string): Standard[] {
   const p = join(dir, ".greenware", "context", "client", "standards.json");
   // The snapshot is a copy: the file to fix is the client's own, which the next run copies again.
-  return existsSync(p) ? parseClientJson(readFileSync(p, "utf8"), File, clientOfPlay(dir), "standards.json").standards : [];
+  return existsSync(p) ? parseClientJson(withoutCount(readFileSync(p, "utf8")), File, clientOfPlay(dir), "standards.json").standards : [];
 }
 
 /** Parse "companies:123=excluded as customer" (repeatable on the CLI). */
@@ -331,7 +342,14 @@ export function parseWriteSwitch(spec: string): WriteSwitch {
 export const ICP_FILTER = "Filter on companies: `";
 /** What a standard already said about applying its rule, kept after the filter. */
 export const ICP_HOW = "Also apply, as set before: ";
-const GENERATED = new RegExp(`^${ICP_FILTER}[^\`]*\`; the same as a query: \`[^\`]*\`\\. [\\d,]+ compan(?:y|ies) on \\d{4}-\\d\\d-\\d\\d\\.\\s*(?:${ICP_HOW})?`);
+const FILTER = `${ICP_FILTER}[^\`]*\`; the same as a query: \`[^\`]*\`\\.`;
+const GENERATED = new RegExp(`^${FILTER}\\s*(?:${ICP_HOW})?`);
+const COUNTED = new RegExp(`(${FILTER}) [\\d,]+ compan(?:y|ies) on \\d{4}-\\d\\d-\\d\\d\\.`, "g");
+/**
+ * A standards file without the number of companies an older gw wrote after the profile's filter. The number is of the Clay
+ * workspace and the day it was counted in, and a rule holds in any (ORCHID-798), so nothing reads it or compares by it.
+ */
+export const withoutCount = (text: string): string => text.replace(COUNTED, "$1");
 /** How a standard says to apply its rule, without the filter gw wrote there. */
 export const howToApply = (implementation: string): string => implementation.replace(GENERATED, "").trim();
 
@@ -370,6 +388,10 @@ export function setStandard(
     const prev = all.find((x) => x.key === s.key);
     const rule = s.rule ?? prev?.rule;
     if (!rule?.trim()) throw new FactoryError(`${s.key} is a new standard: give its rule with --rule "<the rule>"`);
+    // What is there already may stay until somebody writes it anew.
+    if (rule.trim() !== prev?.rule) refuseEmails(clientId, rule);
+    refuseEmails(clientId, s.implementation ?? "", prev?.implementation);
+    refuseEmails(clientId, [...(s.golden ?? []).map((x) => x.expect), ...(s.requiresInput ?? []).flatMap((x) => [x.input, x.matches]), ...(s.precedes ?? []).flatMap((x) => [x.first, x.then])].join("\n"));
     const keep = <T>(given: T[] | undefined, before: T[] | undefined) => (s.clearConstraints ? given : (given ?? before));
     const requiresInput = keep(s.requiresInput, prev?.requiresInput);
     const precedes = keep(s.precedes, prev?.precedes);
