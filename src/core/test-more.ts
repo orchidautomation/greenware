@@ -37,12 +37,11 @@ export function testMore(f: Factory, ref: PlayRef, d: { credits?: number; by?: s
     // Rows a person required count until a report with them was accepted, as after any other ruling.
     const rowIds = found.verifiedReportHash ? [] : found.gateFeedback?.rowIds ?? [];
     const since = last ? last.since : found.gateFeedback?.at;
-    // The retry knows every stop that may not be passed this way.
-    const play = stopped ? resetHeld(f, ref, undefined) : found;
     const by = d.by ?? process.env.USER ?? "human";
     const at = nowIso();
-    appendEvent(f, ref, "note", { testMore: { by, ...(d.credits ? { credits: d.credits } : {}), kept: kept.proven.map((x) => x.id) }, retryFrom: "verify" }, play.stage);
-    const next: PlayState = {
+    const proven = kept.proven.length;
+    // Saved once, with its message: a play cut off between two saves would say it is at a gate it has left, or have no credits.
+    const save = (play: PlayState): PlayState => setStatus(f, {
       ...play,
       stage: "verify",
       ...(d.credits ? { testCredits: [...(play.testCredits ?? []), { credits: d.credits, by, at }] } : {}),
@@ -50,10 +49,12 @@ export function testMore(f: Factory, ref: PlayRef, d: { credits?: number; by?: s
       autoApprove: undefined,
       testedDraft: undefined,
       verifiedReportHash: undefined,
-    };
-    const proven = kept.proven.length;
-    // Saved once, with its message: a play cut off between two saves would say it is at a gate it has left.
-    return setStatus(f, next, "ready", `Testing goes on${d.credits ? ` with ${d.credits} more credits` : ""}: ${proven ? `${proven} check${proven === 1 ? "" : "s"} proven so far ${proven === 1 ? "stays" : "stay"} proven` : "nothing was proven yet"}`);
+    }, "ready", `Testing goes on${d.credits ? ` with ${d.credits} more credits` : ""}: ${proven ? `${proven} check${proven === 1 ? "" : "s"} proven so far ${proven === 1 ? "stays" : "stay"} proven` : "nothing was proven yet"}`);
+    // The retry knows every stop that may not be passed this way.
+    const play = stopped ? resetHeld(f, ref, undefined, undefined, { save }) : save(found);
+    // After the save, so the history never tells of credits the play doesn't have.
+    appendEvent(f, ref, "note", { testMore: { by, ...(d.credits ? { credits: d.credits } : {}), kept: kept.proven.map((x) => x.id) }, retryFrom: "verify" }, found.stage);
+    return play;
   });
 }
 

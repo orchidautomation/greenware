@@ -209,7 +209,7 @@ export const PlayState = z.object({
    * step, its error, and Build's answer when it changed nothing. Gate B says so while plan, step and error are the same (ORCHID-782).
    */
   firstStepSent: z.object({ plan: z.string(), step: z.string(), error: z.string().optional(), answer: z.string().optional() }).optional().catch(undefined),
-  /** Checks that failed in an accepted report and that none has proven since (failed-checks.ts), each with a hash of what the contract asks. */
+  /** Checks that failed in an accepted report and that none has proven on real records since (failed-checks.ts), each with a hash of what the contract asks. Missing: no Verify that records them has started yet. */
   failedChecks: z.array(z.object({ id: z.string(), asks: z.string() })).optional().catch(undefined),
   /** Credits a person let this play's tests use beyond `maxCreditsPerPlay` (`gw test-more --credits`). */
   testCredits: z.array(z.object({ credits: z.number().int().positive(), by: z.string(), at: z.string() })).optional(),
