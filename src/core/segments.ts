@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { notOurs, resourcesNow, saidOfNamed } from "../clay/answers.ts";
 import { CALL_RUNS_MS, clayx, type ClayCallOptions, ClayUnavailableError, definitelyNotAccepted, notFound, pendingCreate, throwIfClayUnavailable } from "../clay/clayx.ts";
-import { canBeMadeBy, confirmable, whyNot } from "../clay/made-by.ts";
+import { canBeMadeBy, confirmable, sinceSent, whyNot } from "../clay/made-by.ts";
 import { addResource, loadResources } from "../clay/resources.ts";
 import { SETTLE_S } from "./draft-lock.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
@@ -173,6 +173,13 @@ function sameFilter(counted: unknown, saved: unknown, entity: keyof typeof FILTE
       (k === "entityType" ? String(v).toUpperCase() === FILTER_ENTITY[entity] : !FILTER_GRAMMAR.has(k)));
 }
 
+/** The filter segment.json has for the audience of that name, and whether one Clay shows is that cut. Null when the play has none of that name. */
+export function segmentFilter(dir: string, name: string): { filter: unknown; same: (saved: unknown) => boolean } | null {
+  if (!existsSync(join(dir, "segment.json"))) return null;
+  const { contract } = readContract(dir);
+  return contract.name === name ? { filter: contract.filter, same: (saved) => sameFilter(contract.filter, saved, contract.entityType) } : null;
+}
+
 function isCountedAudience(saved: z.infer<typeof SavedAudience>, contract: SegmentContract): boolean {
   return saved.name === contract.name && saved.entityType.toLowerCase() === contract.entityType && sameFilter(contract.filter, saved.filter, contract.entityType);
 }
@@ -294,7 +301,7 @@ function createOrFind(
     if (maker && !said) return { audience, by: maker };
     const last = judged.at(-1)?.j;
     const why = notThisPlays(audience.id) ? whyNot({ ...audience, createdAt: null, why: "said not ours" }) : !last ? "there is no record that this play made it"
-      : maker ? whyNot({ ...audience, createdAt: null, why: "may be said not ours" }) : "unread" in last ? last.unread : whyNot(last.found);
+      : maker ? whyNot({ ...audience, createdAt: null, why: "may be said not ours" }) : "unread" in last ? last.unread : `${whyNot(last.found)}${sinceSent(last.found.createdAt, judged.at(-1)!.c.since)}`;
     // Only what a person alone can tell is theirs to say, and only of a create that has no answer yet.
     const ask = notThisPlays(audience.id) ? undefined : judged.filter(({ c, j }) => c.call && "found" in j && (!j.found.why || confirmable(j.found.why)) && (c.cutOff || pendingCreate(options, c.call))).at(-1)?.c.call;
     throw new FactoryError(`${before}An audience named "${contract.name}" (${audience.id}) already exists, and gw doesn't take it for what this play's save made: ${why}. It wasn't changed. ${newName}${ask ? `. If you know that this play's save made it, say so, then approve again: gw client resolve-call ${options.client.id} ${ask} happened --use ${audience.id}` : ""}`);

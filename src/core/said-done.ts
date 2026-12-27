@@ -1,14 +1,18 @@
 import { answersInTheWay, type AnyCall, carryOut, changedSince, contradicted, type Late, lateLine, takenFor, unconfirmed } from "../clay/answers.ts";
 import { askedFor, checkUse, clayReads, lookAtPending, pendingCreate, whatItCreates } from "../clay/clayx.ts";
-import { confirmable, type Found, foundLine, whyNot } from "../clay/made-by.ts";
-import { callName, isRegistered, lookFor, madeBy, recordedBy, saidCalls, type SaidCall, settledAs, type Shown, stillThere, unreadWords } from "../clay/said.ts";
+import { canBeMadeBy, confirmable, type Found, foundLine, sinceSent, whyNot } from "../clay/made-by.ts";
+import { callName, isRegistered, lookFor, madeBy, recordedBy, saidCalls, type SaidCall, sentAt, settledAs, type Shown, stillThere, unreadWords } from "../clay/said.ts";
 import { addResource, type FactoryResource, forgetMadeBy, loadResources, updateResources } from "../clay/resources.ts";
+import { filterDiff, filterLines, sameFilter } from "./audience-filter.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
+import { keyedHash } from "./integrity.ts";
 import { isPublishCall, type LedgerCall, type LedgerResolution, type LedgerStart, readLedger, type ResolutionOutcome, resolveInterruptedCall } from "./ledger.ts";
 import { stageDef } from "./pipeline.ts";
-import { parseRef, refString, savePlay, setStatus } from "./play.ts";
+import { parseRef, playDir, refString, savePlay, setStatus } from "./play.ts";
 import type { Vouched } from "./secrets.ts";
 import type { PlayState } from "./schemas.ts";
+import { segmentFilter } from "./segments.ts";
+import { plannedFilter } from "./setup.ts";
 import { leftOpen, UNSURE } from "./wait-out.ts";
 
 type Unborne = Extract<Shown, { state: "none" | "several" }>;
@@ -205,6 +209,37 @@ function finalNo(f: Factory, clientId: string, c: AnyCall, r: LedgerResolution, 
 }
 
 /**
+ * An audience a person named, against the filter the create asked for: one with another cut would be used for the wrong
+ * records, and archived with the play. The ledger keeps only the hash of that filter, so the filter itself is read in the
+ * play's own file. Throws when it is another one. Returns the audience as a person knows it, with its time against the
+ * call's, and what they have to compare when gw can't.
+ */
+function compareAudience(f: Factory, clientId: string, c: AnyCall & { callId: string }, listed: Found): { line: string; more?: string } {
+  const row = clayReads({ ...asPerson(f, clientId), ...(c.play ? { play: parseRef(c.play) } : {}) }).json(["audiences", "get", listed.id]) as Record<string, unknown> | undefined;
+  const live = row?.filter;
+  if (!row || !live || typeof live !== "object") throw new FactoryError(`Greenware couldn't read the filter of the audience ${listed.id} in Clay, so it can't tell whether that is what the create made. Nothing was recorded; try again when Clay answers.`);
+  // Its own page can say when it was made where the list doesn't.
+  const j = canBeMadeBy({ kind: "audience", row: { ...row, id: listed.id, name: listed.name, createdAt: listed.createdAt ?? row.createdAt }, since: sentAt(c), until: undefined, read: () => undefined });
+  const found = "found" in j ? j.found : listed;
+  const line = `${foundLine(found)}${sinceSent(found.createdAt, sentAt(c))}`;
+  if (found.why === "older") throw new FactoryError(`Clay shows the audience ${line}, and ${whyNot(found)}. Greenware doesn't use it. Nothing was recorded. If the create made nothing: gw client resolve-call ${clientId} ${c.callId} did-not-happen`);
+  const mac = c.inputMacs?.["--filter"];
+  const sent = (filter: unknown) => mac !== undefined && keyedHash(f.root, JSON.stringify(filter)) === mac;
+  if (!c.play || sent(live)) return { line };
+  const ref = parseRef(c.play);
+  const { name } = whatItCreates(c.args)!;
+  const entity = c.args[c.args.indexOf("--entity-type") + 1];
+  const filter = plannedFilter(f, ref, name, entity);
+  const planned = segmentFilter(playDir(f, ref), name) ?? (filter === undefined ? null : { filter, same: (x: unknown) => sameFilter(filter, x) });
+  if (planned?.same(live)) return { line };
+  if (planned) {
+    const whose = mac === undefined || sent(planned.filter) ? "the create asked for" : "the plan has for it now";
+    throw new FactoryError(`Clay shows the audience ${line}, and its filter isn't the one ${whose}. Greenware doesn't use it. The lines with - are in Clay, those with + are what ${whose}:\n${filterDiff(live, planned.filter).join("\n")}\nNothing was recorded. If somebody changed the filter since, change it back in Clay, then run this again. If the create made nothing: gw client resolve-call ${clientId} ${c.callId} did-not-happen`);
+  }
+  return { line, more: ` Greenware no longer has the filter the create asked for, so check that this is it: ${filterLines(live).map((x) => x.trim()).join("; ")}.` };
+}
+
+/**
  * Records what a person found of a call that never answered. For a create that happened, Clay is read at once: the person
  * is told which one Build will use, and only that one is used (`showed`). The ledger is written first, and the registry
  * follows it (answers.ts); the same answer again finishes what a run that was cut off left.
@@ -242,6 +277,8 @@ export function recordAnswer(f: Factory, clientId: string, callId: string, outco
   const looks = c && outcome === "happened" && c.play && c.mode === f.config.clay && builds(c);
   const s: Shown | null = looks ? lookFor(f, c, readsFor(f, c)) : null;
   const uses = confirmed?.found ?? (s?.state === "seen" ? s.found : undefined);
+  const byName = known && o.use && uses && whatItCreates(known.args)?.kind === "audience";
+  const named = byName ? compareAudience(f, clientId, { ...known, callId }, uses) : undefined;
   const shown = outcome === "did-not-happen" && known && !taken ? shownNow(f, clientId, { ...known, callId }) : [];
   const not = shown && known && whatItCreates(known.args) && (outcome === "did-not-happen" || uses)
     ? [...new Set([...(prior?.not ?? []), prior?.use, prior?.showed, taken?.id, ...shown])].filter((id): id is string => !!id && id !== uses?.id) : undefined;
@@ -259,21 +296,21 @@ export function recordAnswer(f: Factory, clientId: string, callId: string, outco
     if (!(e instanceof FactoryError)) throw e;
     throw new FactoryError(`Your answer is recorded in the ledger. ${e.message} gw follows the answer before it changes anything else for this client; to finish it now, run the same command again.`);
   }
-  const tells = confirmed && pending && c ? useTold(clientId, callId, pending.kind, foundLine(confirmed.found))
+  const tells = confirmed && pending && c ? useTold(clientId, callId, pending.kind, named?.line ?? foundLine(confirmed.found), named?.more)
     : kept ? useTold(clientId, callId, kept.kind, `${JSON.stringify(kept.name)} (${kept.id})`)
     : taken && c && outcome === "did-not-happen" ? `Greenware no longer counts the ${taken.kind} ${taken.id} as this play's, and leaves it as it is. This answer is final`
     : !c || !s ? undefined
-    : uses ? buildUses(clientId, c, foundLine(uses))
+    : uses ? buildUses(clientId, c, named?.line ?? foundLine(uses), named?.more)
     : s.state === "none" || s.state === "several" ? `${shownWords(s)}. ${again(clientId, c, s)}`
     : s.state === "unread" ? s.refused ? `${unreadWords(s)} Then gw retry ${c.play} looks before Build starts` : `Greenware couldn't look up what it made: ${s.why}. gw retry ${c.play} looks again before Build starts`
     : undefined;
   return { call, second: second && { by: second.by.by, on: second.by.ts.slice(0, 10), words: second.words }, ...(uses ? { uses } : {}), ...(tells ? { tells } : {}) };
 }
 
-const useTold = (clientId: string, callId: string, kind: string, line: string): string =>
-  `Greenware will use the ${kind} ${line}. If that isn't what the create made, you can correct it until something in Clay is changed with it: gw client resolve-call ${clientId} ${callId} did-not-happen, or for another one gw client resolve-call ${clientId} ${callId} happened --use "<the id of the one it made>"`;
-const buildUses = (clientId: string, c: SaidCall, line: string): string =>
-  `Build will use ${line}. If that isn't what the call made, you can correct it until Build has changed something in Clay with it: ${didNot(clientId, c)}, or for another one ${useCommand(clientId, c)}`;
+const useTold = (clientId: string, callId: string, kind: string, line: string, more = ""): string =>
+  `Greenware will use the ${kind} ${line}.${more} If that isn't what the create made, you can correct it until something in Clay is changed with it: gw client resolve-call ${clientId} ${callId} did-not-happen, or for another one gw client resolve-call ${clientId} ${callId} happened --use "<the id of the one it made>"`;
+const buildUses = (clientId: string, c: SaidCall, line: string, more = ""): string =>
+  `Build will use ${line}.${more} If that isn't what the call made, you can correct it until Build has changed something in Clay with it: ${didNot(clientId, c)}, or for another one ${useCommand(clientId, c)}`;
 
 /**
  * The same answer again: nothing is added to the ledger, and the registry follows it by now. Null for a create of Build's

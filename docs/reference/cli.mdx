@@ -673,7 +673,7 @@ Records what a Clay call that never answered did, once you have checked Clay. A 
 
 The answer also decides what the stage does when it starts again. A call that `happened` is never sent again by itself. For a workflow or an audience it created, `gw` reads Clay as you answer and prints the one Build will use, with its name, id, when it was created and whether it is published. An id in the note (`--note 'It is wf_abc123'`) picks one of several. Greenware never uses one that was there before the call, one with another name than the call asked for, or a workflow that is published. It asks when Clay doesn't say, and when Clay made it more than two minutes after the call had ended. You confirm that one with `--use <id>`, which `gw` prints once it has shown it to you. `--use` also confirms a field, a signal, a schedule, an alert or a routine, and what a create made that was cut off when `gw` was killed.
 
-`--use` reads that id in Clay before anything is recorded, and prints its name, what it is and its state there. With another name, of another kind, or when Clay can't be read, it exits `1` and records nothing:
+`--use` reads that id in Clay before anything is recorded, and prints its name, what it is and its state there, and for an audience how long after the call it was made. With another name, of another kind, [an audience with another filter](/reference/troubleshooting#an-earlier-create--timed-out-or-answered-unreadably) than the create asked for, or when Clay can't be read, it exits `1` and records nothing:
 
 ```text
 $ gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a happened --use td_abc123

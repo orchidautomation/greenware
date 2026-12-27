@@ -3,7 +3,7 @@
  * and a command that works, and a damaged approval never counts as one (ORCHID-795).
  */
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runDoctor } from "../src/cli/doctor.ts";
@@ -292,6 +292,128 @@ for (const command of ["gw retry acme/la-01", "gw run acme/la-01"]) {
     if (command.startsWith("gw retry")) expect(said).toContain("Put back prereqs.json, golive.md as Gate A approved them");
   });
 }
+
+const asUser = process.getuid?.() === 0 ? test.skip : test;
+const aside = () => putBack().flatMap((x) => x.kept).map(at);
+
+asUser("a file gw has no permission to read is moved aside as it is, and said, by gw retry and by a run that was cut off", async () => {
+  for (const status of ["blocked", "ready"] as const) {
+    await published({ stage: "document", status, ...(status === "ready" ? { statusMessage: "Interrupted: gw was stopped" } : {}) });
+    const whole = readFileSync(at("plan.md"), "utf8");
+    writeFileSync(at("plan.md"), `${whole}A line of mine\n`);
+    chmodSync(at("plan.md"), 0o000);
+    const { code, said } = await paste("gw retry acme/la-01");
+    expect([code, readFileSync(at("plan.md"), "utf8")]).toEqual([0, whole]);
+    expect(said).toContain("Put back plan.md as Gate A approved it, from the copy kept then. What was there is in .greenware/approved/replaced/");
+    expect(aside()).toHaveLength(1);
+    chmodSync(aside()[0]!, 0o600);
+    expect(readFileSync(aside()[0]!, "utf8")).toBe(`${whole}A line of mine\n`);
+    t.cleanup();
+  }
+});
+
+test("a file that isn't UTF-8 keeps its own bytes when it is moved aside", async () => {
+  await published();
+  const whole = readFileSync(at("spec.md"));
+  const latin = Buffer.concat([whole, Buffer.from("Caf\u00e9\n", "latin1")]);
+  writeFileSync(at("spec.md"), latin);
+  expect((await paste("gw retry acme/la-01")).code).toBe(0);
+  expect(readFileSync(at("spec.md")).equals(whole)).toBe(true);
+  expect(readFileSync(aside()[0]!).equals(latin)).toBe(true);
+});
+
+for (const file of ["plan.md", "contract.json", "prereqs.json", "golive.md"]) {
+  test(`a folder where ${file} should be is moved aside with what is in it, and the play finishes`, async () => {
+    await published();
+    const whole = readFileSync(at(file), "utf8");
+    rmSync(at(file));
+    mkdirSync(at(file));
+    writeFileSync(join(at(file), "mine.txt"), "mine");
+    const { code, said } = await paste("gw retry acme/la-01");
+    expect(said).not.toContain("internal error");
+    expect(said).toContain(`Put back ${file} as Gate A approved it`);
+    expect([code, readFileSync(at(file), "utf8")]).toEqual([0, whole]);
+    expect(readFileSync(join(aside()[0]!, "mine.txt"), "utf8")).toBe("mine");
+  });
+}
+
+test("a move aside that fails stops the play with the reason, and nothing is put back", async () => {
+  await published();
+  // A file where the folder for them should be.
+  writeFileSync(at(".greenware/approved/replaced"), "");
+  cut(at("prereqs.json"));
+  rmSync(at("golive.md"));
+  const left = readFileSync(at("prereqs.json"), "utf8");
+  for (const command of ["gw retry acme/la-01", "gw run acme/la-01"]) {
+    if (command.startsWith("gw run")) savePlay(t.f, { ...loadPlay(t.f, ref), status: "ready" });
+    const { code, said } = await paste(command);
+    expect(code).not.toBe(0);
+    expect(said.replace(/\s+/g, " ")).toMatch(/Greenware couldn't put back prereqs\.json, golive\.md as Gate A approved them: E\w+/);
+    expect([readFileSync(at("prereqs.json"), "utf8"), existsSync(at("golive.md")), putBack()]).toEqual([left, false, []]);
+  }
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "document", status: "blocked" });
+  expect(loadPlay(t.f, ref).statusMessage).toContain("Nothing was changed. Make sure your user may write in plays/acme/la-01 and in .greenware/approved there, or restore the damaged file from git or a backup, then gw retry acme/la-01");
+  rmSync(at(".greenware/approved/replaced"));
+  expect((await paste("gw retry acme/la-01")).code).toBe(0);
+});
+
+asUser("the second of two moves fails: the first file is back where it was", async () => {
+  await published();
+  cut(at("plan.md"));
+  const left = readFileSync(at("plan.md"), "utf8");
+  // A folder its owner may not write in can't be moved to another one.
+  rmSync(at("prereqs.json"));
+  mkdirSync(at("prereqs.json"));
+  chmodSync(at("prereqs.json"), 0o500);
+  const { code, said } = await paste("gw retry acme/la-01");
+  chmodSync(at("prereqs.json"), 0o700);
+  expect(code).not.toBe(0);
+  expect(said).toContain("Nothing was changed.");
+  expect([readFileSync(at("plan.md"), "utf8"), readdirSync(at("prereqs.json")), readdirSync(at(".greenware/approved/replaced")), putBack()]).toEqual([left, [], [], []]);
+});
+
+test("a contract is put back only with verdicts gw accepted: a changed report never makes a failed check a passed one", async () => {
+  await published();
+  cut(at("contract.json"));
+  const report = readFileSync(at("verification.json"), "utf8");
+  const left = readFileSync(at("contract.json"), "utf8");
+  const v = JSON.parse(report);
+  v.verdicts[0].evidence += " (changed)";
+  writeFileSync(at("verification.json"), JSON.stringify(v, null, 2));
+  const { code, said } = await paste("gw retry acme/la-01");
+  expect(code).not.toBe(0);
+  expect(said.replace(/\s+/g, " ")).toContain("Verify's verdicts can't be told: verification.json or snapshot.json is damaged, or changed since gw accepted the report. Nothing was changed.");
+  expect([readFileSync(at("contract.json"), "utf8"), putBack()]).toEqual([left, []]);
+  // Gate B's approval covers the report too, as for a play whose own record of it is gone.
+  writeFileSync(at("verification.json"), report);
+  savePlay(t.f, { ...loadPlay(t.f, ref), verifiedReportHash: undefined });
+  expect((await paste("gw retry acme/la-01")).code).toBe(0);
+  expect(putBack().map((x) => x.files)).toEqual([["contract.json"]]);
+});
+
+test("a contract that comes back with another play or other answers than the one that was there names them", async () => {
+  await published();
+  const c = JSON.parse(readFileSync(at("contract.json"), "utf8"));
+  const { id } = c.assertions[0];
+  writeFileSync(at("contract.json"), JSON.stringify({ ...c, play: "acme/other", assertions: [{ ...c.assertions[0], statement: "Another check", answers: ["Q9"] }, ...c.assertions.slice(1)] }));
+  const { code, said } = await paste("gw retry acme/la-01");
+  expect(code).toBe(0);
+  expect(said).toContain(`In contract.json this changed with it: play (it said "acme/other", and now "${c.play}"); answers of ${id} (it said Q9, and now ${c.assertions[0].answers?.join(", ") ?? "none"}).`);
+});
+
+test("gw run says which edited file it replaced and where the old one is, also one a run that was killed had moved", async () => {
+  await published({ stage: "document", status: "ready" });
+  writeFileSync(at("plan.md"), `${readFileSync(at("plan.md"), "utf8")}Edited.\n`);
+  // Killed after the move, before the file was written again.
+  mkdirSync(at(".greenware/approved/replaced"), { recursive: true });
+  writeFileSync(at(".greenware/approved/replaced/2026-01-01T00-00-00-000Z-spec.md"), "mine");
+  rmSync(at("spec.md"));
+  const { code, said } = await paste("gw run acme/la-01");
+  expect(code).toBe(0);
+  expect(said).toMatch(/acme\/la-01: Put back spec\.md, plan\.md as Gate A approved them, from the copy kept then\. What was there is in .*replaced\/2026-01-01T00-00-00-000Z-spec\.md.*-plan\.md in the play's folder/);
+  expect(readFileSync(aside().find((x) => x.endsWith("-plan.md"))!, "utf8")).toEndWith("Edited.\n");
+  expect(readdirSync(at(".greenware/approved")).sort()).toEqual(["A.json", "replaced"]);
+});
 
 test("the copy of what Gate A approved is used only when it is exactly that, and only for a published play", async () => {
   for (const spoil of [

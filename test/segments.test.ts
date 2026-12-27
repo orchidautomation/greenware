@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { filterLines } from "../src/core/audience-filter.ts";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ClayUnavailableError, clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
@@ -629,6 +630,47 @@ test("a create cut off with gw: --use never takes an audience it can't have made
   expect(() => answer("call-500--320", "happened", "audseg_lost")).toThrow(/it belongs to something else Greenware made/);
   expect(ledger()).toEqual([]);
   expect(registered()).toEqual([["audseg_lost", undefined, false]]);
+});
+
+test("a create cut off with gw: --use refuses an audience with another filter than the create asked for, shows both, and records nothing", () => {
+  fake(lostCreate(5, "other"));
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  createCutShort(500, -320);
+  madeAt(490);
+  const ledger = () => readFileSync(join(clientDir(t.f, ref.client), "ledger.jsonl"), "utf8").includes('"resolved"');
+  let said = "";
+  try {
+    answer("call-500--320", "happened", "audseg_lost");
+  } catch (e) {
+    said = (e as Error).message;
+  }
+  expect(said).toMatch(/\(audseg_lost\), created .* UTC, 10 seconds after the call was sent, and its filter isn't the one the create asked for\. Greenware doesn't use it\./);
+  expect(said).toMatch(/\n {2}- any of:\n/);
+  for (const line of filterLines(contract.filter)) expect(said).toContain(`  + ${line}`);
+  expect(said).toContain("Nothing was recorded.");
+  expect([ledger(), registered()]).toEqual([false, []]);
+  savePlay(t.f, { ...loadPlay(t.f, ref), status: "stopped" });
+  expect(retirePlay(t.f, ref, false).join("\n")).not.toContain("Archive audience");
+  // Nor when Clay doesn't show the filter.
+  fake(lostCreate(5, "exact").replace('"audiences get")', '"audiences get") echo "{}"; exit 0;;\n"audiences got")'));
+  expect(() => answer("call-500--320", "happened", "audseg_lost")).toThrow(/couldn't read the filter of the audience audseg_lost in Clay.*Nothing was recorded/);
+  expect([ledger(), registered()]).toEqual([false, []]);
+});
+
+test("what --use takes is told with how long after the call it was made, and with its filter when gw can't compare that", () => {
+  fake(lostCreate(5, "exact"));
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  createCutShort(500, -320);
+  madeAt(-100);
+  claimLeft();
+  expect(() => saveSegment(t.f, ref, undefined, 0)).toThrow(/it was created after this call had ended, 10 minutes after the call was sent\. /);
+  // The segment has another name now, so what the create asked for is nowhere.
+  const path = join(dir, "segment.json");
+  const before = readFileSync(path, "utf8");
+  writeFileSync(path, before.replace(contract.name, "[GREENWARE] Renamed"));
+  expect(answer("call-500--320", "happened", "audseg_lost").tells).toMatch(/\(audseg_lost\), created .* UTC, 10 minutes after the call was sent\. Greenware no longer has the filter the create asked for, so check that this is it: \S/);
 });
 
 test("a person named the audience the create made: another one of that name and filter is never used, and a changed one neither", () => {

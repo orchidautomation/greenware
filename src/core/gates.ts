@@ -111,8 +111,9 @@ export interface GateFingerprint {
   files: Record<string, string>;
 }
 
-/** `dir`: where the play's files are read, for a set of them that isn't in its folder yet (approved-files.ts). */
-export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = false, dir = playDir(f, ref)): GateFingerprint {
+/** `instead`: what counts as the content of some of the play's files, for a set of them that isn't in its folder yet (approved-files.ts). */
+export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = false, instead: Record<string, string> = {}): GateFingerprint {
+  const dir = playDir(f, ref);
   const { deliverable, planAsks } = loadPlay(f, ref);
   const files: Record<string, string> = {};
   const parts = gateArtifacts(deliverable, gate).flatMap((entry) => {
@@ -120,7 +121,7 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
     const optional = entry.endsWith("?");
     const file = optional ? entry.slice(0, -1) : entry;
     const p = join(dir, file);
-    if (!existsSync(p)) {
+    if (instead[file] === undefined && !existsSync(p)) {
       if (optional) return [];
       if (rejecting && deliverable !== "workflow") {
         files[file] = "missing";
@@ -128,7 +129,7 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
       }
       throw new FactoryError(`Cannot hash gate ${gate}: ${file} is missing`);
     }
-    const text = readFileSync(p, "utf8");
+    const text = instead[file] ?? readFileSync(p, "utf8");
     // The contract's definitions are what Gate A approves; verdicts written later by the engine are not.
     const part = file === "contract.json" ? `${file}\n${contractDefinitions(text)}` : `${file}\n${text}`;
     files[file] = sha256([part]);
@@ -148,7 +149,7 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
     parts.push(`${PLANNER_FILE}\n${planAsks.aside}`);
   }
   // So are the Clarify answers its decisions name: Gate A shows them, and one the plan keeps isn't asked again.
-  const basis = gate === "A" ? clarifyBasis(dir, deliverable) : null;
+  const basis = gate === "A" ? clarifyBasis(dir, deliverable, instead) : null;
   if (basis) {
     files["questions.json"] = sha256([basis]);
     parts.push(`clarify\n${basis}`);
@@ -188,8 +189,8 @@ function fieldMapChanges(f: Factory, ref: PlayRef): { changed: string[]; problem
   return { changed: [...new Set([...before.keys(), ...after.keys()])].filter((c) => before.get(c) !== after.get(c)).sort(), problem: null };
 }
 
-export function gateHash(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = false, dir?: string): string {
-  return gateFingerprint(f, ref, gate, rejecting, dir).hash;
+export function gateHash(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = false, instead?: Record<string, string>): string {
+  return gateFingerprint(f, ref, gate, rejecting, instead).hash;
 }
 
 /**
