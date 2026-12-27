@@ -3448,7 +3448,7 @@ export function correctReading(f: Factory, ref: PlayRef, correction: string, vou
     // Binding like every answer in questions.json: Research, Spec and Plan obey it.
     addReadingQuestion(f, ref, text);
     if (atGateA) {
-      decideGateLocked(f, ref, { gate: "A", decision: "rejected", to: "decompose", comment: `Reading correction: ${text}`, readFrom: { print: questionsPrint(loadQuestions(f, ref)), named: true } });
+      decideGateLocked(f, ref, { gate: "A", decision: "rejected", to: "decompose", comment: `Reading correction: ${text}`, readFrom: { print: questionsPrint(loadQuestions(f, ref)), named: true }, vouched });
       return;
     }
     const dir = playDir(f, ref);
