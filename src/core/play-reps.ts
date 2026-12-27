@@ -7,7 +7,8 @@ import { loadClient, type Factory, FactoryError } from "./factory.ts";
 import { writeArtifact } from "./artifacts.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
-import { type Before, gitSays, keepOutOfGit, keptOutOfGit, neverInGit, SCREEN_WAIT, takeOff, writtenSince } from "./kept-out.ts";
+import { BUILT_GRAPH } from "./built-graph.ts";
+import { type Before, beforeRun, gitSays, keepOutOfGit, keptOutOfGit, neverInGit, SCREEN_WAIT, takeOff, writtenSince } from "./kept-out.ts";
 import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, SETTINGS_NODE } from "./open-settings.ts";
 import { type GraphEdge, nodeKind, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import { appendEvent, listPlays, type PlayRef, playDir, readEvents, refString } from "./play.ts";
@@ -117,16 +118,31 @@ export function keepRepsOut(f: Factory, play: PlayState, before: Before, from?: 
     const dir = playDir(f, play);
     takeOffNeeded(f, play);
     const needed = neededFiles(play.deliverable);
-    const written = writtenSince(dir, before, from).filter((x) => !isTheirs(x) && !needed.has(x));
-    const naming = written.filter((x) => wordsIn(dir, x, list).length);
-    const { anyway } = gitSays(dir, naming);
-    const out = naming.filter((x) => !anyway.has(x));
-    keepOutOfGit(dir, before, [...written, ...needed], out);
-    // The log is committed: it says which files, never whom they name.
-    if (out.length) appendEvent(f, play, "note", { message: `Greenware keeps ${out.join(", ")} out of git: ${out.length === 1 ? "it names" : "they name"} the client's reps` }, play.stage);
+    listNaming(f, play, before, writtenSince(dir, before, from).filter((x) => !isTheirs(x) && !needed.has(x)), [...needed], list);
   } catch (e) {
     appendEvent(f, play, "note", { message: `Greenware couldn't look for reps' names in what this stage wrote: ${(e as Error).message}` }, play.stage);
   }
+}
+
+/** The same for the record of what was built, which gw writes itself, after keepRepsOut looked. A factory's .gitignore lets that one in by name, and a line in the play's own folder still keeps it out. */
+export function keepGraphOut(f: Factory, play: PlayState): void {
+  try {
+    const list = usesReps(f, play) ? readable(f, play.client) : null;
+    if (list && typeof list !== "string") listNaming(f, play, beforeRun(playDir(f, play)), [BUILT_GRAPH], [], list);
+  } catch (e) {
+    appendEvent(f, play, "note", { message: `Greenware couldn't look for reps' names in ${BUILT_GRAPH}: ${(e as Error).message}` }, play.stage);
+  }
+}
+
+/** Of the files just written, the ones that name a rep go on the list of what stays out of git; the others, and `free`, come off it. */
+function listNaming(f: Factory, play: PlayState, before: Before, written: readonly string[], free: readonly string[], list: RepsRecord): void {
+  const dir = playDir(f, play);
+  const naming = written.filter((x) => wordsIn(dir, x, list).length);
+  const { anyway } = gitSays(dir, naming);
+  const out = naming.filter((x) => !anyway.has(x));
+  keepOutOfGit(dir, before, [...written, ...free], out);
+  // The log is committed: it says which files, never whom they name.
+  if (out.length) appendEvent(f, play, "note", { message: `Greenware keeps ${out.join(", ")} out of git: ${out.length === 1 ? "it names" : "they name"} the client's reps` }, play.stage);
 }
 
 /**

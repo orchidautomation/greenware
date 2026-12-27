@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { clientReps, renderReps } from "../src/cli/client-reps.ts";
 import { addClient, clientDir, type Factory, FACTORY_GITIGNORE, loadClient, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
+import { writeBuiltGraph } from "../src/core/built-graph.ts";
 import { draftDrift } from "../src/core/freeze.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
@@ -14,7 +15,7 @@ import { askLines, gateAList } from "../src/core/gate-asks.ts";
 import { decisionErrors } from "../src/core/gate-decisions.ts";
 import { approvalWords, approveWith, decideGate, gateReview, holdRulings, gateArtifacts, holdWords, loadApproval, reopenGate, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
 import { appendEvent, createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
-import { askForReps, nothingHandedOff, readRepAnswer, repsUnread, repsChangedLine, repsDecision, repsGraphErrors, keepRepsOut, keptRepsLine, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION, noteHandoffs, takeOffNeeded, whoGotRows } from "../src/core/play-reps.ts";
+import { askForReps, nothingHandedOff, keepGraphOut, readRepAnswer, repsUnread, repsChangedLine, repsDecision, repsGraphErrors, keepRepsOut, keptRepsLine, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION, noteHandoffs, takeOffNeeded, whoGotRows } from "../src/core/play-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { scrubTerms } from "../src/core/promote.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -527,6 +528,24 @@ test("a file an agent wrote that names a rep stays out of git, and the play goes
   expect(keptOutOfGit(dir())).not.toContain("build/will.md");
   git("add", "-f", "plays/acme/p-01/build/who.json");
   expect(keptRepsLine(t.f, done)).toContain(`Git has build/who.json already, so it is still in the repository, on GitHub too if it was pushed. Taking it out deletes the copy on disk at the next pull, on this computer too once the commit is merged. Copy the file first, then run: git -C "${dir()}" rm --cached -- "build/who.json"`);
+});
+
+test("the record of what was built stays out of git while it names a rep, though the factory's .gitignore lets it in by name", () => {
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  git("init", "-q", ".");
+  writeFileSync(join(t.f.root, ".gitignore"), FACTORY_GITIGNORE);
+  const play = loadPlay(t.f, REF);
+  const inGit = () => { git("add", "-A"); return git("ls-files").includes("plays/acme/p-01/build/graph.json"); };
+  const built = (description: string) => {
+    writeBuiltGraph(t.f, REF, { workflowId: "wf_1", snapshotId: "snap_1" }, { nodes: [{ id: "wfn_1", name: "Ask", description }] });
+    keepGraphOut(t.f, play);
+  };
+  built(`Rows of ${RILEY} go to Riley Novak`);
+  expect([keptOutOfGit(dir()), inGit()]).toEqual([["build/graph.json"], false]);
+  expect(keptRepsLine(t.f, play)).toContain(`build/graph.json ("Riley Novak" beside owner ${RILEY})`);
+  // Written again without the name, it is in.
+  built("Rows go to their owner");
+  expect([keptOutOfGit(dir()), inGit(), keptRepsLine(t.f, play)]).toEqual([[], true, null]);
 });
 
 test("a file that the factory's own rules keep out of git gets no line and no word, unless git has it already", async () => {
