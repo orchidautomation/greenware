@@ -1214,7 +1214,7 @@ The play was opened in a new tab, and the Claude of a stage that had stopped is 
 
 ### "its window in Herdr is paused, so nothing runs it"
 
-The process that runs the play is there but paused, by `kill -STOP` for example, so no stage starts. Ctrl+Z doesn't do this in a play's window. Type `fg` in that window to go on, or run `gw herdr open <client>/<play>`: the play goes on in a new tab, and the paused window stops by itself once it wakes up. A window paused in the middle of a stage still holds that stage: use `fg`, or `gw stop <client>/<play> --force --comment "<why>"` and then `gw retry <client>/<play>`.
+The process that runs the play is there but paused, by `kill -STOP` for example, so no stage starts. Ctrl+Z doesn't do this in a play's window. `gw show` marks the command that goes on with `goes on in a new tab: its window is paused`. Type `fg` in that window to go on, or run `gw herdr open <client>/<play>`: the play goes on in a new tab, and the paused window stops by itself once it wakes up. A window paused in the middle of a stage still holds that stage: use `fg`, or `gw stop <client>/<play> --force --comment "<why>"` and then `gw retry <client>/<play>`.
 
 ### "Closed a finished stage's pane. You had typed something there and not sent it"
 
@@ -1223,6 +1223,20 @@ The stage finished while your words were still in its Claude's box. The agent en
 ### "Left a finished stage's pane open: Greenware can't read all of what stands in Claude's box there"
 
 You had typed or pasted something for a stage and not sent it, and the stage finished. Greenware closes such a pane only when it can keep your words. It can't when you pasted (the box shows only `[Pasted text #1 +59 lines]`), when your text is taller than the pane, or when a menu or question covers the box. The stage is finished and the play goes on. The pane is yours now, and its title says what may be in it: `yours, unsent paste · …`, `yours, unsent draft · …`, `yours, maybe unsent text · …` or `yours, open question · …`. Copy your text, then close the pane. Don't send it there: that Claude could still change the play's files.
+
+### "The Claude in the pane left open is still working, and can change this play's files"
+
+A stage was over while its Claude still worked, and Greenware left its pane open because something you typed may be in it. Greenware pressed Esc there once and looked again a few seconds later: it was still working. That happens when Esc only closed something (the `@` file list, the Ctrl+R search), or when a message you had queued was sent after it. What that Claude writes now can end up in the play's files, so stop it before you review a gate:
+
+1. Click into the pane. Its title starts with `yours`.
+2. Press Esc once, wait a few seconds, and press it again if it still works. Two in a row can clear your draft, which is why Greenware presses it only once.
+3. Copy what you had typed, then close the pane.
+
+After Esc, Claude can put the stage's instructions back in its box. Don't press Enter then: that starts the old work again.
+
+### "Stopped the Claude in the pane left open"
+
+The same, but one Esc was enough: that Claude has stopped. If its box shows the stage's instructions, don't press Enter there, because that starts the old work again. Copy what you had typed, then close the pane.
 
 ### "Left a finished stage's pane open: a draft of yours is stashed there"
 

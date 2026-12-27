@@ -15,7 +15,7 @@ import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts
 import { currentRulings } from "../core/rulings.ts";
 import { isHeld } from "../core/hold.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
-import { type Next, nextStep } from "../core/next.ts";
+import { type Next, nextStep, WINDOW_PAUSED } from "../core/next.ts";
 import { playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { owedTodos } from "../core/owed.ts";
@@ -379,7 +379,7 @@ export function humanNext(play: PlayState, n: Next, view: "board" | "show" = "sh
   const hint: Record<string, string> = {
     run: "starts it in the background",
     wait: "still running",
-    open_tab: n.reason.startsWith("it hasn't started") ? "starts it: nothing is running it" : "its Herdr tab runs it",
+    open_tab: n.reason.startsWith("it hasn't started") ? "starts it: nothing is running it" : n.reason.startsWith(WINDOW_PAUSED) ? "goes on in a new tab: its window is paused" : "its Herdr tab runs it",
     attend: "its agent needs you",
     answer: "answer its questions",
     supply_list: "save the suppression list it needs",

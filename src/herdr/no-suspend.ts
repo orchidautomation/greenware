@@ -1,25 +1,26 @@
-import { spawnSync } from "node:child_process";
-import { isatty } from "node:tty";
+import { spawn } from "node:child_process";
 
-/** Run a stty line on this process's terminal. Not stopped itself, also where a window runs in the background of its shell. */
-function stty(line: string): string | null {
-  const r = spawnSync("sh", ["-c", `trap '' TTOU TSTP; ${line}`], { cwd: "/", stdio: ["inherit", "pipe", "ignore"], encoding: "utf8", timeout: 5000 });
-  return r.status === 0 ? r.stdout.trim() : null;
-}
+/**
+ * Sends SIGCONT to its own process group each time the terminal pauses it, until its input ends. `wait` and not `read`:
+ * only that runs a trap right away in every sh (macOS has bash 3.2). Ctrl-C and a closed terminal are gw's to act on.
+ */
+const GO_ON = `trap '' INT QUIT TERM HUP; trap 'kill -CONT 0' TSTP; exec 3<&0; cat <&3 >/dev/null & while kill -0 $! 2>/dev/null; do wait $!; done`;
 
 /**
  * Keep Ctrl-Z from pausing a window that drives a play (ORCHID-781): nothing would run the play, with nobody to say so. The
- * key is off in its terminal while the window runs. A handler alone isn't enough: the terminal pauses every process in the
- * window, and gw would wait forever for a `herdr` it had just asked something. The handler is for a pause that comes
- * another way. Returns what gives the key back; a shell whose program was killed does that itself.
+ * terminal pauses every process in the window. With a handler gw itself goes on, but one it started doesn't, and gw would
+ * wait forever for a `herdr` it had just asked something. So a small helper in the same window lets them all go on, also
+ * while gw waits. It ends with gw, however gw ends (its input closes), and the terminal's settings are never touched: a
+ * shell gets back what it had, also after `kill -9`. Returns what ends it.
  */
 export function noSuspend(): () => void {
   const goOn = () => void process.kill(0, "SIGCONT");
   process.on("SIGTSTP", goOn);
-  // Ctrl-Y too, where the terminal has it (macOS).
-  const was = isatty(0) ? stty("stty -g && stty susp undef && { stty dsusp undef 2>/dev/null || :; }") : null;
+  const helper = spawn("sh", ["-c", GO_ON], { cwd: "/", stdio: ["pipe", "ignore", "ignore"] });
+  helper.on("error", () => {}); // no sh: gw's own handler is there
+  helper.unref();
   return () => {
     process.off("SIGTSTP", goOn);
-    if (was && /^[\w:=,-]+$/.test(was)) stty(`stty '${was}'`);
+    helper.stdin?.destroy();
   };
 }

@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, setSystemTi
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
+import { canFollow } from "../src/core/comments.ts";
 import { listInbox } from "../src/core/inbox.ts";
-import { acquireLease, claimDriver, driverOf, driverPaused, liveRuns } from "../src/core/lease.ts";
+import { acquireLease, claimDriver, driverOf, liveRuns, pausedDriver } from "../src/core/lease.ts";
 import { nextStep } from "../src/core/next.ts";
 import { paneTextDir, saveUnsent } from "../src/core/pane-text.ts";
 import { appendEvent, createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
@@ -21,10 +22,11 @@ import { ensureMaestro, maestroArgs, maestroName } from "../src/herdr/maestro.ts
 import { readMaestroRecord, writeMaestroRecord } from "../src/herdr/maestro-settings.ts";
 import { AGENT_LINE, backAtPrompt, bareShell, launchEnded, onlyPrompt, onlyShell, paneShell, paneUse, typedSince, untouchedAtPrompt } from "../src/herdr/pane-use.ts";
 import { ChromeReporter } from "../src/herdr/reporter.ts";
-import { commandLines, renderPlay, runWatch } from "../src/herdr/watch.ts";
+import { activitySentence, commandLines, renderPlay, runWatch } from "../src/herdr/watch.ts";
 import { HerdrRunner } from "../src/runner/herdr.ts";
 import type { StageContext, StageRunResult } from "../src/runner/types.ts";
 import { renderBoard } from "../src/cli/board.ts";
+import { humanNext } from "../src/cli/views.ts";
 import { loadBoard } from "../src/tui/model.ts";
 import { nowLines } from "../src/tui/now.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -748,16 +750,25 @@ await Bun.sleep(120_000);`;
     expect(ensurePlayTab(t.f, herdr(), ref, 1).herdr.viewerPaneId).toBe(first.viewerPaneId!);
     process.kill(driver.pid, "SIGSTOP");
     await until(() => driverOf(t.f, ref) === null);
-    expect(driverPaused(t.f, ref)).toBe(true);
+    expect(pausedDriver(t.f, ref)).not.toBeNull();
     t.f.config.runner = "herdr";
     expect(nextStep(t.f, loadPlay(t.f, ref))).toMatchObject({ command: "gw herdr open acme/p-01", reason: expect.stringContaining("its window in Herdr is paused, so nothing runs it: fg in that window goes on") });
+    expect(humanNext(loadPlay(t.f, ref), nextStep(t.f, loadPlay(t.f, ref)))).toEqual({ command: "gw herdr open acme/p-01", hint: "goes on in a new tab: its window is paused" });
+    expect(canFollow("gw herdr open acme/p-01", "goes on in a new tab: its window is paused")).toBe(true);
     t.f.config.runner = "headless";
-    expect(ensurePlayTab(t.f, herdr(), ref, 1).herdr.viewerPaneId).not.toBe(first.viewerPaneId!);
+    const second = ensurePlayTab(t.f, herdr(), ref, 1).herdr.viewerPaneId!;
+    expect(second).not.toBe(first.viewerPaneId!);
+    // While the new tab's shell reads its start-up files, and until its window has taken the play over, that tab is used.
+    for (const there of [["nvm", "use"], ["bash", "-i"], ["bun", "watch", "acme/p-01", "--drive"]]) {
+      script({ foreground: { [second]: [there] } });
+      expect([there[0], ensurePlayTab(t.f, herdr(), ref, 1).herdr.viewerPaneId]).toEqual([there[0], second]);
+    }
+    expect(of("tab", "create")).toHaveLength(2);
     const mine = claimDriver(t.f, ref)!;
     expect(mine.held()).toBe(true);
     process.kill(driver.pid, "SIGCONT");
     await Bun.sleep(100);
-    expect([driverOf(t.f, ref)?.pid, driverPaused(t.f, ref), claimDriver(t.f, ref)]).toEqual([process.pid, false, null]);
+    expect([driverOf(t.f, ref)?.pid, pausedDriver(t.f, ref), claimDriver(t.f, ref)]).toEqual([process.pid, null, null]);
     mine.release();
   });
 
@@ -779,36 +790,66 @@ await Bun.sleep(120_000);`;
     expect(driverOf(t.f, ref)?.pid).toBe(other.pid);
   });
 
-  // In a real shell: the window alone, and while a herdr it asked something hasn't answered yet, waited for or not.
-  test.if(linux).each(["idle", "waits", "asks"] as const)("Ctrl-Z doesn't pause a play's window, nor what it started (%s)", async (how) => {
+  /** A play's window in a real shell. `advance` is what its driver runs once the play is ready, with `file(name)` to say how far it is. */
+  const realWindow = async ([, shell, env]: (typeof SHELLS)[number], advance: string) => {
     set({ stage: "gate_a", status: "gate" });
-    const code = join(t.f.root, "window.ts");
     const src = (x: string) => JSON.stringify(join(import.meta.dir, "../src", x));
-    writeFileSync(code, `import { loadFactory } from ${src("core/factory.ts")};
+    writeFileSync(join(t.f.root, "window.ts"), `import { loadFactory } from ${src("core/factory.ts")};
 import { runWatch } from ${src("herdr/watch.ts")};
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-const asks = () => { writeFileSync("asking", ""); spawnSync("sleep", ["1"]); };
-const waits = () => { writeFileSync("asking", ""); return Bun.spawn(["sleep", "1"]).exited; };
-await runWatch(loadFactory(${JSON.stringify(t.f.root)}), { client: "acme", id: "p-01" }, { drive: true, herdr: null, intervalMs: 50, render: () => {}, advance: async () => { await ${how === "idle" ? "0" : `${how}()`}; writeFileSync("ran", ""); await Bun.sleep(60_000); } });`);
+const file = (name: string) => writeFileSync(name, "");
+await runWatch(loadFactory(${JSON.stringify(t.f.root)}), { client: "acme", id: "p-01" }, { drive: true, herdr: null, intervalMs: 50, render: () => {}, advance: async () => { ${advance}; await Bun.sleep(60_000); } });`);
     let seen = "";
-    const p = Bun.spawn(["bash", "--norc", "--noprofile", "-i"], { cwd: t.f.root, env: { ...process.env, PS1: "$ " }, terminal: { cols: 200, rows: 24, data: (_, d) => void (seen += new TextDecoder().decode(d)) } });
+    const p = Bun.spawn(shell, { cwd: t.f.root, env: { ...process.env, TERM: "xterm-256color", ZDOTDIR: t.f.root, ...env("$ ") }, terminal: { cols: 200, rows: 24, data: (_, d) => void (seen += new TextDecoder().decode(d)) } });
     shells.push({ kill: () => p.kill(9) });
     await until(() => seen.includes("$ "));
-    p.terminal!.write(`${process.execPath} window.ts\r`);
+    const type = (keys: string) => void p.terminal!.write(keys);
+    type(`${process.execPath} window.ts\r`);
     await until(() => driverOf(t.f, ref) !== null);
     const { pid } = driverOf(t.f, ref)!;
-    shells.push({ kill: () => process.kill(pid, 9) });
-    if (how === "idle") p.terminal!.write("\x1a");
+    shells.push({ kill: () => existsSync(`/proc/${pid}`) && process.kill(pid, 9) });
+    return { pid, shell: p.pid, type, seen: () => seen, there: (name: string) => existsSync(join(t.f.root, name)) };
+  };
+  // The window alone, and while a herdr it asked something hasn't answered yet, waited for or not.
+  test.if(linux).each([["idle", ""], ["waits", `file("asking"); await Bun.spawn(["sleep", "1"]).exited`], ["asks", `file("asking"); spawnSync("sleep", ["1"])`]] as const)("Ctrl-Z doesn't pause a play's window, nor what it started (%s)", async (how, work) => {
+    const w = await realWindow(SHELLS[0]!, `${work}; file("ran")`);
+    if (how === "idle") w.type("\x1a");
     set({ stage: "research", status: "ready" });
     if (how !== "idle") {
-      await until(() => existsSync(join(t.f.root, "asking")));
-      p.terminal!.write("\x1a");
+      await until(() => w.there("asking"));
+      w.type("\x1a");
     }
-    await until(() => existsSync(join(t.f.root, "ran")), 15_000);
-    expect(driverOf(t.f, ref)?.pid).toBe(pid);
-    expect(seen).not.toContain("Stopped");
+    await until(() => w.there("ran"), 15_000);
+    expect(driverOf(t.f, ref)?.pid).toBe(w.pid);
+    expect(w.seen()).not.toContain("Stopped");
   });
+
+  // zsh keeps the terminal as a killed program left it. Ctrl-C while a stage runs: its handlers end gw, not Bun's own.
+  for (const shell of SHELLS)
+    test.if(linux).each(["Ctrl-C", "kill -9"])(`Ctrl-Z works as before in ${shell[0]} once a play's window ended by %s, and nothing of it stays`, async (how) => {
+      const w = await realWindow(shell, `const end = () => { process.off("SIGINT", end); process.kill(process.pid, "SIGINT"); }; process.on("SIGINT", end); file("ran")`);
+      const group = () => readdirSync("/proc").filter((x) => /^\d+$/.test(x)).filter((x) => {
+        try {
+          return readFileSync(`/proc/${x}/stat`, "utf8").split(") ")[1]!.split(" ")[2] === String(w.pid);
+        } catch {
+          return false; // ended meanwhile
+        }
+      });
+      const susp = () => Bun.spawnSync(["stty", "-a", "-F", readlinkSync(`/proc/${w.shell}/fd/0`)]).stdout.toString().match(/ susp = (\S+);/)?.[1];
+      set({ stage: "research", status: "ready" });
+      await until(() => w.there("ran"));
+      expect(susp()).toBe("^Z"); // never changed, so there is nothing to give back
+      if (how === "Ctrl-C") w.type("\x03");
+      else process.kill(w.pid, "SIGKILL");
+      await until(() => group().length === 0);
+      const before = w.seen().length;
+      w.type("touch on; sleep 30\r");
+      await until(() => w.there("on"));
+      await Bun.sleep(200);
+      w.type("\x1a");
+      await until(() => /stopped|suspended/i.test(w.seen().slice(before)));
+    });
 
   test("a ready play nobody has started is started by a second gw retry or gw run, and every command says that nothing runs it", async () => {
     set({ stage: "research", status: "ready", statusMessage: "Retrying Research" });
@@ -1240,7 +1281,8 @@ describe("a stage's pane", () => {
   });
 
   test("a stage that is interrupted keeps what the person was typing to its agent, or leaves its pane open", async () => {
-    for (const [shows, open] of [["draft", false], ["tall", true]] as const) {
+    // Esc stopped it; it only closed a list there, or a queued message was sent after it; and it was at work on nothing.
+    for (const [shows, open, status, afterEsc, says] of [["draft", false, "working"], ["tall", true, "working", "done", "stopped working"], ["tall", true, "working", "working", "still working"], ["tall", true, "idle"]] as const) {
       const { onPrompt, finish } = worksUntil();
       script({ onPrompt, screens: { "*": "ready" } });
       const sent = told().length;
@@ -1248,13 +1290,20 @@ describe("a stage's pane", () => {
       const r = run({ signal: ctl.signal });
       await until(() => told().length > sent);
       const { stagePaneId: pane, stageAgent: agent } = loadPlay(t.f, ref).herdr;
-      script({ screens: { "*": shows }, statuses: { [agent!]: "working" } });
+      script({ screens: { "*": shows }, statuses: { [agent!]: status }, ...(afterEsc ? { afterEsc: { [pane!]: afterEsc } } : {}) });
       ctl.abort(new Error("another process took over"));
       expect(await r).toMatchObject({ ok: false, interrupted: true });
       finish();
       expect([shows, closed(pane!)]).toEqual([shows, !open]);
-      // The stage is over for the Claude that stays: Esc stops its work and leaves its box as it is.
-      expect(of("pane", "send-keys")).toEqual(open ? [["pane", "send-keys", pane!, "esc"]] : []);
+      // The stage is over for the Claude that stays: Esc stops its work, and never twice, which would clear the draft.
+      expect(of("pane", "send-keys").filter((c) => c[2] === pane)).toEqual(says ? [["pane", "send-keys", pane!, "esc"]] : []);
+      const notes = readEvents(t.f, ref).filter((e) => e.type === "note" && (e.data as { pane?: string }).pane === pane);
+      expect(notes.map((e) => (e.data as { stagePane?: string }).stagePane)).toEqual([...(open ? ["left open"] : []), ...(says ? [says] : [])]);
+      if (says) {
+        const said = activitySentence(notes.at(-1)!)!;
+        expect(said).toContain(`If its box ${says === "still working" ? "then " : ""}shows the stage's instructions, don't press Enter`);
+        if (says === "still working") expect(said).toContain("Press Esc there, once every few seconds, until it stops");
+      }
       if (!open) expect(readFileSync(join(paneTextDir(t.f, ref), `${agent}.unsent.txt`), "utf8")).toBe("hold on, first\n");
       expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeUndefined();
     }

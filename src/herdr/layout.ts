@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ensureShim, type Factory, FactoryError } from "../core/factory.ts";
 import { readJson, writeJson } from "../core/fsutil.ts";
-import { acquireLease, driverOf, driverPaused, newRunId } from "../core/lease.ts";
+import { acquireLease, driverOf, newRunId, pausedDriver } from "../core/lease.ts";
 import { saveUnsent } from "../core/pane-text.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay } from "../core/play.ts";
@@ -241,6 +241,8 @@ function agentPane(h: Herdr, agent: string | undefined): string | undefined {
 
 /** Looks at a finished stage's Claude for the words in its box. */
 const BOX_LOOKS = 4;
+/** How long after Esc a Claude has stopped, or is at work on what was queued. */
+const ESC_LOOK_MS = 4_000;
 /** Why gw leaves a stage's pane open, as its title says it. All but the last: closing it could lose words of the person's that gw can't read. */
 type LeftFor = "stashed draft" | "unsent paste" | "unsent draft" | "open question" | "maybe unsent text" | "shell in use";
 function hiddenDraft(x: ClaudeLook): LeftFor | null {
@@ -281,8 +283,14 @@ export async function letGoOfStagePane(f: Factory, h: Herdr, ref: PlayRef, pane:
     }
     const why = hiddenDraft(look);
     if (why) {
-      stopWorking(h, agent, pane);
-      return leaveOpen(why);
+      const pressed = stopWorking(h, agent, pane);
+      const use = leaveOpen(why);
+      if (pressed) {
+        // Esc may only have closed a list or a search that stood open there, and what the person had queued is sent after it.
+        await Bun.sleep(waitMs ?? ESC_LOOK_MS);
+        appendEvent(f, ref, "note", { stagePane: works(h, agent, pane) ? "still working" : "stopped working", pane });
+      }
+      return use;
     }
     if (look.screen === "draft") {
       saveUnsent(f, ref, agent, look.box!.words);
@@ -301,14 +309,23 @@ export async function letGoOfStagePane(f: Factory, h: Herdr, ref: PlayRef, pane:
   return use === "in_use" ? leaveOpen("shell in use") : use;
 }
 
-/** A Claude left open because of a draft works on nothing any more: its stage is over. Esc stops it and leaves its box alone. */
-function stopWorking(h: Herdr, agent: string, pane: string): void {
-  if (h.agentGet(agent)?.agent_status !== "working") return;
+const works = (h: Herdr, agent: string, pane: string) => {
+  const now = h.agentGet(agent);
+  return now?.pane_id === pane && now.agent_status === "working";
+};
+
+/**
+ * A Claude left open because of a draft has nothing to work on any more: its stage is over. One Esc stops it, most times,
+ * and leaves its box alone; two in a row can clear the draft, so gw never sends another. Whether it was working.
+ */
+function stopWorking(h: Herdr, agent: string, pane: string): boolean {
+  if (!works(h, agent, pane)) return false;
   try {
     h.call(["pane", "send-keys", pane, "esc"]);
   } catch (e) {
     if (!(e instanceof HerdrError)) throw e;
   }
+  return true;
 }
 
 /**
@@ -466,8 +483,12 @@ export function superseded(h: Herdr, play: PlayState, pane: string): boolean {
 export function ensurePlayTab(f: Factory, h: Herdr, ref: PlayRef, waitMs = LOOK_WAIT_MS): PlayState {
   const workspaceId = ensureClientWorkspace(f, h, loadPlay(f, ref).client);
   const state = (play: PlayState) => (play.herdr.tabId && play.herdr.workspaceId === workspaceId ? viewerState(h, play) : "gone");
-  /** Its window is up, or gets there by itself. */
-  const up = (play: PlayState, viewer: ReturnType<typeof viewerState>) => !driverPaused(f, ref) && (viewer === "live" || (viewer !== "gone" && driverOf(f, ref) !== null) || viewerStarting(h, play, viewer));
+  /** Its window is up, or gets there by itself. One that is paused doesn't, but a window opened after it does, and takes the play over. */
+  const up = (play: PlayState, viewer: ReturnType<typeof viewerState>) => {
+    const paused = pausedDriver(f, ref);
+    if (paused && !(Date.parse(paused.startedAt) < (play.herdr.viewerTypedAt ?? 0))) return false;
+    return viewer === "live" || (viewer !== "gone" && driverOf(f, ref) !== null) || viewerStarting(h, play, viewer);
+  };
   const unused = (play: PlayState) =>
     h.paneTab(play.herdr.viewerPaneId!) === play.herdr.tabId && h.tabLabel(play.herdr.tabId!) === play.id && paneUse(h, play.herdr.viewerPaneId!, { command: viewerCommand(f, ref), toType: true }) === "unused";
   // Asking Herdr takes a while, and the person may stop or decide the play meanwhile: only its Herdr part is written, on the

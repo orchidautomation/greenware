@@ -10,7 +10,7 @@
 //   "minPluginVersion": "<x.y.z>" (with "version": `plugin link` refuses like real Herdr when version is older),
 //   "screens": {"<agent name, or *>": "ready" | "working" | "draft" | "suggested" | "shell" | "dashes" | "unstyled" | "unstyledDraft" | "pasted" | "stashed" | "tall" | "asking" | "trust" | "setup" | "other"} (what the agent's Claude shows: `agent explain`,
 //     its pane's text, and `agent prompt`'s refusal at a prompt; without it, ready),
-//   "statuses": {"<agent name>": "<status>"} (what `agent get` says; without it, idle), "zoomed": ["<tab id>"] (tabs Herdr moves no pane out of),
+//   "statuses": {"<agent name>": "<status>"} (what `agent get` says; without it, idle), "afterEsc": {"<pane id>": "<status>"} (what it says there once Esc was pressed), "zoomed": ["<tab id>"] (tabs Herdr moves no pane out of),
 //   "restored": {"<pane id>": {"tab": "<tab id>", "label": "<title>"}} (panes a restarted Herdr brought back as plain shells),
 //   "shellPids": {"<pane id>": <pid>} (the shell `pane process-info` names), "paneTexts": {"<pane id>": "<its text>"}, "focus": "<pane id>" (where the person is),
 //     (in these four a pane "*" stands for every other; a text may be [while its agent is there, once it ended]),
@@ -51,6 +51,7 @@ const putAfter = (id: string, target: string | undefined, tab: string) => {
   if (target && !r.includes(target)) r.push(target);
   r.splice(target ? r.indexOf(target) + 1 : r.length, 0, id);
 };
+const pressedEsc = (id: string) => readFileSync(log, "utf8").split("\n").some((l) => l === JSON.stringify(["pane", "send-keys", id, "esc"]));
 const agentAt = (id: string) => Object.entries(state.agents).find(([, p]) => p === id)?.[0];
 const screen = (name: string | undefined): string => (name && (script.screens?.[name] ?? script.screens?.["*"])) || "ready";
 // Claude Code's prompt box as the real one draws it (2.1.358 in Herdr 0.9.5): its own suggestion is dim behind an inverse
@@ -206,7 +207,7 @@ else if (a === "agent" && b === "explain") {
 }
 else if (a === "agent" && b === "get") {
   const p = state.agents[args[2] ?? ""];
-  if (p) out({ agent: { name: args[2], agent_status: script.statuses?.[args[2]!] ?? "idle", pane_id: p } });
+  if (p) out({ agent: { name: args[2], agent_status: (pressedEsc(p) && script.afterEsc?.[p]) || (script.statuses?.[args[2]!] ?? "idle"), pane_id: p } });
   else err("agent_not_found");
 } else if (a === "agent" && b === "start" && script.failStartPrefix && args[2]?.startsWith(script.failStartPrefix)) err("agent_start_failed");
 else if (a === "agent" && b === "prompt" && !args.includes("--wait") && (screen(args[2]) === "asking" || screen(args[2]) === "trust")) err("agent_blocked");

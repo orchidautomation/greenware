@@ -129,6 +129,8 @@ export function activitySentence(e: { type: string; stage?: string | null; data:
       if (d.why === "stashed draft") return "Left a finished stage's pane open: a draft of yours is stashed there. Press Ctrl+S in it to get it back, copy it, then close the pane";
       if (d.stagePane === "left open" && d.why !== "shell in use") return "Left a finished stage's pane open: Greenware can't read all of what stands in Claude's box there, and it may be yours. Copy it, then close the pane";
       if (d.stagePane === "left open") return "Left a stage's pane open: it's in use, so it's yours now. Close it when you're done with it";
+      if (d.stagePane === "still working") return "The Claude in the pane left open is still working, and can change this play's files. Press Esc there, once every few seconds, until it stops. If its box then shows the stage's instructions, don't press Enter: that starts the work again";
+      if (d.stagePane === "stopped working") return "Stopped the Claude in the pane left open. If its box shows the stage's instructions, don't press Enter: that starts the work again";
       if (d.stagePane === "moved") return "Moved a pane that's yours to its own tab, to make room for the next stage. Close it when you're done with it";
       if (d.stagePane === "closed with unsent words") return "Closed a finished stage's pane. You had typed something there and not sent it: it's kept for two weeks in .greenware/panes in the factory's folder";
       if (d.stagePane === "closed, box unclear") return "Closed a finished stage's pane. Text stood in Claude's box there, and Greenware can't tell whether it was yours or Claude's suggestion. What the pane showed last is in .greenware/panes in the factory's folder";

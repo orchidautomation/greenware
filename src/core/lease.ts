@@ -386,10 +386,10 @@ export function driverOf(f: Pick<Factory, "root">, ref: PlayRef, { ps = true }: 
   return d && !paused(d, ps) ? d : null;
 }
 
-/** Whether the process that drives a play is there and paused. */
-export function driverPaused(f: Pick<Factory, "root">, ref: PlayRef, { ps = true }: { ps?: boolean } = {}): boolean {
+/** The process that drives a play when it is there and paused, or null. */
+export function pausedDriver(f: Pick<Factory, "root">, ref: PlayRef, { ps = true }: { ps?: boolean } = {}): LeaseInfo | null {
   const d = liveDriver(f, ref, ps);
-  return d !== null && paused(d, ps);
+  return d && paused(d, ps) ? d : null;
 }
 
 /** Report in as the play's driver, or null while another process is. A paused one loses the play: once it goes on, it sees that its claim is gone (Lease.held). */
