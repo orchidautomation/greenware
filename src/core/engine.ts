@@ -95,7 +95,8 @@ import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
-import { afterDeath, clayTrouble, type Clock, goOnAfterLogin, loginWait, passingOf, settled, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workStarted } from "./wait-out.ts";
+import { afterDeath, clayTrouble, type Clock, goOnAfterLogin, loginWait, passingOf, settled, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workBegan } from "./wait-out.ts";
+import { markLedger } from "./ledger-mark.ts";
 import { clayPassing, type Passing } from "./passing.ts";
 import { awaitingRuling, carryRulings, confirmFixes, currentRulings, withRulings } from "./rulings.ts";
 
@@ -468,8 +469,7 @@ function recoverIfRunning(f: Factory, play: PlayState, before?: RunInspection): 
 /** recoverIfRunning for a driver nobody told to go on: a run that keeps dying in one stage stops for a person (wait-out.ts). */
 function carryOnIfDead(f: Factory, play: PlayState, before?: RunInspection): PlayState {
   if (play.status !== "running") return play;
-  const since = workStarted(f, play);
-  return afterDeath(f, recoverIfRunning(f, play, before), since);
+  return afterDeath(f, recoverIfRunning(f, play, before), workBegan(f, play));
 }
 
 /**
@@ -490,8 +490,7 @@ export function recoverInterrupted(f: Factory, ref: PlayRef, reason?: string): P
     const play = loadPlay(f, ref);
     if (play.status !== "running") return play;
     const why = staleReason(play, run);
-    const since = workStarted(f, play);
-    return afterDeath(f, closeInterrupted(f, play, reason ? `${reason} (${why})` : why, true), since);
+    return afterDeath(f, closeInterrupted(f, play, reason ? `${reason} (${why})` : why, true), workBegan(f, play));
   } finally {
     lease.release();
   }
@@ -544,7 +543,7 @@ function blockOnEngineError(f: Factory, ref: PlayRef, run: Run, e: unknown, now:
   const passing = passingOf(e);
   if (passing && open?.runId === run.runId) {
     const finish = (outcome: "interrupted" | "blocked") => finishAttempt(f, ref, run, { runId: run.runId, stage: open.stage, attempt: open.attempt }, outcome, [reason]);
-    return waitOrStop(f, play, { passing, message: reason, now, since: open.startedAt, ran: true, finish });
+    return waitOrStop(f, play, { passing, message: reason, now, from: open.ledger, ran: true, finish });
   }
   if (open && open.runId === run.runId) {
     const attempts = [...play.attempts];
@@ -767,7 +766,7 @@ function gateBMessage(f: Factory, play: PlayState): string {
   const edits = play.deliverable === "workflow" ? goLiveEdits(f, play) : [];
   const goLive = typeof edits === "string" ? " · golive.md can't be applied as written: reject to Plan" : edits.length ? ` · Publish then applies ${edits.length} go-live edit${edits.length === 1 ? "" : "s"} from golive.md` : "";
   const stdNote = std && !std.requiresAck ? ` · ${std.applied.length} client standard${std.applied.length === 1 ? " applies" : "s apply"} (${std.applied.join(", ")})` : "";
-  return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${goLive}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} waived at Gate A` : ""}${coverage.unverifiedHoldoutIds.length ? ` · holdout ${coverage.unverifiedHoldoutIds.join(", ")} did not pass` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${stdNote}${required ? ` · ${required} required` : ""}${unchanged}`;
+  return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${goLive}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} had no gold data at Gate A` : ""}${coverage.unverifiedHoldoutIds.length ? ` · holdout ${coverage.unverifiedHoldoutIds.join(", ")} did not pass` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${stdNote}${required ? ` · ${required} required` : ""}${unchanged}`;
 }
 
 const findingLine = (x: HumanFinding) => `${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`;
@@ -1088,20 +1087,20 @@ function leaveOldGoLivePass(f: Factory, play: PlayState): PlayState {
 
 /** A deterministic engine stage (no agent). */
 function runSystemStage(f: Factory, ref: PlayRef, now: number): PlayState {
-  const since = nowIso();
   let play = loadPlay(f, ref);
+  const from = markLedger(f, play.client);
   if (play.stage === "publish") {
     const owed = play.deliverable === "workflow" ? goLiveProblem(f, play, snapshotOf(f, play)?.takenAt ?? nowIso(), `run gw reopen ${refString(play)} --gate B --comment "use the values I supplied": Build puts them in, and Verify tests that draft`, { acked: loadApproval(f, play, "B")?.acknowledgedTodos, again: `gw retry ${refString(play)}` }) : null;
     if (owed) return setStatus(f, play, "blocked", `Publish: ${owed}. Nothing was published`);
-    play = setStatus(f, play, "running", play.deliverable === "one_off_search" ? "Running the approved search" : "Publishing the approved snapshot");
+    play = setStatus(f, { ...play, began: { stage: play.stage, ledger: from } }, "running", play.deliverable === "one_off_search" ? "Running the approved search" : "Publishing the approved snapshot");
     const r = runPublish(f, play);
     // A refusal Clay gave stays on record until the play leaves with it: a read that fails in between answers nothing.
     if (!r.ok && !r.draft && !r.unclear) {
       play = { ...loadPlay(f, ref), ...(r.waits ? { refusalWaits: r.waits } : {}) };
       // One that may have reached Clay, or that running again wouldn't continue, stops with the message that says what to do.
       // So does one after Clay refused the draft: what is left then can be a person's to settle, and gw retry goes on from the refusal.
-      const passing = r.final || play.refusalWaits || unknownWrite(f, play, since) ? null : r.passing ?? clayTrouble(f, play, since);
-      return passing ? waitOrStop(f, play, { passing, message: `Publish: ${r.error}`, now, since, ran: false }) : setStatus(f, play, "blocked", `Publish: ${r.error}`);
+      const passing = r.final || play.refusalWaits || unknownWrite(f, play, from) ? null : r.passing ?? clayTrouble(f, play, from);
+      return passing ? waitOrStop(f, play, { passing, message: `Publish: ${r.error}`, now, from, ran: false }) : setStatus(f, play, "blocked", `Publish: ${r.error}`);
     }
     if (play.refusalWaits) savePlay(f, { ...loadPlay(f, ref), refusalWaits: undefined });
     if (!r.ok && r.draft) return draftRefused(f, savePlay(f, { ...loadPlay(f, ref), ...settled }), r.draft);
@@ -1359,7 +1358,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   // that isn't confirmed paused and recorded stops the play here, with what the person does, and Build doesn't run.
   if (play.stage === "build" && play.deliverable === "workflow") {
     let stop: string | null;
-    const since = nowIso();
+    const from = markLedger(f, play.client);
     try {
       stop = createApprovedSignals(f, ref);
     } catch (e) {
@@ -1368,8 +1367,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     }
     play = loadPlay(f, ref);
     // A create that may have reached Clay stops with the message that says how to settle it.
-    const passing = stop && !unknownWrite(f, play, since) ? clayTrouble(f, play, since) : null;
-    if (stop && passing) return waitOrStop(f, play, { passing, message: stop, now: clockNow(opts), since, ran: false });
+    const passing = stop && !unknownWrite(f, play, from) ? clayTrouble(f, play, from) : null;
+    if (stop && passing) return waitOrStop(f, play, { passing, message: stop, now: clockNow(opts), from, ran: false });
     if (stop) return setStatus(f, play, "blocked", stop);
     // What only a person can put right is asked of Clay and setup.json, not of an agent: no attempt, no model call.
     const missing = existsSync(join(playDir(f, play), RECHECK_FILE)) ? null : buildStopBeforeAgent(f, play);
@@ -1396,6 +1395,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const runner = opts.runner ?? createRunner(f);
   const key: AttemptKey = { runId: run.runId, stage: play.stage, attempt };
   const attemptStartedAt = nowIso();
+  const from = markLedger(f, play.client);
   const totalAttempt = play.attemptSeq + 1;
   const selfStart = procStartTime(process.pid);
   const settings = agentSettings(f, stageAgent(play.stage));
@@ -1415,7 +1415,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     ...play,
     attempts: [
       ...play.attempts,
-      { stage: play.stage, attempt, startedAt: attemptStartedAt, errors: [], runner: runner.name, engine: VERSION, stamp: attemptStamp, runId: run.runId, owner: { pid: process.pid, host: hostName(), bootId: bootId(), ...(selfStart ? { start: selfStart } : {}) } },
+      { stage: play.stage, attempt, startedAt: attemptStartedAt, ledger: from, errors: [], runner: runner.name, engine: VERSION, stamp: attemptStamp, runId: run.runId, owner: { pid: process.pid, host: hostName(), bootId: bootId(), ...(selfStart ? { start: selfStart } : {}) } },
     ],
     attemptSeq: totalAttempt,
     ...(play.stage === "build" && play.spend.buildTestPending ? { spend: { ...play.spend, buildTestPending: undefined } } : {}),
@@ -1426,7 +1426,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   /** End this attempt on something that passes with time: no retry is used, and the stage starts again by itself (wait-out.ts). */
   let agentRan = false;
   const waitOut = (passing: Passing, message: string, sessionId?: string, kept?: (p: PlayState, waits: boolean) => void) =>
-    waitOrStop(f, play, { passing, message, now: clockNow(opts), since: attemptStartedAt, ran: agentRan && !kept, kept, finish: (outcome) => finishAttempt(f, ref, run, key, outcome, [message], sessionId) });
+    waitOrStop(f, play, { passing, message, now: clockNow(opts), from, ran: agentRan && !kept, kept, finish: (outcome) => finishAttempt(f, ref, run, key, outcome, [message], sessionId) });
 
   // A machine whose agent settings or version would let a stage out of its rules doesn't run it (src/runner/harness.ts).
   const problem = recheck ? null : harnessProblem(f.config.runner, def.title, refString(play), f.root);
@@ -1546,7 +1546,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const why = snap
       ? recordDocumentAudiences(f, play, (args) => clayx(args, { factory: f, client: loadClient(f, play.client), stage: "document", play, mode: f.config.clay }), snap.workflowId)
       : "Document needs the published workflow's id, but snapshot.json is missing";
-    const passing = why && clayTrouble(f, play, attemptStartedAt);
+    const passing = why && clayTrouble(f, play, from);
     if (why && passing) return waitOut(passing, why);
     if (why) {
       play = finishAttempt(f, ref, run, key, "blocked", [why]);
@@ -1650,7 +1650,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       const observed = report.prereq ? [prerequisiteObservation(f, ref, report.prereq)] : [];
       const message = blockedStopMessage(def, play, report, observed.filter((x): x is string => !!x));
       // The agent says its environment stopped it, and the ledger's last call says what on: that decides, not its words.
-      const passing = report.prereq || report.kind === "person_todo" ? null : clayTrouble(f, play, attemptStartedAt);
+      const passing = report.prereq || report.kind === "person_todo" ? null : clayTrouble(f, play, from);
       if (passing && (report.kind === "environment" || passing.kind === "login")) return waitOut(passing, message, result.sessionId);
       const stopped = finishAttempt(f, ref, run, key, "blocked", [message], result.sessionId);
       return setStatus(f, stopped, "blocked", message);
@@ -1799,7 +1799,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     throw new FactoryError(`${name} is waiting to try again by itself, so nothing was changed. Stop it first: gw stop ${name} --comment "retrying it myself" && gw retry ${name}${flags}`);
   }
   // Signed in again: the stage goes on from the attempts and finished files it has, as it does by itself.
-  if (loginWait(play) && !from && !opts.freshBudget && !opts.clearRows) return goOnAfterLogin(f, play);
+  if (loginWait(play) && !from && !opts.freshBudget && !opts.clearRows) return goOnAfterLogin(f, play, true);
   // A play that was held for a person to say whose it is goes back to that: only gw run <client>/<play> starts it.
   if (play.status === "stopped" && (!from || stoppedWhileHeld(f, play))) {
     const back = resumeStopped(f, play);
@@ -1891,7 +1891,7 @@ async function stillAway(f: Factory, play: PlayState, opts: RunStageOptions): Pr
     if (w.kind === "login") return null; // the ledger said it works again
     passing = clayPassing(clayx(["whoami"], { factory: f, client: loadClient(f, play.client), play, stage: play.stage, mode: f.config.clay }));
   } else if (await (opts.runner ?? createRunner(f)).stillAway?.(w.kind)) passing = { kind: w.kind, source: "model" };
-  return passing && waitOrStop(f, play, { passing, message: "gw looked before starting the agent again, and it isn't back", now: clockNow(opts), since: nowIso(), ran: false });
+  return passing && waitOrStop(f, play, { passing, message: "gw looked before starting the agent again, and it isn't back", now: clockNow(opts), from: markLedger(f, play.client), ran: false });
 }
 
 /**
@@ -1912,7 +1912,7 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
     const away = opts.mayGoOn ? await stillAway(f, found, opts) : null;
     if (away) return away;
     let play = carryOnIfDead(f, found, inspected);
-    if (opts.mayGoOn && loginWait(play)) play = goOnAfterLogin(f, play);
+    if (opts.mayGoOn && loginWait(play)) play = goOnAfterLogin(f, play, false);
     if (play.status === "waiting_human" && clarifyAnswered(f, play)) play = setStatus(f, play, "ready", "All questions answered");
     if (play.status === "gate" && play.stage === "gate_a" && play.autoApprove) {
       // A standing --approve that Clay's unavailability left unapplied.

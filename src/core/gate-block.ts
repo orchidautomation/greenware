@@ -534,7 +534,7 @@ function answersAtB(r: GateBReport, holds: boolean, siblings: { id: string }[]):
   if (c?.requiresAcceptance) {
     const why = [
       c.unverifiedIds.length && `${c.unverifiedIds.join(", ")} not proven (${c.unverifiedIds.length} of ${c.total})`,
-      c.waivedHoldoutIds.length && `holdout ${c.waivedHoldoutIds.join(", ")} waived at Gate A and not passed`,
+      c.waivedHoldoutIds.length && `holdout ${c.waivedHoldoutIds.join(", ")} had no gold data at Gate A and did not pass`,
       c.unverifiedHoldouts.length && c.unverifiedHoldouts.map((h) => `holdout ${h.id} did not pass (${stop(h.evidence)})`).join("; "),
     ].filter(Boolean).join("; ");
     lines.push(line(`Your reason to publish with ${why}: --accept-unverified "<reason>"`, "warn"));

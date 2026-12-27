@@ -44,7 +44,7 @@ gw clay --client acme audiences list --entity-type companies   # the segment's i
 gw client gold acme closed_won --audience "<audience-id>"      # writes clients/acme/gold/closed_won.jsonl
 ```
 
-The name matters. The contract names the holdout file it needs (here `gold/closed_won.csv`, which `closed_won.jsonl` satisfies), and Gate A refuses to approve until a file of that name exists. Gate A prints the exact name if yours differs. No CRM audience? `gw client gold acme closed_won --csv <closed-won export>` does the same from a file.
+The name matters. The contract names the holdout file it needs (here `gold/closed_won.csv`, which `closed_won.jsonl` satisfies), and Gate A lists it as missing, with the exact name, until a file of that name exists. Approving with the command Gate A prints accepts that: Verify then can't prove that check, and Gate B asks you why. No CRM audience? `gw client gold acme closed_won --csv <closed-won export>` does the same from a file.
 
 ## What Clarify asks, and good answers
 
@@ -123,14 +123,14 @@ Approve:
 gw approve acme/lookalikes-01 --gate A
 ```
 
-With no `closed_won` holdout on file, Gate A lists it: `no gold data: A2: provide gold/closed_won.csv …`. Import it (above), or approve without it, with the command `gw show` ends with: Verify then can't prove A2, and Gate B asks you why.
+With no `closed_won` holdout on file, Gate A lists it: `no gold data: A2: provide gold/closed_won.csv …`. Import it (above), or accept it, with the command `gw show` ends with: Verify then can't prove A2, and Gate B asks you why.
 
 ## What Verify proves
 
 Verify is a separate agent. It never sees the builder's reasoning, and it is the only stage that can read `gold/`. It tests the exact draft snapshot on real records, checks the graph assertions, and runs the backtest against your holdout. From a practice run's `verification.md`:
 
 ```text
-Snapshot snap_twin25 verified on 3 real-origin rows.
+Snapshot snap_twin27 verified on 3 real-origin rows.
 
 | id | verdict |
 |---|---|
@@ -139,10 +139,10 @@ Snapshot snap_twin25 verified on 3 real-origin rows.
 | A3 | passed |
 | A4 | passed |
 
-45 combined data and action credits.
+42 combined data and action credits.
 ```
 
-A2 came back **unverified** because the holdout was waived at Gate A. Gate B's verdict says so (`NOT PROVEN: 3 of 4 checks passed, 1 not proven (A2)`), `YOUR ANSWER` asks for your reason (`--accept-unverified "<reason>"`), and a bare `gw approve --gate B` is refused. With a real holdout, A2 passes or fails. An unverified assertion is not a pass. Don't approve Gate B over one you care about: add the holdout and send the play back for fresh tests (`gw reject acme/lookalikes-01 --gate B --to verify --comment "closed_won holdout added; run A2"`). In a practice run A2 stays unverified even after that, because the practice agents replay a recording. If you accept it anyway, say why: `gw approve acme/lookalikes-01 --gate B --accept-unverified "<reason>"`.
+A2 came back **unverified** because its gold data was missing at Gate A. Gate B's verdict says so (`NOT PROVEN: 3 of 4 checks passed, 1 not proven (A2)`), `YOUR ANSWER` asks for your reason (`--accept-unverified "<reason>"`), and a bare `gw approve --gate B` is refused. With a real holdout, A2 passes or fails. An unverified assertion is not a pass. Don't approve Gate B over one you care about: add the holdout and send the play back for fresh tests (`gw reject acme/lookalikes-01 --gate B --to verify --comment "closed_won holdout added; run A2"`). In a practice run A2 stays unverified even after that, because the practice agents replay a recording. If you accept it anyway, say why: `gw approve acme/lookalikes-01 --gate B --accept-unverified "<reason>"`.
 
 ## The commands, in order
 
@@ -158,7 +158,7 @@ gw approve acme/lookalikes-01 --gate A         # Build → Verify → Audit, sto
                                                # (no holdout: Gate B asks for a reason)
 gw show acme/lookalikes-01                     # Gate B: read verification.md
 gw approve acme/lookalikes-01 --gate B         # Publish (never launches sequences) → Document
-                                               # (holdout waived: add --accept-unverified "<reason>";
+                                               # (no holdout data: add --accept-unverified "<reason>";
                                                #  no client standards yet: add --ack-no-standards)
 gw board                                       # or gw status
 ```

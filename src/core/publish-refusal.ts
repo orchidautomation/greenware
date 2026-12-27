@@ -243,6 +243,9 @@ export function openPublishes(play: PlayState, ask: PublishCall[], workflowId: s
   return { what, todo: `Look at ${workflowId} in Clay. If no version of it went live${ask.some((c) => c.args[0] === "workflows") ? " and no request to publish it waits there" : ""}, record that: ${ask.map((c) => notLiveCommand(play, c)).join(" and ")}` };
 }
 
+/** How the stop begins after gw was killed while it asked Clay to publish. */
+export const CUT_OFF = "Greenware was cut off while it asked Clay to publish";
+
 /** Where a person says that a publish never went live, once they have looked in Clay. */
 export const notLiveCommand = (play: PlayState, c: PublishCall): string => `gw client resolve-call ${play.client} ${c.callId} did-not-happen`;
 

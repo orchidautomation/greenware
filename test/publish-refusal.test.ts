@@ -759,9 +759,11 @@ await advance(loadFactory(${JSON.stringify(t.f.root)}), ${JSON.stringify(ref)}, 
     await approved();
     injectFault(t.f.root, { ...REFUSED, times: 2 });
     await killedAfterPublish();
-    // gw can't know that Clay refused it, so a person looks before Build gets the draft.
+    // gw can't know that Clay refused it, so it sends nothing again until a person has looked.
     const stopped = await step();
-    expect(stopped.statusMessage).toContain("may still go live");
+    expect(stopped.statusMessage).toContain("nothing is sent again");
+    expect(nextStep(t.f, stopped)).toMatchObject({ action: "resolve_call", command: expect.stringMatching(/^gw client resolve-call acme \S+ did-not-happen$/) });
+    expect(publishes()).toEqual([]);
     expect(feedback()).toEqual([]);
     resolveInterruptedCall(t.f, "acme", /resolve-call acme (\S+)/.exec(stopped.statusMessage!)![1]!, "did-not-happen", { by: "pat" });
     expect(await retry()).toMatchObject({ stage: "build", status: "ready", buildLoops: 1 });

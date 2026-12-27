@@ -107,7 +107,7 @@ The board, in the client's `board` tab and on `prefix+m`, keeps the pane's own b
   0m · at Gate A · review and decide
 ```
 
-A stage you've passed shows `✓`. The current stage shows the play's state: `◐` running, `?` questions waiting for you, `⛨` at a gate, `✗` needs a manual fix, `⊘` blocked. A `·` is a stage still to do. The legend above the list repeats this. The inbox (`2`) groups the questions under each play, with what each holds up and its default.
+A stage you've passed shows `✓`. The current stage shows the play's state: `◐` running, `?` questions waiting for you, `⛨` at a gate, `✗` needs a manual fix, `⊘` blocked, `■` stopped by a person. A `·` is a stage still to do. The legend above the list repeats this. The inbox (`2`) groups the questions under each play, with what each holds up and its default.
 
 In the Spec, Plan and Cost tabs, the play's documents read as formatted text with their tables drawn. The Graph tab shows the planned graph (approved at Gate A) and, once Build has run, the built draft, each labelled, and fits the pane: drawn when it fits, otherwise an outline of each step and where it goes. Pick a play and the board's **Now** panel shows what its state needs, in the same colors as the chrome below: its open questions with their defaults (amber; beside the inbox, a count and the assumed answers instead), the gate's review, [the same as `gw show` prints](/guides/running-plays#how-to-read-a-gate) (amber), what the working stage is doing and the checks filling in (blue), why it stopped and the fix, or who stopped it and which play is running instead (red), or what was published and anything `gw check` found since (green). Each ends with the key that acts on it and the command. Play refs on the board are links: Ctrl-click one to focus that play's tab. See [the board](/guides/running-plays#the-board) for every panel.
 
@@ -308,7 +308,7 @@ Each stage reads a snapshot of its context from `.greenware/context/` inside its
 
 ## When you update Greenware
 
-Each play tab's board pane runs the play's driver (`gw watch <client>/<play> --drive`), a process that stays up for the life of the tab. After `gw update`, a driver picks up the new code on its own: between stages, once the new copy has stayed the same for about 10 seconds and no update is still running, it restarts itself in the same pane on the new code. The play, its tab and its maestro carry on, and the stage that runs next runs on the new release. A driver never restarts in the middle of a stage, and `gw update` refuses while any play is running anyway.
+Each play tab's viewer pane runs the play's driver (`gw watch <client>/<play> --drive`), a process that stays up for the life of the tab. After `gw update`, a driver picks up the new code on its own: between stages, once the new copy has stayed the same for about 10 seconds and no update is still running, it restarts itself in the same pane on the new code. The play, its tab and its maestro carry on, and the stage that runs next runs on the new release. A driver never restarts in the middle of a stage, and `gw update` refuses while any play is running anyway.
 
 The play's Activity shows the change, and `gw logs` keeps it as a note:
 
@@ -326,7 +326,7 @@ A git checkout of `main` shows its commit too (`0.16.0 @ dd9756d → 0.16.0 @ d8
 
 After the restart the tab reads the play with the new release's rules: a play waiting at a gate that the new release would refuse to approve shows `at Gate A · replan needed (planned under 0.16.2)` in red, with the `gw reject` command as its next step ([replan needed](/reference/troubleshooting#a-play-at-a-gate-says-replan-needed)).
 
-A driver started on Greenware 0.16.0 or earlier doesn't have this check: restart its board pane once after updating to the release that adds it. See [Troubleshooting](/reference/troubleshooting#a-stage-stopped-as-blocked) if a driver can't restart itself.
+A driver started on Greenware 0.16.0 or earlier doesn't have this check: restart its viewer pane once after updating to the release that adds it. See [Troubleshooting](/reference/troubleshooting#a-stage-stopped-as-blocked) if a driver can't restart itself.
 
 ## Commands
 

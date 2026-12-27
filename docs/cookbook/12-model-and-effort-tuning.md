@@ -43,7 +43,7 @@ agents:
 - **`agents.effort`** takes a tier or a stage id. Lower effort means less thinking per turn: faster and cheaper.
 - **One-off model overrides:** `gw client research <id> --model <m>` and `gw client functions <id> --model <m>` take a model for that run only.
 - **Fewer retries:** `maxStageAttempts` (default 2: one retry with the validation errors, then the play stops for you) and `maxBuildLoops` (default 3). Each retry or loop is a full stage run.
-- **Fewer questions:** `maxQuestionsPerRound` caps Clarify's open P1/P2 questions; past the cap, `questions.json` fails validation, so Clarify assumes the rest with their defaults and Gate A lists them. It never caps P0s: every question that changes the graph, an assertion, a destination or the budget is asked. `maxClarifyRounds: 1` saves the follow-up run Clarify otherwise makes after you type answers (the default is 2 rounds).
+- **Fewer questions:** `maxQuestionsPerRound` caps Clarify's open P1/P2 questions; past the cap, `questions.json` fails validation, so Clarify assumes the rest with their defaults and Gate A lists them. It never caps P0s: every question that changes the graph, an assertion or a destination is asked. `maxClarifyRounds: 1` saves the follow-up run Clarify otherwise makes after you type answers (the default is 2 rounds).
 
 Three starting profiles are in `~/.greenware/app/examples/factory/` ([see them on GitHub](https://github.com/orchidautomation/greenware/tree/main/examples/factory/)):
 
@@ -173,11 +173,11 @@ gw bench lookalikes-bench · 1 play × 2 configurations × 1 trial · runner scr
 CONFIG    STAGE   MODEL          1ST PASS  ATTEMPTS  LOOPS  P/F/U  CREDITS  COST  TIME  STOPPED
 default   spec    opus·medium    1/1       1         –      –      –        –     0.0s
 default   plan    opus·medium    1/1       1         –      –      40       –     0.1s
-default   build   sonnet·medium  1/1       1         0      –      15       –     0.2s
+default   build   sonnet·medium  1/1       1         0      –      14       –     0.2s
 default   verify  sonnet·medium  1/1       1         –      3/0/1  –        –     0.2s
 plan-mid  spec    opus·medium    1/1       1         –      –      –        –     0.0s
 plan-mid  plan    sonnet·high    1/1       1         –      –      40       –     0.1s
-plan-mid  build   sonnet·medium  1/1       1         0      –      15       –     0.2s
+plan-mid  build   sonnet·medium  1/1       1         0      –      14       –     0.2s
 plan-mid  verify  sonnet·medium  1/1       1         –      3/0/1  –        –     0.2s
 
 default: 1 completed, 0 failed (1 trial)
@@ -210,7 +210,7 @@ gw bench failures-bench · 3 plays × 1 configuration × 1 trial · runner scrip
 CONFIG   STAGE   MODEL          1ST PASS  ATTEMPTS  LOOPS  P/F/U  CREDITS  COST  TIME  STOPPED
 default  spec    opus·medium    2/3       1.33      –      –      –        –     0.1s  manual 1
 default  plan    opus·medium    2/2       1         –      –      40       –     0.2s
-default  build   sonnet·medium  1/1       1         0      –      15       –     0.2s  blocked 1
+default  build   sonnet·medium  1/1       1         0      –      14       –     0.2s  blocked 1
 default  verify  sonnet·medium  1/1       1         –      3/0/1  –        –     0.2s
 
 default: 1 completed, 2 failed (3 trials)

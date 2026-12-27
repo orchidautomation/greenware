@@ -192,14 +192,19 @@ export const ledgerPath = (f: Factory, clientId: string): string => join(clientD
  */
 export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledger {
   const path = ledgerPath(f, clientId);
+  requireReadable(path); // a link whose file is gone is no empty ledger
+  return ledgerOf(existsSync(path) ? readFile(path) : "", now);
+}
+
+/** The same for the text of a ledger, or of its last part (ledger-mark.ts). */
+export function ledgerOf(text: string, now = Date.now()): Ledger {
   const calls: LedgerCall[] = [];
   const started = new Map<string, LedgerStart>();
   const answered = new Set<string>();
   const resolutions = new Map<string, LedgerResolution>();
   const corrections = new Map<string, LedgerResolution>();
   const unread: number[] = [];
-  requireReadable(path); // a link whose file is gone is no empty ledger
-  for (const [at, line] of (existsSync(path) ? readFile(path).split("\n") : []).entries()) {
+  for (const [at, line] of text.split("\n").entries()) {
     if (!line.trim()) continue;
     let entry: unknown;
     try {

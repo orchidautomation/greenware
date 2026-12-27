@@ -15,7 +15,7 @@ import { type GoLiveEdit, parseGoLive } from "../src/core/golive.ts";
 import { type DraftSteps, draftStepLines, type GateStep, NO_STEPS } from "../src/core/gate-steps.ts";
 import { addMadeEvents, testableCommand } from "../src/core/made-events.ts";
 import { type DraftFacts, draftWrites } from "../src/core/draft-reach.ts";
-import { eventRule, liveSteps, loadMadeEvents, madeEventRefusal, neverLiveErrors, staysOff, stricter, ungatedWrites, withGoLive } from "../src/core/made-guard.ts";
+import { eventRule, liveSteps, loadMadeEvents, madeEventRefusal, neverLiveErrors, newPlanCommand, staysOff, stricter, ungatedWrites, withGoLive } from "../src/core/made-guard.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, refString } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -387,6 +387,25 @@ describe("what Build must hold off", () => {
       expect(lookup[0]).not.toContain("gw reopen");
       // An edit of something else, or one that leaves it closed, opens nothing.
       for (const edit of ['"Find" tools.0.inputMappingConfig.limit.value: 25 → 50', '"Play settings" mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "production"']) expect(neverLiveErrors(behindGate(TASK), factsOf(), golive(edit))).toHaveLength(1);
+      // The gate already reads what golive.md changes, so no Build can pass this: only a new plan does.
+      const [wrong] = neverLiveErrors(behindGate(TASK), factsOf(), golive('"Play settings" mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "production"'));
+      expect(wrong).toContain('golive.md sets run_mode to "production", and "Gate" asks for "live"');
+      expect(newPlanCommand("acme/play", [wrong!.replace(/gw reopen \S+/, "gw reopen acme/play")])).toBe('gw reopen acme/play --gate A --comment "have golive.md set run_mode to live"');
+    });
+
+    test("golive.md says live and Build's gate doesn't: that is Build's to fix, and nobody is told to set anything but live", () => {
+      const run = (to: string) => golive(`"Play settings" mergeInputMappingConfig.run_mode.candidates.0.value: "test" → ${to}`);
+      const [error, ...more] = neverLiveErrors(behindGate(TASK, "run_mode", "production"), factsOf(), run('"live"'));
+      expect(more).toEqual([]);
+      expect(error).toContain('run_mode is "live" and "Gate" asks for "production". "Step": have "Gate" lead there when run_mode is Equal "live", the value golive.md sets');
+      expect(newPlanCommand("acme/play", [error!])).toBeNull();
+      // golive.md is wrong too: the new plan says live, whatever this gate asks for.
+      const [both] = neverLiveErrors(behindGate(TASK, "run_mode", "production"), factsOf(), run('"prod"'));
+      expect(both).toContain('golive.md sets run_mode to "prod", and "Gate" asks for "production"');
+      expect(both).toContain("have golive.md set run_mode to live");
+      // The gate reads another step than the one golive.md changes to the wrong word: a new plan first.
+      const elsewhere = golive('"Other settings" mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "production"');
+      expect(neverLiveErrors(behindGate(TASK), factsOf(), elsewhere)).toEqual([expect.stringContaining("have golive.md set run_mode to live")]);
     });
 
     test("a switch a person turns later isn't one: Gate B says what stays off", () => {
