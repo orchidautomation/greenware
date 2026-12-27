@@ -478,9 +478,10 @@ Clay
       checked is asked at the terminal: no flag answers it. New signals
       start paused and new schedules are paused right after creation. The action
       is recorded in your name
-  gw retire <client>/<play> [--confirm]
+  gw retire <client>/<play> [--confirm [--shown <code>]]
       retire a play's Clay resources
-      Previews owned resources. After unpublishing in Clay, confirm to archive
+      Previews owned resources and prints the command that confirms exactly
+      those (--shown). After unpublishing in Clay, confirm to archive
       audiences and hide private fields; shared fields stay in use
 
 Herdr (runner=herdr: every client is a workspace, every play a tab, every stage
@@ -1783,7 +1784,8 @@ async function main(argv: string[], io: Io): Promise<number> {
     }
     case "retire": {
       const { retirePlay } = await import("../core/actions.ts");
-      for (const line of retirePlay(f, existingPlay(f, need(p.positional[0], "play")), p.bool("confirm"))) io.print(line);
+      if (p.str("shown") && !p.bool("confirm")) throw new UsageError("--shown goes with --confirm: gw retire prints both once it has shown you what it would change");
+      for (const line of retirePlay(f, existingPlay(f, need(p.positional[0], "play")), p.bool("confirm"), p.str("shown"))) io.print(line);
       return 0;
     }
     case "action": {
@@ -2737,10 +2739,15 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const noteText = p.str("note")?.trim();
     if (noteText !== undefined && (noteText.length > RESOLUTION_NOTE_CAP || /[\r\n]/.test(noteText))) throw new UsageError(`--note is one line of at most ${RESOLUTION_NOTE_CAP} characters`);
     const { recordAnswer } = await import("../core/said-done.ts");
-    const { call: r, second, uses, tells } = recordAnswer(f, cid, callId, outcome, { by: userInfo().username, note: noteText, use: p.str("use")?.trim() || undefined, vouched: vouchedWords(p, argv.slice(2), { subject: cid, others: [outcome, ...[...readLedger(f, cid).interrupted, ...readLedger(f, cid).calls].flatMap((c) => c.callId ?? [])] }) });
+    const { call: r, second, uses, tells, same } = recordAnswer(f, cid, callId, outcome, { by: userInfo().username, note: noteText, use: p.str("use")?.trim() || undefined, vouched: vouchedWords(p, argv.slice(2), { subject: cid, others: [outcome, ...[...readLedger(f, cid).interrupted, ...readLedger(f, cid).calls].flatMap((c) => c.callId ?? [])] }) });
     const call = { ts: r.ts, play: r.play, stage: r.stage, args: r.args, class: r.class };
     if (io.json) {
-      io.emit({ command: "client resolve-call", client: cid, callId, resolution: r.resolution, call, ...(uses ? { uses } : {}), ...(tells ? { tells } : {}) });
+      io.emit({ command: "client resolve-call", client: cid, callId, resolution: r.resolution, call, ...(same ? { alreadyRecorded: true } : {}), ...(uses ? { uses } : {}), ...(tells ? { tells } : {}) });
+      return 0;
+    }
+    if (same) {
+      console.log(`${green("✓")} ${cid}: call ${callId} was already recorded as ${outcome} (${r.resolution.by}, ${r.resolution.ts.slice(0, 10)}), and Greenware goes by that. Nothing was added to the ledger.`);
+      if (tells) note(tells);
       return 0;
     }
     console.log(`${green("✓")} ${cid}: recorded call ${callId} (${r.ts} ${r.play ?? "(no play)"} ${r.stage}: clay ${r.args.join(" ")}) as ${outcome} (${r.resolution.by}, ${r.resolution.ts.slice(0, 10)}).`);

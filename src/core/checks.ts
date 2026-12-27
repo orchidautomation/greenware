@@ -1,6 +1,7 @@
 import { writeArtifact, writeSignedRecord } from "./artifacts.ts";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { answersInTheWay } from "../clay/answers.ts";
 import { answerOf, ClayUnavailableError, clayx, extractTestRuns, mayStillLand, refusedOnApproval, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { addResource, loadResources, workflowScope } from "../clay/resources.ts";
 import { constraintDecisions, parseConstraintValue } from "./decisions.ts";
@@ -18,7 +19,7 @@ import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
-import { onRepList, repsGraphErrors } from "./play-reps.ts";
+import { keepGraphOut, onRepList, repsGraphErrors } from "./play-reps.ts";
 import { draftSends, planned } from "./send-to.ts";
 import { draftFacts } from "./draft-reach.ts";
 import { type LedgerCall, personRowIds, readLedger, resolveCallCommand } from "./ledger.ts";
@@ -403,6 +404,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     }),
   );
   writeBuiltGraph(f, play, { workflowId: wf, snapshotId: latest.id }, freeze.graph);
+  keepGraphOut(f, play, { written: true });
   // The signed state names the draft too, so a snapshot.json of another workflow or an earlier Build is told apart.
   savePlay(f, { ...loadPlay(f, play), builtDraft: { workflowId: wf, snapshotId: latest.id, takenAt } });
   if (play.deliverable === "workflow") noteDraftValues(f, play, latest.id, freeze.graph, givenValues(f, play), Object.values(freeze.rawTriggers));
@@ -1006,6 +1008,8 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
     }
   }
   if (!isGateApproved(f, play, "B")) return { ok: false, error: gateApprovalProblem(f, play, "B") };
+  const unfollowed = answersInTheWay(f, play);
+  if (unfollowed) return { ok: false, error: unfollowed };
   const snap = snapshotOf(f, play);
   if (!snap) return { ok: false, error: "snapshot.json is missing or was not written by the engine" };
   if (buildsFunction(play.deliverable)) {
