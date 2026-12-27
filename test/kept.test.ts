@@ -253,7 +253,7 @@ describe("what Research stated", () => {
     expect(agreedAtGate(dir, IDEA).unstated).toEqual([]); // gw has it
     rmSync(join(dir, KEPT_FILE));
     expect(agreedAtGate(dir, IDEA)).toMatchObject({ state: "some", unstated: ["research"] });
-    expect(shown(ref)).toContain("gw no longer has what Research said about the things you asked for or agreed to");
+    expect(shown(ref)).toContain("What Research said about the things you asked for or agreed to is gone");
     // Planned again by this gw: Research is on record as a stage that said nothing.
     resetForPlan(ref);
     await run(ref);
