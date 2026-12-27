@@ -137,6 +137,7 @@ test("a run that works without a pause keeps its lock fresh between Clay calls",
   t = await factoryAtGateA();
   const turn = acquireLease(t.f, { client: "acme", id: ".publish" }, "run-long") as Lease;
   turn.info.heartbeatAt = new Date(Date.now() - 60_000).toISOString();
+  writeFileSync(turn.path, JSON.stringify(turn.info));
   overlapNote(t.f, createdOnUs());
   expect(Date.now() - Date.parse(JSON.parse(readFileSync(turn.path, "utf8")).heartbeatAt)).toBeLessThan(30_000);
   turn.release();
