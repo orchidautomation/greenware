@@ -8,6 +8,7 @@ import { oneLine } from "./reasons.ts";
 import { type PlayRef, playDir, refString } from "./play.ts";
 import { currentRulings } from "./rulings.ts";
 import type { PlayState } from "./schemas.ts";
+import { readSnapshot } from "./snapshot.ts";
 
 /** What Audit read and wrote, and Gate B rests on. Gate B's own hash doesn't hold build.json for a workflow. */
 const AUDITED = ["audit.json", "audit.md", "build.json"] as const;
@@ -63,6 +64,8 @@ export interface AuditProblem {
  */
 export function auditProblem(f: Factory, play: PlayState): AuditProblem | null {
   if (play.deliverable !== "workflow") return null;
+  // Rulings are on a snapshot. One that isn't this play's own is refused for that, and its way back, through Build, has Audit run again.
+  if (readSnapshot(f, play).problem) return null;
   const changed = auditedChanges(f, play);
   let open: string[];
   try {

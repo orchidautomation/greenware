@@ -3,7 +3,7 @@ import { type HumanFinding, humanFindings } from "./checks.ts";
 import type { Factory } from "./factory.ts";
 import { appendEvent, savePlay } from "./play.ts";
 import type { PlayState, Ruling } from "./schemas.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { readSnapshot, snapshotOf } from "./snapshot.ts";
 import { reportHash } from "./verify-evidence.ts";
 
 /** One ruling per finding: a new one replaces an earlier one on the same finding, so a re-raised finding is never listed twice. */
@@ -88,7 +88,8 @@ export function ruledOnFailure(r: Pick<Ruling, "stage" | "finding" | "findingTex
 
 /** The rulings that are about the draft Gate B approves: a ruling made on another snapshot says nothing about this one. */
 export function currentRulings(f: Factory, play: PlayState): CurrentRulings {
-  const snapshotId = snapshotOf(f, play)?.snapshotId ?? null;
+  // A view: a snapshot.json that isn't this play's is Gate B's own problem line (gateBReport), and no ruling is on it.
+  const snapshotId = readSnapshot(f, play).snap?.snapshotId ?? null;
   const accepted = (play.accepted ?? []).filter((x) => x.snapshotId === null || x.snapshotId === snapshotId);
   const sent = (play.fixed ?? []).filter((x) => x.state !== "fixed");
   const fixed = (play.fixed ?? []).filter((x) => x.state === "fixed" && x.fixedAt === snapshotId);

@@ -179,6 +179,21 @@ describe("what an audit asks for is never approved unruled, whoever wrote it", (
     expect(approve().decision).toBe("approved");
   });
 
+  test("with a snapshot of another draft, that is the one reason given: the rulings are on a draft too", async () => {
+    t = await factoryAt("audit");
+    expect(await advance(t.f, REF, { runner: auditing(HUMAN) })).toMatchObject({ stage: "audit", status: "manual" });
+    acceptFindings(t.f, REF, { comment: "Send it as Sam", by: "sam" });
+    expect(auditProblem(t.f, now())).toBeNull();
+    savePlay(t.f, { ...now(), builtDraft: { ...now().builtDraft!, snapshotId: "wfs_other" } });
+    const said = refused();
+    expect(auditProblem(t.f, now())).toBeNull(); // so no review names two ways back
+    expect(said).toContain("its last Build recorded wfs_other");
+    expect(said).not.toContain("nobody has ruled on");
+    expect(nextStep(t.f, now())).toMatchObject({ action: "reject_gate", command: expect.stringContaining("build it again and record the draft") });
+    put("audit.md", "# Another");
+    expect(refused()).toContain("its last Build recorded wfs_other");
+  });
+
   test("a blocker, and one written as a pass", async () => {
     t = await factoryAt("gate_b");
     for (const audit of [ASKS, { ...ASKS, verdict: "pass" } as AuditRecord]) {
