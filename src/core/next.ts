@@ -34,7 +34,7 @@ import { ideaCommandLine } from "./secrets.ts";
 import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
 import { owedSummary, owedTodos } from "./owed.ts";
-import { loadPrereqs, loadSetup, NOT_JSON, NOT_READ, pendingBuildTodos, personTodos, SETUP_WITHOUT_COPY } from "./setup.ts";
+import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos, setupLost, SETUP_WITHOUT_COPY } from "./setup.ts";
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { WENT_LIVE } from "./live-version.ts";
@@ -607,7 +607,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           review: existing(f, play, GATE_A_FILES),
         };
       }
-      if (play.status === "blocked" && (msg.includes(NOT_JSON) || msg.includes(NOT_READ))) {
+      if (play.status === "blocked" && setupLost(msg)) {
         return {
           action: "retry",
           command: `gw retry ${ref}`,

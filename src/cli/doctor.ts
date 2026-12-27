@@ -362,7 +362,7 @@ function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
     fix: openAgain(f, d, inPlay ? `plays/${d.ref}` : `clients/${d.client}`) ?? (inPlay && d.problem.includes("only its idea was saved")
       ? `give gw idea the words in plays/${d.ref}/idea.md again and it finishes this play, or restore ${d.file} from git if it was there; then run gw doctor again`
       : inPlay && d.file?.endsWith("/setup.json")
-      ? `restore ${d.file} from git, then run gw doctor again. ${SETUP_WITHOUT_COPY}`
+      ? `restore ${d.file} from git${d.problem.includes("edited by hand?") ? " or undo the edit" : ""}, then run gw doctor again. ${SETUP_WITHOUT_COPY}`
       : inPlay
       ? `restore ${d.file} from git, or move plays/${d.ref} out of plays/, then run gw doctor again`
       // Not existsSync, which says a link whose file is gone isn't there: the client's folder is, and git can't bring its ledger back.
