@@ -27,7 +27,7 @@ risk:
     - src/core/credits.ts         # the costs a person is shown before they approve
     - src/core/golive-publish.ts  # the go-live edits in a client's workspace
     - src/runner/**               # what a stage agent may run, read and write; start-up checks; folder trust
-    - claude-plugin/hooks/**      # runs on every user's machine
+    - claude-plugin/**            # runs on every user's machine: hooks, and skills that pre-approve commands
     - herdr-plugin/**             # runs in every user's Herdr
     - src/herdr/**                # the only module that talks to Herdr
     - scripts/release.sh
@@ -43,7 +43,10 @@ risk:
     - .entire/**
     - package.json                # what the checks run, and what an install runs
     - bunfig.toml
+    - bun.lock                    # the code those installs fetch
     - docs-site/package.json      # what the docs deploy builds with
+    - docs-site/bun.lock
+    - docs-site/blume.config.ts
   # A change here gets a dedicated security review: follow orchid-review's security-review
   # procedure before handoff, and
   # Pullfrog's in pullfrog-autofix (scripts/ci/pullfrog-autofix.ts adds AGENTS.md,
@@ -57,7 +60,7 @@ risk:
     - src/core/credits.ts
     - src/core/golive-publish.ts
     - src/runner/**
-    - claude-plugin/hooks/**
+    - claude-plugin/**
     - herdr-plugin/**
     - src/herdr/**
     - scripts/release.sh
@@ -69,7 +72,10 @@ risk:
     - .entire/**
     - package.json
     - bunfig.toml
+    - bun.lock
     - docs-site/package.json
+    - docs-site/bun.lock
+    - docs-site/blume.config.ts
 review:
   pullfrog: required
 # Agents merge their own PRs here, Critical ones too, once orchid-pr's merge gate passes on the
@@ -77,6 +83,7 @@ review:
 # risk.security paths an independent security review of that head, recorded in the PR body
 # (ORCHID-783; the record's form is in orchid-pr's merging reference). A merge to main is not a
 # release: `gw` and its installer come from release tags, which wait for Brandon's approval.
+# The exception: a checkout, or the Herdr plugin installed from GitHub, runs main's src/.
 merge:
   agents: true
   sizes: [Routine, Elevated, Critical]
