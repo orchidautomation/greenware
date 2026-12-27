@@ -1632,7 +1632,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   // Whatever happened to the files since the last stage ended, this one reads what the person agreed to.
   const { kept, changed } = keptBefore(f, play);
-  if (changed.length) appendEvent(f, ref, "note", { putBack: changed.map((x) => `${x.what}: ${x.how}`) }, play.stage);
+  if (changed.length) appendEvent(f, ref, "note", { agreedPutBack: changed.map((x) => `${x.what}: ${x.how}`) }, play.stage);
   await ensureWorkspaceFacts(f, play.client);
   if (play.stage === "research" && !recheck) {
     // Research starts from the audience map, so what changed since a person agreed it is flagged first (ORCHID-746).

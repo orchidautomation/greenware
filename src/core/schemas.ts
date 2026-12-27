@@ -429,6 +429,10 @@ export const KeptAgreed = z.object({
   mac: z.string(),
 });
 
+/** The files Gate A approved, as they were then (approved-files.ts, `.greenware/approved/A.json`). */
+export const ApprovedCopy = z.object({ hash: z.string(), files: z.record(z.string(), z.string()) });
+export type ApprovedCopy = z.infer<typeof ApprovedCopy>;
+
 export const Assertion = z.object({
   pathNode: z.string().trim().min(1).optional(),
   id: z.string().regex(/^A\d+$/),

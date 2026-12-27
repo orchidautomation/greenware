@@ -167,7 +167,7 @@ describe("a run that ends without gw's checks", () => {
       expect(seen.slice(0, 2)).toEqual(was);
       expect(seen[2]).not.toContain("Email everyone");
       expect(seen[2]).not.toContain("Should current customers");
-      expect(readEvents(t.f, ref).some((e) => e.type === "note" && Array.isArray((e.data as { putBack?: unknown }).putBack))).toBe(true);
+      expect(readEvents(t.f, ref).some((e) => e.type === "note" && Array.isArray((e.data as { agreedPutBack?: unknown }).agreedPutBack))).toBe(true);
       expect(loadPlay(t.f, ref).stage).toBe("gate_a");
       const [hash, before] = [gateHash(t.f, ref, "A"), shown(ref)];
       change(dir);

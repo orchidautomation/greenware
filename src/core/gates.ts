@@ -158,7 +158,7 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
   }
   // And how the idea was read, with every question the person settled: Gate A says what became of each. A plan from before
   // it did has no such list, and keeps the hash it had.
-  const agreed = gate === "A" && deliverable === "workflow" ? agreedBasis(dir) : null;
+  const agreed = gate === "A" && deliverable === "workflow" ? agreedBasis(dir, instead) : null;
   for (const [file, part] of Object.entries(agreed ?? {})) {
     files[file] = sha256([...(files[file] ? [files[file]] : []), part]);
     parts.push(`agreed ${file}\n${part}`);

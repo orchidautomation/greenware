@@ -5,17 +5,16 @@
  */
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { z } from "zod";
+import { writeSignedRecord } from "./artifacts.ts";
 import { withVerdicts } from "./checks.ts";
 import type { Factory } from "./factory.ts";
-import { moveAsIs, nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
+import { moveAsIs, nowIso, readJson, writeAtomic } from "./fsutil.ts";
 import { contractDefinitions, gateArtifacts, gateHash, isGateApproved, loadApproval } from "./gates.ts";
-import { canonical, signRecord, verifyRecord } from "./integrity.ts";
+import { canonical, verifyRecord } from "./integrity.ts";
 import { appendEvent, playDir, readEvents, refString } from "./play.ts";
-import { Contract, type PlayState, Verification } from "./schemas.ts";
+import { ApprovedCopy, Contract, type PlayState, Verification } from "./schemas.ts";
 import { reportHash } from "./verify-evidence.ts";
 
-const Copy = z.object({ hash: z.string(), files: z.record(z.string(), z.string()) });
 const KEPT = ".greenware/approved";
 const copyPath = (dir: string) => join(dir, KEPT, "A.json");
 const text = (path: string): string | null => {
@@ -35,16 +34,16 @@ export function keepApproved(f: Factory, play: PlayState, hash: string): void {
     const whole = bytes.toString("utf8");
     return Buffer.from(whole).equals(bytes) ? [[x, whole]] : []; // one that isn't UTF-8 couldn't be put back as it was
   });
-  writeJson(copyPath(dir), signRecord(f.root, { hash, files: Object.fromEntries(files) }));
+  writeSignedRecord(f, copyPath(dir), "approved copy", { hash, files: Object.fromEntries(files) });
 }
 
 /** The copy of what this play's Gate A approval signed. Null when there is none, as for a play an older gw approved. */
-function copyOf(dir: string, approved: string | undefined, root?: string): z.infer<typeof Copy> | null {
+function copyOf(dir: string, approved: string | undefined, root?: string): ApprovedCopy | null {
   const raw = text(copyPath(dir));
   if (!raw || !approved) return null;
   try {
     const record = JSON.parse(raw);
-    const copy = Copy.parse(record);
+    const copy = ApprovedCopy.parse(record);
     return copy.hash === approved && (root === undefined || verifyRecord(root, record)) ? copy : null;
   } catch {
     return null;
@@ -119,7 +118,7 @@ function untold(f: Factory, play: PlayState): string[] {
   const at = join(playDir(f, play), KEPT, "replaced");
   if (!existsSync(at)) return [];
   const told = new Set(readEvents(f, play).flatMap((e) => (e.data.putBack as { kept?: string[] } | undefined)?.kept ?? []));
-  return readdirSync(at).map((x) => `${KEPT}/replaced/${x}`).filter((x) => !told.has(x));
+  return readdirSync(at).sort().map((x) => `${KEPT}/replaced/${x}`).filter((x) => !told.has(x));
 }
 
 /**

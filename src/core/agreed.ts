@@ -65,9 +65,9 @@ export function ideaItems(idea: string): string[] {
   return each <= 1 ? said : Array.from({ length: Math.ceil(said.length / each) }, (_, i) => said.slice(i * each, (i + 1) * each).join(" "));
 }
 
-const readOr = <T>(dir: string, file: string, parse: (raw: unknown) => T): T | null => {
+const readOr = <T>(dir: string, file: string, parse: (raw: unknown) => T, instead?: string): T | null => {
   try {
-    return parse(JSON.parse(readFileSync(join(dir, file), "utf8")));
+    return parse(JSON.parse(instead ?? readFileSync(join(dir, file), "utf8")));
   } catch {
     return null; // missing or broken: the stage that owns the file answers for it
   }
@@ -408,9 +408,10 @@ export interface AgreedAtGate {
 /**
  * What Gate A shows as agreed to, for the approval's hash: the reading, and each question the person settled with its text
  * and its answer. Null when the plan has no statement, as an older one's. The idea isn't here: nothing changes it.
+ * `instead`: as gateFingerprint has it, for a plan that isn't in the folder yet.
  */
-export function agreedBasis(dir: string): Record<"breakdown.json" | "questions.json", string> | null {
-  const stated = readOr(dir, STATED.plan.file, (x) => (x as { agreed?: unknown } | null)?.agreed);
+export function agreedBasis(dir: string, instead: Record<string, string> = {}): Record<"breakdown.json" | "questions.json", string> | null {
+  const stated = readOr(dir, STATED.plan.file, (x) => (x as { agreed?: unknown } | null)?.agreed, instead[STATED.plan.file]);
   if (stated === undefined || stated === null) return null;
   const kept = loadKept(dir);
   const reading = readingOf(dir, kept);

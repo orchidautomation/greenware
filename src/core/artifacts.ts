@@ -15,7 +15,7 @@ import { ReadOnlyFunctions } from "./read-only-functions.ts";
 import { RepsRecord } from "./reps.ts";
 import { RequirementsFile } from "./requirements.ts";
 import { CachedVersion } from "./test-guard.ts";
-import { Approval, AudienceRecipesFile, AuditRecord, Breakdown, BuildRecord, Contract, KeptAgreed, ListCheck, PlayState, Prereqs, QuestionsFile, SearchSize, SegmentCount, SetupRecord, SnapshotRecord, SpentRecord, Verification } from "./schemas.ts";
+import { Approval, ApprovedCopy, AudienceRecipesFile, AuditRecord, Breakdown, BuildRecord, Contract, KeptAgreed, ListCheck, PlayState, Prereqs, QuestionsFile, SearchSize, SegmentCount, SetupRecord, SnapshotRecord, SpentRecord, Verification } from "./schemas.ts";
 
 /**
  * The one writer for the play artifacts stage agents and the engine share (ORCHID-568). Every file named here is
@@ -115,7 +115,7 @@ export function stageArtifactErrors(dir: string, before: Record<SharedArtifact, 
  * The records only the engine writes, signed with the factory secret. Each is read back by verifying the signature and
  * parsing with the schema named here (approvals/A.json and approvals/B.json are both "approval", and each play has a "spent record").
  */
-export const SIGNED_RECORDS = ["state.json", "setup.json", "snapshot.json", "approval", "segment-count.json", "search-size.json", "audience-recipes.json", "made-events.json", "read-only-functions.json", "workflow version", "gate review", "audience-changes.json", "gate-preview.json", "person-rows.json", "reps.json", "spent record", "list check", "agreed.json", "draft-values.json"] as const;
+export const SIGNED_RECORDS = ["state.json", "setup.json", "snapshot.json", "approval", "segment-count.json", "search-size.json", "audience-recipes.json", "made-events.json", "read-only-functions.json", "workflow version", "gate review", "audience-changes.json", "gate-preview.json", "person-rows.json", "reps.json", "spent record", "list check", "agreed.json", "draft-values.json", "approved copy"] as const;
 export type SignedRecord = (typeof SIGNED_RECORDS)[number];
 
 function signedSchemaFor(kind: SignedRecord): z.ZodType {
@@ -158,6 +158,8 @@ function signedSchemaFor(kind: SignedRecord): z.ZodType {
       return KeptAgreed;
     case "draft-values.json":
       return DraftValues;
+    case "approved copy":
+      return ApprovedCopy;
   }
 }
 
