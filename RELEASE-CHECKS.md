@@ -42,7 +42,7 @@ bun scripts/release-checks.ts b --client <client>
 1. Type `yes` to see which workspace opens. Check its name, then type the client's name.
 2. Before the first Salesforce query it shows the price. **If that isn't 0, or Clay gives none,** type `no` to every Salesforce query.
 3. Type `yes` to the rest. B9 shows up to three lists and asks if each matches what you know of this client.
-4. B12 may list a few yes/no fields. Type the number of any one of them.
+4. B12 may list a few yes/no fields. Type the number of any one of them. Enter alone picks none, and B12 ends at "couldn't tell".
 
 ## 4. Live Clay, in the test workspace (about 15 minutes)
 

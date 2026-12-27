@@ -70,7 +70,11 @@ export function price(action: Obj | undefined): number | null {
 }
 
 const id = (x: Obj) => String(x.id ?? "");
-const counted = (a: Answer | undefined) => (a?.exitCode === 0 ? Number(obj(a.json).count) : NaN);
+/** The count in an answer. NaN, which equals nothing, when Clay refused or gave none. */
+const counted = (a: Answer | undefined): number => {
+  const n = a?.exitCode === 0 ? obj(a.json).count : undefined;
+  return typeof n === "number" ? n : NaN;
+};
 
 /**
  * Whether simulated Clay counts a record whose field is blank: asked of its small workspace, with a field that none of
@@ -93,9 +97,10 @@ const withBlanks = (count: number, filled: number, blank: number): boolean | nul
 export function yesNoPattern(n: { all: number; blank: number; yes: number; no: number; notYes: number; both: number }): Record<string, boolean> | null {
   const asYes = withBlanks(n.both, 0, n.blank);
   if (asYes === null || !(n.blank > 0)) return null;
-  const no = n.all - n.blank - (n.yes - (asYes ? n.blank : 0));
+  const yes = n.yes - (asYes ? n.blank : 0);
+  const no = n.all - n.blank - yes;
   const [asNo, asNotYes] = [withBlanks(n.no, no, n.blank), withBlanks(n.notYes, no, n.blank)];
-  return no < 0 || asNo === null || asNotYes === null ? null : { "= true": asYes, "= false": asNo, "!= true": asNotYes, "is empty": true };
+  return yes < 0 || no < 0 || asNo === null || asNotYes === null ? null : { "= true": asYes, "= false": asNo, "!= true": asNotYes, "is empty": true };
 }
 const words = (s: unknown) => String(s ?? "").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[\W_]+/g, " ").trim().toLowerCase();
 const DAY = 86_400_000;
@@ -305,23 +310,30 @@ export async function partB(rec: Recorder, clay: Clay, before: Answer, gw: (args
 
   await rec.run(C.empty, async (ran): Promise<Outcome> => {
     const MOST = 8;
+    // With only a blank or two, one record that changes looks like a blank counted the other way.
+    const ENOUGH = 5;
     const entities: EntityType[] = ["people", "companies"];
-    const lists = await clay.asked(ran, entities.map((e) => ["audiences", "fields", "list", "--entity-type", e, "--include-system"]), { rows: true });
+    const lists = await clay.asked(ran, entities.map((e) => ["audiences", "fields", "list", "--entity-type", e, "--include-system"]), { rows: true, note: "Clay's help names no cost for these reads, and this hasn't been tried live. B10 compares the balance." });
     const fields = lists.flatMap((a, i) => data(need(a, `list the fields of ${entities[i]}`)).filter((f) => /^[A-Za-z]\w*$/.test(id(f))).map((f) => ({ entity: entities[i]!, id: id(f), name: String(f.name ?? ""), type: String(f.dataType), own: !f.isSystemField })));
     // The client's own fields first: those are blank more often than Clay's.
     const some = (type: string) => fields.filter((f) => f.type === type).sort((a, b) => Number(b.own) - Number(a.own)).slice(0, MOST);
     const looked = [...some("boolean"), ...some("text"), ...some("select")];
-    if (!looked.length) return { verdict: "couldn't tell", why: "People and companies have no yes/no, text or select field here." };
+    if (!looked.length) return { verdict: "couldn't tell", why: "People and companies have no yes/no, text or select field here. Try another client." };
     const count = (entity: string, where = "") => ["audiences", "records", "search-count", "--query", `count from ${entity}${where && ` where ${where}`}`];
     const first = await clay.asked(ran, [...entities.map((e) => count(e)), ...looked.map((f) => count(f.entity, `${f.id} is_null`))], { rows: true, note: "Which of these fields are blank on some records and not on others:" });
     const total = Object.fromEntries(entities.map((e, i) => [e, counted(need(first[i]!, `count the ${e}`))]));
     const no = refusedBy(first);
     const sized = looked.map((f, i) => ({ ...f, blank: counted(first[entities.length + i]) }));
     const blanks = sized.filter((f) => f.blank > 0 && f.blank < total[f.entity]!);
-    const flags = blanks.filter((f) => f.type === "boolean");
-    const text = blanks.find((f) => f.type === "text");
+    const best = (type: string) => {
+      const these = blanks.filter((f) => f.type === type);
+      const enough = these.filter((f) => f.blank >= ENOUGH);
+      return enough.length ? enough : these;
+    };
+    const flags = best("boolean");
+    const text = best("text")[0];
     // What Clay refuses on a select field shows on any of them; whether NotEqual counts a blank only on one with blanks.
-    const select = blanks.find((f) => f.type === "select") ?? sized.find((f) => f.type === "select");
+    const select = best("select")[0] ?? sized.find((f) => f.type === "select");
     let flag = flags[0];
     if (flags.length > 1) {
       clay.io.say("\n  These yes/no fields are blank on some records:");
@@ -329,77 +341,91 @@ export async function partB(rec: Recorder, clay: Clay, before: Answer, gw: (args
       flag = flags[Number(((await clay.io.ask("  Which one shall be counted? Any will do. Type its number: ")) ?? "").trim() || NaN) - 1];
     }
     const open: string[] = [];
-    const none = `field was found that is blank on some records and filled on others${no ? `, and Clay refused is_null on one (${said(no)})` : ""}`;
+    const none = `field was found that is blank on some records and filled on others${no ? `, and Clay refused is_null on one (${said(no)})` : ""} (try another client)`;
     if (!flag) open.push(flags.length ? "you picked no yes/no field" : `no yes/no ${none}`);
     if (!text) open.push(`no text ${none}`);
     const NOBODY = '!= "greenware-check-held-by-nobody"';
     // A value it really holds. Clay's help doesn't list select fields for this read: without one, a refused Equal may mean the value.
     const values = select ? (await clay.asked(ran, [["audiences", "fields", "list-values", select.id, "--entity-type", select.entity, "--limit", "5"]], { rows: true, note: "One value of a select field, to count by:" }))[0]! : undefined;
     if (values) refusedBy([values]);
-    const held = values && data(values).map((v) => v.value).find((v): v is string => typeof v === "string" && v !== "");
+    const one = values && data(values).find((v) => typeof v.value === "string" && v.value !== "");
+    const held = one && String(one.value);
     const operators = ["Equal", "NotEqual", "NotEmpty", "Empty"] as const;
-    const ofSelect = select ? operators.map((o) => ["audiences", "records", "search-count", "--entity-type", select.entity, "--filter", JSON.stringify(all(leaf(select.id, o, /Equal/.test(o) ? (held ?? "greenware-check-held-by-nobody") : undefined, select.entity)))]) : [];
-    // Each ends with the counts it began with, so a record that changed in between shows.
-    const ofFlag = flag ? [...["= true", "= false", "!= true", `is_null and ${flag.id} = true`, "is_null"].map((t) => count(flag.entity, `${flag.id} ${t}`)), count(flag.entity)] : [];
-    const ofText = text ? [count(text.entity, `${text.id} ${NOBODY}`), count(text.entity, `${text.id} is_null`), count(text.entity)] : [];
+    const filter = (x: { entity: EntityType; id: string }, o: string) => ["audiences", "records", "search-count", "--entity-type", x.entity, "--filter", JSON.stringify(all(leaf(x.id, o, /Equal/.test(o) ? (held ?? "greenware-check-held-by-nobody") : undefined, x.entity)))];
+    /** Every record is a yes, a no or blank (or the value, another one or blank). Counting these again at the end shows whether any changed. */
+    const again = (x: { entity: EntityType; id: string }) => [count(x.entity, `${x.id} is_null`), count(x.entity)];
+    const steady = (x: { entity: EntityType; blank: number }, blank: number, every: number) => blank === x.blank && every === total[x.entity];
+    const ofFlag = flag ? [...["= true", "= false", "!= true", `is_null and ${flag.id} = true`, "= true"].map((t) => count(flag.entity, `${flag.id} ${t}`)), ...again(flag)] : [];
+    const ofText = text ? [count(text.entity, `${text.id} ${NOBODY}`), ...again(text)] : [];
+    const ofSelect = select ? [...[...operators, "Equal"].map((o) => filter(select, o)), ...again(select)] : [];
     const commands = [...ofFlag, ...ofText, ...ofSelect];
     const answers = commands.length ? await clay.asked(ran, commands, { rows: true, note: `The same records, by each filter:${select ? " (Clay may refuse some on the select field. That is an answer too.)" : ""}` }) : [];
     refusedBy(answers);
     const [f, t, c] = [answers.slice(0, ofFlag.length), answers.slice(ofFlag.length, ofFlag.length + ofText.length), answers.slice(ofFlag.length + ofText.length)];
     const wrong: string[] = [];
     const pattern: string[] = [];
+    let compared = 0;
     const compare = (type: "boolean" | "text", live: Record<string, boolean>) => {
       const kind = type === "boolean" ? "yes/no" : "text";
+      compared++;
       for (const [filter, counts] of Object.entries(live)) {
         const simulated = simulatedCounts(type, filter === "is empty" ? "is_null" : filter === '!= "x"' ? NOBODY : filter);
         if (counts !== simulated) wrong.push(`${filter} on a ${kind} field: live Clay ${counts ? "counts" : "leaves out"} the blank records, simulated Clay ${simulated ? "counts them" : "leaves them out"}`);
       }
       pattern.push(`On a ${kind} field, blank counted by ${Object.entries(live).map(([k, v]) => `${k}: ${v ? "yes" : "no"}`).join(", ")}.`);
     };
-    const refused = (part: Answer[], filters: string[]): boolean => {
-      const at = part.findIndex((a) => a.exitCode !== 0);
-      if (at < 0) return false;
+    const refused = (kind: string, part: Answer[], filters: string[]): boolean => {
+      const no = part.find((a) => a.exitCode !== 0);
+      if (!no) return false;
       // Only a filter gw itself writes says something by being refused.
-      if (filters[at]) wrong.push(`${filters[at]}: live Clay refuses it (${said(part[at]!)}), simulated Clay takes it`);
-      else open.push(`Clay refused a count needed to compare (${said(part[at]!)})`);
+      const which = filters.filter((_, i) => part[i]!.exitCode !== 0);
+      for (const w of which) wrong.push(`${w} on a ${kind} field: live Clay refuses it (${said(no)}), simulated Clay takes it`);
+      open.push(which.length ? `the rest of the ${kind} field` : `the ${kind} field, because Clay refused another count it needs (${said(no)})`);
       return true;
     };
     const moved = "the counts don't add up, so records may have changed in between: run this part again";
-    if (flag && !refused(f, ["= true on a yes/no field", "= false on a yes/no field", "!= true on a yes/no field"])) {
-      const [yes, no, notYes, both, blank, every] = f.map(counted) as [number, number, number, number, number, number];
+    if (flag && !refused("yes/no", f, ["= true", "= false", "!= true"])) {
+      const [yes, no, notYes, both, yesAgain, blank, every] = f.map(counted) as [number, number, number, number, number, number, number];
       clay.io.say(`  Yes/no field: ${every} ${flag.entity}, = true ${yes}, = false ${no}, != true ${notYes}, is empty ${blank}`);
-      const live = blank === flag.blank && every === total[flag.entity] ? yesNoPattern({ all: every, blank, yes, no, notYes, both }) : null;
+      const live = steady(flag, blank, every) && yes === yesAgain ? yesNoPattern({ all: every, blank, yes, no, notYes, both }) : null;
       if (live) compare("boolean", live);
       else open.push(`on the yes/no field ${moved}`);
     }
-    if (text && !refused(t, ['!= "x" on a text field'])) {
+    if (text && !refused("text", t, ['!= "x"'])) {
       const [not, blank, every] = t.map(counted) as [number, number, number];
       clay.io.say(`  Text field: ${every} ${text.entity}, != "x" ${not}, is empty ${blank}`);
-      const live = blank === text.blank && every === total[text.entity] ? withBlanks(not, every - blank, blank) : null;
+      const live = steady(text, blank, every) ? withBlanks(not, every - blank, blank) : null;
       if (live !== null) compare("text", { '!= "x"': live, "is empty": true });
       else open.push(`on the text field ${moved}`);
     }
-    if (select) {
+    if (!select) pattern.push("People and companies have no select field.");
+    else {
       const taken = operators.filter((_, i) => c[i]!.exitCode === 0);
       const unsure = held === undefined && c.slice(0, 2).some((a) => a.exitCode !== 0);
       const refuses = operators.filter((o) => !taken.includes(o));
       const asListed = !unsure && taken.join() === "Equal,NotEqual";
-      const [equal, not, filled, empty] = c.map(counted) as [number, number, number, number];
-      const every = total[select.entity]!;
-      clay.io.say(`  Select field: ${every} ${select.entity}, ${operators.map((o, i) => `${o} ${c[i]!.exitCode === 0 ? counted(c[i]) : "refused"}`).join(", ")}, is_null ${Number.isNaN(select.blank) ? "refused" : select.blank}`);
+      const [equal, not, filled, empty, equalAgain, blank, every] = c.map(counted) as [number, number, number, number, number, number, number];
+      const still = steady(select, blank, every);
+      clay.io.say(`  Select field: ${every} ${select.entity}, ${operators.map((o, i) => `${o} ${c[i]!.exitCode === 0 ? counted(c[i]) : "refused"}`).join(", ")}, is_null ${Number.isNaN(blank) ? "refused" : blank}`);
       pattern.push(`On a select field, live Clay ${[taken.length && `takes ${taken.join(", ")}`, refuses.length && `refuses ${refuses.join(", ")}`].filter(Boolean).join(" and ")}${unsure ? ", but it gave no value to count by, so refusing Equal or NotEqual may be about the value" : asListed ? ", as its reference says" : ", though its reference lists Equal and NotEqual alone of these"}.`);
-      const off = [taken.includes("NotEmpty") && filled !== every - select.blank && "NotEmpty", taken.includes("Empty") && empty !== select.blank && "Empty"].filter(Boolean);
-      if (off.length && !Number.isNaN(select.blank)) pattern.push(`What ${off.join(" and ")} counts there doesn't fit is_null.`);
-      const live = select.blank > 0 && select.blank < every ? withBlanks(not, every - select.blank - equal, select.blank) : null;
-      if (live !== null) {
+      const off = [taken.includes("NotEmpty") && filled !== every - blank && "NotEmpty", taken.includes("Empty") && empty !== blank && "Empty"].filter(Boolean);
+      if (off.length && still) pattern.push(`What ${off.join(" and ")} counts there doesn't fit is_null.`);
+      const mixed = blank > 0 && blank < every;
+      const live = still && mixed && equal === equalAgain && (!one || equal === one.count) ? withBlanks(not, every - blank - equal, blank) : null;
+      if (refuses.includes("NotEqual") && !unsure) pattern.push("Blanks weren't compared there, because Clay refuses NotEqual.");
+      else if (live === null) {
+        const because = unsure ? "Clay refused a filter and gave no value it surely takes" : Number.isNaN(blank) || Number.isNaN(select.blank) ? "Clay gave no count for is_null" : refuses.includes("Equal") ? "Clay refused Equal" : still && !mixed ? "it is blank on no record or on all of them (try another client)" : moved;
+        open.push(`whether NotEqual counts a blank on the select field: ${because}`);
+      } else {
+        compared++;
         pattern.push(`Blank counted by NotEqual: ${live ? "yes" : "no"}.`);
         const simulated = simulatedFilterCounts("NotEqual", "x");
         if (live !== simulated) wrong.push(`NotEqual on a select field: live Clay ${live ? "counts" : "leaves out"} the blank records, simulated Clay ${simulated ? "counts them" : "leaves them out"}`);
       }
     }
     const seen = pattern.length ? ` ${pattern.join(" ")}` : "";
-    if (wrong.length) return { verdict: "fail", why: `Live and simulated Clay differ on ${wrong.join("; and on ")}.${seen}${open.length ? ` Not compared: ${open.join("; ")}.` : ""}` };
-    if (open.length) return { verdict: "couldn't tell", why: `${pattern.length ? "What was compared agrees, but not everything was" : "Nothing was compared"}: ${open.join("; ")}.${seen}` };
+    if (wrong.length) return { verdict: "fail", why: `Live and simulated Clay differ on ${wrong.join("; and on ")}.${open.length ? ` Not compared: ${open.join("; ")}.` : ""}${seen}` };
+    if (open.length) return { verdict: "couldn't tell", why: `${compared ? "What was compared agrees, but not everything was" : "Nothing was compared"}: ${open.join("; ")}.${seen}` };
     return { verdict: "pass", why: `Live and simulated Clay agree on which filters count a blank field.${seen}` };
   });
 

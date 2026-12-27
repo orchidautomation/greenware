@@ -148,11 +148,13 @@ const counts = (pick: string | null = "") => {
   return go("b", io);
 };
 const AGREE = 'On a yes/no field, blank counted by = true: no, = false: no, != true: yes, is empty: yes. On a text field, blank counted by != "x": yes, is empty: yes.';
+const NO_SELECT = " People and companies have no select field.";
 
 test("B12 says whether live Clay counts blanks as simulated Clay does, and names the filter that differs", async () => {
   clay();
   const { io } = await counts();
-  expect([verdicts().B12, why("B12")]).toEqual(["pass", `Live and simulated Clay agree on which filters count a blank field. ${AGREE}`]);
+  expect([verdicts().B12, why("B12")]).toEqual(["pass", `Live and simulated Clay agree on which filters count a blank field. ${AGREE}${NO_SELECT}`]);
+  expect(io.screen).toContain("Clay's help names no cost for these reads, and this hasn't been tried live. B10 compares the balance.\n  $ clay audiences fields list --entity-type people");
   // The counts are for the person: the file holds the pattern, and neither a field's name nor a count.
   expect(io.screen).toContain("Yes/no field: 10 companies, = true 3, = false 5, != true 7, is empty 2");
   const kept = JSON.stringify(saved().results.find((r) => r.id === "B12")!.ran);
@@ -170,9 +172,14 @@ test("B12 says whether live Clay counts blanks as simulated Clay does, and names
     await counts();
     expect([filter, verdicts().B12, why("B12").startsWith(`Live and simulated Clay differ on ${says}. `)]).toEqual([filter, "fail", true]);
   }
-  clay({ refuses: "!= true" });
+  // Every refused filter is named, and what that leaves open.
+  const refused = (f: string) => `${f} on a yes/no field: live Clay refuses it (exit 2 validation_error), simulated Clay takes it`;
+  clay({ refuses: "audf_vip1 != true" });
   await counts();
-  expect([verdicts().B12, why("B12")]).toEqual(["fail", expect.stringContaining("differ on != true on a yes/no field: live Clay refuses it (exit 2 validation_error), simulated Clay takes it.")]);
+  expect([verdicts().B12, why("B12")]).toEqual(["fail", expect.stringContaining(`differ on ${refused("!= true")}. Not compared: the rest of the yes/no field. On a text field,`)]);
+  clay({ refuses: "= false|!= true" });
+  await counts();
+  expect([verdicts().B12, why("B12")]).toEqual(["fail", expect.stringContaining(`differ on ${refused("= false")}; and on ${refused("!= true")}. Not compared: the rest of the yes/no field.`)]);
 });
 
 test("B12 says which filters live Clay refuses on a select field, and a refusal fails nothing", async () => {
@@ -180,8 +187,8 @@ test("B12 says which filters live Clay refuses on a select field, and a refusal 
     [{ blank: 3, refuses: ["NotEmpty", "Empty"] }, "pass", "On a select field, live Clay takes Equal, NotEqual and refuses NotEmpty, Empty, as its reference says. Blank counted by NotEqual: yes."],
     [{ blank: 3 }, "pass", "On a select field, live Clay takes Equal, NotEqual, NotEmpty, Empty, though its reference lists Equal and NotEqual alone of these. Blank counted by NotEqual: yes."],
     [{ blank: 3, odd: true }, "pass", "alone of these. What NotEmpty counts there doesn't fit is_null. Blank counted by NotEqual: yes."],
-    [{ blank: 0, refuses: ["NotEqual"] }, "pass", "On a select field, live Clay takes Equal, NotEmpty, Empty and refuses NotEqual, though its reference lists Equal and NotEqual alone of these."],
-    [{ blank: 3, refuses: ["Equal", "Empty"], noValues: true }, "pass", "takes NotEqual, NotEmpty and refuses Equal, Empty, but it gave no value to count by, so refusing Equal or NotEqual may be about the value."],
+    [{ blank: 0, refuses: ["NotEqual"] }, "pass", "On a select field, live Clay takes Equal, NotEmpty, Empty and refuses NotEqual, though its reference lists Equal and NotEqual alone of these. Blanks weren't compared there, because Clay refuses NotEqual."],
+    [{ blank: 3, refuses: ["Equal", "Empty"], noValues: true }, "couldn't tell", "takes NotEqual, NotEmpty and refuses Equal, Empty, but it gave no value to count by, so refusing Equal or NotEqual may be about the value."],
     // Only a blank counted differently is a difference.
     [{ blank: 3, skips: true }, "fail", "Blank counted by NotEqual: no."],
   ] as const;
@@ -197,11 +204,52 @@ test("B12 says which filters live Clay refuses on a select field, and a refusal 
   expect(sent("--filter").every((c) => c.includes("search-count") || c.includes("list"))).toBe(true);
 });
 
+test("B12 never says agree about a select field whose blanks it couldn't compare", async () => {
+  const open = "couldn't tell";
+  const cases: [string, Record<string, unknown>, string][] = [
+    // Equal 6 and NotEqual 1 of 10: live Clay leaves blanks out, and only the count of blanks is missing.
+    ["is_null refused", { select: { blank: 3, skips: true }, refuses: "kestrel_stage is_null" }, "Clay gave no count for is_null"],
+    ["NotEqual fits neither", { select: { blank: 3 }, change: { at: "NotEqual", add: 1 } }, "the counts don't add up"],
+    ["blank on every record", { select: { blank: 10 } }, "it is blank on no record or on all of them (try another client)"],
+    ["blank on no record", { select: { blank: 0 } }, "it is blank on no record or on all of them (try another client)"],
+    ["no count", { select: { blank: 3, noCount: "NotEqual" } }, "the counts don't add up"],
+    ["Equal refused", { select: { blank: 3, refuses: ["Equal"] } }, "Clay refused Equal"],
+    ["Equal misses the value", { select: { blank: 3, missesValue: true } }, "the counts don't add up"],
+    // One blank record, left out by NotEqual, and one record more: the count looks as if the blank was in it.
+    ["a record added", { select: { blank: 1, skips: true }, change: { at: "NotEqual", add: 1 } }, "the counts don't add up"],
+    ["a value changed", { select: { blank: 1, skips: true }, change: { at: "NotEqual", toOther: 1 } }, "the counts don't add up"],
+  ];
+  for (const [name, is, because] of cases) {
+    clay(is);
+    await counts();
+    expect([name, verdicts().B12, why("B12")]).toEqual([name, open, expect.stringContaining(`not everything was: whether NotEqual counts a blank on the select field: ${because}`)]);
+    expect([name, why("B12").includes("Blank counted by NotEqual")]).toEqual([name, false]);
+  }
+});
+
+test("B12 settles nothing when a yes/no or text record changes between two counts", async () => {
+  for (const [name, is, kind] of [
+    ["yes to no", { flags: { audf_vip1: 1 }, blanks: { "!= true": false }, change: { at: "!= true", toNo: 1 } }, "yes/no"],
+    ["yes/no record added", { flags: { audf_vip1: 1 }, blanks: { "!= true": false }, change: { at: "!= true", add: 1 } }, "yes/no"],
+    ["text record added", { blanks: { "!=": false }, change: { at: "kestrel_tier !=", add: 3 } }, "text"],
+  ] as const) {
+    clay(is);
+    await counts();
+    expect([name, verdicts().B12, why("B12")]).toEqual([name, "couldn't tell", expect.stringContaining(`on the ${kind} field the counts don't add up`)]);
+  }
+});
+
+test("B12 takes a field with more than a few blanks where there is one", async () => {
+  clay({ flags: { audf_b: 1, audf_c: 5 } });
+  const { io } = await counts(null);
+  expect([io.screen.includes("Type its number"), sent("audf_c = false").length, sent("audf_b = false").length, verdicts().B12]).toEqual([false, 1, 0, "pass"]);
+});
+
 test("B12 settles nothing without a field that is blank on some records, or when the counts move", async () => {
   for (const flags of [{}, { audf_a: 0 }, { audf_a: 10 }]) {
     clay({ flags });
     await counts();
-    expect([verdicts().B12, why("B12")]).toEqual(["couldn't tell", expect.stringContaining("not everything was: no yes/no field was found that is blank on some records")]);
+    expect([verdicts().B12, why("B12")]).toEqual(["couldn't tell", expect.stringContaining("not everything was: no yes/no field was found that is blank on some records and filled on others (try another client)")]);
   }
   clay({ moving: true });
   await counts();
