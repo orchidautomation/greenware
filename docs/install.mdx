@@ -204,6 +204,8 @@ next: gw reject acme/lookalikes-01 --gate A --to plan --comment "<your rulings f
 
 The same `replan needed (planned under <version>)` shows in `gw status`, `gw inbox`, `gw show`, `gw doctor` and the play's Herdr tab, until you run the command ([details](/reference/troubleshooting#a-play-at-a-gate-says-replan-needed)). Nothing is changed for you: a plan can't be rewritten without running Plan again. Run `gw recheck` yourself any time.
 
+A play that has waited at Gate A since v0.20.1 can say `replan needed (planned under 0.20.1)`. Run the `gw reject … --gate A --to plan` command that `gw show <client>/<play>` prints. Greenware plans it again and brings it back to Gate A, where you approve the new plan.
+
 **Plays in flight from v0.9.0.** A workflow play specced before v0.10.0 has a contract with no `pathNode` on its assertions, which Verify now requires. Greenware checks for it before it runs any stage after Gate A, stops the play `blocked` with no credits spent, and names the fix: `gw reopen <client>/<play> --gate A --comment "<why>"` sends it back to Spec, then Plan, and Gate A asks you to approve again. A play still at Gate A is caught when you approve; reject it with `--to spec`.
 
 Upgrading Greenware doesn't start onboarding or run Clay's updater. It keeps your factory, clients and logins. If a client login later expires, use `gw doctor` to find it and `gw client login <id>` to renew it without setting up the factory again.

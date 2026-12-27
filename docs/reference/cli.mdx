@@ -329,12 +329,12 @@ gw client approve <id> --expect <code> [--correct "<line>=<what is right>"]... [
 Approves the page `gw client sheet` printed, with your corrections in the same command. `--expect` is that page's code and covers everything on it, evidence and counts included: if anything reads differently since (a refresh, somebody else's yes, a file edited by hand), the command prints the change, approves nothing, exits `1` and ends with the command for the page as it is now, your corrections included. Repeat `--correct` for each line to fix. `<line>` is the key the page shows (`fields.closed_won`; `closed_won` alone works when only one line has that name), and for a line with a question you can answer with the option's number. For a field that two kinds of record have, name one: `--correct "fields.do_not_contact=people: Email Status"`.
 
 ```bash
-gw client approve acme --expect 2825dc05a296 \
+gw client approve acme --expect f4c4c3205b07 \
   --correct "rules.persona.default=Heads of field service at companies with 50 or more technicians"
 ```
 
 ```txt
-✓ Approved acme's sheet: 9 facts. Every play started from now on uses it.
+✓ Approved acme's sheet: 8 facts. Every play started from now on uses it.
 
 Corrected:
   rules.persona.default
