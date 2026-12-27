@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
@@ -168,6 +168,12 @@ export async function factoryAt(stage: "audit" | "gate_b"): Promise<TempFactory>
   const root = mkdtempSync(join(tmpdir(), "gw-test-"));
   cpSync((await pastGateA.get(stage)!).f.root, root, { recursive: true });
   return { f: loadFactory(root), cleanup: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+/** Puts a step that a test's Build adds in the plan, with who gets what it sends: Build refuses one that may send and isn't there (ORCHID-772). */
+export function planRow(dir: string, name: string, gets: string, type = "tool"): void {
+  const file = join(dir, "plan.md");
+  writeFileSync(file, readFileSync(file, "utf8").replace(/(\| Node \| Type \| Goes to \| Who gets it \|\n\|[-|]+\|\n)/, (head) => `${head}| ${name} | ${type} | — | ${gets} |\n`));
 }
 
 /** The ledger mark of a run that began before the client's first call: every line is its own (src/core/ledger-mark.ts). */

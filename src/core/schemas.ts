@@ -270,6 +270,10 @@ export const PlayState = z.object({
     about: z.enum(["draft", "unnamed", "argument", "access"]),
     reasons: z.array(z.string()),
   }).optional(),
+  /** What Publish found of steps that stay off in the version that is live. `wrong`: the run mode keeps one off, which nobody can mean. `unsure`: what it couldn't tell, because Clay gave no answer. */
+  liveNotes: z.object({ wrong: z.literal(true).optional(), lines: z.array(z.string()), unsure: z.array(z.string()).optional() }).optional(),
+  /** Publish came back to Gate B with this reason: said when the gate asks again, so a gw killed on the way there says it too. */
+  askAgain: z.string().optional(),
   /** Set after a failure that passes with time, until the stage ends another way. */
   wait: PlayWait.optional(),
   /** When Publish, which has no attempts, last began: where the ledger ended then. */
@@ -980,6 +984,8 @@ export const Approval = z.object({
   artifactHash: z.string(),
   /** Gate B: the review of the draft's steps this approval covers, and when it was shown. Without a hash it is what the play reached the gate with. */
   review: z.object({ hash: z.string().optional(), at: z.string().optional() }).optional(),
+  /** Gate B: the steps shown as staying off after publishing, [] when there were none. Missing in an approval made before Gate B showed them. */
+  staysOff: z.array(z.object({ id: z.string(), name: z.string(), why: z.string() })).optional(),
   /** Gate A: the hash the person approved with (--expect), which also holds what the gate's list said a yes covers. Finishing this approval again takes this one. */
   reviewHash: z.string().optional(),
   /** Gate A: the saved audiences whose filter the person let this approval change (--update-audience). */

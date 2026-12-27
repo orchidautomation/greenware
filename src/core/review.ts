@@ -25,7 +25,7 @@ import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings, ruledOnFailure } from "./rulings.ts";
 import { profileDeparture } from "./icp.ts";
 import { underRuling } from "./blocked-build.ts";
-import { type DraftSteps, draftStepLines, draftSteps } from "./gate-steps.ts";
+import { type DraftSteps, draftStepLines, draftSteps, staysOffLines } from "./gate-steps.ts";
 import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
 import { personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
@@ -441,6 +441,7 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
     if (r.audit && r.audit.verdict !== "pass") warnings.push("the audit asks for changes");
     if (oneWay) warnings.push(`${oneWay} go-live edit${s(oneWay)} can't be taken back`);
     const listed = r.draftSteps;
+    if (listed?.off?.length) warnings.unshift(offInShort(listed));
     if (listed?.steps.length) warnings.push(`${listed.steps.length} step${s(listed.steps.length)} not proven by a test${listed.steps.some((x) => x.began || x.moved || x.changed) ? ", CHANGED since tested" : ""}`);
     if (listed?.missing?.length) warnings.push(`Clay gave no answer about ${listed.missing.join(", ")}`);
     const handed = play.deliverable === "workflow" ? whoGotRows(f, play)?.short : null;
@@ -450,6 +451,9 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
   }
   return { does: plainLine([...does, ...where].join(" · ")), warnings: warnings.map(plainLine) };
 }
+
+/** That steps stay off, for a line with no room for which: the review's first lines name them. */
+const offInShort = (d: DraftSteps): string => (d.idle?.length === 0 ? "nothing will be sent or written after publishing" : `${d.off!.length} step${d.off!.length === 1 ? " stays" : "s stay"} off after publishing`);
 
 /** What a yes at Gate A covers with no question about it. The list shows it under its own headings, not as warnings. */
 function unasked(f: Factory, play: PlayState, opened?: GateAList | null): string[] {
@@ -509,6 +513,7 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B", steps?
   const oneWay = r.goLive?.doors.filter((d) => d.door === "one-way").length ?? 0;
   if (oneWay) parts.push(`${oneWay} one-way go-live edit${oneWay === 1 ? "" : "s"} (can't be taken back)`);
   const listed = r.draftSteps;
+  if (listed?.off?.length) parts.push(offInShort(listed));
   // Read from Clay a moment ago, so what is new since the pane was drawn is said here, next to the word to type.
   if (listed?.steps.length) parts.push(`${listed.steps.length} step${listed.steps.length === 1 ? "" : "s"} not proven by a test${listed.steps.some((s) => s.began || s.moved || s.changed) ? ", CHANGED since tested" : ""} (see the Review tab)`);
   if (listed?.missing?.length) parts.push(`Clay gave no answer about ${listed.missing.join(", ")}`);
@@ -742,7 +747,7 @@ const MARK = { passed: "✓", failed: "✗", unverified: "?" } as const;
 const TONE = { passed: "good", failed: "bad", unverified: "warn" } as const;
 
 export function gateBLines(r: GateBReport): ReviewLine[] {
-  const lines: ReviewLine[] = [];
+  const lines: ReviewLine[] = [...staysOffLines(r.draftSteps ?? {})];
   if (r.publishesSnapshotId) lines.push({ text: r.goLive?.edits.length ? `Approving publishes snapshot ${r.publishesSnapshotId} with golive.md's edits applied by Publish (draft sequences are never launched)` : `Approving publishes snapshot ${r.publishesSnapshotId} (draft sequences are never launched)` });
   if (r.standards) {
     lines.push(

@@ -16,6 +16,7 @@ import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { decide } from "../src/core/decisions.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { approvalPath, decideGate, isGateApproved, loadApproval, NEEDS_RULING, reopenGate, reviewGate } from "../src/core/gates.ts";
+import { draftSteps } from "../src/core/gate-steps.ts";
 import { inspectRun } from "../src/core/lease.ts";
 import { resolveInterruptedCall } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -258,6 +259,74 @@ test("publishing: never twice", async () => {
       expect(existsSync(join(playDir(f, ref), "published.json"))).toBe(true);
     },
   });
+}, 120_000);
+
+test("Publish going back to Gate B for a step the person didn't see: the old approval never goes on", async () => {
+  let before = 0;
+  let moved = false;
+  await sweep({
+    from: "publish",
+    prepare: (f) => {
+      moved = false;
+      const { mac: _, ...a } = loadApproval(f, ref, "B")! as unknown as Record<string, unknown>;
+      const step = draftSteps(f, loadPlay(f, ref)).steps.find((s) => s.name.startsWith("Write to Audiences"))!;
+      writeSignedRecord(f, approvalPath(f, ref, "B"), "approval", { ...a, staysOff: [{ id: step.id, name: step.name, why: "x" }] });
+      decide(f, "acme", { key: "contacts.do_not_contact", value: "northwind.example", by: "sam" });
+      before = sentToClay.length;
+    },
+    step: (f) => advance(f, ref, { runner, maxSteps: 1 }),
+    killed: (f) => void (moved = loadPlay(f, ref).stage === "gate_b"),
+    done: (p, f) => p.stage === "gate_b" && p.status === "gate" && !isGateApproved(f, ref, "B"),
+    after: (f, took) => {
+      expect(took).not.toContain("approve");
+      expect(sentToClay.slice(before).filter((c) => c.startsWith("workflows publish "))).toEqual([]);
+      // Whichever write it was, the first run after it says why, and what the client decided since the approval.
+      if (moved) expect(took.filter((x) => x === "run").length).toBeLessThan(2);
+      const { statusMessage, askAgain } = loadPlay(f, ref);
+      expect(statusMessage).toMatch(/^Publish came back and published nothing, because your approval doesn't cover this: .* was to stay off when you approved, and would now run after publishing\. · Changed since you approved: the client decision contacts\.do_not_contact · Gate B: /);
+      expect(askAgain).toBeUndefined();
+      expect(loadApproval(f, ref, "B")?.voided?.why).toContain("was to stay off when you approved");
+    },
+  });
+}, 120_000);
+
+test("an approval a kill cut short, and Clay can't be read at some point while it is finished: nothing the person wasn't shown is written into it", async () => {
+  const base = copy((await points).gateB);
+  await killedAt(base, ref, "approvals/B.json", () => decideGate(base, ref, B));
+  const real = ClayTwin.prototype.exec;
+  /** Finishes it with every read of the draft from the `n`th on refused. */
+  const finish = async (n: number, staysOff?: object[]) => {
+    const f = copy(base.root);
+    if (staysOff) {
+      const { mac: _, ...a } = loadApproval(f, ref, "B")! as unknown as Record<string, unknown>;
+      writeSignedRecord(f, approvalPath(f, ref, "B"), "approval", { ...a, staysOff });
+    }
+    let reads = 0;
+    ClayTwin.prototype.exec = function (...args) {
+      return args[0].slice(0, 3).join(" ") === "workflows graph get" && ++reads >= n ? { exitCode: 6, stdout: "", stderr: '{"error":{"code":"not_found","message":"No workflow"}}' } : real.apply(this, args);
+    };
+    try {
+      return { play: await advance(f, ref, { runner, maxSteps: 0 }), approval: loadApproval(f, ref, "B")!, failed: reads >= n };
+    } finally {
+      ClayTwin.prototype.exec = real;
+    }
+  };
+  const step = draftSteps(base, loadPlay(base, ref)).steps.find((s) => s.name.startsWith("Write to Audiences"))!;
+  const shown = [{ id: step.id, name: step.name, why: "x" }];
+  let failures = 0;
+  for (let n = 1; ; n++) {
+    const wrong = await finish(n, shown);
+    expect([n, wrong.play.stage, wrong.play.status, wrong.approval.decision, wrong.approval.staysOff]).toEqual([n, "gate_b", "gate", "rejected", shown]);
+    const right = await finish(n);
+    expect([n, right.approval.staysOff]).toEqual([n, []]);
+    if (!right.failed) {
+      expect(right.play.stage).toBe("publish");
+      break;
+    }
+    failures++;
+    expect([n, right.play.stage, right.approval.decision]).toEqual([n, "gate_b", "rejected"]);
+  }
+  expect(failures).toBeGreaterThan(1);
 }, 120_000);
 
 const LIMIT = "Plan limit: cap 25 -> 10";

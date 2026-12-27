@@ -1170,6 +1170,63 @@ export function codeReads(graph: unknown, gateId: string): string[] {
   return plain ? inputs.filter((x) => asked.has(x)) : inputs;
 }
 
+/** Those of a shut route's checks that keep it shut. */
+const closing = (way: Way, e: Route): Check[] =>
+  checksOf(way, e).filter((c) => c.held !== undefined && settled({ type: "BinOp", dataPath: [c.input], operator: c.operator, value: c.wanted }, () => c.held) === e.isDefault);
+
+/** What keeps a step from writing in a draft as it stands. `inside`: the step that calls the function where the checks are. */
+export interface Shut {
+  checks: Check[];
+  inside?: string;
+  /** The steps held off in the functions this one calls, whatever else those functions do. Their ids are the draft's step's id and theirs. */
+  within?: { id: string; name: string; writes: WriteStep[]; checks: Check[] }[];
+}
+/**
+ * For each step no run gets to, or whose call writes nothing as it is made, the checks that have to turn for it to act.
+ * `graph` is the draft with golive.md's edits in.
+ */
+export const shutSteps = (graph: unknown, facts: DraftFacts): Map<string, Shut> => shutIn(wayThrough(graph, null, NOTHING_FIXED), facts, []);
+
+function shutIn(way: Way | null, facts: DraftFacts, seen: readonly string[]): Map<string, Shut> {
+  const out = new Map<string, Shut>();
+  if (!way?.routes) return out;
+  const runs = way.run((e) => !way.blocked(e));
+  const closers = way.routes.filter(way.blocked);
+  const once = (checks: Check[]) => [...new Map(checks.map((c) => [`${c.gateId} ${c.input} ${String(c.wanted)}`, c])).values()];
+  for (const n of way.steps) {
+    const id = idOf(n);
+    if (!runs.has(id)) {
+      // Each one it can't be reached without. Where one of several would do, the first.
+      const needed = closers.filter((c) => !way.run((e) => e !== c).has(id));
+      const some = needed.length ? needed : closers.filter((c) => way.run((e) => !way.blocked(e) || e === c).has(id)).slice(0, 1);
+      out.set(id, { checks: once(some.flatMap((e) => closing(way, e))) });
+      continue;
+    }
+    const tools = nodeFacts(n).tools ?? [];
+    const dry = facts.switches.filter((w) => tools.some((tool) => isCallTo(tool, w.function))).flatMap((w) => Object.entries(w.writesWhen).map(([input, on]): Check => ({ gate: nameOf(n), gateId: id, input, operator: "Equal", wanted: on, onDefault: false, held: !on })));
+    if (dry.length && switchedOff(n, tools, facts.switches)) {
+      out.set(id, { checks: dry });
+      continue;
+    }
+    const within: NonNullable<Shut["within"]> = [];
+    for (const tool of tools) {
+      const fn = /^wf_[A-Za-z0-9_-]+$/.exec(FUNCTION.exec(tool)?.[1] ?? FUNCTION.exec(tool)?.[2] ?? "")?.[0];
+      if (!fn || seen.includes(fn) || seen.length >= MAX_DEPTH) continue;
+      const inner = wayThrough(publishedGraph(fn, facts), null, givenBy(n, way.draft));
+      const held = shutIn(inner, facts, [...seen, fn]);
+      for (const x of inner?.steps ?? []) {
+        const off = held.get(idOf(x));
+        if (off?.within) within.push(...off.within.map((w) => ({ ...w, id: `${id}/${w.id}` })));
+        if (!off?.checks.length || off.inside) continue;
+        const writes = writesOf(x, { ...facts, switches: [] }, NOTHING_FIXED, []).filter((w) => isKnown(w) || leavesClay(w));
+        if (writes.length) within.push({ id: `${id}/${idOf(x)}`, name: nameOf(x), writes, checks: off.checks });
+      }
+    }
+    if (within.length) out.set(id, { checks: within[0]!.checks, inside: nameOf(n), within });
+  }
+  return out;
+}
+
 /** The checks every way to a step goes through, which hold nothing off as the draft stands. */
 export function checksBefore(graph: unknown, id: string): Check[] {
   const way = wayThrough(graph, null, NOTHING_FIXED);
@@ -1186,8 +1243,11 @@ export function checksBefore(graph: unknown, id: string): Check[] {
 
 /** Steps that would never run once live, because the same gate keeps them off before and after the go-live edits. */
 export interface NeverLive {
-  /** The step that calls the function they are in, when they are in one. */
+  /** The step that calls the function they are in, when they are in one, and its id in the draft. */
   inside?: string;
+  caller?: string;
+  /** The function they are in sets what holds them off itself, so nothing in the draft or golive.md can change it. */
+  own?: true;
   /** What keeps the route shut after the go-live edits. */
   checks: Check[];
   steps: { id: string; name: string; write?: WriteStep }[];
@@ -1208,7 +1268,7 @@ function shutInBoth(before: Way | null, after: Way | null, facts: DraftFacts, is
   const closers = new Map<Route, Check[]>();
   for (const e of after.routes) {
     if (!shut.has(key(e)) || !after.blocked(e)) continue;
-    const checks = checksOf(after, e).filter((c) => c.held !== undefined && settled({ type: "BinOp", dataPath: [c.input], operator: c.operator, value: c.wanted }, () => c.held) === e.isDefault && is(c));
+    const checks = closing(after, e).filter(is);
     if (checks.length) closers.set(e, checks);
   }
   const runs = after.run((e) => !closers.has(e));
@@ -1231,7 +1291,7 @@ function shutInBoth(before: Way | null, after: Way | null, facts: DraftFacts, is
       if (!fn || !was || seen.includes(fn) || seen.length >= MAX_DEPTH) return [];
       const graph = publishedGraph(fn, facts);
       const as = (node: Raw, way: Way) => wayThrough(graph, null, givenBy(node, way.draft));
-      return shutInBoth(as(was, before), as(n, after), facts, is, [...seen, fn]).map((x) => ({ ...x, inside: x.inside ?? nameOf(n) }));
+      return shutInBoth(as(was, before), as(n, after), facts, is, [...seen, fn]).map((x) => ({ ...x, inside: x.inside ?? nameOf(n), caller: idOf(n), ...(x.inside || x.checks.some((c) => c.from) ? { own: true as const } : {}) }));
     });
   });
   return [...here, ...inside];

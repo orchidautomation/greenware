@@ -12,7 +12,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { gateBLines, gateBReport, gateReviewLines } from "../src/core/review.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory, planRow } from "./helpers.ts";
 
 /** The steps a person has to look at, at Gate B and in ops.md (ORCHID-752), on the sample play from idea to Document. */
 // A whole play, from idea to Document: about 40 seconds on a free machine.
@@ -38,12 +38,13 @@ const clay = (...args: string[]) => {
 /** Adds a step to Build's draft and to its record, wired from `from` (its first step when none is given). */
 type Add = (name: string, spec: object, from?: string, edge?: object) => string;
 
-/** The sample play at Gate B. `before` runs right before a stage does; `build` adds steps to the draft Build made. */
-async function gateB(at: { before?: Partial<Record<string, () => void>>; build?: (add: Add) => void } = {}): Promise<Play> {
+/** The sample play at Gate B. `before` runs right before a stage does; `build` adds steps to the draft Build made, `agent` is one of them that Greenware can't judge, which the plan says nobody gets anything from. */
+async function gateB(at: { agent?: string; before?: Partial<Record<string, () => void>>; build?: (add: Add) => void } = {}): Promise<Play> {
   t = tempFactory({ gold: true });
   const runner: Runner = { name: "scripted", runStage: async (ctx: StageContext) => {
     at.before?.[ctx.stage]?.();
     const r = await scripted.runStage(ctx);
+    if (ctx.stage === "plan" && at.agent) planRow(ctx.dir, at.agent, "nobody", "agent");
     if (ctx.stage !== "build" || !at.build) return r;
     const file = join(ctx.dir, "build.json");
     const b = JSON.parse(readFileSync(file, "utf8"));
@@ -51,6 +52,8 @@ async function gateB(at: { before?: Partial<Record<string, () => void>>; build?:
       const id = clay("workflows", "nodes", "create", b.workflowId, "--input", JSON.stringify({ name, ...spec, incomingEdges: [{ sourceNode: from, ...edge }] })).nodeId as string;
       b.nodes.push({ id, name, nodeType: (spec as { nodeType: string }).nodeType });
       b.planDeltas.push({ kind: "node-added", node: name, reason: "the test adds it" });
+      const after = (b.nodes as { id: string; name: string }[]).find((n) => n.id === from)!.name;
+      if (name === at.agent) b.planDeltas.push({ kind: "edge-added", from: after, to: name, reason: "the test wires it here" });
       return id;
     });
     writeFileSync(file, JSON.stringify(b));
@@ -166,12 +169,12 @@ test("a play whose Claygent has a lookup tool reaches Gate B without a person; o
   const lookup = { type: "integration", key: "find-similar-companies", usesClayKey: true, config: null };
   const server = { type: "mcp_server", key: "notion-mcp" };
   // gateB takes no answer of a person between Gate A and Gate B.
-  const first = await gateB({ build: label(has(lookup)) });
+  const first = await gateB({ agent: "Label it", build: label(has(lookup)) });
   expect(loadPlay(t.f, first).attempts.filter((a) => a.stage === "build")).toHaveLength(1);
   expect(stepLines(first)).toEqual([heading(2), ...SAVES]);
   t.cleanup();
   // The sample Verify always runs the whole draft, which is refused with the server in it. So the server is away while it does.
-  const second = await gateB({ build: label(has(lookup, server)), before: { verify: has(lookup), audit: has(lookup, server) } });
+  const second = await gateB({ agent: "Label it", build: label(has(lookup, server)), before: { verify: has(lookup), audit: has(lookup, server) } });
   expect(loadPlay(t.f, second).attempts.filter((a) => a.stage === "build")).toHaveLength(1);
   expect(stepLines(second).find((l) => l.startsWith('  "Label it": '))).toContain('that can use the MCP server "notion-mcp", and Greenware can\'t tell what that does');
 });
@@ -226,14 +229,16 @@ test("a play an older gw brought to Gate B: a harmless function it couldn't judg
   expect(opened(ref).find((l) => l.startsWith('  "Suppression check"'))).toBe(`  "Suppression check": ${SLACK}. Already ran in tests, for ${tested(ref)} test rows: if it sends or changes anything, that has already happened. As it was then, it calls a function whose columns Greenware doesn't read. Once live, it acts on real people`);
 });
 
-test("an agent that first shows up in Build, and that Clay doesn't show: Gate A can't ask, nothing stops, and Gate B says why and how", async () => {
+test("an agent whose Claygent first shows up in Build, and that Clay doesn't show: Gate A can't ask, nothing stops, and Gate B says why and how", async () => {
   // Behind a switch that is off, so the rest of the draft still tests whole. (Build refuses a run_mode check here: nothing opens it.)
-  const ref = await gateB({ build: (add) => {
+  const ref = await gateB({ agent: "Partner check", build: (add) => {
     const mode = add("Partner settings", { nodeType: "merge", mergeInputMappingConfig: { partners: { type: "static", value: "off" } } });
     const check = add("Check partners?", { nodeType: "conditional", conditionalMode: "rules", inputSchema: { type: "object", properties: { partners: { type: "string", sourceNodeId: mode, sourcePath: "$.partners" } } }, rulesConditionalConfig: { rules: [{ id: "live", name: "live", condition: { type: "BinOp", dataPath: ["partners"], operator: "Equal", value: "on" } }] } }, mode);
     add("Partner check", { nodeType: "agent", agentClaygentId: "c_partner", agentPrompt: "Is this company a partner?" }, check, { ruleId: "live" });
     add("Partner skipped", { nodeType: "code", code: "def handler(context):\n    return {}\n" }, check, { isDefaultRoute: true });
   } });
   // The switch isn't one golive.md turns. Greenware can't judge the agent, so it comes after what is known to write.
-  expect(stepLines(ref).at(-1)).toBe('  "Partner check": is an agent (c_partner) whose tools Clay didn\'t show, so it counts as a write. If it only reads, say so with gw client read-only acme c_partner --play gates. Nothing turns it on at go-live, so it won\'t act on real people');
+  expect(stepLines(ref).at(-1)).toBe('  "Partner check": is an agent (c_partner) whose tools Clay didn\'t show, so it counts as a write. If it only reads, say so with gw client read-only acme c_partner --play gates. Stays off after publishing');
+  // Why, and how to turn it on, come first of all, whatever else the review says.
+  expect(gateBLines(gateBReport(t.f, loadPlay(t.f, ref)))[0]).toEqual({ text: '"Partner check" stays off after publishing: `partners` is "off" and the step needs "on". To turn it on later, in Clay set `partners` to "on" in "Partner settings", then publish there.', tone: "warn" });
 });
