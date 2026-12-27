@@ -316,6 +316,8 @@ export const PlayState = z.object({
       workspaceId: z.string().optional(),
       tabId: z.string().optional(),
       viewerPaneId: z.string().optional(),
+      /** When gw last typed the viewer's command there (ms). */
+      viewerTypedAt: z.number().optional(),
       stagePaneId: z.string().optional(),
       stageAgent: z.string().optional(),
     })

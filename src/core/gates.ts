@@ -1549,7 +1549,7 @@ function besideGold(f: Factory, state: PlayState, e: WordsRefused, typed: string
   const go = approveCommand(state, "A", { ...withMissingConsents(f, state, "A", flags).flags, waiveGold: reason ?? NO_REASON }, comment || undefined, flags.asIs === true);
   const goesAhead = `${reason ? "If your words say why there are no past results to check the play against, this goes ahead without them" : "If you have no past results to check the play against, this goes ahead without them, with your reason filled in"}: ${go}`;
   const { go: rest, back } = typeof commands === "string" ? { go: commands, back: "" } : commands;
-  const order = saysToGoOn(said) ? { go: [rest, back].filter(Boolean).join(" "), back: goesAhead } : { go: `${rest} ${goesAhead}.`, back: back || `To send it back: ${rejectCommand(f, state, "A", e.words, flags)}.${asksBeside(f, state, e.words)}` };
+  const order = saysToGoOn(said) ? { go: [rest, back].filter(Boolean).join(" "), back: goesAhead } : { go: `${rest} ${goesAhead}.`, back: back || `To send it back: ${rejectCommand(f, state, "A", e.words, flags)}.` };
   return new WordsRefused(why, order, e.words, e.canStand, parts, e.isReason);
 }
 

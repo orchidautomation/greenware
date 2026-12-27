@@ -37,7 +37,7 @@ import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, a
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
 import { hideSecrets, refuseSecrets, refuseSplitSecret, shownBack, type Vouched, withoutTypedSecrets } from "../core/secrets.ts";
-import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
+import { herdrCommand, openPlay, REPORT_IN_MS, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { diskProblem } from "../core/disk.ts";
@@ -1228,9 +1228,10 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (!active.length && !held.length && !damaged.length && !io.json) io.print("No active plays.");
         const results: Record<string, unknown>[] = missed("ready", "running");
         let code = results.length ? 3 : 0;
+        const until = Date.now() + REPORT_IN_MS; // for all of them together
         for (const x of active) {
           if (p.positional[0]) releaseHold(f, x);
-          if (!playDamage(f, x)) openPlay(f, x);
+          if (!playDamage(f, x)) openPlay(f, x, until);
           const r = landing(f, { command: "run", ref: x, play: loadPlay(f, x), from: playState(x), t0: nowIso() });
           if (!io.json) for (const l of r.text) io.print(l);
           results.push(r.json);
@@ -1902,9 +1903,12 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       // A run stopped by a signal leaves the play ready with an interrupted attempt: retry just runs it on. So does a
       // play an older gw left "Interrupted" after a crash between stages, whose last attempt had succeeded (ORCHID-567).
-      const interrupted = before.status === "ready" && (pendingWait(before) !== undefined || before.attempts.at(-1)?.outcome === "interrupted" || /^Interrupted: /.test(before.statusMessage ?? ""));
+      // Nor does one whose window in Herdr hasn't started it need resetting: a second retry starts it (ORCHID-781). Elsewhere
+      // a ready play is waiting its turn (gw idea --no-run), which gw run gives it.
+      const interrupted = pendingWait(before) !== undefined || before.attempts.at(-1)?.outcome === "interrupted" || /^Interrupted: /.test(before.statusMessage ?? "");
+      const waits = before.status === "ready" && (interrupted || (usingHerdr(f) && inspectRun(f, before).state === "idle"));
       try {
-        if (!interrupted || from || p.bool("clear-rows") || p.bool("fresh-budget") || p.str("looked")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget"), looked: p.str("looked") });
+        if (!waits || from || p.bool("clear-rows") || p.bool("fresh-budget") || p.str("looked")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget"), looked: p.str("looked") });
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
