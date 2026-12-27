@@ -13,7 +13,6 @@ import { keepFilter, keptAt } from "./kept-filter.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
-import { readPlan, withPeople } from "./plan-people.ts";
 import { planListsMissing } from "./suppression.ts";
 import { recipeReviewEntries } from "./audience-recipes.ts";
 import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingValueProblem } from "./open-settings.ts";
@@ -32,7 +31,7 @@ import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
 
 export function loadPrereqs(dir: string): Prereqs | null {
   const p = join(dir, "prereqs.json");
-  return existsSync(p) ? readJson(p, Prereqs, "Replan with a canonical DSL query and AST for each saved cut, then approve again.", (text) => withPeople(dir, text)) : null;
+  return existsSync(p) ? readJson(p, Prereqs, "Replan with a canonical DSL query and AST for each saved cut, then approve again.") : null;
 }
 
 /**
@@ -677,7 +676,7 @@ export function applySetup(
   const before = loadSetup(f, ref);
   // A signal this play already has in Clay, which the plan now describes differently: the person settles it first, so
   // nothing listens to one nobody approved and nothing is created twice.
-  const existingAudiences = planExistingAudienceIds(existsSync(join(dir, "plan.md")) ? readPlan(join(dir, "plan.md")) : "");
+  const existingAudiences = planExistingAudienceIds(existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "");
   const notCreated = new Set<string>();
   for (const s of prereqs.signals) {
     const watched = { audiences: Object.fromEntries(saved), existingAudiences };

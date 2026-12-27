@@ -1,183 +1,155 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { AUDIENCES_FILE, TARGETS_FILE } from "../src/core/audience-resolution.ts";
+import { lostRecipes, recipesPath, saveRecipes } from "../src/core/audience-recipes.ts";
 import { advance } from "../src/core/engine.ts";
-import { loadFactory } from "../src/core/factory.ts";
-import { sha256 } from "../src/core/fsutil.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { decideGate, gateHash, isGateApproved } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
-import { rawPrereqs } from "../src/core/open-settings.ts";
-import { copiedMarkErrors, hidePeopleInPlan, readPlan, showPeopleInPlan, wholePlan } from "../src/core/plan-people.ts";
-import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
-import { expectedReplan, replanScopeIssue } from "../src/core/replan.ts";
+import { hideFilter, namedIn } from "../src/core/kept-filter.ts";
+import { loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
-import { loadPrereqs, loadSetup } from "../src/core/setup.ts";
-import { acceptAllDefaults } from "../src/core/questions.ts";
+import { markedPlanErrors } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { factoryAtGateA, type TempFactory } from "./helpers.ts";
 
-/** People's addresses and numbers in the plan a person approves: counted in the committed files, whole for gw and for the person (ORCHID-765). */
+/** The plan a person approves holds the exact people it reaches and leaves out, and a placeholder never stands in for one (ORCHID-765). */
 setDefaultTimeout(120_000);
 
-const ref = { client: "acme", id: "p-01" };
-const PEOPLE = ["stop@globex.example", "never@initech.example"];
-const PHONE = "+1 415 555 0132";
+const ref: PlayRef = { client: "acme", id: "p-01" };
+const OUT = ["stop@globex.example", "never@initech.example"];
+const MARK = "[hidden-by-greenware: 2 opt-out values, 3f9c0d1e2a4b5c6d]";
 let t: TempFactory;
 afterEach(() => t?.cleanup());
 
 const leaf = (key: string, operator: string, value: unknown) => ({ type: "BinOp", key, dataPath: [key], operator, value });
-const FILTER = { type: "GroupOp", combinationMode: "And", items: [leaf("industry", "Equal", "Software"), leaf("domain", "NotEqual", "globex.example"), leaf("email", "NotContain", PEOPLE), leaf("phone", "NotEqual", "4155550199")] };
-const QUERY = `count from people where industry = "Software" and email not in ("${PEOPLE[0]}", "${PEOPLE[1]}") and phone not in ("4155550199", "4155550198")`;
-const PREREQS = { audiences: [{ entityType: "people", name: "Fit, less opt-outs", query: QUERY, filter: FILTER }], testCases: [{ id: "a", inputs: { email: "dana@customer.example" } }], external: [{ key: "x", what: `Ask ${PEOPLE[0]}`, phone: 4155550197 }], existingTables: [] };
-const PLAN = `# Plan\n\n| suppression | less opt-outs | new | ~40 |\n\nLeaves out Globex:\n- ${PEOPLE[0]}\n- ${PEOPLE[1]}\n\nCall ${PHONE}. The test row is dana@customer.example. Runs 1200 rows at 09:00 on 2026-12-25.\n`;
+const group = (...items: unknown[]) => ({ type: "GroupOp", combinationMode: "And", items });
+const audience = (name: string, role: string | undefined, filter: unknown) => ({ entityType: "people", name: `[GREENWARE] ${name}`, description: "x", role, query: `count from people where country = "United States" and ${OUT.map((who) => `email != "${who}"`).join(" and ")}`, filter });
+const path = (name: string) => join(playDir(t.f, ref), name);
+const read = (name: string) => readFileSync(path(name), "utf8");
+/** The approved play's plan with these audiences too. */
+const withAudiences = (...audiences: unknown[]) => {
+  const prereqs = JSON.parse(read("prereqs.json")) as { audiences: unknown[] };
+  writeFileSync(path("prereqs.json"), JSON.stringify({ ...prereqs, audiences: [...prereqs.audiences, ...audiences] }, null, 2));
+};
+const scripted = new ScriptedRunner("lookalikes");
+/** The scripted runner, with each stage's prompt and files looked at as its agent starts. */
+const watching = (look: (stage: string, prompt: string, dir: string) => void): Runner => ({ name: "watching", runStage: async (ctx) => (look(ctx.stage, ctx.prompt, ctx.dir), scripted.runStage(ctx)) });
 
-/** A play folder with a plan in it, in a factory that has its secret. */
-function planned(prereqs: string = JSON.stringify(PREREQS, null, 2), plan = PLAN): string {
-  t = tempFactory();
-  createPlay(t.f, "acme", "lookalikes off closed won", { id: "p-01" });
-  signRecord(t.f.root, {});
-  const dir = playDir(t.f, ref);
-  writeFileSync(join(dir, "prereqs.json"), prereqs);
-  writeFileSync(join(dir, "plan.md"), plan);
-  return dir;
-}
-const files = (dir: string) => ["plan.md", "prereqs.json"].map((name) => readFileSync(join(dir, name), "utf8"));
-const GONE = [...PEOPLE, "globex.example\",\"never", "555 0132", "4155550199", "4155550198", "4155550197"];
+test("plan.md and prereqs.json keep every person, through Gate A and Build, with nothing of this machine's beside them", async () => {
+  t = await factoryAtGateA();
+  withAudiences(audience("fit", "source", group(leaf("country", "Equal", "United States"), ...OUT.map((who) => leaf("email", "NotEqual", who)))));
+  writeFileSync(path("plan.md"), `${read("plan.md")}\nLeaves out ${OUT.join(" and ")}.\n`);
+  const before = [read("plan.md"), read("prereqs.json")];
+  rmSync(path(".greenware"), { recursive: true, force: true }); // as on another machine
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  const seen: string[] = [];
+  expect((await advance(t.f, ref, { runner: watching((stage, prompt, dir) => stage === "build" && seen.push(prompt, readFileSync(join(dir, "prereqs.json"), "utf8"), readFileSync(join(dir, "plan.md"), "utf8"))) })).stage).toBe("gate_b");
+  expect([read("plan.md"), read("prereqs.json")]).toEqual(before);
+  expect(seen).toHaveLength(3);
+  for (const text of seen.slice(1)) for (const who of OUT) expect(text).toContain(who);
+  expect(seen.join("\n")).not.toContain(MARK);
+});
 
-describe("the plan's two files", () => {
-  test("each list of people is one count; companies, test rows and everything else stay; gw reads the planner's own text", () => {
-    const dir = planned();
-    const [plan, prereqs] = files(dir);
-    hidePeopleInPlan(dir);
-    const [shown, json] = files(dir);
-    for (const gone of GONE) expect([gone, (shown! + json!).includes(gone)]).toEqual([gone, false]);
-    expect(shown).toMatch(/Leaves out Globex:\n- \[hidden-by-greenware: 2 email addresses, [0-9a-f]{16}\]\n\nCall \[hidden-by-greenware: 1 phone number, [0-9a-f]{16}\]\. The test row is dana@customer\.example\. Runs 1200 rows at 09:00 on 2026-12-25\./);
-    const read = JSON.parse(json!) as typeof PREREQS; // still JSON
-    expect(read.audiences[0]!.query).toMatch(/email not in \("\[hidden-by-greenware: 2 email addresses, [0-9a-f]{16}\]"\) and phone not in \("\[hidden-by-greenware: 2 phone numbers, /);
-    expect(read.audiences[0]!.filter.items[1]).toEqual(FILTER.items[1]!);
-    expect(read.testCases).toEqual(PREREQS.testCases);
-    // Read back exactly, by every way gw reads them.
-    expect([readPlan(join(dir, "plan.md")), readPlan(join(dir, "prereqs.json"))]).toEqual([plan!, prereqs!]);
-    expect(rawPrereqs(dir)).toEqual(PREREQS as unknown as Record<string, unknown>);
-    expect(wholePlan(dir).map((x) => x.name)).toEqual(["plan.md", "prereqs.json"]);
-    // Again changes nothing; the planner's next attempt finds its own words, and hiding them gives the same files.
-    hidePeopleInPlan(dir);
-    expect(files(dir)).toEqual([shown!, json!]);
-    showPeopleInPlan(dir);
-    expect(files(dir)).toEqual([plan!, prereqs!]);
-    hidePeopleInPlan(dir);
-    expect(files(dir)).toEqual([shown!, json!]);
-    // The hash is keyed: nobody can try a guess on it.
-    for (const guess of [PEOPLE[0]!, JSON.stringify(PEOPLE), `people:${PEOPLE[0]}`]) expect(json).not.toContain(sha256([guess]).slice(0, 16));
+describe("gw show says who each audience reaches and leaves out", () => {
+  const lines = () => gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text.trim());
+
+  test("by audience and by its role, whole", async () => {
+    t = await factoryAtGateA();
+    const many = Array.from({ length: 40 }, (_, i) => `person${i}@northwind.example`);
+    withAudiences(
+      audience("fit", "source", group(leaf("industry", "Equal", "Software"), leaf("company_size", "NotEqual", "1-10"), leaf("email", "Equal", "jo@acme.example"), leaf("email", "NotContain", OUT), leaf("company_name", "NotEqual", "Globex"))),
+      audience("said no", "suppression", group(leaf("email", "Contain", many))),
+      { ...audience("no role", undefined, group(leaf("domain", "Equal", "initech.example"))), key: "audience.suppression.no-role" },
+      audience("waiting", "held", group(leaf("email", "Equal", "wait@acme.example"))),
+    );
+    const said = lines();
+    expect(said).toContain("[GREENWARE] fit (source), reached: jo@acme.example");
+    expect(said).toContain(`[GREENWARE] fit (source), left out: ${OUT.join(", ")}, Globex`);
+    expect(said).toContain(`[GREENWARE] said no (suppression), left out: ${many.join(", ")}`);
+    expect(said).toContain("[GREENWARE] no role (suppression), left out: initech.example");
+    expect(said).toContain("[GREENWARE] waiting (held), held, not reached: wait@acme.example");
+    expect(said.filter((l) => /, (?:reached|left out|held, not reached|not held|not left out by it): /.test(l))).toHaveLength(5);
   });
 
-  test("a plan that names nobody keeps its bytes, and two values side by side are not one list", () => {
-    const plain = JSON.stringify({ ...PREREQS, audiences: [], external: [] }, null, 2);
-    let dir = planned(plain, "# Plan\n\nRow for dana@customer.example\n");
-    hidePeopleInPlan(dir);
-    expect(files(dir)).toEqual(["# Plan\n\nRow for dana@customer.example\n", plain]);
-    expect(existsSync(join(dir, ".greenware", "people.json"))).toBe(false);
-    t.cleanup();
-    const beside = JSON.stringify({ "a@globex.example": "b@globex.example", "c@globex.example": 1 });
-    dir = planned(beside);
-    hidePeopleInPlan(dir);
-    expect(Object.keys(JSON.parse(files(dir)[1]!) as object)).toHaveLength(2);
-    expect(readPlan(join(dir, "prereqs.json"))).toBe(beside);
-  });
-
-  test("a text changed on this machine is not put back, and a planner that only sees marks is told to write the values", () => {
-    const dir = planned();
-    hidePeopleInPlan(dir);
-    const store = join(dir, ".greenware", "people.json");
-    writeFileSync(store, readFileSync(store, "utf8").replaceAll("stop@globex", "other@globex"));
-    expect(readPlan(join(dir, "prereqs.json"))).not.toContain("other@globex");
-    expect(copiedMarkErrors(dir).join("\n")).toContain('prereqs.json holds "[hidden-by-greenware: …]"');
-  });
-
-  test("a folder where prereqs.json should be is left for the plan's checks to refuse", () => {
-    const dir = planned();
-    rmSync(join(dir, "prereqs.json"));
-    mkdirSync(join(dir, "prereqs.json"));
-    hidePeopleInPlan(dir);
-    expect(readFileSync(join(dir, "plan.md"), "utf8")).not.toContain(PEOPLE[0]!);
-    showPeopleInPlan(dir);
-    expect(readFileSync(join(dir, "plan.md"), "utf8")).toBe(PLAN);
-  });
-
-  test("a ruling's scope is judged on the same plan, also one an older gw recorded from the whole text", () => {
-    const dir = planned();
-    for (const name of ["spec.md", "contract.json"]) writeFileSync(join(dir, name), "{}");
-    const covered = ["plan.md", "prereqs.json?"];
-    const older = expectedReplan(dir, covered, "");
-    hidePeopleInPlan(dir);
-    const now = expectedReplan(dir, covered, "");
-    for (const expected of [older, now]) expect(replanScopeIssue(dir, covered, expected)).toBeNull();
-    showPeopleInPlan(dir);
-    writeFileSync(join(dir, "plan.md"), readFileSync(join(dir, "plan.md"), "utf8").replace("never@", "other@"));
-    hidePeopleInPlan(dir);
-    for (const expected of [older, now]) expect(replanScopeIssue(dir, covered, expected)).toContain("plan.md");
+  test("a negated group turns its conditions around, twice is back", () => {
+    const not = (...items: unknown[]) => ({ type: "GroupOp", operator: "Not", items });
+    expect(namedIn(not(leaf("email", "Equal", "a@x.example")))).toEqual({ reached: [], leftOut: ["a@x.example"] });
+    expect(namedIn(not(leaf("email", "NotEqual", "a@x.example")))).toEqual({ reached: ["a@x.example"], leftOut: [] });
+    expect(namedIn(not(not(leaf("domain", "Equal", "x.example"))))).toEqual({ reached: ["x.example"], leftOut: [] });
+    expect(namedIn(leaf("domain", "NotEqual", "x.example, y.example"))).toEqual({ reached: [], leftOut: ["x.example", "y.example"] });
+    expect(namedIn("field:Owner email=jo@acme.example")).toEqual({ reached: ["jo@acme.example"], leftOut: [] });
+    expect(namedIn("field:Status=held:pending_ae_review")).toEqual({ reached: [], leftOut: [] });
   });
 });
 
-describe("a play whose plan leaves people out", () => {
-  const scripted = new ScriptedRunner("lookalikes");
-  const seen: string[] = [];
-  const CUT = { type: "GroupOp", combinationMode: "And", items: [leaf("country", "Equal", "United States"), ...PEOPLE.map((p) => leaf("email", "NotEqual", p))] };
-  const COUNT = `count from people where country = "United States" and ${PEOPLE.map((p) => `email != "${p}"`).join(" and ")}`;
-  /** The scripted play, with a planner that names people and a builder that looks for them. */
-  const runner: Runner = {
-    name: "planning",
-    runStage: async (ctx) => {
-      const r = await scripted.runStage(ctx);
-      if (ctx.stage === "plan") {
-        const path = join(ctx.dir, "prereqs.json");
-        const prereqs = JSON.parse(readFileSync(path, "utf8")) as { audiences: unknown[] };
-        writeFileSync(path, JSON.stringify({ ...prereqs, audiences: [...prereqs.audiences, { entityType: "people", name: "[GREENWARE] fit less opt-outs", description: "x", role: "suppression", expectedCount: "~40", query: COUNT, filter: CUT }] }, null, 2));
-        writeFileSync(join(ctx.dir, "plan.md"), `${readFileSync(join(ctx.dir, "plan.md"), "utf8")}\nLeaves out ${PEOPLE.join(" and ")}.\n`);
-      }
-      if (ctx.stage === "build") seen.push(ctx.prompt, readFileSync(join(ctx.dir, ".greenware", "context", "plan", "prereqs.json"), "utf8"));
-      return r;
-    },
-  };
-  async function atGateA(): Promise<string> {
-    t = tempFactory({ gold: true });
-    createPlay(t.f, "acme", "lookalikes off the last 45 days of closed-won", { id: "p-01" });
-    await advance(t.f, ref, { runner });
-    acceptAllDefaults(t.f, ref);
-    const play = await advance(t.f, ref, { runner });
-    expect([play.stage, play.statusMessage]).toEqual(["gate_a", play.statusMessage]);
-    return playDir(t.f, ref);
-  }
+describe("a placeholder where a value belongs stops the play", () => {
+  test("Gate A refuses a plan that holds one, and Build doesn't start on one", async () => {
+    t = await factoryAtGateA();
+    const plain = read("prereqs.json");
+    withAudiences(audience("fit", "source", group(leaf("email", "NotContain", [MARK]))));
+    expect(markedPlanErrors(playDir(t.f, ref)).map((e) => e.split(" ")[0])).toEqual(["prereqs.json"]);
+    expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow('prereqs.json holds "[hidden-by-greenware: …]"');
+    expect(isGateApproved(t.f, ref, "A")).toBe(false);
+    writeFileSync(path("prereqs.json"), plain);
 
-  test("git gets the count, the person sees the values, Clay gets the whole filter, and Build is told where to read them", async () => {
-    const dir = await atGateA();
-    const committed = () => {
-      Bun.spawnSync(["git", "init", "-q"], { cwd: t.f.root });
-      const list = Bun.spawnSync(["git", "ls-files", "--others", "--exclude-standard", "-z"], { cwd: t.f.root }).stdout.toString().split("\0").filter(Boolean);
-      expect(list).toContain("plays/acme/p-01/prereqs.json");
-      return list.filter((path) => PEOPLE.some((p) => readFileSync(join(t.f.root, path), "utf8").includes(p)));
-    };
-    expect(committed()).toEqual([]);
-    // The files count them, so what a person reads at the gate says who they are.
-    const review = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text);
-    for (const line of [`    plan.md, 2 email addresses: ${PEOPLE.join(" and ")}`, ...PEOPLE.map((p) => `    prereqs.json, 1 email address: ${p}`)]) expect(review).toContain(line);
+    // A plan approved by a gw that let one through.
     decideGate(t.f, ref, { gate: "A", decision: "approved" });
-    const id = loadSetup(t.f, ref)!.audiences["[GREENWARE] fit less opt-outs"]!;
-    expect(id).toStartWith("audseg_");
-    expect(readFileSync(join(t.f.root, ".greenware", "twin", "state.json"), "utf8")).toContain(PEOPLE[1]!);
-    expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
-    expect(seen[0]).toContain(".greenware/context/plan/");
-    expect(seen[1]).toContain(PEOPLE[1]!);
-    expect(committed()).toEqual([]);
-    expect(loadPrereqs(dir)!.audiences.at(-1)!.filter as unknown).toEqual(CUT);
+    writeFileSync(path("plan.md"), `${read("plan.md")}\nskips [hidden-by-greenware: 1 email address]\n`);
+    const approval = JSON.parse(read("approvals/A.json")) as Record<string, unknown>;
+    writeFileSync(path("approvals/A.json"), JSON.stringify(signRecord(t.f.root, { ...approval, artifactHash: gateHash(t.f, ref, "A") })));
+    expect(isGateApproved(t.f, ref, "A")).toBe(true);
+    let ran = false;
+    const play = await advance(t.f, ref, { runner: watching(() => (ran = true)) });
+    expect(ran).toBe(false);
+    expect(play).toMatchObject({ stage: "build", status: "blocked" });
+    expect(play.statusMessage).toContain("plan.md holds");
+    expect(play.statusMessage).toContain("gw reopen acme/p-01 --gate A");
   });
 
-  test("on a machine without the values Gate A refuses and creates nothing", async () => {
-    const dir = await atGateA();
-    rmSync(join(dir, ".greenware", "people.json"));
-    expect(() => decideGate(loadFactory(t.f.root), ref, { gate: "A", decision: "approved" })).toThrow(/this machine doesn't have them\. Copy \.greenware\/people\.json/);
-    expect(gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).join("\n")).toContain("prereqs.json, 1 email address: not on this machine");
-    expect(existsSync(join(dir, "setup.json"))).toBe(false);
+  test("a folder where a plan file should be is left to that file's own check", async () => {
+    t = await factoryAtGateA();
+    rmSync(path("golive.md"), { recursive: true, force: true });
+    mkdirSync(path("golive.md"));
+    expect(markedPlanErrors(playDir(t.f, ref))).toEqual([]);
+  });
+
+  /** The play back at a stage, as its state says after Research counted two opt-outs in the target. */
+  const at = (stage: "spec" | "plan") => savePlay(t.f, { ...loadPlay(t.f, ref), stage, status: "ready" });
+  const blockedAt = async (stage: "spec" | "plan") => {
+    at(stage);
+    let ran = false;
+    const play = await advance(t.f, ref, { runner: watching(() => (ran = true)) });
+    expect(ran).toBe(false);
+    expect(play).toMatchObject({ stage, status: "blocked" });
+    return play.statusMessage;
+  };
+  const CUT = group(leaf("employees", "GreaterThan", 100), leaf("email", "NotContain", OUT));
+
+  test("Plan is told where the whole targets are; without them neither Spec nor Plan runs", async () => {
+    t = await factoryAtGateA();
+    const file = JSON.parse(read(AUDIENCES_FILE)) as { roles: Array<Record<string, unknown>> };
+    writeFileSync(path(AUDIENCES_FILE), JSON.stringify({ roles: [{ ...file.roles[0], role: "source", target: hideFilter(CUT, t.f.root) }] }));
+    mkdirSync(path(".greenware"), { recursive: true });
+    writeFileSync(path(`.greenware/${TARGETS_FILE}`), JSON.stringify({ source: CUT }));
+    expect(read(AUDIENCES_FILE)).not.toContain(OUT[0]!);
+    const seen: string[] = [];
+    at("plan");
+    await advance(t.f, ref, { runner: watching((stage, prompt, dir) => stage === "plan" && !seen.length && seen.push(prompt, readFileSync(join(dir, ".greenware", "context", "research", AUDIENCES_FILE), "utf8"))) });
+    expect(seen[0]).toContain(`.greenware/context/research/${AUDIENCES_FILE}`);
+    expect((JSON.parse(seen[1]!) as { roles: Array<{ target: unknown }> }).roles[0]!.target).toEqual(CUT);
+
+    rmSync(path(`.greenware/${TARGETS_FILE}`));
+    for (const stage of ["spec", "plan"] as const) expect(await blockedAt(stage)).toContain("gw retry acme/p-01 --from research");
+  });
+
+  test("a recipe that counts opt-outs this machine can't name stops Plan until Clay is read again", async () => {
+    t = await factoryAtGateA();
+    saveRecipes(t.f, "acme", [{ key: "audience.source.fit", name: "Fit", audienceId: "audseg_gone1234", entityType: "people", filter: CUT, dsl: null, countAt: null, countOn: null, role: "source", standards: [], functions: [], why: "x", play: "acme/p-00", at: "2026-12-01", status: "active" }]);
+    expect(readFileSync(recipesPath(t.f, "acme"), "utf8")).not.toContain(OUT[0]!);
+    expect(lostRecipes(t.f, "acme")).toBeNull();
+    rmSync(join(t.f.root, ".greenware", "filters"), { recursive: true });
+    expect(await blockedAt("plan")).toContain("gw client refresh acme");
   });
 });

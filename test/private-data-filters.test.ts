@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { completeAudienceResolution, renderAudienceResolution, resolveRole, validateAudienceResolution } from "../src/core/audience-resolution.ts";
-import { loadRecipes, recipesPath, saveRecipes } from "../src/core/audience-recipes.ts";
+import { loadRecipes, lostRecipes, recipesHere, recipesPath, saveRecipes } from "../src/core/audience-recipes.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, clientDir, FACTORY_GITIGNORE, loadClient } from "../src/core/factory.ts";
@@ -123,13 +123,22 @@ describe("a recipe whose cut lists opt-outs", () => {
     expect(read.recipes.find((r) => r.audienceId === other)).toMatchObject({ filter: REVIEWED, dsl: QUERY, status: "active" }); // compared whole, so not superseded
     expect(readFileSync(join(clientDir(t.f, "acme"), "audiences.md"), "utf8")).toContain("opt-out value");
     expect(committedWith(STOP, NEVER)).toEqual([]);
+    // Without .greenware/filters, the saved audience in Clay has the values, as long as it is the filter recorded.
+    const filters = join(t.f.root, ".greenware", "filters");
+    renameSync(filters, `${filters}.away`);
+    expect(loadRecipes(t.f, "acme").recipes.find((r) => r.audienceId === other)!.cutHash).toBeDefined();
+    expect(recipesHere(t.f, "acme").recipes.find((r) => r.audienceId === other)).toMatchObject({ filter: REVIEWED, status: "active" });
+    expect(lostRecipes(t.f, "acme")).toBeNull();
+    renameSync(`${filters}.away`, filters);
 
     // Gate A holds the saved audience to the recipe's own values, and shows them.
     saveRecipes(t.f, "acme", [{ ...recipe, filter: REVIEWED, dsl: QUERY }]);
     const approve = () => decideGate(t.f, two, { gate: "A", decision: "approved" });
     expect(approve).toThrow(new RegExp(`saved filter differs from the reviewed AST[\\s\\S]*${NEVER.replace(".", "\\.")}`));
     // On a clone without .greenware/filters the cut can't be reviewed, and nothing reads the count as the filter.
-    rmSync(join(t.f.root, ".greenware", "filters"), { recursive: true });
+    rmSync(filters, { recursive: true });
+    expect(approve).toThrow(/saved filter of audseg_\w+ changed since acme\/p-01 recorded it/);
+    rmSync(join(clientDir(t.f, "acme"), "workspace.json"));
     expect(approve).toThrow(/can't review recipe .* isn't on this machine/);
     expect(isGateApproved(t.f, two, "A")).toBe(false);
   });

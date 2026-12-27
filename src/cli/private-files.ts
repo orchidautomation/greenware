@@ -10,12 +10,12 @@ import { PlayBusyError, withPlayLease } from "../core/lease.ts";
 import type { PlayRef } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
 import { hideFilter, hideQuery } from "../core/kept-filter.ts";
-import { hideClay, hideCredentials, hideEvent, hidePeople, hidePrivate, markPeople } from "../core/private-data.ts";
+import { hideClay, hideCredentials, hideEvent, hidePeople, hidePrivate } from "../core/private-data.ts";
 import { decided, git } from "./git-asked.ts";
 
 export interface PrivateFile {
   path: string;
-  why: "login" | "a key" | "client data" | "people's contacts" | "a list of companies" | "opt-outs";
+  why: "login" | "a key" | "client data" | "people's contacts" | "a list of companies";
 }
 
 const LOG = /^plays\/([^/]+)\/([^/]+)\/events\.jsonl$/;
@@ -53,10 +53,7 @@ const PERSON_DETAIL = /^(?:(?:work_?|personal_?)?email|phone|mobile|linkedin(?:_
 function listsPeople(text: string, value: unknown): boolean {
   if (listed(text, /linkedin\.com(?:\/|%2F)(?:in|pub)(?:\/|%2F)[\w%.-]{1,200}/gi)) return true;
   const reached = { email: new Set<string>(), "phone number": new Set<string>() };
-  markPeople(text.replace(/\\u0040/gi, "@"), (kind, said) => {
-    reached[kind].add(kind === "email" ? said.toLowerCase() : said.replace(/\D/g, ""));
-    return said;
-  });
+  hidePeople(text.replace(/\\u0040/gi, "@"), (kind, said) => reached[kind].add(kind === "email" ? said.toLowerCase() : said.replace(/\D/g, "")));
   if (reached.email.size >= A_LIST || reached["phone number"].size >= A_LIST) return true;
   const names = new Set<string>();
   const look = (v: unknown): void => {
@@ -72,15 +69,27 @@ function listsPeople(text: string, value: unknown): boolean {
   return names.size >= A_LIST;
 }
 
-/** A play's files that say which audience it runs on. An older gw wrote who opted out in them, by name. */
-const NAMES_OPT_OUTS = /^plays\/[^/]+\/[^/]+\/(?:audiences\.json|research\.md)$/;
+/**
+ * The files that say which people a play reaches and leaves out. The plan has to hold them exactly, and an older gw
+ * wrote them in the others too, so they are named for the person to know, and git keeps them.
+ */
+const CAN_NAME_PEOPLE = /^(?:plays\/[^/]+\/[^/]+\/(?:setup\.json|prereqs\.json|audiences\.json|plan\.md|research\.md)|clients\/[^/]+\/(?:workspace|audience-recipes)\.json)$/;
 
 /** A condition as research.md says it: `email NotEqual "…"`, `domain NotContain ["…","…"]`. */
 const SAID_CONDITION = /([\w.=]{1,120}) ((?:Not|DoesNot|Exclud)\w{0,40}) (\[[^[\]\n]{0,100000}\]|"(?:[^"\\\n]|\\.){0,2000}")/g;
 
-/** Whether a filter or a count query in this file leaves people or companies out by name. */
-function namesOptOuts(value: unknown, text: string): boolean {
-  if (value !== undefined) return hideFilter(value) !== value;
+/** Whether one of those files names anyone: a person's address or number, or a company a filter leaves out. */
+function namesPeople(path: string, text: string): boolean {
+  if (!CAN_NAME_PEOPLE.test(path)) return false;
+  if (hidePeople(text) !== text) return true;
+  try {
+    if (path.endsWith(".json")) {
+      const value: unknown = JSON.parse(text);
+      return hideFilter(value) !== value;
+    }
+  } catch {
+    // Read as text, below.
+  }
   if (hideQuery(text) !== hidePeople(text)) return true;
   return [...text.matchAll(SAID_CONDITION)].some(([, key, operator, said]) => {
     try {
@@ -99,13 +108,14 @@ function holdsPrivate(path: string, text: string): Exclude<PrivateFile["why"], "
   if (/\.json$/i.test(path)) {
     try {
       value = JSON.parse(text);
+      // A key with no shape of its own is known by the setting it stands in.
+      if (hideClay(value) !== value) return "a key";
     } catch {
       // Not JSON after all: read as text, above and below.
     }
-    // A key with no shape of its own is known by the setting it stands in.
-    if (value !== undefined && hideClay(value) !== value) return "a key";
   }
-  if (NAMES_OPT_OUTS.test(path) && namesOptOuts(value, text)) return "opt-outs";
+  // The plan holds the people it was approved with, however many. research.md is prose: a list pasted there is a list.
+  if (CAN_NAME_PEOPLE.test(path) && !path.endsWith("/research.md")) return null;
   if (listed(text, /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}/g) || listsPeople(text, value)) return "people's contacts";
   if (/\.(?:json|jsonl|txt|bak)$/i.test(path) && !NOT_LISTS.test(path) && listed(text, /"(?:[a-z_]{0,20}domain|website|linkedin(?:_?url)?)"\s{0,4}:\s{0,4}"[^"\n]{4,200}"/gi)) return "a list of companies";
   return null;
@@ -116,9 +126,9 @@ const NOT_THE_FACTORYS = /(?:^|\/)(?:node_modules|dist|vendor|\.venv|\.git)\//;
 
 /**
  * The files git tracks (`files`), or would take with `git add -A` (`waiting`), that hold a login, a key, client data or
- * a list of people or companies, and the event logs written before gw hid any.
+ * a list of people or companies, the event logs written before gw hid any, and the plays' own files that name people.
  */
-export function privateFiles(f: Factory, loginFolders: readonly string[]): { files: PrivateFile[]; waiting: PrivateFile[]; logs: string[]; key: boolean } {
+export function privateFiles(f: Factory, loginFolders: readonly string[]): { files: PrivateFile[]; waiting: PrivateFile[]; logs: string[]; keys: string[]; people: string[] } {
   const list = (...args: string[]) => git(f.root, ["ls-files", "-z", ...args])?.split("\0").filter(Boolean) ?? [];
   const tracked = list();
   const ignored = matchesIgnores(tracked);
@@ -126,7 +136,8 @@ export function privateFiles(f: Factory, loginFolders: readonly string[]): { fil
   const files: PrivateFile[] = [];
   const waiting: PrivateFile[] = [];
   const logs: string[] = [];
-  let key = false;
+  const people: string[] = [];
+  const keys: string[] = [];
   for (const path of tracked) {
     if (isLogin(path)) {
       files.push({ path, why: "login" });
@@ -134,28 +145,33 @@ export function privateFiles(f: Factory, loginFolders: readonly string[]): { fil
     }
     if (ignored.has(path)) {
       files.push({ path, why: "client data" });
+      const text = NOT_THE_FACTORYS.test(path) ? null : textOf(join(f.root, path));
+      if (text !== null && holdsPrivate(path, text) === "a key") keys.push(path);
       continue;
     }
     if (NOT_THE_FACTORYS.test(path)) continue;
     const text = textOf(join(f.root, path), LOG.test(path) ? LOG_MAX : READ_MAX);
     if (text === null) continue;
     if (LOG.test(path)) {
-      key ||= hideCredentials(text) !== text;
+      if (hideCredentials(text) !== text) keys.push(path);
       if (cleanLog(text).text !== text) logs.push(path);
       continue;
     }
     const why = holdsPrivate(path, text);
-    key ||= why === "a key";
+    if (why === "a key") keys.push(path);
     if (why) files.push({ path, why });
+    else if (namesPeople(path, text)) people.push(path);
   }
   // New since the last commit. gw cleans what it writes, so these are files a person or a stage put there.
   for (const path of list("--others", "--exclude-standard")) {
     if (isLogin(path) || LOG.test(path) || NOT_THE_FACTORYS.test(path)) continue;
     const text = textOf(join(f.root, path));
     const why = text === null ? null : holdsPrivate(path, text);
+    if (why === "a key") keys.push(path);
     if (why) waiting.push({ path, why });
+    else if (text !== null && namesPeople(path, text)) people.push(path);
   }
-  return { files, waiting, logs, key };
+  return { files, waiting, logs, keys, people };
 }
 
 /** Which of these a new factory's .gitignore keeps out, except half-written files, which hold nothing of their own. */

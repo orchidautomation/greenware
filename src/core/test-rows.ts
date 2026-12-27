@@ -6,7 +6,6 @@ import type { Factory } from "./factory.ts";
 import { sha256, writeAtomic } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { missingOutput, oneLineOf, openTodos, rawPrereqs } from "./open-settings.ts";
-import { readPlan } from "./plan-people.ts";
 import { type PlayRef, refString } from "./play.ts";
 import type { Assertion } from "./schemas.ts";
 import { parseCsv } from "./suppression.ts";
@@ -179,7 +178,7 @@ export function generatedRows(dir: string, supplied: ReadonlySet<string> = new S
     add(all.find((t) => t.name === c.trigger)?.name ?? first.name, c.id, held ? `held, because setting ${c.holds} is empty (its ${missingOutput(c.holds!)} text is the reason)` : c.expect || "goes on: its setting is filled in", c.inputs);
   }
   if (!OWN_SOURCE.includes(first.type)) {
-    const plan = existsSync(join(dir, "plan.md")) ? readPlan(join(dir, "plan.md")) : "";
+    const plan = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
     const fields = triggerFields(plan, first.type);
     const covered = new Set(cases.flatMap((c) => c.asserts));
     const signal = Array.isArray(raw?.signals) && isRecord(raw.signals[0]) ? str(raw.signals[0].type) : undefined;
@@ -250,7 +249,7 @@ export function personRowFiles(dir: string): Map<string, string> {
  */
 export function personRowUses(dir: string): { text: string; warn: boolean }[] {
   const raw = rawPrereqs(dir);
-  const plan = existsSync(join(dir, "plan.md")) ? readPlan(join(dir, "plan.md")) : "";
+  const plan = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
   return [...personRowFiles(dir)].map(([name, text]) => {
     const t = triggers(raw).find((x) => `${x.name}.csv` === name);
     const file = `${TEST_ROWS_DIR}/${oneLineOf(name)}`;

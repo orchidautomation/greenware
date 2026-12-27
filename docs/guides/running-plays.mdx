@@ -225,6 +225,8 @@ next: Review plays/acme/lookalikes-01/plan.md, then: gw approve acme/lookalikes-
 
 Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming both hashes and the changed files; the Herdr popup passes the hash it displayed for you. Approving without `--expect` still works.
 
+When a saved audience's filter names people or companies, `gw show` lists all of them under that audience, as reached or left out: `[GREENWARE] Fit (source), left out: stop@globex.example, globex.example`. Read those lines before you approve: Clay gets exactly that filter.
+
 ```txt
 $ gw show acme/lookalikes-01
 gate A hash 4bdb7d13…

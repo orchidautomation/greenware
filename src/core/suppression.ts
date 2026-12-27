@@ -3,7 +3,6 @@ import { basename, join } from "node:path";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeAtomic } from "./fsutil.ts";
 import { fingerprintOf, isKeyed } from "./integrity.ts";
-import { readPlan } from "./plan-people.ts";
 import { type PlayRef, playDir } from "./play.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
 
@@ -210,7 +209,7 @@ export function planListsMissing(f: Factory, play: PlayRef): { needed: string[];
   const plan = join(dir, "plan.md");
   if (!existsSync(plan) || !planDescribesData(dir)) return { needed: [], missing: [] };
   const saved = join(clientDir(f, play.client), "suppression");
-  const needed = planSuppressionLists(readPlan(plan));
+  const needed = planSuppressionLists(readFileSync(plan, "utf8"));
   return { needed, missing: needed.filter((n) => !existsSync(join(saved, `${n}.csv`))) };
 }
 
@@ -231,7 +230,7 @@ export function planSuppressionHashes(f: Factory, play: PlayRef, recorded?: Reco
   const dir = playDir(f, play);
   const plan = join(dir, "plan.md");
   if (!existsSync(plan) || !planDescribesData(dir)) return {};
-  const names = planSuppressionLists(readPlan(plan)).sort();
+  const names = planSuppressionLists(readFileSync(plan, "utf8")).sort();
   const out: Record<string, string> = {};
   for (const name of names) out[name] = suppressionListHash(f, play.client, name, recorded && (recorded[name] ?? "")) ?? "missing";
   return out;

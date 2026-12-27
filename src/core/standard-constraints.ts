@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { parseMermaid } from "./briefs.ts";
 import { type Precedes, type RequiresInput, type Standard, standardMapping, standardsIn, switchLine, type WriteSwitch } from "./standards.ts";
 import { type DoorSwitch, editLine, inputKey, loadGoLive, show } from "./golive.ts";
-import { readPlan } from "./plan-people.ts";
 
 /**
  * Machine-checkable standards (ORCHID-295): a standard may require a function to be called with an exact input
@@ -318,7 +317,7 @@ export function checkStandardConstraints(dir: string): string[] {
   const shortlist = existsSync(shortlistFile) ? shortlistWriteSwitches(readFileSync(shortlistFile, "utf8")) : { switches: [], errors: [] };
   const planFile = join(dir, "plan.md");
   if ((!standards.length && !shortlist.switches.length && !shortlist.errors.length) || !existsSync(planFile)) return [];
-  const planText = readPlan(planFile);
+  const planText = readFileSync(planFile, "utf8");
   const nodes = primitiveNodes(planText);
   const names = catalogNames(dir);
   const mmdFile = join(dir, "workflow.mmd");

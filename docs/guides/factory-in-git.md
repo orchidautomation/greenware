@@ -20,6 +20,7 @@ Can read it:  sam, riley
 Sent now:     25 files: the factory's settings, 1 client (acme) and 1 play
 From then on: every play, when its idea is accepted, at both gates and when it is published
 All clients share this one repository: whoever can read it reads every client's plays.
+A play's plan holds the people and companies it reaches or leaves out, by name, so those go too.
 Only files Greenware writes are sent. Your other files in this folder stay here.
 Send it? [y/N] y
 ✓ Sent 25 files to github.com/acme-gtm/factory
@@ -105,7 +106,7 @@ Choices, corrections and problems go to `clients/<id>/lessons/<play>.md`, one fi
 
 ### What it refuses
 
-- **Private data.** Every file is checked before each commit for logins, keys and the signing secret, and for lists of people (emails, phone numbers, LinkedIn profiles) or companies, with the same rules `gw doctor` uses. One bad file stops that save, and `gw` names it. If git has an older version of that file from an earlier save, `gw` says so.
+- **Private data.** Every file is checked before each commit for logins, keys and the signing secret, and for lists of people (emails, phone numbers, LinkedIn profiles) or companies, with the same rules `gw doctor` uses. One bad file stops that save, and `gw` names it. The exceptions are the files that must [name the people a play reaches or leaves out](#what-the-committed-records-leave-out): `plan.md`, `prereqs.json`, `setup.json` and `audiences.json`, and the client's `workspace.json` and `audience-recipes.json`. They are sent with those names in them, which is one more reason to keep the repository private. If git has an older version of that file from an earlier save, `gw` says so.
 - **Files it can't read.** A PDF, a picture or a document can hold a contact list nobody can check, so one in a play's folder stops the save too. Move it out, or add it to `.gitignore`.
 - **A repository that isn't private.** `gw` asks GitHub before every push. If it is public, open to a whole organization, moved to another name, or GitHub doesn't say, nothing is sent.
 - **A repository you didn't choose on this computer.** `factory.yaml` holds the choice, but a factory copied from someone else can't send your plays anywhere until you run `gw save --to github` yourself.
@@ -190,10 +191,18 @@ clay.call   {"args":["workflows","nodes","update","wf_1","wfn_2","--input","[hid
 - **Kept:** the stage, the tool, file paths, the Clay command with its ids, flags and row ids, exit codes, errors and status messages.
 - **Left out:** file text, and a Clay call's inputs, filters, queries, headers and rows. Emails, phone numbers, keys and private webhook addresses are taken out of what agents and Clay said.
 - **What was built is kept:** the engine writes `build/graph.json` when Build passes: every node with its settings, the triggers and the wiring, as Clay holds them. Keys, emails, phone numbers and the companies and people on the client's suppression lists are taken out. No stage can edit it. Go-live edits come later and are in `golive.md`.
-- **Audience filters keep their rule, not who they leave out.** A saved filter that lists opt-outs is written as `domain NotEqual "[hidden-by-greenware: 1 opt-out value, 3f9c…]"` in `workspace.json`, `audience-recipes.json`, `audiences.md` and a play's `setup.json`, `audiences.json`, `research.md` and log. The filter as Clay has it stays in `.greenware/filters/` and `.greenware/workspace/`, which git ignores, and that is what `gw` compares. On another machine, run `gw client refresh <id>` to read it again, or copy `.greenware/filters/` with the secret.
+- **Audience filters keep their rule, not who they leave out.** A saved filter that lists opt-outs is written as `domain NotEqual "[hidden-by-greenware: 1 opt-out value, 3f9c…]"` in `workspace.json`, `audience-recipes.json`, `audiences.md` and a play's `setup.json`, `audiences.json`, `research.md` and log. The filter as Clay has it stays in `.greenware/filters/` and `.greenware/workspace/`, which git ignores, and that is what `gw` compares. On another machine, `gw` reads it from Clay again (`gw client refresh <id>`), or you copy `.greenware/filters/` with the secret. Spec and Plan don't start while a value they need is missing.
 - **`snapshot.json` keeps each trigger's settings without keys, private addresses, emails and phone numbers**, and beside them hashes made with the factory's secret. A hidden value that changes after Build still stops Gate B and Publish.
 - **Your own words stay as you wrote them:** ideas, answers and gate comments are the audit trail, names and addresses included. `gw` refuses them when they hold a key.
-- **The plan counts people and names companies.** Where `plan.md` or `prereqs.json` names people's email addresses or phone numbers, the file says `[hidden-by-greenware: 2 email addresses, 3f9c…]`. The addresses stay in the play's `.greenware/people.json`, which git ignores. At Gate A, `gw show` lists them for you (`prereqs.json, 2 email addresses: …`), and Clay gets the whole filter you approved. Company names stay in the file, opted-out ones included.
+- **The plan names people, so keep the repository private.** `plan.md` and `prereqs.json` hold the exact filters you approve at Gate A, with every person and company they reach or leave out, on every machine. A count there could let through someone who opted out. At Gate A, `gw show` lists them by audience, each marked as reached or left out:
+
+  ```text
+      [GREENWARE] Fit (source), reached: jo@acme.example
+      [GREENWARE] Fit (source), left out: stop@globex.example, globex.example
+      [GREENWARE] Said no (suppression), left out: never@initech.example
+  ```
+
+  `gw doctor` names the files that can name people: these two, and a `setup.json`, `workspace.json`, `audiences.json` or `research.md` an older `gw` wrote. That is a note, not a failure, and git should keep them.
 - **Read before you commit:** documents a stage writes for people (`research.md`, `spec.md`, `verification.md`) can name a person or an example company, as can a prompt in `build/graph.json`, and `clients/<id>/research/deals-profile.json` lists deal owners as Clay stores them.
 
 An older `gw` logged more. When git tracks such a log, `gw doctor` says so, and `gw doctor --fix` takes the private data out of the file and keeps every event. Then commit it.

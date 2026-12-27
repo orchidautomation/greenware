@@ -76,7 +76,7 @@ test("a key in a file gw signed: doctor says to revoke it, never to edit the fil
   git("add", "-A");
   const check = ignoreLinesCheck(t.f)!;
   expect(check.ok).toBe(false);
-  expect(check.detail).toContain(`plays/acme/${id}/snapshot.json (a key)`);
+  expect(check.detail).toStartWith(`a file holds a key git has or would commit: plays/acme/${id}/snapshot.json. `);
   expect(check.fix).toStartWith("revoke the key where it was made and put a new one in Clay; leave plays/acme/p-01/snapshot.json as it is");
   expect(JSON.stringify(check)).not.toContain(TOKEN);
 });
@@ -96,32 +96,64 @@ describe("what an older gw wrote in a play's files", () => {
     ignoreLinesFixed(t.f.root);
     const check = ignoreLinesCheck(t.f)!;
     expect(check.ok).toBe(false);
-    expect(check.detail).toContain("plays/acme/p-01/snapshot.json (a key)");
+    expect(check.detail).toStartWith("a file holds a key git has or would commit: plays/acme/p-01/snapshot.json. ");
     expect(check.fix).toStartWith("revoke the key where it was made");
     expect(JSON.stringify(check)).not.toContain(PLAIN);
     write("plays/acme/p-01/snapshot.json", JSON.stringify(hideClay(SNAPSHOT)));
     expect(ignoreLinesCheck(t.f)).toBeNull(); // as gw writes it now
   });
 
-  test("the companies who opted out, in audiences.json and research.md, are named, and the command stops tracking them", () => {
+  test("files that name who a play reaches or leaves out are named as such: a note, and git keeps them", () => {
     t = tempFactory();
     git("init", "-q");
     const target = filter(["globex.example", "initech.example"]);
-    const now = { roles: [role(hideFilter(target))] };
-    write("plays/acme/p-02/audiences.json", JSON.stringify(now));
-    write("plays/acme/p-02/research.md", `# Research\n\n${renderAudienceResolution({ roles: [role(target)] })}\n\nAsk jo@northwind.example.\n`);
+    write("plays/acme/p-02/audiences.json", JSON.stringify({ roles: [role(hideFilter(target))] }));
+    write("plays/acme/p-02/research.md", `# Research\n\n${renderAudienceResolution({ roles: [role(target)] })}\n`);
+    write("plays/acme/p-02/plan.md", "# Plan\n\nSoftware companies over 200 people.\n");
     git("add", "-A");
-    expect(ignoreLinesCheck(t.f)).toBeNull(); // as gw writes them now
-    write("plays/acme/p-01/audiences.json", JSON.stringify({ roles: [role(target)] }));
-    write("plays/acme/p-01/research.md", `# Research\n\n${renderAudienceResolution({ roles: [role(target)] }, "before")}\n`);
+    expect(ignoreLinesCheck(t.f)).toBeNull(); // they count, or name nobody
+    const NAMED: Record<string, string> = {
+      "clients/acme/workspace.json": JSON.stringify({ audiences: { companies: [{ id: "audseg_1", name: "Fit", filter: target }] } }),
+      "plays/acme/p-01/audiences.json": JSON.stringify({ roles: [role(target)] }),
+      "plays/acme/p-01/plan.md": `Leaves out ${Array.from({ length: 9 }, (_, i) => `no${i}@northwind.example`).join(", ")}.`,
+      "plays/acme/p-01/prereqs.json": JSON.stringify({ audiences: [{ name: "Fit", filter: target }] }),
+      "plays/acme/p-01/research.md": `# Research\n\n${renderAudienceResolution({ roles: [role(target)] }, "before")}\n`,
+      "plays/acme/p-01/setup.json": JSON.stringify({ audienceFilters: { Fit: target }, mac: "x" }),
+    };
+    for (const [path, text] of Object.entries(NAMED)) {
+      write(path, text);
+      git("add", "-A");
+      const check = ignoreLinesCheck(t.f)!;
+      expect([path, check.ok]).toEqual([path, null]);
+      expect(check.detail).toBe(`a file can name people or companies a play reaches or leaves out, so this repository has to be private: ${path}`);
+      expect(check.fix).toStartWith("nothing to change in the files: keep the repository private");
+      git("rm", "-q", "-f", "--cached", path);
+      expect(ignoreLinesCheck(t.f)!.detail).toContain(path); // before its first commit too
+      Bun.spawnSync(["rm", join(t.f.root, path)]);
+    }
+  });
+
+  test("keys come first and every file is listed, however many there are and whatever else is", () => {
+    t = tempFactory();
+    git("init", "-q");
+    for (const path of ["customers.csv", "LEADS.CSV"]) write(path, LIST);
+    write("plays/acme/p-01/prereqs.json", JSON.stringify({ audiences: [{ filter: filter(["globex.example"]) }] }));
+    const keyed = [...Array.from({ length: 8 }, (_, i) => `plays/acme/p-0${i}/snapshot.json`), "clients/acme/CLAUDE.md", "exports/leads.csv", "plays/acme/p-09/events.jsonl"];
+    for (const path of keyed.slice(0, 8)) write(path, JSON.stringify(SNAPSHOT));
+    write(keyed[8]!, `Use ${TOKEN}`);
+    write(keyed[9]!, `${LIST}${TOKEN}\n`);
+    write(keyed[10]!, `${JSON.stringify({ ts: "2026-12-01T00:00:00.000Z", play: "acme/p-09", stage: "build", type: "agent.text", data: { text: TOKEN } })}\n`);
     git("add", "-A");
+    git("add", "-f", "--", "customers.csv", "LEADS.CSV", keyed[9]!);
+    write("notes/mine.txt", TOKEN); // not in git yet
     const check = ignoreLinesCheck(t.f)!;
-    expect(check.detail).toContain("plays/acme/p-01/audiences.json (opt-outs), plays/acme/p-01/research.md (opt-outs)");
-    expect(check.detail).not.toContain("p-02");
-    expect(sh(check.fix!)).toBe(0);
-    git("add", "-A");
-    expect(git("ls-files").split("\n").filter((p) => p.startsWith("plays/acme/p-01/"))).toEqual([]);
-    expect(ignoreLinesCheck(t.f)).toBeNull();
+    expect(check.ok).toBe(false);
+    const first = check.detail.split(". Whoever can read")[0]!;
+    expect(first).toStartWith("12 files hold a key git has or would commit: ");
+    for (const path of [...keyed, "notes/mine.txt"]) expect(first).toContain(path);
+    expect(check.detail.indexOf("customers.csv")).toBeGreaterThan(first.length);
+    expect(check.detail).toContain("can name people or companies");
+    expect(JSON.stringify(check)).not.toContain(TOKEN);
   });
 });
 
