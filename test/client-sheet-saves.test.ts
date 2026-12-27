@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inspect as nodeInspect } from "node:util";
-import { approve, reviewSheet, sheetLines, showSheet } from "../src/cli/client-sheet.ts";
+import { approve, reviewSheet, sheetLines, showSheet, sinceLines } from "../src/cli/client-sheet.ts";
 import type { ClientPart, SheetFact } from "../src/core/client-facts.ts";
 import { factsHash, MADE_FROM } from "../src/core/client-facts.ts";
 import { clientParts } from "../src/core/client-parts.ts";
@@ -115,6 +115,65 @@ describe("a stage is won, lost or open, never two of them", () => {
     expect(done).toMatchObject({ kind: "approved", moved: expect.arrayContaining([expect.objectContaining({ key: "fields.closed_won" })]) });
     expect(fact("fields.closed_unclear")).toBeUndefined();
   });
+  describe("a stage is open only when its closed flag was counted and is off for every deal; any other is asked about", () => {
+    const ask = () => fact("fields.closed_unclear")?.ask?.question;
+    test("the thirteenth stage and later", async () => {
+      const many = Array.from({ length: 14 }, (_, i) => ({ value: `Step ${String.fromCharCode(65 + i)}`, count: 50 - i }));
+      await clay([{ ...WON, won: 0 }, LOST, ...many, { value: "Signed", count: 2, closed: 2 }]);
+      expect(ask()).toContain('"Signed" (2 deals) is closed');
+      yes();
+      expect(values().open_deal).toEqual(many.map((x) => x.value));
+      expect(values().closed_unclear).toEqual(["Signed"]);
+    });
+    test("39 of 40 deals closed, beside a won flag that works", async () => {
+      await clay([WON, LOST, DEMO, { value: "Signed", count: 40, closed: 39 }]);
+      expect(ask()).toBe('Nothing says for every deal at "Signed" (40 deals, 39 closed) whether it is open, won or lost. How do they count?');
+      expect(fact("fields.open_deal")!.says).toBe('An open deal means the deal field "Stage" is "Demo".');
+      yes();
+      expect(values()).toMatchObject({ open_deal: ["Demo"], closed_unclear: ["Signed"] });
+      expect(fact("fields.closed_unclear")!.says).toBe('Nothing says for every deal at "Signed" whether it is open, won or lost: they count as none of these.');
+      yes("open_deal=Demo, Signed");
+      expect(values().open_deal).toEqual(["Demo", "Signed"]);
+    });
+    test("closed deals some of which are marked won", async () => {
+      await clay([WON, LOST, DEMO, { value: "Signed", count: 40, closed: 40, won: 12 }]);
+      expect(ask()).toContain('"Signed" (40 deals, 12 marked won) is closed');
+    });
+    test("and the answer may be that it is open", async () => {
+      await clay([WON, LOST, DEMO, { value: "Signed", count: 40, closed: 1 }]);
+      yes("closed_unclear=4");
+      expect(values()).toMatchObject({ open_deal: ["Demo", "Signed"] });
+      expect(values().closed_unclear).toBeUndefined();
+    });
+  });
+
+  test("when every deal at an approved open stage has since been won, a refresh says so and asks once", async () => {
+    const legal = { value: "Legal", count: 5 };
+    await clay([WON, LOST, DEMO, legal]);
+    yes();
+    expect(values().open_deal).toEqual(["Demo", "Legal"]);
+    await clay([WON, LOST, DEMO, { ...legal, won: 4, closed: 4 }]);
+    expect((await refreshSheet(t.f, "acme")).changes).toEqual([]);
+    await clay([WON, LOST, DEMO, { ...legal, won: 5, closed: 5 }]);
+    const { sheet: now, changes } = await refreshSheet(t.f, "acme");
+    expect(changes!.map((c) => c.key)).toEqual(["fields.open_deal"]);
+    const printed = sinceLines(now, changes!, 80);
+    expect(printed.every((l) => l.length <= 80)).toBe(true);
+    expect(printed.join(" ").replace(/\s+/g, " ")).toContain('Every deal at "Legal" (5) has been won since a person approved that stage as open. Does it count as closed-won now? 1. As closed-won (recommended) 2. Still as open');
+    expect(page()).toContain('Every deal at "Legal" (5) has been won since a person approved that stage as open. Does it count as closed-won now?');
+    // Kept as open: the same five deals ask nothing again. Counted as won, the stage moves.
+    yes("open_deal=2");
+    expect(values()).toMatchObject({ closed_won: ["Closed Won"], open_deal: ["Demo", "Legal"] });
+    expect((await refreshSheet(t.f, "acme")).changes).toEqual([]);
+  });
+  test("and a yes to it counts the stage as closed-won", async () => {
+    await clay([WON, LOST, DEMO, { value: "Legal", count: 5 }]);
+    yes();
+    await clay([WON, LOST, DEMO, { value: "Legal", count: 5, won: 5, closed: 5 }]);
+    yes();
+    expect(values()).toMatchObject({ closed_won: ["Closed Won", "Legal"], open_deal: ["Demo"] });
+  });
+
   test("a stage named as won is no longer asked about", async () => {
     await clay([...NINE, { value: "Paid", count: 2, closed: 2 }]);
     yes("closed_won=Closed Won, Signed", "closed_lost=Closed Lost, Paid");

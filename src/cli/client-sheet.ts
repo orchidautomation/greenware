@@ -137,6 +137,15 @@ export function sheetLines(sheet: ClientSheet, width = termWidth(), all = false)
   ];
 }
 
+/** What a refresh prints: every changed line, and the whole question where one is asked, since the approval below it answers it. */
+export function sinceLines(sheet: ClientSheet, changes: readonly SheetChange[], width = termWidth()): string[] {
+  const asked = new Map<string, NonNullable<SheetFact["ask"]>>(sheet.sections.flatMap((s) => s.facts.flatMap((x) => (x.ask ? [[`${s.id}.${x.key}`, x.ask] as const] : []))));
+  return changes.flatMap((c) => {
+    const ask = asked.get(c.key);
+    return [...changeLines([c], width), ...(ask ? [ask.question, ...ask.options.map((o, i) => `${i + 1}. ${o}${o === ask.recommended ? " (recommended)" : ""}`)].flatMap((x) => wrap(oneLine(x), width, "       ").map((l, i) => (i ? l : `    ${l.trimStart()}`))) : [])];
+  });
+}
+
 export function changeLines(changes: readonly SheetChange[], width = termWidth()): string[] {
   const said = (label: string, text: string | null) => wrap(`${label} ${oneLine(text ?? "nothing")}`, width, "           ").map((l, i) => (i ? l : `    ${l.trimStart()}`));
   return changes.flatMap((c) => [`  ${c.key}`, ...said("was:", c.before).map(dim), ...said("now:", c.after)]);

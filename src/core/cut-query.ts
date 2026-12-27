@@ -35,7 +35,7 @@ const OF: Record<string, FieldEntity> = {
   companies: "companies", company: "companies", accounts: "companies", account: "companies",
   deals: "deals", deal: "deals", opportunities: "deals", opportunity: "deals",
 };
-const entityOf = (name: string): Scope => OF[name.toLowerCase()] ?? "other";
+export const entityOf = (name: string): Scope => OF[name.toLowerCase()] ?? "other";
 
 interface Token {
   kind: "word" | "text" | "number" | "op" | "(" | ")" | ",";
@@ -242,6 +242,17 @@ export function testsThrough(c: Condition, entity: Scope, negated = false): Arra
   if (c.kind === "not") return testsThrough(c.of, entity, !negated);
   if (c.kind === "exists") return c.of ? testsThrough(c.of, c.entity, negated) : [];
   return [{ test: c, negated, entity }];
+}
+
+/** The conditions that must all hold: `a and (b and c)` is three. */
+export const conjuncts = (c: Condition): Condition[] => (c.kind === "and" ? c.of.flatMap(conjuncts) : [c]);
+
+/** Every `exists` in a condition, however deep. */
+export function existsIn(c: Condition | null): Array<Extract<Condition, { kind: "exists" }>> {
+  if (!c) return [];
+  if (c.kind === "and" || c.kind === "or") return c.of.flatMap(existsIn);
+  if (c.kind === "not") return existsIn(c.of);
+  return c.kind === "exists" ? [c, ...existsIn(c.of)] : [];
 }
 
 /** What a condition can come out as for one value of the field, with everything else free: `t` it can hold, `f` it can fail. */

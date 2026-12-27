@@ -29,9 +29,11 @@ const MEANINGS: Record<string, Meaning> = {
   customer_value: meaning("companies", "status", "Status", ["Customer", "VIP"], ["Lead"]),
   do_not_contact_value: meaning("people", "status", "Email Status", ["Unsubscribed", "Never email"], ["OK"]),
 };
+let dealFields: Array<{ id: string; name: string }> | undefined;
+afterEach(() => { dealFields = undefined; });
 function given(meanings: Record<string, Meaning> = MEANINGS): void {
   mkdirSync(join(dir, ".greenware", "context", "client"), { recursive: true });
-  writeFileSync(join(dir, ".greenware", "context", "client", "field-meanings.json"), JSON.stringify({ approvedAt: "2026-12-01", meanings }));
+  writeFileSync(join(dir, ".greenware", "context", "client", "field-meanings.json"), JSON.stringify({ approvedAt: "2026-12-01", meanings, dealFields }));
 }
 const prereqs = (query: string) => writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ audiences: [{ name: "[GREENWARE] a", query }] }));
 const cut = (query: string, meanings?: Record<string, Meaning>) => { given(meanings); prereqs(query); return checkFieldMeanings(dir); };
@@ -55,22 +57,68 @@ describe("a cut that means it only in part is refused", () => {
   for (const [name, [query, why]] of Object.entries(broken)) test(name, () => expect(cut(query).join("\n")).toContain(why));
 });
 
-describe("a cut that means it whole, or doesn't mean it, passes with nothing to say", () => {
+describe("a cut in one of the exact shapes passes with nothing to say", () => {
   const fine: Record<string, string> = {
     "every value": deals('stage in ("Signed", "Closed Won") and close_date >= today() - interval 45 day'),
-    "every value, spelled out": deals('(stage = "Closed Won" or stage = "Signed") and amount > 5'),
-    "every value, over two tests": 'count from companies where opportunities.exists(stage = "Closed Won") or opportunities.exists(stage = "Signed")',
-    "no won deal, over two tests": 'count from companies where not opportunities.exists(stage = "Closed Won") and not opportunities.exists(stage = "Signed")',
+    "every value, beside conditions that say nothing about how a deal stands": deals('stage in ("Signed", "Closed Won") and (amount > 5 or close_date between "2026-01-01" and "2026-03-31") and owner = "Sam"'),
+    "no won deal": 'count from companies where headcount > 5 and not opportunities.exists(stage in ("Closed Won", "Signed"))',
     "every value left out": 'count from people where status not in ("Never email", "Unsubscribed")',
-    "every value left out one by one": 'count from people where status != "Never email" and status != "Unsubscribed"',
-    "won or lost, two whole meanings": deals('stage in ("Closed Won", "Signed", "Closed Lost")'),
-    "customers with another deal open": 'count from companies where opportunities.exists(stage in ("Closed Won", "Signed")) and opportunities.exists(stage = "Demo")',
-    "another value": deals('stage = "Demo"'),
     "a people field that shares the company field's id": 'count from people where status in ("Unsubscribed", "Never email") and account.status in ("Customer", "VIP")',
-    "a stage's name in another field": deals('next_step = "Closed Won"'),
-    "a signal's own field": 'count from companies where signals.news.exists(stage = "Closed Won")',
+    "nothing about how a deal stands": 'count from companies where opportunities.exists(amount > 5) and opportunities.exists(close_date > today())',
   };
   for (const [name, query] of Object.entries(fine)) test(name, () => { expect(cut(query)).toEqual([]); expect(shown()).toBe(""); });
+});
+
+describe("the same meaning in any other shape is a line, and isn't refused", () => {
+  const lines: Record<string, [string, string]> = {
+    "spelled out": [deals('(stage = "Closed Won" or stage = "Signed") and amount > 5'), 'cuts by "Stage": takes "Closed Won", "Signed" only.'],
+    "over two tests": ['count from companies where opportunities.exists(stage = "Closed Won") or opportunities.exists(stage = "Signed")', "in one of 2 separate conditions on deals"],
+    "over two tests, negated": ['count from companies where not opportunities.exists(stage = "Closed Won") and not opportunities.exists(stage = "Signed")', 'keeps out "Closed Won" only'],
+    "two pairs that differ, joined with or": ['count from companies where opportunities.exists(stage = "Closed Won" and amount > 9) or opportunities.exists(stage = "Signed" and amount < 9)', "in one of 2 separate conditions on deals"],
+    "two pairs that differ, joined with and": ['count from companies where not opportunities.exists(stage = "Closed Won" and amount > 9) and not opportunities.exists(stage = "Signed" and amount < 9)', "in one of 2 separate conditions on deals"],
+    "with another deal open": ['count from companies where opportunities.exists(stage in ("Closed Won", "Signed")) and opportunities.exists(stage = "Demo")', 'takes "Demo" only'],
+    "beside another condition on deals": ['count from companies where opportunities.exists(stage in ("Closed Won", "Signed")) and opportunities.exists(amount > 9)', "in one of 2 separate conditions on deals"],
+    "or something else": ['count from companies where opportunities.exists(stage in ("Closed Won", "Signed")) or headcount > 5', "Its other conditions can change that"],
+    "left out one by one": ['count from people where status != "Never email" and status != "Unsubscribed"', 'takes any value but "Never email", "Unsubscribed"'],
+    "won or lost": [deals('stage in ("Closed Won", "Signed", "Closed Lost")'), 'takes "Closed Won", "Signed", "Closed Lost" only.'],
+    "a count of the deals themselves": ['count from opportunities where stage in ("Closed Won", "Signed")', 'takes "Closed Won", "Signed" only.'],
+    "a stage's name in another field": [deals('next_step = "Closed Won"'), 'uses "next_step"'],
+    "a signal's own field": ['count from companies where signals.news.exists(stage = "Closed Won")', "gw doesn't read"],
+  };
+  for (const [name, [query, why]] of Object.entries(lines)) test(name, () => { expect(cut(query)).toEqual([]); expect(shown()).toContain(why); });
+
+  test("a cut on one open stage says only what it takes", () => {
+    expect(cut(deals('stage = "Demo" and amount > 5'))).toEqual([]);
+    expect(shown()).toBe('prereqs.json "[GREENWARE] a" cuts by "Stage": takes "Demo" only.');
+  });
+});
+
+describe("a deal field that says how a deal stands is a line, whatever its id and type", () => {
+  const WHOLE = 'stage in ("Closed Won", "Signed")';
+  const NAMED = [{ id: "stage", name: "Stage" }, { id: "amount", name: "Amount" }, { id: "closedate", name: "Close Date" }, { id: "audf_t1", name: "Is Closed Won" }, { id: "audf_t2", name: "Region" }, { id: "is_won", name: "Is Won" }];
+  test("an id that says nothing is known by its field's name", () => {
+    dealFields = NAMED;
+    for (const q of [deals('audf_t1 = "Yes"'), deals(`${WHOLE} and audf_t1 = "Yes"`), deals("audf_t1 = 1"), deals("audf_t1 is not null")]) {
+      expect(cut(q)).toEqual([]);
+      expect(shown()).toContain('uses "Is Closed Won" (`audf_t1');
+    }
+    expect(cut(deals(`${WHOLE} and audf_t2 = "EMEA" and closedate > today() - interval 30 day`))).toEqual([]);
+    expect(shown()).toBe("");
+    cut(deals(`${WHOLE} and audf_t9 = "x"`));
+    expect(shown()).toContain("a deal field gw doesn't know the name of (`audf_t9");
+  });
+  test("without the names, an id that could be anything is a line too", () => {
+    cut(deals(`${WHOLE} and audf_t1 = "Yes"`));
+    expect(shown()).toContain("a deal field gw doesn't know the name of (`audf_t1");
+  });
+  for (const field of ["is_won = 1", "is_won = 0", 'hs_is_closed_won = "true"', "closedwon = 1", 'deal_status = "active"', "lastStageChange > 5", 'lost_reason != "price"', "is_open = true", "closed_date > today()"]) test(field, () => {
+    expect(cut(deals(`${WHOLE} and ${field}`))).toEqual([]);
+    expect(shown()).toContain(field.split(" ")[0]!);
+  });
+  for (const odd of ['lower(stage) = "closed won"', "amount * 2 > 9", '"stage" = "Closed Won"', "amount > (select 5)", 'contacts.exists(title = "CEO")', "étape = 5", "days_since(close_date) < 9"]) test(`${odd} isn't read`, () => {
+    expect(cut(deals(`${WHOLE} and ${odd}`))).toEqual([]);
+    expect(shown()).not.toBe("");
+  });
 });
 
 describe("what gw can't be sure of is shown at Gate A and refuses nothing", () => {
@@ -80,7 +128,7 @@ describe("what gw can't be sure of is shown at Gate A and refuses nothing", () =
     "a field name in quotes": ['count from people where "status" != "Unsubscribed"', "can't tell"],
     "a query that doesn't parse": ['count from companies where opportunities.exists(stage = "Closed Won"', "can't tell"],
     "a value nobody saw": [deals('stage = "Won"'), '"Won" is not a value'],
-    "any stage at all": [deals("stage != null"), "isn't exactly what a person approved"],
+    "any stage at all": [deals("stage != null"), "takes any value but an empty one"],
     "more than the meaning, left out": ['count from companies where not opportunities.exists(stage in ("Closed Won", "Signed", "Negotiation"))', '"Negotiation"'],
   };
   for (const [name, [query, why]] of Object.entries(unsure)) test(name, () => { expect(cut(query)).toEqual([]); expect(shown()).toContain(why); });
@@ -91,7 +139,7 @@ describe("the CRM's own flag", () => {
   const agree = flagged(won, (v) => (won.values.includes(v) ? [10, 0] : [0, 10]));
   test("stands in for the values where every deal agrees", () => {
     expect(cut(deals("is_won = true"), { closed_won: agree })).toEqual([]);
-    expect(shown()).toContain("picked the same deals as the approved values when gw last counted them (2026-12-01)");
+    expect(shown()).toContain("was on for exactly the client's closed-won deals when gw last counted (2026-12-01)");
   });
   test("a deal with no stage doesn't refuse it: Gate A is told", () => {
     expect(cut(deals("is_won = true"), { closed_won: { ...agree, blank: 1 } })).toEqual([]);
@@ -102,22 +150,22 @@ describe("the CRM's own flag", () => {
     const either = deals('(stage = "Closed Won" or is_won = true) and close_date >= today() - interval 45 day');
     // "Signed" comes in by the flag, and the flag is on for no other stage.
     expect(cut(either, one({ "Closed Won": [3, 7], Signed: [10, 0] }))).toEqual([]);
-    expect(shown()).toContain("picked the same deals");
+    expect(shown()).toContain('on for 3 of 10 "Closed Won" deals');
     expect(cut(deals('not (stage = "Closed Won" or is_won = true)'), one({ "Closed Won": [3, 7], Signed: [10, 0] }))).toEqual([]);
     // One Demo deal is marked won, or one Signed deal isn't: then it picks other deals.
     expect(cut(either, one({ "Closed Won": [3, 7], Signed: [10, 0], Demo: [1, 9] }))).not.toEqual([]);
     expect(cut(either, one({ "Closed Won": [3, 7], Signed: [9, 1] }))).not.toEqual([]);
     // Deals with no stage may be marked won too: nothing is refused, and Gate A is told.
     expect(cut(either, { closed_won: { ...one({ "Closed Won": [3, 7], Signed: [10, 0] }).closed_won, blank: 2 } })).toEqual([]);
-    expect(shown()).toContain("not every deal could be compared");
+    expect(shown()).toContain("Not every deal could be compared");
   });
   test("is refused where its counts are known to differ", () => {
     expect(cut(deals("is_won = true"), { closed_won: flagged(won, (v) => (v === "Closed Won" ? [10, 0] : v === "Signed" ? [1, 0] : [0, 10])) })[0]).toContain('cuts by "Is Won", which doesn\'t pick the same deals');
   });
 });
 
-/** Every shape a planner may write for won, lost, open and do-not-contact: refused, a line at Gate A, or proven to pick what was approved. */
-describe("no cut by a settled field passes in silence unless it is proven equal", () => {
+/** Every shape a planner may write for won, lost, open and do-not-contact: refused, a line at Gate A, or one of the exact shapes. */
+describe("no cut by a settled field passes in silence unless it is one of the exact shapes", () => {
   type Deal = [value: string, count: number, won: number, closed: "all" | "none"];
   const STAGES: Deal[] = [["Closed Won", 40, 40, "all"], ["Contract Signed", 10, 10, "all"], ["Closed Lost", 30, 0, "all"], ["Demo", 20, 0, "none"], ["Legal", 5, 0, "none"]];
   const seen = (stages: Deal[]): Meaning["seen"] => stages.map(([value, count, yes, closed]) => ({ value, count, won: yes === count ? "all" : yes ? "mixed" : "none", wonYes: yes, wonNo: count - yes, closed }));
@@ -135,66 +183,66 @@ describe("no cut by a settled field passes in silence unless it is proven equal"
   const WON = '"Closed Won", "Contract Signed"';
   const SHAPES: Array<[query: string, verdict: "refused" | "equal" | string]> = [
     // Won
-    [deals(`stage in (${WON})`), "equal"],
-    [none(`stage in (${WON})`), "equal"],
-    [deals(`stage not in (${WON})`), "equal"],
-    [deals('not (stage = "Closed Won") and not (stage = "Contract Signed")'), "equal"],
-    [deals(`STAGE in (${WON}) and (amount > 9 or close_date > today())`), "equal"],
-    [deals(`stage in (${WON}) and stage is not null`), "equal"],
-    ['count from companies where (opportunities.exists(stage = "Closed Won") or opportunities.exists(stage = "Contract Signed")) and opportunities.exists(stage in ("Demo", "Legal"))', "equal"],
+    [deals(`stage in (${WON})`), "exact"],
+    [none(`stage in (${WON})`), "exact"],
+    [deals(`stage not in (${WON})`), 'takes any value but "Closed Won", "Contract Signed"'],
+    [deals('not (stage = "Closed Won") and not (stage = "Contract Signed")'), 'takes any value but "Closed Won", "Contract Signed"'],
+    [deals(`STAGE in (${WON}) and (amount > 9 or close_date > today())`), "exact"],
+    [deals(`stage in (${WON}) and stage is not null`), 'takes "Closed Won", "Contract Signed" only'],
+    ['count from companies where (opportunities.exists(stage = "Closed Won") or opportunities.exists(stage = "Contract Signed")) and opportunities.exists(stage in ("Demo", "Legal"))', "in one of 3 separate conditions on deals"],
     [deals('stage != "Closed Won"'), "refused"],
     [deals(`stage in (${WON}, "Legal")`), "refused"],
     [deals('stage in ("CLOSED WON", "Contract Signed")'), "refused"],
     ['count from companies where opportunities.exists(stage in ("Closed Won", "Demo")) or opportunities.exists(stage = "Contract Signed")', "refused"],
     ['count from companies where not opportunities.exists(stage = "Closed Won") or not opportunities.exists(stage = "Contract Signed")', "refused"],
-    [deals(`stage in (${WON}) or amount > 9`), "may take \"Closed Lost\""],
-    [none(`stage in (${WON}) or amount > 9`), "may keep out \"Closed Lost\""],
-    [deals(`not (stage in (${WON}) and amount > 9)`), "may take \"Closed Won\""],
+    [deals(`stage in (${WON}) or amount > 9`), 'takes "Closed Won", "Contract Signed", and by its other conditions any other value'],
+    [none(`stage in (${WON}) or amount > 9`), 'keeps out "Closed Won", "Contract Signed", and by its other conditions any other value'],
+    [deals(`not (stage in (${WON}) and amount > 9)`), "takes any value."],
     [`count from companies where opportunities.count(stage in (${WON})) = 0`, "can't tell"],
     // The won flag, with and without values
     [deals(`stage in (${WON}, "Legal") or is_won = true`), "refused"],
     [deals('stage = "Legal" or is_won = true'), "refused"],
     [deals('(stage = "Legal" and amount > 9) or is_won'), "refused"],
     [deals('stage = "Closed Won" and is_won = true'), "refused"],
-    [none(`stage in (${WON}, "Legal") or is_won = true`), 'leaves out records with "Legal"'],
-    [none('stage = "Legal" or is_won = true'), 'leaves out records with "Legal"'],
-    [deals("is_won = true or amount > 9"), "may take \"Closed Lost\""],
-    [none("is_won = true or amount > 9"), "may keep out \"Closed Lost\""],
-    ...[deals("is_won = true"), deals("is_won"), deals("IS_WON = TRUE"), deals("is_won != false"), deals("is_won = false"), deals("not is_won"), deals("is_won != true"), none("is_won = true"), deals('stage = "Closed Won" or is_won = true'), none('stage = "Closed Won" or is_won = true'), 'count from companies where opportunities.exists(stage = "Closed Won") or opportunities.exists(is_won = true)', 'count from companies where not opportunities.exists(stage = "Closed Won") and not opportunities.exists(is_won = true)', "count from opportunities where is_won = true"].map((q): [string, string] => [q, "last counted them (2026-12-01)"]),
-    [deals("is_won is null"), 'leaves out "Closed Won"'],
-    [deals("is_won is not null"), 'takes "Closed Won", "Contract Signed", "Closed Lost"'],
-    [deals(`stage in (${WON}) and is_won = false`), 'leaves out "Closed Won"'],
+    [none(`stage in (${WON}, "Legal") or is_won = true`), 'keeps out "Closed Won", "Contract Signed", "Legal"'],
+    [none('stage = "Legal" or is_won = true'), 'keeps out "Legal"'],
+    [deals("is_won = true or amount > 9"), "Its other conditions can change that"],
+    [none("is_won = true or amount > 9"), "Its other conditions can change that"],
+    ...[deals("is_won = true"), deals("is_won"), deals("IS_WON = TRUE"), deals("is_won != false"), deals("is_won = false"), deals("not is_won"), deals("is_won != true"), none("is_won = true"), deals('stage = "Closed Won" or is_won = true'), none('stage = "Closed Won" or is_won = true'), 'count from companies where opportunities.exists(stage = "Closed Won") or opportunities.exists(is_won = true)', 'count from companies where not opportunities.exists(stage = "Closed Won") and not opportunities.exists(is_won = true)', "count from opportunities where is_won = true"].map((q): [string, string] => [q, "when gw last counted (2026-12-01)"]),
+    [deals("is_won is null"), "cuts by `is_won is null`"],
+    [deals("is_won is not null"), "cuts by `not is_won is null`"],
+    [deals(`stage in (${WON}) and is_won = false`), "and `is_won = false`"],
     [deals('is_won = "true"'), "can't tell"],
     ["count from companies where opportunities.count(is_won = true) = 0", "can't tell"],
     ["count from companies where opportunities.exists(is_won = true", "can't tell"],
     // Lost
-    [deals('stage = "Closed Lost"'), "equal"],
-    [deals('stage != "Closed Lost"'), "equal"],
-    [deals(`(stage in (${WON}) and amount > 9) or stage = "Closed Lost"`), "equal"],
-    [deals("is_closed = true and is_won = false"), "last counted them (2026-12-01)"],
-    [deals(`is_closed = true and stage not in (${WON})`), "last counted them (2026-12-01)"],
+    [deals('stage = "Closed Lost"'), "exact"],
+    [deals('stage != "Closed Lost"'), 'takes any value but "Closed Lost"'],
+    [deals(`(stage in (${WON}) and amount > 9) or stage = "Closed Lost"`), 'takes "Closed Won", "Contract Signed", "Closed Lost" only'],
+    [deals("is_closed = true and is_won = false"), "when gw last counted (2026-12-01)"],
+    [deals(`is_closed = true and stage not in (${WON})`), "when gw last counted (2026-12-01)"],
     // Open
-    [deals('stage in ("Demo", "Legal")'), "equal"],
-    [deals(`stage not in (${WON}, "Closed Lost")`), "equal"],
-    [deals(`not (stage in (${WON}) or stage = "Closed Lost")`), "equal"],
-    [deals('stage = "Demo"'), 'leaves out "Closed Won", "Contract Signed", "Closed Lost", "Legal"'],
-    ...[deals("is_closed = false"), deals("not is_closed"), deals("is_closed != true"), deals("is_closed = true"), none("is_closed = false")].map((q): [string, string] => [q, "last counted them (2026-12-01)"]),
-    [deals("is_closed is null"), 'leaves out "Closed Won"'],
+    [deals('stage in ("Demo", "Legal")'), "exact"],
+    [deals(`stage not in (${WON}, "Closed Lost")`), 'takes any value but "Closed Won", "Contract Signed", "Closed Lost"'],
+    [deals(`not (stage in (${WON}) or stage = "Closed Lost")`), 'takes any value but "Closed Won", "Contract Signed", "Closed Lost"'],
+    [deals('stage = "Demo"'), 'takes "Demo" only.'],
+    ...[deals("is_closed = false"), deals("not is_closed"), deals("is_closed != true"), deals("is_closed = true"), none("is_closed = false")].map((q): [string, string] => [q, "when gw last counted (2026-12-01)"]),
+    [deals("is_closed is null"), "cuts by `is_closed is null`"],
     ["count from companies where opportunities.count(is_closed = false) > 0", "can't tell"],
-    [deals("stage is null"), "takes records with nothing there"],
-    [deals("stage is not null"), "leaves out records with nothing there"],
+    [deals("stage is null"), 'takes records with no "Stage" only'],
+    [deals("stage is not null"), "takes any value but an empty one"],
     // Do not contact
-    [people("dnc != 1"), "equal"],
-    [people("not dnc = 1"), "equal"],
-    [people("dnc is null or dnc != 1"), "equal"],
-    [people("dnc != 2"), 'takes "1"'],
-    ["count from companies where people.exists(dnc != 2)", 'takes "1"'],
-    [people("dnc = 0"), 'takes "0"'],
-    [people("dnc in (1, 2)"), 'takes "1", "2"'],
-    [people("dnc not in (1, 2)"), 'leaves out "1", "2"'],
-    [people("dnc != 1 or amount > 3"), 'may take "1"'],
-    [people("dnc is null"), "takes records with nothing there"],
-    [people("dnc is not null"), 'takes "1"'],
+    [people("dnc != 1"), "exact"],
+    [people("not dnc = 1"), "exact"],
+    [people("dnc is null or dnc != 1"), 'takes any value but "1"'],
+    [people("dnc != 2"), 'takes any value but "2"'],
+    ["count from companies where people.exists(dnc != 2)", 'takes any value but "2"'],
+    [people("dnc = 0"), 'takes "0" only'],
+    [people("dnc in (1, 2)"), 'takes "1", "2" only'],
+    [people("dnc not in (1, 2)"), 'takes any value but "1", "2"'],
+    [people("dnc != 1 or amount > 3"), "takes any value."],
+    [people("dnc is null"), 'takes records with no "DNC Code" only'],
+    [people("dnc is not null"), "takes any value but an empty one"],
     [people("dnc < 1"), "can't tell"],
     [people("dnc != true"), "can't tell"],
     ["count from companies where people.count(dnc = 1) = 0", "can't tell"],
@@ -205,12 +253,12 @@ describe("no cut by a settled field passes in silence unless it is proven equal"
       const lines = shown();
       if (verdict === "refused") return expect(refused).not.toEqual([]);
       expect(refused).toEqual([]);
-      if (verdict === "equal") expect(lines).toBe("");
+      if (verdict === "exact") expect(lines).toBe("");
       else expect(lines).toContain(verdict);
     });
   }
 
-  test("2,000 random cuts: silence always means equal, and nothing equal is refused", () => {
+  test("2,000 random cuts: only one meaning, whole, is silent, and nothing equal is refused", () => {
     let seed = 763;
     const pick = <T>(of: readonly T[]): T => { seed = (seed * 48271) % 2147483647; return of[seed % of.length]!; };
     interface Row { stage: string; won: boolean; closed: boolean; big: boolean }
@@ -234,38 +282,77 @@ describe("no cut by a settled field passes in silence unless it is proven equal"
     const meanings = client();
     const groups = [["Closed Won", "Contract Signed"], ["Closed Lost"], ["Demo", "Legal"]];
     const row = (value: string, big: boolean): Row => { const [, , won, closed] = STAGES.find(([v]) => v === value)!; return { stage: value, won: won > 0, closed: closed === "all", big }; };
-    const tally = { equal: 0, refused: 0, line: 0 };
+    const tally = { silent: 0, refused: 0, line: 0 };
     for (let i = 0; i < 2000; i++) {
       const { text, holds, flag } = tree(3);
       const refused = cut(deals(text), meanings).length > 0;
       const silent = !refused && shown() === "";
       const takes = [true, false].map((big) => groups.map((g) => g.map((v) => holds(row(v, big)))));
-      const whole = takes.every((of) => of.every((g) => new Set(g).size === 1));
-      const someOut = groups.some((_, g) => takes.every((of) => of[g]!.every((x) => !x)));
-      if (silent && (/stage/.test(text) || flag)) expect([text, whole && someOut && !flag]).toEqual([text, true]);
+      if (silent && (/stage/.test(text) || flag)) {
+        const met = groups.map((_, g) => takes.flatMap((of) => of[g]!));
+        // One meaning's stages, each alike, and no deal at any other stage.
+        expect([text, flag, met.filter((x) => x.some(Boolean)).length <= 1 && takes.every((of) => of.every((g) => new Set(g).size === 1))]).toEqual([text, false, true]);
+      }
       // Exactly the won deals, whatever their size, is what was approved, however it is written.
       const won = takes.every((of) => of[0]!.every(Boolean) && !of[1]![0] && of[2]!.every((x) => !x));
       if (won) expect([text, refused]).toEqual([text, false]);
-      tally[refused ? "refused" : silent ? "equal" : "line"]++;
+      tally[refused ? "refused" : silent ? "silent" : "line"]++;
     }
-    for (const n of Object.values(tally)) expect(n).toBeGreaterThan(100);
+    for (const n of Object.values(tally)) expect(n).toBeGreaterThan(50);
   });
 
-  test("a flag that gw counted again since is judged by the newer counts, and Gate A says so", () => {
-    const counted = { seen: seen([STAGES[0]!, STAGES[1]!, STAGES[2]!, ["Demo", 20, 6, "none"], STAGES[4]!]), truncated: false, blank: 0, asOf: "2026-12-20" };
-    for (const q of [deals('stage = "Closed Won" or is_won = true'), deals("is_won = true"), none("is_won = true"), deals("is_won = false")]) {
-      expect(cut(q, client(STAGES, { counted }))).toEqual([]);
-      expect(shown()).toContain('no longer picks the deals a person approved');
-      expect(shown()).toContain('on 2026-12-20, "Is Won" is on for 6 of 20 "Demo" deals');
+  describe("a flag that gw counted again since is given with its latest count and what moved", () => {
+    const later = (...changed: Deal[]) => ({ seen: seen([...STAGES.filter(([v]) => !changed.some(([x]) => x === v)), ...changed]), truncated: false, blank: 0, asOf: "2026-12-20" });
+    test("won deals at a stage approved as open", () => {
+      const counted = later(["Demo", 20, 6, "none"]);
+      for (const q of [deals('stage = "Closed Won" or is_won = true'), deals("is_won = true"), none("is_won = true"), deals("is_won = false")]) {
+        expect(cut(q, client(STAGES, { counted }))).toEqual([]);
+        expect(shown()).toContain('"Is Won" doesn\'t fit the client\'s closed-won deals (counted 2026-12-20): on for 6 of 20 "Demo" deals (0 of 20 on 2026-12-01)');
+      }
+      // The approved values themselves don't move with the counts.
+      expect(cut(deals(`stage in (${WON})`), client(STAGES, { counted }))).toEqual([]);
+      expect(shown()).toBe("");
+    });
+    test("won and closed are told apart, and neither hides the other", () => {
+      cut(deals("is_closed = false and is_won = false"), client(STAGES, { counted: later(["Demo", 20, 6, "none"], ["Legal", 5, 0, "all"]) }));
+      expect(shown()).toContain('"Is Won" doesn\'t fit the client\'s closed-won deals (counted 2026-12-20): on for 6 of 20 "Demo" deals (0 of 20 on 2026-12-01)');
+      expect(shown()).toContain('"Is Closed" doesn\'t fit the deals a person approved as won or lost (counted 2026-12-20): on for 5 of 5 "Legal" deals (0 of 5 on 2026-12-01)');
+    });
+    test("one that fits now but didn't then says both", () => {
+      const then = [...STAGES.filter(([v]) => v !== "Demo"), ["Demo", 20, 6, "none"] as Deal];
+      expect(cut(deals("is_won = true"), client(then, { counted: later() }))).toEqual([]);
+      expect(shown()).toContain('when gw last counted (2026-12-20), but it changed: on for 0 of 20 "Demo" deals (6 of 20 on 2026-12-01)');
+    });
+    test("a new stage, a blank flag and one that wasn't counted each have their reason", () => {
+      cut(deals("is_won = true"), client(STAGES, { counted: later(["Paid", 3, 3, "all"]) }));
+      expect(shown()).toContain('on for 3 of 3 "Paid" deals (no such stage on 2026-12-01)');
+      const blank = seen(STAGES).map((v) => (v.value === "Demo" ? { ...v, won: "mixed" as const, wonYes: 0, wonNo: 15 } : v));
+      cut(deals("is_won = false"), client(STAGES, { counted: { ...later(), seen: blank } }));
+      expect(shown()).toContain('on for 0 of 20 "Demo" deals, blank for 5 (0 of 20 on 2026-12-01)');
+      const uncounted = seen(STAGES).map((v) => (v.value === "Demo" ? { value: v.value, count: 20 } : v));
+      cut(deals("is_won = true"), client(STAGES, { counted: { ...later(), seen: uncounted } }));
+      expect(shown()).toContain('not counted for the 20 "Demo" deals (0 of 20 on 2026-12-01). Not every deal could be compared');
+    });
+  });
+
+  test("an ordinary play gets two lines at most", () => {
+    dealFields = [{ id: "stage", name: "Stage" }, { id: "is_won", name: "Is Won" }, { id: "is_closed", name: "Is Closed" }, { id: "close_date", name: "Close Date" }, { id: "amount", name: "Amount" }];
+    const suppress = people("dnc not in (1) and headcount > 50");
+    const plays: Array<[lines: number, ...cuts: string[]]> = [
+      // Lookalikes off recent wins; win-back of lost deals; a nudge for deals at one open stage; outbound that keeps customers and open deals out.
+      [0, deals(`stage in (${WON}) and close_date >= today() - interval 45 day`), suppress],
+      [0, deals('stage = "Closed Lost" and close_date >= today() - interval 90 day'), suppress],
+      [1, deals('stage = "Demo" and amount > 5000'), suppress],
+      [1, `count from companies where not opportunities.exists(stage in (${WON})) and not opportunities.exists(is_closed = false)`, suppress],
+    ];
+    for (const [lines, ...cuts] of plays) {
+      given(client());
+      writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ audiences: cuts.map((query, i) => ({ name: `a${i}`, query })) }));
+      // plan.md quotes the same cuts, as Plan writes them.
+      writeFileSync(join(dir, "plan.md"), `## Audiences\n${cuts.map((q) => `- \`${q}\``).join("\n")}\n`);
+      expect(checkFieldMeanings(dir)).toEqual([]);
+      expect([cuts[0], meaningLines(dir).length]).toEqual([cuts[0], lines]);
     }
-    // The values themselves don't move with the counts, and a stage that was closed since isn't open any more.
-    expect(cut(deals(`stage in (${WON})`), client(STAGES, { counted }))).toEqual([]);
-    expect(shown()).toBe("");
-    cut(deals("is_closed = false"), client(STAGES, { counted: { ...counted, seen: seen([...STAGES.slice(0, 4), ["Legal", 5, 0, "all"]]) } }));
-    expect(shown()).toContain('leaves out "Closed Won", "Contract Signed", "Closed Lost", "Legal"');
-    // It disagreed when it was approved, and agrees now: no reason to refuse it, but one to look.
-    expect(cut(deals("is_won = true"), client([STAGES[0]!, STAGES[1]!, STAGES[2]!, ["Demo", 20, 6, "none"], STAGES[4]!], { counted: { ...counted, seen: seen(STAGES) } }))).toEqual([]);
-    expect(shown()).toContain("didn't when a person approved them");
   });
 
   test("a closed stage in no meaning is named wherever a cut keeps won deals out", () => {
@@ -273,6 +360,7 @@ describe("no cut by a settled field passes in silence unless it is proven equal"
     for (const q of [none(`stage in (${WON})`), deals(`stage not in (${WON})`), deals(`stage not in (${WON}, "Closed Lost")`), deals("is_won = false"), none("is_won = true")]) {
       expect(cut(q, signed)).toEqual([]);
       expect(shown()).toContain('treats deals at "Signed" (9) as not won');
+      expect(shown().split("\n").length).toBeLessThanOrEqual(2);
     }
     cut(deals(`stage in (${WON})`), signed);
     expect(shown()).toBe("");
@@ -289,6 +377,15 @@ describe("where a cut is written", () => {
     expect(checkFieldMeanings(dir).join("\n")).toContain('plan.md leaves out "Signed"');
     plan(`## Primitives\n1. \`gw clay audiences records search-count --query '${half}'\`\n`);
     expect(checkFieldMeanings(dir).join("\n")).toContain('plan.md leaves out "Signed"');
+  });
+  test("the same finding in two places is one line that names both", () => {
+    const open = deals('stage = "Demo"');
+    plan(`## Audiences\n\`${open}\`\n`);
+    prereqs(open);
+    expect(shown()).toBe('prereqs.json "[GREENWARE] a" (also plan.md) cuts by "Stage": takes "Demo" only.');
+    plan(`## Audiences\n\`${half}\`\n`);
+    prereqs(half);
+    expect(checkFieldMeanings(dir)).toEqual([expect.stringContaining('prereqs.json "[GREENWARE] a" (also plan.md) leaves out "Signed"')]);
   });
   test("one a risk only talks about is a line at Gate A", () => {
     plan(`## Risks\n- We looked at \`${half}\` and dropped it.\n`);
