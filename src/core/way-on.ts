@@ -23,6 +23,9 @@ export const NOT_APPROVED = "Clay shows a version live that Gate B didn't approv
 export const notApproved = (play: PlayState, workflowId: string, detail: string): string =>
   `${NOT_APPROVED}: ${workflowId} ${detail}. gw recorded nothing. ${liveWaysOn(play, `gw retry ${refString(play)}`)}`;
 
+/** What a stop says when it names the version live itself, and what comes after unpublishing it. */
+export const NO_RECORD = "this play has no record of that: somebody published it in Clay";
+
 /** How a stop says that the workflow is gone (next.ts reads it). */
 export const DELETED = "was deleted in Clay, so there is nothing to publish";
 export const buildAgain = (play: PlayState): string => `gw reopen ${refString(play)} --gate B --comment "The workflow was deleted in Clay: build it again"`;
@@ -53,7 +56,7 @@ export function settleAccepted(f: Factory, play: PlayState, snapshotId: string):
 }
 
 /** Stops that already say what the person does in Clay first. A workflow deleted since makes the first ones moot. */
-const LIVE_SAID = [WENT_LIVE, NOT_APPROVED, "the go-live read-back"];
+const LIVE_SAID = [WENT_LIVE, NOT_APPROVED, NO_RECORD, "the go-live read-back"];
 const SETTLED = [DELETED, CANT_FINISH, MAY_LAND, UNDECIDED, CUT_OFF];
 
 /** Whether Clay made this play's function, or holds the request for it: what became of the source since is no way on. */

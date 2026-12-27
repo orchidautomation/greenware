@@ -40,7 +40,7 @@ import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits,
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, movedSince, readBackPublished, revertGoLive } from "./golive-publish.ts";
 import { type Converted, earlierConversion, lookForFunction } from "./conversion.ts";
-import { cantFinish, endPlay, isDeleted, notApproved, settleAccepted } from "./way-on.ts";
+import { NO_RECORD, cantFinish, endPlay, isDeleted, notApproved, settleAccepted } from "./way-on.ts";
 import { clayPassing, type Passing } from "./passing.ts";
 import { CUT_OFF, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, NO_ACCESS, type Refused, reopenForDraft, settleSeenLive, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
 import { approvalDecision, HeldRequest, liveWaysOn, type MayLand, stillOut, WENT_LIVE } from "./live-version.ts";
@@ -1058,7 +1058,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   if (waits && waits.about !== "access" && waits.snapshotId === snap.snapshotId && waits.approvedAt === approval?.at) return notPublished(waits.failure, waits);
   /** What Clay may have live although gw published nothing: a version nobody recorded, or an earlier publish with no answer. */
   const elsewhere = (): string | null => {
-    if (before.publishedSnapshotId) return `Clay shows ${snap.workflowId} live at snapshot ${before.publishedSnapshotId}${before.publishedSnapshotId === snap.snapshotId ? ", the draft as it was tested" : ""}, and this play has no record of that: somebody published it in Clay, or an earlier publish landed. Unpublish it there if it shouldn't run`;
+    if (before.publishedSnapshotId) return `Clay shows ${snap.workflowId} live at snapshot ${before.publishedSnapshotId}${before.publishedSnapshotId === snap.snapshotId ? ", the draft as it was tested" : ""}, and ${NO_RECORD}, or an earlier publish landed. Unpublish it there if it shouldn't run`;
     const out = stillOut(f, play, "publish");
     return out && `${out.what}${/ still (?:go live|publish)/.test(out.what) ? "" : ", so a version may still go live"}. ${out.todo}`;
   };
