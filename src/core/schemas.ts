@@ -1199,11 +1199,13 @@ export const OptOutItem = z
     /** How many different values it has, when they aren't all here. `partly`: Greenware stopped reading before the last. */
     different: z.number().int().positive().optional(),
     partly: z.boolean().optional(),
+    /** The values most records have, of a field whose values aren't here. Missing when nearly every record has its own. */
+    common: z.array(OptOutValue).optional(),
   })
   .strict();
 export type OptOutItem = z.infer<typeof OptOutItem>;
-/** The same as a person answered it. `old`: who a list held before it changed or was deleted, still left out. */
-export const OptOutAnswer = OptOutItem.extend({ out: z.boolean(), old: z.boolean().optional() }).strict();
+/** The same as a person answered it. `shown`: they saw every value it held, so a new one is news. `old`: who a list held before it changed or was deleted, still left out. */
+export const OptOutAnswer = OptOutItem.extend({ out: z.boolean(), old: z.boolean().optional(), shown: z.boolean().optional() }).strict();
 export type OptOutAnswer = z.infer<typeof OptOutAnswer>;
 /** Who opted out: everything that could say it, and the one answer that settled the whole list. `settled.unread` is what that answer didn't cover, `settled.most` where a person agreed to leaving out more than half. */
 export const OptOuts = z

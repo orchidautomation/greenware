@@ -9,7 +9,7 @@ import { type PlayRef, playDir, readEvents } from "./play.ts";
 import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { type AudienceMap, AuditRecord, Contract, type PlayState, type Prereqs, Verification } from "./schemas.ts";
 import { howMany, notApplied, titleOf } from "./audience-exclusions.ts";
-import { audienceMapWarnings, loadAudienceMap } from "./audience-map.ts";
+import { audienceMapNote, audienceMapWarnings, loadAudienceMap } from "./audience-map.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
 import { humanAnswered } from "./requirements.ts";
@@ -332,7 +332,10 @@ function audienceMapLines(f: Factory, play: PlayState): ReviewLine[] {
   let said: string[];
   try {
     const map = loadAudienceMap(f, play.client);
-    if (map) return [...audienceMapWarnings(map).map((text) => `${text} (${next})`), ...notLeftOut(f, play, map)].map((text) => ({ text: `Audience map: ${text}`, tone: "warn" }));
+    if (map) {
+      const note = audienceMapNote(map);
+      return [...[...audienceMapWarnings(map).map((text) => `${text} (${next})`), ...notLeftOut(f, play, map)].map((text): ReviewLine => ({ text: `Audience map: ${text}`, tone: "warn" })), ...(note ? [{ text: `Audience map: ${note}`, tone: "dim" as const }] : [])];
+    }
     said = f.config.clay === "live" ? ["Who is already a customer and who must never be contacted aren't confirmed: this client has no audience map"] : [];
   } catch (e) {
     said = [(e as Error).message];

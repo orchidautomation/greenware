@@ -452,7 +452,7 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
  * each audience in `ids`, of a new one and of an edited one, and the fields. Nothing is written, and one read that fails fails it all: a yes
  * rests on this. One after another, because what calls it can't wait on a promise.
  */
-export function rereadAudiences(f: Factory, client: ClientConfig, facts: WorkspaceFacts, ids: ReadonlySet<string>): { facts: WorkspaceFacts } | { unread: string } {
+export function rereadAudiences(f: Factory, client: ClientConfig, facts: WorkspaceFacts, ids: ReadonlySet<string>, unread: ReadonlySet<string> = new Set()): { facts: WorkspaceFacts } | { unread: string } {
   if (!facts.audiencesAvailable) return { facts };
   const read = (args: string[]) => clayx(args, { factory: f, client, stage: "human", mode: f.config.clay });
   const why = (r: ClayCallResult) => errorMessage(r.stderr, r.exitCode);
@@ -495,6 +495,8 @@ export function rereadAudiences(f: Factory, client: ClientConfig, facts: Workspa
       } else if (notFound(got) || notFound(count)) continue;
       // It couldn't be read when the facts were collected either.
       else if (had && (!had.filter || typeof had.count !== "number")) list.push(named);
+      // The caller knows it can't be read. A filter Clay did give is the one it has now.
+      else if (had && unread.has(a.id)) list.push({ ...named, ...(got.exitCode === 0 && filter ? { filter } : {}) });
       else return { unread: `the saved audience "${a.name}" (${a.id}): ${count.exitCode === 0 ? "Clay gave no filter or count for it" : why(count)}` };
     }
     next.audiences[t] = list;

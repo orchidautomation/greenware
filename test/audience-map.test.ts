@@ -134,7 +134,7 @@ describe("proposing it from what exists", () => {
 
   test("what one filter says plainly is settled: no question; who opted out comes first, then the questions", () => {
     const { f } = messy();
-    expect(facts(f).slice(0, 4).map((x) => [x.key, Boolean(x.ask), x.state])).toEqual([["never_contact", true, "proposed"], ["never_contact.people", false, "proposed"], ["never_contact.companies", false, "proposed"], ["customers", true, "proposed"]]);
+    expect(facts(f).slice(0, 5).map((x) => [x.key, Boolean(x.ask), x.state])).toEqual([["never_contact", true, "proposed"], ["never_contact.people", false, "proposed"], ["never_contact.companies", false, "proposed"], ["never_contact.yes", false, "proposed"], ["customers", true, "proposed"]]);
     expect(fact(f, "open_deals").says).toBe("Open deals: Greenware will leave out the 3 companies where a deal's \"Is Closed\" is false.");
     accept(f); // one yes covers both kinds, and never what isn't known
     expect(facts(f).filter((x) => x.state !== "confirmed" || x.ask).map((x) => x.key)).toEqual([]);
@@ -573,7 +573,7 @@ test("what isn't known ends in a command with the real ids to choose from, and a
   };
   // Nothing looked like an opt-out list, so the yes didn't settle it and it comes first.
   expect((await screen()).at(-1)).toBe(`next: gw client audience map acme --accept --expect ${hash(f)} --set "never_contact=<your answer>"`);
-  accept(f, { never_contact: "also Asked to be left alone" });
+  accept(f, { never_contact: "also Asked to be left alone (leaves out 40 of 40 people)" });
   const out = await screen();
   expect(out.join(" ")).toContain("Saved audiences to choose from: audseg_key (Key accounts)");
   expect(out.at(-1)).toBe(`next: gw client audience map acme --accept --expect ${hash(f)} --set "customers=<audience id>"`);

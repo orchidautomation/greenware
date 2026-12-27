@@ -23,7 +23,7 @@ import { type AudienceMap, type AudienceMapCut, type AudienceMapEntry, type Audi
 import { buildsFunction } from "./pipeline.ts";
 import { listPlays, playDir } from "./play.ts";
 import { spaced } from "./opt-out-words.ts";
-import { all, audienceItem, fieldItem, itemKey, keptValues, leaf, namedForIt, neverKey, optOutEntries, optOutLines, optOutWarnings, overHalf, settleOptOuts, standing, yesNo } from "./audience-opt-outs.ts";
+import { all, asksHalf, audienceItem, fieldItem, itemKey, keptValues, leaf, LEAVES, looks, namedForIt, neverKey, newlyHalf, optOutEntries, optOutLines, optOutNote, optOutWarnings, overHalf, settleOptOuts, standing, yesNo } from "./audience-opt-outs.ts";
 import { oneLine } from "./reasons.ts";
 import { loadStandards, setStandard, standardsIn, withClientLock } from "./standards.ts";
 import { suppressionLists } from "./suppression.ts";
@@ -79,7 +79,7 @@ export function loadAudienceMap(f: Factory, clientId: string): AudienceMap | nul
 /** Every word in the map on one line without control codes: names come from Clay, and stages and terminals read them. Filters stay as Clay wrote them. */
 function cleaned<T>(v: T, key = ""): T {
   // A filter and a field's values are what Clay is asked by, so they stay to the letter.
-  if ((key === "filter" && typeof v === "object") || key === "ids" || key === "value" || key === "fine") return v;
+  if ((key === "filter" && typeof v === "object") || key === "ids" || key === "value" || key === "fine" || key === "only") return v;
   if (typeof v === "string") return (key === "key" || key === "id" || key === "filter" ? v : oneLine(v)) as T;
   if (Array.isArray(v)) return v.map((x) => cleaned(x)) as T;
   return typeof v === "object" && v !== null ? (Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleaned(x, k)])) as T) : v;
@@ -343,7 +343,9 @@ const DOUBTS_NAMED = 10;
 /** Clay's answers to reads that change nothing, by their arguments: what `collect` asked for four at a time isn't asked again. */
 type Answers = ReadonlyMap<string, ClayCallResult>;
 const NOTHING_READ: Answers = new Map();
-const valuesArgs = (entity: Entity, id: string, most = VALUES_LISTED) => ["audiences", "fields", "list-values", id, "--entity-type", entity, "--limit", String(most)];
+/** The most values Clay gives of one field. */
+const VALUES_MOST = 24_999;
+const valuesArgs = (entity: Entity, id: string, most = VALUES_MOST) => ["audiences", "fields", "list-values", id, "--entity-type", entity, "--limit", String(most)];
 const yesArgs = (entity: Entity, id: string) => ["audiences", "records", "search-count", "--entity-type", entity, "--filter", JSON.stringify(all(leaf(entity, id, "True")))];
 const answerTo = (f: Factory, client: ClientConfig, answers: Answers, args: string[]) => answers.get(args.join(" ")) ?? clayx(args, human(f, client));
 
@@ -375,7 +377,7 @@ function fieldRead(dataType: string, r: ClayCallResult, always: boolean): Parame
   const read = valuesOf(r);
   if (read.failed) return { count: null, failed: read.failed };
   const kept = keptValues(read.values, always);
-  return { ...kept, count: read.values.reduce((k, v) => k + v.count, 0), ...(read.rows >= VALUES_LISTED ? { partly: true } : {}) };
+  return { ...kept, count: read.values.reduce((k, v) => k + v.count, 0), ...(read.rows >= VALUES_MOST ? { partly: true } : {}) };
 }
 
 /**
@@ -408,7 +410,7 @@ function readOptOuts(f: Factory, client: ClientConfig, facts: WorkspaceFacts, na
       const had = before.get(key);
       const named = again && (again.ids.has(key) || again.said.includes(oneLine(x.name)) || again.said.includes(x.id));
       if (ownField(x, entityType, names)) items.push(fieldItem(x, entityType, { count: null, plain: "own" }, mapped));
-      else if (again && had && !named) items.push(fieldItem(x, entityType, { count: had.count, ...(had.values ? { values: had.values } : {}), ...(had.failed ? { failed: had.failed } : {}), ...(had.plain ? { plain: had.plain } : {}), ...(had.different ? { different: had.different } : {}), ...(had.partly ? { partly: true } : {}) }, mapped));
+      else if (again && had && !named) items.push(fieldItem(x, entityType, { count: had.count, ...(had.values ? { values: had.values } : {}), ...(had.failed ? { failed: had.failed } : {}), ...(had.plain ? { plain: had.plain } : {}), ...(had.different ? { different: had.different } : {}), ...(had.partly ? { partly: true } : {}), ...(had.common ? { common: had.common } : {}) }, mapped));
       else items.push(fieldItem(x, entityType, fieldRead(x.dataType, answerTo(f, client, answers, readsOf(x, entityType)), namedForIt(x.name, mapped) || Boolean(answered.get(key)?.out)), mapped));
     }
   }
@@ -1189,7 +1191,7 @@ function sectionOf(map: AudienceMap): SheetSection {
   const shown = shownBy(map);
   // The filters and records behind a line aren't in its words, so a page made of these covers them by their code.
   const words = new Map(shown.map((x) => [x.key, x.behind]));
-  const never = neverLines(map).map(({ ask, ...x }): SheetFact => ({ ...x, asOf: map.collectedAt, words: words.get(x.key)!, ...(ask ? { ask: { ...ask, recommended: ask.options[0]! } } : {}) }));
+  const never = neverLines(map).map(({ ask, ...x }): SheetFact => ({ ...x, asOf: map.collectedAt, words: words.get(x.key)!, ...(ask ? { ask: { question: ask.question, options: ask.options, recommended: ask.open ? "" : ask.options[0]! } } : {}) }));
   const facts: SheetFact[] = [...ownLines(map).map((e) => ({ ...entryFact(e, map.collectedAt), words: words.get(e.key)! })), ...map.examples.map((x) => exampleFact(x, map.collectedAt))];
   if (map.setAside.length) {
     const kinds = Object.entries(KINDS).flatMap(([k, [one, many]]) => {
@@ -1352,6 +1354,21 @@ export function audienceMapWarnings(map: AudienceMap): string[] {
   ];
 }
 
+/** What is worth a line at a gate and holds nothing: fields too long for Clay to give whole. */
+export const audienceMapNote = (map: AudienceMap): string | null => (map.optOuts ? optOutNote(map.optOuts) : null);
+
+/** Every value Clay gives of one field, read now: what the map shows only in part. */
+export function fieldValues(f: Factory, clientId: string, typed: string): { id: string; name: string; entityType: Entity; values: Array<OptOutValue & { looksLikeOptOut: boolean }>; partly: boolean } {
+  const facts = factsOf(f, clientId);
+  const fields = ENTITIES.flatMap((entityType) => (facts?.fields[entityType] ?? []).map((x) => ({ ...x, entityType })));
+  const bad = (why: string) => new FactoryError(`--values: ${why}`);
+  const x = exactly(typed, fields.map((y) => ({ ...y, id: fields.some((z) => z !== y && z.id === y.id) ? `${y.entityType}:${y.id}` : y.id, field: y.id })), bad);
+  if (!x) throw bad(`${JSON.stringify(typed)} isn't a people or company field of ${clientId}. Use a field's name or id as gw client audience map ${clientId} shows it.`);
+  const read = valuesOf(clayx(valuesArgs(x.entityType, x.field), human(f, loadClient(f, clientId))));
+  if (read.failed) throw bad(`Clay couldn't give the values of ${quoted(x.name)} (${read.failed}). Try again in a moment.`);
+  return { id: x.field, name: oneLine(x.name), entityType: x.entityType, values: read.values.sort((a, b) => b.count - a.count).map((v) => ({ ...v, looksLikeOptOut: looks(v.value) })), partly: read.rows >= VALUES_MOST };
+}
+
 /** clients/<id>/audience-map.md: the map as every stage reads it. */
 export function audienceMapMarkdown(map: AudienceMap): string {
   const usable = new Set(usableEntries(map));
@@ -1442,6 +1459,8 @@ function named({ f, client, facts, names }: Asked, e: AudienceMapEntry, typed: s
 /** The answer to who opted out, saved for the whole list; as it was when nobody answered. */
 function settledNow({ f, client, names }: Asked, map: AudienceMap, answer: string | undefined, by: string, at: string): OptOuts {
   const o = map.optOuts!;
+  // More than half has nothing recommended, so a yes to the rest of the map doesn't answer it.
+  if (answer === undefined && asksHalf(o, map.entries)) return o;
   const bad = (why: string) => new FactoryError(`never_contact: ${why || "that isn't an answer here"}. Answer with "yes", "without <name>", "also <name>", "also <field> except <value>, <value>", "only <name>", several of them with a ";" between, or "none: <why nobody opted out>". Nothing was saved.`);
   // A field that was too long to list: its values are read when a person names it.
   const whole = (i: OptOutItem): OptOutItem => {
@@ -1527,7 +1546,9 @@ function readAgain(f: Factory, client: ClientConfig, map: AudienceMap, correctio
   // An audience they name is read too, whatever the map says of it.
   const typed = Object.values(was.audiences).flat().filter((a) => said.some((v) => oneLine(v).includes(oneLine(a.name)) || v.includes(a.id))).map((a) => a.id);
   const ids = new Set([...idsIn(map), ...typed]);
-  const read = rereadAudiences(f, client, was, ids);
+  // What the page already showed as unread is no reason to refuse: no answer rests on it.
+  const shownUnread = new Set((map.optOuts?.items ?? []).filter((i) => i.kind === "audience" && i.failed).map((i) => i.id));
+  const read = rereadAudiences(f, client, was, ids, shownUnread);
   if ("unread" in read) throw stop(read.unread);
   const now = remade(f, client, map, read.facts, inputs, { said: said.map((x) => oneLine(x)).join("\n") });
   // Something that could be told when the map was shown and can't be now: a failed read, never a change in Clay.
@@ -1542,7 +1563,7 @@ function readAgain(f: Factory, client: ClientConfig, map: AudienceMap, correctio
 }
 
 /** The map with a person's answers in it. Nothing is written here. */
-function answered(f: Factory, client: ClientConfig, map: AudienceMap, facts: WorkspaceFacts, corrections: Record<string, string>, by: string): AudienceMap {
+function answered(f: Factory, client: ClientConfig, map: AudienceMap, facts: WorkspaceFacts, corrections: Record<string, string>, by: string, code: string): AudienceMap {
   const clientId = client.id;
   const names = fieldNames(f, clientId, facts);
   const known = [...(map.optOuts ? ["never_contact"] : []), ...ownLines(map).map((e) => e.key), ...map.examples.map((x) => `${EXAMPLE}${x.recordId}`), ...(map.setAside.length ? ["set_aside"] : [])];
@@ -1551,8 +1572,12 @@ function answered(f: Factory, client: ClientConfig, map: AudienceMap, facts: Wor
   const asked: Asked = { f, client, facts, names };
   const reader = readerOf(f, client, names, []);
   const kept: string[] = [];
-  const optOuts = map.optOuts && settledNow(asked, map, corrections.never_contact, by, at);
+  const typedNever = corrections.never_contact?.trim();
+  const optOuts = map.optOuts && settledNow(asked, map, typedNever?.replace(LEAVES, ""), by, at);
   const never = optOuts ? neverEntries(f, client, facts, names, optOuts, []) : [];
+  // Their own words can leave out far more than the page did: say how many, once, before it is saved.
+  const half = typedNever && map.optOuts ? newlyHalf(map.optOuts, map.entries, never) : null;
+  if (half && LEAVES.exec(typedNever!)?.[1] !== half) throw new FactoryError(`never_contact: that leaves out ${half}, more than half. Nothing was saved. If that is right:\n  ${acceptCommand(clientId, code, { ...corrections, never_contact: `${typedNever!.replace(LEAVES, "")} (leaves out ${half})` })}\nIf some of its values are no opt-out, say "also <field> except <value>, <value>".`);
   // The person read how many of the client's people that is.
   if (optOuts?.settled) optOuts.settled = { ...optOuts.settled, most: overHalf(optOuts, never) };
   const entries = map.entries.map((was): AudienceMapEntry => {
@@ -1621,7 +1646,7 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
       // The new reading is kept, so the command in the refusal is for a map gw has. The yes isn't.
       return code === codeOf(shownBy(prior)) ? { next: null, out: why } : { next: now, facts, out: why };
     }
-    const yes = answered(f, client, structuredClone(codeOf(shownBy(read)) === expect ? read : now), facts, said, by);
+    const yes = answered(f, client, structuredClone(codeOf(shownBy(read)) === expect ? read : now), facts, said, by, expect);
     // An audience brought back has to be weighed before it can stand for anything.
     const next = back(said) ? remade(f, client, yes, facts, inputs, {}) : yes;
     return {

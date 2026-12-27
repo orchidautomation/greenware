@@ -1,8 +1,9 @@
 /** `gw client audience map`: what each audience a play needs is, for one client, and a person's yes to it (ORCHID-746). */
-import { NONE } from "../core/audience-exclusions.ts";
-import { acceptCommand, type AudienceMapInputs, audienceMapPart, INPUTS, loadAudienceMap, OPT_OUTS_UNREAD } from "../core/audience-map.ts";
-import { settledSays } from "../core/audience-opt-outs.ts";
+import { NONE, quoted } from "../core/audience-exclusions.ts";
+import { acceptCommand, type AudienceMapInputs, audienceMapPart, fieldValues, INPUTS, loadAudienceMap, OPT_OUTS_UNREAD } from "../core/audience-map.ts";
+import { settledSays, yesSays } from "../core/audience-opt-outs.ts";
 import type { SheetFact } from "../core/client-facts.ts";
+import { shellArg } from "../core/printable.ts";
 import { type Factory, loadClient } from "../core/factory.ts";
 import { UsageError } from "../core/fsutil.ts";
 import type { AudienceMapExample } from "../core/schemas.ts";
@@ -13,6 +14,8 @@ export interface AudienceMapArgs {
   accept: boolean;
   /** The code of the map that was read: `--accept` needs it. */
   expect?: string;
+  /** A field to list every value of, instead of the map. */
+  values?: string;
   refresh: boolean;
   json: boolean;
   /** Also the ids, dates and evidence, and each company on its own line. */
@@ -61,6 +64,18 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   if (a.set.length && !a.accept) throw new UsageError("--set corrects the map as you accept it: add --accept");
   if (a.expect !== undefined && !a.accept) throw new UsageError("--expect names the map you say yes to: add --accept");
   if (a.accept && a.refresh) throw new UsageError("--refresh reads a new map to look at first: run it without --accept, then accept what it shows");
+  if (a.values !== undefined) {
+    if (a.accept || a.refresh || a.set.length) throw new UsageError("--values only lists what one field holds: use it by itself");
+    const x = fieldValues(f, clientId, a.values);
+    if (a.json) emit({ client: clientId, ...x });
+    else {
+      const of = x.entityType === "people" ? "people" : "companies";
+      console.log(bold(`"${x.name}": ${x.values.length.toLocaleString("en-US")} ${x.values.length === 1 ? "value" : "values"}. A number in brackets is how many ${of} have it.`));
+      for (const v of x.values) console.log(`  ${quoted(String(v.value))} (${v.count.toLocaleString("en-US")})${v.looksLikeOptOut ? yellow("  looks like an opt-out") : ""}`);
+      if (x.partly) console.log(yellow("! Clay gives no more than this, so the field may hold others."));
+    }
+    return 0;
+  }
   const width = termWidth();
   const notes: string[] = [];
   let unread: string[] = [];
@@ -99,15 +114,28 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   const tally = [asked.length && `${asked.length} question${asked.length === 1 ? "" : "s"}`, gaps && `${gaps} not known`].filter(Boolean).join(", ") || (open ? "no questions" : "all confirmed");
   say(a.accept ? `✓ Saved ${clientId}'s audience map: ${tally}` : `${clientId}'s audience map: ${tally}`, bold);
   console.log("");
+  // What a yes says of the rest stands above the command that says it.
+  const yes = section.facts.find((x) => x.key === "never_contact.yes");
   const isAside = (x: SheetFact) => x.key === "set_aside";
-  const short = [...section.facts.filter((x) => !x.key.startsWith("example.") && !isAside(x)), ...companies(map?.examples ?? []), ...section.facts.filter(isAside)];
-  for (const x of a.details ? section.facts : short) for (const l of factLines(x, width, a.details)) console.log(l);
+  const short = [...section.facts.filter((x) => !x.key.startsWith("example.") && !isAside(x) && x !== yes), ...companies(map?.examples ?? []), ...section.facts.filter(isAside)];
+  for (const x of a.details ? section.facts.filter((x) => x !== yes) : short) for (const l of factLines(x, width, a.details)) console.log(l);
   console.log("");
   // What opt-outs couldn't be read from has a line on the map.
   for (const u of unread.filter((x) => !x.startsWith(OPT_OUTS_UNREAD))) say(u.startsWith("Clay can't be reached") ? `! ${u}: this is the map as it was last read.` : `! Couldn't tell ${u}`, yellow);
   for (const x of notes) say(x);
-  const other = asked.flatMap((x) => x.ask!.options.filter((o) => o !== x.ask!.recommended && o !== NONE).map((o) => ({ [x.key]: o.replace(/ \(lets [\d,]+ back in\)$/, "") })))[0];
-  if (asked.length) say(`One yes takes every recommendation.${other ? " To choose another:" : ""}`, dim);
+  if (yes) {
+    say(yes.says);
+    const field = map?.optOuts && yesSays(map.optOuts, map.entries)?.field;
+    if (field) console.log(dim(`  gw client audience map ${clientId} --values ${shellArg(field)}`));
+  }
+  // More than half left out is never recommended, so it takes an answer of its own.
+  const own = asked.find((x) => !x.ask!.recommended);
+  if (own) {
+    say(`${own.key} has no recommended answer, and a plain yes leaves it open. Answer it with one of these:`);
+    for (const o of own.ask!.options) console.log(dim(`  ${acceptCommand(clientId, section.hash, { [own.key]: o })}`));
+  }
+  const other = asked.filter((x) => x !== own).flatMap((x) => x.ask!.options.filter((o) => o !== x.ask!.recommended && o !== NONE).map((o) => ({ [x.key]: o.replace(/ \(lets (?:up to )?[\d,]+ back in\)$/, "") })))[0];
+  if (asked.length > (own ? 1 : 0)) say(`One yes takes every recommendation.${other ? " To choose another:" : ""}`, dim);
   if (other) {
     // On one line, however long: a wrapped command doesn't paste.
     console.log(dim(`  ${acceptCommand(clientId, section.hash, other)}`));
@@ -117,7 +145,8 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   const others = map?.choices?.audiences ?? [];
   const opted = gap?.key === "never_contact" && map?.optOuts;
   if (others.length && !opted) say(`Saved audiences to choose from: ${others.map((x) => `${x.id} (${x.name})`).join(", ")}`);
-  if (open) console.log(nextCommand(acceptCommand(clientId, section.hash)));
+  if (own) console.log(nextCommand(`gw client audience map ${clientId} --accept --expect ${section.hash} --set "${own.key}=<your answer>"`));
+  else if (open) console.log(nextCommand(acceptCommand(clientId, section.hash)));
   else if (gap && others.length && !opted) console.log(nextCommand(`gw client audience map ${clientId} --accept --expect ${section.hash} --set "${gap.key}=<audience id>"`));
   else if (opted) {
     say('Answer "also <name>" for each one that means it, several with a ";" between, or say that none does:');
