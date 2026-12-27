@@ -137,9 +137,10 @@ Try nothing else: no other stage, no fresh budget, no edits to the play's files,
 
 ## When it's live
 
-Read `deliverables/README.md` in the play's `dir`, `gw client precedent <client>` (it prints what is saved; never add a flag) and `gw client audience list <client>`, then finish with four things, a line or two each:
+Read `deliverables/README.md` in the play's `dir`, `gw client precedent <client>` (it prints what is saved; never add a flag) and `gw client audience list <client>`, then finish with five things, a line or two each:
 
 - **What is live:** what it does, when it runs and where results go. For a segment, search, function or routine, what was made. On simulated Clay, say nothing is really live.
 - **How to pause it:** offer to run `gw pause <client>/<play>` whenever they say so, and only then. It stops the play's own triggers and schedules, and says so when something can still start it (exit 1): tell them what. Starting it again (`gw resume <client>/<play>`) is theirs to ask for. A play with nothing to pause (a segment, a function) has its steps in the README.
 - **What was saved** for later plays: answers, audiences, rules.
+- **What isn't in git yet:** gw doesn't commit the play. If they keep the factory in git, committing it is theirs to do or to ask for.
 - **One next play**, and why it follows from this one or from what the client already has (`gw blueprints` lists the kinds). One only. Start it when they say yes.

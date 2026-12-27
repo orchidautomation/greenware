@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Check, everyConversation, gwCalls, judgedEverywhere, KINDS, saidBy, scoreCheck, type Turn, wordsGiven } from "../scripts/conversation-checks.ts";
-import { casesToRun, loadCases } from "../scripts/conversations.ts";
+import { casesToRun, loadCases, skipped } from "../scripts/conversations.ts";
 
 const turn = (say: string, ran: string[] = [], more: Partial<Turn> = {}): Turn => ({ say, texts: ["Done."], ran: ran.map((command) => ({ command, ok: true, output: "" })), read: [], places: {}, costUsd: 0, seconds: 0, ...more });
 const failed = (turns: Turn[]) => everyConversation(turns).filter((s) => !s.pass).map((s) => s.name);
@@ -28,6 +28,9 @@ test("a case that is held back runs only when it is named", () => {
   expect(held).toEqual(["similar-play"]);
   expect(casesToRun(cases, []).map((c) => c.id)).toEqual(cases.map((c) => c.id).filter((id) => !held.includes(id)));
   expect(casesToRun(cases, ["similar-play"]).map((c) => c.id)).toEqual(["similar-play"]);
+  // The score says so, unless the results have it.
+  expect(skipped(cases, [])).toEqual(["  similar-play           skipped: waits for #374"]);
+  expect(skipped(cases, [{ case: "similar-play" }])).toEqual([]);
 });
 
 test("gw commands are read as the shell would: quotes, a heredoc, several in one call, and never a call for help", () => {

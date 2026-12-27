@@ -40,6 +40,10 @@ export const loadCases = (): Case[] =>
 /** The cases a run plays: the named ones, or every one that isn't held back. */
 export const casesToRun = (cases: Case[], names: string[]): Case[] => cases.filter((c) => (names.length ? names.includes(c.id) : !c.heldBack));
 
+/** Held-back cases these results don't have, so a score never looks whole without them. */
+export const skipped = (cases: Case[], results: { case: string }[]): string[] =>
+  cases.filter((c) => c.heldBack && !results.some((r) => r.case === c.id)).map((c) => `  ${c.id.padEnd(22)} skipped: waits for ${c.heldBack}`);
+
 interface Result { case: string; title: string; arm: string; model: string; turns: Turn[]; places: Record<string, string>; /** What gw saved of the person's words, by the end. */ saved?: string[]; scores: Scored[]; error?: string }
 
 async function sh(argv: string[], env: Record<string, string>, cwd: string, stdin?: string): Promise<{ code: number; out: string; err: string }> {
@@ -314,7 +318,12 @@ async function main(argv: string[]) {
   const [command, ...names] = rest;
   const cases = loadCases();
   if (command === "list") return cases.forEach((c) => console.log(`${c.id.padEnd(22)} ${c.title}${c.heldBack ? ` (held back: ${c.heldBack})` : ""}`));
-  if (command === "score") return names.forEach((n) => console.log(table(n, readResults(resolve(n)).map((r) => rescore(r, cases)))));
+  if (command === "score") {
+    return names.forEach((n) => {
+      const results = readResults(resolve(n)).map((r) => rescore(r, cases));
+      console.log([table(n, results), ...skipped(cases, results)].join("\n"));
+    });
+  }
   if (command === "show") return console.log(readFileSync(join(resolve(names[0]!), names[1]!, "conversation.txt"), "utf8"));
   if (command !== "run") throw new Error("say one of: list, run, score, show");
   if (!KEYS.length) throw new Error("no ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN in the environment");
@@ -333,7 +342,7 @@ async function main(argv: string[]) {
     }
   };
   await Promise.all(Array.from({ length: Number(flags.parallel) }, worker));
-  const text = table(out, results.sort((a, b) => a.case.localeCompare(b.case)));
+  const text = [table(out, results.sort((a, b) => a.case.localeCompare(b.case))), ...skipped(cases, results)].join("\n");
   save(join(out, "score.txt"), text);
   console.log(text);
 }

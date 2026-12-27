@@ -54,7 +54,7 @@ An ignore line doesn't take out a file git already tracks. `gw doctor` names tra
 
 Greenware never rewrites git history, so what an earlier commit holds stays there. If a key was ever committed, revoke it where it was made.
 
-Commit everything else. In a factory with a few clients and plays, that's:
+Commit everything else yourself: gw doesn't commit or push your plays. It commits only a client change you make with [`--branch`](#when-main-takes-only-pull-requests), and never pushes. In a factory with a few clients and plays, that's:
 
 | Commit | What it is |
 |---|---|
