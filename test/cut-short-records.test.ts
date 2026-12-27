@@ -276,6 +276,23 @@ for (const [file, damage] of [["prereqs.json", cut], ["prereqs.json", (path: str
   });
 }
 
+for (const command of ["gw retry acme/la-01", "gw run acme/la-01"]) {
+  test(`golive.md and prereqs.json are damaged and gw was cut off at Document: ${command} puts both back before anything reads them`, async () => {
+    await published();
+    // As a killed run leaves it: ready to go on, with its last attempt interrupted.
+    const play = loadPlay(t.f, ref);
+    savePlay(t.f, { ...play, status: "ready", statusMessage: "Interrupted: gw was stopped", attempts: [...play.attempts, { ...play.attempts.at(-1)!, stage: "document", outcome: "interrupted" }] });
+    cut(at("golive.md"));
+    cut(at("prereqs.json"));
+    const { code, said } = await paste(command);
+    expect(said).not.toContain("gw reopen");
+    expect(code).toBe(0);
+    expect(loadPlay(t.f, ref)).toMatchObject({ status: "done" });
+    expect(putBack().map((x) => [...x.files].sort())).toEqual([["golive.md", "prereqs.json"]]);
+    if (command.startsWith("gw retry")) expect(said).toContain("Put back prereqs.json, golive.md as Gate A approved them");
+  });
+}
+
 test("the copy of what Gate A approved is used only when it is exactly that, and only for a published play", async () => {
   for (const spoil of [
     () => writeFileSync(copy(), readFileSync(copy(), "utf8").replace("lookalike", "another")),

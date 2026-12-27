@@ -1463,10 +1463,10 @@ const AFTER_BUILD: ReadonlySet<StageId> = new Set(["verify", "audit", "publish",
 
 async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run: Run): Promise<PlayState> {
   let play = tryNow(f, loadPlay(f, ref));
+  putBackApproved(f, play); // before anything reads the plan: a damaged file would be taken for an old or a changed one
   const held = holdLegacyContract(f, play) ?? holdOldGoLive(f, play);
   if (held) return held;
   if (play.goLive === "applying") play = leaveOldGoLivePass(f, play);
-  putBackApproved(f, play);
   const def = stageDef(play.stage, play.deliverable);
   if (def.gate) return play.askAgain ? backToGateB(f, play, play.askAgain) : openGate(f, play);
   if (!def.implemented) return setStatus(f, play, "blocked", `${def.title} is not implemented yet`);
@@ -1945,6 +1945,17 @@ export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: Re
     const reset = resetHeld(f, ref, from, inspected, opts);
     putBackApproved(f, reset); // here too, so that gw retry can say so
     return stopped.status === "blocked" || stopped.status === "manual" ? savePlay(f, { ...reset, ...startedAgain(stopped, "gw retry") }) : reset;
+  } finally {
+    lease.release();
+  }
+}
+
+/** For a retry that only runs a cut-off play on: its approved files are put back first, so that gw retry can say so. A run that has the play does it itself. */
+export function putBackFirst(f: Factory, ref: PlayRef): void {
+  const lease = acquireLease(f, ref, newRunId());
+  if ("busy" in lease) return;
+  try {
+    putBackApproved(f, loadPlay(f, ref));
   } finally {
     lease.release();
   }
