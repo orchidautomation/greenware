@@ -32,12 +32,13 @@ test("the stage policy names no agent harness and none of its tools", () => {
 const policy = (stage: string) =>
   stagePolicy({ factory: { root: "/f" } as Factory, play: { client: "acme", id: "p1" }, stage, attempt: 1, dir: "/f/plays/acme/p1" } as unknown as StageContext);
 
-test("only Verify may read holdouts, and only Clarify may write the questions", () => {
+test("only Verify may read holdouts, only Clarify may write the questions, and only Decompose how the idea was read", () => {
   const gold = "/f/plays/**/.greenware/context/client/gold/**";
   expect(STAGES.filter((s) => !policy(s).denyRead.includes("/f/plays/acme/p1/.greenware/context/client/gold/**"))).toEqual(["verify"]);
   const questions = "/f/plays/acme/p1/questions.json";
   expect(STAGES.filter((s) => !policy(s).denyRead.includes(gold))).toEqual(["verify"]);
   expect(STAGES.filter((s) => !policy(s).denyWrite.includes(questions))).toEqual(["clarify"]);
+  expect(STAGES.filter((s) => !policy(s).denyWrite.includes("/f/plays/acme/p1/breakdown.json"))).toEqual(["decompose"]);
   for (const stage of STAGES) {
     const p = policy(stage);
     // The factory's private files are closed both ways; the play's own snapshot stays readable.

@@ -424,7 +424,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
     // A risk stands before everything; that the plan names none is no reason to push the workspace down.
     const risks = typeof shown === "string" ? [] : riskLines(shown);
     const none = typeof shown !== "string" && shown.risksSaid === "none";
-    const agreed = typeof shown === "string" ? [] : agreedLines(shown.agreed);
+    const agreed = typeof shown === "string" ? [] : agreedLines(shown);
     const allIn = typeof shown !== "string" && shown.agreed?.state === "all";
     // First of all: what leaves every row with nobody is never a footnote.
     const lead = nothingHandedOff(f, play).map(({ text }): ReviewLine => ({ text: visible(text), tone: "bad" }));

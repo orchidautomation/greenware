@@ -171,8 +171,13 @@ function webCall(item: PlanNode): { to: string; does: "sends" | "deletes" | "uns
 
 /** Whether a planned step is an agent the plan gives tools. */
 const hasTools = (text: string): boolean => nodeKind(text) === "agent" && /\b(?:tools?|MCP)\b/i.test(oneLine(text).replace(/\b(?:no|without)(?: any)? (?:tools?|MCP)\b/gi, ""));
-/** Whether a text says for itself that a step only reads. */
-const saysReads = (text: string): boolean => /\b(?:read-only|only reads)\b/i.test(text) || (oneLine(text).match(DENIED) ?? []).length > 0;
+const REACHES = /\b(?:sends?|posts?|emails|messages|notif(?:y|ies))\b/i;
+const CHANGES = /\b(?:writes?|saves?|stores?|updates?|upserts?|deletes?|creates?)\b/i;
+/** Whether a text says for itself that a step only reads. That it sends nothing says nothing about what it changes, nor the other way round: both have to be denied. */
+const saysReads = (text: string): boolean => {
+  const denied = (oneLine(text).match(DENIED) ?? []).join(" ");
+  return /\b(?:read-only|only reads)\b/i.test(text) || (REACHES.test(denied) && CHANGES.test(denied));
+};
 const UNSAID = "the plan doesn't say whether it only reads";
 
 /** Whether a planned step calls a function. */

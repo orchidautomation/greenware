@@ -85,6 +85,8 @@ export function stagePolicy(ctx: StageContext): StagePolicy {
     // The person's answers: Clarify writes the questions, every later stage only reads them.
     write(inPlay("questions-round-*.json")),
     ...(ctx.stage === "clarify" ? [] : [write(inPlay("questions.json"))]),
+    // How the idea was read, which the person confirmed: Decompose writes it, every later stage only reads it.
+    ...(ctx.stage === "decompose" ? [] : [write(inPlay("breakdown.json"))]),
     // Holdouts: only Verify reads them, and only its own play's copy is ever in its folder. No other stage may read any
     // play's copy (a Verify of another play of the same client may be running next to this one). This play's is named by
     // its own folder too: when plays/<client> is a link, the first rule doesn't reach where it leads (ORCHID-722).

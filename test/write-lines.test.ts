@@ -164,6 +164,20 @@ test("at Gate A a planned call to a web address and a function that writes are t
   // Ways to say that a step sends which no list of words finds: the line stands there, also when nothing else does.
   for (const missed of ["Tool: Adds the contact to a HubSpot list", "Tool: Alerts the rep in Slack", "Export: pushes rows to Snowflake"]) expect(plan("", missed).at(-1)).toBe(mayMiss("plan"));
   expect(plan("", "Tool: Alerts the rep in Slack")).toEqual([mayMiss("plan")]);
+  // That it doesn't do one thing says nothing about the other: it only counts as reading when it denies both.
+  expect(plan("| list_owner | t_6 | Saves nothing |",
+    "Tool (clay_function t_4): `owner_check` writes the owner to the CRM and doesn't send anything.",
+    "Tool (clay_function t_5): `hubspot_list`; inputs: `$.owner`. Adds the contact to a HubSpot list. Doesn't send anything.",
+    "Tool (clay_function t_6): `list_owner`; inputs: `$.owner`.",
+    "Subworkflow (wf_3): `Find it`; inputs: `$.domain`. Never sends or saves anything.",
+    "Agent: `File it`; tools: crm_helper. Never emails anybody.",
+  )).toEqual([
+    "Calls a function, and the plan doesn't say whether it only reads (owner_check)",
+    "Calls a function, and the plan doesn't say whether it only reads (hubspot_list)",
+    "Calls a function, and the plan doesn't say whether it only reads (list_owner)",
+    "Runs an agent with tools, and the plan doesn't say whether it only reads (File it)",
+    mayMiss("plan"),
+  ]);
   // An agent with tools is told whatever it says, unless the plan says that it only reads.
   expect(plan("",
     "Agent: `Tell the owner`; has the Slack MCP tool. Pings whoever owns the account.",

@@ -61,7 +61,7 @@ import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, c
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
 import { previewAudienceChanges } from "./gate-asks.ts";
-import { agreedErrors, statesAgreed } from "./agreed.ts";
+import { agreedErrors, keepStated, statedBefore, statesAgreed } from "./agreed.ts";
 import { riskErrors } from "./plan-risks.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, listedAfterGateA, notCheckedLine, loadApproval, ENGINE, replanByItself, voidGateB } from "./gates.ts";
 import { clayList, LOOP_FROM, writeList } from "./fix-list.ts";
@@ -343,6 +343,33 @@ function guardPersonAnswers(stage: StageId, dir: string, before: string | null):
   writeFileSync(path, before);
   const changed = changedPersonAnswers(was, nowParsed);
   return [`questions.json was changed by this stage${changed.length ? ` (the person's answers ${changed.join(", ")})` : ""} and has been put back. Only Clarify and the person write it: read it, never edit it, and apply the person's answers as given`];
+}
+
+/**
+ * breakdown.json is how the idea was read. The person confirmed it in Clarify, and Gate A counts it among what they agreed
+ * to (agreed.ts), so only Decompose writes it: any other stage that changed or deleted it gets it back as the attempt
+ * found it. Returns the error, which names each change.
+ */
+function guardReading(stage: StageId, dir: string, before: string | null): string[] {
+  if (before === null || stage === "decompose") return [];
+  const path = join(dir, "breakdown.json");
+  const now = existsSync(path) ? readFileSync(path, "utf8") : null;
+  if (now === before) return [];
+  const parsed = (text: string | null): Record<string, unknown> | null => {
+    try {
+      const x: unknown = JSON.parse(text ?? "");
+      return x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  };
+  const [was, is] = [parsed(before), parsed(now)];
+  const changed = was && is ? [...new Set([...Object.keys(was), ...Object.keys(is)])].filter((k) => JSON.stringify(was[k]) !== JSON.stringify(is[k])) : null;
+  if (changed?.length === 0) return [];
+  writeAtomic(path, before);
+  const shown = (x: unknown) => (x === undefined ? "nothing" : JSON.stringify(x));
+  const what = now === null ? "deleted" : `changed${changed ? ` (${changed.map((k) => `${k}: ${shown(was![k])} became ${shown(is![k])}`).join("; ")})` : ""}`;
+  return [`breakdown.json was ${what} by this stage and has been put back. It is how the person's idea was read, and they agreed to it: only Decompose writes it. Read it, never edit it, and say in "agreed" what isn't in your own work`];
 }
 
 /**
@@ -1663,6 +1690,9 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const priorAnswers = play.stage === "clarify" && play.clarifyRounds === 0 ? safeQuestions(f, play) : null;
   const questionsFile = join(ctx.dir, "questions.json");
   const questionsBefore = existsSync(questionsFile) ? readFileSync(questionsFile, "utf8") : null;
+  const readingFile = join(ctx.dir, "breakdown.json");
+  const readingBefore = existsSync(readingFile) ? readFileSync(readingFile, "utf8") : null;
+  const stated = statedBefore(ctx.dir, play.stage);
   const decidedIn = join(ctx.dir, decisionsFile(play.deliverable) ?? "");
   const decisionsBefore = decisionsFile(play.deliverable) && existsSync(decidedIn) ? readFileSync(decidedIn, "utf8") : null;
   // Every shared artifact as the attempt found it: whatever the agent creates or changes must parse (ORCHID-568).
@@ -1697,6 +1727,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const i = findAttempt(cur, key);
     if (i < 0 || cur.attempts[i]!.endedAt || !run.lease.held()) return cur;
     keepOut();
+    // The next run would take what this one left for how it found it.
+    guardPersonAnswers(play.stage, ctx.dir, questionsBefore);
+    guardReading(play.stage, ctx.dir, readingBefore);
+    keepStated(ctx.dir, stated);
     const why = run.signal.reason instanceof Error ? run.signal.reason.message : typeof run.signal.reason === "string" ? run.signal.reason : (result.error ?? "the run was stopped");
     return closeInterrupted(f, cur, why, false);
   }
@@ -1704,7 +1738,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   keepOut();
   if (play.attention) play = savePlay(f, { ...play, attention: undefined });
   // Before anything else, so a tampered file is put back even when the run itself failed.
-  const answerErrors = [...guardPersonAnswers(play.stage, ctx.dir, questionsBefore), ...guardPersonRows(ctx.dir, personRows), ...guardDecisions(play, ctx.dir, decisionsBefore)];
+  keepStated(ctx.dir, stated);
+  const answerErrors = [...guardPersonAnswers(play.stage, ctx.dir, questionsBefore), ...guardReading(play.stage, ctx.dir, readingBefore), ...guardPersonRows(ctx.dir, personRows), ...guardDecisions(play, ctx.dir, decisionsBefore)];
   closePersonRows(f, ref);
   let wroteItself = false;
   if (asksHere(play) && result.ok) {

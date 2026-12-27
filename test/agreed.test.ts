@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { showJson } from "../src/cli/views.ts";
 import { forReader } from "../src/cli/next-words.ts";
-import { AGREED_UNCHECKED, agreedAtGate, agreedErrors, agreedItems, ideaItems } from "../src/core/agreed.ts";
+import { agreedAtGate, agreedErrors, agreedForPrompt, agreedItems, ideaItems } from "../src/core/agreed.ts";
+import { AGREED_UNCHECKED, agreedSays } from "../src/core/agreed-words.ts";
 import { advance } from "../src/core/engine.ts";
 import { askLines, gateAList } from "../src/core/gate-asks.ts";
 import { decideGate, reviewGate } from "../src/core/gates.ts";
@@ -140,17 +141,18 @@ describe("Gate A", () => {
     const total = agreedItems(playDir(t.f, ref), IDEA).length;
     const shown = lines(ref);
     const left = shown.find((l) => l.text.includes("Left out: "))!;
-    expect(left.text).toContain(`Left out: you said "${PART}" (asked: `);
+    expect(left.text).toContain(`Left out: you said "${ANSWER}" (asked: `);
+    expect(left.text).toContain(`. This is about one part of it: "${PART}". `);
     expect(left.text).toContain(`The plan's reason: ${REASON}`);
     expect(left.tone).toBe("warn");
-    expect(shown.map((l) => l.text)).toContain(`The plan names a place for ${total - 1} of the ${total} things you agreed to:`);
+    expect(shown.map((l) => l.text)).toContain(`The plan names a place for ${total - 1} of the ${total} things you asked for or agreed to; gw didn't check that the plan does what you asked. Read these:`);
     expect(shown.some((l) => l.text.includes("for each of the"))).toBe(false);
     // Everywhere the gate is read: the popup's and board's list, `--json`, and what the agent is told to say.
     expect(askLines(gateAList(t.f, play)).map((l) => l.text).join("\n")).toContain(PART);
     expect(showJson(t.f, play).gate!.warnings.join("\n")).toContain(PART);
     const next = nextStep(t.f, play);
-    expect(next.reason).toContain("the plan leaves out things the user agreed to, so tell them each before they decide: Left out: you said");
-    expect(forReader(next).reason).toContain("the plan leaves out things you agreed to: Left out: you said");
+    expect(next.reason).toContain("not everything the user asked for or agreed to has a place in the plan, so tell them each before they decide: Left out: you said");
+    expect(forReader(next).reason).toContain("not everything you asked for or agreed to has a place in the plan: Left out: you said");
     // A yes covers it, so an approval that didn't see it is refused with it.
     expect(reviewGate(t.f, ref, "A").covers?.leftOut?.join("\n")).toContain(PART);
     expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(PART);
@@ -163,7 +165,7 @@ describe("Gate A", () => {
     await run(ref, scripted);
     const n = agreedItems(playDir(t.f, ref), IDEA).length;
     const shown = lines(ref).filter((l) => /agreed to/.test(l.text));
-    expect(shown).toEqual([{ text: `The plan names a place for each of the ${n} things you agreed to.`, tone: "dim" }]);
+    expect(shown).toEqual([{ text: `The plan names a place for each of the ${n} things you asked for or agreed to; gw didn't check that the plan does what you asked.`, tone: "dim" }]);
     expect(reviewGate(t.f, ref, "A").covers).not.toHaveProperty("leftOut");
   }, 60_000);
 
@@ -207,6 +209,80 @@ describe("Gate A", () => {
   }, 60_000);
 });
 
+describe("how the idea was read, which the person agreed to", () => {
+  const CHANGES: Record<string, (b: Record<string, unknown>) => unknown> = {
+    clarify: (b) => ({ ...b, trigger: "Every night" }),
+    research: (b) => ({ ...b, job: "Email everyone" }),
+    plan: (b) => ({ ...b, destinations: (b.destinations as string[]).slice(1) }),
+  };
+  for (const stage of ["clarify", "research", "plan"] as const) {
+    test(`${stage} can't change it: the file is put back, and the error names the change`, async () => {
+      const edits = new Set([stage as string]);
+      const runner: Runner = {
+        name: "scripted",
+        runStage: async (ctx) => {
+          const r = await scripted.runStage(ctx);
+          if (edits.has(ctx.stage)) writeFileSync(join(ctx.dir, "breakdown.json"), JSON.stringify(CHANGES[ctx.stage]!(read(ctx.dir, "breakdown.json"))));
+          return r;
+        },
+      };
+      t = tempFactory();
+      const ref = createPlay(t.f, "acme", IDEA, { id: "agreed-01" });
+      if (stage !== "clarify") {
+        await run(ref, scripted);
+        answerQuestion(t.f, ref, "Q1", ANSWER);
+        acceptAllDefaults(t.f, ref);
+      }
+      const play = await run(ref, runner);
+      expect([play.stage, play.status]).toEqual([stage, "manual"]);
+      const was = read(join("fixtures", "scripted", "lookalikes", "decompose"), "breakdown.json");
+      expect(read(playDir(t.f, ref), "breakdown.json")).toEqual(was);
+      const error = errorsOf(ref, stage);
+      expect(error).toContain("breakdown.json was changed (");
+      const now = CHANGES[stage]!(was) as Record<string, unknown>;
+      const key = Object.keys(was).find((k) => JSON.stringify(was[k]) !== JSON.stringify(now[k]))!;
+      expect(error).toContain(`(${key}: ${JSON.stringify(was[key])} became ${JSON.stringify(now[key])}) by this stage and has been put back`);
+    }, 60_000);
+  }
+
+  test("a stage that is stopped after it changed or deleted the file leaves it as it was", async () => {
+    const ref = await clarified();
+    const dir = playDir(t.f, ref);
+    const was = readFileSync(join(dir, "breakdown.json"), "utf8");
+    for (const leave of [() => writeFileSync(join(dir, "breakdown.json"), "{}"), () => rmSync(join(dir, "breakdown.json"))]) {
+      await run(ref, { name: "scripted", runStage: async () => (leave(), { ok: false, interrupted: true, error: "stopped" }) });
+      expect(loadPlay(t.f, ref).attempts.at(-1)!.outcome).toBe("interrupted");
+      expect(readFileSync(join(dir, "breakdown.json"), "utf8")).toBe(was);
+    }
+  }, 60_000);
+
+  test("Plan can't take back what Research and Spec stated: Gate A shows it beside the plan's place", async () => {
+    const ref = await clarified();
+    const theirs = { research: "Research found no list of leavers", spec: "Nobody records who left" };
+    const say = (key: string, reason: string) => (agreed: Entry[]) => [{ ...agreed[0], items: (agreed[0]!.items as string[]).filter((x) => x !== "Q1") }, { items: ["Q1"], [key]: reason }];
+    const plain = states({ research: say("leftOut", theirs.research), spec: say("outOfReach", theirs.spec) });
+    await run(ref, {
+      name: "scripted",
+      runStage: async (ctx) => {
+        const r = await plain.runStage(ctx);
+        if (ctx.stage === "plan") for (const file of ["requirements.json", "contract.json"]) {
+          const { agreed: _, ...rest } = read(ctx.dir, file);
+          writeFileSync(join(ctx.dir, file), JSON.stringify(rest));
+        }
+        return r;
+      },
+    });
+    expect(loadPlay(t.f, ref).stage).toBe("gate_a");
+    const shown = lines(ref);
+    const [research, spec] = ["Research leaves this out, and the plan names a place for it", "The spec says this client has no data for this, and the plan names a place for it"].map((x) => shown.find((l) => l.text.includes(x))!);
+    expect([research!.tone, spec!.tone]).toEqual(["warn", "warn"]);
+    expect(research!.text).toContain(`${ANSWER}" (asked: `);
+    expect(spec!.text).toContain(`The spec's reason: ${theirs.spec}. The plan's place: "`);
+    expect(gateAList(t.f, loadPlay(t.f, ref)).agreed!.disputed.map((d) => [d.stage, d.says, d.item.id])).toEqual([["research", "leftOut", "Q1"], ["spec", "outOfReach", "Q1"]]);
+    expect(shown.some((l) => /names a place for each/.test(l.text))).toBe(false);
+  }, 60_000);
+});
+
 describe("a standing --approve, for a plan nobody sees", () => {
   const LIMIT = "Plan limit: cap 25 -> 10";
   /** Plan again with only the limit changed, and what it says it leaves out. */
@@ -234,7 +310,7 @@ describe("a standing --approve, for a plan nobody sees", () => {
   test("doesn't cover one that leaves something out, and still covers one that doesn't", async () => {
     const held = await again(limited(partLeftOut));
     expect(held.stage).toBe("gate_a");
-    expect(held.statusMessage).toContain("the plan doesn't have everything you agreed to");
+    expect(held.statusMessage).toContain("not everything you asked for or agreed to has a place in the plan");
     t.cleanup();
     expect((await again(limited())).stage).toBe("build");
   }, 90_000);
@@ -285,8 +361,58 @@ describe("what a statement may say", () => {
     expect(errors([idea])).toContain('doesn\'t say what became of Q1');
   });
 
+  test("a heading is never counted as a place: Gate A shows it with what the plan says there about their point", () => {
+    const at = (heading: string, plan: string) => agreedAtGate(planned([idea, { items: ["Q1"], where: [heading] }], plan), "Find lookalikes");
+    const under = (heading: string, plan: string) => {
+      const a = at(heading, plan);
+      expect(a).toMatchObject({ state: "some", placed: 1, total: 2, leftOut: [] });
+      const says = agreedSays(a);
+      expect(says.marked).toHaveLength(1);
+      expect(says.marked[0]).toContain(`you said "US only. Never “customers”, please" (asked: Which accounts?). Under "${heading}" the plan says: `);
+      return a.underHeading[0]!.text;
+    };
+    expect(under("## Not in this version", "## Not in this version\n- Q3: weekly\n- Q1: the EU comes later,\n  with its own list\n")).toBe("Q1: the EU comes later, with its own list");
+    expect(under("## Out of Scope", "## Out of Scope\nQ1 and Q2.\n")).toBe("Q1 and Q2.");
+    // What the line hangs on says more than the line.
+    expect(under("## Approach", "## Approach\nWe do Q3.\n\n### Later\nNot built now:\n\n- Accounts\n  - Q1\n")).toBe("### Later Not built now: Accounts Q1");
+    expect(under("## Approach", "## Approach\n### Q1\nNot done.\n### Q3\nDone.\n")).toBe("### Q1 Not done.");
+    expect(under("## Answers", "## Answers\n| Not built | Why |\n|---|---|\n| Q3 | x |\n| Q1 | y |\n")).toBe("| Not built | Why | | Q1 | y |");
+    // Every line about it, also beside a real place, and nothing about another item.
+    const both = agreedAtGate(planned([idea, { items: ["Q1"], where: ["weekly", "## Notes"] }], "## Notes\n- Q1 is the filter\n- Q12 no\n- not Q1's second half\n"), "Find lookalikes");
+    expect(both).toMatchObject({ state: "some", placed: 2, underHeading: [{ text: "Q1 is the filter" }, { text: "not Q1's second half" }] });
+  });
+
+  test("a quoted part is shown inside the whole of what they said", () => {
+    const part = "never email customers";
+    const dir = planned([idea, { items: ["Q1"], where: ["weekly"] }, { items: ["Q1"], words: "“customers”", leftOut: "No list of customers was given" }]);
+    expect(agreedSays(agreedAtGate(dir, "Find lookalikes")).marked).toEqual(['Left out: you said "US only. Never “customers”, please" (asked: Which accounts?). This is about one part of it: "“customers”". The plan\'s reason: No list of customers was given']);
+    const idea2 = `US and UK, and ${part}.`;
+    expect(agreedSays(agreedAtGate(planned([{ items: ["idea-1", "Q1"], where: ["weekly"] }, { items: ["idea-1"], words: "email customers", outOfReach: "There is no list of customers" }]), idea2)).facts).toEqual([`This client has no data for this: your idea says "${idea2}". This is about one part of it: "email customers". There is no list of customers`]);
+  });
+
+  test("what Research or Spec says isn't there is shown beside the plan's place, unless the plan says the same", () => {
+    const dir = planned([idea, { items: ["Q1"], where: ["weekly"] }, { items: ["Q1"], words: "Never “customers”", leftOut: "No list of customers was given" }]);
+    const spec = (e: Entry) => writeFileSync(join(dir, "contract.json"), JSON.stringify({ assertions: [], agreed: [{ items: ["Q1"], ...e }] }));
+    const disputed = () => agreedAtGate(dir, "Find lookalikes").disputed;
+    spec({ words: "“customers”", leftOut: "There is no list of them" });
+    expect(disputed()).toEqual([]);
+    spec({ words: "US only", outOfReach: "Accounts have no country" });
+    expect(disputed()).toMatchObject([{ item: { id: "Q1" }, words: "US only", stage: "spec", says: "outOfReach", reason: "Accounts have no country", places: ["weekly"] }]);
+    spec({ leftOut: "Another play does all of this" });
+    expect(disputed()).toHaveLength(1);
+  });
+
+  test("a prompt has every item whole", () => {
+    const long = `${"accounts that bought last year, ".repeat(30)}but never the ones who left`;
+    const dir = planned([]);
+    writeFileSync(join(dir, "contract.json"), JSON.stringify({ assertions: [], agreed: [{ items: ["idea-1"], leftOut: `${"a long reason ".repeat(40)}that ends here` }] }));
+    const prompt = agreedForPrompt(dir, "plan", long);
+    expect(prompt).toContain(`"${long}"`);
+    expect(prompt).toContain("that ends here");
+  });
+
   test("a wrong entry can't make Gate A say that everything has a place", () => {
-    expect(agreedAtGate(planned([idea, { items: ["Q1"], where: ["Send to Slack"] }]), "Find lookalikes")).toMatchObject({ state: "some", placed: 1, total: 2, unsaid: [expect.stringContaining("US only")] });
+    expect(agreedAtGate(planned([idea, { items: ["Q1"], where: ["Send to Slack"] }]), "Find lookalikes")).toMatchObject({ state: "some", placed: 1, total: 2, unsaid: [{ id: "Q1", said: expect.stringContaining("US only") }] });
     expect(agreedAtGate(planned([idea, { items: ["Q1"], where: ["weekly"] }]), "Find lookalikes")).toMatchObject({ state: "all", placed: 2, unsaid: [] });
     // Bad JSON, or a list that isn't one, is no statement that everything is in.
     expect(agreedAtGate(planned(undefined), "Find lookalikes").state).toBe("unchecked");

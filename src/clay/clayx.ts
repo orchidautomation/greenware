@@ -790,7 +790,7 @@ function protectedInPlay(rel: string): boolean {
     if (p.endsWith("/**")) return parts.includes(p.slice(0, -3));
     return p.endsWith(".*") ? name.startsWith(p.slice(0, -1)) : name === p;
   });
-  return planted || [...ENGINE_OWNED_PLAY_FILES, ...AGENT_CONFIG_FILES, ".greenware/**", "questions.json"].some(under) ||
+  return planted || [...ENGINE_OWNED_PLAY_FILES, ...AGENT_CONFIG_FILES, ".greenware/**", "questions.json", "breakdown.json"].some(under) ||
     /^questions-round-.*\.json$/.test(path);
 }
 

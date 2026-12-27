@@ -92,14 +92,6 @@ export function agreedItems(dir: string, idea: string): AgreedItem[] {
   ];
 }
 
-const inQuotes = (text: string) => `"${text.replace(/"/g, "'")}"`;
-/** An item in the person's own words. `part`: the words of it that are meant. */
-function itemSaid(item: AgreedItem, part?: string): string {
-  const said = inQuotes(part ?? item.said);
-  const who = { idea: "your idea says", reading: "the reading of your idea says", answer: "you said", default: "you took the default" }[item.from];
-  return `${who} ${said}${item.asked ? ` (asked: ${item.asked.replace(/"/g, "'")})` : ""}`;
-}
-
 // ── What a stage states ─────────────────────────────────────────────────────────────────────────────
 
 const Text = z.string().trim().min(1);
@@ -158,6 +150,58 @@ function noPlace(name: string, ids: readonly string[], prose: { file: string; te
   return absent.length ? `${JSON.stringify(name)} in ${prose.file} doesn't name ${absent.join(", ")}: write the id there, beside what it is about` : null;
 }
 
+export const inQuotes = (text: string) => `"${text.replace(/"/g, "'")}"`;
+
+const LIST_ITEM = /^(\s*)(?:[-*+]|\d{1,3}[.)])\s+/;
+const TABLE_RULE = /^\s*\|?[\s:|-]+\|?\s*$/;
+
+/**
+ * Everything under a heading that names an item by its id, each whole and with what it hangs on, on one line: "Not in
+ * this version:" above a list says more about the item than its own line does.
+ */
+function aboutItem(text: string, id: string): string[] {
+  interface Block { kind: "heading" | "item" | "row" | "prose"; indent: number; lines: string[]; first: boolean }
+  const blocks: Block[] = [];
+  let open = false;
+  for (const line of text.split("\n")) {
+    const kind = /^#{1,6}\s/.test(line) ? "heading" : LIST_ITEM.test(line) ? "item" : /^\s*\|/.test(line) ? "row" : "prose";
+    if (!line.trim()) open = false;
+    else if (kind === "prose" && open && blocks.at(-1)!.kind !== "heading" && blocks.at(-1)!.kind !== "row") blocks.at(-1)!.lines.push(line);
+    else {
+      blocks.push({ kind, indent: LIST_ITEM.exec(line)?.[1]!.length ?? 0, lines: [line], first: !open || blocks.at(-1)?.kind !== kind });
+      open = true;
+    }
+  }
+  const words = (b: Block) => oneLine(b.lines.join(" ").replace(LIST_ITEM, ""));
+  return blocks.flatMap((b, at) => {
+    if (!cites(b.lines.join("\n"), id)) return [];
+    const lead: Block[] = [];
+    let indent = b.indent;
+    let row = b;
+    let list = b.kind === "item";
+    for (let i = at - 1; i >= 0; i--) {
+      const x = blocks[i]!;
+      if (x.kind === "heading") {
+        lead.unshift(x);
+        break;
+      }
+      if (b.kind === "row" && row.kind === "row" && !row.first) {
+        row = x;
+        if (x.first) lead.unshift(x);
+      } else if (list && x.kind === "item") {
+        if (x.indent < indent) lead.unshift(x);
+        indent = Math.min(indent, x.indent);
+      } else if (x.kind === "prose" && /:\W*$/.test(words(x)) && (list || b.kind === "row") && !lead.some((y) => y.kind === "prose")) {
+        lead.unshift(x);
+        list = false;
+      } else list = false;
+    }
+    // A heading that names it is about what follows.
+    const under = b.kind === "heading" ? blocks.slice(at + 1, blocks.findIndex((x, i) => i > at && x.kind === "heading") >>> 0) : [];
+    return [[...lead, b, ...under].filter((x) => !TABLE_RULE.test(x.lines[0]!)).map(words).join(" ")];
+  });
+}
+
 type State = { where: string[] } | { leftOut: string } | { outOfReach: string };
 interface Said {
   items: AgreedItem[];
@@ -171,6 +215,8 @@ export interface Statement {
   missing: AgreedItem[];
   /** What the stage must put right, in words for its agent. */
   errors: string[];
+  /** The stage's own document. */
+  text: () => string;
 }
 
 const flat = (s: string) => oneLine(s).toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
@@ -216,7 +262,7 @@ export function statement(dir: string, stage: StatingStage, items: readonly Agre
     const kinds = new Set(whole(item).map((s) => ("where" in s.state ? "where" : "out")));
     if (kinds.size > 1) errors.push(`${file}: "agreed" says both where ${item.id} is and that it is left out. If only a part is left out, quote that part of their words in "words"`);
   }
-  return { said, missing, errors };
+  return { said, missing, errors, text: written };
 }
 
 const short = (s: string) => `"${s.length > 80 ? `${s.slice(0, 79)}…` : s}"`;
@@ -252,12 +298,11 @@ export function agreedErrors(dir: string, stage: StatingStage, idea: string): st
 export function agreedForPrompt(dir: string, stage: StatingStage, idea: string): string {
   const items = agreedItems(dir, idea);
   const before = (["research", "spec"] as const).slice(0, stage === "plan" ? 2 : stage === "spec" ? 1 : 0).map((s) => ({ s, said: statement(dir, s, items)?.said ?? [] }));
-  const cut = (s: string) => (s.length > 400 ? `${s.slice(0, 399)}…` : s);
   return items
     .map((x) => {
       const what = { idea: "their idea", reading: "how the idea was read", answer: "their answer", default: "a default they took" }[x.from];
-      const out = before.flatMap(({ s, said }) => said.filter((y) => y.items.includes(x) && !("where" in y.state)).map((y) => `${s === "research" ? "Research" : "Spec"} says ${y.words ? `of ${inQuotes(cut(y.words))} ` : ""}${"leftOut" in y.state ? `it is left out: ${cut(oneLine(y.state.leftOut))}` : `it is out of reach: ${cut(oneLine((y.state as { outOfReach: string }).outOfReach))}`}`));
-      return `- \`${x.id}\` (${what}): ${inQuotes(cut(x.said))}${x.asked ? `, asked: ${inQuotes(cut(x.asked))}` : ""}${out.length ? `. ${out.join(". ")}` : ""}`;
+      const out = before.flatMap(({ s, said }) => said.filter((y) => y.items.includes(x) && !("where" in y.state)).map((y) => `${s === "research" ? "Research" : "Spec"} says ${y.words ? `of ${inQuotes(y.words)} ` : ""}${"leftOut" in y.state ? `it is left out: ${(oneLine(y.state.leftOut))}` : `it is out of reach: ${(oneLine((y.state as { outOfReach: string }).outOfReach))}`}`));
+      return `- \`${x.id}\` (${what}): ${inQuotes(x.said)}${x.asked ? `, asked: ${inQuotes(x.asked)}` : ""}${out.length ? `. ${out.join(". ")}` : ""}`;
     })
     .join("\n");
 }
@@ -282,45 +327,99 @@ export function statedByRecording(dir: string, stage: StatingStage, idea: string
   if (first) writeAtomic(join(dir, file), `${JSON.stringify({ ...raw, agreed: [{ items: agreedItems(dir, idea).map((x) => x.id), where: [first] }] }, null, 2)}\n`);
 }
 
-// ── Gate A ──────────────────────────────────────────────────────────────────────────────────────────
+// ── Gate A ───────────────────────────────────────────────────────────────────────
 
-/** What Gate A says about everything the person agreed to. All of it is on the list, whole. */
+/** What the plan says isn't in it. `words`: the part of the one item it quotes, when it isn't about all of it. */
+export interface NotIn {
+  items: AgreedItem[];
+  words?: string;
+  reason: string;
+}
+/** A heading the plan names for an item, with what stands there about it. Whether that means it is done is the person's to read. */
+export interface UnderHeading {
+  item: AgreedItem;
+  heading: string;
+  /** Whole, with what leads into it: a heading further down, the list item it stands under, the head of its table. */
+  text: string;
+}
+/** An item Research or Spec said isn't there, which the plan names a place for. */
+export interface Disputed {
+  item: AgreedItem;
+  words?: string;
+  stage: "research" | "spec";
+  says: "leftOut" | "outOfReach";
+  reason: string;
+  /** What the plan names for it. */
+  places: string[];
+}
+
+/**
+ * What became of everything the person asked for or agreed to, as data: each item whole. What a person reads of it is
+ * in agreed-words.ts.
+ */
 export interface AgreedAtGate {
-  /** `unchecked`: the plan has no statement. `all`: it names a place for every item. */
+  /** `unchecked`: the plan has no statement. `all`: it names a place for every item, and there is nothing else to show. */
   state: "unchecked" | "all" | "some";
   total: number;
-  /** Items the plan names a place for, with no part of them left out. */
+  /** Items the plan names a place for that isn't only a heading, with no part of them left out and no earlier stage saying otherwise. */
   placed: number;
-  leftOut: string[];
-  outOfReach: string[];
+  leftOut: NotIn[];
+  outOfReach: NotIn[];
+  underHeading: UnderHeading[];
+  disputed: Disputed[];
   /** Items the plan doesn't account for: agreed to since, or the statement was changed by hand. */
-  unsaid: string[];
+  unsaid: AgreedItem[];
 }
 
-const stop = (s: string) => s.replace(/[.\s]+$/, "");
+const isHeading = (name: string) => name.startsWith("#");
+const notIn = (s: Said, key: "leftOut" | "outOfReach"): NotIn[] =>
+  key in s.state ? [{ items: s.items, ...(s.words ? { words: s.words } : {}), reason: plannerText((s.state as Record<string, string>)[key]!) }] : [];
 
+/** What became of each item, for Gate A. */
 export function agreedAtGate(dir: string, idea: string): AgreedAtGate {
   const items = agreedItems(dir, idea);
+  const none = { total: items.length, placed: 0, leftOut: [], outOfReach: [], underHeading: [], disputed: [], unsaid: [] };
   const plan = statement(dir, "plan", items);
-  const none = { total: items.length, placed: 0, leftOut: [], outOfReach: [], unsaid: [] };
   if (!plan) return { state: "unchecked", ...none };
-  const who = (s: Said) => s.items.map((x) => itemSaid(x, s.words)).join("; ");
-  const leftOut = plan.said.flatMap((s) => ("leftOut" in s.state ? [`Left out: ${who(s)}. The plan's reason: ${stop(plannerText(s.state.leftOut))}`] : []));
-  const outOfReach = plan.said.flatMap((s) => ("outOfReach" in s.state ? [`This client has no data for this: ${who(s)}. ${stop(plannerText(s.state.outOfReach))}`] : []));
-  const out = new Set(plan.said.flatMap((s) => ("where" in s.state ? [] : s.items)));
-  const placed = items.filter((x) => !out.has(x) && !plan.missing.includes(x));
-  // The spec is approved with the plan, so what it leaves out isn't settled by the plan naming a place.
-  const spec = (statement(dir, "spec", items)?.said ?? []).flatMap((s) => {
-    const kept = "leftOut" in s.state ? s.items.filter((x) => placed.includes(x)) : [];
-    return kept.length ? [{ kept, text: `The spec leaves this out, and the plan names a place for it: ${who({ ...s, items: kept })}. The spec's reason: ${stop(plannerText((s.state as { leftOut: string }).leftOut))}` }] : [];
-  });
-  const clash = new Set(spec.flatMap((s) => s.kept));
-  const unsaid = plan.missing.map((x) => `The plan doesn't say where this is, or that it is left out: ${itemSaid(x)}`);
-  const all = { ...none, placed: placed.filter((x) => !clash.has(x)).length, leftOut: [...leftOut, ...spec.map((s) => s.text)], outOfReach, unsaid };
-  return { state: all.placed === all.total ? "all" : "some", ...all };
+  const outs = plan.said.filter((s) => !("where" in s.state));
+  const placesOf = (item: AgreedItem) => [...new Set(plan.said.flatMap((s) => ("where" in s.state && s.items.includes(item) ? s.state.where : [])))];
+  const underHeading = items.flatMap((item) => placesOf(item).filter(isHeading).flatMap((heading) => aboutItem(section(plan.text(), heading), item.id).map((text) => ({ item, heading, text }))));
+  // The plan says the same of it, or of all of it: then its own words are shown, and nobody disagrees.
+  const agrees = (item: AgreedItem, words?: string) => outs.some((o) => o.items.includes(item) && (!o.words || (words !== undefined && flat(o.words).includes(flat(words)))));
+  const disputed = (["research", "spec"] as const).flatMap((stage) =>
+    (statement(dir, stage, items)?.said ?? []).flatMap((s) =>
+      (["leftOut", "outOfReach"] as const).flatMap((says) =>
+        notIn(s, says).flatMap(({ words, reason }) =>
+          s.items.filter((item) => placesOf(item).length && !agrees(item, words)).map((item): Disputed => ({ item, ...(words ? { words } : {}), stage, says, reason, places: placesOf(item) })),
+        ),
+      ),
+    ),
+  );
+  const placed = items.filter((x) => placesOf(x).some((name) => !isHeading(name)) && !plan.missing.includes(x) && !outs.some((o) => o.items.includes(x)) && !disputed.some((d) => d.item === x)).length;
+  return {
+    ...none,
+    state: placed === items.length && !underHeading.length ? "all" : "some",
+    placed,
+    leftOut: plan.said.flatMap((s) => notIn(s, "leftOut")),
+    outOfReach: plan.said.flatMap((s) => notIn(s, "outOfReach")),
+    underHeading,
+    disputed,
+    unsaid: plan.missing,
+  };
 }
 
-/** What a yes covers here: whatever of theirs the plan leaves out or doesn't account for. */
-export const notInPlan = (a: AgreedAtGate | undefined): string[] => (a ? [...a.leftOut, ...a.unsaid, ...a.outOfReach] : []);
+/** What Research and Spec state, as Plan found it: Gate A shows it beside the plan's, so no later stage may change it. */
+export const statedBefore = (dir: string, stage: StageId): Map<string, string> =>
+  new Map((stage === "plan" ? (["research", "spec"] as const) : stage === "spec" ? (["research"] as const) : []).flatMap((s) => {
+    const { file } = STATED[s];
+    const agreed = readOr(dir, file, (x) => (x as { agreed?: unknown } | null)?.agreed);
+    return agreed === null || agreed === undefined ? [] : [[file, JSON.stringify(agreed)] as const];
+  }));
 
-export const AGREED_UNCHECKED = "This plan doesn't say whether it leaves out anything you agreed to, so gw didn't check that. Compare it with your idea and your answers before you approve";
+/** Puts back what a stage changed in or dropped from an earlier stage's statement. The rest of the file is the stage's to update. */
+export function keepStated(dir: string, before: ReadonlyMap<string, string>): void {
+  for (const [file, agreed] of before) {
+    const now = readOr(dir, file, (x) => (x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : null));
+    if (now && JSON.stringify(now.agreed) !== agreed) writeAtomic(join(dir, file), `${JSON.stringify({ ...now, agreed: JSON.parse(agreed) }, null, 2)}\n`);
+  }
+}
