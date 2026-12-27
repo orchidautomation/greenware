@@ -304,7 +304,7 @@ next: Gate A is your decision: review spec.md, contract.json, plan.md, …
   or gw reject acme/lookalikes-01 --gate A --comment "<your words>"
 ```
 
-Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming the changed files and, at the end, both hashes; the board and the Herdr popup pass the hash of what they showed you. At Gate A the hash also covers the list below: a missing file, a risk or a saved audience can change while the plan stays the same. Approving Gate A without `--expect` works when that list has nothing for you to accept. At Gate B the hash also covers what Clay shows of the draft's steps, and [approving reads them again](#what-approving-gate-b-checks).
+Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming the changed files and, at the end, both hashes; the board and the Herdr popup pass the hash of what they showed you. At Gate A the hash also covers the list below: a missing file, a risk or a saved audience can change while the plan stays the same. An approval without `--expect` counts [for the review last shown](#an-approval-without---expect), while all of it is as it was; at Gate A that list must also have nothing for you to accept. At Gate B the hash also covers what Clay shows of the draft's steps, and [approving reads them again](#what-approving-gate-b-checks).
 
 `gw show` prints the whole filter of each audience the plan uses, in words, recipes and reused saved audiences included. Read those lines before you approve: Clay gets exactly that filter.
 
@@ -447,7 +447,26 @@ If you want it live as it is, without that decision in it: gw approve acme/looka
 
 Choose between the two commands. Approving again publishes the play that was already built and tested, **without** the new decision in it: here it could still contact Northwind. The `gw reject … --to spec` command has Spec write the contract again with the decision, then Plan, and the play waits for you at Gate A before Build, Verify and Gate B follow. `verify.holdouts` is the exception: the gates read it themselves, so it counts without a replan, and the message suggests none.
 
-An approval that was already applied isn't touched by a later decision. Without `--expect`, `gw` compares with the review last shown since the play reached the gate.
+An approval that was already applied isn't touched by a later decision.
+
+#### An approval without `--expect`
+
+At both gates `gw` holds it against the review last shown: by `gw show`, the popup, the board or a refusal. If nobody was shown one, or anything in it is different now, nothing is approved. `gw` says what changed, prints the review as it is now, and ends with the command that approves it:
+
+```txt
+gw: Gate B: nothing was approved, because it changed since the review last shown. Changed: golive.md.
+The review now:
+…
+```
+
+Every part of the review counts: its files, your open questions, the client's decisions, the numbers of records, the limits in `factory.yaml`, the warnings and the to-dos. Flags such as `--comment` and `--waive-gold` change what is recorded, never whether this check runs.
+
+What changes by itself doesn't ask for the same yes again:
+
+- the time something was read or counted, or how many days old the client's notes are
+- another play of the client, unless it shares people with this one
+- a to-do you mark done with `gw todo done` and no value
+- a count that moves by no more than a fifth when `gw` counts an audience again while it approves
 
 The review itself names every decision the plan was made without, at both gates, for as long as the play waits there. `gw` keeps the client's decisions with the play when Spec and Plan start, and compares them with what they say now. When a decision was made doesn't matter: one that reaches your checkout with a merged branch is named too, even when it is older than the plan. `gw show`, the board and the Herdr popup all print it first: under `COULD GO WRONG` at Gate A, and under `READ THIS FIRST` at Gate B, where the draft exists already without it. The popup and the board name it beside the prompt too, whoever recorded the decision and whenever you open the review:
 
@@ -468,7 +487,7 @@ At both gates the command goes back to Spec, which writes the contract, and Plan
 - **`STILL IN THIS PLAY: the client's decision …, which is gone since the plan was written`**: somebody removed the decision, or a branch without it was merged, and the play still follows it.
 - **`MAYBE NOT IN THE CONTRACT: the client's decision …`**: it was made while Spec wrote the contract. The plan was made with it, and the contract, which says what Verify checks, may not have been.
 
-If you approve Gate A without `--expect` and without having opened its review, the approval is refused once when there is such a decision. The refusal names it and prints the gate's list; the same command then approves. A plan that a standing `--approve` would approve unseen waits at the gate for you instead, when a decision came after the review you ruled on.
+If you approve Gate A without having opened its review, the approval is refused once. The refusal names each such decision and prints the review, with the command that approves it. A plan that a standing `--approve` would approve unseen waits at the gate for you instead, when a decision came after the review you ruled on.
 
 A play that an older `gw` planned has no decisions kept with it. There `gw` goes by the date of each one, so it can miss a decision that was made earlier and merged later. Both gates say so (`Planned by an older gw: a decision merged in later may not be named here.`) until the play is planned again. When only the contract is from an older `gw`, the line says that instead.
 

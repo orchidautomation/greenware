@@ -2919,13 +2919,26 @@ gw: Gate B: nothing was approved, because the record of its Gate A approval (app
 gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints (you gave 7c46…, and it is 9d12… now).
 ```
 
-`gw approve --expect <hash>` compares the hash `gw show` printed with the artifacts now, before anything is approved or created. Something edited a bound file, or the client's standards or checked decisions changed, between your review and the approval. At Gate A, what a yes covers can change too, while every file stays the same: test data that is gone, or a saved audience someone edited (`What a yes covers changed.`). Nothing was approved. At Gate A the message goes on with the list as it is now and the command that approves it. At Gate B, run `gw show` again, read the new review, and approve with the new hash.
+`gw approve --expect <hash>` compares the hash `gw show` printed with the artifacts now, before anything is approved or created. Something edited a bound file, or the client's standards or checked decisions changed, between your review and the approval. At Gate A, what a yes covers can change too, while every file stays the same: test data that is gone, or a saved audience someone edited (`What a yes covers changed.`). Nothing was approved. The message goes on with the review as it is now and the command that approves it. When it only says to review it again, run `gw show`, read the new review, and approve with the new hash.
 
 `The client's decisions changed: contacts.do_not_contact is new: …` means somebody recorded, changed or removed a decision (`gw client decide`) after you read the review, at Gate A or Gate B. The message ends with a new approval command. Approving again does **not** put the decision in a play that is already planned or built. To make it count, run the `gw reject` command the message prints: it goes back to Spec, or to Plan when only the plan lacks the decision. See [A client decision made after you read the review](/guides/running-plays#a-client-decision-made-after-you-read-the-review).
 
 `The plan's audiences hold another number of records: …` appears at Gate B: they were counted again after the review you read. The message shows both numbers, then the review as it is now and the command that approves it. See [What approving Gate B checks](/guides/running-plays#what-approving-gate-b-checks).
 
-`The client's audience map says something else of whom this play leaves out.` appears at Gate A and Gate B: the map was read or answered again after the review you read, or it was edited. Nothing was approved. The message goes on with the `Audience map:` lines as they are now (at Gate B with the whole review) and the command that approves that.
+`The client's audience map says something else of whom this play leaves out.` appears at Gate A and Gate B: the map was read or answered again after the review you read, or it was edited. Nothing was approved. The message goes on with the review as it is now, the `Audience map:` lines included, and the command that approves that.
+
+### "You haven't been shown this review yet" or "changed since the review last shown"
+
+```txt
+gw: Gate A has something to show you before you say yes, so nothing was approved. Approving starts Build right away:
+Gate A changed since the review last shown. Changed: plan.md.
+The review now:
+…
+```
+
+You approved without `--expect`, and an approval counts only for the review last shown, as it still is. Either nobody opened it since the play reached the gate, or something in it is different now, which the message names. Read the review it prints, then run the command under it. In a script, run `gw show <client>/<play>` before `gw approve`. [What counts as a change](/guides/running-plays#an-approval-without---expect).
+
+`The gw that showed you this review didn't keep all it showed, so nobody can tell whether that changed.` means that you updated `gw` between reading and approving. Read the review once more.
 
 ### "NOT IN THIS PLAY: the client's decision …"
 
@@ -2933,7 +2946,7 @@ gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with
 NOT IN THIS PLAY: the client's decision contacts.do_not_contact: "northwind.example", which the plan was made without
 ```
 
-The play was planned without this decision (`gw client decide`), so nothing in it follows it. Either somebody recorded it after Plan started, or it reached your checkout later, with a merged branch. A field mapping whose note changed is named too. The line stays at Gate A and Gate B until the play is planned again. To put the decision in, run the `gw reject` command on the next line. To go ahead without it, approve as usual. An approval of Gate A typed before anybody opened the review is refused once and prints the line; the same command then approves.
+The play was planned without this decision (`gw client decide`), so nothing in it follows it. Either somebody recorded it after Plan started, or it reached your checkout later, with a merged branch. A field mapping whose note changed is named too. The line stays at Gate A and Gate B until the play is planned again. To put the decision in, run the `gw reject` command on the next line. To go ahead without it, approve as usual. An approval of Gate A typed before anybody opened the review is refused once and prints the review with this line, and the command that approves it.
 
 `STILL IN THIS PLAY: the client's decision …, which is gone since the plan was written` is the opposite: the decision was removed, or the branch you merged doesn't have it, and the play still follows it. The same `gw reject` command plans without it. If it was lost by accident, record it again with `gw client decide`, and the line goes away.
 
