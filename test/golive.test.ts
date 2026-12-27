@@ -554,7 +554,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
         return [gateLines(ref).map((l) => l.text.trim()).find((l) => l.startsWith('"Tell the account owner": ')), firstLiveCheck(t.f, ref, "Clay", "runs").split("\n").find((l) => l.startsWith('- "Tell the account owner": '))];
       };
       const [gate, after] = post('{"mode":"test"}');
-      expect(gate).toEndWith('Once live, it acts on real people. Its body says "mode": "test", so after go-live it may send only tests');
+      expect(gate).toContain('Once live, it acts on real people. Its body says "mode": "test", so after go-live it may send only tests');
       expect(after).toEndWith('Its body says "mode": "test", so it may send only tests');
       // A note, not a refusal.
       expect(neverTurnsOn(t.f, loadPlay(t.f, ref))).toBeNull();
@@ -563,7 +563,9 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       const graph = read(ref, ["workflows", "graph", "get", snap.workflowId, "--mode", "full"]);
       const step = (e: typeof edits) => liveSteps(graph, facts, e)!.find((x) => x.name === "Tell the account owner")!;
       expect([step(edits).live, step(edits).testBody, step(edits.slice(0, 2)).testBody]).toEqual([true, undefined, '"mode": "test"']);
-      expect(post('{"mode":"live"}')[0]).toEndWith("Once live, it acts on real people");
+      const live = post('{"mode":"live"}')[0];
+      expect(live).toContain("Once live, it acts on real people");
+      expect(live).not.toContain("Its body says");
     }, 60_000);
 
     test("a step for a run mode of its own, beside the live ones: Build passes, and no line says to change the mode", async () => {

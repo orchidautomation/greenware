@@ -294,7 +294,7 @@ test("a play with no credit estimate anywhere passes Plan, both gates and its te
   expect(gatedA.statusMessage).not.toContain("Warning");
   const atA = JSON.parse(gw("show", target, "--json").out);
   expect(atA.gate.creditWarning).toBeNull();
-  expect(atA.gate.summary.join("\n")).toContain("metered credits for the whole play");
+  expect(atA.gate.summary.join("\n")).toContain("metered credits for all of this play's tests");
 
   expect(gw("approve", target, "--gate", "A", "--waive-gold", "Fixture without holdouts").out).toContain("is at Gate B");
   const atB = JSON.parse(gw("show", target, "--json").out);

@@ -97,7 +97,7 @@ test("a plan whose figures pass the credit limit warns of nothing at Gate A: the
   }
   const out = lines.join("\n");
   expect(out).not.toMatch(/Warning|refused before/);
-  expect(out.replace(/\s+/g, " ")).toContain("30 metered credits for the whole play");
+  expect(out.replace(/\s+/g, " ")).toContain("up to 30 metered credits for all of this play's tests");
   expect(loadPlay(t.f, ref).status).toBe("gate");
 }, 30_000);
 
