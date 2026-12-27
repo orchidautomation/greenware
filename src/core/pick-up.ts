@@ -113,13 +113,16 @@ export function pickUp(f: Factory, play: PlayState): PlayState {
   }
   const a = unapplied(f, play);
   if (!a) return play;
+  // #368 adds these two to an approval: the hash of all the person was shown, and the saved audiences they let it change.
+  const { reviewHash, updatedAudiences } = a as Approval & { reviewHash?: string; updatedAudiences?: string[] };
   const pending = play.deliverable === "workflow" && a.gate === "A" ? pendingBuildTodos(f, play).map((x) => x.key) : null;
   try {
     decideGate(f, play, {
       gate: a.gate,
       decision: "approved",
       recorded: a,
-      expectedArtifactHash: a.artifactHash,
+      expectedArtifactHash: reviewHash ?? a.artifactHash,
+      updateAudiences: updatedAudiences,
       by: a.by,
       comment: a.comment,
       asIs: true, // gw already took these words, or was told to let them stand
