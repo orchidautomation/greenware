@@ -39,6 +39,13 @@ export function numbersAtGate(f: Factory, play: PlayState, gate: "A" | "B", shar
   return { ...(gate === "B" ? numbersAtGateB(f, play) : audienceNumbers(dir)), ...Object.fromEntries(run.map((a) => [`records in the audience trigger ${a.triggerId} runs on`, records(a.count)])), ...shared, ...(map ? { [MAP_SAYS]: map } : {}) };
 }
 
+/**
+ * Whether the map says something else of whom this play leaves out than the Gate B approval was given on: Publish asks
+ * before anything is sent. The words hold nothing of the map, because git takes the play's status; the gate has its lines.
+ */
+export const mapMoved = (f: Factory, play: PlayState, shown: Record<string, string> | undefined): string | null =>
+  (shown?.[MAP_SAYS] ?? null) === audienceMapAtGate(f, play, "B").print ? null : "what the client's audience map says now of whom this play leaves out. Gate B lists it.";
+
 /** Each part under the words that name it to the person: a number as it is, a hash of anything else. `printed`: the numbers a review gave, in place of today's. */
 export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B", printed?: Record<string, string>): Record<string, string> {
   const dir = playDir(f, play);

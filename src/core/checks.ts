@@ -16,6 +16,7 @@ import { z } from "zod";
 import { type Factory, loadClient, FactoryError } from "./factory.ts";
 import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
+import { mapMoved } from "./shown.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
@@ -1189,8 +1190,8 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
   found = neverOnAtPublish(f, play);
   if ("shut" in found) return { ok: false, final: true, error: `${found.shut.why}. gw published nothing now. ${known()}. ${neverOnReopen(play)}` };
   if ("unread" in found) return { ok: false, passing: found.passing, error: `${found.unread}. gw published nothing now. ${known()}. gw retry ${refString(play)} reads it again${found.wrong ? `. If that keeps failing: ${neverOnReopen(play).replace(/^H/, "h")}` : ""}` };
-  // What stays off is the person's to decide, and they decided on what Gate B showed them.
-  const unseen = offUnseen(found, approval?.staysOff);
+  // What stays off and whom it leaves out are the person's to decide, and they decided on what Gate B showed them.
+  const unseen = [offUnseen(found, approval?.staysOff), mapMoved(f, play, approval?.shown)].filter(Boolean).join(" And ");
   if (unseen) {
     const live = elsewhere();
     if (live) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. ${live}. Then gw retry ${refString(play)} takes the play back to Gate B` };

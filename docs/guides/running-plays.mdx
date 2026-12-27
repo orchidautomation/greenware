@@ -223,9 +223,16 @@ Beside the prompt that takes your yes, in the popup and on the board, each of th
 ! people you agreed to leave out no longer are
 ! who opted out can't be told here
 ! who opted out isn't settled
+! 14 people who opted out aren't left out
 ```
 
-Your yes is to what the map said in the review you read. When one of its lines about this play changes before you approve, Greenware approves nothing and shows the new line with the command that approves that. A later date for when Clay was read, and what the map says of your other plays, ask for no new yes.
+The last one counts the people and companies this plan reaches although they opted out, when the plan gives no reason. It says `may have opted out` until somebody has confirmed the list.
+
+Your yes is to what the map said in the review you read. When one of its lines about this play changes before you approve, Greenware approves nothing and shows the new line with the command that approves that. The same goes for a map that changes after your yes to Gate B: Publish compares it once more before it sends anything, and [brings the play back to Gate B](/reference/troubleshooting#publish-came-back-and-published-nothing) when it says something else of whom this play leaves out.
+
+A later date for when Clay was read, what the map says of your other plays, and how many records the client has in all ask for no new yes: `14 of 200 people` may become `14 of 201 people`. One more person who opted out does, whether this play leaves them out or not.
+
+Publish compares the map as Greenware last read it, and doesn't read all of Clay again. Somebody who gets on a list or field you agreed to is left out by the workflow's own filter. A new list or field that says who opted out is noticed at the next reading, before the next play's Research or with `gw client audience map <client> --refresh`.
 
 They don't block approval.
 

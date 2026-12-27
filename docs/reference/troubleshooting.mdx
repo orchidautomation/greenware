@@ -1390,7 +1390,7 @@ Every `source` and `suppression` audience in `## Audiences` carries a Key and a 
 ### The audience map stops or warns
 
 - `Audience map: Who is already a customer isn't known: …` (Gate A): nothing in Clay says it, the lists that should match nobody, or somebody answered "none of these". Run `gw client audience map <client>` and use the command it prints, naming the audience or field that says it. Only if there really are none, say so with the reason: `--set "customers=none: <why>"`. The line doesn't block approval; until it is answered, check the plan's suppression yourself.
-- `Audience map: Opt-outs aren't settled: nobody has said yet which of the client's … say that somebody must not be contacted …` (Gate A): nobody has answered the list at the top of `gw client audience map <client>`. Look through it once and accept it. "More than half" means that a list or field on it may not be an opt-out: mark its harmless values with `also <field> except <value>`. Until then Greenware leaves out what a field or a filter says is an opt-out, and the plan has to as well.
+- `Audience map: Opt-outs aren't settled: nobody has said yet which of the client's … say that somebody must not be contacted …` (Gate A): nobody has answered the `Never contact` question of `gw client audience map <client>`. Look through it once and accept it. "More than half" means that a list or field on it may not be an opt-out: mark its harmless values with `also <field> except <value>`. Until then Greenware leaves out what a field or a filter says is an opt-out, and the plan has to as well.
 - `Audience map: Opt-outs: Greenware can't tell whether these 2 mean that somebody must not be contacted, and leaves nobody out for them until a person answers …` (Gate A): the names of these lists or fields sound like opt-outs, and nothing in their filters or values says so. Each has its count, share and filter. Open the ones you don't know in Clay, then answer: `--set "never_contact=also <name>"` leaves out everybody on it, `without <name>` says it isn't one, and `without the rest` says so of all the small ones. A plain yes to the map leaves them open.
 - `Audience map: Opt-outs: over a tenth of them each, left out and not confirmed by a person yet: …` (Gate A): a list or field says these people opted out, and it holds over a tenth of the client. They are left out. Confirm it by name with `also <name>`, or let them back in with `without <name>`.
 - `Audience map: Opt-outs, since … settled them on …: …` (Gate A): what is new or changed since that answer, each with whether its people are left out now. Accept the map again to keep that, or change it: `--set "never_contact=also <name>"` or `without <name>`. Everything else stands as it was answered.
@@ -1804,6 +1804,14 @@ Publish came back and published nothing, because your approval doesn't cover thi
 ```
 
 Your Gate B approval records the steps you were shown as staying off. Publish found another one off, or one of those would run after all, so the play is back at Gate B with the same draft. Nothing was built or tested again. An approval made before Greenware showed these steps comes back once for the same reason.
+
+The client's [audience map](/guides/running-plays) can be the reason too:
+
+```text
+Publish came back and published nothing, because your approval doesn't cover this: what the client's audience map says now of whom this play leaves out. Gate B lists it.
+```
+
+The map was read or answered again after you approved, and it now says something else of this play, such as more people who opted out and aren't left out. The lines that start with `Audience map:` at Gate B say what it is now. Approve if that is right, or use the `gw reject` command a line gives to plan it again. The message itself names nobody, because git takes a play's status.
 
 The message quotes what you typed with that approval (`what you said with it: "…"`), because the approval has ended and you type it again. When a decision of the client was added, changed or taken back since you approved, the message names it too (`Changed since you approved: the client decision …`).
 

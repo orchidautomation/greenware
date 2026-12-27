@@ -547,11 +547,11 @@ function lines(outs: readonly Out[], of: readonly Out[], among: readonly OptOutI
 /** The answer that says no more of the lists Greenware can't tell of: all but the big ones, which are named. */
 const THE_REST = "without the rest";
 const DOUBTS_NAMED = 10;
-/** One that sounds like it, by how many that would be and what it asks. */
-function doubted(o: OptOuts, { item: i }: Open, gate = false): string {
-  const of = (count: number | null) => (count === null ? "not counted" : share(count, i.entityType, o.totals));
+/** One that sounds like it, by how many that would be and what it asks. `compared`: as a yes is compared, without how many records the client has. */
+function doubted(o: OptOuts, { item: i }: Open, gate = false, compared = false): string {
+  const of = (count: number | null) => (count === null ? "not counted" : share(count, i.entityType, compared ? NO_TOTALS : o.totals));
   const suspects = (i.values ?? []).filter((v) => looks(v.value));
-  const says = i.kind === "audience" ? `${of(i.count)}, ${whose(i.says ?? "")}` : yesNo(i.dataType) ? `yes for ${of(i.count)}` : suspects.length && !i.only?.length ? `${shown(suspects, gate)}, of ${of(i.count)} it is filled in for` : i.only?.length ? shown((i.values ?? []).filter((v) => i.only!.includes(v.value)), gate) : `filled in for ${of(i.count)}${i.values?.length ? `, with ${shown(i.values, gate)}` : ""}`;
+  const says = i.kind === "audience" ? `${of(i.count)}, ${whose(i.says ?? "")}` : yesNo(i.dataType) ? `yes for ${of(i.count)}` : suspects.length && !i.only?.length ? `${shown(suspects, gate)}${compared ? "" : `, of ${of(i.count)} it is filled in for`}` : i.only?.length ? shown((i.values ?? []).filter((v) => i.only!.includes(v.value)), gate) : `filled in for ${of(i.count)}${i.values?.length ? `, with ${shown(i.values, gate)}` : ""}`;
   return `${label(i, o.items)}: ${says}`;
 }
 /** The two blocks of what no plain yes answers, each list on a line of its own. */
@@ -651,6 +651,7 @@ const percent = (count: number, of: number) => (of < FEW_PEOPLE || !count ? "" :
 /** Where only the least and the most are known. */
 const range = (entity: Entity, [least, most]: readonly [number, number], totals: OptOuts["totals"]) => `between ${n(least)} and ${n(most)}${totals[entity] === null ? "" : ` of ${n(totals[entity]!)}`} ${entity}`;
 const share = (count: number, entity: Entity, totals: OptOuts["totals"]) => (totals[entity] === null || totals[entity]! < count ? `the ${records(count, entity)}` : `${n(count)} of ${records(totals[entity]!, entity)}${percent(count, totals[entity]!)}`);
+const NO_TOTALS: OptOuts["totals"] = { people: null, companies: null };
 /** How many people and companies that is, of how many. Nobody today is still whoever comes to be on them. */
 function holding(entries: readonly AudienceMapEntry[], totals: OptOuts["totals"]): string {
   const of = entries.flatMap((e) => (neverKey(e.key) && e.cut && e.cut.count !== 0 ? [e.cut.count === null ? (e.cut.between ? range(e.entityType as Entity, e.cut.between, totals) : `the ${e.entityType} (couldn't be counted)`) : share(e.cut.count, e.entityType as Entity, totals)] : []));
@@ -787,9 +788,9 @@ export function optOutLines(o: OptOuts, entries: readonly AudienceMapEntry[], mo
       ? {
           key: "never_contact", state: "proposed", evidence: everything,
           says: at(`${title}: until you answer, Greenware leaves out ${whole}, because a field or a filter says so: ${lines(outs, outs, o.items)}.`),
-          ask: { question: `${half ? half.question : "Is that everyone who said no?"} Look through the names below too. To change it: "without <name>", "also <name>", "also <field> except <value>, <value>".`, options: [AS_SHOWN, ...answers, ...drops(o, half?.alone ?? [], outs)], ...unanswered },
+          ask: { question: `${half ? half.question : "Is that everyone who said no?"} Look through the names under "not left out unless you say so" too. To change it: "without <name>", "also <name>", "also <field> except <value>, <value>".`, options: [AS_SHOWN, ...answers, ...drops(o, half?.alone ?? [], outs)], ...unanswered },
         }
-      : { key: "never_contact", state: "gap", evidence: everything, says: at(`${title}: not settled, and nobody is left out. ${open.length ? 'Answer "also <name>" for each one that means it, or "none: <why nobody opted out>".' : plain.length ? 'Nothing below looks like it to Greenware, which goes by names and values alone: say "also <name>" for each one that means it.' : lost.length ? "Nothing that could say it was read." : "The client has no saved audience and no field that could say it."}`) };
+      : { key: "never_contact", state: "gap", evidence: everything, says: at(`${title}: not settled, and nobody is left out. ${open.length ? 'Answer "also <name>" for each one that means it, or "none: <why nobody opted out>".' : plain.length ? 'Nothing on this list looks like it to Greenware, which goes by names and values alone: say "also <name>" for each one that means it.' : lost.length ? "Nothing that could say it was read." : "The client has no saved audience and no field that could say it."}`) };
     const empty: OptOutLine[] = cant.length ? [{ key: "never_contact.cant", state: "proposed", evidence: "their names or values suggest it", says: `Sounds like it, and can't be left out: ${cant.map((i) => `${label(i, o.items)} (${describe(i)})`).join("; ")}.` }] : [];
     return [first, ...openLines(o, open), ...empty, ...unread, ...rest, ...also];
   }
@@ -821,14 +822,19 @@ const unchanged = (o: OptOuts): number => {
   return o.settled!.items.filter((i) => !i.out && !told.has(itemKey(i))).length;
 };
 
-/** What the gate of every play that sends says: that nobody has answered yet, or what is new since. Nothing new is no line. */
-export function optOutWarnings(o: OptOuts, entries: readonly AudienceMapEntry[]): string[] {
+/**
+ * What the gate of every play that sends says: that nobody has answered yet, or what is new since. Nothing new is no line.
+ * `compared`: the same lines as a yes to them is compared. How many records the client has in all isn't in them, because a
+ * record more or less there changes nobody who is left out.
+ */
+export function optOutWarnings(o: OptOuts, entries: readonly AudienceMapEntry[], compared = false): string[] {
+  const totals = compared ? NO_TOTALS : o.totals;
   const { outs, news, open } = standing(o);
   const half = halfAsk(o, entries, outs);
   // What the news names isn't named twice.
   const still = open.filter((x) => !news.some((y) => y.key === itemKey(x.item)));
   const [doubts, large] = [still.filter((x) => !x.out), still.filter((x) => x.out)];
-  const some = (xs: readonly Open[]) => `${xs.slice(0, DOUBTS_NAMED).map((x) => doubted(o, x, true)).join("; ")}${xs.length > DOUBTS_NAMED ? `; and ${n(xs.length - DOUBTS_NAMED)} more on the map` : ""}`;
+  const some = (xs: readonly Open[]) => `${xs.slice(0, DOUBTS_NAMED).map((x) => doubted(o, x, true, compared)).join("; ")}${xs.length > DOUBTS_NAMED ? `; and ${n(xs.length - DOUBTS_NAMED)} more on the map` : ""}`;
   const unsure = [
     ...(doubts.length ? [`Opt-outs: Greenware can't tell whether ${doubts.length === 1 ? "this one means" : `these ${n(doubts.length)} mean`} that somebody must not be contacted, and leaves nobody out for ${doubts.length === 1 ? "it" : "them"} until a person answers "also <name>" or "without <name>": ${some(doubts)}`] : []),
     ...(large.length ? [`Opt-outs: over a tenth of them each, left out and not confirmed by a person yet: ${some(large)}`] : []),
@@ -837,7 +843,7 @@ export function optOutWarnings(o: OptOuts, entries: readonly AudienceMapEntry[])
   const lost = [...lostOf(o), ...neverOf(o).filter((i) => i.guess !== "rest").map((i) => label(i, o.items))];
   if (!o.settled) {
     const many = outs.length === 1 ? "the one that says so" : `the ${n(outs.length)} that say so`;
-    return [`Opt-outs aren't settled: nobody has said yet which of the client's ${things(o.items) || "saved audiences and fields"} say that somebody must not be contacted. ${outs.length ? `Until then Greenware leaves out ${holding(entries, o.totals)} on ${many}${half ? ", more than half" : ""}` : "Nobody is left out for it"}${lost.length ? `. Couldn't be read: ${lost.join("; ")}` : ""}`, ...unsure];
+    return [`Opt-outs aren't settled: nobody has said yet which of the client's ${things(o.items) || "saved audiences and fields"} say that somebody must not be contacted. ${outs.length ? `Until then Greenware leaves out ${holding(entries, totals)} on ${many}${half ? ", more than half" : ""}` : "Nobody is left out for it"}${lost.length ? `. Couldn't be read: ${lost.join("; ")}` : ""}`, ...unsure];
   }
   // Nobody can see whom they leave out, or whether a plan does.
   const blank = entries.filter((e) => neverKey(e.key) && e.cut && e.cut.count === null && !e.cut.between).map((e) => (e.entityType === "people" ? "people" : "companies"));
@@ -849,7 +855,7 @@ export function optOutWarnings(o: OptOuts, entries: readonly AudienceMapEntry[])
   // New, renamed and refiltered ones and fields with new values are never cut: only lists that grew.
   const rest = other.filter((x) => !x.first && !x.fields);
   const said = [...other.filter((x) => x.first), ...other.filter((x) => !x.first && x.fields), ...rest.slice(0, NEWS_NAMED)].map((x) => capital(x.short ?? x.says));
-  return [...fewer, ...unsure, ...uncounted, `Opt-outs, since ${o.settled.by} settled them on ${day(o.settled.at)}: ${[...said, ...(rest.length > NEWS_NAMED ? [`And ${n(rest.length - NEWS_NAMED)} more that grew`] : []), ...(half ? [half.question] : entries.some((e) => neverKey(e.key) && e.cut && e.cut.count !== 0) ? [`In all ${holding(entries, o.totals)} are left out`] : [])].join(". ")}${half ? "" : "."}${quiet ? ` ${others(quiet)}, settled on ${day(o.settled.at)}` : ""}`];
+  return [...fewer, ...unsure, ...uncounted, `Opt-outs, since ${o.settled.by} settled them on ${day(o.settled.at)}: ${[...said, ...(rest.length > NEWS_NAMED ? [`And ${n(rest.length - NEWS_NAMED)} more that grew`] : []), ...(half ? [half.question] : entries.some((e) => neverKey(e.key) && e.cut && e.cut.count !== 0) ? [`In all ${holding(entries, totals)} are left out`] : [])].join(". ")}${half ? "" : "."}${quiet ? ` ${others(quiet)}, settled on ${day(o.settled.at)}` : ""}`];
 }
 
 /** What a yes settled, so nobody settles eighty lists without knowing it. Null when it settled none. */
