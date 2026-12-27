@@ -4,7 +4,7 @@ import { type Confirmed, confirmedChecks, confirmedCounts, confirmedLines, confi
 import { adviseOnCredits, costCapWarnings, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { askLines, type GateAList, gateAList, riskLines } from "./gate-asks.ts";
-import { acceptanceWhy, chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, notCheckedLine, openDecisions, ownNumbers } from "./gates.ts";
+import { acceptanceIds, acceptanceWhy, chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, notCheckedLine, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
@@ -15,7 +15,9 @@ import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
 import { meaningLines } from "./field-meaning-checks.ts";
 import { humanAnswered } from "./requirements.ts";
+import { exportCommands, resultsLine } from "./gate-b-ways.ts";
 import { owedLines } from "./owed.ts";
+import { readyFlag } from "./ready-reason.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
 import { loadPrereqs, personTodos, reopenedTodos } from "./setup.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
@@ -399,7 +401,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
   // Then that nobody was handed anything, then what is newer than the plan (ORCHID-766).
   const opening = confirmedOpening(f, play).length;
   const confirmed = confirmedLines(f, play).map((text, i): ReviewLine => ({ text, tone: i ? (i < opening ? "warn" : undefined) : report.confirmed?.by.records.length ? "heading" : "warn" }));
-  return [...plainLines([...ledger, ...confirmed, ...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...late, ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
+  return [...plainLines([...ledger, ...confirmed, ...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...late, ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...exportCommands(f, play).map((x): ReviewLine => ({ text: resultsLine(x, false) })), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
 }
 
 /** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */
@@ -811,9 +813,9 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     if (r.madeEventsNote?.fix) lines.push({ text: `  To have it tested before you publish: ${r.madeEventsNote.fix}`, tone: "dim" });
     if (r.coverage?.holdoutsDecision) lines.push({ text: `  ${r.coverage.holdoutsDecision} (holdout ${r.coverage.excusedHoldoutIds.join(", ")} not passed)`, tone: "warn" });
     if (r.coverage?.notChecked) lines.push({ text: `  ${notCheckedLine(r.coverage.notChecked)}`, tone: "warn" });
-    if (r.coverage?.requiresFailedAcceptance) lines.push({ text: `  ${r.coverage.failedIds.length}/${r.coverage.total} assertions FAILED (${r.coverage.failedIds.join(", ")}): publishing needs --accept-failed "<reason>"`, tone: "bad" });
+    if (r.coverage?.requiresFailedAcceptance) lines.push({ text: `  ${r.coverage.failedIds.length}/${r.coverage.total} assertions FAILED (${r.coverage.failedIds.join(", ")}): publishing needs${readyFlag("--accept-failed", r.coverage.failedIds)}`, tone: "bad" });
     if (r.coverage?.requiresAcceptance) {
-      lines.push({ text: `  ${cut(acceptanceWhy(r.coverage).join("; "), 1200)}: publishing needs --accept-unverified "<reason>"`, tone: "warn" });
+      lines.push({ text: `  ${cut(acceptanceWhy(r.coverage).join("; "), 1200)}: publishing needs${readyFlag("--accept-unverified", acceptanceIds(r.coverage))}`, tone: "warn" });
     }
     for (const a of r.assertions) {
       const disposition = a.ruled ? " (ruled on by a person)" : r.underRuling.some((x) => x.finding === a.id) ? " (under your earlier ruling, below)" : "";

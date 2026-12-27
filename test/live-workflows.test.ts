@@ -5,7 +5,7 @@ import { ClayUnavailableError } from "../src/clay/clayx.ts";
 import { advance } from "../src/core/engine.ts";
 import { decideGate, loadApproval } from "../src/core/gates.ts";
 import { liveSiblings } from "../src/core/live-workflows.ts";
-import { nextStep, renderNext } from "../src/core/next.ts";
+import { nextStep, renderNext, waysOf } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { validateStage } from "../src/core/validate.ts";
@@ -49,8 +49,13 @@ test("a change play does not leave v1 live unnoticed: Gate B lists it and refuse
   expect(gate.statusMessage).toContain(`--ack-live ${v1Workflow}`);
 
   const next = nextStep(t.f, gate);
-  expect(next.command).toContain('--ack-live "<workflow id, only if the user keeps it live>"');
-  expect(next.command).not.toContain(v1Workflow);
+  // Keeping it live is the person's choice: never the one command, and named in the way that does it.
+  expect(next.command).toBeNull();
+  const [alone, beside] = waysOf(next);
+  expect(alone!.command).not.toContain("--ack-live");
+  expect(alone!.reason).toStartWith(`unpublish ${v1Workflow} "Closed-won lookalikes" in Clay first`);
+  expect(beside!.command).toEndWith(`--ack-live ${v1Workflow}`);
+  expect(beside!.reason).toContain("still published next to the new workflow");
   expect(renderNext(next)).toContain(v1Workflow);
 
   expect(() => decideShown(t.f, v2, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true })).toThrow(`--ack-live ${v1Workflow}`);

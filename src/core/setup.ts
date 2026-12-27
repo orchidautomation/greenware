@@ -211,6 +211,15 @@ export function playSettings(f: Factory, ref: PlayRef): OwedSetting[] {
   return owedSettings(rawPrereqs(playDir(f, ref)), (loadSetup(f, ref)?.external ?? []).filter((x) => done.has(x.key)));
 }
 
+/** The values a person supplied after Build took its snapshot: the draft doesn't hold them until it is built again. */
+export function suppliedLate(f: Factory, ref: PlayRef, snapshotAt: string): PersonTodo[] {
+  const recorded = loadSetup(f, ref)?.external ?? [];
+  return personTodos(f, ref).filter((x) => {
+    const r = recorded.find((s) => s.key === x.key);
+    return !x.engine && (x.setting || x.readAsLaunch) && x.done && !!r?.value && !!r.doneAt && Date.parse(r.doneAt) >= Date.parse(snapshotAt);
+  });
+}
+
 /**
  * What keeps a play from going live complete: a required value nobody supplied, one supplied after Build took its
  * snapshot, which the draft doesn't hold, or a connection, a list or an account the live workflow can't work without
@@ -219,13 +228,9 @@ export function playSettings(f: Factory, ref: PlayRef): OwedSetting[] {
  * `again` when it needn't be.
  */
 export function goLiveProblem(f: Factory, ref: PlayRef, snapshotAt: string, after: string, opts: { acked?: readonly string[]; again?: string } = {}): string | null {
-  const recorded = loadSetup(f, ref)?.external ?? [];
   const todos = new Map(personTodos(f, ref).map((x) => [x.key, x]));
   const open = owedTodos(f, ref).filter((x) => x.holds && (x.needsValue || !opts.acked?.includes(x.key)));
-  const late = [...todos.values()].filter((x) => {
-    const r = recorded.find((s) => s.key === x.key);
-    return !x.engine && (x.setting || x.readAsLaunch) && x.done && !!r?.value && !!r.doneAt && Date.parse(r.doneAt) >= Date.parse(snapshotAt);
-  });
+  const late = suppliedLate(f, ref, snapshotAt);
   if (!open.length && !late.length) return null;
   const line = (x: OwedTodo) => {
     const s = todos.get(x.key)?.setting;
@@ -455,6 +460,8 @@ export interface ApprovalStep {
   lines: string[];
   ask: string;
   word: string | null;
+  /** The reason gw writes itself, naming exactly what is accepted: typing accept gives it. */
+  ready?: string;
   /** What it adds to the approval. */
   gives: (typed: string) => Pick<GateDecision, "waiveGold" | "waiveFieldMap" | "waiveFieldBudget" | "updateAudiences" | "ackTodos" | "allowTables" | "acceptFailed" | "acceptUnverified" | "ackLive" | "ackNoStandards">;
 }

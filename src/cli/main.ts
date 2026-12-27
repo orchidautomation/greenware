@@ -12,7 +12,7 @@ import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, init
 import { cutLine, loadCounts, utc } from "../core/cuts.ts";
 import { type ApprovalComment, decideGate, gateACommand, isGateApproved, pendingRulings, tryReview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
-import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
+import { creditEstimate, creditsShort, othersLine, spentCredits, unknownCost } from "../core/credits.ts";
 import { readinessWarning } from "../core/readiness.ts";
 import { gateReviewLines, laterLines, repsChangedLines } from "../core/review.ts";
 import { printable } from "../core/printable.ts";
@@ -21,10 +21,11 @@ import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { holderName, inspectRun, knownPid } from "../core/lease.ts";
 import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
-import { boundTo, nextStep } from "../core/next.ts";
+import { boundTo, nextStep, waysOf } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { goesOn, goesOnInTime } from "../core/pick-up.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { resultsLine } from "../core/gate-b-ways.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { BUILT_GRAPH } from "../core/built-graph.ts";
 import { refusalPrinted } from "../core/printed.ts";
@@ -55,7 +56,7 @@ import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, 
 import { printLine, printRaw, wasRead } from "./raw-output.ts";
 import { bunProcess, carryOn, detachRun, emit, type Io, KEEP_WAITING, landing, leaveWaiting, nextLines, runHere, waitFor } from "./drive.ts";
 import { awaitsClayLogin, diedLongAgo, goesOnByItself, longDead, loginWait, pendingWait, stillInTurn } from "../core/wait-out.ts";
-import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, soundStep, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
+import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, soundStep, runLines, showHeadline, waysLines, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, otherWordCommand, removesClient, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 import { gwClay, shownAnswer } from "./gw-clay.ts";
@@ -696,9 +697,10 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   if (confirmed.length) say(yellow(block(confirmed.join(" "), "")));
   say("");
   // The next step's own approval, with every flag this gate asks for: a bare one would be refused as pasted.
-  const approval = [next, ...(next.alternatives ?? [])].find((n) => n.command?.startsWith("gw approve "))?.command;
+  const approval = next.command?.startsWith("gw approve ") ? next.command : undefined;
+  const ways = waysOf(next);
   const priced = creditEstimate(f, play);
-  const estimate = priced?.source === "draft" ? `${creditsShort(priced)} estimated` : creditsShort(priced);
+  const estimate = priced?.total == null ? unknownCost(f, play, priced) : priced.source === "draft" ? `${creditsShort(priced)} estimated` : creditsShort(priced);
   const spent = spentCredits(f, play);
   const others = othersLine(f, play);
   const stamp = builtByStamp(play);
@@ -778,6 +780,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     if (gateB) {
       say(dim(`gate B hash ${gateB.hash}`));
       if (!replan && approval) say(dim(`approve with: ${forPerson(approval)}`));
+      if (!replan && ways.length) for (const l of waysLines(ways, width, "to approve:")) say(dim(l));
     }
     for (const l of gateReviewLines(f, play, "B", gateB)) say(block(l.text, "  "));
   } else if (existsSync(join(playDir(f, ref), "published.json"))) {
@@ -785,6 +788,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     const owed = [...owedLines(f, play), ...laterLines(f, play)];
     if (owed.length) say("");
     for (const l of owed) say(block(l.text, l.tone === "heading" ? "" : "  "));
+    if (play.status === "done") for (const c of next.results ?? []) say(`\n${resultsLine(c, true)}`);
   }
   if (play.stage !== "gate_b") for (const l of repsChangedLines(f, play)) say(`\n${yellow(block(l.text, ""))}`);
   // The detail: the engine's full words (status, validator errors, why this next step), for reading, not scanning.
@@ -798,11 +802,12 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     for (const e of last.errors) detail.push(...wrap(oneLine(`error: ${e}`), width, "    "));
   }
   if (next.reason) detail.push(...wrap(oneLine(`why this next step: ${next.reason}`), width, "  "));
-  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
+  for (const a of next.alternatives ?? []) if (a.command && !ways.includes(a)) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
   if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
   if (next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
   const step = humanNext(play, next, "review");
   if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
+  if (ways.length) for (const l of waysLines(ways, width)) say(l);
   // Last: only a review that was printed to its end counts as shown.
   if (wasRead(1)) (gateA ?? gateB)?.printed();
   return 0;

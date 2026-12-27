@@ -93,8 +93,10 @@ test("Gate B leads with every open to-do, each with what fails without it and it
   const next = nextStep(t.f, loadPlay(t.f, ref));
   expect(next.reason).toStartWith("tell the user this before anything else, word for word: ");
   expect(next.reason).toContain("Then tell the user what still needs them, because nothing publishes without them: slack.channel (Create the #ae-lookalikes Slack channel; until then, the plan doesn't say what depends on it): gw todo done acme/p slack.channel");
-  expect(next.command).not.toContain("--ack-todo");
-  expect(next.alternatives![0]!.command).toEndWith("--ack-todo slack.channel --ack-todo slack.connect --ack-todo champion.list --ack-todo salesforce.org");
+  expect(next.command).toBeNull();
+  expect(next.alternatives![0]!.command).toStartWith("gw todo done acme/p slack.channel && gw todo done acme/p slack.connect && gw todo done acme/p champion.list && gw todo done acme/p salesforce.org && gw approve acme/p --gate B ");
+  expect(next.alternatives![0]!.command).not.toContain("--ack-todo");
+  expect(next.alternatives![1]!.command).toEndWith("--ack-todo slack.channel --ack-todo slack.connect --ack-todo champion.list --ack-todo salesforce.org");
   // Refused once, naming all four; nothing is recorded.
   expect(() => approveB(ref)).toThrow(/4 things only you can supply are still missing: slack\.channel .*slack\.connect .*champion\.list .*salesforce\.org .*--ack-todo salesforce\.org/);
   expect(existsSync(join(playDir(t.f, ref), "approvals", "B.json"))).toBe(false);

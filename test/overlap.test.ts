@@ -8,7 +8,7 @@ import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { decideGate, gateReview, loadApproval } from "../src/core/gates.ts";
 import { acquireLease, type Lease, leasePath, liveRuns } from "../src/core/lease.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
-import { nextStep } from "../src/core/next.ts";
+import { nextStep, waysOf } from "../src/core/next.ts";
 import { overlapFacts, overlapLines, overlapNote, publishInTurn } from "../src/core/overlap.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -85,7 +85,7 @@ test("approved at Gate B before either published, the second play stops before p
   // The old approval is spent: running it again publishes nothing, and only a new one that names the first does.
   expect(loadApproval(f, two, "B")?.decision).toBe("rejected");
   expect((await advance(f, two, { runner })).stage).toBe("gate_b");
-  expect(nextStep(f, back).command).toContain("--ack-live");
+  expect(waysOf(nextStep(f, back)).at(-1)!.command).toContain(`--ack-live ${live}`);
   decideShown(f, two, { ...B, ackLive: [live] });
   expect((await advance(f, two, { runner })).status).toBe("done");
 }, 60_000);

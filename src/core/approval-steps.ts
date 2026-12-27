@@ -1,8 +1,9 @@
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 import type { Factory } from "./factory.ts";
-import { acceptanceIds, acceptanceWhy, gateBCoverage, gateBStandards, notCheckedLine } from "./gates.ts";
+import { acceptanceWhy, gateBCoverage, gateBStandards, needsReason, notCheckedLine } from "./gates.ts";
 import { ackableTodos } from "./owed.ts";
 import { buildsFunction } from "./pipeline.ts";
+import { readyReason } from "./ready-reason.ts";
 import { requireSubstance } from "./reasons.ts";
 import type { PlayState } from "./schemas.ts";
 import type { ApprovalStep } from "./setup.ts";
@@ -21,12 +22,16 @@ export function approvalSteps(f: Factory, play: PlayState, gate: "A" | "B"): App
   const steps: ApprovalStep[] = [];
   if (gate === "A" || (!workflow && !buildsFunction(play.deliverable))) return steps;
   const coverage = gateBCoverage(f, play);
+  const open = needsReason(coverage);
+  const orAccept = "type accept, or your own reason";
   if (coverage.requiresFailedAcceptance) {
-    steps.push({ key: "failed", lines: [`Failed: ${coverage.failedIds.join(", ")}.`], ask: `Reason to publish with ${coverage.failedIds.join(", ")} failed`, word: null, gives: (acceptFailed) => ({ acceptFailed }) });
+    const ready = readyReason("--accept-failed", open["--accept-failed"]);
+    steps.push({ key: "failed", lines: [`Failed: ${coverage.failedIds.join(", ")}.`, `Typing accept records: "${ready}".`], ask: `To publish with ${coverage.failedIds.join(", ")} failed, ${orAccept}`, word: null, ready, gives: (acceptFailed) => ({ acceptFailed }) });
   }
   if (coverage.requiresAcceptance) {
-    const ids = acceptanceIds(coverage).join(", ");
-    steps.push({ key: "unverified", lines: [`Not confirmed on real records: ${ids}.`, ...acceptanceWhy(coverage), ...(coverage.notChecked ? [`${notCheckedLine(coverage.notChecked)}.`] : [])], ask: `Reason to publish with ${ids} unverified`, word: null, gives: (acceptUnverified) => ({ acceptUnverified }) });
+    const ids = open["--accept-unverified"].join(", ");
+    const ready = readyReason("--accept-unverified", open["--accept-unverified"]);
+    steps.push({ key: "unverified", lines: [`Not confirmed on real records: ${ids}.`, ...acceptanceWhy(coverage), ...(coverage.notChecked ? [`${notCheckedLine(coverage.notChecked)}.`] : []), `Typing accept records: "${ready}".`], ask: `To publish with ${ids} unverified, ${orAccept}`, word: null, ready, gives: (acceptUnverified) => ({ acceptUnverified }) });
   }
   if (!workflow) return steps;
   const live = liveSiblingsAtGateB(f, play);
@@ -51,6 +56,7 @@ export function takeStep(step: ApprovalStep, typed: string): { gives: ReturnType
   if (step.word !== null) {
     return text.toLowerCase().replace(/[.!]+$/, "") === step.word ? { gives: step.gives(text) } : { problem: `You didn't type "${step.word}", so nothing was approved.` };
   }
+  if (step.ready && text.toLowerCase().replace(/[.!]+$/, "") === "accept") return { gives: step.gives(step.ready) };
   try {
     requireSubstance(text, "Your reason");
   } catch (e) {

@@ -99,7 +99,7 @@ async function gateB(): Promise<PlayRef> {
   return ref;
 }
 const GATE_B: [says: string, type: string][] = [
-  ["Reason to publish with A2 unverified", REASON],
+  ["To publish with A2 unverified, type accept, or your own reason", REASON],
   ["Type keep to approve with these still live", "keep"],
   ["Type no standards to publish without them", "no standards"],
   ["Type without to publish without it", "without"],

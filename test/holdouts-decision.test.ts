@@ -128,7 +128,7 @@ test("without the decision, an approval of the list as shown goes ahead, on reco
   expect(loadApproval(t.f, ref, "A")).toMatchObject({ acceptedByYes: next.gate!.accepts });
   expect(loadApproval(t.f, ref, "A")?.waiveGold).toBeUndefined();
   await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
-  expect(nextStep(t.f, loadPlay(t.f, ref)).command).toContain('--accept-unverified "<the user\'s reason>"');
+  expect(nextStep(t.f, loadPlay(t.f, ref)).command).toContain('--accept-unverified "Accepted without confirmation on real records: A2"');
   expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout whose gold data was missing at Gate A, so it didn't pass/);
 }, 60_000);
 

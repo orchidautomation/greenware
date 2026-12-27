@@ -10,7 +10,7 @@ import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { loadQuestions, openQuestions } from "../core/questions.ts";
-import { creditEstimate, creditsShort, spentCredits, spentLine } from "../core/credits.ts";
+import { creditEstimate, creditsShort, spentCredits, spentLine, unknownCost } from "../core/credits.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { Contract, type PlayState, type Question } from "../core/schemas.ts";
 import { graphFit } from "./graph.ts";
@@ -296,7 +296,7 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
     case "Cost": {
       const lines: DetailLine[] = [
         { text: "Credits", tone: "heading" },
-        { text: `Per run:           ${creditEstimate(f, play) ? creditsShort(creditEstimate(f, play)) : "not measured yet"}` },
+        { text: `Per run:           ${creditEstimate(f, play)?.total == null ? unknownCost(f, play) : creditsShort(creditEstimate(f, play))}` },
         { text: `Spent in tests:    ${spentLine(f, play)}  (${spentCredits(f, play).metered} metered runs)` },
         { text: `Build loops:       ${play.buildLoops} of ${f.config.maxBuildLoops}` },
       ];

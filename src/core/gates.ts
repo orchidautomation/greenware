@@ -45,6 +45,7 @@ import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
 import { carryingReviews, kept as keepIfPossible, onceRefused } from "./printed.ts";
+import { fitsNow, isReady, listChanged, type ReadyFlag, readyFlag, readyReason } from "./ready-reason.ts";
 import { type DraftSteps, draftSteps, draftStepLines, type Covered as CoveredReview, comparedSteps, lastReviewHash, neverOnAtPublish, offUnseen, openSteps, neverTurnsOn, staysOffLines } from "./gate-steps.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
@@ -773,13 +774,19 @@ export function acceptanceWhy(c: AcceptanceCoverage): string[] {
   ];
 }
 
+/** The checks an approval of Gate B needs each reason for, as they stand now: what the screen names, and what the reason gw writes names (ready-reason.ts). */
+export const needsReason = (c: AcceptanceCoverage & { requiresAcceptance: boolean; requiresFailedAcceptance: boolean }): Record<ReadyFlag, string[]> => ({
+  "--accept-unverified": c.requiresAcceptance ? acceptanceIds(c) : [],
+  "--accept-failed": c.requiresFailedAcceptance ? c.failedIds : [],
+});
+
 /** The refusal Gate B gives when an approval lacks the reason its evidence needs, or null. */
 function gateBAcceptanceError(coverage: ReturnType<typeof gateBCoverage>, d: Pick<GateDecision, "acceptUnverified" | "acceptFailed">): string | null {
   if (coverage.requiresFailedAcceptance && !d.acceptFailed) {
-    return `Gate B: ${coverage.failedIds.join(", ")} failed. A failed assertion publishes only with a reason on record: review ${coverage.failedIds.length === 1 ? "it" : "them"} and pass --accept-failed "<reason>".`;
+    return `Gate B: ${coverage.failedIds.join(", ")} failed. A failed assertion publishes only with a reason on record: review ${coverage.failedIds.length === 1 ? "it" : "them"} and pass${readyFlag("--accept-failed", coverage.failedIds)}, or your own reason.`;
   }
   if (!coverage.requiresAcceptance || d.acceptUnverified) return null;
-  return `Gate B: ${acceptanceWhy(coverage).join("; ")}. Review ${acceptanceIds(coverage).join(", ")} and pass --accept-unverified "<reason>" to publish: one reason covers ${acceptanceIds(coverage).length === 1 ? "it" : "all of them"}.`;
+  return `Gate B: ${acceptanceWhy(coverage).join("; ")}. Review ${acceptanceIds(coverage).join(", ")} and pass${readyFlag("--accept-unverified", acceptanceIds(coverage))}, or your own reason, to publish: one reason covers ${acceptanceIds(coverage).length === 1 ? "it" : "all of them"}.`;
 }
 
 /**
@@ -1525,7 +1532,7 @@ function refuseNoGoldReason(f: Factory, state: PlayState, d: GateDecision, flags
   const ids = withoutGold(f, state);
   throw new WordsRefused(
     `Nothing was approved: --waive-gold "${oneLine(reason)}" ${not === "question" ? "asks something" : "says no, or to wait"}, and approving ${approvingDoes(state, "A")}. ${ids.length ? aboutGold(ids) : ""}${all.also}`.trim(),
-    `To go ahead without them: ${approveCommand(state, "A", { ...all.flags, waiveGold: "<why there are none>" }, d.comment, d.asIs === true)}. To send it back: ${rejectCommand(state, "A", "", flags)}.`,
+    `To go ahead without them: ${approveCommand(state, "A", { ...all.flags, waiveGold: NO_PAST_RESULTS }, d.comment, d.asIs === true)}. To send it back: ${rejectCommand(state, "A", "", flags)}.`,
     reason,
     true,
     undefined,
@@ -1868,6 +1875,27 @@ const listsSteps = (f: Factory, state: PlayState, d: Pick<GateDecision, "gate" |
 /** The one command that approves Gate A as its list stands: a yes to every consent and, for every decision, its recommendation, or a place for the person's ruling where there is none. */
 export function gateACommand(state: PlayState, asks: readonly GateAsk[], hash: string, words = rulingsFor(asks), waiveGold?: string, vouched?: GateDecision["vouched"]): string {
   return approveCommand(state, "A", { ...withConsents(asks), waiveGold, vouched, expectedArtifactHash: hash }, words || undefined, false);
+}
+
+/**
+ * A reason gw wrote for a printed command counts only for the checks it names: once others are open, it is refused with
+ * the command for those. Somebody's own words are left to refuseReasonInDoubt. True for one that names exactly what is open.
+ */
+function readyNow(f: Factory, state: PlayState, d: GateDecision, flags: ApprovalFlags): Record<ReadyFlag, boolean> {
+  const typed: [ReadyFlag, "acceptUnverified" | "acceptFailed"][] = [["--accept-unverified", "acceptUnverified"], ["--accept-failed", "acceptFailed"]];
+  const ours = typed.filter(([flag, key]) => d[key]?.trim() && isReady(flag, d[key]));
+  if (!ours.length) return { "--accept-unverified": false, "--accept-failed": false };
+  const coverage = gateBCoverage(f, state);
+  const open = needsReason(coverage);
+  const changed = ours.find(([flag, key]) => !fitsNow(flag, d[key]!, open[flag]));
+  if (changed) {
+    refuseUnapprovable(f, state, "B");
+    const [flag, key] = changed;
+    const reasons = Object.fromEntries(typed.map(([x, k]) => [k, open[x].length ? (d[k]?.trim() && !ours.some(([, o]) => o === k) ? d[k] : readyReason(x, open[x])) : undefined]));
+    const besides = typed.filter(([x, k]) => k !== key && open[x].length && !d[k]?.trim()).map(([x]) => ` The command also accepts ${open[x].join(", ")}, ${x === "--accept-failed" ? "which failed" : "which nothing confirmed on real records"}.`).join("");
+    throw listChanged(flag, d[key]!, open[flag], flag === "--accept-unverified" ? acceptanceWhy(coverage) : [], approveCommand(state, "B", { ...asShown(f, state, "B", flags).flags, ...reasons }, d.comment, d.asIs === true), besides);
+  }
+  return { "--accept-unverified": ours.some(([x]) => x === "--accept-unverified"), "--accept-failed": ours.some(([x]) => x === "--accept-failed") };
 }
 
 /** A typed reason to approve past a gap that could mean "not yet", "only some of it" or "no" is refused like a comment. */
@@ -2296,8 +2324,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.decision === "approved" && !d.byRuling) {
     // --waive-gold approves nothing past a result, and Gate B still asks. It says why data is missing, so any reason is kept as typed.
     refuseNoGoldReason(f, state, d, flags);
-    refuseReasonInDoubt(f, state, d, flags, "--accept-unverified", d.acceptUnverified);
-    refuseReasonInDoubt(f, state, d, flags, "--accept-failed", d.acceptFailed);
+    const ready = readyNow(f, state, d, flags);
+    if (!ready["--accept-unverified"]) refuseReasonInDoubt(f, state, d, flags, "--accept-unverified", d.acceptUnverified);
+    if (!ready["--accept-failed"]) refuseReasonInDoubt(f, state, d, flags, "--accept-failed", d.acceptFailed);
   }
   // A standing --approve was read when it was given. A cut that just became empty still declines it.
   let read = d.decision === "approved" ? readApproval(f, state, d.gate, d.comment, d.byRuling ? { asIs: true, byRuling: true } : flags) : null;

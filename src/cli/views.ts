@@ -28,7 +28,7 @@ import { currentReading } from "../core/reading.ts";
 import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, questionPrint } from "../core/questions.ts";
 import { waitingSince } from "../core/waits.ts";
 import type { AttemptStamp, PlayEvent, PlayState } from "../core/schemas.ts";
-import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap } from "./format.ts";
+import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap, wrapHanging } from "./format.ts";
 
 export const ARTIFACTS = ["breakdown.md", "questions.md", "research.md", "spec.md", "contract.json", "requirements.json", "needs-ruling.md", "segment.json", "segment-count.json", "segment-saved.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md", "build.json", "snapshot.json", "verification.md", "verification.json", "audit.md", "audit.json", "published.json", "deliverables/README.md"];
 
@@ -427,6 +427,12 @@ export function humanNext(play: PlayState, step: Next, view: "board" | "show" | 
 export function fittedNext(next: { command: string; hint?: string }, width = termWidth()): string {
   const full = nextLine(next.command, next.hint);
   return visibleLength(full) <= width ? full : nextLine(next.command);
+}
+
+/** Every way on, when gw recommends none: what each leads to, then its whole command on a line of its own, so it pastes. */
+export function waysLines(ways: readonly Next[], width = termWidth(), lead = "next:"): string[] {
+  const does = (text: string) => wrapHanging(`- ${text}`, width - 2, "  ").map((l) => `  ${l}`);
+  return [`${lead} ${ways.length === 2 ? "two" : ways.length} ways, and which one is your choice`, ...ways.flatMap((w) => [...does(w.reason), `    ${forPerson(w.command!)}`])];
 }
 
 /** The first line of `gw show`: where the play is and what it needs, in plain words. */
