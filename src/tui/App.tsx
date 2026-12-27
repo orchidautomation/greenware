@@ -19,9 +19,9 @@ import { createPlay, loadPlay } from "../core/play.ts";
 import { askWhich, type NamedClient, namesOthers, otherClientsNamed, pickedClient, pickOne } from "../core/named-clients.ts";
 import { inOnePass } from "../core/hold.ts";
 import { findSecrets, holdsSecret } from "../core/secrets.ts";
+import { answerQuestion, loadQuestions, markShown, questionPrint, questionsPrint, takesDefault } from "../core/questions.ts";
 import { oneLine } from "../core/reasons.ts";
 import { goesOnByItself, pendingWait } from "../core/wait-out.ts";
-import { answerQuestion, loadQuestions, markShown, questionPrint, takesDefault } from "../core/questions.ts";
 import { playUrl } from "../herdr/chrome.ts";
 import { Changes, type See, seeBoard, seePlay } from "../core/changes.ts";
 import { runAsRead } from "../core/lease.ts";
@@ -125,7 +125,7 @@ interface Taken {
   /** Reasons they let stand as typed. */
   asIs: string[];
 }
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string[]; hash: string; /** The review this step is about, kept as shown once approve is typed at its end. */ review: OpenedReview; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[]; /** The reason they gave that reads like a wait or a no. */ doubt?: string } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** The questions as they read when the box opened (questionsPrint). */ print: string | null; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string[]; hash: string; /** As on a rejection: typing reject here sends the words back. */ print: string | null; /** The review this step is about, kept as shown once approve is typed at its end. */ review: OpenedReview; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[]; /** The reason they gave that reads like a wait or a no. */ doubt?: string } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -288,6 +288,12 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     }
   });
   const detailKept = createMemo((was: DetailLine[] | undefined) => keepItems(was, detail()));
+  /** Where the Now panel's next command starts, and what stands after it; the end when there is none. */
+  const nextAt = () => {
+    const at = tab() === "Now" || view() === "client" ? detail().map((l) => l.text.startsWith("next: ")).lastIndexOf(true) : -1;
+    return at < 0 ? detail().length : detail()[at - 1]?.text.startsWith("Press ") ? at - 1 : at;
+  };
+  const detailLine = (line: DetailLine) => (line.md !== undefined ? <markdown content={line.md} syntaxStyle={mdStyle} conceal tableOptions={{ borderStyle: "rounded", widthMode: "full", wrapMode: "word", columnFitter: "balanced" }} /> : <Line line={line} wrap={view() === "client" || tab() !== "Log"} />);
   /** Keep the selection in view as j/k move it. */
   let playList: ScrollBoxRenderable | undefined;
   let questionList: ScrollBoxRenderable | undefined;
@@ -326,19 +332,22 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       setNotice(`Not opened. ${problem || `${m.ref} changed just now: press a again.`}`);
     }),
   );
-  /** Run a person's decision. `ok` says what happened; the lines `fn` reports, and a refusal, stay on screen to be read. */
-  const act = (fn: (report: (line: string) => void) => void, ok: string) => {
+  /** Run a person's decision. `ok` says what happened; the lines `fn` reports, and a refusal, stay on screen to be read. Returns whether it went through. */
+  const act = (fn: (report: (line: string) => void) => void, ok: string): boolean => {
     const lines: string[] = [];
+    let done = false;
     try {
       fn((line) => lines.push(line));
       say(ok);
       setNotice(lines.join("\n"));
+      done = true;
     } catch (e) {
       const message = (e as Error).message;
       say(`✗ ${message}`);
       setNotice(message);
     }
     refresh();
+    return done;
   };
 
   /** Answer a question the person is looking at, unless someone else answered it since the list was read: never replace their answer. */
@@ -356,12 +365,17 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (recorded) questions.advance(before, `${ref} ${qid}`);
   };
 
-  const reject = (ref: string, gate: "A" | "B", comment: string, to?: string) => {
+  /** What was typed for a rejection that was refused, by play and gate: the next `x` there opens with it. */
+  const unsent = new Map<string, string>();
+  const reject = (ref: string, gate: "A" | "B", comment: string, print: string | null, to?: string) => {
     const [client, id] = ref.split("/") as [string, string];
-    act((report) => {
-      decideGate(f, { client, id }, { gate, decision: "rejected", comment, to, report });
+    const done = act((report) => {
+      decideGate(f, { client, id }, { gate, decision: "rejected", comment, to, readFrom: { print }, report });
       props.actions.kick({ client, id });
     }, `Rejected at Gate ${gate}`);
+    if (done) return void unsent.delete(`${ref} ${gate}`);
+    unsent.set(`${ref} ${gate}`, comment);
+    setNotice(`${notice()}\nYour words are kept: press x on ${ref} to change them and send them again.`);
   };
 
   /** Keep words that aren't a yes on screen, with the choice. Words typed before them stay too, so none is dropped without a word. */
@@ -427,7 +441,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       const [client, id] = m.ref.split("/") as [string, string];
       const typed = text.toLowerCase();
       const { held } = m;
-      if (held && ["r", "reject"].includes(typed)) return held.said ? reject(m.ref, m.gate, held.said) : void setMode({ kind: "reject", ref: m.ref, gate: m.gate });
+      if (held && ["r", "reject"].includes(typed)) return held.said ? reject(m.ref, m.gate, held.said, m.print) : void setMode({ kind: "reject", ref: m.ref, gate: m.gate, print: m.print });
       if (held && ["c", "cancel"].includes(typed)) return say(`Nothing was decided: ${m.ref} stays at Gate ${m.gate}.`);
       // Words that rule on something without deciding it can't be set aside, here or in the popup. What is still open, the engine refuses.
       if (held && !held.open.length && (!held.canStand || held.needed) && typed === "approve") {
@@ -476,7 +490,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     }
     if (m.kind === "reject") {
       if (!text) return say("A rejection needs a comment telling the planner what to change.");
-      reject(m.ref, m.gate, text, m.to);
+      reject(m.ref, m.gate, text, m.print, m.to);
     }
     const start = (client: string, idea: string) => act(() => props.actions.kick(createPlay(f, client, idea)), `New play for ${client}`);
     if (m.kind === "idea" && text) {
@@ -574,9 +588,12 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       const summary = [...sincePlanLines(f, row.play, gate).map((l) => plainText(l.text)), gateSummary(f, row.play, gate, now.steps), ...(now.list ? askLines(now.list).map((l) => plainText(l.text)) : [])];
       setTop(0);
       setReadAll(false);
-      return setMode({ kind: "approve", ref: row.ref, gate, summary, hash: now.hash, review: now, consents: now.list ? withConsents(now.list.asks) : {} });
+      return setMode({ kind: "approve", ref: row.ref, gate, summary, hash: now.hash, review: now, print: questionsPrint(loadQuestions(f, row.play)), consents: now.list ? withConsents(now.list.asks) : {} });
     }
-    if (k === "x" && gate && row.play.status === "gate") return ask({ kind: "reject", ref: row.ref, gate, to: replan ? replanTo(row.play, replan) : undefined });
+    if (k === "x" && gate && row.play.status === "gate") {
+      setDraft(unsent.get(`${row.ref} ${gate}`) ?? "");
+      return ask({ kind: "reject", ref: row.ref, gate, print: questionsPrint(loadQuestions(f, row.play)), to: replan ? replanTo(row.play, replan) : undefined });
+    }
     if (k === "r" && (row.dead || row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);
   });
 
@@ -823,9 +840,13 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
             <box flexDirection="row" height={1} visible={view() !== "client"}>
               <For each={tabsShown()}>{(t) => <text fg={t === tab() ? C.fg : C.dim} attributes={t === tab() ? BADGE : 0} wrapMode="none">{t === "…" ? "…" : ` ${t} `}</text>}</For>
             </box>
-            <scrollbox flexGrow={1} ref={(r: ScrollBoxRenderable) => (detailBox = r)} stickyScroll={tab() === "Log" && view() !== "client"} stickyStart="bottom">
-              <For each={detailKept()}>{(line) => (line.md !== undefined ? <markdown content={line.md} syntaxStyle={mdStyle} conceal tableOptions={{ borderStyle: "rounded", widthMode: "full", wrapMode: "word", columnFitter: "balanced" }} /> : <Line line={line} wrap={view() === "client" || tab() !== "Log"} />)}</For>
+            <scrollbox flexGrow={nextAt() < detail().length ? 0 : 1} ref={(r: ScrollBoxRenderable) => (detailBox = r)} stickyScroll={tab() === "Log" && view() !== "client"} stickyStart="bottom">
+              <For each={detailKept().slice(0, nextAt())}>{detailLine}</For>
             </scrollbox>
+            {/* Below the lines that scroll, so however long they are, what to do next stays in view. */}
+            <box flexDirection="column" flexShrink={0}>
+              <For each={detailKept().slice(nextAt())}>{detailLine}</For>
+            </box>
           </box>
         </Show>
       </box>

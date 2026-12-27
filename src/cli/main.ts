@@ -13,9 +13,10 @@ import { cutLine, loadCounts, utc } from "../core/cuts.ts";
 import { type ApprovalComment, decideGate, gateACommand, isGateApproved, pendingRulings, tryReview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
-import { readinessWarning } from "../core/readiness.ts";
-import { gateReviewLines, laterLines, repsChangedLines } from "../core/review.ts";
 import { printable } from "../core/printable.ts";
+import { readinessWarning } from "../core/readiness.ts";
+import { takeOffNeeded } from "../core/play-reps.ts";
+import { gateReviewLines, laterLines, repsChangedLines } from "../core/review.ts";
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
@@ -30,7 +31,8 @@ import { BUILT_GRAPH } from "../core/built-graph.ts";
 import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
-import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, markShown, openQuestions, takesDefault } from "../core/questions.ts";
+import { ADVISED, splitAdvice } from "../core/advice.ts";
+import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, expectFlag, loadQuestions, markShown, openQuestions, type ReadFrom, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
 import { hideSecrets, refuseSecrets, refuseSplitSecret, shownBack, type Vouched, withoutTypedSecrets } from "../core/secrets.ts";
@@ -173,11 +175,12 @@ Decide
       and on every command that keeps your words): you read what gw took for a
       password, and it isn't one; a known key is always refused. An answer to a
       question that changed since gw last showed it is refused, with the new
-      question and the --expect that answers it. A dash-leading
-      answer goes after --:
+      question and the --expect that answers it. Once the play's idea was read
+      again, every answer needs --expect: gw questions prints it. A
+      dash-leading answer goes after --:
       gw answer <ref> Q2 -- '-5 only'
   gw answer <client>/<play> reading '<what it should be>'
-        [--not-a-secret] [--no-run | --detach] [--json]
+        [--expect <print>] [--not-a-secret] [--no-run | --detach] [--json]
       correct how the agent read your idea
       (while Clarify waits on you, or at Gate A): Decompose runs again, in the
       background, so the deliverable, blueprint and destinations are recomputed.
@@ -215,18 +218,21 @@ Decide
       Without it, B counts the last review somebody opened, and refuses once,
       showing it, if nobody did
   gw reject <client>/<play> --gate A|B --comment 'what to change'
-        [--approve [--as-is] | --to <stage>] [--rows <ids>]
+        [--approve [--as-is] | --to <stage>] [--rows <ids>] [--expect <print>]
         [--not-a-secret] [--no-run | --detach] [--json]
       send a gate back with what to change
       To Plan (workflow A), Spec (segment/function A) or Build (B). --to picks
       the stage: A decompose|research|spec|plan (native routes: decompose|spec),
       B spec|plan|build|verify (workflows). At A, "Qn: <answer>" lines in the
-      comment replace the assumed answers they name. --rows <ids> (B, to build
-      or verify): test rows Verify must re-run, checked against the draft's test
-      dataset; ids typed in the comment are only words. --approve (workflow A)
-      takes a "Plan limit: cap 25 -> 10" comment line and covers that replan
-      only, never a prose ruling or a validation retry. Any other line is
-      refused with it, unless --as-is leaves it on record, changing nothing
+      comment replace the assumed answers they name; once the play's idea was
+      read again they need --expect <print>, which the refusal and gw show give.
+      --rows <ids> (B, to build or verify): test rows Verify must re-run,
+      checked against the draft's test dataset; ids typed in the comment are
+      only words.
+      --approve (workflow A) takes a "Plan limit: cap 25 -> 10" comment line and
+      covers that replan only, never a prose ruling or a validation retry. Any
+      other line is refused with it, unless --as-is leaves it on record,
+      changing nothing
   gw accept <client>/<play> --comment '...' [--fix all|<ids>]
         [--not-a-secret] [--no-run | --detach] [--json]
       rule on what Verify or Audit stopped on
@@ -243,7 +249,8 @@ Decide
       shows which were accepted, which were sent to Build, and which a later
       passing run confirmed fixed
   gw reopen <client>/<play> --gate A|B --comment '...'
-        [--approve [--as-is]] [--not-a-secret] [--no-run | --detach] [--json]
+        [--approve [--as-is]] [--expect <print>] [--not-a-secret]
+        [--no-run | --detach] [--json]
       void a passed gate from a blocked, manual or stopped play
       Back to the revision stage with your rulings as feedback. --approve
       (workflow A): your ruling approves an in-scope replan only, never a
@@ -605,12 +612,12 @@ function runFlags(p: Parsed): { noRun: boolean; detach: boolean } {
 }
 
 /** A person's words as gw saved them, by the flag they came with. */
-type Words = Partial<Record<"answer" | "correction" | "comment" | "waiveGold" | "acceptUnverified" | "acceptFailed" | "value", string>>;
+type Words = Partial<Record<"answer" | "correction" | "comment" | "advice" | "waiveGold" | "acceptUnverified" | "acceptFailed" | "value", string>>;
 
 /** They are read back whole, line by line, because a shell changes some characters before gw runs ("$50M" in double quotes). */
 const wordLines = (w: Words): string[] =>
   Object.entries(w).map(([k, v]) => {
-    const label = `  ${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}: `;
+    const label = `  ${k === "advice" ? `advice (${ADVISED})` : k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}: `;
     return dim(label) + v.split("\n").map(printable).filter(Boolean).join(`\n${" ".repeat(label.length)}`);
   });
 
@@ -620,7 +627,9 @@ const wordsJson = (w: Words): { words?: Words } => (Object.keys(w).length ? { wo
 function savedWords(f: Factory, ref: PlayRef, type: string, pick: (data: Record<string, unknown>) => Record<string, unknown> | null): Words {
   for (const e of readEvents(f, ref).reverse()) {
     const found = e.type === type ? pick(e.data) : null;
-    if (found) return Object.fromEntries(Object.entries(found).filter(([, v]) => typeof v === "string" && v.trim())) as Words;
+    if (!found) continue;
+    const { words, advice } = splitAdvice(typeof found.comment === "string" ? found.comment : "");
+    return Object.fromEntries(Object.entries({ ...found, ...(advice === null ? {} : { comment: words, advice }) }).filter(([, v]) => typeof v === "string" && v.trim())) as Words;
   }
   return {};
 }
@@ -635,6 +644,14 @@ function vouchedWords(p: Parsed, args: readonly string[], known: KnownArgs, used
 }
 
 /** The ids of the play's questions; none when it has none, or when they can't be read. */
+/** `--expect` on gw reject and gw reopen: the print of the questions the comment's answers were read from. Approve's is a gate hash, which looks the same to a person. */
+function readFrom(expect: string | undefined, gate: "A" | "B"): ReadFrom | undefined {
+  if (expect === undefined) return undefined;
+  if (gate === "B") throw new UsageError("--expect goes with answers to a play's questions, which only Gate A takes. A Gate B rejection needs none.");
+  if (!/^[0-9a-f]{10}$/.test(expect)) throw new UsageError("--expect here is the print of the play's questions: 10 characters, `print` in gw questions --json. The gate hash goes with gw approve.");
+  return { print: expect, named: true };
+}
+
 function questionIds(f: Factory, ref: PlayRef): string[] {
   try {
     return loadQuestions(f, ref)?.questions.map((q) => q.id) ?? [];
@@ -671,6 +688,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   // What it needs can't be told, and its gate can't be approved.
   const damage = playDamage(f, play);
   if (damage) throw new FactoryError(`${refString(ref)} is damaged: ${damage.problem}. next: gw doctor`);
+  takeOffNeeded(f, play);
   if (io.json) {
     const assumed = assumedAnswers(loadQuestions(f, play));
     const gate = stageDef(play.stage).gate;
@@ -748,7 +766,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const open = openQuestions(loadQuestions(f, ref));
   if (open.length) say(`\n${yellow(`open questions: ${open.map((q) => q.id).join(", ")}`)}  ${dim(`(gw questions ${refString(ref)})`)}`);
   const assumed = assumedAnswers(loadQuestions(f, ref));
-  const change = changeAssumed(play);
+  const change = changeAssumed(f, play);
   if (assumed.length && change) {
     say(`\n${bold("assumed answers")} ${dim("(defaults and the agent's own answers; you typed none of these):")}`);
     for (const x of assumed) say(block(assumedLine(x), "  "));
@@ -1634,8 +1652,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       markShown(f, ref, q.questions);
       io.print("");
       if (open.length && soundStep(f, play).action !== "repair") {
-        io.print(dim(`  or take every default: gw answer ${r} --defaults`));
-        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"` }, width));
+        io.print(dim(`  or take every default: gw answer ${r} --defaults${expectFlag(f, ref, q)}`));
+        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"${expectFlag(f, ref, q)}` }, width));
       } else {
         const step = humanNext(play, soundStep(f, play));
         if (step) io.print(fittedNext(step, width));
@@ -1661,12 +1679,12 @@ async function main(argv: string[], io: Io): Promise<number> {
             throw new UsageError(`--defaults takes every open question's default, so it takes no question or answer (got ${hideSecrets(p.positional).slice(1).map((x) => JSON.stringify(x === null ? "…" : shownBack(x))).join(" ")}). One question: gw answer ${refString(ref)} ${questionIds(f, ref).find((q) => q === p.positional[1]!.toUpperCase()) ?? "<Qn>"} -`);
           }
           recorded = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
-          acceptAllDefaults(f, ref);
+          acceptAllDefaults(f, ref, expect === undefined ? undefined : { print: expect, named: true }, p.typed);
           said = recorded.length ? done(`Took the defaults for ${recorded.join(", ")} on ${name}`) : `No open questions on ${name}.`;
         } else if (p.positional[1]?.toLowerCase() === "reading") {
           const { correctReading, ReadingConfirmed } = await import("../core/gates.ts");
           try {
-            correctReading(f, ref, need(p.text() || undefined, "the correction"), vouched(ref));
+            correctReading(f, ref, need(p.text() || undefined, "the correction"), vouched(ref), expect === undefined ? undefined : { print: expect, named: true });
             said = done(`Recorded your correction of how the agent read ${name}`);
             kept = { correction: p.text().trim() };
             then = "Decompose reads the idea again with it, in the background. Clarify may then ask other questions: read them before you answer any.";
@@ -1777,6 +1795,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           answered: (a) => void (answers = a),
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
           expectedArtifactHash: cmd === "approve" ? p.str("expect") : undefined,
+          readFrom: cmd === "reject" ? readFrom(p.str("expect"), gate) : undefined,
         });
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
@@ -1823,7 +1842,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const comment = need(p.str("comment"), '--comment "<rulings>"');
       let answers: AnswerRuling[] | undefined;
       try {
-        reopenGate(f, ref, { gate, comment, vouched: vouched(ref), approve: p.bool("approve"), asIs: p.bool("as-is"), answered: (a) => void (answers = a) });
+        reopenGate(f, ref, { gate, comment, vouched: vouched(ref), readFrom: readFrom(p.str("expect"), gate), approve: p.bool("approve"), asIs: p.bool("as-is"), answered: (a) => void (answers = a) });
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
@@ -2019,16 +2038,38 @@ function branchChange(sub: string, cid: string, p: Parsed): { slug: string; titl
 }
 
 /**
+ * Print what a yes covers, ending with the command that says it. At a terminal it stops at each screenful, and that
+ * command only comes once the end was shown. `send`: the corrections typed, for somebody who stops before it.
+ */
+async function printToEnd(client: string, lines: readonly string[], send: string | null = null): Promise<void> {
+  const { terminalSize } = await import("./read-to-end.ts");
+  if (!process.stdin.isTTY || terminalSize().rows === null) {
+    for (const line of lines) console.log(line);
+    return;
+  }
+  const { readThrough, unreadLines } = await import("./client-sheet.ts");
+  const { nextCommand } = await import("./format.ts");
+  const { ttyAsker } = await import("./tty.ts");
+  const asker = ttyAsker();
+  try {
+    const end = await readThrough(lines, { ask: (q) => asker.question(q), print: (row) => console.log(row), size: terminalSize });
+    if (end) for (const line of [...unreadLines(end, send), nextCommand(`gw client sheet ${client}`)]) console.log(line);
+  } finally {
+    asker.close();
+  }
+}
+
+/**
  * After `gw client refresh` re-read the workspace: what a person approved and now reads differently, and only that. A
  * client set up before the sheet existed is told about it once.
  */
 async function sheetSince(f: Factory, cid: string): Promise<void> {
-  const { offerSheetOnce, recordShown, refreshSheet } = await import("../core/client-sheet.ts");
+  const { cutShortSays, offerSheetOnce, recordShown, refreshSheet } = await import("../core/client-sheet.ts");
   const { dim, nextCommand, termWidth } = await import("./format.ts");
-  const { sheet, changes } = await refreshSheet(f, cid);
+  const { sheet, changes, grown } = await refreshSheet(f, cid);
   const unread = [...sheet.gaps, ...sheet.unread].filter((g) => g.why.includes("couldn't read"));
   if (sheet.interrupted) {
-    console.log(wrapHanging(`! An approval by ${sheet.interrupted.by} was cut short on ${sheet.interrupted.at.slice(0, 10)}: some of its lines may be saved, and it isn't on record.`, termWidth()).join("\n"));
+    console.log(wrapHanging(`! ${cutShortSays(sheet.interrupted)}`, termWidth()).join("\n"));
     console.log(nextCommand(`gw client sheet ${cid}`));
   }
   if (!sheet.approved) {
@@ -2039,18 +2080,26 @@ async function sheetSince(f: Factory, cid: string): Promise<void> {
     }
     return;
   }
-  const { approveCommand, changeLines } = await import("./client-sheet.ts");
+  const { changeLines, sinceLines, yesCommand, yesLines } = await import("./client-sheet.ts");
   for (const g of unread) console.log(dim(wrapHanging(`${g.title}: ${g.why}. What was approved stands.`, termWidth()).join("\n")));
-  if (!changes?.length) {
+  if (!changes?.length && !grown.length) {
     console.log(wrapHanging(`Nothing changed on the client's sheet since ${sheet.approved!.by} approved it on ${sheet.approved!.at.slice(0, 10)}.`, termWidth()).join("\n"));
     return;
   }
   recordShown(f, sheet);
-  console.log(`${changes.length} ${changes.length === 1 ? "line" : "lines"} of the client's sheet changed since ${sheet.approved!.by} approved it:`);
-  for (const line of changeLines(changes)) console.log(line);
-  console.log(dim(`Counts that moved aren't listed: gw client sheet ${cid} --all`));
-  console.log(dim(`To fix one while approving, add --correct "${changes[0]!.key}=<what is right>"`));
-  console.log(nextCommand(approveCommand(cid, sheet.hash)));
+  const out: string[] = [];
+  if (changes?.length) {
+    out.push(`${changes.length} ${changes.length === 1 ? "line" : "lines"} of the client's sheet changed since ${sheet.approved!.by} approved it:`);
+    for (const line of sinceLines(sheet, changes)) out.push(line);
+  }
+  if (grown.length) {
+    out.push(wrapHanging(`More records speak against ${grown.length} ${grown.length === 1 ? "line" : "lines"} than when ${sheet.approved!.by} approved ${grown.length === 1 ? "it" : "them"}. Plays go on using ${grown.length === 1 ? "it" : "them"}:`, termWidth()).join("\n"));
+    for (const line of changeLines(grown)) out.push(line);
+  }
+  out.push(dim(`Other counts that moved aren't listed: gw client sheet ${cid} --all`));
+  out.push(dim(`To fix one while approving, add --correct "${(changes?.[0] ?? grown[0])!.key}=<what is right>"`));
+  out.push(...yesLines(f, sheet), nextCommand(yesCommand(sheet)));
+  await printToEnd(cid, out);
 }
 
 async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof needFor>, io: Io, onBranch = false): Promise<number> {
@@ -2185,7 +2234,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     await researchClient(f, cid, { domain: p.str("domain"), model: p.str("model"), skipFunctions: p.bool("skip-functions") });
     const { sheetLines, showSheet } = await import("./client-sheet.ts");
     console.log("");
-    for (const line of sheetLines(await showSheet(f, cid, { again: true }))) console.log(line);
+    await printToEnd(cid, sheetLines(f, await showSheet(f, cid, { again: true })));
     return 0;
   }
   if (sub === "login") {
@@ -2221,10 +2270,13 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       : { command: `gw idea ${cid} "<the user's ask>"`, needsHuman: true, reason: `${cid} is ready for plays; the ask is the user's words` };
     const { describeEntry, fieldMapStatus } = await import("../core/fields.ts");
     const fields = fieldMapStatus(f, cid);
+    const { approvalCutShort, cutShortSays } = await import("../core/client-sheet.ts");
+    const cut = approvalCutShort(f, cid);
     if (io.json) {
       io.emit({
         client: cid,
         ready: r.ready,
+        ...(cut ? { approvalCutShort: cut } : {}),
         fieldMap: {
           mapped: Object.fromEntries(fields.mapped),
           none: fields.none,
@@ -2248,6 +2300,10 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     }
     const left = r.items.filter((i) => i.required && i.state !== "done");
     console.log(r.ready ? `${green("✓")} ${cid} is ready for plays.` : `${cid} isn't ready for plays yet: ${left.length} required ${left.length === 1 ? "step" : "steps"} left.`);
+    if (cut) {
+      console.log(yellow(wrapHanging(`! ${cutShortSays(cut)} To see what holds and approve it:`, termWidth(), "  ").join("\n")));
+      console.log(`  gw client sheet ${cid}`);
+    }
     const mark = { done: green("✓"), pending: yellow("~"), missing: red("✗") } as const;
     const shown = new Set<string>(first?.next ? [first.next] : []);
     for (const required of [true, false]) {
@@ -2304,30 +2360,33 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "sheet") {
-    const { approveCommand, sheetLines, showSheet } = await import("./client-sheet.ts");
+    const { sheetLines, showSheet, yesCommand } = await import("./client-sheet.ts");
     const sheet = await showSheet(f, cid);
     // `approve` is always there: correcting an approved page takes its code as well.
-    if (io.json) io.emit({ ...sheet, approve: approveCommand(cid, sheet.hash), next: sheet.approved?.current ? null : approveCommand(cid, sheet.hash) });
-    else for (const line of sheetLines(sheet, termWidth(), p.bool("all"))) console.log(line);
+    if (io.json) io.emit({ ...sheet, approve: yesCommand(sheet), next: sheet.approved?.current ? null : yesCommand(sheet) });
+    else await printToEnd(cid, sheetLines(f, sheet, termWidth(), p.bool("all")));
     return 0;
   }
   if (sub === "approve") {
     const { approve, approveCommand } = await import("./client-sheet.ts");
+    const { withoutNumbers } = await import("../core/client-sheet.ts");
     const corrections = p.list("correct");
     const vouched = vouchedWords(p, argv.slice(2), { subject: cid });
     const expect = p.str("expect");
     if (!expect) {
       for (const c of corrections) refuseSecrets(c, "This correction", vouched);
-      throw new UsageError(`Approving takes the code of the sheet you read, so nobody approves a line they didn't see. gw client sheet ${cid} prints it.\n${corrections.length ? `Then send your words again: ${approveCommand(cid, "<code>", corrections, vouched?.notASecret, onBranch)}\n` : ""}next: gw client sheet ${cid}`);
+      throw new UsageError(`Approving takes the code of the sheet you read, so nobody approves a line they didn't see. gw client sheet ${cid} prints it.\n${corrections.length ? `Then send your words again: ${approveCommand(cid, "<code>", withoutNumbers(corrections), vouched?.notASecret, onBranch)}\n` : ""}next: gw client sheet ${cid}`);
     }
     const done = await approve(f, cid, { expect, corrections, vouched, branch: onBranch });
     const ok = done.outcome.kind === "approved";
     // The saved correction is committed on its own branch, so the page read with it can only be approved from there.
     if (onBranch && done.outcome.kind === "reread") done.next = `git switch ${(await import("../core/git-branch.ts")).branchNow(f.root)} && ${done.next}`;
     if (io.json) io.emit({ ...done.outcome, next: done.next });
+    else if (ok) for (const line of [...done.lines, nextCommand(done.next)]) console.log(line);
     else {
-      for (const line of done.lines) console.log(line);
-      console.log(nextCommand(done.next));
+      const o = done.outcome;
+      const words = o.kind === "read" ? o.corrections : o.kind === "approved" ? [] : o.kept;
+      await printToEnd(cid, [...done.lines, nextCommand(done.next)], words.length ? approveCommand(cid, "<code>", words, vouched?.notASecret, onBranch) : null);
     }
     return ok ? 0 : 1;
   }
@@ -2597,7 +2656,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     console.log(revoke
       ? r.changed ? `${green("✓")} ${called} counts as a write again in every play of ${cid}.` : `${called} wasn't declared read-only for ${cid}. Nothing changed.`
       : r.changed ? `${green("✓")} ${called} counts as read-only ${holds}${isAddress(r.id) ? ", for a step whose draft fixes GET, this address and its headers." : ", until Clay shows a change to it. A column or a tool that Clay shows to write still counts as a write."}` : `${called} is already declared read-only ${holds}${isAddress(r.id) ? "" : ", as it is now"}.`);
-    if (!revoke) note(`You vouch that ${r.vouch}. ${WRONG_DECLARATION[0]!.toUpperCase()}${WRONG_DECLARATION.slice(1)}.${r.play ? " Clay doesn't show everything it does, so the next play asks again." : ""} To take it back: ${readOnlyCommand(cid, r.id)} --revoke`);
+    if (!revoke) note(`You vouch that ${r.vouch}. ${WRONG_DECLARATION[0]!.toUpperCase()}${WRONG_DECLARATION.slice(1)}. What Gate B says of a draft that is already built comes from its last Build, so this counts there from the next one.${r.play ? " Clay doesn't show everything it does, so the next play asks again." : ""} To take it back: ${readOnlyCommand(cid, r.id)} --revoke`);
     return 0;
   }
   if (sub === "reps") {

@@ -9,7 +9,7 @@ import { nowIso, sha256 } from "./fsutil.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { isAddress, lookupAddress, vouchForAddress } from "./lookup-address.ts";
 import { refuseInStage } from "./questions.ts";
-import { quoteArg } from "./reasons.ts";
+import { oneLine, quoteArg } from "./reasons.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { withClientLock } from "./standards.ts";
 
@@ -285,7 +285,7 @@ export function namesOf(f: Factory, clientId: string): Map<string, string> | nul
 export const WRONG_DECLARATION = "a wrong declaration could let a test send something real";
 
 /** The command that declares one. */
-export const readOnlyCommand = (clientId: string, id: string, play?: string) => `gw client read-only ${clientId} ${isAddress(id) ? quoteArg(id) : id}${play ? ` --play ${play}` : ""}`;
+export const readOnlyCommand = (clientId: string, id: string, play?: string) => `gw client read-only ${clientId} ${/^[\w<>-]+$/.test(id) ? id : quoteArg(oneLine(id))}${play ? ` --play ${play}` : ""}`;
 
 /** Why nothing is declared while Clay can't be read: there is nothing to vouch for. */
 export const noAnswer = (id: string) => new FactoryError(`Clay gave no answer about ${id}, so nobody can say what it does now and nothing was recorded. Run this again in a moment. If it keeps failing, gw doctor checks the client's Clay login`);

@@ -16,7 +16,7 @@ import { stageDef } from "../core/pipeline.ts";
 import { pendingWait } from "../core/wait-out.ts";
 import { owedLines } from "../core/owed.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
-import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
+import { assumedAnswers, changeAssumed, expectFlag, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
 import { clientReadiness } from "../core/readiness.ts";
 import { gateReviewLines, plainText, repsChangedLines } from "../core/review.ts";
 import { Contract, type PlayState } from "../core/schemas.ts";
@@ -93,7 +93,7 @@ function working(f: Factory, play: PlayState, now: number): DetailLine[] {
   const started = [...readEvents(f, play)].reverse().find((e) => e.type === "stage.started" && e.stage === play.stage);
   const attempt = started ? Number((started.data as { attempt?: number }).attempt ?? 1) : null;
   const lines: DetailLine[] = [
-    play.status === "running" ? { text: `◐ ${title} is running. Nothing needed from you.`, tone: "work" } : { text: pendingWait(play) ? play.statusMessage! : `${title} is next. Nothing needed from you.`, tone: "work" },
+    play.status === "running" ? { text: `◐ ${title} is running. Nothing needed from you.`, tone: "work" } : { text: (pendingWait(play) && play.statusMessage) || `${title} is next. Nothing needed from you.`, tone: "work" },
   ];
   if (play.status === "running" && started) lines.push({ text: `${title} · ${ago(now - Date.parse(started.ts))} so far${attempt && attempt > 1 ? ` · attempt ${attempt}` : ""}`, tone: "dim" });
   if (play.attention) lines.push({ text: `! ${play.attention}`, tone: "warn" });
@@ -137,11 +137,11 @@ function questions(f: Factory, play: PlayState, besideInbox: boolean): DetailLin
   const facts = [answered ? `${answered} answered` : null, assumed ? plural(assumed, "assumed answer") : null].filter(Boolean).join(" · ");
   const commands: DetailLine[] = [
     // Two lines, not one with a trailing comment: a long play ref wrapped the comment mid-sentence.
-    { text: `next: gw answer ${ref} --defaults`, tone: "id" },
+    { text: `next: gw answer ${ref} --defaults${expectFlag(f, play)}`, tone: "id" },
     { text: `or one at a time: gw questions ${ref}`, tone: "id" },
   ];
   if (besideInbox) {
-    const change = changeAssumed(play);
+    const change = changeAssumed(f, play);
     return [
       { text: `? ${open.length} question${open.length === 1 ? "" : "s"} waiting, answer at left.`, tone: "warn" },
       ...(facts ? [{ text: facts, tone: "dim" as const }] : []),
