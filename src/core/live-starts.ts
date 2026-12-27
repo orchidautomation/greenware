@@ -1,5 +1,5 @@
 import { type ClayCallResult } from "../clay/clayx.ts";
-import { loadResources } from "../clay/resources.ts";
+import { resourcesNow } from "../clay/answers.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import type { LivePlay } from "./live-plays.ts";
 import { liveReader, readTriggers } from "./live-state.ts";
@@ -240,7 +240,7 @@ export function readStarts(s: Reads, w: Touched): Start[] {
 
 /** The play that made each schedule, from the client's registry. */
 export function scheduleOwners(s: Reads): Map<string, string | null> {
-  const listed = s.attempt("couldn't read which Clay schedules are this play's own", () => loadResources(s.f, s.client)) ?? [];
+  const listed = s.attempt("couldn't read which Clay schedules are this play's own", () => resourcesNow(s.f, s.client)) ?? [];
   return new Map(listed.filter((r) => r.kind === "schedule").map((r) => [r.id, r.play]));
 }
 

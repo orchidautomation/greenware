@@ -142,8 +142,13 @@ export function writeAtomic(path: string, content: string, mode?: number, durabl
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, content, mode === undefined ? undefined : { mode });
-  if (durable) flush(tmp);
-  renameSync(tmp, path);
+  try {
+    if (durable) flush(tmp);
+    renameSync(tmp, path);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
   if (durable) {
     try {
       flush(dirname(path));
