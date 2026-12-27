@@ -27,7 +27,7 @@ const PASSED: ReadonlySet<Outcome | undefined> = new Set(["success", "needs_clar
 
 /**
  * An attempt of this stage ended: when it passed its checks, a stop on a failed one is settled, also where what the stage
- * found then sends the play back to Build. A stop on what it found (a spent loop budget) stays: finding it again is the same stop.
+ * found then sends the play back to Build. A stop after that (a spent loop budget, gw's own error) stays: it can come back the same way.
  */
 export function attemptEnded(play: PlayState, outcome: Outcome): Pick<PlayState, "startedAgain"> {
   return { startedAgain: PASSED.has(outcome) ? play.startedAgain?.filter((x) => x.stage !== play.stage || x.passed) : play.startedAgain };
@@ -37,18 +37,18 @@ export function attemptEnded(play: PlayState, outcome: Outcome): Pick<PlayState,
 export function startedAgain(before: PlayState, by: StartedBy): Pick<PlayState, "startedAgain"> {
   const key = stopKey(before);
   if (!key) return { startedAgain: before.startedAgain };
-  const last = before.startedAgain?.find((x) => x.stage === before.stage);
+  const again = before.startedAgain?.find((x) => x.stage === before.stage && x.key === key);
   const others = (before.startedAgain ?? []).filter((x) => x.stage !== before.stage);
   const attempt = before.attempts.at(-1);
-  const passed = before.status === "manual" && attempt?.stage === before.stage && PASSED.has(attempt.outcome);
-  return { startedAgain: [...others, { stage: before.stage, key, by, times: last?.key === key ? last.times + 1 : 1, ...(passed ? { passed } : {}) }] };
+  const passed = attempt?.stage === before.stage && PASSED.has(attempt.outcome);
+  return { startedAgain: [...others, { stage: before.stage, key, by, times: again ? again.times + 1 : 1, ...(passed ? { passed } : {}), ...(by === "gw reopen" || again?.reopened ? { reopened: true } : {}) }] };
 }
 
-/** How often in a row the play has stopped here the same way, and what started it last; null the first time. */
-export function sameStop(play: PlayState): { by: StartedBy; times: number } | null {
+/** How often in a row the play has stopped here the same way, what started it last, and whether a reopening was among them; null the first time. */
+export function sameStop(play: PlayState): { by: StartedBy; times: number; reopened: boolean } | null {
   const key = stopKey(play);
   const last = key ? play.startedAgain?.find((x) => x.stage === play.stage && x.key === key) : undefined;
-  return last ? { by: last.by, times: last.times + 1 } : null;
+  return last ? { by: last.by, times: last.times + 1, reopened: last.reopened ?? false } : null;
 }
 
 const COMMENT = / --comment (?:'[^']*'|"[^"<]*")/;
@@ -82,8 +82,8 @@ export function notAgain(play: PlayState, n: Next): Next {
   const others = (n.alternatives ?? []).filter((a) => a.action !== "logs");
   const stop: Next = { action: "stop", command: `gw stop ${ref} --comment "<why>"`, needsHuman: true, reason: "to leave it here; gw retry resumes it" };
   // A reopening with words gw wrote: the same words get the same plan. Where a retry is refused, the step has none to offer.
-  // After a retry, nobody has tried that reopening yet: it stays the step.
-  if (same.by === "gw reopen" && n.action === "reopen" && COMMENT.test(n.command!)) {
+  // While nobody has tried a reopening at this stop, only retries, it stays the step.
+  if (same.reopened && n.action === "reopen" && COMMENT.test(n.command!)) {
     const reopen = reopening(play, / --gate B\b/.test(n.command!) ? "B" : "A");
     const asBefore: Next = { ...reopen, command: n.command, reason: "the same, with the words gw wrote for it" };
     return { ...n, ...logs, reason: `${said}, ${likely}. ${n.reason}`, alternatives: [...others, reopen, asBefore, stop] };

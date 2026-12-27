@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
 import { type Next, nextStep } from "../src/core/next.ts";
-import { createPlay, loadPlay, type PlayRef, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
@@ -111,17 +111,19 @@ test("a reopening that leads back to the same Build stop asks for other words th
   expect(again.alternatives![0]!.reason).toBe(PRICE);
 });
 
-/** The play stopped at a stage after Gate A on these errors, twice in a row. */
-function stoppedTwice(ref: PlayRef, stage: "build" | "verify" | "audit", errors: string[]): Next {
-  const stop = () => {
-    const play = loadPlay(t.f, ref);
-    const attempt = { ...play.attempts.at(-1)!, stage, outcome: "flawed" as const, errors };
-    savePlay(t.f, { ...play, stage, status: "manual", statusMessage: `failed validation 2 times: ${errors[0]}`, attempts: [...play.attempts.filter((a) => a.stage !== stage), attempt] });
-  };
-  stop();
-  resetForRetry(t.f, ref);
-  stop();
+/** The play stopped at a stage after Gate A on these errors. */
+function stopAt(ref: PlayRef, stage: "build" | "verify" | "audit", errors: string[]): Next {
+  const play = loadPlay(t.f, ref);
+  const attempt = { ...play.attempts.at(-1)!, stage, outcome: "flawed" as const, errors };
+  savePlay(t.f, { ...play, stage, status: "manual", statusMessage: `failed validation 2 times: ${errors[0]}`, attempts: [...play.attempts.filter((a) => a.stage !== stage), attempt] });
   return next(ref);
+}
+
+/** The same, twice in a row. */
+function stoppedTwice(...stop: Parameters<typeof stopAt>): Next {
+  stopAt(...stop);
+  resetForRetry(t.f, stop[0]);
+  return stopAt(...stop);
 }
 
 test("after Gate A: the errors, then the retry, then reopening Gate A with its price, where another plan could help", async () => {
@@ -212,13 +214,29 @@ test("a spent loop budget found again is the same stop, though Audit's own outpu
   expect(SAME.exec(next(ref).reason)?.[1]).toBe("2");
 });
 
-test("a reopening gw asked for stays the step after a retry, which didn't try it", async () => {
-  const ref = await start(new ScriptedRunner("lookalikes"));
+test("a reopening gw asked for stays the step until it was tried, also when a retry comes after it", async () => {
+  const runner = new ScriptedRunner("lookalikes");
+  const ref = await start(runner);
   approveShown(t.f, ref);
-  const n = stoppedTwice(ref, "build", ['"Send" goes to nobody the plan names. To change the plan, a person runs: gw reopen acme/p --gate A']);
+  const errors = ['"Send" goes to nobody the plan names. To change the plan, a person runs: gw reopen acme/p --gate A'];
+  const n = stoppedTwice(ref, "build", errors);
   expect(n.command).toStartWith("gw reopen acme/p --gate A --comment ");
   expect([n.command!.includes("<"), SAME.exec(n.reason)?.[1]]).toEqual([false, "2"]);
   expect(others(n)).toContain("gw retry acme/p");
+
+  // Tried, and back at the same stop: the errors lead, and still do after another plain retry.
+  reopenGate(t.f, ref, { gate: "A", comment: "Send it to the account's own rep" });
+  await advance(t.f, ref, { runner });
+  approveShown(t.f, ref);
+  const tried = stopAt(ref, "build", errors);
+  resetForRetry(t.f, ref);
+  const later = stopAt(ref, "build", errors);
+  expect([tried, later].map((x) => [x.command, SAME.exec(x.reason)?.[1]])).toEqual([["gw logs acme/p --errors", "3"], ["gw logs acme/p --errors", "4"]]);
+  expect(others(later)).toEqual(expect.arrayContaining(["gw retry acme/p", n.command]));
+
+  // Another stop is a new one, where no reopening was tried.
+  const other = stoppedTwice(ref, "build", ["Another cause. To change the plan, a person runs: gw reopen acme/p --gate A"]);
+  expect(other.command).toBe(n.command);
 });
 
 test("the price of reopening names the person's gw accept rulings, when there are any", async () => {
@@ -235,4 +253,32 @@ test("the price of reopening names the person's gw accept rulings, when there ar
   reopenGate(t.f, ref, { gate: "A", comment: "Leave out the companies the AEs already work" });
   const reopened = loadPlay(t.f, ref);
   expect([reopened.accepted, reopened.fixed]).toEqual([undefined, undefined]);
+});
+
+test("gw's own error after a passing audit, met again by a retry, is the same stop", async () => {
+  // Audit's findings go to feedback/, where a file is in the way.
+  const sample = auditing(() => FOUND);
+  const runner: Runner = {
+    name: "in the way",
+    runStage: async (ctx) => {
+      const r = await sample.runStage(ctx);
+      const folder = join(ctx.dir, "feedback");
+      if (ctx.stage === "audit") {
+        rmSync(folder, { recursive: true, force: true });
+        writeFileSync(folder, "");
+      }
+      return r;
+    },
+  };
+  const ref = await start(runner);
+  approveShown(t.f, ref);
+  await advance(t.f, ref, { runner, maxSteps: 20 });
+  const stopped = loadPlay(t.f, ref);
+  expect([stopped.status, stopped.statusMessage, stopped.attempts.at(-1)]).toMatchObject(["blocked", expect.stringContaining("Audit stopped on an engine error: "), { stage: "audit", outcome: "success" }]);
+  // The person clears the way, and it is blocked again.
+  rmSync(join(playDir(t.f, ref), "feedback"));
+  resetForRetry(t.f, ref);
+  await advance(t.f, ref, { runner, maxSteps: 20 });
+  expect(loadPlay(t.f, ref).statusMessage).toBe(stopped.statusMessage);
+  expect(next(ref)).toMatchObject({ needsHuman: true, reason: expect.stringContaining("(2 times now)") });
 });
