@@ -7,7 +7,7 @@
  * What counts Clay's records comes in as a `Reader`, so everything here is rules. The second half says which of these a
  * plan applies: Research, Plan and Gate A ask the same function.
  */
-import { conjuncts, covers, disjuncts, exclusionOf, filterKey, holdsEverything, markOf, refuses, ROLE_TITLES, type Role, whose, windowMismatch } from "./audience-roles.ts";
+import { conjuncts, covers, disjuncts, exclusionOf, filterKey, holdsEverything, markOf, readFilter, refuses, ROLE_TITLES, type Role, wasSaid, whose, windowMismatch } from "./audience-roles.ts";
 import { FactoryError } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { hideFilter } from "./kept-filter.ts";
@@ -244,7 +244,7 @@ function keptAs(reader: Reader, prior: AudienceMapEntry, fresh: AudienceMapEntry
       const live = c.source.kind === "audience" ? now(cutId(c)) : null;
       if (!live || holdsEverything(live.filter) || filterKey(live.filter) === filterKey(c.filter)) continue;
       if (isRefused(takes, live)) unsure.push(unusable(live));
-      else next.push({ cut: live, new: `its filter changed: it was ${c.says}` });
+      else next.push({ cut: live, new: `its filter changed${wasSaid(c.says, live.says)}` });
     } else if (c.source.kind === "filter") {
       next.push({ ...p, cut: { ...c, count: reader.count(c.entityType, c.filter), countedAt: nowIso() } });
     } else keep(p, now(cutId(c)));
@@ -254,7 +254,7 @@ function keptAs(reader: Reader, prior: AudienceMapEntry, fresh: AudienceMapEntry
     const live = c.was && !next.some((x) => cutId(x.cut) === c.was) && !prior.dropped?.some((d) => d.id === c.was) ? now(c.was) : null;
     if (!live || holdsEverything(live.filter) || filterKey(live.filter) === filterKey(c.filter)) continue;
     if (isRefused(takes, live)) unsure.push(unusable(live));
-    else next.push({ cut: live, new: `its filter changed: it was ${c.says}` });
+    else next.push({ cut: live, new: `its filter changed${wasSaid(c.says, live.says)}` });
   }
   function keep(p: Held, live: AudienceMapCut | null | undefined): void {
     const c = p.cut;
@@ -268,7 +268,7 @@ function keptAs(reader: Reader, prior: AudienceMapEntry, fresh: AudienceMapEntry
       const was = c.source.name;
       const name = live.source.kind === "audience" ? live.source.name : was;
       const marked = name !== was && markOf(name) ? `it was called ${quoted(was)} when it was agreed` : undefined;
-      const changed = filterKey(live.filter) !== filterKey(c.filter) ? `its filter changed: it was ${c.says}` : undefined;
+      const changed = filterKey(live.filter) !== filterKey(c.filter) ? `its filter changed${wasSaid(c.says, live.says)}` : undefined;
       if (changed && !p.new) next.push({ cut: old(c, quoted(was), "its filter changed since") });
       if (isRefused(takes, live)) unsure.push(unusable(live));
       else next.push({ cut: live, ...(p.doubt ? { doubt: p.doubt } : {}), ...(p.new || changed || marked ? { new: changed ?? marked ?? p.new } : {}) });
@@ -386,7 +386,7 @@ function on(p: AudienceMapPart): string {
   return c.source.kind === "audience" ? `in ${quoted(c.source.name)}, ${whose(c.says)}${odd ? ` (${odd})` : ""}` : c.source.kind === "filter" ? `where ${c.says}` : c.says;
 }
 export const sameEmailSays = (e: AudienceMapEntry): string =>
-  e.sameEmail ? (e.sameEmail.count === null ? "Too many to check for a second record with the same email." : e.sameEmail.count ? `${records(e.sameEmail.count, "people")} more share${e.sameEmail.count === 1 ? "s" : ""} an email with somebody on these lists (${e.sameEmail.names.join(", ")}${e.sameEmail.count > e.sameEmail.names.length ? ", …" : ""}); Greenware can't leave them out by itself.` : "") : "";
+  e.sameEmail ? (e.sameEmail.count === null ? "Too many to check for a second record with the same email." : e.sameEmail.count ? `${records(e.sameEmail.count, "people")} more share${e.sameEmail.count === 1 ? "s" : ""} an email with somebody on these lists${e.sameEmail.names.length ? ` (${e.sameEmail.names.join(", ")}${e.sameEmail.count > e.sameEmail.names.length ? ", …" : ""})` : ""}; Greenware can't leave them out by itself.` : "") : "";
 
 /** The lists and fields a person has yet to say something of: one they added is told. */
 export const unreadOf = (e: AudienceMapEntry): AudienceMapUnsure[] => (e.unsure ?? []).filter((u) => !e.parts?.some((p) => cutId(p.cut) === u.id));
@@ -620,11 +620,17 @@ export function owedExclusions(map: AudienceMap | null, applied: Applied): Debt[
   return notApplied(map, applied).filter((d) => !d.why && (d.entry.state === "confirmed" || exclusionOf(d.entry.key) === "never_contact" || always.has(d.entry.key)) && d.missing.some((p) => p.cut.source.kind !== "table"));
 }
 
-export const howMany = (d: Debt): string => (d.people === null ? list(d.missing.map((p) => `${p.cut.count === null ? "the people" : records(p.cut.count, d.entry.entityType)} on ${labelOf(p.cut)}`)) : records(d.people, d.entry.entityType));
+export const howMany = (d: Debt, called: (c: AudienceMapCut) => string = labelOf): string => (d.people === null ? list(d.missing.map((p) => `${p.cut.count === null ? "the people" : records(p.cut.count, d.entry.entityType)} on ${called(p.cut)}`)) : records(d.people, d.entry.entityType));
 export const titleOf = (e: AudienceMapEntry): string => (ROLE_TITLES[exclusionOf(e.key) as Role] ?? e.title).toLowerCase();
 
-/** A play keeps its errors in files git takes, so a filter that names people is said by where it stands. */
-const filterSaid = (filter: unknown, e: AudienceMapEntry) => (hideFilter(filter, null, exclusionOf(e.key) === "never_contact") === filter ? `the filter ${JSON.stringify(filter)}` : `the filter that the client's audience-map.md has under \`${e.key}\``);
+/** What a list is called in a file git takes: a filter by its fields and how they are compared, without the values. */
+function namedInGit(c: AudienceMapCut): string {
+  if (c.source.kind !== "filter") return labelOf(c);
+  if (c.filter === undefined || savedIn(c.filter).length) return "a filter of the map";
+  return readFilter(hideFilter(c.filter, null, true), c.entityType, { name: (owner, id) => c.uses?.[`${owner}.${id}`] ?? null, concept: () => null }).says;
+}
+/** A play keeps its errors in files git takes, so a filter that compares with a value is said by where it stands. */
+const filterSaid = (filter: unknown, e: AudienceMapEntry) => (hideFilter(filter, null, true) === filter ? `the filter ${JSON.stringify(filter)}` : `the filter that the client's audience-map.md has under \`${e.key}\``);
 /** One plain fix per exclusion. */
 export function debtError(d: Debt, where: "research" | "plan" | "data plan"): string {
   const { entry, missing } = d;
@@ -641,6 +647,6 @@ export function debtError(d: Debt, where: "research" | "plan" | "data plan"): st
     : ['plan.md "## Audiences"', names.length ? `add a suppression row for ${by}` : where === "data plan" ? `this plan's rows are no audiences, so check ${by} on each record before anything reaches it` : saved.length ? `add an existing suppression row for ${list(saved.map(labelOf))}` : `add a new suppression row, and its prereqs.json audience (role "suppression", ${entry.entityType}) with its count query and ${by}`, "prereqs.json"];
   const alone = `for ${audiences} ${where === "research" ? `a role of its own, whose chosen audience is that one and whose target is ${large.map((p) => savedIn(p.cut.filter).map(namedBy).join(" or ")).join(", ")}` : where === "data plan" ? "check that audience on each record" : "an existing suppression row"}`;
   const fix = !large.length || (saved.length && where === "plan") ? how : by ? `${how}, and ${alone}` : `add ${alone}`;
-  const says = d.today ? `leaves out ${entry.key} only by the values ${list(d.today)} has today, so whoever gets one added later is contacted` : `doesn't leave out ${entry.key} (${titleOf(entry)}: ${howMany(d)}), which the client's audience map says every play leaves out`;
+  const says = d.today ? `leaves out ${entry.key} only by the values ${list(d.today)} has today, so whoever gets one added later is contacted` : `doesn't leave out ${entry.key} (${titleOf(entry)}: ${howMany(d, namedInGit)}), which the client's audience map says every play leaves out`;
   return `${file} ${says}: ${fix}. If this play may reach them${where === "data plan" ? ", or which node checks them" : ""}, say ${where === "data plan" ? "so" : "why"} in ${reason}: "leftIn": [{"entry":"${entry.key}","why":"…"}]`;
 }

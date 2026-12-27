@@ -28,8 +28,7 @@ import { BuildRecord, BlockedReport, Breakdown, type Outcome, type PlayEvent, ty
 import { stampBriefs } from "./briefs.ts";
 import { planListsMissing, refreshListCode } from "./suppression.ts";
 import { audienceResolutionInputs, markedPlanErrors, validateStage } from "./validate.ts";
-import { hiddenWords } from "./audience-map-hidden.ts";
-import { audienceMapWarnings, recheckAudienceMap } from "./audience-map.ts";
+import { audienceMapNote, audienceMapWarnings, recheckAudienceMap } from "./audience-map.ts";
 import { lostRecipes } from "./audience-recipes.ts";
 import { AUDIENCES_FILE, completeAudienceResolution, TARGETS_FILE, takeBackAudienceResolution, validateAudienceResolution, wholeTargets } from "./audience-resolution.ts";
 import {
@@ -1600,8 +1599,9 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (play.stage === "research" && !recheck) {
     // Research starts from the audience map, so what changed since a person agreed it is flagged first (ORCHID-746).
     const map = await recheckAudienceMap(f, play.client);
-    const warnings = map ? audienceMapWarnings(map) : [];
-    if (warnings.length) appendEvent(f, ref, "note", { audienceMap: hiddenWords(map!, warnings) }, play.stage);
+    const warnings = map ? audienceMapWarnings(map).length : 0;
+    // git takes the log, and a warning can name whoever opted out: Gate A shows them.
+    if (warnings) appendEvent(f, ref, "note", { audienceMap: audienceMapNote(warnings, play.client) }, play.stage);
   }
   // Read before the copy its agent reads, so a decision that lands in between is named at the gate, never missed.
   const decided = decidedAtStart(f, play, recheck !== undefined);

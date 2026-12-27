@@ -102,7 +102,7 @@ describe("a saved audience the plan changes", () => {
     decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     await advance(t.f, ref, { runner: scripted });
     const published = readFileSync(join(playDir(t.f, ref), "published.json"), "utf8");
-    expect(published).toContain("[hidden-by-greenware: 1 opt-out value");
+    expect(published).toContain("[hidden-by-greenware: 1 value");
     expect(committedWith(STOP)).toEqual([]);
     expect(JSON.stringify(publishedApplies(playDir(t.f, ref), savedNow(t.f, "acme")))).toContain(STOP);
   });

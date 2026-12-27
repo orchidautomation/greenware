@@ -548,7 +548,7 @@ test("a play's Research reads the map again first, and can't choose what it sets
   expect(play.stage).toBe("research");
   expect(play.attempts.filter((a) => a.stage === "research").at(-1)!.errors.join()).toContain('audseg_closedwon45d ("Closed-won last 45d") is set aside in the client\'s audience map: its filter is empty');
   expect(entry(f, "recent_wins").cut!.countedAt! > read).toBe(true);
-  expect(readEvents(f, ref).filter((e) => e.type === "note" && e.data.audienceMap).map((e) => e.data.audienceMap)[0]).toEqual([expect.stringContaining("Opt-outs aren't settled")]);
+  expect(readEvents(f, ref).filter((e) => e.type === "note" && e.data.audienceMap).map((e) => e.data.audienceMap)[0]).toBe("1 thing to look at before this play reaches anybody: Gate A names it, and so does gw client audience map acme");
 });
 
 test("what isn't known ends in a command with the real ids to choose from, and a blank pasted back is refused", async () => {

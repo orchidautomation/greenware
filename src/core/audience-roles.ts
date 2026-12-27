@@ -9,6 +9,7 @@ import { normalizeDates } from "./audience-filter.ts";
 import { conceptAliases } from "./fields.ts";
 import { sha256 } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
+import { keptSays } from "./kept-filter.ts";
 import { bareSaved, isSaved, LARGE_FILTER, savedIn } from "./large-filter.ts";
 import { saysOptOut, spaced } from "./opt-out-words.ts";
 import { oneLine } from "./reasons.ts";
@@ -255,6 +256,9 @@ export const PICKED = "a list of ";
 /** Whom a cut holds, behind its size or its name. */
 export const whose = (says: string): string => (says.startsWith(PICKED) ? says : `where ${says}`);
 
+/** What a changed filter was, behind "its filter changed". Two that read the same differ in what their words leave out, so those would say nothing. */
+export const wasSaid = (was: string | undefined, is: string | undefined): string => (was !== is ? `: it was ${was ?? "unreadable"}` : is?.startsWith(PICKED) ? ", and names other records than it did" : ", though not in how it reads here");
+
 /** A condition as a person would say it. One it has no words for is shown as Clay stores it, so nothing is hidden. */
 export function inWords(n: Node, entity: string, names: FieldNames): string {
   if (isSaved(n)) return n.says;
@@ -278,6 +282,8 @@ export function inWords(n: Node, entity: string, names: FieldNames): string {
   if (!said || !id || (n.type !== undefined && n.type !== "BinOp")) return canonical(n);
   const plain = YES_NO.test(names.type?.(owner, id) ?? "") ? yesNoOf(n, op) : null;
   if (plain) return `${deal ? DEAL : ""}${name} ${plain}`;
+  const hidden = keptSays(n.values ?? n.value);
+  if (hidden) return `${deal ? DEAL : ""}${name} ${n.timeUnit === undefined ? `${said} ${hidden}` : `${said} number of ${String(n.timeUnit).replace(/s$/, "")}s kept on this machine`}`;
   const window = n.timeUnit === undefined ? "" : ` ${String(n.timeUnit).replace(/s$/, "")}${Number(n.value) === 1 ? "" : "s"}`;
   const raw = n.values ?? n.value;
   if (raw === null && (op === "Equal" || op === "NotEqual")) return `${deal ? DEAL : ""}${name} ${op === "Equal" ? "is" : "isn't"} empty`;

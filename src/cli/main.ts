@@ -61,8 +61,6 @@ import { awaitsClayLogin, diedLongAgo, goesOnByItself, longDead, loginWait, pend
 import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, soundStep, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, otherWordCommand, removesClient, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
-import { hiddenData } from "../core/audience-map-hidden.ts";
-import { loadAudienceMap } from "../core/audience-map.ts";
 import { gwClay, shownAnswer } from "./gw-clay.ts";
 import { classify as classifyClayCommand } from "../clay/classes.ts";
 import { clayx } from "../clay/clayx.ts";
@@ -2054,14 +2052,7 @@ async function main(argv: string[], io: Io): Promise<number> {
     case "logs": {
       const ref = existingPlay(f, need(p.positional[0], "play"));
       const n = p.int("n") ?? 40;
-      // An older play's log can quote the opt-outs its client's audience map holds (ORCHID-746).
-      let map: ReturnType<typeof loadAudienceMap> = null;
-      try {
-        map = loadAudienceMap(f, ref.client);
-      } catch {
-        // `gw client audience map` says what is wrong with it.
-      }
-      const events = readEvents(f, ref).filter((e) => !p.bool("errors") || isErrorEvent(e)).slice(-n).map((e) => (map ? { ...e, data: hiddenData(map, e.data) } : e));
+      const events = readEvents(f, ref).filter((e) => !p.bool("errors") || isErrorEvent(e)).slice(-n);
       // --json is JSONL: one whole event per line, long fields capped rather than the line cut.
       if (io.json) {
         for (const e of events) io.emit(logEventJson(e));

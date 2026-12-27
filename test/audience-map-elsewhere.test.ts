@@ -1,6 +1,6 @@
 /** The audience map of another Clay workspace is never this client's, and people without a company are never left out of a count in silence (ORCHID-746). */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { audienceMapCommand } from "../src/cli/audience-map.ts";
 import { audienceMapNotes, audiencesPart as part, loadAudienceMap, mapElsewhere, recheckAudienceMap } from "../src/core/audience-map.ts";
@@ -70,12 +70,49 @@ test("values that a stopped reading kept are used only for the workspace they ca
     Bun.spawnSync(["rm", mapFile(f)]);
     const kept = join(f.root, ".greenware/audience-reads/acme.json");
     Bun.spawnSync(["mkdir", "-p", join(f.root, ".greenware/audience-reads")]);
-    writeFileSync(kept, JSON.stringify({ at: new Date().toISOString(), workspace, reads: [[asked.split(" "), { data: [{ value: "calm", count: 30 }] }]] }));
+    writeFileSync(kept, JSON.stringify({ at: new Date().toISOString(), workspace, reads: [[asked.split(" "), { data: [{ value: "calm", count: 30 }] }, new Date().toISOString()]] }));
     const from = clay.calls().length;
     await part.collect(f, loadClient(f, "acme"));
     return clay.calls().slice(from).filter((c) => c === asked).length;
   };
   expect([await run("ws_demo"), await run("ws_other")]).toEqual([0, 1]);
+});
+
+test("a first reading goes on only from values at most 10 minutes old, shows when the oldest was read, and reads them again before a yes counts", async () => {
+  const w = messyWorkspace();
+  w.fields.companies!.push({ id: "audf_mood", name: "Mood", dataType: "text" });
+  const { f, clay } = await read(w);
+  const asked = clay.calls().find((c) => c.startsWith("audiences fields list-values audf_mood"))!;
+  const file = join(f.root, ".greenware/audience-reads/acme.json");
+  const times = (from: number) => clay.calls().slice(from).filter((c) => c === asked).length;
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  /** A first reading after one that was stopped, which had read this field that long ago. */
+  const goesOn = async (at: string) => {
+    rmSync(mapFile(f));
+    mkdirSync(join(f.root, ".greenware/audience-reads"), { recursive: true });
+    writeFileSync(file, JSON.stringify({ workspace: "ws_demo", reads: [[asked.split(" "), { data: [{ value: "calm", count: 30 }] }, at]] }));
+    const from = clay.calls().length;
+    await part.collect(f, loadClient(f, "acme"));
+    return times(from);
+  };
+  const ref = createPlay(f, "acme", "write to people", { id: "p-01" });
+  const dates = () => [part.section(f, "acme")!.facts.find((x) => x.key === "read_at")!.says, ...(["A", "B"] as const).map((gate) => gateReviewLines(f, { ...loadPlay(f, ref), deliverable: "workflow" }, gate).find((l) => l.text.includes("read from Clay on") || l.text.includes("Clay was read for it on"))!.text)];
+  expect(await goesOn(ago(11))).toBe(1);
+  // From the future is no age at all.
+  expect(await goesOn(ago(-60))).toBe(1);
+  const at = ago(9);
+  expect(await goesOn(at)).toBe(0);
+  expect(loadAudienceMap(f, "acme")!.oldest).toBe(at);
+  for (const said of dates()) expect(said).toContain(`The oldest part of it was read from Clay on ${at.slice(0, 16).replace("T", " at ")} UTC`);
+  const from = clay.calls().length;
+  const yes = () => part.accept(f, "acme", { expect: part.section(f, "acme")!.hash }, "dana");
+  // Nobody has that value now, so the yes was for something else.
+  expect(yes).toThrow('You read: "Mood": "calm" (30).');
+  expect(times(from)).toBe(1);
+  expect(loadAudienceMap(f, "acme")!.entries.some((e) => e.state === "confirmed")).toBe(false);
+  yes();
+  expect(loadAudienceMap(f, "acme")!.entries.some((e) => e.state === "confirmed")).toBe(true);
+  expect(loadAudienceMap(f, "acme")!.resumed).toBeUndefined();
 });
 
 const lists = [aud("notvip", "Not at a VIP", and(company("audf_kind", "NotEqual", "VIP")), "people"), aud("vip", "At a VIP", and(company("audf_kind", "Equal", "VIP")), "people")];
@@ -90,7 +127,9 @@ test("a list of people that asks what their company isn't says how many have no 
   const { f, clay } = await read(linked(3));
   expect(says(f)).toBe('3 people have no company in Clay. This list asks what somebody\'s company isn\'t, and never holds or counts somebody without one: "Not at a VIP".');
   expect(audienceMapNotes(loadAudienceMap(f, "acme")!)).toContain(says(f)!);
-  expect(readFileSync(join(f.root, "clients/acme/audience-map.md"), "utf8")).toContain("3 people have no company in Clay");
+  const ref = createPlay(f, "acme", "write to people", { id: "p-01" });
+  prepareStageContext(f, loadPlay(f, ref));
+  expect(readFileSync(join(playDir(f, ref), ".greenware/context/client/audience-map.md"), "utf8")).toContain("3 people have no company in Clay");
   // A yes for what was read stands, and says it still.
   part.accept(f, "acme", { expect: part.section(f, "acme")!.hash }, "dana");
   expect(says(f)).toContain("3 people have no company");

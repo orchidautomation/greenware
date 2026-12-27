@@ -24,22 +24,51 @@ const isPerson = (v: string) => hidePeople(v) !== v;
 const words = (v: unknown): string => (typeof v === "string" ? v.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ") : Array.isArray(v) ? v.map(words).join(" ") : "");
 
 const valuesOf = (value: unknown): string[] =>
-  (Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === "string" && v.trim().length > 0).flatMap((v) => (/[,;\n]/.test(v) ? v.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean) : [v.trim()]));
+  (Array.isArray(value) ? value : [value]).map((v) => (typeof v === "number" ? String(v) : v)).filter((v): v is string => typeof v === "string" && v.trim().length > 0).flatMap((v) => (/[,;\n]/.test(v) ? v.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean) : [v.trim()]));
 
 function conditionOf(n: Record<string, unknown>): { negated: boolean; field: string } {
   const operator = [n.operator, n.op].find((o): o is string => typeof o === "string") ?? "";
   return { negated: LEAVES_OUT.test(operator) && !NOT_VALUES.test(operator), field: [n.key, n.field, n.fieldName, n.column, n.dataPath].map(words).join(" ") };
 }
 
+/** What a filter is made of (`clay audiences create --help`), and what names a saved audience in place of its filter. Any other text or number in one could be a value. */
+const BUILT_OF = new Set(["type", "operator", "op", "combinationMode", "dataPath", "rawPathPrefix", "groupByPath", "key", "field", "fieldName", "fieldId", "column", "subFieldKey", "timeUnit", "companyRole", "entityType", "id", "audience", "hash"]);
+
+/** One that is hidden already, and nothing else: a value that only holds such a mark is still a value. */
+const HIDDEN = /^\[hidden-by-greenware: [\w ,-]+\]$/;
+/** `[…: 3 values, 81c0…]` in place of whatever a condition compares with. "Is empty" is asked with null, which is no value. */
+function hideEvery(value: unknown, root: string | null): unknown {
+  const all = Array.isArray(value) ? value : [value];
+  if (value === null || value === undefined || !all.length || all.every((v) => typeof v === "string" && HIDDEN.test(v))) return value;
+  const hash = root === null ? null : keyedHash(root, canonical(value));
+  const mark = marker(`${all.length} ${all.length === 1 ? "value" : "values"}`, hash ? hash.slice(0, 16) : "");
+  return Array.isArray(value) ? [mark] : mark;
+}
+/** How many values stand hidden in one, in words; null when none is. */
+export function keptSays(value: unknown): string | null {
+  const text = [value].flat()[0];
+  if (typeof text !== "string" || !holdsMarker(text)) return null;
+  const n = Number(/: (\d{1,9}) /.exec(text)?.[1] ?? 1);
+  return n === 1 ? "a value kept on this machine" : `${n.toLocaleString("en-US")} values kept on this machine`;
+}
+
+const VERBS: Record<string, string> = { Equal: "equals", NotEqual: "doesn't equal", Contain: "contains", NotContain: "doesn't contain", ContainAny: "contains any of" };
+/** A comparison whose value stands hidden, in words: `equals a value kept on this machine`. Null for any other. */
+export function hiddenSays(operator: unknown, value: unknown): string | null {
+  const kept = keptSays(value);
+  return kept && `${VERBS[String(operator)] ?? words(String(operator)).toLowerCase()} ${kept}`;
+}
+
 /** The values of one condition, hidden when they are people or companies; the same value otherwise. */
 function hideValues(value: unknown, leavesOut: boolean, field: string, root: string | null, every = false): unknown {
+  if (every) return hideEvery(value, root);
   const all = valuesOf(value);
   if (!all.length || all.every((v) => holdsMarker(v))) return value;
   const people = all.filter(isPerson).length;
   const who = all.some((v) => ADDRESS.test(v));
-  const hide = every || people > 0 || (leavesOut ? who || WHO.test(field) || all.length >= 3 : who && all.length >= A_LIST);
+  const hide = people > 0 || (leavesOut ? who || WHO.test(field) || all.length >= 3 : who && all.length >= A_LIST);
   if (!hide) return value;
-  const kind = leavesOut || every ? "opt-out value" : people ? "contact" : "company";
+  const kind = leavesOut ? "opt-out value" : people ? "contact" : "company";
   const said = `${all.length} ${all.length === 1 ? kind : kind === "company" ? "companies" : `${kind}s`}`;
   const hash = root === null ? null : keyedHash(root, canonical(value));
   const mark = marker(said, hash ? hash.slice(0, 16) : "");
@@ -48,7 +77,7 @@ function hideValues(value: unknown, leavesOut: boolean, field: string, root: str
 
 /**
  * A filter AST with its opt-out values, contacts and keys hidden, each list by its count and keyed hash. The same object when it holds none.
- * `every`: the whole filter says who is left out, so each text it compares with is an opt-out value, whatever the operator (ORCHID-746).
+ * `every`: no value of it stays, of any field and any kind: text, numbers, dates, yes and no (ORCHID-746).
  */
 export function hideFilter<T>(filter: T, root: string | null = null, every = false): T {
   const visit = (node: unknown, leavesOut: boolean): unknown => {
@@ -60,23 +89,13 @@ export function hideFilter<T>(filter: T, root: string | null = null, every = fal
     const n = node as Record<string, unknown>;
     const { negated, field } = conditionOf(n);
     const out = leavesOut || negated;
-    const next = Object.fromEntries(Object.entries(n).map(([k, v]) => [k, k === "value" || k === "values" ? (v && typeof v === "object" && !Array.isArray(v) ? visit(v, out) : hideValues(v, out, field, root, every)) : visit(v, out)]));
+    const next = Object.fromEntries(Object.entries(n).map(([k, v]) => {
+      if (k === "value" || k === "values") return [k, !every && v && typeof v === "object" && !Array.isArray(v) ? visit(v, out) : hideValues(v, out, field, root, every)];
+      return [k, every && !BUILT_OF.has(k) && (typeof v !== "object" || Array.isArray(v) && v.every((x) => typeof x !== "object")) ? hideEvery(v, root) : visit(v, out)];
+    }));
     return Object.entries(next).every(([k, v]) => v === n[k]) ? node : next;
   };
-  return visit(hideClay(filter), false) as T;
-}
-
-/** The texts `hideFilter` takes out of a filter, for the words written about it. */
-export function hiddenIn(filter: unknown, every = false): string[] {
-  const texts = (x: unknown): string[] => (Array.isArray(x) ? x.flatMap(texts) : typeof x === "string" ? [x] : []);
-  const walk = (raw: unknown, shown: unknown): string[] => {
-    if (raw === shown || !raw || typeof raw !== "object") return [];
-    return Object.entries(raw).flatMap(([k, v]) => {
-      const now = (shown as Record<string, unknown>)[k];
-      return (k === "value" || k === "values") && (typeof v !== "object" || Array.isArray(v)) ? (v === now ? [] : texts(v).flatMap((t) => [t, ...valuesOf(t)])) : walk(v, now);
-    });
-  };
-  return walk(filter, hideFilter(filter, null, every));
+  return (every && typeof filter !== "object" ? hideEvery(filter, root) : visit(hideClay(filter), false)) as T;
 }
 
 /** Where a query says `not`, up to the next `and` or `or` of its own level: `not email in (…)`, `not (email in (…) or domain = "…")`. */
@@ -160,19 +179,25 @@ export const keptAt = (root: string, hash: string) => storePath(root, hash);
  */
 const factsStore = (path: string) => join(dirname(dirname(dirname(path))), ".greenware", "workspace", `${basename(dirname(path))}.json`);
 
-type Lists = Record<string, Array<{ id: string; filter?: unknown }>>;
+type Lists = Record<string, Array<{ id: string; filter?: unknown; countError?: string }>>;
+const NOT_COUNTED = "Clay gave no answer for it; gw keeps what it said on the machine that asked";
 
-/** The facts as workspace.json keeps them, and the raw filters beside the factory's secret. `out`: the audiences that say who opted out. */
-export function keepFacts<T extends { collectedAt: string; audiences: Lists }>(root: string, path: string, facts: T, out: ReadonlySet<string> = new Set()): T {
+/**
+ * The facts as workspace.json keeps them: how each audience's filter is built, and none of its values. The filters as Clay
+ * has them stay in `.greenware/workspace/`, with what Clay said of one it couldn't count, which can quote a value.
+ */
+export function keepFacts<T extends { collectedAt: string; audiences: Lists }>(path: string, facts: T): T {
   const hidden: Record<string, unknown> = {};
+  const errors: Record<string, string> = {};
   const audiences = Object.fromEntries(Object.entries(facts.audiences).map(([type, list]) => [type, list.map((a) => {
-    const filter = hideFilter(a.filter, root, out.has(a.id));
-    if (filter === a.filter) return a;
-    hidden[a.id] = a.filter;
-    return { ...a, filter };
+    const filter = hideFilter(a.filter, null, true);
+    if (filter === a.filter && !a.countError) return a;
+    if (filter !== a.filter) hidden[a.id] = a.filter;
+    if (a.countError) errors[a.id] = a.countError;
+    return { ...a, ...(a.filter === undefined ? {} : { filter }), ...(a.countError ? { countError: NOT_COUNTED } : {}) };
   })]));
-  if (!Object.keys(hidden).length) return facts;
-  writeAtomic(factsStore(path), `${JSON.stringify({ collectedAt: facts.collectedAt, filters: hidden })}\n`, 0o600);
+  if (!Object.keys(hidden).length && !Object.keys(errors).length) return facts;
+  writeAtomic(factsStore(path), `${JSON.stringify({ collectedAt: facts.collectedAt, filters: hidden, errors })}\n`, 0o600);
   return { ...facts, audiences };
 }
 
@@ -181,7 +206,7 @@ export function filtersMissing(path: string): boolean {
   try {
     const facts = JSON.parse(readFileSync(path, "utf8")) as { collectedAt: string; audiences: Lists };
     const raw = rawFacts(path, facts);
-    return raw !== facts && Object.entries(raw.audiences).some(([type, list]) => list.some((a, i) => a.filter === null && facts.audiences[type]![i]!.filter !== null));
+    return Object.entries(raw.audiences).some(([type, list]) => list.some((a, i) => a.filter === null && facts.audiences[type]![i]!.filter !== null));
   } catch {
     return false; // its own check says what is wrong with it
   }
@@ -189,14 +214,16 @@ export function filtersMissing(path: string): boolean {
 
 /** The facts with the filters Clay has. A hidden one that isn't on this machine reads as unknown, never as its marker. */
 export function rawFacts<T extends { collectedAt: string; audiences: Lists }>(path: string, facts: T): T {
-  if (!Object.values(facts.audiences).some((list) => list.some((a) => holdsMarker(JSON.stringify(a.filter ?? null))))) return facts;
+  const isHidden = (a: Lists[string][number]) => holdsMarker(JSON.stringify(a.filter ?? null));
+  if (!Object.values(facts.audiences).some((list) => list.some((a) => a.countError || isHidden(a)))) return facts;
   let filters: Record<string, unknown> = {};
+  let errors: Record<string, string> = {};
   try {
-    const kept = JSON.parse(readFileSync(factsStore(path), "utf8")) as { collectedAt?: unknown; filters?: Record<string, unknown> };
-    if (kept.collectedAt === facts.collectedAt && kept.filters) filters = kept.filters;
+    const kept = JSON.parse(readFileSync(factsStore(path), "utf8")) as { collectedAt?: unknown; filters?: Record<string, unknown>; errors?: Record<string, string> };
+    if (kept.collectedAt === facts.collectedAt) ({ filters = {}, errors = {} } = kept);
   } catch {
     // A clone without .greenware: `gw client refresh` reads the filters again.
   }
-  const audiences = Object.fromEntries(Object.entries(facts.audiences).map(([type, list]) => [type, list.map((a) => (holdsMarker(JSON.stringify(a.filter ?? null)) ? { ...a, filter: filters[a.id] ?? null } : a))]));
+  const audiences = Object.fromEntries(Object.entries(facts.audiences).map(([type, list]) => [type, list.map((a) => ({ ...a, ...(isHidden(a) ? { filter: filters[a.id] ?? null } : {}), ...(a.countError && errors[a.id] ? { countError: errors[a.id] } : {}) }))]));
   return { ...facts, audiences };
 }

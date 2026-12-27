@@ -45,17 +45,15 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 /**
  * One predicate of a filter: a comparison key (canonical, order- and relative-date-spelling-free) and a label for people.
  * The key is made from the values as Clay has them. The label is written to audiences.json and research.md, which are
- * committed, so it counts opt-outs and contacts instead of listing them.
+ * committed, so it says which field is compared and how, and never with what.
  */
 export interface Predicate {
   key: string;
   label: string;
 }
 
-/** How a label is written: as now, or as before ORCHID-765, when it listed every value. An older play's files hold those. */
-type Labels = "now" | "before" | "all";
-/** `all`: a role that leaves people out, where every text is one of theirs. */
-const labelsFor = (role: string): Labels => (leavesOut(role) ? "all" : "now");
+/** How a label is written: without its values, or as before ORCHID-765, when it listed them. An older play's files hold those. */
+type Labels = "now" | "before";
 /** Whether a role of a play says who it leaves out: `suppression`, or one for a group of the audience map (`suppression_customers`). */
 export const leavesOut = (role: unknown): boolean => /^suppression(?:_|$)/i.test(String(role ?? ""));
 
@@ -79,7 +77,7 @@ export function filterPredicates(filter: unknown, labels: Labels = "now"): Predi
       return;
     }
     const key = canonical(normalizeFilterForComparison(normalizeDates(node)) ?? null);
-    if (!out.has(key)) out.set(key, { key, label: isSaved(node) ? `the filter of ${node.audience}` : labels === "before" ? predicateLabel(node) : cutLabel(predicateLabel(hideFilter(node, null, labels === "all"))) });
+    if (!out.has(key)) out.set(key, { key, label: isSaved(node) ? `the filter of ${node.audience}` : labels === "before" ? predicateLabel(node) : cutLabel(predicateLabel(hideFilter(node, null, true))) });
   };
   visit(filter);
   return [...out.values()].sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
@@ -135,7 +133,7 @@ export function inventoryCandidate(
   }
   const a = found.audience;
   if (a.filter === undefined || a.filter === null) return { error: `${role.role} candidate ${id} ("${a.name}") has no saved filter in workspace.json, so its predicates can't be compared; leave it out of the candidates. It counts again once a person has refreshed the workspace (gw client refresh)` };
-  const { missing, extra, shared } = predicateDiff(role.target, a.filter, labelsFor(role.role));
+  const { missing, extra, shared } = predicateDiff(role.target, a.filter);
   const verdict = !missing.length && !extra.length ? "reuse" : "remix";
   if (verdict === "remix" && shared === 0 && filterPredicates(role.target).length > 0) {
     return { error: `${role.role} candidate ${id} ("${a.name}") shares no predicate with the target cut, so it isn't a remix of it; drop it (the new row covers building the cut)`, unrelated: true };
@@ -190,7 +188,7 @@ export function rankCandidates(list: readonly Unranked[]): AudienceCandidate[] {
  */
 function setAsideError(map: AudienceMap | null, role: string, id: string): string | null {
   const a = map?.setAside.find((x) => x.id === id);
-  return a && (!isSuppression(role) || a.kind === "empty") ? `${role} candidate ${id} ("${a.name}") is set aside in the client's audience map: ${a.why}. Choose another, or "new"` : null;
+  return a && (!isSuppression(role) || a.kind === "empty") ? `${role} candidate ${id} ("${a.name}") is set aside in the client's audience map: ${a.why.split(" (")[0]}. Choose another, or "new"` : null;
 }
 
 /** The suppression roles, however many the play needs: "suppression", "suppression_never_contact". */
@@ -257,7 +255,7 @@ export function candidateLine(c: AudienceCandidate, chosen: boolean): string {
 }
 
 /** The research.md block for one role. The engine writes it; the validator looks for every line. */
-export function renderRole(r: AudienceRole, labels: Labels = labelsFor(r.role)): string[] {
+export function renderRole(r: AudienceRole, labels: Labels = "now"): string[] {
   // One row is one line, whatever a saved audience's name or the agent's reason holds.
   return roleLines(r, labels).map((l) => l.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " "));
 }

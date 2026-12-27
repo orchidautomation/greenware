@@ -1191,7 +1191,7 @@ describe("a value added after the answer", () => {
       expect(never(f).cut!.count).toBe(14);
       expect(never(f).cut!.filter).toEqual(plan);
       expect(first(f)).toContain('a new value: "Do not call" (5); left out');
-      expect(playsWithoutOptOuts(f, "acme")).toEqual({ published: [], pastGateA: [], refused: [], today: [], others: {} });
+      expect(playsWithoutOptOuts(f, "acme")).toEqual({ published: [], pastGateA: [], refused: [], today: [], others: {}, cantTell: [] });
       for (const play of [live, built]) expect(owes(f, play)).toEqual([]);
     });
   }
@@ -1211,7 +1211,7 @@ describe("a value added after the answer", () => {
       clay.edit(dnc);
       await recheckAudienceMap(f, "acme", {});
       expect(never(f).cut!.count).toBe(14);
-      expect(playsWithoutOptOuts(f, "acme")).toEqual({ published: ["acme/p-live"], pastGateA: ["acme/p-built"], refused: [], today: [], others: {} });
+      expect(playsWithoutOptOuts(f, "acme")).toEqual({ published: ["acme/p-live"], pastGateA: ["acme/p-built"], refused: [], today: [], others: {}, cantTell: [] });
       const { text } = await printed(f);
       expect(text).toContain("Published and still sending to people who opted out, because what was published doesn't leave them all out: acme/p-live.");
       expect(text).toContain("Past Gate A with a plan that doesn't leave out everyone who opted out: acme/p-built.");
@@ -1238,7 +1238,7 @@ describe("a value added after the answer", () => {
     };
     plan("p-live", "document");
     const built = plan("p-built", "build");
-    expect(playsWithoutOptOuts(f, "acme")).toEqual({ published: [], pastGateA: [], refused: [], today: ["acme/p-live", "acme/p-built"], others: {} });
+    expect(playsWithoutOptOuts(f, "acme")).toEqual({ published: [], pastGateA: [], refused: [], today: ["acme/p-live", "acme/p-built"], others: {}, cantTell: [] });
     const { text } = await printed(f);
     expect(text).toContain("Leaving out only the values a field had when they were planned, so whoever gets one added later is contacted: acme/p-live, acme/p-built.");
     expect(text).not.toContain("still sending");

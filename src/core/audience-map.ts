@@ -9,15 +9,16 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import { allPages, type ClayCallResult, notFound } from "../clay/clayx.ts";
 import { classify } from "../clay/classes.ts";
-import { hiddenMap, withoutHidden } from "./audience-map-hidden.ts";
+import { awayMap, keptMap, keptMarkdown } from "./audience-map-hidden.ts";
 import { Reads } from "./client-reads.ts";
 import { readingPart } from "./reading-progress.ts";
 import { countMoved, loadRecipes, recipeLive } from "./audience-recipes.ts";
 import { type DealTypes, dealTypeFields, readDealTypes } from "./deal-types.ts";
 import { answerExclusion, asides, cutId, exactly, exclusionAsk, exclusionLost, exclusionSays, type Found, isAgreed, keepExclusion, labelOf, LEAVE_OUT, NONE, noneWhy, notKnown, type Now, proposeExclusion, quoted, type Reader, records, sameEmailSays, saysYes, seenAs, type Takes, together, unreadOf, unreadSays, usable } from "./audience-exclusions.ts";
-import { asideReason, conjuncts, covers, customerValue, cutKeys, disjuncts, type Exclusion, exclusionOf, type FieldNames, fieldTag, filterKey, holdsEverything, inWords, isntOnCompany, MAP_FILE, markOf, moving, optOutField, readFilter, type Reading, refuses, type Role, ROLE_TITLES, ROLES, stageField, undated, usableEntries, usesOf, whose, windowDays, windowMismatch } from "./audience-roles.ts";
+import { asideReason, conjuncts, covers, customerValue, cutKeys, disjuncts, type Exclusion, exclusionOf, type FieldNames, fieldTag, filterKey, holdsEverything, inWords, isntOnCompany, MAP_FILE, markOf, moving, optOutField, readFilter, type Reading, refuses, type Role, ROLE_TITLES, ROLES, stageField, undated, usableEntries, usesOf, whose, wasSaid, windowDays, windowMismatch } from "./audience-roles.ts";
 import { isSaved, namedBy, savedIn } from "./large-filter.ts";
 import { lean, leanFacts } from "./lean-filter.ts";
 import { type ClientPart, MADE_FROM, readFrom, readHere, type SheetFact, type SheetSection } from "./client-facts.ts";
@@ -26,7 +27,7 @@ import { loadFieldMap, mappedFields } from "./fields.ts";
 import { nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { shellArg } from "./printable.ts";
-import { type AudienceMap, type AudienceMapCut, type AudienceMapEntry, type AudienceMapExample, AudienceMapSchema, type AudienceRecipe, type ClientConfig, type OptOutItem, type OptOuts, type OptOutValue, type RefusedCut, type WorkspaceAudience, type WorkspaceFacts } from "./schemas.ts";
+import { type AudienceMap, type AudienceMapCut, type AudienceMapEntry, type AudienceMapExample, AudienceMapKept, type AudienceMapPart, AudienceMapSchema, type AudienceRecipe, type ClientConfig, type OptOutItem, type OptOuts, type OptOutValue, type RefusedCut, type WorkspaceAudience, type WorkspaceFacts } from "./schemas.ts";
 import { filtersInUse, savedNow } from "./leaves-out.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { listPlays, playDir } from "./play.ts";
@@ -78,18 +79,20 @@ const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1)
 
 const mapPath = (f: Factory, clientId: string) => join(clientDir(f, clientId), MAP_FILE);
 
-/** The map with the opt-out values the committed one counts. Like the raw filters of workspace.json, it can be there before the factory has its secret. */
+/** The whole map. Like the raw filters of workspace.json, it can be there before the factory has its secret. */
 const wholeDir = (f: Factory, clientId: string) => join(f.root, ".greenware", "audience-maps", clientId);
 /** How many are kept, so a map restored from git, or another branch's, still has its values here. */
 const WHOLE = 20;
-function keepWhole(f: Factory, clientId: string, kept: string, shown: AudienceMap, map: AudienceMap): void {
+const keptHash = (shown: AudienceMapKept) => sha256([canonical(AudienceMapKept.parse(JSON.parse(JSON.stringify(shown))))]);
+function keepWhole(f: Factory, clientId: string, shown: AudienceMapKept, map: AudienceMap): void {
   const dir = wholeDir(f, clientId);
-  writeAtomic(join(dir, `${kept}.json`), `${JSON.stringify({ shown: sha256([canonical(AudienceMapSchema.parse(JSON.parse(JSON.stringify(shown))))]), map })}\n`, 0o600);
+  writeAtomic(join(dir, `${shown.kept}.json`), `${JSON.stringify({ shown: keptHash(shown), map })}\n`, 0o600);
   const made = readdirSync(dir).filter((x) => x.endsWith(".json")).map((x) => ({ path: join(dir, x), at: statSync(join(dir, x)).mtimeMs })).sort((a, b) => b.at - a.at);
   for (const old of made.slice(WHOLE)) rmSync(old.path, { force: true });
 }
 
-const onFile = (path: string, clientId: string) => readJson(path, AudienceMapSchema, `Restore it from git, or delete it and run gw client audience map ${clientId} to read it again.`);
+/** The committed file: as it is written now, or the whole map in it, as an earlier gw wrote it. */
+const onFile = (path: string, clientId: string): AudienceMapKept | AudienceMap => readJson(path, z.union([AudienceMapKept, AudienceMapSchema]), `Restore it from git, or delete it and run gw client audience map ${clientId} to read it again.`);
 /** Why the map on file isn't the client's: it is of another workspace than the client is pinned to now, so whoever it leaves out isn't left out. */
 export function mapElsewhere(f: Factory, clientId: string): string | null {
   const path = mapPath(f, clientId);
@@ -98,28 +101,33 @@ export function mapElsewhere(f: Factory, clientId: string): string | null {
   if (readHere(loadClient(f, clientId), workspace)) return null;
   return `the map on file ${workspace ? "was read from another Clay workspace than" : "doesn't say that it was read from"} the one ${clientId} uses now, so it isn't used: no play leaves out anybody because of it, and its answers have to be given again`;
 }
-/** The client's map, or null when none was collected from its workspace. A file gw can't read stops the command; it is never "no map". */
+/**
+ * The client's map, or null when none was collected from its workspace. Where its values aren't on this machine, each entry
+ * is a gap and `away` says why. A file gw can't read stops the command; it is never "no map".
+ */
 export function loadAudienceMap(f: Factory, clientId: string): AudienceMap | null {
   const path = mapPath(f, clientId);
   if (!existsSync(path)) return null;
-  const { kept, ...shown } = onFile(path, clientId);
+  const shown = onFile(path, clientId);
   if (!readHere(loadClient(f, clientId), shown.workspace)) return null;
-  if (!kept) return shown;
+  if (!("kept" in shown)) return shown;
   try {
-    const whole = JSON.parse(readFileSync(join(wholeDir(f, clientId), `${kept}.json`), "utf8")) as { shown: string; map: unknown };
+    const whole = JSON.parse(readFileSync(join(wholeDir(f, clientId), `${shown.kept}.json`), "utf8")) as { shown: string; map: unknown };
     // The committed file is the record: one a person edited or git changed isn't silently read as it was before.
-    return whole.shown === sha256([canonical(shown)]) ? AudienceMapSchema.parse(whole.map) : withoutHidden(shown, clientId, "audience-map.json was edited or merged since Greenware wrote it, so the values that say it can't be matched to it");
+    return whole.shown === keptHash(shown) ? AudienceMapSchema.parse(whole.map) : awayMap(shown, clientId, "audience-map.json was edited or merged since Greenware wrote it, so its values can't be matched to it");
   } catch {
-    // Not on this machine: what it hides is unknown here.
+    // Not on this machine: who it leaves out is unknown here.
   }
-  return withoutHidden(shown, clientId);
+  return awayMap(shown, clientId);
 }
 
-/** The map for a stage: Research and Plan copy filters from it, so they need the values. The play's context is never committed. */
+/** The map for a stage: Research and Plan copy filters from it, so they need the values, and no names of people. The play's context is never committed. */
 export function writeAudienceMapContext(f: Factory, clientId: string, dir: string): void {
-  const map = loadAudienceMap(f, clientId);
+  const whole = loadAudienceMap(f, clientId);
   // Copied with the client's other files: a map of another workspace is none.
-  if (!map) return [MAP_FILE, "audience-map.md"].forEach((x) => rmSync(join(dir, x), { force: true }));
+  if (!whole) return [MAP_FILE, "audience-map.md"].forEach((x) => rmSync(join(dir, x), { force: true }));
+  const nobody = (p: AudienceMapPart): AudienceMapPart => (p.cut.entityType === "people" && p.like ? { ...p, like: undefined } : p);
+  const map: AudienceMap = { ...whole, entries: whole.entries.map((e) => ({ ...e, ...(e.sameEmail ? { sameEmail: { ...e.sameEmail, names: [] } } : {}), ...(e.parts ? { parts: e.parts.map(nobody) } : {}) })) };
   writeJson(join(dir, MAP_FILE), map);
   writeFileSync(join(dir, "audience-map.md"), audienceMapMarkdown(map));
 }
@@ -151,15 +159,14 @@ function tidy(f: Factory, clientId: string, map: AudienceMap, facts: WorkspaceFa
 
 /** Under the client's lock. */
 function saveMap(f: Factory, clientId: string, map: AudienceMap, facts?: WorkspaceFacts | null): AudienceMap {
+  // It would replace a map with one that knows nothing.
+  if (map.away) throw new FactoryError(`Not saved: ${map.away}`);
   const saved = tidy(f, clientId, map, facts);
-  const shown = hiddenMap(saved, f.root);
-  if (shown !== saved) {
-    // The whole one first: a stop in between reads as a map whose values aren't here, never as one without them.
-    const kept = randomUUID();
-    keepWhole(f, clientId, kept, shown, saved);
-    writeJson(mapPath(f, clientId), { ...shown, kept });
-  } else writeJson(mapPath(f, clientId), saved);
-  writeAtomic(join(clientDir(f, clientId), "audience-map.md"), audienceMapMarkdown(shown));
+  const shown = keptMap(saved, randomUUID());
+  // The whole one first: a stop in between leaves the map that was there.
+  keepWhole(f, clientId, shown, saved);
+  writeJson(mapPath(f, clientId), shown);
+  writeAtomic(join(clientDir(f, clientId), "audience-map.md"), keptMarkdown(shown, clientId));
   rememberShown(f, clientId, saved);
   return saved;
 }
@@ -706,27 +713,39 @@ const leavesOf = (f: Factory, client: ClientConfig, o: OptOuts, never: readonly 
   };
   return { people: of("people"), companies: of("companies") };
 };
-/** What a first reading that was stopped had read whole: the values of the fields, which git never takes. The next one within a day goes on from there. */
+/** How long the values that a stopped first reading had read are used by the next one. After that they are read again. */
+const RESUMED = 10 * 60_000;
+/** What a first reading that was stopped had read whole: the values of the fields, which git never takes, each with when it was read. */
 const stoppedFile = (f: Factory, clientId: string) => join(f.root, ".greenware", "audience-reads", `${clientId}.json`);
-function stoppedReads(file: string, client: ClientConfig): Array<[string[], unknown]> {
+type Stopped = Array<[args: string[], json: unknown, at: string]>;
+function stoppedReads(file: string, client: ClientConfig): Stopped {
   if (!existsSync(file)) return [];
   try {
-    const { at, workspace, reads } = JSON.parse(readFileSync(file, "utf8")) as { at: string; workspace?: string; reads: Array<[string[], unknown]> };
-    return readHere(client, workspace) && Date.now() - Date.parse(at) < 86_400_000 ? reads : [];
+    const { workspace, reads } = JSON.parse(readFileSync(file, "utf8")) as { workspace?: string; reads: Stopped };
+    const old = (at: string) => Date.now() - Date.parse(at);
+    return readHere(client, workspace) ? reads.filter(([, , at]) => old(at) >= 0 && old(at) <= RESUMED) : [];
   } catch {
     return []; // cut off while it was written: read again
   }
 }
-/** Every read that list takes, several at a time. */
-async function askedFor(f: Factory, client: ClientConfig, facts: WorkspaceFacts, first: boolean): Promise<Answers> {
+/** Every read that list takes, several at a time. `resumed`: the fields whose values an earlier reading gave, and when. */
+async function askedFor(f: Factory, client: ClientConfig, facts: WorkspaceFacts, first: boolean): Promise<{ answers: Answers; resumed: string[]; oldest?: string }> {
   const names = fieldNames(f, client.id, facts);
-  const calls = ENTITIES.flatMap((entity) => (facts.fields[entity] ?? []).filter((x) => !ownField(x, entity, names)).map((x) => readsOf(x, entity)));
+  const asks = ENTITIES.flatMap((entity) => (facts.fields[entity] ?? []).filter((x) => !ownField(x, entity, names)).map((x) => ({ key: itemKey({ entityType: entity, kind: "field", id: x.id }), args: readsOf(x, entity) })));
+  const calls = asks.map((x) => x.args);
   const look = lookOf(client);
   const file = stoppedFile(f, client.id);
-  if (first) for (const [args, json] of stoppedReads(file, client)) look.know(args, { exitCode: 0, stdout: "", stderr: "", json, classified: classify(args) });
+  const had = new Map((first ? stoppedReads(file, client) : []).filter(([args]) => calls.some((c) => c.join("\0") === args.join("\0"))).map(([args, json, at]) => [args.join("\0"), { args, json, at }]));
+  for (const { args, json } of had.values()) look.know(args, { exitCode: 0, stdout: "", stderr: "", json, classified: classify(args) });
   const answers = calls.length ? await look.all(calls, human(f, client), `the values of ${count(calls.length, "field")}`) : [];
-  if (first) writeJson(file, { at: nowIso(), ...readFrom(client), reads: look.kept(calls).map(([args, r]) => [args, r.json]) });
-  return new Map(calls.map((args, i) => [args.join(" "), answers[i]!]));
+  const now = nowIso();
+  // Each keeps its own time, so going on twice doesn't make the first part new.
+  if (first) writeJson(file, { ...readFrom(client), reads: look.kept(calls).map(([args, r]) => [args, r.json, had.get(args.join("\0"))?.at ?? now]) });
+  return {
+    answers: new Map(calls.map((args, i) => [args.join(" "), answers[i]!])),
+    resumed: asks.filter((x) => had.has(x.args.join("\0"))).map((x) => x.key),
+    oldest: [...had.values()].map((x) => x.at).sort()[0],
+  };
 }
 
 const valuesSaid = (values: OptOutValue[]) => {
@@ -1293,7 +1312,8 @@ function measured(e: AudienceMapEntry, live: Live | undefined, names: FieldNames
   const called = before.name ?? (e.cut.source.kind === "audience" ? e.cut.source.name : undefined);
   if (e.state === "confirmed" && live.name && called && oneLine(live.name) !== called && markOf(live.name)) return flagged({ kind: "name", says: `it was called ${quoted(called)} when it was agreed, and is ${quoted(live.name)} now`, count: live.count }, cut);
   if (filter !== undefined && filterKey(filter) !== filterKey(before.filter)) {
-    return flagged({ kind: "filter", says: `its filter changed since ${day(before.at)}: it was ${readFilter(before.filter, e.entityType, names).says}, and is now ${holdsEverything(filter) ? "empty, so it holds every record" : cut.says}`, count: live.count }, cut);
+    const [was, now] = [readFilter(before.filter, e.entityType, names).says, holdsEverything(filter) ? "empty, so it holds every record" : cut.says];
+    return flagged({ kind: "filter", says: `its filter changed since ${day(before.at)}${wasSaid(was, now)}${was === now ? "" : `, and is now ${now}`}`, count: live.count }, cut);
   }
   if (countMoved(before.count, live.count)) {
     const said = was?.kind === "count" && was.count !== null && was.count !== undefined && !countMoved(was.count, live.count) ? was.count : live.count;
@@ -1381,8 +1401,12 @@ function merged(f: Factory, client: ClientConfig, prior: AudienceMap | null, fre
 }
 
 /** What couldn't be read, and whether there is a new map at all. */
+/** A map whose values aren't here holds nothing that was read or answered. */
+const withValues = (map: AudienceMap | null): AudienceMap | null => (map?.away ? null : map);
+
 async function collect(f: Factory, client: ClientConfig, inputs: AudienceMapInputs, o: { again: boolean; note?: (line: string) => void }): Promise<{ unread: string[]; read: boolean }> {
   const look = lookAt(client);
+  const from = nowIso();
   let facts: WorkspaceFacts;
   try {
     facts = await refreshWorkspace(f, client.id, look);
@@ -1392,7 +1416,7 @@ async function collect(f: Factory, client: ClientConfig, inputs: AudienceMapInpu
     return { unread: [why === SILENT ? UNREACHABLE : `the client's audiences: ${why}`], read: false };
   }
   let tables: Tables | undefined;
-  let answers = NOTHING_READ;
+  let read: Awaited<ReturnType<typeof askedFor>> = { answers: NOTHING_READ, resumed: [] };
   // A first map takes the counts gw read in the last day. One a person answered, or asked to read again, is counted now.
   const countsFrom = o.again || loadAudienceMap(f, client.id) ? facts.collectedAt : new Date(Date.parse(facts.collectedAt) - 86_400_000).toISOString();
   // Said as each part is done, so whoever stops it, or whose time runs out, has read what is kept and what is missing.
@@ -1402,7 +1426,7 @@ async function collect(f: Factory, client: ClientConfig, inputs: AudienceMapInpu
     const fields = count(ENTITIES.reduce((k, t) => k + (facts.fields[t]?.length ?? 0), 0), "field");
     o.note?.(`Read and kept: ${whose} fields and saved audiences. Still missing: the values of ${fields}, and who the lists hold. ${until}`);
     facts = await countedNow(f, client, facts, countsFrom);
-    answers = await askedFor(f, client, facts, !before && !o.again);
+    read = await askedFor(f, client, facts, !before && !o.again);
     o.note?.(`${before || o.again ? "Read" : "Read and kept"}: the values of ${fields}. Still missing: who the lists hold. ${until}`);
   }
   else {
@@ -1413,9 +1437,12 @@ async function collect(f: Factory, client: ClientConfig, inputs: AudienceMapInpu
   try {
     return settle(f, client.id, (prior) => {
     // What a person answered rests on these, so they are read whatever date Clay gives them.
-    const read = prior ? rereadAudiences(f, client, facts, idsIn(prior), undefined, look) : { facts };
-    const now = "facts" in read ? read.facts : facts;
-    const next = remade(f, client, prior, now, inputs, { tables, answers, countsFrom });
+    const reread = prior ? rereadAudiences(f, client, facts, idsIn(prior), undefined, look) : { facts };
+    const now = "facts" in reread ? reread.facts : facts;
+    // Counts older than that were asked for again, or their list says that it couldn't be counted.
+    const counted = ENTITIES.flatMap((t) => (now.audiences[t] ?? []).flatMap((a) => (typeof a.count === "number" && a.countedAt && a.countedAt >= countsFrom ? [a.countedAt] : [])));
+    const oldest = [from, ...counted, ...(read.oldest ? [read.oldest] : [])].sort()[0]!;
+    const next = { ...remade(f, client, prior, now, inputs, { tables, answers: read.answers, countsFrom }), oldest, ...(read.resumed.length ? { resumed: read.resumed } : {}) };
     return { next, facts: now, out: { unread: next.unread, read: true }, after: () => rmSync(stoppedFile(f, client.id), { force: true }) };
     });
   } finally {
@@ -1436,8 +1463,9 @@ async function countedNow(f: Factory, client: ClientConfig, facts: WorkspaceFact
 }
 
 /** The map as it reads from these facts, with what a person already said kept. What `facts` and the proposal just read isn't read twice. */
-function remade(f: Factory, client: ClientConfig, prior: AudienceMap | null, given: WorkspaceFacts, inputs: AudienceMapInputs, read: { tables?: Tables; answers?: Answers; countsFrom?: string; said?: string }): AudienceMap {
+function remade(f: Factory, client: ClientConfig, was: AudienceMap | null, given: WorkspaceFacts, inputs: AudienceMapInputs, read: { tables?: Tables; answers?: Answers; countsFrom?: string; said?: string }): AudienceMap {
   const since = nowIso();
+  const prior = withValues(was);
   const facts = leaned(f, client, given);
   const listed = (): Tables => {
     const found = clientTables(f, client);
@@ -1447,7 +1475,8 @@ function remade(f: Factory, client: ClientConfig, prior: AudienceMap | null, giv
   const keep = prior?.keep ?? [];
   const finds: Finds = facts.audiencesAvailable ? findExclusions(f, client, facts, keep, unread) : new Map();
   // An answer rests on what was read for the page, so only what is left out or named in it is read once more.
-  const again = read.answers || !prior ? undefined : { ids: idsIn(prior), said: read.said ?? "", since: prior.collectedAt };
+  // So are the values of an earlier reading that was stopped.
+  const again = read.answers || !prior ? undefined : { ids: new Set([...idsIn(prior), ...(prior.resumed ?? [])]), said: read.said ?? "", since: prior.collectedAt };
   // Every filter that leaves somebody out, of every group: what was agreed, what its saved audience asks now, and what was found.
   const agreed = (prior?.entries ?? []).flatMap((e) => (neverKey(e.key) ? [] : [e.cut, ...partsOf(e)])).filter((c) => c !== null);
   const asNow = (prior?.entries ?? []).filter((e) => !neverKey(e.key)).flatMap((e) => {
@@ -1473,7 +1502,7 @@ function remade(f: Factory, client: ClientConfig, prior: AudienceMap | null, giv
   for (const c of cuts) if (gone(c)) known.set(cutId(c), { gone: true });
   const next = merged(f, client, prior, fresh, new Map([...readNow(f, client, cuts.filter((c) => !known.has(cutId(c)))), ...known]), facts, optOuts, takes, verdict.unknown);
   const noCompany = withNoCompany(f, client, given, next, again && prior?.noCompany);
-  return tidy(f, client.id, { ...next, ...(noCompany ? { noCompany } : {}) }, facts);
+  return tidy(f, client.id, { ...next, ...(noCompany ? { noCompany } : {}), ...(again ? { oldest: prior!.oldest ?? prior!.collectedAt } : {}) }, facts);
 }
 
 /**
@@ -1504,7 +1533,8 @@ export async function recheckAudienceMap(f: Factory, clientId: string, inputs: A
   const prior = loadAudienceMap(f, clientId);
   if (!prior) return null;
   const { unread, read } = await collect(f, loadClient(f, clientId), inputs, { again: true });
-  if (read) return loadAudienceMap(f, clientId);
+  // One whose values aren't here is said at both gates as it is.
+  if (read || prior.away) return loadAudienceMap(f, clientId);
   const at = nowIso();
   return settle(f, clientId, (now) => {
     const next = { ...now!, entries: now!.entries.map((e): AudienceMapEntry => (e.cut && !e.flag ? { ...e, flag: { kind: "unread", says: neverKey(e.key) ? `couldn't check it just now (${unread[0]}), so it stands as it was` : `it couldn't be read just now (${unread[0]})`, at } } : e)) };
@@ -1605,6 +1635,10 @@ const ownLines = (map: AudienceMap) => (map.optOuts ? map.entries.filter((e) => 
 
 function sectionOf(map: AudienceMap): SheetSection {
   const shown = shownBy(map);
+  if (map.away) {
+    const gap = (key: string, says: string): SheetFact => ({ key, says, evidence: "audience-map.json counts its values and doesn't hold them", state: "gap", asOf: map.oldest ?? map.collectedAt });
+    return { id: "audiences", title: "Audiences", hash: codeOf(shown), facts: [gap("never_contact", `${awaySays(map)}.`), ...map.entries.filter((e) => !neverKey(e.key)).map((e) => gap(e.key, `${e.title}: not known here either.`))] };
+  }
   // The filters and records behind a line aren't in its words, so a page made of these covers them by their code.
   const words = new Map(shown.map((x) => [x.key, x.behind]));
   const never = neverLines(map).map(({ ask, ...x }): SheetFact => ({ ...x, asOf: map.collectedAt, words: words.get(x.key)!, ...(ask ? { ask: { question: ask.question, options: ask.options, recommended: ask.open ? "" : ask.options[0]! } } : {}) }));
@@ -1630,6 +1664,8 @@ function sectionOf(map: AudienceMap): SheetSection {
   facts.sort((a, b) => rank(a) - rank(b));
   // Who opted out comes first, with all of its lines together: nothing else on the page is worse to get wrong.
   facts.unshift(...never);
+  // The code leaves out the days, so this has words of its own that stay the same.
+  facts.push({ key: "read_at", says: `${readAt(map)}.`, evidence: "when gw asked Clay", state: "confirmed", asOf: map.oldest ?? map.collectedAt, words: "read_at" });
   return { id: "audiences", title: "Audiences", facts, hash: codeOf(shown) };
 }
 
@@ -1746,10 +1782,13 @@ function broken(e: AudienceMapEntry): string | null {
   return null;
 }
 
+/** Of a map whose values aren't here. Nobody opted out is one thing, and nobody can say who did is another. */
+export const awaySays = (map: AudienceMap): string => `Who opted out, and who else no play may contact, can't be told here: ${map.away}`;
 const REQUIRED_SAYS: Record<string, string> = { customers: "Who is already a customer", never_contact: "Which people must never be contacted", never_contact_companies: "Which companies must never be contacted" };
 
 /** What a person must see before a play that sends: who can't be told apart, what changed since it was agreed, and who has a second record. */
 export function audienceMapWarnings(map: AudienceMap): string[] {
+  if (map.away) return [awaySays(map)];
   const own = ownLines(map);
   const gaps = required(map).flatMap((key) => {
     const e = map.entries.find((x) => x.key === key);
@@ -1774,6 +1813,9 @@ export function audienceMapWarnings(map: AudienceMap): string[] {
   ];
 }
 
+/** What a play's log says of those warnings. git takes the log, and a warning can name whoever opted out, or give a person's own words about it. */
+export const audienceMapNote = (warnings: number, clientId: string): string => `${count(warnings, "thing")} to look at before this play reaches anybody: Gate A names ${warnings === 1 ? "it" : "them"}, and so does gw client audience map ${clientId}`;
+
 /** Each group a person agreed to leave out by something Clay refuses now, but opt-outs, which have words of their own: whom that lets back in, and what to answer. */
 const exclusionsLost = (map: AudienceMap): string[] => map.entries.flatMap((e) => (e.lost ? [`${e.title}: ${exclusionLost(e)}`] : []));
 /** The same with who opted out, which comes first: what a gate says before anything else. */
@@ -1786,8 +1828,12 @@ export const audienceMapNotes = (map: AudienceMap): string[] => [
   ...(map.optOuts ? [optOutNote(map.optOuts)] : []).filter((x) => x !== null),
   ...(map.noCompany ? [noCompanySays(map.noCompany)] : []),
 ];
-/** When what a gate says of the map was read. */
-export const readAt = (map: AudienceMap): string => `Clay was read for it on ${day(map.collectedAt)} at ${map.collectedAt.slice(11, 16)} UTC`;
+/** When what the page and a gate say of the map was read: the oldest part of it, which can be days older than the newest. */
+export function readAt(map: AudienceMap): string {
+  const said = (iso: string) => `${day(iso)} at ${iso.slice(11, 16)} UTC`;
+  const [first, last] = [said(map.oldest ?? map.collectedAt), said(map.collectedAt)];
+  return first === last ? `Clay was read for it on ${last}` : `The oldest part of it was read from Clay on ${first}, and the newest on ${last}`;
+}
 
 /** Every value Clay gives of one field, read now: what the map shows only in part. */
 export function fieldValues(f: Factory, clientId: string, typed: string): { id: string; name: string; entityType: Entity; values: Array<OptOutValue & { looksLikeOptOut: boolean }>; partly: boolean } {
@@ -2156,6 +2202,7 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
   const done = readingPart("again what the map rests on, before anything is saved");
   const refused = settle<string | null>(f, clientId, (prior) => {
     if (!prior) throw new FactoryError(`${clientId} has no audience map to accept yet: run gw client audience map ${clientId} first`);
+    if (prior.away) throw new FactoryError(`Nothing was saved. ${awaySays(prior)}.`);
     // The page's own map: a file that changed under it is another map, whoever changed it.
     if (made && codeOf(shownBy(prior)) !== codeOf(shownBy(made))) return { next: null, out: notAsRead(f, clientId, expect, made, prior, said) };
     const read = made ?? prior;
@@ -2168,7 +2215,9 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
     }
     const yes = answered(f, client, structuredClone(codeOf(shownBy(read)) === expect ? read : now), facts, said, by, expect);
     // An audience brought back has to be weighed before it can stand for anything.
-    const next = back(said) ? remade(f, client, yes, facts, inputs, {}) : yes;
+    const answers = back(said) ? remade(f, client, yes, facts, inputs, {}) : yes;
+    // What was taken from a stopped reading has been read again by now.
+    const { resumed: _read, ...next } = answers;
     return {
       next,
       facts,

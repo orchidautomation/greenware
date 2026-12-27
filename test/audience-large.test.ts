@@ -3,10 +3,10 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readRetry } from "../src/clay/clayx.ts";
-import { audienceMapPart, audiencesPart, loadAudienceMap, recheckAudienceMap } from "../src/core/audience-map.ts";
+import { audienceMapPart, audienceMapWarnings, audiencesPart, loadAudienceMap, mapLost, recheckAudienceMap } from "../src/core/audience-map.ts";
 import type { SheetSection } from "../src/core/client-facts.ts";
 import { type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
-import { type FakeClay, fakeWorkspace, largeWorkspace, type FakeWorkspace, messyWorkspace } from "./fake-workspace.ts";
+import { aud, type FakeClay, fakeWorkspace, largeWorkspace, type FakeWorkspace, messyWorkspace, person } from "./fake-workspace.ts";
 import { tempFactory } from "./helpers.ts";
 import { completeAudienceResolution, validateAudienceResolution } from "../src/core/audience-resolution.ts";
 import { prepareStageContext } from "../src/core/context.ts";
@@ -49,9 +49,10 @@ beforeAll(async () => {
   took = performance.now() - from;
 }, 300_000);
 const never = () => section.facts.filter((x) => x.key.startsWith("never_contact")).map((x) => `${x.says}\n${x.evidence}`).join("\n");
+const entryOf = (map: AudienceMap) => map.entries.find((e) => e.key === "never_contact")!;
 const entry = (key: string) => loadAudienceMap(large.f, "acme")!.entries.find((e) => e.key === key)!;
 
-test("the files stay small: the map a stage reads has short lines, and no file holds a large filter", () => {
+test("the files stay small: the map git takes has short lines, and no file holds a large filter", () => {
   const md = readFileSync(large.file("audience-map.md"), "utf8");
   expect(md.length).toBeLessThan(60_000);
   expect(Math.max(...md.split("\n").map((l) => l.length))).toBeLessThanOrEqual(300);
@@ -95,7 +96,9 @@ test("Research names a large audience with the target the map gives for it, and 
   prepareStageContext(f, loadPlay(f, play));
   const dir = playDir(f, play);
   const facts = readWorkspaceFacts(join(dir, ".greenware", "context", "client", "workspace.json"))!;
-  const map = JSON.parse(readFileSync(file("audience-map.json"), "utf8")) as AudienceMap;
+  const map = JSON.parse(readFileSync(join(dir, ".greenware", "context", "client", "audience-map.json"), "utf8")) as AudienceMap;
+  const md = readFileSync(join(dir, ".greenware", "context", "client", "audience-map.md"), "utf8");
+  expect([md.length < 60_000, Math.max(...md.split("\n").map((l) => l.length)) <= 300]).toEqual([true, true]);
   const stand = map.entries.find((e) => e.key === "never_contact")!.parts!.find((p) => p.cut.source.kind === "audience" && p.cut.source.id === "audseg_oo")!.cut.filter as Record<string, unknown>;
   const target = { type: "SavedFilter", audience: "audseg_oo", hash: stand.hash };
   const role = (name: string, target: unknown, chosen: string) => ({ role: name, entityType: "people", target, expected: null, chosen, reason: "the map says so" });
@@ -117,6 +120,36 @@ test("Research names a large audience with the target the map gives for it, and 
 
   writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ audiences: [{ entityType: "people", name: "[GREENWARE] a", description: "x", query: "count from people", filter: target }], fields: [], records: [], external: [], triggers: [] }));
   expect(validateStage("plan", dir, f.config).join("\n")).toContain('audience "[GREENWARE] a" has the filter of audseg_oo, which is too large to write into a new one. Use that audience as it is');
+});
+
+test("somebody added to a long list that was agreed isn't somebody lost, and the line says what can't be told", async () => {
+  const ids = Array.from({ length: 300 }, (_, i) => i + 1);
+  const picked = (of: number[]) => aud("legal", "Do not contact: legal", { type: "GroupOp", combinationMode: "Or", items: of.map((id) => person("record_id", "Equal", id)) }, "people");
+  const w = messyWorkspace();
+  w.fields.people!.push({ id: "record_id", name: "Record ID", dataType: "number" });
+  w.records.people = Array.from({ length: 900 }, (_, i) => ({ id: i + 1, fields: { full_name: `Person ${i + 1}`, record_id: i + 1 } }));
+  w.audiences.push(picked(ids));
+  const { f, clay } = given(w);
+  await collect(f);
+  audiencesPart.accept(f, "acme", { expect: audiencesPart.section(f, "acme")!.hash, never_contact: "also audseg_legal" }, "dana");
+  const lines = () => audienceMapWarnings(loadAudienceMap(f, "acme")!).filter((x) => x.includes("legal"));
+  expect(lines()).toEqual([]);
+  clay.edit((x) => { x.audiences = x.audiences.map((a) => (a.id === "audseg_legal" ? picked([...ids, 301]) : a)); });
+  await recheckAudienceMap(f, "acme", {});
+  const map = loadAudienceMap(f, "acme")!;
+  expect(mapLost(map)).toEqual([]);
+  const [said, ...more] = lines();
+  expect(more).toEqual([]);
+  expect(said).toContain("it is too long to ask Clay who it held when it was agreed, so Greenware can't tell whether somebody left it; whoever is on it now is left out");
+  for (const untrue of ["holds fewer than it did", "refuses now", "no longer are"]) expect(said).not.toContain(untrue);
+  expect(entryOf(map).cut!.count).toBe(301);
+  // Another one in place of the last: the same words before and after say nothing, so they aren't said twice.
+  audiencesPart.accept(f, "acme", { expect: audiencesPart.section(f, "acme")!.hash }, "dana");
+  expect(lines()).toEqual([]);
+  clay.edit((x) => { x.audiences = x.audiences.map((a) => (a.id === "audseg_legal" ? picked([...ids, 302]) : a)); });
+  await recheckAudienceMap(f, "acme", {});
+  expect(lines()).toHaveLength(1);
+  expect(lines()[0]!.match(/a list of 301 records picked by hand/g)?.length ?? 0).toBeLessThan(2);
 });
 
 test("one that Clay breaks on once is asked again, and one it always breaks on is named, with the rest of the map read", async () => {

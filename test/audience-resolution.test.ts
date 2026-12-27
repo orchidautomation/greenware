@@ -55,10 +55,10 @@ const INVENTORY = facts({
 const ROLE = { role: "source", entityType: "companies", target: TARGET, expected: 4800 };
 
 test("predicates come from the filter AST: order-free, nested Ands flattened, relative-date spellings equal", () => {
-  expect(filterPredicates(and(US, and(SOFTWARE))).map((p) => p.label)).toEqual(['country Equal "United States"', 'industry Equal "Software"']);
+  expect(filterPredicates(and(US, and(SOFTWARE))).map((p) => p.label)).toEqual(["country equals a value kept on this machine", "industry equals a value kept on this machine"]);
   expect(filterPredicates(and())).toEqual([]);
   expect(predicateDiff(TARGET, and(SOFTWARE, US))).toEqual({ missing: [], extra: [], shared: 2 });
-  expect(predicateDiff(TARGET, and(US, BIG))).toEqual({ missing: ['industry Equal "Software"'], extra: ['employees GreaterThan 100'], shared: 1 });
+  expect(predicateDiff(TARGET, and(US, BIG))).toEqual({ missing: ["industry equals a value kept on this machine"], extra: ["employees greater than a value kept on this machine"], shared: 1 });
   const week = { type: "BinOp", dataPath: ["deal", "close_date"], operator: "WithinLast", value: "1", timeUnit: "weeks" };
   const days = { type: "BinOp", dataPath: ["deal", "close_date"], operator: "WithinLast", value: 7, timeUnit: "day" };
   expect(predicateDiff(and(week), and(days))).toEqual({ missing: [], extra: [], shared: 1 });
@@ -75,8 +75,8 @@ test("ranking is deterministic: reuse > remix > new, then fewer missing+extra, s
     [4, "new", null],
   ]);
   // Tie on diffs (one each): the closer count wins (|-3,900| < |+16,600|), unless a standard names the other.
-  expect(ranked[1]).toMatchObject({ missing: [], extra: ["employees GreaterThan 100"], count: 900, expected: 4800, delta: -3900 });
-  expect(ranked[2]).toMatchObject({ missing: ['industry Equal "Software"'], extra: [], count: 21400, delta: 16600 });
+  expect(ranked[1]).toMatchObject({ missing: [], extra: ["employees greater than a value kept on this machine"], count: 900, expected: 4800, delta: -3900 });
+  expect(ranked[2]).toMatchObject({ missing: ["industry equals a value kept on this machine"], extra: [], count: 21400, delta: 16600 });
   const std = [{ key: "customer.definition", rule: "r", implementation: "audience audseg_us", golden: [], version: 3, by: "b", at: "a" }];
   const withStd = resolveRole(INVENTORY, std, ROLE);
   expect(withStd.map((c) => c.id)).toEqual(["audseg_exact", "audseg_us", "audseg_ussoftbig", null]);
@@ -126,10 +126,10 @@ test("Research passes with a resolution that matches the inventory, and research
   expect(renderAudienceResolution(res)).toBe(
     [
       "### Audience resolution: source (companies)",
-      '- target: country Equal "United States" AND industry Equal "Software" · expected 4,800',
+      "- target: country equals a value kept on this machine AND industry equals a value kept on this machine · expected 4,800",
       "- **chosen** 1. reuse ICP US Software (audseg_exact) 4,812 (+12 vs expected) · used by 2 plays",
-      "- 2. remix US Software 100+ (audseg_ussoftbig) 900 (-3,900 vs expected) · extra: employees GreaterThan 100",
-      '- 3. remix US companies (audseg_us) 21,400 (+16,600 vs expected) · missing: industry Equal "Software"',
+      "- 2. remix US Software 100+ (audseg_ussoftbig) 900 (-3,900 vs expected) · extra: employees greater than a value kept on this machine",
+      "- 3. remix US companies (audseg_us) 21,400 (+16,600 vs expected) · missing: industry equals a value kept on this machine",
       "- 4. new: new audience from the target cut · expected 4,800",
     ].join("\n"),
   );

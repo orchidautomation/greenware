@@ -1517,7 +1517,7 @@ export const OptOuts = z
   .strict();
 export type OptOuts = z.infer<typeof OptOuts>;
 
-/** clients/<id>/audience-map.json (ORCHID-746): what each audience a play needs is, for this client. gw is the only writer. */
+/** What each audience a play needs is, for this client (ORCHID-746): the whole map, which stays on this machine. gw is the only writer. */
 export const AudienceMapSchema = z
   .object({
     collectedAt: z.string().min(1),
@@ -1534,13 +1534,42 @@ export const AudienceMapSchema = z
     unread: z.array(z.string()).default([]),
     /** The people lists that ask what somebody's company isn't, and how many people Clay links to no company: such a list never holds them. Null: it can't be told. */
     noCompany: z.object({ people: z.number().int().positive().nullable(), lists: z.array(z.string()).min(1) }).strict().optional(),
-    /** Set in the file git takes, where opt-out values are counted and not listed: which map in `.greenware/audience-maps/` has them. */
-    kept: z.uuid().optional(),
+    /** When the oldest part of it was read, where that is before `collectedAt`: a yes reads only what it rests on again. */
+    oldest: z.string().optional(),
+    /** The fields whose values a first reading took from one that was stopped, and when those were read. A yes reads them again. */
+    resumed: z.array(z.string()).optional(),
+    /** Why its values aren't here, on a clone or in a file somebody edited. Then every entry is a gap, and it is never saved. */
+    away: z.string().optional(),
     /** The saved audiences offered for a required entry nothing establishes. */
     choices: z.object({ key: z.string(), audiences: z.array(z.object({ id: z.string(), name: z.string(), filter: z.unknown() }).strict()) }).strict().optional(),
   })
   .strict();
 export type AudienceMap = z.infer<typeof AudienceMapSchema>;
+/** clients/<id>/audience-map.json, which git takes: names, types, how filters are built and counts, and no value of any field (audience-map-hidden.ts). */
+export const AudienceMapKept = z.object({
+  /** Which map in `.greenware/audience-maps/` is the whole one. */
+  kept: z.uuid(),
+  collectedAt: z.string().min(1),
+  oldest: z.string().optional(),
+  workspace: z.string().optional(),
+  entries: z.array(
+    z.object({
+      key: z.string().min(1),
+      title: z.string(),
+      entityType: z.enum(["companies", "people"]),
+      state: z.enum(["confirmed", "proposed", "gap"]),
+      /** A person said there are none. Why is in the whole map. */
+      none: z.boolean().optional(),
+      by: z.string().optional(),
+      at: z.string().optional(),
+      count: z.number().nullable().optional(),
+      lists: z.array(z.object({ id: z.string().optional(), name: z.string().optional(), count: z.number().nullable(), /** What each field its filter asks about is called, by `<whose>.<id>`. */ fields: z.record(z.string(), z.string()).optional(), conditions: z.number().optional(), filter: z.unknown().optional() })).default([]),
+    }),
+  ),
+  /** The audiences and fields that say who opted out, or may. `values`: how many a field has. */
+  optOuts: z.object({ by: z.string().optional(), at: z.string().optional(), seen: z.number().default(0), items: z.array(z.object({ kind: z.string(), id: z.string(), name: z.string(), entityType: z.string(), dataType: z.string().optional(), count: z.number().nullable(), values: z.unknown().optional(), leftOut: z.boolean().default(false) })) }).optional(),
+});
+export type AudienceMapKept = z.infer<typeof AudienceMapKept>;
 /** .greenware/spent/<client>/<id>.json: engine-signed, the ledger's own lines of a play as they were written (src/core/spent-record.ts). */
 export const SpentRecord = z.object({ play: z.string().min(1), createdAt: z.string().min(1), lines: z.array(z.record(z.string(), z.unknown())), mac: z.string().optional() });
 

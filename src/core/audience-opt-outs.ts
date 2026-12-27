@@ -11,7 +11,7 @@
  * it, and it is asked about until it has an answer of its own. So is a list that leaves out over a tenth by itself. Reading Clay is audience-map.ts's; everything here is rules.
  */
 import { type Applied, apart, AS_SHOWN, between, exactly, noneWhy, quoted, type Reader, records, saysYes, together } from "./audience-exclusions.ts";
-import { asksOf, conjuncts, covers, cutKeys, disjuncts, type FieldNames, filterKey, markOf, moving, optOutField, optOutName, picks, PLAIN_NO, readFilter, refuses, ROLE_TITLES, saidIn, usesOf, whose, windowMismatch } from "./audience-roles.ts";
+import { asksOf, conjuncts, covers, cutKeys, disjuncts, type FieldNames, filterKey, markOf, moving, optOutField, optOutName, picks, PLAIN_NO, readFilter, refuses, ROLE_TITLES, saidIn, usesOf, wasSaid, whose, windowMismatch } from "./audience-roles.ts";
 import type { FactoryError } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { saysOptOut, spaced } from "./opt-out-words.ts";
@@ -269,7 +269,7 @@ function changes(was: OptOutAnswer, now: OptOutItem, gate = false): { said: stri
   const mapped = !was.out && now.kind === "field" && now.guess === "out" && was.guess !== "out" && optOutField(now.name) !== "yes" && !(now.values ?? []).some((v) => plainlySays(v.value));
   if (mapped) said.push('it is mapped to "do not contact" now');
   const filter = now.kind === "audience" && filterKey(was.filter) !== filterKey(now.filter);
-  if (filter) said.push(`its filter changed: it was ${was.says ?? "unreadable"}, and is ${now.says}`);
+  if (filter) said.push(`its filter changed${wasSaid(was.says, now.says)}${was.says === now.says ? "" : `, and is ${now.says}`}`);
   const typed = retyped(was, now);
   if (typed) said.push(`it is a ${now.dataType} field now, and was ${was.dataType}`);
   const fresh = (now.values ?? []).filter((v) => !was.values?.some((x) => String(x.value) === String(v.value)));
@@ -360,6 +360,8 @@ export function standing(o: OptOuts): { outs: Out[]; news: News[]; open: Open[];
     });
     return gone.length ? `, because the field${gone.length === 1 ? "" : "s"} ${list(gone)} it asks about ${gone.length === 1 ? "is" : "are"} no longer in Clay` : "";
   };
+  /** Lists that changed and are too long for Clay to be asked who they held: whether somebody left them can't be told. */
+  const long = new Set<string>();
   for (const answer of o.settled.items) {
     if (!answer.out) continue;
     const { out: _out, old, ...s } = answer;
@@ -384,7 +386,8 @@ export function standing(o: OptOuts): { outs: Out[]; news: News[]; open: Open[];
       broken.add(key);
       const why = s.kind === "field" && !old ? (!now ? "is no longer in Clay" : now.unlisted ? "no longer gives its values, and Clay refuses the filter you agreed to" : "is refused by Clay now") : `${old || now ? "" : "is no longer in Clay, and its filter "}is refused by Clay now${because(s)}`;
       lost.push(`${called(s)}${old ? " as it was agreed" : ""} (${size}) ${why}, so it leaves nobody out`);
-    } else if (needed && agreed) lost.push(`${called(s)} (${size}) can't be asked for as it was agreed, which Clay refuses now${because(s)}, so only who is on it today is left out`);
+    } else if (needed && savedIn(agreed).length) long.add(key);
+    else if (needed && agreed) lost.push(`${called(s)} (${size}) can't be asked for as it was agreed, which Clay refuses now${because(s)}, so only who is on it today is left out`);
     if (broken.has(key)) continue;
     if (s.kind === "audience" && !old && (!now || holdsNobody(now)) && !now?.failed) news.push({ key, says: `${called(s)}: ${now ? holdsNobody(now) : "it is no longer in Clay"}; who it held (${sizeOf(s)}) stays left out`, first: true });
     const holds = asBefore ? (still?.count ?? null) : s.kind === "audience" ? (now?.failed ? null : (now?.count ?? null)) : leaves(item ?? s);
@@ -422,7 +425,7 @@ export function standing(o: OptOuts): { outs: Out[]; news: News[]; open: Open[];
       news.push({ key, first: !c || c.first, says: of(c, false), short: of(brief, true), ...(c?.values.length ? { fields: [key] } : {}) });
     };
     if (s?.out) {
-      if (usable(now)) say("; left out");
+      if (usable(now)) say(`; ${long.has(key) ? "it is too long to ask Clay who it held when it was agreed, so Greenware can't tell whether somebody left it; whoever is on it now is " : ""}left out`);
       continue;
     }
     // Everybody on it is left out already, so it lets nobody be contacted.
@@ -473,7 +476,7 @@ export function optOutEntries(o: OptOuts, reader: Reader, names: FieldNames, sav
       const today = x.old ? null : valuesNow(item);
       const cut: AudienceMapCut = {
         source: own ? { kind: "audience", id: item.id, name: item.name } : { kind: "filter" },
-        entityType, filter, says: readFilter(filter, entityType, names).says,
+        entityType, filter, says: readFilter(filter, entityType, names).says, uses: usesOf(filter, entityType, names),
         count: own && !item.failed ? item.count : reader.count(entityType, filter), countedAt: nowIso(),
         ...between(reader, entityType, filter, own && !item.failed ? item.count : undefined),
         ...(today ? { today } : {}),

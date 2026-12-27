@@ -117,7 +117,7 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   const waiting = (map?.examples ?? []).filter((x) => x.correction && !x.correction.filed);
   for (const key of new Set(waiting.map((x) => x.correction!.standard))) notes.push(`${waiting.filter((x) => x.correction!.standard === key).map((x) => x.name).join(", ")}: kept here until ${clientId} has the standard ${key}, whose golden records it belongs to.`);
   if (a.json) {
-    emit({ client: clientId, ...(section ?? { id: part.id, facts: [] }), setAside: map?.setAside ?? [], unread, stillSending: behind.published, pastGateA: behind.pastGateA, refusedFilter: behind.refused, onlyTodaysValues: behind.today, savedAudienceGone: behind.others });
+    emit({ client: clientId, ...(section ?? { id: part.id, facts: [] }), setAside: map?.setAside ?? [], unread, stillSending: behind.published, pastGateA: behind.pastGateA, refusedFilter: behind.refused, onlyTodaysValues: behind.today, savedAudienceGone: behind.others, cantTell: behind.cantTell });
     return section ? 0 : 1;
   }
   const say = (text: string, paint: (s: string) => string = (s) => s) => wrapHanging(text, width).forEach((l) => console.log(paint(l)));
@@ -176,7 +176,8 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   const others = map?.choices?.audiences ?? [];
   const opted = gap?.key === "never_contact" && map?.optOuts;
   if (others.length && !opted) say(`Saved audiences to choose from: ${others.map((x) => `${x.id} (${x.name})`).join(", ")}`);
-  if (own) console.log(nextCommand(`gw client audience map ${clientId} --accept --expect ${section.hash} --set "${own.key}=<your answer>"`));
+  if (map?.away) console.log(nextCommand(`gw client audience map ${clientId} --refresh`));
+  else if (own) console.log(nextCommand(`gw client audience map ${clientId} --accept --expect ${section.hash} --set "${own.key}=<your answer>"`));
   else if (open) console.log(nextCommand(acceptCommand(clientId, section.hash)));
   else if (gap && others.length && !opted) console.log(nextCommand(`gw client audience map ${clientId} --accept --expect ${section.hash} --set "${gap.key}=<audience id>"`));
   else if (opted) {

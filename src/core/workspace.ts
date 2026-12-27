@@ -5,7 +5,7 @@ import { allPages, type ClayCallResult, notFound } from "../clay/clayx.ts";
 import { Reads } from "./client-reads.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
-import { filtersMissing, keepFacts, rawFacts } from "./kept-filter.ts";
+import { filtersMissing, hiddenSays, keepFacts, rawFacts } from "./kept-filter.ts";
 import { hideClayText } from "./private-data.ts";
 import { canonical } from "./integrity.ts";
 import { recordedAudiences } from "./live-audience.ts";
@@ -13,7 +13,6 @@ import { loadPlay, playDir, playDirs, refString } from "./play.ts";
 import { SAVED_AUDIENCE_ID, SIGNAL_AUDIENCE_REF, type ClientConfig, type WorkspaceAudience, type WorkspaceFacts, WorkspaceFactsSchema } from "./schemas.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { reconcileRecipes } from "./audience-recipes.ts";
-import { audienceItem } from "./audience-opt-outs.ts";
 
 /**
  * Workspace facts (`gw client refresh` → clients/<id>/workspace.json): saved audiences, record counts and
@@ -86,6 +85,8 @@ export function summarizeAudienceFilter(filter: unknown): string {
     (typeof filter.type === "string" && filter.type) ||
     null;
   if (field && op) {
+    const hidden = hiddenSays(op, filter.values ?? filter.value);
+    if (hidden) return `${field} ${hidden}`;
     if ("values" in filter && Array.isArray(filter.values)) {
       return `${field} ${op} [${filter.values.map((v) => JSON.stringify(v)).join(", ")}]`;
     }
@@ -457,8 +458,8 @@ async function readWorkspace(f: Factory, clientId: string, clay: Reads): Promise
   warnings.push(...duplicatePredicateWarnings(facts.audiences));
   if (warnings.length > 0) facts.warnings = warnings;
 
-  // Filters with opt-outs in them are counted in the committed file; everything below works on Clay's own.
-  writeJson(path, keepFacts(f.root, path, facts, optedOut(f, clientId, facts)));
+  // The committed file holds no value of a filter; everything below works on Clay's own.
+  writeJson(path, keepFacts(path, facts));
   // A recipe whose saved audience changed or is gone is superseded now, before any play reuses it (ORCHID-421).
   reconcileRecipes(f, clientId, facts);
   return facts;
@@ -530,27 +531,10 @@ export function rereadAudiences(f: Factory, client: ClientConfig, facts: Workspa
   return { facts: next };
 }
 
-/** The saved audiences that say who opted out: by their filter or name, or because a person said so on the audience map. */
-function optedOut(f: Factory, clientId: string, facts: WorkspaceFacts): Set<string> {
-  const names = {
-    name: (entity: string, id: string) => facts.fields[entity]?.find((x) => x.id === id)?.name ?? null,
-    type: (entity: string, id: string) => facts.fields[entity]?.find((x) => x.id === id)?.dataType ?? null,
-    concept: () => null,
-  };
-  const ids = new Set((["people", "companies"] as const).flatMap((t) => (facts.audiences[t] ?? []).filter((a) => a.filter && audienceItem(a, t, names).guess !== "rest").map((a) => a.id)));
-  try {
-    const map = JSON.parse(readFileSync(join(clientDir(f, clientId), "audience-map.json"), "utf8")) as { optOuts?: { settled?: { items?: Array<{ id: string; kind: string; out: boolean }> } } };
-    for (const s of map.optOuts?.settled?.items ?? []) if (s.kind === "audience" && s.out) ids.add(s.id);
-  } catch {
-    // No map yet: the filters and names alone say it.
-  }
-  return ids;
-}
-
 /** Keep what `rereadAudiences` found, so a stage reads the filters the map was agreed on. */
 export function saveReread(f: Factory, clientId: string, facts: WorkspaceFacts): void {
   const path = join(clientDir(f, clientId), "workspace.json");
-  writeJson(path, keepFacts(f.root, path, facts, optedOut(f, clientId, facts)));
+  writeJson(path, keepFacts(path, facts));
   reconcileRecipes(f, clientId, facts);
 }
 

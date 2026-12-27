@@ -63,7 +63,7 @@ const LeavesOut = z.object({
   gone: z.array(z.object({ id: z.string(), entityType: z.string().optional(), filter: z.unknown().optional() })).optional(),
 });
 const rootOf = (dir: string) => dirname(dirname(dirname(resolve(dir))));
-/** Whom a published play leaves out, as published.json keeps it: each opt-out value is counted there, and listed on this machine only. */
+/** Whom a published play leaves out, as published.json keeps it: each value is counted there, and listed on this machine only. */
 export function leavesOutKept(f: Factory, play: PlayRef): { leavesOut: Applied; leavesOutHash?: string } {
   const hide = (x: Applied): Applied => ({
     ...x,
@@ -73,6 +73,15 @@ export function leavesOutKept(f: Factory, play: PlayRef): { leavesOut: Applied; 
   });
   const { shown, hash } = keep(f.root, JSON.parse(JSON.stringify(planLeavesOut(f, play))) as Applied, hide);
   return { leavesOut: shown, ...(hash ? { leavesOutHash: hash } : {}) };
+}
+/** Whether published.json says whom it leaves out by a record that isn't on this machine. */
+export function publishedHidden(dir: string): boolean {
+  try {
+    const { leavesOut, leavesOutHash: hash } = JSON.parse(readFileSync(join(dir, "published.json"), "utf8")) as { leavesOut?: unknown; leavesOutHash?: string };
+    return hash !== undefined && rawOf(rootOf(dir), { shown: leavesOut, hash }) === undefined;
+  } catch {
+    return false;
+  }
 }
 /** By what Publish turned on. Null for a play published before that was recorded. */
 export function publishedApplies(dir: string, saved: Saved): Applied | null {
