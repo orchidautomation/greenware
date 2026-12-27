@@ -7,7 +7,7 @@ import { settledItems, settledPrompt } from "../src/core/blocked-build.ts";
 import { showJson } from "../src/cli/views.ts";
 import { advance } from "../src/core/engine.ts";
 import { DECISION_ACTIONS, decisionErrors, decisionsText, gateDecisions, plannerText, renderDecisions } from "../src/core/gate-decisions.ts";
-import { decideGate, gateHash, isGateApproved, openDecisions, pendingRulings } from "../src/core/gates.ts";
+import { decideGate, gateHash, isGateApproved, openDecisions, pendingRulings, ruledAtGateA } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { personsWords } from "../src/core/open-decisions.ts";
@@ -232,6 +232,33 @@ describe("an option whose text could mean a no (ORCHID-775)", () => {
     expect(said).toContain(`--comment "1: everyone; 2: legal-gate" --expect ${gateHash(t!.f, REF, "A")} --as-is`);
     say("1: everyone; 2: legal-gate", true);
     expect(settled("decision.personal-email")).toContain("legal-gate (Don't build until legal signs)");
+  });
+
+  test("Gate A shows beside each question the very text Build is told when the recommendation is taken, and says that one which reads like a wait still builds", async () => {
+    const texts = ["Hold it, and tell nobody until an owner is set", "Everyone at customer accounts", `Use the "AE owner" field,   then \u001b[31mthe team's\u200b queue`, `Send it to ${"the owner, then ".repeat(20)}nobody`, "Keep the EU rows (yes) → `held`"];
+    const shows = (questions: string[]) => {
+      const lines = showJson(t!.f, loadPlay(t!.f, REF)).gate!.block.sections.find((s) => s.id === "answer")!.lines;
+      say("all as recommended", true);
+      const told = ruledAtGateA(t!.f, loadPlay(t!.f, REF));
+      const file = readdirSync(join(playDir(t!.f, REF), "feedback")).map((n) => readFileSync(join(playDir(t!.f, REF), "feedback", n), "utf8")).join("\n");
+      return questions.map((name) => {
+        const at = lines.findIndex((l) => l.text.startsWith(`${name}. `) || l.text.startsWith(`${name}: `));
+        const text = told.get(name)!.replace(/^as recommended: /, "");
+        expect(text).not.toBe(told.get(name)!);
+        expect(lines[at]!.text).toMatch(/\((?:recommended|the planner wrote): /);
+        expect(lines[at]!.text).toContain(text);
+        return { file, text, builds: lines[at + 1]?.text === "As recommended, this builds this version, whatever its text says" && lines[at + 1]!.severity === "warn" };
+      });
+    };
+    await atGateA(...each(texts.flatMap((x) => [x, x])).filter((_, i) => i % 2 === 0));
+    const data = shows(texts.map((_, i) => String(i + 1)));
+    for (const x of data) expect(x.file).toContain(`→ as recommended: ${x.text}`);
+    expect(data.map((x) => x.builds)).toEqual([true, false, false, false, false]);
+    t!.cleanup();
+    // The planner's own prose, numbered or not.
+    t = await factoryAtGateA(true);
+    writeFileSync(join(playDir(t.f, REF), "needs-ruling.md"), "1. Which owner? Recommendation: the seed account's AE.\n2. How many a seed? I recommend 25, as the brief says.\n");
+    expect(shows(["1", "2"]).map((x) => x.text)).toHaveLength(2);
   });
 
   test("an option for after go-live leaves this version on the recommendation, so its doubt counts there too", async () => {

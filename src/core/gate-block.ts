@@ -384,6 +384,8 @@ function answersAtA(x: GateAFacts): BlockLine[] {
     for (const a of asks) {
       lines.push(line(a.text, a.kind === "decision" ? "info" : "warn", 1));
       const d = a.decision && x.decisions.find((y) => y.asked && y.name === a.decision!.name);
+      // "Hold it, and tell nobody" may be what the workflow does. Build is told it as it stands here, and starts.
+      if (d?.follow && d.options?.some((o) => o.recommended && o.doubted)) lines.push(line("As recommended, this builds this version, whatever its text says", "warn", 2));
       for (const o of d?.options ?? []) if (!o.recommended || !d!.recommendation) lines.push(line(`${optionLabel(o, d!.options!.find((y) => y.recommended) ?? null, d!.follow)}: ${o.id ? `${o.id}: ` : ""}${o.what}`, "info", 2));
     }
     if (x.rulings) lines.push(line("What the planner wrote about it (needs-ruling.md):"), ...x.rulings.split("\n").filter((l) => l.trim()).map((l) => line(`│ ${l}`, "info", 1)));
