@@ -11,9 +11,9 @@ import { buildSheet, collectSheet } from "../src/core/client-sheet.ts";
 import { advance } from "../src/core/engine.ts";
 import { type Factory, loadClient, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
-import { askForReps, repsGraphErrors, repsPlanErrors, repsPrompt } from "../src/core/play-reps.ts";
+import { askForReps, leftSinceBuild, repsGraphErrors, repsPlanErrors, repsPrompt } from "../src/core/play-reps.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { loadReps, MAX_COUNTED, MAX_OWNERS, openChoice, readRep, repsPart, saveReps } from "../src/core/reps.ts";
+import { currentRepsHash, loadReps, MAX_COUNTED, MAX_OWNERS, openChoice, readRep, repsPart, saveReps } from "../src/core/reps.ts";
 import { gateDecisions } from "../src/core/gate-decisions.ts";
 import { decideGate, gateReview } from "../src/core/gates.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -201,6 +201,10 @@ test("a person who really has them all is taken at a word that says so, and the 
   comment(`1: ${words}, a person`, true)();
   expect(listed(DEFAULT)).toMatchObject({ name: "Ben Novak", status: "active", person: true });
   expect(gate("A")).toMatch(/Ben Novak gets everything owner 005SIM000000099AAA has, because dana said so: \d+ records in this play; 1,640 companies/);
+  // A draft built on that is told once somebody says it is nobody.
+  const built = currentRepsHash(loadReps(t.f, "acme"))!;
+  saveReps(t.f, "acme", [readRep(DEFAULT, "not a person")], "dana");
+  expect(leftSinceBuild(t.f, REF, built)).toContain(`the draft still sends owner ${DEFAULT}'s work to owner ${DEFAULT}, which was corrected after it was built`);
 });
 
 test("somebody confirmed before the companies were counted is held until a person says that they have them all", async () => {
@@ -357,6 +361,21 @@ test("a list Clay cut short is never called complete, and counts stop at the own
   expect(shown).toContain("The counts are companies, not deals; there are more owners than these");
   expect(calls().filter((x) => x.includes("search-count"))).toHaveLength(2 * MAX_COUNTED + 1);
   expect(shown).toMatch(/005SIM000000104AAA +\? +\? +held +396 companies +no/);
+});
+
+test("many owners are counted together first, and counts that don't add up name nobody", async () => {
+  const id = (i: number) => `005SIM${String(i).padStart(9, "0")}AAA`;
+  /** Owner 77 has every record of the audience, which holds \`total\`. */
+  const play = async (total: number) => {
+    await live({ values: Array.from({ length: 130 }, (_, i) => [id(i), 500 - i]), counts: `case "$*" in *${id(77)}*) echo '{"count":3}';; *005SIM*|*Empty*) echo '{"count":0}';; *) echo '{"count":${total}}';; esac` });
+    rmSync(join(t.f.root, "clay-calls.txt"));
+    return from({ audiences: [CANADA] }, [CANADA.name]);
+  };
+  expect(await play(3)).toEqual([id(77)]);
+  expect(calls().filter((x) => x.includes("--filter"))).toHaveLength(6 + 2 + 25);
+  expect(gate("A")).toContain("3 records in this play's audiences have 1 account owner today");
+  expect(await play(2)).toHaveLength(20);
+  expect(gate("A")).toContain("(Clay's counts don't add up)");
 });
 
 test("a count Clay doesn't give is left out and said, never shown as none", async () => {
