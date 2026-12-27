@@ -48,6 +48,7 @@ import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from 
 import { keptSignals } from "./engine-signals.ts";
 import { type AtPublish, firstLiveCheck, liveNotes, neverOnAtPublish, neverOnReopen, offUnseen } from "./gate-steps.ts";
 import { writeNativeOps } from "./handoff.ts";
+import { stepFieldErrors } from "./step-fields.ts";
 import { recordFunctionContracts } from "./function-records.ts";
 
 /**
@@ -187,6 +188,8 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     const issues = ((v.json as { errors?: Array<{ message: string }> } | undefined)?.errors ?? []).map((e) => e.message);
     errors.push(...(issues.length ? issues.map((m) => `graph validate: ${m}`) : [`graph validate failed: ${errorMessage(v.stderr)}`]));
   }
+  // First, because it names the field: Clay may keep a wrongly named one without a word (ORCHID-796).
+  errors.unshift(...stepFieldErrors(checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]).json));
 
   // Read-back discipline: `nodes update` replaces incomingEdges wholesale, so every update must be followed
   // by a read of that node (or the graph) before the stage ends. Read from the client's ledger, which clayx

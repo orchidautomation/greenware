@@ -303,7 +303,8 @@ function writesOutside(graph: Graph, wf: string, scope: RunScope, outside: Outsi
   const how = `${before.length ? "test each step before it on its own, using the step before's output as its --inputs, then read" : "read"} the refused step with nodes get to see the message or record it would receive (testInstead lists ${commands.length > MAX_COMMANDS ? `the first ${MAX_COMMANDS} of ${commands.length} commands` : "the commands"})`;
   // The same rule as prompts/stages/verify.md: which live-run check is off, and why one step alone never proves it.
   const sure = found.some((w) => isKnown(w) || w.kind === "spreads");
-  const lookup = found.some((w) => !isKnown(w) && w.kind !== "spreads") ? `. ${sure ? "A refused step" : "One"} that only looks something up needs no live-run check, so never add one to get it tested: it stays not tested, and Gate B lists it` : "";
+  const lookup = found.some((w) => !isKnown(w) && w.kind !== "spreads" && !w.field) ? `. ${sure ? "A refused step" : "One"} that only looks something up needs no live-run check, so never add one to get it tested: it stays not tested, and Gate B lists it` : "";
+  const field = found.some((w) => w.field) ? ". A wrongly named field is Build's to correct, not a reason to leave the step untested: name the step and the field in your finding" : "";
   const route = scope.kind === "step"
     ? ". A test of one step skips the live-run check before a write, so never test the writing step itself: only a run of the whole draft ends at a check that is off"
     : scope.replay ? ". This request reuses another run, whose values may open any live-run check, so a check that is off proves nothing here: deny it in Clay and start the test again without a source run"
@@ -313,7 +314,7 @@ function writesOutside(graph: Graph, wf: string, scope: RunScope, outside: Outsi
     message: `${what} would run ${named(outside)}. Greenware never runs a step from a test unless it is proven to stay inside Clay`,
     // A function or Claygent Clay didn't answer for may be fine on the next try.
     retryable: missed,
-    hint: `${missed ? "Clay didn't answer one of the reads: retry once. Otherwise " : ""}${how}${route}${lookup}. ${CONTINUE}`,
+    hint: `${missed ? "Clay didn't answer one of the reads: retry once. Otherwise " : ""}${how}${field}${route}${lookup}. ${CONTINUE}`,
     outsideSteps: outside,
     testInstead,
   };

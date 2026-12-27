@@ -953,6 +953,27 @@ The message can also name a gate that is there and proves nothing, because its v
 
 `only Plan writes golive.md, so Build can't settle this` means the approved plan has no edit that would turn the step on after Gate B. The play then [goes back to Plan by itself](#build-goes-back-to-plan-the-plan-didnt-say-how-the-workflow-is-switched-on).
 
+### Build fails: the step "…" has no "toolType"
+
+```txt
+the step "Find account" (wfn_…) has no "toolType" in its tools entry (it has "type": "clay_action" instead). "toolType" must be "clay_action" (a Clay action) or "clay_function" (a table function). Correct it with `nodes update` and read the step back
+```
+
+A step in the draft has a field under a name that Clay's documentation doesn't use, or doesn't have the field at all. Greenware then can't tell what the step runs, so no test could run through it. The message names the step, the field, what is there instead and what to write. Build gets it with its normal retry, so there is usually nothing to do. If the retry leaves it as it was, the play stops in `manual`: `gw retry <client>/<play>` starts Build again.
+
+Build checks these fields:
+
+| Step | Must have |
+|---|---|
+| Every step | `nodeType` |
+| A `tool` step | `tools`, with one entry whose `toolType` is `clay_action` or `clay_function` (a message or a task needs none) |
+| A `clay_action` entry | `actionKey` and `actionPackageId` |
+| A `clay_function` entry | `tableId` |
+| Each input of a tool | a `type`, such as `static` or `reference` |
+| A `waterfall` with a `waterfallConfig` | `providers`, each with `actionKey` and `actionPackageId` |
+| A `subworkflow_call` step | `subworkflowId` |
+| An `agent` step | `agentPrompt` or `agentClaygentId` |
+
 ### Build goes back to Plan: "the plan didn't say how the workflow is switched on"
 
 ```txt
@@ -1259,6 +1280,15 @@ A test runs every step for real, so before each one Greenware reads the draft an
 this test would run the step "Tell the AE" (wfn_…), which writes or sends outside Clay
 (send-message-to-channel-botname). Greenware never runs a step from a test unless it is proven to stay inside Clay
 ```
+
+When Greenware can't tell what a step does, it says so and names what it couldn't read. It never runs such a step from a test either:
+
+```txt
+this test would run the step "Find account" (wfn_…), which is a step Greenware can't read, so it can't tell what it does:
+it has no "toolType" in its tools entry (it has "type": "clay_action" instead). …
+```
+
+That is a wrongly named field, which [Build is told to correct](#build-fails-the-step--has-no-tooltype). "Runs the action "…", and Greenware can't tell whether it only reads" is about an action that Greenware's list of Clay actions doesn't have, or that Clay gives no type.
 
 Nothing ran, and the play goes on without you. The stage tests each step before the refused one, reads the message or record that step would receive, and marks it "not run for real". Gate B lists it, and `ops.md` says how to try it on a few records first.
 

@@ -1,5 +1,5 @@
 import catalog from "../clay/action-catalog.json" with { type: "json" };
-import { packagesWith, WRITE_WORDS, writesAudiences } from "../clay/action-reach.ts";
+import { actionReach, isUseAi, packagesWith, WRITE_WORDS, writesAudiences } from "../clay/action-reach.ts";
 import { SIGNAL_EVENT_TRIGGER, TRIGGER_TYPES } from "../clay/triggers.ts";
 import type { Factory } from "./factory.ts";
 import { type DoorSwitch, inputKey, isCallTo, isDryRun, literal, nodeFacts, nodeReach } from "./golive.ts";
@@ -11,6 +11,7 @@ import { canonical } from "./integrity.ts";
 import { playDir, type PlayRef } from "./play.ts";
 import { answered, contentOf, inOrder, covers, endDeclarations, loadReadOnly, readOnlyCommand, type ReadOnlyFunction, showsFormula, whatClayShows, whyEnded } from "./read-only-functions.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
+import { hiddenBy } from "./step-fields.ts";
 
 /**
  * The one reader of a draft: which steps a run reaches, which routes the draft's own values close, what each step does,
@@ -67,6 +68,8 @@ export interface WriteStep {
   failed?: true;
   /** What does it, in a few words, for a line with more on it than anyone would read in full: its own name, then where it is. */
   what?: string;
+  /** A field of the step is wrongly named or missing (step-fields.ts), which Build can put right. */
+  field?: true;
   /** `why` without what to do about it, for a sentence about something that calls this. */
   bare?: string;
   /** What the body of its call to a web address says of the mode, when that is "test": `"mode": "test"`. */
@@ -207,6 +210,13 @@ function getsOnly(body: Raw): string | undefined {
 
 type Finding = Omit<WriteStep, "name" | "id">;
 
+/** Why nobody can say whether an action writes. Only an AI step is known to be able to: its tools are its own. */
+function cantTellAction(pkg: string, action: string, tool: string): string {
+  if (isUseAi(pkg, action)) return `may write or send (${action}): Greenware can't prove it only reads`;
+  if (!action) return `holds a tool, and Greenware can't tell what it does: ${tool.startsWith("clay_action:") ? "it names no action" : `its type ${quoted(tool.split(":")[0] ?? "")} isn't one Greenware knows`}`;
+  return `runs the action ${quoted(action)}, and Greenware can't tell whether it only reads: ${actionReach(pkg, action).why}`;
+}
+
 /** What one Clay action does, as nodeFacts records it (`clay_action:<package>/<key>`), or null when it is proven to write nothing. `body` holds its settings. */
 function actionWrites(tool: string, nodeType: string, body: unknown): Finding | null {
   const [, id = "", pkg = "", action = ""] = /^clay_action:(([^/]*)\/([^?]*))/.exec(tool) ?? [];
@@ -220,7 +230,7 @@ function actionWrites(tool: string, nodeType: string, body: unknown): Finding | 
     if (does === "sends") return { why: `can send to a web address (${shown}): ${overridden ? "a header or a parameter can turn its method into another" : "its method isn't fixed at GET everywhere the step holds one"}`, kind: "sends", what: `a web address (${shown})` };
     return { why: `calls a web address (${shown}), and Greenware ${does === "reads" ? "can't prove that it only reads" : "can't tell what its settings make of the call"}`, kind: "unsure", what: `a web address (${shown})` };
   }
-  return WRITE_WORDS.test(action) || LABELLED.has(id) ? { why: `writes or sends outside Clay (${action})`, kind: "sends", what } : { why: `may write or send${action ? ` (${action})` : ""}: Greenware can't prove it only reads`, kind: "unsure", what };
+  return WRITE_WORDS.test(action) || LABELLED.has(id) ? { why: `writes or sends outside Clay (${action})`, kind: "sends", what } : { why: cantTellAction(pkg, action, tool), kind: "unsure", what };
 }
 
 /** Everything one step may write, empty when it is proven to write nothing. `inputs` gives the values the draft fixes on it. */
@@ -228,7 +238,10 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
   const { nodeType, tools = [] } = nodeFacts(body);
   const id = idOf(body);
   const name = nameOf(body);
-  if (!nodeType) return [{ id, name, why: "is of a type Greenware doesn't know", kind: "unsure" }];
+  // A wrongly named field is what stands between Greenware and the step, so that is said, not what the step might do.
+  const hidden = hiddenBy(body);
+  const unreadable: Finding | undefined = hidden ? { why: `is a step Greenware can't read, so it can't tell what it does: it ${hidden}`, kind: "unsure", what: "a step with a wrongly named field", field: true } : undefined;
+  if (!nodeType) return [{ id, name, ...(unreadable ?? { why: "is of a type Greenware doesn't know", kind: "unsure" }) }];
   const found: Finding[] = tools.flatMap((tool): Finding[] => {
     const fn = FUNCTION.exec(tool);
     // A function a declared switch holds in dry run, in every place the step holds its input. An agent picks the inputs itself.
@@ -254,7 +267,8 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
   if (nodeType === "agent") found.push(...agentWrites(body, facts, seen));
   // What a step calls says nothing about the rest of it when its type is unknown.
   else if (!found.some(leavesClay) && !(nodeReach(nodeType, []).inside || (tools.length && (["tool", "waterfall"].includes(nodeType) || (nodeType === "subworkflow_call" && tools.every((x) => FUNCTION.test(x)))))))
-    found.push({ why: "may write or send: Greenware can't tell what it does", kind: "unsure" });
+    found.push({ why: `is a ${quoted(nodeType)} step, and Greenware can't tell what that does`, kind: "unsure" });
+  if (unreadable) found.splice(0, found.length, ...found.filter((x) => x.kind !== "unsure"), unreadable);
   // Each one counts: a person has to see everything a step may send or write with.
   const testBody = nodeType !== "agent" && /http/i.test([nodeType, ...tools].join(" ")) ? testBodyOf(body) : undefined;
   return [...new Map(found.map((x) => [`${x.kind}\n${x.declare ?? ""}\n${x.failed ?? ""}\n${x.why}`, { id, name, ...x, ...(testBody ? { testBody } : {}) }])).values()];
