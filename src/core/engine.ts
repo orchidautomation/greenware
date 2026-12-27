@@ -102,6 +102,10 @@ export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
 const RECHECK_FILE = ".clay-recheck.json";
 const Recheck = z.object({ stage: z.string(), startedAt: z.string(), kept: z.number().int(), /** A person said that the draft Build left unchanged stands. */ stands: z.boolean().optional() });
 
+function leaveRecheck(f: Factory, play: PlayRef, marker: z.infer<typeof Recheck>): void {
+  writeJson(join(playDir(f, play), RECHECK_FILE), signRecord(f.root, marker));
+}
+
 /**
  * The marker lives in the play folder, which stage agents write, and it skips an agent: the engine signs it, and
  * an unsigned or unreadable one is no marker (the stage runs its agent as usual).
@@ -1495,7 +1499,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const message = `Clay unavailable during the ${def.title} checks: ${e.message}`;
     play = finishAttempt(f, ref, run, key, "blocked", [message], result.sessionId);
     const kept = keptOnRetry(play, play.stage).length;
-    writeJson(join(playDir(f, play), RECHECK_FILE), signRecord(f.root, { stage: play.stage, startedAt: recheck?.startedAt ?? play.attempts.at(-1)!.startedAt, kept, ...(recheck?.stands ? { stands: true } : {}) }));
+    leaveRecheck(f, play, { stage: play.stage, startedAt: recheck?.startedAt ?? play.attempts.at(-1)!.startedAt, kept, ...(recheck?.stands ? { stands: true } : {}) });
     return setStatus(f, play, "blocked", message);
   }
   if (errors.length) {
@@ -1590,7 +1594,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     const attempts = keptOnRetry(play, "build");
     appendEvent(f, ref, "note", { retryFrom: from, draftStands: true }, "build");
     const moved = savePlay(f, { ...play, attempts, buildLoops: 0 });
-    writeJson(join(playDir(f, play), RECHECK_FILE), signRecord(f.root, { stage: "build", startedAt, kept: attempts.length, stands: true }));
+    leaveRecheck(f, play, { stage: "build", startedAt, kept: attempts.length, stands: true });
     return setStatus(f, moved, "ready", "Retrying Verify: the draft stays as it is, so only Build's checks run first");
   }
   if (from) {
