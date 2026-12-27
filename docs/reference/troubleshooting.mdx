@@ -1341,6 +1341,12 @@ A record in the play's folder was deleted, moved or changed, and the line says w
 
 The review says it under `COST`, as `Over a cost limit a person set`. The measured credits are above a cap you set for the client or the play (`cost:12/run` or `cost:600/month` in `contract.json`). It doesn't stop the play: approve it as it is, or reject for a cheaper design.
 
+`May go over a cost limit a person set` means that the tests stayed within the cap, but the play once live may not: publishing turns on steps that the tests skipped, or `golive.md` raises a limit. The line has [both figures](/guides/running-plays#when-the-tests-ran-less-than-what-goes-live). `Can't tell whether it keeps a cost limit a person set` means that nobody knows the upper one, for example because Clay gave no estimate. Look at the steps the line names in Clay before you approve.
+
+### The gates popup says "An answer that nobody typed changed while you read …"
+
+The review holds answers that you didn't type, such as a default. One of them changed in the play's files while you paged through it, so the popup shows the review again. Read that one: your yes covers the answers as they are now.
+
 ### `test_writes_outside` (exit 77)
 
 A test runs every step for real, so before each one Greenware reads the draft and works out which steps the test would run. It refuses the test when one of them can send a message, enroll a contact or write to a system outside Clay, or when it can't prove that a step stays inside Clay:

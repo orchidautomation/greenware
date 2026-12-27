@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { TRIGGER_TYPES } from "../src/clay/triggers.ts";
 import type { CreditEstimate } from "../src/core/credits.ts";
 import { firstRun, nothingBefore, publishStarts } from "../src/core/first-run.ts";
-import { type BlockLine, blockLines, buildGateBlock, type GateAFacts, type GateBFacts, gateWarnings } from "../src/core/gate-block.ts";
+import { type BlockLine, blockLines, buildGateBlock, type GateAFacts, type GateBFacts, gateWarnings, inShort } from "../src/core/gate-block.ts";
 import { runCost } from "../src/core/run-cost.ts";
 
 const NOW = new Date("2026-12-27T12:00:00Z");
@@ -25,9 +25,19 @@ describe("what publishing starts, by the triggers' settings", () => {
     expect(near.text).not.toContain("hasn't tested");
   });
   test("one that has passed, is within a day, is missing or can't be read is never said to start nothing", () => {
-    for (const start of ["2026-12-01T09:00:00", "2026-12-27", "2026-12-28T09:00:00", undefined, "", "next year", "2099", 4070908800, "2099-13-45", null]) expect([start, says(["audience_scheduled", weekly(start)])!.text]).toEqual([start, expect.not.stringContaining("starts nothing")]);
+    for (const start of ["2026-12-01T09:00:00", "2026-12-27", "2026-12-28T09:00:00", undefined, "", "next year", "2099", 4070908800, "2099-13-45", "2099-02-31", "2027-02-29T09:00:00", null]) expect([start, says(["audience_scheduled", weekly(start)])!.text]).toEqual([start, expect.not.stringContaining("starts nothing")]);
     expect(says(["audience_scheduled", null])).toEqual({ sure: false, text: "Publishing turns it on: Greenware can't tell from its trigger's settings when the first run would be, so it may start at once" });
     expect(says(["audience_scheduled", weekly("2026-12-01")])!.sure).toBe(true);
+  });
+  test("a schedule whose end date has passed isn't on from then, and one that can't be told isn't said to be over", () => {
+    const until = (endDate: unknown, startDate = "2026-01-05") => ({ recurrenceType: "simple", value: { periodUnit: "weekly", startDate, endDate, timezone: "America/New_York" } });
+    expect(says(["audience_scheduled", until("2026-12-01")])).toEqual({ sure: true, text: "Publishing starts nothing, by its trigger's settings: its schedule is over: its end date, 2026-12-01 (America/New_York), has passed" });
+    // Its last day may not be over where its time zone is, and a day no calendar has says nothing.
+    for (const end of ["2026-12-26", "2026-02-31", "soon", 5]) expect([end, says(["audience_scheduled", until(end)])]).toEqual([end, { sure: false, text: expect.stringContaining("it may start at once") }]);
+    for (const end of ["2026-12-27", "2027-06-01", null]) expect([end, says(["audience_scheduled", until(end)])!.text]).toEqual([end, "Publishing turns it on: its schedule is on from then: its start date is 2026-01-05 (America/New_York)"]);
+    expect(says(["audience_scheduled", until("2027-01-01", "2099-01-05")])!.sure).toBe(false);
+    expect(says(["audience_scheduled", until("2026-12-01")], ["webhook"])!.text).toBe("Publishing turns it on: it runs from then on (webhook: one run per POST); its schedule is over: its end date, 2026-12-01 (America/New_York), has passed");
+    expect(says(["audience_scheduled", until("2026-12-01")], ["audience_scheduled", weekly("2099-01-05")])!.text).toStartWith("Publishing starts nothing, by the settings of its 2 triggers: the first run would be on 2099-01-05");
   });
   test("with a second trigger that something else starts, a far date holds nothing back", () => {
     const both = says(["audience_scheduled", weekly("2099-01-05")], ["webhook"])!;
@@ -97,6 +107,71 @@ describe("Gate B of a play that stays off until a person turns it on", () => {
     const over = (credits: number) => rehearsal((x) => { x.monthCaps = [{ id: "A9", credits }]; }).at("cost").filter((l) => l.text.includes("A9")).map((l) => l.text);
     expect(over(1900)).toEqual(["Over a cost limit a person set: A9: about 1,932 credits a month for the 38 people it reaches now, above the 1,900 a person set"]);
     expect(over(2000)).toEqual([]);
+  });
+  /** Four paid lookups and the sending step stand behind the live-run check: 14 a record in tests, 29 by Clay's estimate, for 3 companies a week. */
+  const LOOKUPS = ["Find email", "Verify email", "Find phone", "Enrich person", "Add to Smartlead"];
+  const guarded = (change: (x: GateBFacts) => void = () => {}) => rehearsal((x) => {
+    Object.assign(x, { people: [{ name: "Closed won", kind: "accounts", now: 3, expected: "" }], sources: [], measured: { total: 14, perMonth: 182, volume: 13 }, untested: { skipped: LOOKUPS, estimate: { total: 29, atLeast: false } } });
+    x.cost!.measured = "14 credits (8 data + 6 action), the mean of 3 completed test runs; about 182 credits a month at the plan's 13 runs a month";
+    change(x);
+  });
+  const costs = (x: ReturnType<typeof guarded>) => ["One scheduled pass", "A month"].map((name) => x.at("cost").find((l) => l.text.startsWith(name))!);
+  const raises = { raw: 'node "Find email" limit: 25 → 50', says: 'changes the limit of "Find email" from 25 to 50', runMode: false, call: false, volume: { ratio: 2, tested: "25", live: "50" } };
+  test("steps that no test ran are in both costs: from what was measured to Clay's estimate, with their names, and beside the prompt too", () => {
+    const x = guarded();
+    const [pass, month] = costs(x);
+    const skipped = 'The tests skipped "Find email", "Verify email", "Find phone", "Enrich person", "Add to Smartlead", which publishing turns on';
+    expect(pass!.text).toBe(`One scheduled pass: about 42 to 87 credits, for the 3 companies it takes now. One record through the workflow, a run, costs 14 credits (8 data + 6 action), the mean of 3 completed test runs, and once live about 14 to 29. ${skipped}. The upper figure is Clay's estimate of the whole draft, 29 a record`);
+    expect(month!.text).toStartWith("A month, once it is on: about 183 to 378 credits, every week for the 3 companies it reaches now");
+    expect(month!.text).toEndWith(skipped);
+    expect(inShort(x.b).costs.slice(0, 2)).toEqual(["About 42 to 87 credits a scheduled pass, for the 3 companies it takes now", expect.stringMatching(/^About 183 to 378 credits a month once on, every week/)]);
+    // With no step skipped nothing changes: what was measured is the cost.
+    expect(costs(guarded((y) => { y.untested!.skipped = []; }))[0]!.text).toStartWith("One scheduled pass: about 42 credits, for the 3 companies");
+  });
+  test("without an estimate to go by, the real cost is higher and unknown, and that is marked", () => {
+    for (const [estimate, why] of [[null, "Clay gave no estimate of the whole draft, so the real cost is higher and nobody knows by how much"], [{ total: 29, atLeast: true }, "is only the least it can cost"], [{ total: 9, atLeast: false }, "is lower than what the tests measured"]] as const) {
+      const x = guarded((y) => { y.untested!.estimate = estimate; });
+      const [pass, month] = costs(x);
+      expect([pass!.severity, month!.severity, pass!.text, month!.text]).toEqual(["warn", "warn", expect.stringContaining(why), expect.stringContaining("more than 183 credits, every week for the 3 companies it reaches now, and nobody knows how much more")]);
+      for (const l of inShort(x.b).costs.slice(0, 2)) expect(l).toMatch(/^More than \d+ credits/);
+    }
+    expect(costs(guarded((y) => { y.untested!.skipped = null; }))[0]!.text).toContain("Publishing may turn on steps that the tests skipped, and Greenware can't tell which");
+  });
+  test("a limit that go-live raises is in both costs and beside the prompt, with the skipped steps and without them", () => {
+    const plain = guarded((x) => { x.untested!.skipped = []; x.goLive.changes = [raises]; });
+    expect(costs(plain).map((l) => l.text)).toEqual([
+      expect.stringMatching(/^One scheduled pass: about 42 to 84 credits, .*Go-live changes the limit of "Find email" from 25 to 50\. The upper figure has that in it, if the cost follows that number$/),
+      expect.stringMatching(/^A month, once it is on: about 183 to 365 credits/),
+    ]);
+    const both = guarded((x) => { x.goLive.changes = [raises]; });
+    expect(inShort(both.b).costs.slice(0, 2)).toEqual([expect.stringMatching(/^About 42 to 174 credits a scheduled pass/), expect.stringMatching(/^About 183 to 756 credits a month/)]);
+    expect(text(both.at("cost"))).toContain("At the live one expect up to about 58 credits a run and 756 a month");
+    // A schedule that go-live sets is in the runs already: both lines say the same figures.
+    const often = guarded((x) => { x.untested!.skipped = []; x.goLive.changes = [raises, { ...raises, raw: "trigger audience_scheduled scheduleConfig: null → {}", says: "sets the schedule to weekly, tested with none", volume: { ratio: null, tested: "none", live: "weekly" } }]; });
+    expect(costs(often).map((l) => l.text)).toEqual([expect.stringContaining("about 42 to 84 credits, "), expect.stringContaining("about 183 to 365 credits, ")]);
+    expect(text(often.at("cost"))).toContain('At the live one expect up to about 28 credits a run and 365 a month, if the cost follows the limit of "Find email"');
+    // One whose cost nobody can reckon: the measured figure never stands alone.
+    const unclear = guarded((x) => { x.untested!.skipped = []; x.goLive.changes = [{ ...raises, volume: { ratio: null, tested: "none", live: "50" } }]; });
+    for (const l of inShort(unclear.b).costs.slice(0, 2)) expect(l).toMatch(/^About \d+ credits as tested.*, and not known once live/);
+  });
+  test("a person's limit is compared with the most it can cost: between the two figures it isn't called kept", () => {
+    const at = (credits: number, change: (x: GateBFacts) => void = () => {}) => guarded((x) => { x.monthCaps = [{ id: "A9", credits }]; change(x); });
+    const lines = (x: ReturnType<typeof guarded>, id = "A9") => x.at("cost").filter((l) => l.text.includes(id));
+    expect(lines(at(300))).toEqual([{ severity: "warn", text: "May go over a cost limit a person set: A9: about 183 to 378 credits a month for the 3 companies it reaches now. Only the lower figure is within the 300 a person set" }]);
+    expect(inShort(at(300).b).costs.at(-1)).toStartWith("May go over a cost limit a person set: A9");
+    expect(lines(at(150))[0]!.text).toStartWith("Over a cost limit a person set: A9: about 183 to 378 credits a month");
+    expect(lines(at(400))).toEqual([]);
+    expect(lines(at(300, (x) => { x.untested!.estimate = null; }))[0]!.text).toBe("Can't tell whether it keeps a cost limit a person set: A9: more than 183 credits a month for the 3 companies it reaches now, and nobody knows how much more. The limit is 300");
+    expect(lines(at(300, (x) => { x.untested!.skipped = []; x.goLive.changes = [raises]; }))[0]!.text).toStartWith("May go over");
+    const run = guarded((x) => { x.runCaps = [{ id: "A8", credits: 20 }]; });
+    expect(lines(run, "A8")[0]!.text).toBe("May go over a cost limit a person set: A8: about 14 to 29 credits a run. Only the lower figure is within the 20 a person set");
+  });
+  test("a batch size takes that many of them in a pass, and an hourly start puts its figure first", () => {
+    const x = guarded((y) => { y.untested!.skipped = []; y.starts!.built[0]!.batch = 1; });
+    expect(costs(x).map((l) => l.text.slice(0, 110))).toEqual([expect.stringMatching(/^One scheduled pass: about 14 credits, for 1 of the 3 companies it reaches now, by its batch size/), expect.stringMatching(/^A month, once it is on: about 61 credits, every week for 1 of the 3/)]);
+    expect(costs(guarded((y) => { y.starts!.built[0]!.batch = 50; }))[0]!.text).toContain("for the 3 companies it takes now");
+    const hourly = guarded((y) => { (y.starts!.built[0]!.schedule as { value: { periodUnit: string } }).value.periodUnit = "hourly"; });
+    expect(inShort(hourly.b).costs[1]!.slice(0, 40)).toBe("About 30,576 to 63,336 credits a month o");
   });
   test("the free count has its own line with what it counts, and a plan's claim about runs isn't stated of the draft", () => {
     const { b, at } = rehearsal();

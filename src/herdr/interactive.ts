@@ -503,7 +503,9 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
   // A refusal must be readable: the pane closes when this returns.
   let refused = false;
   try {
-    for (const play of plays) {
+    // One whose assumed answers change while it is read comes again, right after itself.
+    const queue = [...plays];
+    for (const play of queue) {
       const gate = stageDef(play.stage).gate!;
       const leave = (why = "") => say(`${why}Nothing was decided: ${refString(play)} stays at Gate ${gate}.`, dim);
       const dir = playDir(f, play);
@@ -533,6 +535,8 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       // never saw, so a decision is taken only against the artifacts shown here.
       const files = reviewedHash(f, play, gate);
       // The approval is bound to more than the files: to Gate A's list, and to Gate B's steps as Clay shows them now. Both are the ones printed below.
+      /** The answers nobody typed, as this review has them: read before it, so none that changes meanwhile counts as shown. */
+      const assumed = gate === "A" ? assumedAnswers(loadQuestions(f, play)) : [];
       const opened = tryReview(f, play, gate);
       const block = gateBlock(f, play, gate, opened);
       const details: Drawn = () => rowsAsRead(gateLines(block, "details").map(painted), termWidth());
@@ -675,9 +679,16 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       show(`d: every check, setting and id · the files, in ${dir}: ${gateReviewFiles(f, play, gate).join(", ")}`, dim);
       seen = await readAll(lines);
       if (seen) {
+        const now = gate === "A" ? assumedAnswers(loadQuestions(f, play)) : [];
+        const asRead = (xs: typeof assumed) => JSON.stringify(xs.map((q) => [q.id, questionPrint(q), q.answer, q.answeredBy]));
+        if (asRead(now) !== asRead(assumed)) {
+          say(`An answer that nobody typed changed while you read ${refString(play)}, so here is its review again.`, bold);
+          queue.splice(queue.indexOf(play) + 1, 0, loadPlay(f, play));
+          continue;
+        }
         opened?.printed();
         // The review holds them, so an answer typed here may change one.
-        if (gate === "A") markShown(f, play, assumedAnswers(loadQuestions(f, play)));
+        if (gate === "A") markShown(f, play, assumed);
       }
       // Paged through once, and there to page through again beside the prompt.
       review?.push(...lines.map((l): Drawn => () => rowsAsRead([l], termWidth())));

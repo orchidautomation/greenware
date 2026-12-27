@@ -15,6 +15,7 @@ import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { decideGate, type GateDecision, isGateApproved, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
+import { gateBlock } from "../src/core/gate-block.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
@@ -86,6 +87,17 @@ const refusal = (step: () => unknown): string => {
   throw new Error("it wasn't refused");
 };
 
+test("Gate B says a decision made after the plan under READ THIS FIRST, with what puts it in the play, and only there", async () => {
+  const f = copy((await points).B);
+  decide(f, "acme", { key: "contacts.do_not_contact", value: "never contact hospitals", by: "kim" });
+  const { sections, details } = gateBlock(f, loadPlay(f, ref), "B");
+  const first = sections[0]!;
+  expect(first.title).toBe("READ THIS FIRST");
+  expect(first.lines).toContainEqual({ severity: "bad", text: 'NOT IN THIS PLAY: the client\'s decision contacts.do_not_contact: "never contact hospitals", which the plan was made without' });
+  expect(first.lines.some((l) => l.text.includes("gw reject acme/p-01 --gate B --to spec"))).toBe(true);
+  expect([...sections, ...details].flatMap((s) => s.lines).filter((l) => l.text.startsWith("NOT IN THIS PLAY"))).toHaveLength(1);
+}, 60_000);
+
 for (const gate of ["A", "B"] as const) {
   test(`Gate ${gate} names a decision that arrived after the plan, whether it is dated before, at or after Plan's start`, async () => {
     const root = (await points)[gate];
@@ -122,9 +134,9 @@ for (const gate of ["A", "B"] as const) {
 
   test(`Gate ${gate} names a decision made while Spec wrote the contract, which the plan was made with, and what writes the contract again`, async () => {
     const f = copy((await points)[gate]);
-    // The first of what could go wrong.
+    // The first of what could go wrong; at Gate B, where the draft exists already, among what is read first.
     const all = shown(f, gate);
-    const from = all.findIndex((l) => l.text === "COULD GO WRONG") + 1;
+    const from = all.findIndex((l) => l.text === (gate === "A" ? "COULD GO WRONG" : "READ THIS FIRST")) + 1;
     expect(all.slice(from, from + 2)).toEqual([
       { text: 'MAYBE NOT IN THE CONTRACT: the client\'s decision reach.cooldown: "90 days", which wasn\'t there when Spec started to write it. The plan was made with it', tone: "warn" },
       { text: `Approving goes ahead with the contract as it is. Only going back to Spec + Contract makes the play follow that decision: gw reject acme/p-01 --gate ${gate} --to spec --comment "Follow the client's decision reach.cooldown"`, tone: undefined },

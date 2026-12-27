@@ -264,10 +264,10 @@ test("Gate B shows an audience that grew since Gate A with both numbers, and an 
     decide(f, "acme", LEGAL);
     // What another screen prints, whole: the decision, how to get it in, then the audience.
     expect(sincePlanLines(f, waiting, "B").map((l) => [l.tone, l.text.slice(0, 16)])).toEqual([["bad", "NOT IN THIS PLAY"], ["warn", "  Approving goes"], ["warn", "Counted again: s"]]);
-    // The first of what could go wrong is all of this.
+    // The decision is the first to read, and the audience the first of what could go wrong.
     const lines = gateReviewLines(f, waiting, "B").map((l) => l.text.trim());
-    const from = lines.indexOf("COULD GO WRONG") + 1;
-    expect(lines.slice(from, from + 3)).toEqual(sincePlanLines(f, waiting, "B").map((l) => l.text.trim()));
+    const under = (title: string, n: number) => lines.slice(lines.indexOf(title) + 1).slice(0, n);
+    expect([...under("READ THIS FIRST", 2), ...under("COULD GO WRONG", 1)]).toEqual(sincePlanLines(f, waiting, "B").map((l) => l.text.trim()));
     expect(showJson(f, waiting).gate!.audiences).toEqual([{ role: "source", name: "audseg_closedwon45d", expected: "~40 seeds", now: "5,003 records", countedAt: expect.any(String), atGateA: "3 records", approvedAt: loadApproval(f, ref, "A")!.at, counted: true, moved: true, listed: true }]);
     reviewGate(f, ref, "B");
     // Uninterrupted, and killed before it was applied.

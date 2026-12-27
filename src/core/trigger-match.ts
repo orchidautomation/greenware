@@ -30,6 +30,8 @@ export interface BuiltStart {
   schedule: unknown;
   /** Its fixed numbers but the schedule's, such as how many records one run takes. */
   numbers: Reading[];
+  /** How many records one pass of its schedule takes at most. */
+  batch?: number;
 }
 
 /** One thing that isn't known to be the same. `unclear`: one side doesn't say, or can't be read. */

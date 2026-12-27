@@ -11,6 +11,7 @@ import { advance } from "../src/core/engine.ts";
 import { decideGate, gateReview, loadApproval, openReview, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
+import { marked } from "../src/core/gate-block.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
@@ -220,7 +221,7 @@ test("a read that fails once is asked again: the review is the same one, and the
 });
 
 test("a listed sender that now sends something else, or somewhere else: refused, and the review says what is different", () => {
-  const step = (text: string, name: string) => text.split("\n").find((l) => l.trimStart().startsWith(`"${name}"`))!;
+  const step = (text: string, name: string) => text.split("\n").find((l) => l.replace(/^[ !]*/, "").startsWith(`"${name}"`))!;
   // Another action in the same column.
   column("slack-send-message");
   let was = read();
@@ -320,6 +321,20 @@ test("without a hash and with nobody ever shown a review: refused once, with wha
   expect(first).toStartWith("Gate B: nothing was approved, because you haven't been shown this review yet.\nThe review now:\n");
   expect(first).not.toContain("last shown"); // no review was ever shown, so none can differ
   expect(outcome()).toBe("approved");
+});
+
+test("a review printed in a refusal counts as shown, so its lines carry the marks every screen gives them", () => {
+  const marks = (refusal: string) => refusal.slice(refusal.indexOf("The review now:")).split("\n").filter((l) => /^ *! /.test(l));
+  const screen = () => gateReviewLines(t.f, loadPlay(t.f, ref), "B", reviewGate(t.f, ref, "B")).filter((l) => l.tone === "warn" || l.tone === "bad").map((l) => marked(l).text).filter((l) => /^ *! /.test(l));
+  // Nobody was shown one yet: the whole review.
+  const unseen = marks(outcome());
+  expect(unseen.length).toBeGreaterThan(2);
+  expect(unseen).toEqual(screen());
+  // Clay shows other steps than the one they read: those steps, and what is wrong with each.
+  const { hash } = read();
+  column("slack-send-message");
+  const news = marks(outcome(hash));
+  expect(news.some((l) => l.includes(POST))).toBe(true);
 });
 
 test("what is kept of the reviews is signed: a hand-edited one counts for nothing", () => {

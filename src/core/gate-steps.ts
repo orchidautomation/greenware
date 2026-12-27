@@ -9,7 +9,7 @@ import { nowIso, sha256 } from "./fsutil.ts";
 import { goLiveEdits, literal, nodeFacts, nodeReach, runModeErrors } from "./golive.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { type JudgedStep, type LeavingStep, readLedger } from "./ledger.ts";
-import { type LiveStep, liveSteps, type Off } from "./made-guard.ts";
+import { type LiveStep, liveSteps, type Off, onlyLive } from "./made-guard.ts";
 import { lostLines } from "./spent-record.ts";
 import { oneLineOf } from "./open-settings.ts";
 import { clayPassing, type Passing } from "./passing.ts";
@@ -365,7 +365,9 @@ function readSteps(f: Factory, play: PlayState, workflowId: string, before: Draf
   const draft = ["workflows", "graph", "get", workflowId, "--mode", "full"];
   const graph = read(draft);
   const golive = goLiveEdits(f, play);
-  const all = liveSteps(graph, draftFacts(f, play, read), typeof golive === "string" ? null : golive);
+  const facts = draftFacts(f, play, read);
+  const all = liveSteps(graph, facts, typeof golive === "string" ? null : golive);
+  const untested = typeof golive === "string" ? null : onlyLive(graph, facts, golive);
   // One that does nothing itself is no news for the list of steps no test proves: only what is off in there is told.
   const now = all?.filter((x) => !x.quiet);
   if (!all || !now) return { list: { ...(before ?? { steps: recordedSteps(f, play), unknownRuns: 0 }), idle: undefined, unread: true, missing: [inWords(draft.join(" "))] }, parts: [], unread: [draft.join(" ")], runs: {} };
@@ -461,7 +463,7 @@ function readSteps(f: Factory, play: PlayState, workflowId: string, before: Draf
     ...(x.audiences && starts ? { starts: starts.why.replace(/ has \d+,/, " has too many,"), ...(starts.ids.length ? { among: starts.ids } : {}) } : {}),
   }));
   const unread = [...new Set([...all.flatMap((x) => x.unread), ...(starts?.unread ?? [])])];
-  return { list: { steps: steps.sort((a, b) => rank(a) - rank(b)), unknownRuns, ...(buildsFunction(play.deliverable) ? {} : offIn(all)), ...(unread.length ? { missing: [...new Set(unread.map(inWords))] } : {}) }, built: builtNow(graph as { nodes: Raw[] }, all), parts, unread, runs: fresh };
+  return { list: { steps: steps.sort((a, b) => rank(a) - rank(b)), unknownRuns, ...(buildsFunction(play.deliverable) ? {} : offIn(all)), ...(unread.length ? { missing: [...new Set(unread.map(inWords))] } : {}) }, built: { ...builtNow(graph as { nodes: Raw[] }, all), ...(untested ? { onlyLive: untested.map((x) => oneLineOf(x.name)) } : {}) }, parts, unread, runs: fresh };
 }
 /** "the function behind it (t_1) has changed since" as a sentence that says since when. */
 const sinceWhen = (why: string, when: string) => `${why[0]!.toUpperCase()}${why.slice(1)}${why.endsWith(" since") ? ` ${when}` : ""}`;

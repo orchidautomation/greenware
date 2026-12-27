@@ -28,7 +28,8 @@ import { planRisks } from "./plan-risks.ts";
 import { askedIn, type Decision, feedbackText, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, setsCondition, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isPlaceholder, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 export { setAside } from "./reasons.ts";
-import { gateReviewLines } from "./review.ts";
+import { marked } from "./gate-block.ts";
+import { gateReviewLines, type ReviewLine } from "./review.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError, unansweredCalls } from "../clay/clayx.ts";
 import { playDamage } from "./inbox.ts";
@@ -1860,11 +1861,14 @@ function refuseIfMoved(f: Factory, state: PlayState, d: GateDecision): void {
     const review = reviewInRefusal(f, state, "B");
     const standards = noStandards(f, state, d);
     const command = approveCommand(state, "B", { ...d, ...standards.flags, expectedArtifactHash: review.hash }, d.comment, d.asIs === true);
-    throw new ListChanged(why, [why, ...standards.also, "Nothing was approved. The review now:", ...gateReviewLines(f, state, "B", review).map((l) => l.text), `If you want it live as it is${count ? ", without that decision in it" : ""}: ${command}`].join("\n"), command);
+    throw new ListChanged(why, [why, ...standards.also, "Nothing was approved. The review now:", ...asOnScreen(gateReviewLines(f, state, "B", review)), `If you want it live as it is${count ? ", without that decision in it" : ""}: ${command}`].join("\n"), command);
   }
   if (d.gate === "B" || gateAArtifactProblem(f, state, state)) throw new ListChanged(why, [`${why} ${again}`, ...notSaved(d)].join("\n"));
   throw gateANow(f, state, d, why, [], `${why} ${again} Nothing was approved.`);
 }
+
+/** A review printed in a refusal counts as shown, so it has the marks every screen gives its lines. */
+const asOnScreen = (lines: readonly ReviewLine[]): string[] => lines.map((l) => marked(l).text);
 
 /** Gate A refused, with `news` and all it needs now, and the command that approves that. */
 function gateANow(f: Factory, state: PlayState, d: GateDecision, why: string, news: string[], whole = why): ListChanged {
@@ -2544,7 +2548,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
           ...refused.changed.map((x) => `- ${x}`),
           ...standards.also,
           "The review now:",
-          ...(refused.first ? gateReviewLines(f, state, "B", { steps: refused.list }) : [...staysOffLines(refused.list), ...draftStepLines(refused.list)]).map((l) => l.text),
+          ...asOnScreen(refused.first ? gateReviewLines(f, state, "B", { steps: refused.list }) : [...staysOffLines(refused.list), ...draftStepLines(refused.list).map((l) => ({ text: l.text, tone: l.heading ? undefined : "warn" as const }))]),
           `If that is what you want live: ${approveCommand(state, "B", { ...d, ...standards.flags, expectedArtifactHash: refused.hash }, d.comment, !!d.asIs)}`,
         ].join("\n"),
       );
@@ -2559,7 +2563,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
           last ? "Gate B: nothing was approved, because it changed since the review last shown." : UNSEEN,
           ...standards.also,
           "The review now:",
-          ...gateReviewLines(f, state, "B").map((l) => l.text),
+          ...asOnScreen(gateReviewLines(f, state, "B")),
           `If that is what you want live: ${approveCommand(state, "B", { ...d, ...standards.flags, expectedArtifactHash: hash }, d.comment, !!d.asIs)}`,
         ].join("\n"),
       );

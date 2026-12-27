@@ -234,7 +234,7 @@ test("gates: Gate B on a small screen keeps the cost and what gets published bes
   expect((await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") })).stage).toBe("gate_b");
   const p = popup("gates", 68, 19);
   await toApprove(p);
-  for (const text of ["Gate B · acme/p-01 · Acme", "Nothing was confirmed on real records: 0 of 4 checks", "One scheduled pass: ", "Can't be undone once live: 1 change at go-live", " more lines above: u, then Enter"]) expect(p.shown().replace(/\s+/g, " ")).toContain(text);
+  for (const text of ["Gate B · acme/p-01 · Acme", "Nothing was confirmed on real records: 0 of 4 checks", "credits a scheduled pass, for", "Can't be undone once live: 1 change at go-live", " more lines above: u, then Enter"]) expect(p.shown().replace(/\s+/g, " ")).toContain(text);
   p.type("\u001b");
   expect(await p.ended()).toBe(0);
   expect(loadPlay(t.f, ref).stage).toBe("gate_b");
@@ -362,7 +362,7 @@ async function warnedAtGateB(): Promise<void> {
 /** What a person has to see beside a prompt that approves, in 40 columns and 12 rows. */
 const inSight = (p: ReturnType<typeof popup>, more: string[]) => {
   const flat = (x: string) => x.replace(/\s+/g, ""); // a word may be cut in two at the edge
-  for (const text of ["Gate B · acme/p-01 · Acme", "Nothing was confirmed on real records:", "One scheduled pass: ", "Over a cost limit a person set: A99", "Can't be undone once live", ...more]) expect(flat(p.shown())).toContain(flat(text));
+  for (const text of ["Gate B · acme/p-01 · Acme", "Nothing was confirmed on real records:", "About 42 to 48 credits a scheduled pass", "Over a cost limit a person set: A99", "Can't be undone once live", ...more]) expect(flat(p.shown())).toContain(flat(text));
 };
 const CHOICES = ["as is", "[r]eject", "[c]ancel › "];
 

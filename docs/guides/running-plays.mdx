@@ -365,7 +365,7 @@ A `!` marks what you should weigh before a yes: what acts outside Clay or may, w
 
 Greenware takes what a step does from what the plan declares: its type, the Clay action in the place the plan has to name it, and what a person said of a function. An agent, a function Greenware can't see into, or a tool step with no action named may send, whatever its sentence says. No type of step is passed over: a loop, a map or a condition is declared only when everything inside it is a step of the plan that is declared too. Words only ever add: a step that mentions Gmail or a message gets a line of its own, and none gets a lighter one for sounding harmless. An action that is known to send counts as one that sends, whatever else the plan says of its step. "The plan says nothing leaves Clay" appears only when every step is declared as one that stays inside, and it is only what the plan says: Gate B shows what was built. When a step's words say more than what it declares, Gate A says that too: a code step that "uses fetch to POST" is shown with those words. An app's name counts where a sentence uses it as one ("through Outreach"), not as a part of a play's id or of a field's name. Two loops that only name each other declare nothing.
 
-A change at go-live can raise how much the play does: a limit from 10 to 500, a batch size, a schedule, or a score that has to be 70 in tests and 30 once live, which may let more records through. So may a filter that is emptied, and a switch such as `skip_suppression` that is turned on. Then a `!` under `ONCE LIVE` says that tests measure the tested setting and that the cost at the live one isn't known, and `COST` repeats it. For any other number you see the old and the new value, without a guess. When the play has no `golive.md`, the gate says so, and warns when an earlier review of the play had one. Gate B gives the expected cost at the live setting when one number says it, or says it isn't known.
+A change at go-live can raise how much the play does: a limit from 10 to 500, a batch size, a schedule, or a score that has to be 70 in tests and 30 once live, which may let more records through. So may a filter that is emptied, and a switch such as `skip_suppression` that is turned on. Then a `!` under `ONCE LIVE` says that tests measure the tested setting and that the cost at the live one isn't known, and `COST` repeats it. For any other number you see the old and the new value, without a guess. When the play has no `golive.md`, the gate says so, and warns when an earlier review of the play had one. Gate B gives [the cost at the live setting](#when-the-tests-ran-less-than-what-goes-live) as a range when one number says it, or says it isn't known.
 
 `gw show <client>/<play> --details` adds the rest under that: each step's full text, every field and audience approving creates, every count, `golive.md`'s edits as written, what Research inferred, your answers beside the lines that cite them, and the goal and cost notes in the planner's words. In the popup, `d` shows it. The board shows both parts under one another. Nothing marked `!`, and nothing a yes accepts, is only in the details, and `MORE` names every part that is. It also holds how Greenware first read your idea, which the plan may have changed since. An idea over 400 characters is cut in `DOES` with a `…`, and stands whole in the details.
 
@@ -386,12 +386,12 @@ Choose between the two commands. Approving again publishes the play that was alr
 
 An approval that was already applied isn't touched by a later decision. Without `--expect`, `gw` compares with the review last shown since the play reached the gate.
 
-The review itself names every decision the plan was made without, at both gates, for as long as the play waits there. `gw` keeps the client's decisions with the play when Spec and Plan start, and compares them with what they say now. When a decision was made doesn't matter: one that reaches your checkout with a merged branch is named too, even when it is older than the plan. `gw show`, the board and the Herdr popup all print it first under `COULD GO WRONG`, and the popup and the board name it beside the prompt too, whoever recorded the decision and whenever you open the review:
+The review itself names every decision the plan was made without, at both gates, for as long as the play waits there. `gw` keeps the client's decisions with the play when Spec and Plan start, and compares them with what they say now. When a decision was made doesn't matter: one that reaches your checkout with a merged branch is named too, even when it is older than the plan. `gw show`, the board and the Herdr popup all print it first: under `COULD GO WRONG` at Gate A, and under `READ THIS FIRST` at Gate B, where the draft exists already without it. The popup and the board name it beside the prompt too, whoever recorded the decision and whenever you open the review:
 
 ```txt
 $ gw show acme/lookalikes-01
 …
-COULD GO WRONG
+READ THIS FIRST
   ! NOT IN THIS PLAY: the client's decision contacts.do_not_contact: "northwind.example", which the
     plan was made without
     ! Approving goes ahead with the plan as it is. The contract was written without it too, so only
@@ -1343,7 +1343,7 @@ MORE  Only in the details: checks that passed; what goes live, setting by settin
 
 | Part | What it answers |
 |---|---|
-| `READ THIS FIRST` | A line of the spending record that can't be read, and a record that is missing or damaged (`snapshot.json`, `audience-counts.json`) with what can't be shown for it. Then [what differs from the plan you approved](#how-gate-b-compares-the-draft-with-the-plan): a start other than the planned one, every step nobody planned that sends, writes or can't be judged, every step that isn't as you approved it or has a number the plan doesn't name, and every planned step that wasn't built, with the plan's sentence and Build's reason as Build's own words. "You agreed to this" in that reason is still only what Build says: right under it stands what you typed at Gate A, or that you left no comment |
+| `READ THIS FIRST` | A line of the spending record that can't be read, [a client decision made after the plan](#a-client-decision-made-after-you-read-the-review), and a record that is missing or damaged (`snapshot.json`, `audience-counts.json`) with what can't be shown for it. Then [what differs from the plan you approved](#how-gate-b-compares-the-draft-with-the-plan): a start other than the planned one, every step nobody planned that sends, writes or can't be judged, every step that isn't as you approved it or has a number the plan doesn't name, and every planned step that wasn't built, with the plan's sentence and Build's reason as Build's own words. "You agreed to this" in that reason is still only what Build says: right under it stands what you typed at Gate A, or that you left no comment |
 | `VERDICT` | [How many checks were confirmed on real records](#what-each-check-was-confirmed-by), what the others rest on, whether a test run failed or can't be read, who got the rows that were tested, which checks failed or weren't proven, and the audit's answer |
 | `DOES` | Your idea as you typed it, right above what was built: what starts it beside what the plan says does, and its steps by name |
 | `WHEN YOU APPROVE, THIS GOES LIVE` | [What publishing starts](#what-publishing-starts), by the trigger's settings. Every step that [stays off after publishing](#steps-that-stay-off-after-publishing). Then each go-live edit with its field, its old and its new value, what it turns on and whether it can be undone. The ones that can't be come first, then what makes a run do or cost more. Then every step no test proves |
@@ -1451,9 +1451,9 @@ READ THIS FIRST
 COST  Testing, once: used 42 of 500 credits. The limit covers all of this play's tests
       One scheduled pass: about 140 credits, for the 10 records it takes now. One record through the
       workflow, a run, costs 14 credits (5 data + 9 action), the mean of 3 completed test runs
-      ! A month, once it is on: the draft starts every hour and the plan counted on every week. If
-        every start takes as many records as the plan counted on, that is about 23,520 credits a
-        month, 168 times what you approved. For the 10 records it reaches now: about 102,200
+      ! A month, once it is on: about 23,520 credits, if every start takes as many records as the
+        plan counted on. The draft starts every hour and the plan counted on every week, so that is
+        168 times what you approved. For the 10 records it reaches now: about 102,200 credits
 ```
 
 The plan's runs a month are used for the monthly cost only when the draft starts as planned. Otherwise the line says what the draft's own schedule means for it, as above, or that it can't be told. When the plan or the draft doesn't say what starts it, on what, or how often, `Starts by …` has a `!` and names the part Greenware can't tell. The day and the hour aren't compared: they stand in the line for you to read.
@@ -1586,14 +1586,18 @@ WHEN YOU APPROVE, THIS GOES LIVE
     can reach outside Clay
 …
 COST  Testing, once: used 42 of 500 credits. The limit covers all of this play's tests
-      One scheduled pass: about 140 credits, for the 10 people it takes now. One record through the
-      workflow, a run, costs, at the tested setting, 14 credits (5 data + 9 action), the mean of 3
-      completed test runs
-      A month, once it is on: about 4,258 credits, every day for the 10 people it reaches now
-      ! Go-live changes how much it does: the limit of "Find similar companies" from 25 to 50; the
-        schedule of the audience scheduled trigger to recurrence type simple, frequency daily, end
-        date 2027-01-31, tested with none. The measured cost is for the tested setting. What it
-        costs at the live one isn't known
+      One scheduled pass: about 140 to 280 credits, for the 10 people it takes now. One record
+      through the workflow, a run, costs, at the tested setting, 14 credits (5 data + 9 action), the
+      mean of 3 completed test runs, and once live about 14 to 28. Go-live changes the limit of
+      "Find similar companies" from 25 to 50. The upper figure has that in it, if the cost follows
+      that number
+      A month, once it is on: about 4,258 to 8,517 credits, every day for the 10 people it reaches
+      now
+      Go-live changes how much it does: the limit of "Find similar companies" from 25 to 50; the
+      schedule of the audience scheduled trigger to recurrence type simple, frequency daily, end
+      date 2027-01-31, tested with none. The measured cost is for the tested setting. At the live
+      one expect up to about 28 credits a run and 8,517 a month, if the cost follows the limit of
+      "Find similar companies"
 ```
 
 `gw show <client>/<play> --details` prints exactly what approving puts live, setting by setting. It reads this from `golive.md` and the engine-signed snapshot, never from the agents' notes:
@@ -1637,6 +1641,8 @@ WHEN YOU APPROVE, THIS GOES LIVE
 
 The last sentence stands there when the date is more than a year ahead. A to-do about turning the play on, such as "Set the start date", says the same: `nothing runs before 2099-01-05 (America/New_York), by the start date in its trigger's settings`.
 
+A schedule whose end date has passed starts nothing either: `its schedule is over: its end date, 2026-12-01 (America/New_York), has passed`.
+
 Any other play gets `Publishing turns it on: …` with what sets a run off. When the settings don't say when the first run would be, the line has a `!` and says that it may start at once.
 
 #### The three costs
@@ -1653,6 +1659,30 @@ COST  Testing, once: used 42 of 500 credits. The limit covers all of this play's
 - **Testing, once** is what this play's tests may spend (Gate A) or have spent (Gate B), against `maxCreditsPerPlay`.
 - **One scheduled pass** is every record the trigger takes each time it fires. A **run** is one record going through the workflow. A play that a webhook, a signal or a person starts has no pass, and the line says so.
 - **A month, once it is on** counts the passes of a month.
+
+When the trigger has a batch size that is smaller than its audience, one pass takes that many: `for 10 of the 106 records it reaches now, by its batch size`.
+
+##### When the tests ran less than what goes live
+
+A whole test run skips a step that stands behind the live-run check, and `golive.md` turns that step on. The measured cost then has nothing of it. So both lines give a range, from what the tests measured to Clay's own estimate of the whole draft, and name the steps:
+
+```txt
+COST  One scheduled pass: about 42 to 87 credits, for the 3 companies it takes now. One record
+      through the workflow, a run, costs 14 credits (8 data + 6 action), the mean of 3 completed
+      test runs, and once live about 14 to 29. The tests skipped "Find email", "Verify email", "Find
+      phone", "Enrich person", "Add to Smartlead", which publishing turns on. The upper figure is
+      Clay's estimate of the whole draft, 29 a record
+      A month, once it is on: about 183 to 378 credits, every week for the 3 companies it reaches
+      now. The tests skipped "Find email", "Verify email", "Find phone", "Enrich person", "Add to
+      Smartlead", which publishing turns on
+      ! May go over a cost limit a person set: A9: about 183 to 378 credits a month for the 3
+        companies it reaches now. Only the lower figure is within the 300 a person set
+```
+
+- **A limit you set** (`cost:300/month`) is compared with the upper figure. When only that one passes it, the line says `May go over a cost limit a person set`.
+- **When Clay gave no estimate**, or one that can't be the most, the lines say `more than 42 credits, …, and nobody knows how much more`, with a `!`. A limit then gets `Can't tell whether it keeps a cost limit a person set`.
+- **A limit that `golive.md` raises**, such as 25 to 50 records of an enrichment, is in the upper figure too, if the cost follows that number. When nobody can work it out, the lines say `as tested` and `not known once live`.
+- **Beside the prompt** the popup and the board show the same range, the figure first, so a narrow window doesn't cut it.
 
 What isn't known says `not known yet`, or `not known, because …`. Greenware doesn't make up a figure for it. When the plan counts a second source for free, such as the customers that qualify, `WHO` has it on a line of its own: `8 companies qualify, counted for free: Qualifying customers, another source of the plan; the plan expected 8`. When a plan's expected count is a sentence, Gate B shows its number, and the sentence is in the details.
 
@@ -1715,7 +1745,7 @@ When what is behind a step changed since it was last checked for a test, or sinc
 
 `gw show`, the Herdr popup and the board's approve prompt (`a`) read the draft's steps from Clay when you open them. The gate hash covers that list: each step, what it does, what is behind it, the full method and address, whether it runs once live, and what Clay gave no answer about. Panes that only watch show the last list and read nothing.
 
-Approving reads the steps again. If Clay shows anything else than the review you read, nothing is approved. The refusal says what is different and prints the review as it is now, with the command that approves it:
+Approving reads the steps again. If Clay shows anything else than the review you read, nothing is approved. The refusal says what is different and prints the review as it is now, with the same `!` marks and the command that approves it:
 
 ```txt
 Gate B: nothing was approved, because Clay shows something other than the review you read:

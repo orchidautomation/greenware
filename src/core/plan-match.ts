@@ -83,6 +83,8 @@ export interface BuiltSteps {
   steps: BuiltStep[];
   /** Every connection by id; a `from` that is no step is a trigger. `other`: the default route, null when the record doesn't say. Null when they can't be read. */
   wires: { from: string; to: string; other: boolean | null }[] | null;
+  /** The names of the steps that publishing turns on and no whole test ran (made-guard.ts, onlyLive). Absent when nobody could tell. */
+  onlyLive?: string[];
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

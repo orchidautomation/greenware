@@ -1096,6 +1096,12 @@ function wayThrough(graph: unknown, start: readonly string[] | null, given: Give
   return { draft, steps, routes, blocked, run: (open) => walk([...starts, ...orphans], open), missing: (run) => [...run].some((id) => !byId.has(id) && !entries.has(id)) };
 }
 
+/** The steps a run of the whole draft gets to, by the values the draft fixes. Null when a step or a connection can't be read. */
+export function stepsRun(graph: unknown): Set<string> | null {
+  const way = wayThrough(graph, null, NOTHING_FIXED);
+  return way?.routes ? way.run((e) => !way.blocked(e)) : null;
+}
+
 /** The rules of a rules conditional; none for any other step. */
 const rulesOf = (n: Raw): Raw[] => (n.nodeType === "conditional" && n.conditionalMode === "rules" && isRecord(n.rulesConditionalConfig) ? list(n.rulesConditionalConfig.rules) : []);
 /** The one rule a route stands for, when it does and isn't the default one. */

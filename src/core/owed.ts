@@ -74,8 +74,14 @@ const LOADS = /\b(?:load|import|upload|sync|fill|add|put|enrol|enroll|save)\b[^.
 /** Every open to-do does, unless the plan's data says it can wait. What the workflow needs to run can't. */
 const holdsPublish = (x: PersonTodo): boolean => x.required && (x.neededBy !== "after_launch" || !!neededForGoLive(x));
 
-/** What a to-do that turns the workflow on says: a trigger, a schedule, a start date, or "turn … on". */
-const TURNS_ON = /\b(?:turn(?:s|ed|ing)?|switch(?:es|ed|ing)?)\b[^.;]*\bon\b|\bstart date\b|\bschedule\b|\btriggers?\b/i;
+/**
+ * What a to-do that itself starts the workflow says: it turns the workflow, its trigger or its schedule on, or sets the
+ * start date. One that only names a trigger or a schedule ("check the trigger's filter", "schedule a call") starts
+ * nothing, so when the first run comes is no answer to what happens without it.
+ */
+const ITS_OWN = "(?:(?:the|this|its|our|your) )?(?:(?:weekly|daily|hourly|monthly|scheduled|audience|clay) )*(?:workflow|play|trigger|schedule)s?";
+const ITS_START = "(?:(?:the|this|its|our|your) )?(?:(?:workflow|play|trigger|schedule)(?:'s)? )?start date";
+const TURNS_ON = new RegExp(`\\b(?:turn|switch)(?:s|es|ed|ing)? (?:on ${ITS_OWN}|${ITS_OWN} on|it on)\\b(?! (?:in|at) (?!clay\\b))|\\b(?:enable|activate|unpause|resume) ${ITS_OWN}\\b(?! (?:in|at) (?!clay\\b))|\\b(?:set|change|move|pick|choose|decide|bring forward) ${ITS_START}\\b`, "i");
 
 /** `before`: the date before which no run starts, by the trigger's own settings. */
 function withoutText(x: PersonTodo, planned: string | undefined, everyRow: string | null, before: () => string | null): string {
@@ -88,7 +94,7 @@ function withoutText(x: PersonTodo, planned: string | undefined, everyRow: strin
   if (/(^|[._-])webhook$/.test(x.key)) return "nothing reaches the workflow, so it never starts";
   if (x.neededBy === "verify") return "what it would prove stays unproven";
   if (LOADS.test(x.what)) return "whatever depends on those records has nothing to work on";
-  const off = TURNS_ON.test(x.what) ? before() : null;
+  const off = TURNS_ON.test(oneLineOf(x.what)) ? before() : null;
   return off ? `nothing runs before ${off}, by the start date in its trigger's settings` : "the plan doesn't say what depends on it";
 }
 

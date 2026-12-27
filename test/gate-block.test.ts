@@ -267,7 +267,7 @@ test("where go-live changes how much a run does, the cost says it is for the tes
   // 14 credits measured at 10, for the 3 records Clay holds, every week.
   const b = cost("small.B", LIMIT);
   expect(b[1]!.text).toContain("One record through the workflow, a run, costs, at the tested setting, 14 credits");
-  expect(live(b)).toEqual([{ severity: "info", text: `Go-live changes how much it does: the limit of "Find companies" from 10 to 500. The measured cost is for the tested setting. At the live one expect up to about 700 credits a run and 9,150 a month, if the cost follows that number` }]);
+  expect(live(b)).toEqual([{ severity: "info", text: `Go-live changes how much it does: the limit of "Find companies" from 10 to 500. The measured cost is for the tested setting. At the live one expect up to about 700 credits a run and 9,125 a month, if the cost follows that number` }]);
   // Nothing says what a batch, a schedule, two limits together or no limit at all would cost.
   for (const lines of [[DAILY], ['- trigger audience_scheduled batchProcessing: {"batchSize":10} → {"batchSize":1000}'], [LIMIT, '- node "Find people" tools.0.inputMappingConfig.max_results.value: 3 → 30'], ['- node "Find companies" tools.0.inputMappingConfig.limit.value: 10 → null']]) {
     expect(live(cost("small.B", ...lines))[0]!.text).toEndWith("The measured cost is for the tested setting. What it costs at the live one isn't known");
@@ -443,8 +443,8 @@ test("Gate B says how many records it reaches now, and a month costs what that m
   expect(b.sections.find((s) => s.id === "who")!.lines[0]).toEqual({ severity: "warn", text: 'It reaches 106 records now, in "New signups"; the plan expected ~5' });
   expect(b.sections.find((s) => s.id === "cost")!.lines.slice(0, 3)).toEqual([
     { severity: "info", text: "Testing, once: used 42 of 500 credits. The limit covers all of this play's tests" },
-    { severity: "info", text: "One scheduled pass: about 1,484 credits, for the 106 records it takes now. One record through the workflow, a run, costs 14 credits (5 data + 9 action), the mean of 3 completed test runs" },
-    { severity: "warn", text: "A month, once it is on: about 6,448 credits, every week for the 106 records it reaches now. The plan's own number, for about 5: 140 credits a month at the plan's 10 runs a month" },
+    { severity: "info", short: "About 1,484 credits a scheduled pass, for the 106 records it takes now", text: "One scheduled pass: about 1,484 credits, for the 106 records it takes now. One record through the workflow, a run, costs 14 credits (5 data + 9 action), the mean of 3 completed test runs" },
+    { severity: "warn", short: "About 6,448 credits a month once on, every week for the 106 records it reaches now", text: "A month, once it is on: about 6,448 credits, every week for the 106 records it reaches now. The plan's own number, for about 5: 140 credits a month at the plan's 10 runs a month" },
   ]);
 });
 

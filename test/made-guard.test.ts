@@ -15,7 +15,7 @@ import { type GoLiveEdit, parseGoLive } from "../src/core/golive.ts";
 import { type DraftSteps, draftStepLines, staysOffLines, type GateStep, NO_STEPS } from "../src/core/gate-steps.ts";
 import { addMadeEvents, testableCommand } from "../src/core/made-events.ts";
 import { type DraftFacts, draftWrites } from "../src/core/draft-reach.ts";
-import { eventRule, liveSteps, loadMadeEvents, madeEventRefusal, neverLiveErrors, newPlanCommand, stricter, ungatedWrites, withGoLive } from "../src/core/made-guard.ts";
+import { eventRule, liveSteps, loadMadeEvents, madeEventRefusal, neverLiveErrors, newPlanCommand, onlyLive, stricter, ungatedWrites, withGoLive } from "../src/core/made-guard.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, refString } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -626,6 +626,25 @@ describe("what Build must hold off", () => {
       expect(staysOffLines({ off: off("Tell the account owner"), idle: [] }, true).map((l) => l.text)).toEqual(["This workflow is live, and it sends and writes nothing now.", tell.replace(" after publishing", "")]);
       // Two steps with one name are told apart.
       expect(staysOffLines({ off: off("Post", "Post") }).map((l) => l.text.slice(0, 12))).toEqual(['"Post" (n0) ', '"Post" (n1) ']);
+    });
+
+    test("every step that publishing turns on and no whole test ran is named, a lookup too, and nothing that costs nothing", () => {
+      const names = (graph: unknown, edits: GoLiveEdit[] = RUN_MODE, facts = factsOf()) => onlyLive(graph, facts, edits)?.map((x) => x.name) ?? null;
+      const chain = (open: Body = {}) => {
+        const g = behindGate({ ...READ, ...open }) as { nodes: Record<string, unknown>[] };
+        const after = (name: string, from: string, body: object) => g.nodes.push({ id: name, name, ...body, incomingEdges: [{ sourceNode: from }] });
+        after("Tidy", "Step", { nodeType: "code", code: "x" });
+        after("Create the task", "Tidy", TASK);
+        after("Look first", "Play settings", READ);
+        return g;
+      };
+      expect(names(chain())).toEqual(["Step", "Create the task"]);
+      // Publish stopped halfway: golive.md's value is in the draft already, and the tests ran without it.
+      expect(names(withGoLive(chain(), RUN_MODE))).toEqual(["Step", "Create the task"]);
+      // Nothing opens it, or nothing changes: publishing turns nothing on.
+      expect([names(chain(), []), names(behindGate(TASK, "kill_switch", "on"))]).toEqual([[], []]);
+      // Without the connections nobody can tell.
+      expect(names({ nodes: chain().nodes })).toBeNull();
     });
 
     test("a step Greenware can't judge behind the live-run gate goes live untested, and Gate B says so", () => {
