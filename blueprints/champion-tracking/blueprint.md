@@ -60,7 +60,7 @@ flowchart LR
 - `JobChange` charges per record checked × cadence: keep the champion segment tight (2-signal minimum) and drop rows without a LinkedIn URL.
 - The Claygent runs only after every check passes.
 - Expect low volume (Clay sees about one enrollment a day for one persona).
-- An opt-out belongs to the person: look up every record with the same email address, with the lookup's `limit` at 50, before drafting. The champion's new email comes from a lookup, so check it after that step, and the one on their record too. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
+- An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before drafting. The champion's new email comes from a lookup, so check it after that step, and the one on their record too. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** exclusions, suppression and the cooldown run before fit enrichment and the Claygent.

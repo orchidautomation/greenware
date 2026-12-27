@@ -330,7 +330,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const unrecorded = recordMissingAudienceFilters(f, play);
   if (unrecorded) return [...wrong, unrecorded];
   let planTriggers: Record<string, string> | undefined;
-  let optOuts: Pick<SnapshotRecord, "optOutRecords" | "unusedSuppressions"> = {};
+  let optOuts: Pick<SnapshotRecord, "optOuts" | "unusedSuppressions"> = {};
   if (play.deliverable === "workflow") {
     // The tested draft keeps the test values: golive.md's edits are Publish's to apply, after Gate B.
     const edits = goLiveEdits(f, play);
@@ -350,9 +350,10 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     }
     const goLive = goLiveBuildErrors((args) => checkRead(f, play, "build", args), wf, edits, new Map(Object.entries(planTriggers).map(([id, name]) => [name, id])));
     wrong.push(...goLive);
-    if (!wrong.length) optOuts = builtOptOuts(f, play, freeze, edits, (args) => checkRead(f, play, "build", args));
+    if (!wrong.length) optOuts = builtOptOuts(f, play, freeze, edits, new Map(Object.entries(planTriggers).map(([id, name]) => [name, id])), (args) => checkRead(f, play, "build", args));
   }
   if (wrong.length) return wrong;
+  if (buildsFunction(play.deliverable)) optOuts = builtOptOuts(f, play, freeze, [], new Map(), (args) => checkRead(f, play, "build", args));
   const supHashes = play.deliverable === "workflow" ? planSuppressionHashes(f, play) : {};
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
   const ec = SnapshotRecord.shape.estimatedCredits.safeParse((est.json as { estimatedCredits?: unknown } | undefined)?.estimatedCredits);

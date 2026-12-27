@@ -18,7 +18,7 @@ import { type CodeBudget, CodeUnavailable, runHandlers } from "./twin-code.ts";
 import { SEARCH_RECORDS } from "./twin-directory.ts";
 import { assertFilter, DEAL_FIELDS, deals, enterWorld, type EntityType, type FieldTypes, fieldValues, InvalidScope, matchFilter, RECORDS, runQuery, searchCalls, UnmodelledScope } from "./twin-records.ts";
 import { compileRunQuery, entriesPage, leavesAndReenters, listStep, nodeViews, progressOf, RUN_QUERY_REFERENCE, stepRows } from "./twin-run-views.ts";
-import { AUDIENCE_LOOKUP } from "./audience-lookup.ts";
+import { AUDIENCE_LOOKUP, lookupByIssue } from "./audience-lookup.ts";
 import { type Job, type Node, type Ran, runCost, runGraph, Step, triggerOutput, type World } from "./twin-runs.ts";
 import { outputProblem, schemaOf } from "./twin-simulate.ts";
 import { DEFAULT_WORKSPACE, REALISTIC, startingState, statePath, wantedWorkspace, worldOf, worldRead } from "./twin-world/index.ts";
@@ -209,6 +209,13 @@ function limitIssue(action: CatalogAction, mapping: Record<string, unknown>): st
   const set = mapping.limit as { type?: unknown; value?: unknown };
   if (!isObject(set) || set.type !== "static") return `takes its limit from a run, but ${action.actionKey} takes only a fixed number there`;
   return typeof set.value === "number" && Number.isInteger(set.value) && set.value >= min && set.value <= max ? null : `sets limit to ${JSON.stringify(set.value)}, but ${action.actionKey} takes a whole number from ${min} to ${max}`;
+}
+/** Why a lookup in Audiences doesn't say what it looks records up by, or null. The inputs are recorded; that Clay refuses a call without them is ASSUMED. */
+function lookupFieldsIssue(action: CatalogAction, mapping: Record<string, unknown>): string | null {
+  if (action.actionKey !== AUDIENCE_LOOKUP.key) return null;
+  const set = mapping[AUDIENCE_LOOKUP.by];
+  if (isObject(set) && set.type !== undefined && set.type !== "static") return null; // a run settles it
+  return lookupByIssue(isObject(set) ? set.value : undefined, Object.keys(mapping));
 }
 const dynamicContainer = (action: CatalogAction) => action.inputParameters.find((p) => p.type === "dynamic-fields")?.name;
 
@@ -535,6 +542,8 @@ export function validateGraph(wf: Wf): { errors: Issue[]; warnings: Issue[] } {
               const { dropped, notLiteral } = boundWrongly(a, tool.inputMappingConfig ?? {});
               const container = dynamicContainer(a);
               const limit = limitIssue(a, tool.inputMappingConfig ?? {});
+              const by = lookupFieldsIssue(a, tool.inputMappingConfig ?? {});
+              if (by) errors.push({ code: "invalid_input_mapping", message: `Tool node "${n.name}": ${by}`, nodeId: n.id });
               if (limit) errors.push({ code: "invalid_input_mapping", message: `Tool node "${n.name}" ${limit}`, nodeId: n.id });
               for (const key of dropped) warnings.push({ code: "input_dropped", message: `Tool node "${n.name}" maps "${key}", which is not an input of ${a.actionKey}: Clay drops it when the step runs${container ? `. Bind a field as ${container}|<field>` : ""}`, nodeId: n.id });
               for (const key of notLiteral.filter((k) => !limit || k !== "limit")) warnings.push({ code: "input_not_literal", message: `Tool node "${n.name}" maps "${key}" from another step, but ${a.actionKey} takes only a fixed value there`, nodeId: n.id });

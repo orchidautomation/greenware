@@ -1,4 +1,4 @@
-import { AUDIENCE_LOOKUP } from "./audience-lookup.ts";
+import { AUDIENCE_LOOKUP, lookupByIssue } from "./audience-lookup.ts";
 import { type CodeBudget, type HandlerCall, type HandlerOptions, type HandlerResult, runHandlers } from "./twin-code.ts";
 import { fill, holds, mapped, namesIn, namesOf, readPath, type Variables } from "./twin-paths.ts";
 import { nodeFacts } from "../core/golive.ts";
@@ -632,7 +632,7 @@ function recordedAction(world: World, action: CatalogTool, droppedOf: (inputs: F
 }
 
 /** What a lookup in Audiences answers rests on Clay's published skills, not on a run anybody has seen. */
-const LOOKUP_ASSUMED = "Clay declares no output for this lookup, and no real run of it is recorded. Its published skills say that it returns `records`, each with `fields` by display name and an `id`, that every field given has to match, and that no match is an empty list. The rest is the simulator's own: a blank value finds nobody, capitals and spaces around a value don't count, every record that matches comes back up to the limit, and a blank field is there as null";
+const LOOKUP_ASSUMED = "Clay declares no output for this lookup, and no real run of it is recorded. Its published skills say that it returns `records`, each with `fields` by display name and an `id`, that every field given has to match, and that no match is an empty list. The rest is the simulator's own: it refuses a call that doesn't list its fields in fields|fieldsToFilterBy, a blank value finds nobody, capitals and spaces around a value don't count, every record that matches comes back up to the limit, and a blank field is there as null";
 
 /** Clay's own Look up in Audiences. Its inputs and the range of its limit are recorded (recorded-handoff-actions.json, `readings`). */
 function audienceLookup(world: World, action: CatalogTool, inputs: Fields): Outcome {
@@ -641,10 +641,11 @@ function audienceLookup(world: World, action: CatalogTool, inputs: Fields): Outc
   const { min = 1, max = Infinity, defaultValue } = action.inputParameters.find((p) => p.name === "limit")!.typeSettings!;
   const limit = Number(inputs.limit ?? defaultValue);
   if (!Number.isInteger(limit) || limit < min || limit > max) return { error: `the limit of ${action.actionKey} must be a whole number from ${min} to ${max}` };
-  if (Object.keys(inputs).some((k) => k.startsWith("segmentFilters|"))) return { error: "simulated Clay doesn't model segmentFilters: what they hold is not recorded. Look records up by fields|<field>" };
+  if (Object.keys(inputs).some((k) => k.startsWith("segmentFilters|"))) return { error: "simulated Clay doesn't model segmentFilters: what they hold is not recorded. Look records up by fields|fieldsToFilterBy and fields|<field>" };
   const names = world.fieldNames(entity);
-  const wanted = Object.entries(inputs).filter(([k]) => k.startsWith("fields|")).map(([k, v]) => [k.slice("fields|".length), String(v ?? "").trim().toLowerCase()] as const);
-  if (!wanted.length) return { error: `${action.actionKey} has no field to look records up by: bind one as fields|<field>` };
+  const by = lookupByIssue(inputs[AUDIENCE_LOOKUP.by], Object.keys(inputs));
+  if (by) return { error: by };
+  const wanted = Object.entries(inputs).filter(([k]) => k.startsWith("fields|") && k !== AUDIENCE_LOOKUP.by).map(([k, v]) => [k.slice("fields|".length), String(v ?? "").trim().toLowerCase()] as const);
   const unknown = wanted.map(([id]) => id).filter((id) => id !== "id" && !names.has(id));
   if (unknown.length) return { error: `${quote(unknown)} ${unknown.length > 1 ? "are" : "is"} not a field of ${entity} in this workspace` };
   const held = (r: { id: number; fields: Fields }, id: string) => String((id === "id" ? r.id : r.fields[id]) ?? "").trim().toLowerCase();

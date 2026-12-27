@@ -13,7 +13,7 @@ import { saysNoPastResults } from "./no-data.ts";
 import { differencesReadOut } from "./plan-graph.ts";
 import { isGateYes, linesOf, oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
-import { planOutsideAudiences, recordsLine, unusedSuppressions } from "./opt-out-records.ts";
+import { planUnusedSuppressions, recordsLine } from "./opt-out-records.ts";
 import { overlapLines } from "./overlap.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
@@ -350,14 +350,14 @@ function audienceReview(f: Factory, play: PlayState, prereqs: NonNullable<Return
   return lines;
 }
 
-/** Whether every record a person is on is checked for an opt-out (ORCHID-792), at both gates of a play that may draft, send or enroll. */
+/** Which opt-out field or list the play reads (ORCHID-792), at both gates of a play that may draft, send or enroll. */
 function optOutRecordLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   const line = recordsLine(f, play, gate);
   return line ? [{ text: line.text, ...(line.warn ? { tone: "warn" as const } : {}) }] : [];
 }
 
 /**
- * What the plan lists to leave people out by and nothing uses: an audience no step names (ORCHID-792), or, without
+ * What the plan lists to leave people out by and nothing uses: an audience no step is given (ORCHID-792), or, without
  * Audiences, a list the client saved and the plan didn't include (ORCHID-249).
  */
 function unusedSuppressionLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
@@ -366,9 +366,8 @@ function unusedSuppressionLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   const plan = join(dir, "plan.md");
   if (!existsSync(plan)) return [];
   if (gate === "B" || !planDescribesData(dir)) {
-    const text = readFileSync(plan, "utf8");
-    const audiences = gate === "B" ? snapshotOf(f, play)?.unusedSuppressions ?? [] : unusedSuppressions(text, {}, planOutsideAudiences(text), "name");
-    const where = gate === "B" ? "no built step or trigger uses it" : "no step of the plan names it";
+    const audiences = gate === "B" ? snapshotOf(f, play)?.unusedSuppressions ?? [] : planUnusedSuppressions(f, play, readFileSync(plan, "utf8"));
+    const where = gate === "B" ? "nothing that goes live uses it" : "no step of the plan is given it";
     return audiences.map((name) => ({ text: `The plan lists ${name} as a suppression, and ${where}. Unless something else leaves the same people out, they can still be contacted.`, tone: "warn" }));
   }
   const saved = suppressionLists(f, play.client);

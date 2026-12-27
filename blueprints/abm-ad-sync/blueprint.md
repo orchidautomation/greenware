@@ -53,7 +53,7 @@ flowchart LR
 - Enhanced Match charges on every run, hence the skip; "Best" costs more than "Good".
 - Keep the ABM list small (Clay narrowed hundreds of thousands of accounts to 300).
 - Contact finding for committees only at tier-1 accounts.
-- An opt-out belongs to the person: look up every record with the same email address, with the lookup's `limit` at 50, before the follow-up enrollment, and for whoever is mailed something. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
+- An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before the follow-up enrollment, and for whoever is mailed something. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** Enhanced Match never runs for a contact that already has hashed emails.
