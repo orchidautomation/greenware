@@ -8,7 +8,7 @@ import { nowIso, readJson, sha256, writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
-import { HOLD_ALL, NO_REPS, noteApprovedList, nothingHandedOff, repsBasis, repsReadBack, repsRuling, repsAsShown, repsMovedSincePlan, takeOffNeeded, withoutRepAnswers, withoutReps } from "./play-reps.ts";
+import { HOLD_ALL, NO_REPS, noteApprovedList, nothingHandedOff, ownerFieldNow, repsBasis, repsReadBack, repsRuling, repsAsShown, repsMovedSincePlan, takeOffNeeded, withoutRepAnswers, withoutReps } from "./play-reps.ts";
 import { followReps } from "./reps-question.ts";
 import { clayList } from "./fix-list.ts";
 import { revertGoLive, untestedValues } from "./golive-publish.ts";
@@ -195,6 +195,8 @@ const GatePreview = z.object({ hash: z.string(), files: z.record(z.string(), z.s
   decided: z.record(z.string(), z.string()).optional(),
   /** What it rested on in the client's rep list, for a play that hands work to reps (repsBasis). None in a preview an earlier gw kept. */
   reps: z.string().optional(),
+  /** Which field it said a record's owner comes from, in words. */
+  ownerField: z.string().nullable().optional(),
   /** Who it said gets each owner's work, so the next screen says who that was. Kept here alone, where git doesn't look. */
   repsShown: z.record(z.string(), z.string()).optional(),
   /** Every number the review gave, as it gave it (shown.ts). */
@@ -327,7 +329,7 @@ function readReview(f: Factory, ref: PlayRef, gate: "A" | "B", read?: string): {
   const files = readGate(f, ref, gate, read);
   const opened = waits ? openSteps(f, play, files.hash) : null;
   const now: GateReview = opened ? { ...files, hash: opened.hash, steps: opened.list } : files;
-  const preview: GatePreview = { hash: now.hash, files: now.files, at: nowIso(), decided: now.decided, numbers: numbersShown(f, play, gate), ...(now.covers ? { covers: now.covers } : {}), ...(now.reps ? { reps: now.reps, repsShown: repsAsShown(now.list!.reps) } : {}), ...(opened ? { bound: files.hash } : {}) };
+  const preview: GatePreview = { hash: now.hash, files: now.files, at: nowIso(), decided: now.decided, numbers: numbersShown(f, play, gate), ...(now.covers ? { covers: now.covers } : {}), ...(now.reps ? { reps: now.reps, ownerField: ownerFieldNow(f, play), repsShown: repsAsShown(now.list!.reps) } : {}), ...(opened ? { bound: files.hash } : {}) };
   return {
     review: now,
     record: () => {
@@ -374,14 +376,15 @@ export function gateReview(f: Factory, ref: PlayRef, gate: "A" | "B"): GateRevie
  * What changed since the reviewer saw `expected`: the current hash, the bound files whose digest differs (or that
  * appeared/vanished), the client's decisions then and now, the plan's audiences that hold another number (Gate B), and whether a preview of that hash is on disk. No preview means the files can't be named.
  */
-export function gateChangesSince(f: Factory, ref: PlayRef, gate: "A" | "B", expected: string): { current: string; files: string[]; previewFound: boolean; covers: boolean; reps: boolean; same: boolean; decided: { then?: Record<string, string>; now: Record<string, string> }; moved: string[] } {
+export function gateChangesSince(f: Factory, ref: PlayRef, gate: "A" | "B", expected: string): { current: string; files: string[]; previewFound: boolean; covers: boolean; reps: boolean; ownerField?: string; same: boolean; decided: { then?: Record<string, string>; now: Record<string, string> }; moved: string[] } {
   const now = readGate(f, ref, gate);
   const preview = previews(f, ref, gate).find((x) => x.hash === expected);
+  const ownerField = gate === "A" ? ownerFieldNow(f, loadPlay(f, ref)) : null;
   const files: string[] = [];
   if (preview) {
     for (const name of new Set([...Object.keys(preview.files), ...Object.keys(now.files)])) if (preview.files[name] !== now.files[name]) files.push(name);
   }
-  return { current: now.hash, files, previewFound: Boolean(preview), covers: Boolean(preview) && canonical(preview!.covers ?? null) !== canonical(now.covers), reps: Boolean(preview?.reps) && preview!.reps !== now.reps, same: (preview?.bound ?? expected) === now.hash, decided: { then: preview?.decided, now: now.decided }, moved: movedSince(preview, now) };
+  return { current: now.hash, files, previewFound: Boolean(preview), covers: Boolean(preview) && canonical(preview!.covers ?? null) !== canonical(now.covers), reps: Boolean(preview?.reps) && preview!.reps !== now.reps, ...(preview?.ownerField !== undefined && preview.ownerField !== ownerField ? { ownerField: `${ownerField ? `A record's owner comes from ${ownerField} now` : "Nobody knows now which field a record's owner comes from"}${preview.ownerField ? `, and came from ${preview.ownerField} when you reviewed it` : ""}.` } : {}), same: (preview?.bound ?? expected) === now.hash, decided: { then: preview?.decided, now: now.decided }, moved: movedSince(preview, now) };
 }
 
 /** The approved meaning of a contract: assertion definitions without verdict fields, and the decisions put to the person. */
@@ -1850,7 +1853,7 @@ function refuseIfMoved(f: Factory, state: PlayState, d: GateDecision, asksAgain 
     if (d.gate === "A" && decidedSincePlan(f, state, "A").decisions.length && !gateAArtifactProblem(f, state, state)) throw gateANow(f, state, d, "Gate A has something to show you before you say yes, so nothing was approved.", decidedSinceLines(f, state, "A").map((l) => l.text));
     return;
   }
-  const { files, previewFound, covers, reps, same, decided, moved } = gateChangesSince(f, state, d.gate, expected);
+  const { files, previewFound, covers, reps, ownerField, same, decided, moved } = gateChangesSince(f, state, d.gate, expected);
   const keys = decided.then ? decidedKeys(decided.then, decided.now) : [];
   if (d.expectedArtifactHash === undefined && !keys.length && !moved.length && !reps && !asksAgain) return;
   const steps = listsSteps(f, state, d);
@@ -1867,6 +1870,7 @@ function refuseIfMoved(f: Factory, state: PlayState, d: GateDecision, asksAgain 
     count && `${count}.`,
     moved.length ? `The plan's audiences hold another number of records: ${moved.join("; ")}.` : "",
     reps ? listMoved : "",
+    ownerField ?? "",
     files.length ? `Changed: ${files.join(", ")}.` : "",
     covers && !reps ? `What a yes covers changed${files.length ? " too" : ""}.` : "",
     files.length || covers || reps || keys.length || moved.length || unsaid || uncounted ? "" : previewFound ? "No bound file changed: the client's standards changed." : "No preview of that hash is recorded, so the changed files can't be named.",

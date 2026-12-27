@@ -45,7 +45,7 @@ import { audienceText, heldAudienceLines, planAudiencesSinceGateA } from "./plan
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
 import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists, section } from "./validate.ts";
-import { keptRepsLine, leftSinceBuild, nothingHandedOff, repsChangedLine, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
+import { keptRepsLine, leftSinceBuild, nothingHandedOff, ownerFieldMovedLine, ownersFromLine, ownerUnseenLine, repsChangedLine, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
 import { namedLines } from "./live-workflows.ts";
 import { sendLines } from "./send-to.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
@@ -424,12 +424,15 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
     // First of all: what leaves every row with nobody is never a footnote.
     const lead = nothingHandedOff(f, play).map(({ text }): ReviewLine => ({ text: visible(text), tone: "bad" }));
     const reps = repsGateLines(f, play, typeof shown === "string" ? undefined : shown.reps).map((text): ReviewLine => ({ text, tone: "warn" }));
+    const ownerField = ownersFromLine(f, play);
     const queries = queryLines(f, play);
     const profile = profileLine(f, play);
-    return plainLines([...ledger, ...late, ...lead, ...replannedLines(play), ...named("A"), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...queries.answered, ...(profile ? [{ text: profile.text, tone: profile.warn ? ("warn" as const) : undefined }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
+    return plainLines([...ledger, ...late, ...lead, ...replannedLines(play), ...named("A"), ...(none ? [] : risks), ...(ownerField ? [{ text: ownerField }] : []), ...reps, target, ...(none ? risks : []), ...cost, ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...queries.answered, ...(profile ? [{ text: profile.text, tone: profile.warn ? ("warn" as const) : undefined }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
   }
   const report = gateBReport(f, play, opened?.steps);
   const trusts = trustsListLine(f, play);
+  const unseen = ownerUnseenLine(f, play);
+  const fieldMoved = ownerFieldMovedLine(f, play);
   const got = play.deliverable === "workflow" ? whoGotRows(f, play) : null;
   // What was confirmed comes before everything else a person reads here (ORCHID-782); only a ledger that isn't whole comes first.
   // Then that nobody was handed anything, then what is newer than the plan (ORCHID-766).
@@ -439,7 +442,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
   const listed = listedAfterGateA(f, play);
   const replan: ReviewLine[] = listed ? [{ text: `Can't be published as planned: the plan compares with a list. To plan it again: ${listed.command}`, tone: "bad" }] : [];
   const gotLine: ReviewLine[] = got ? [{ text: got.text, ...(got.tone ? { tone: got.tone } : {}) }] : [];
-  return [...plainLines([...ledger, ...confirmed, ...(got?.tone === "bad" ? gotLine : []), ...late, ...replan, ...(got?.tone === "bad" ? [] : gotLine), ...owedLines(f, play), ...laterLines(f, play), ...named("B"), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...sendLines(f, play, "B"), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
+  return [...plainLines([...ledger, ...(fieldMoved ? [{ text: fieldMoved, tone: "bad" as const }] : []), ...confirmed, ...(got?.tone === "bad" ? gotLine : []), ...late, ...replan, ...(got?.tone === "bad" ? [] : gotLine), ...owedLines(f, play), ...laterLines(f, play), ...named("B"), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), ...(unseen ? [{ text: unseen, tone: "warn" as const }] : []), target, ...cost, ...sendLines(f, play, "B"), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
 }
 
 /** That the client's rep list changed after this play was built, and which files stay out of git because they name a rep, for Gate B and wherever a published play is shown. */
@@ -501,6 +504,7 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
     if (audiences.some((x) => !x.counted)) warnings.push(audiences.some((x) => x.counted) ? "some of the plan's audiences aren't counted since Gate A" : "the plan's audiences aren't counted since Gate A");
     const listed = r.draftSteps;
     if (listed?.off?.length) warnings.unshift(offInShort(listed));
+    if (ownerFieldMovedLine(f, play)) warnings.unshift("who owns a record is read from another field now");
     if (listed?.steps.length) warnings.push(`${listed.steps.length} step${s(listed.steps.length)} not proven by a test${listed.steps.some((x) => x.began || x.moved || x.changed) ? ", CHANGED since tested" : ""}`);
     if (listed?.missing?.length) warnings.push(`Clay gave no answer about ${listed.missing.join(", ")}`);
     const handed = play.deliverable === "workflow" ? whoGotRows(f, play)?.short : null;

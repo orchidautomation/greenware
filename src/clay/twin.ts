@@ -735,7 +735,7 @@ export class ClayTwin {
       const only = values.filter;
       if (only !== undefined && !/^id=[\w,-]+$/.test(only)) return unsupported(`field filter ${only}`);
       const ids = only?.slice(3).split(",");
-      return ok({ data: DEAL_FIELDS.filter((f) => !ids || ids.includes(f.id)).map((f) => ({ ...f, entityType: "deals" })) });
+      return ok({ data: DEAL_FIELDS.filter((f) => !ids || ids.includes(f.id)).map((f) => ({ ...f, entityType: "deals", isDefaultField: !f.id.startsWith("audf_") })) });
     }
     if (flags.includes("entity-type")) {
       if (entity === undefined) return invalid("required option '--entity-type <type>' not specified");

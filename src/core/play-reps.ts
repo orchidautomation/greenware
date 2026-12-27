@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { clayxReads } from "../clay/clayx.ts";
 import { ENGINE_OWNED_PLAY_FILES } from "../runner/stage-policy.ts";
+import { readCut, testsThrough } from "./cut-query.ts";
 import { codeReads, draftRoutes, fixedInputOf, routeTests, rulesInOrder } from "./draft-reach.ts";
 import { loadClient, type Factory, FactoryError } from "./factory.ts";
 import { writeArtifact } from "./artifacts.ts";
@@ -17,10 +18,10 @@ import { neededFiles } from "./needed-files.ts";
 import { withGoLive } from "./made-guard.ts";
 import { isSetAside, linesOf, oneLine, quoteArg, setAsideWithout } from "./reasons.ts";
 import {
-  type AffectedPlay, candidatesLine, changedReps, checkReps, codeHash, currentRepsHash, dealsOf, doubtOf, type FoundOwner, handsTo, heldReps, loadReps, namelessLine, ownerKey, ownerWord, ownsOf, partlySaid, proposalLine, proposalsHash, proposedReps, readRep, readsAs, REP_FORM, repLine, repName, repOf, type RepSaid, repWords, type RepsRecord, type RepsSaved, REPS_DIR,
-  FIND_NODE, isWho, repsPart, ensureReps, saveReps, saysInFull, trustsList, unknownOwners, untilChosen, WHO_CODE, WHO_CODE_NO_CRM, WHO_NODE, WHO_OUTPUTS,
+  type AffectedPlay, candidatesLine, changedReps, checkReps, codeHash, currentRepsHash, choiceSays, dealsOf, doubtOf, fieldSpec, fieldWords, type FoundOwner, handsTo, heldReps, loadReps, namelessLine, openChoice, ownerKey, type OwnerField, ownersFrom, ownerWord, ownsOf, partlySaid, proposalLine, proposalsHash, proposedReps, readRep, readsAs, REP_FORM, repLine, repName, repOf, type RepSaid, repWords, type RepsRecord, type RepsSaved, REPS_DIR,
+  FIND_NODE, isWho, repsPart, ensureReps, saveReps, saysInFull, trustsList, unknownOwners, untilChosen, whyFrom, WHO_CODE, WHO_CODE_NO_CRM, WHO_NODE, WHO_OUTPUTS,
 } from "./reps.ts";
-import { type PlayState, STAGES } from "./schemas.ts";
+import { type OwnerFrom, type PlayState, STAGES } from "./schemas.ts";
 import { asksForSomeone, handsOver, planSendErrors, repSteps, shutForSomeone } from "./send-to.ts";
 import { followReps } from "./reps-question.ts";
 import { loadPrereqs, personTodos } from "./setup.ts";
@@ -49,49 +50,68 @@ function expected(r: RepsRecord): string {
   }).join("\n") || "- nobody is confirmed yet";
 }
 
-/** Where a record's owner is in this client's Clay, for a client whose deals don't say; null for the others, and where nobody has looked. */
-const ownerSource = (r: RepsRecord): string | null => (r.found?.source ? `the company field \`${r.found.source.field}\` ("${oneLineOf(r.found.source.label)}")` : null);
+/** A field a play reads a record's owner from, in words. */
+const fromWords = (x: OwnerFrom): string => (x.on === "crm" ? `the CRM's own ${x.field}` : `the ${x.on === "deals" ? "deal" : "company"} field ${x.field}`);
+const and = (x: readonly string[]) => [x.slice(0, -1).join(", "), x.at(-1)].filter(Boolean).join(" and ");
+/** What the plan says it reads a record's owner from, or null where it doesn't say. */
+const planFrom = (dir: string): OwnerFrom[] | null => { try { return loadPrereqs(dir)?.ownerFrom ?? null; } catch { return null; } };
+const sameField = (a: Pick<OwnerFrom, "on" | "field">, b: Pick<OwnerFrom, "on" | "field">) => a.on === b.on && a.field === b.field;
 
-/** What a stage is told of it. Before the first look nobody knows, so Plan looks itself. */
-function whereOwners(r: RepsRecord): string {
-  const source = ownerSource(r);
-  if (source) return `This client's deals in Clay have no owner field. A record's owner is its company's: ${source}. Find the record's company and read the owner there, never from a deal field such as \`owner_id\`.`;
-  return r.found ? "" : "Read the record's owner from a field this workspace has: `gw clay audiences fields list --entity-type deals`, and where no deal field holds the owner's ID, the same for `companies`.";
+/** What a stage is told of where a record's owner is. Before the first look nobody knows, so Plan looks itself. */
+function whereOwners(r: RepsRecord, clientId: string): string {
+  const open = openChoice(r);
+  if (open) return `Which field holds a record's owner isn't settled: ${choiceSays(clientId, open)}. The person chooses. Plan with the one the idea names, or else the likeliest, and give it in \`ownerFrom\`: Gate A shows it beside their choice.`;
+  const from = ownersFrom(r);
+  if (from) return `${whyFrom(clientId, r)}. Read a record's owner there${from.on === "companies" ? ": find the record's company and read it from that, never from a deal" : ""}, unless the idea names another field.`;
+  return "Read the record's owner from a field this workspace has: `gw clay audiences fields list --entity-type deals`, and where no deal field holds the owner's ID, the same for `companies`.";
 }
 
-const FIELD_READ = /(?<![\w.])(\w*owner\w*)(?=\s*(?:[=<>]|!=|(?:not\s+)?in\b|not\b|is(?:_|\b)|contains\b))/gi;
-/** The deal fields about an owner that a text's queries and filters read, and this client's deals don't have. Only what can't be meant otherwise: a query on deals, or a filter's path to a deal field. */
-function missingDealOwners(text: string, r: RepsRecord): string[] {
+/** A query as Clay's own records search takes it, and nothing in front of it. SOQL has its fields between the two words. */
+const RECORDS_QUERY = /^\s*(?:count|select)\s+from\s+[A-Za-z]\w*(?:\s|$)/;
+/**
+ * The deal fields about an owner that a query or a filter in these settings asks for, and this client's deals don't
+ * have. Each value is read by itself: a filter's path to a deal field, and with `queries` a text that is a records query
+ * as a whole and that gw can read. Never the client's own owner field, a sentence, code or a prompt.
+ */
+function missingOnDeals(settings: unknown, r: RepsRecord, queries: boolean): string[] {
   const has = r.found?.source?.dealFields;
-  if (!has) return [];
-  const plain = text.replaceAll('\\"', '"');
-  const reads = [...plain.matchAll(/"dataPath"\s*:\s*\[\s*"opportunity"\s*,\s*"field"\s*,\s*"(\w*owner\w*)"/gi)].map((m) => m[1]!);
-  const cuts = [...plain.matchAll(/\bfrom\s+opportunities\s+where\b([^\n`]*)/gi)].map((m) => m[1]!);
-  for (const m of plain.matchAll(/\bopportunities\.exists\s*\(/gi)) {
-    let depth = 1;
-    let end = m.index + m[0].length;
-    for (; end < plain.length && depth; end++) depth += plain[end] === "(" ? 1 : plain[end] === ")" ? -1 : 0;
-    cuts.push(plain.slice(m.index + m[0].length, end - 1));
-  }
-  for (const cut of cuts) reads.push(...[...cut.replace(/"[^"]*"|'[^']*'/g, '""').matchAll(FIELD_READ)].map((m) => m[1]!));
-  return [...new Set(reads)].filter((x) => !has.includes(x));
+  if (!has?.length) return [];
+  const asked = new Set<string>();
+  const walk = (v: unknown): void => {
+    if (typeof v === "string") {
+      const cut = queries && RECORDS_QUERY.test(v) ? readCut(v) : null;
+      if (cut?.where) for (const x of testsThrough(cut.where, cut.entity)) if (x.entity === "deals" && x.test.kind !== "unsure" && !x.test.path.includes(".")) asked.add(x.test.path);
+    } else if (Array.isArray(v)) {
+      if (v.length === 3 && v[0] === "opportunity" && v[1] === "field" && typeof v[2] === "string") asked.add(v[2]);
+      else v.forEach(walk);
+    } else if (v && typeof v === "object") Object.values(v).forEach(walk);
+  };
+  walk(settings);
+  return [...asked].filter((x) => /owner/i.test(x) && x !== r.found!.source!.field && !has.includes(x));
 }
-const readsMissing = (where: string, fields: readonly string[], clientId: string, r: RepsRecord): string =>
-  `${where} reads the deal field${fields.length === 1 ? "" : "s"} ${fields.map((x) => `\`${x}\``).join(", ")}, and ${clientId}'s deals in Clay have no such field. A record's owner is its company's: ${ownerSource(r)}`;
+const asksForMissing = (where: string, fields: readonly string[], clientId: string, r: RepsRecord): string =>
+  `${where} asks Clay for ${fields.length === 1 ? "the deal field" : "the deal fields"} ${fields.map((x) => `\`${x}\``).join(", ")}, and ${clientId}'s deals had no such field when they were read on ${r.found!.at.slice(0, 10)}. A record's owner is in ${fieldWords(ownersFrom(r)!)}. If the field is new: gw client reps ${clientId} --refresh`;
 
 const outputs = () => Object.keys(WHO_OUTPUTS).map((x) => `\`${x}\``).join(", ");
+
+/** Where Build reads a record's owner: what the approved plan says, or else where the list's owners come from. */
+function ownerFieldsOf(f: Factory, play: PlayRef): OwnerFrom[] {
+  const r = readable(f, play.client);
+  const from = typeof r === "string" ? null : ownersFrom(r);
+  return planFrom(playDir(f, play)) ?? (from ? [{ on: from.on, field: from.field }] : []);
+}
 
 export function repsPrompt(f: Factory, play: PlayState): string {
   if (play.deliverable !== "workflow") return "";
   if (play.stage === "plan") {
     // A play that hands nothing to a rep plans on; repsUnread stops one that does.
     const r = readable(f, play.client);
-    return `\n\n## The client's sales reps\n\nGreenware keeps one list of this client's reps (owner ID, name, work email, whether they left and who takes over). When this play hands anything to a rep, one step of Greenware's decides who gets a row, and every step marked \`rep\` under "Who gets it" sends to what it says. A plan with such a step needs these in \`## Graph\`, after the step that finds the record's owner (07b, "The steps every handoff goes through"):\n\n1. \`${FIND_NODE}\` (code): says whom to ask the CRM about, the owner or who takes over.\n2. A lookup of that person in the CRM (Salesforce: \`SELECT Id, IsActive FROM User WHERE Id = …\`; HubSpot: \`hubspot-find-owner\`).\n3. \`${WHO_NODE}\` (code): takes the owner and the CRM's answer, and gives ${outputs()}. \`send_to\` is empty unless that person may get the row, and \`reason\` says why.\n4. A conditional on \`send_to\` not empty. Its default route ends the row held with \`reason\`. The steps that send to the rep come after it, with the live-run gate right in front of them: put every other check before that gate, because Gate B counts a row for a rep only when it got that far.\n\nA play that uses no CRM leaves out 1 and 2. A \`rep\` step takes its recipient or owner straight from step 3: \`send_to\` for a CRM owner, \`send_to_email\` for Slack or email. So does a function it calls. A step for somebody else is not \`rep\`: an email to the prospect is \`the prospect\`, a webhook or a CRM field is \`a system: <name>\`, a digest is \`fixed: <channel>\`. A message's text may name the rep. Outreach tasks need Outreach's own user number, which the list doesn't hold: hand over in Slack or the CRM instead. Never hold a row because its owner left: step 3 knows who takes over. With several kinds of record, bring their owners together before step 1, or give each its own step 3, named \`${WHO_NODE}: <what for>\`.\n\nNever ask for reps' names, emails or ids in a to-do, a setting or a decision, and write none in the plan: Greenware asks at Gate A for owners it doesn't know, and saves the answer for the next play. Give at least one assertion a \`pathNode\` after \`${WHO_NODE}\`. A play that hands nothing to a rep leaves all of this out.\n\n${typeof r === "string" || !whereOwners(r) ? "" : `${whereOwners(r)}\n\n`}On the list now:\n${typeof r === "string" ? "- the list can't be read, which a person has to settle" : expected(r)}\n`;
+    return `\n\n## The client's sales reps\n\nGreenware keeps one list of this client's reps (owner ID, name, work email, whether they left and who takes over). When this play hands anything to a rep, one step of Greenware's decides who gets a row, and every step marked \`rep\` under "Who gets it" sends to what it says. A plan with such a step needs these in \`## Graph\`, after the step that finds the record's owner (07b, "The steps every handoff goes through"):\n\n1. \`${FIND_NODE}\` (code): says whom to ask the CRM about, the owner or who takes over.\n2. A lookup of that person in the CRM (Salesforce: \`SELECT Id, IsActive FROM User WHERE Id = …\`; HubSpot: \`hubspot-find-owner\`).\n3. \`${WHO_NODE}\` (code): takes the owner and the CRM's answer, and gives ${outputs()}. \`send_to\` is empty unless that person may get the row, and \`reason\` says why.\n4. A conditional on \`send_to\` not empty. Its default route ends the row held with \`reason\`. The steps that send to the rep come after it, with the live-run gate right in front of them: put every other check before that gate, because Gate B counts a row for a rep only when it got that far.\n\nA play that uses no CRM leaves out 1 and 2. A \`rep\` step takes its recipient or owner straight from step 3: \`send_to\` for a CRM owner, \`send_to_email\` for Slack or email. So does a function it calls. A step for somebody else is not \`rep\`: an email to the prospect is \`the prospect\`, a webhook or a CRM field is \`a system: <name>\`, a digest is \`fixed: <channel>\`. A message's text may name the rep. Outreach tasks need Outreach's own user number, which the list doesn't hold: hand over in Slack or the CRM instead. Never hold a row because its owner left: step 3 knows who takes over. With several kinds of record, bring their owners together before step 1, or give each its own step 3, named \`${WHO_NODE}: <what for>\`.\n\nNever ask for reps' names, emails or ids in a to-do, a setting or a decision, and write none in the plan: Greenware asks at Gate A for owners it doesn't know, and saves the answer for the next play. Give at least one assertion a \`pathNode\` after \`${WHO_NODE}\`. A play that hands nothing to a rep leaves all of this out.\n\n${typeof r === "string" ? "" : `${whereOwners(r, play.client)} `}Say in \`prereqs.json\` which field the play reads a record's owner from, each one if there are several: \`"ownerFrom": [{ "on": "companies", "field": "<field ID>" }]\`, where \`on\` is \`deals\`, \`companies\`, or \`crm\` for a field a CRM lookup gives (\`Opportunity.OwnerId\`). Greenware compares it with where the list's owners come from, and Build reads it there.\n\nOn the list now:\n${typeof r === "string" ? "- the list can't be read, which a person has to settle" : expected(r)}\n`;
   }
   if (!routesToReps(playDir(f, play))) return "";
   if (play.stage === "build") {
     const dir = `.greenware/context/client/${REPS_DIR}`;
-    return `\n\n## The client's sales reps\n\nBuild the steps of 07b, "The steps every handoff goes through"; the settings are printed there. \`${WHO_NODE}\` and \`${FIND_NODE}\` both hold the code in \`${dir}/${WHO_CODE}\` (in the play folder) unchanged, with this outputSchema: \`${JSON.stringify(WHO_OUTPUTS)}\`. ${ownerSource(loadReps(f, play.client)) ? `${whereOwners(loadReps(f, play.client))} ` : ""}Pin \`owner_id\` of both to the record's owner ID, and \`crm\` of \`${WHO_NODE}\` to the whole output (\`$\`) of the step that looks up \`look_up\`. A workflow with no CRM step holds \`${dir}/${WHO_CODE_NO_CRM}\` instead, with no \`crm\` and no lookup.\n\nIn every step the plan marks \`rep\` under "Who gets it", the field that says who gets it is \`{{send_to}}\` or \`{{send_to_email}}\`, pinned straight to \`${WHO_NODE}\`: no code, merge or lookup in between. A step marked otherwise keeps its own recipient: never give the rep a message meant for the prospect. The only way into a \`rep\` step, Slack messages included, is a conditional on that step with the rule \`send_to\` NotEqual \`""\`; the live-run gate may follow it. Greenware compares the code and refuses any other source for a \`rep\` step, with the step and the field.\n\nWrite these steps' files in \`build/\` like any other. gw keeps a file that holds a rep's name or address out of git by itself, so in \`build.md\`, \`build.json\` and every other step name reps by owner ID: those files are worth keeping. Write no rep's address into another step.\n`;
+    return `\n\n## The client's sales reps\n\nBuild the steps of 07b, "The steps every handoff goes through"; the settings are printed there. \`${WHO_NODE}\` and \`${FIND_NODE}\` both hold the code in \`${dir}/${WHO_CODE}\` (in the play folder) unchanged, with this outputSchema: \`${JSON.stringify(WHO_OUTPUTS)}\`. ${ownerFieldsOf(f, play).length ? `A record's owner is in ${and(ownerFieldsOf(f, play).map(fromWords))}: read it there. ` : ""}Pin \`owner_id\` of both to the record's owner ID, and \`crm\` of \`${WHO_NODE}\` to the whole output (\`$\`) of the step that looks up \`look_up\`. A workflow with no CRM step holds \`${dir}/${WHO_CODE_NO_CRM}\` instead, with no \`crm\` and no lookup.\n\nIn every step the plan marks \`rep\` under "Who gets it", the field that says who gets it is \`{{send_to}}\` or \`{{send_to_email}}\`, pinned straight to \`${WHO_NODE}\`: no code, merge or lookup in between. A step marked otherwise keeps its own recipient: never give the rep a message meant for the prospect. The only way into a \`rep\` step, Slack messages included, is a conditional on that step with the rule \`send_to\` NotEqual \`""\`; the live-run gate may follow it. Greenware compares the code and refuses any other source for a \`rep\` step, with the step and the field.\n\nWrite these steps' files in \`build/\` like any other. gw keeps a file that holds a rep's name or address out of git by itself, so in \`build.md\`, \`build.json\` and every other step name reps by owner ID: those files are worth keeping. Write no rep's address into another step.\n`;
   }
   if (play.stage === "verify") {
     return `\n\n## Handoffs to reps\n\nThe draft's \`${WHO_NODE}\` step holds the reps the client confirmed. By the record's owner ID:\n${expected(loadReps(f, play.client))}\n- any other owner, a record with none, and anyone the CRM doesn't call active: held, with the reason\n\nRun real rows whose owner is listed, and one row for each other case the test data has. A handoff assertion passes only on rows whose \`send_to\` isn't empty: when every row was held, it is \`unverified\`, and say that nothing was handed off. In this play's files name reps by owner ID, never by name or email: gw keeps a file that names one out of git, and the report is worth keeping there.\n`;
@@ -180,7 +200,6 @@ export function keptRepsLine(f: Factory, play: PlayState): string | null {
   const list = readable(f, play.client);
   const words = (x: string) => (typeof list === "string" ? [] : wordsIn(dir, x, list));
   const meant = (x: string) => { const w = words(x); return `${oneLine(x)}${w.length ? ` (${w.slice(0, 3).join(", ")}${w.length > 3 ? ` and ${w.length - 3} more` : ""})` : ""}`; };
-  const and = (x: readonly string[]) => [x.slice(0, -1).join(", "), x.at(-1)].filter(Boolean).join(" and ");
   const onList = keptOutOfGit(dir, SCREEN_WAIT).filter((x) => !needed.includes(x)).sort();
   const naming = usesReps(f, play) ? needed.filter((x) => !isTheirs(x) && !neverInGit(x) && existsSync(join(dir, x)) && words(x).length) : [];
   const git = gitSays(dir, [...onList, ...naming], SCREEN_WAIT);
@@ -241,13 +260,24 @@ export function repsPlanErrors(f: Factory, play: PlayRef): string[] {
   // One that can't be read is a person's to put right: repsUnread says so, and no other plan can.
   const list = readable(f, play.client);
   const emails = typeof list === "string" ? [] : list.reps.flatMap((r) => (r.email ? [{ ...r, email: r.email }] : []));
+  if (close.length && typeof list !== "string" && list.found?.source) {
+    const raw = rawPrereqs(dir);
+    const missing = [...new Set([...missingOnDeals(raw?.audiences, list, false), ...(planFrom(dir) ?? []).flatMap((x) => (x.on === "deals" && !list.found!.source!.dealFields.includes(x.field) ? [x.field] : []))])];
+    if (missing.length) errors.push(asksForMissing("prereqs.json", missing, play.client, list));
+  }
   for (const file of PLAN_FILES) {
     const text = existsSync(join(dir, file)) ? readFileSync(join(dir, file), "utf8") : "";
-    const missing = close.length && typeof list !== "string" ? missingDealOwners(text, list) : [];
-    if (missing.length) errors.push(readsMissing(file, missing, play.client, list as RepsRecord));
     for (const r of emails) if (holdsAddress(text, r.email)) errors.push(`${file} holds the work email of the rep with owner ID ${r.ownerId}. Play files can be committed and shared: name reps by owner ID, and let "${WHO_NODE}" give the address`);
   }
   return errors;
+}
+
+/** The same when the client's deals may have a new field since their fields were last listed: they are read again (free) before the plan is refused for asking for one. */
+export async function repsPlanErrorsNow(f: Factory, play: PlayState): Promise<string[]> {
+  const errors = repsPlanErrors(f, play);
+  if (!errors.some((e) => e.startsWith("prereqs.json asks Clay for "))) return errors;
+  await repsPart.collect(f, loadClient(f, play.client));
+  return repsPlanErrors(f, play);
 }
 
 /** Why a plan that hands work to reps can't go on: their list can't be read. Null for every other play, which doesn't need it. */
@@ -333,13 +363,17 @@ export function repsQuestion(f: Factory, play: PlayState): { was: Record<string,
   return typeof list === "string" ? { was } : { was, now: repsDecision(play.client, list, Array.isArray(was?.owners) ? was.owners.map(String) : []) };
 }
 
-/** What an approval of this play's Gate A rests on in the client's list: who gets whose work, and the question about the rest. Null for a play that hands nothing to a rep. */
+/** What an approval of this play's Gate A rests on in the client's list: who gets whose work, the question about the rest, and the field that says who owns a record. Null for a play that hands nothing to a rep. */
 export function repsBasis(f: Factory, play: PlayState): string | null {
   const q = repsQuestion(f, play);
   if (!q) return null;
   const list = readable(f, play.client);
-  return sha256([canonical([typeof list === "string" ? list : currentRepsHash(list), q.was])]);
+  return sha256([canonical([typeof list === "string" ? list : currentRepsHash(list), q.was, ownerSpec(list)])]);
 }
+/** The field the owners on a client's list come from, as it is recorded. Null where that isn't known. */
+const ownerSpec = (list: RepsRecord | string): string | null => { const from = typeof list === "string" ? null : ownersFrom(list); return from && fieldSpec(from); };
+/** The same in words, for a play that hands work to reps. */
+export const ownerFieldNow = (f: Factory, play: PlayState): string | null => { const list = usesReps(f, play) ? readable(f, play.client) : "none"; const from = typeof list === "string" ? null : ownersFrom(list); return from && fieldWords(from); };
 
 /** A bound file without what the engine wrote in it about the reps, to tell whether anything else in it changed. */
 export function withoutReps(file: string, text: string): string {
@@ -386,9 +420,11 @@ export function repsMovedSincePlan(f: Factory, play: PlayState): boolean {
   return then !== undefined && then !== repsBasis(f, play);
 }
 
-/** Why Plan couldn't read who owns the client's deals, or null when it could. */
-const ownersUnread = (f: Factory, ref: PlayRef): string | null =>
-  readEvents(f, ref).flatMap((e) => { const r = (e.data as { repOwners?: { unread?: unknown } }).repOwners; return r ? [typeof r.unread === "string" ? r.unread : null] : []; }).at(-1) ?? null;
+/** Why Plan couldn't read who owns the client's deals, or null when it could, or when they were read since (`readAt`). */
+const ownersUnread = (f: Factory, ref: PlayRef, readAt?: string): string | null => {
+  const last = readEvents(f, ref).flatMap((e) => { const r = (e.data as { repOwners?: { unread?: unknown } }).repOwners; return r ? [{ at: e.ts, why: typeof r.unread === "string" ? r.unread : null }] : []; }).at(-1);
+  return !last || (readAt && Date.parse(readAt) > Date.parse(last.at)) ? null : last.why;
+};
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Gate A
@@ -541,7 +577,31 @@ export function noteApprovedList(f: Factory, play: PlayState): void {
   if (!usesReps(f, play)) return;
   const list = readable(f, play.client);
   const hash = typeof list === "string" ? null : currentRepsHash(list);
-  if (hash) appendEvent(f, play, "note", { repsApproved: hash }, play.stage);
+  if (hash) appendEvent(f, play, "note", { repsApproved: hash, ownersFrom: typeof list === "string" ? null : ownersFrom(list) }, play.stage);
+}
+
+/**
+ * What the person's yes at Gate A covered as the field that says who owns a record, when the client's owners are read
+ * from another one now: the list was read again, by this play, another one's Plan or a person. Null when it is the same,
+ * and for an approval an earlier gw recorded, which doesn't say.
+ */
+function ownerFieldMoved(f: Factory, play: PlayState): { says: string; comment: string } | null {
+  if (!usesReps(f, play)) return null;
+  const list = readable(f, play.client);
+  const now = typeof list === "string" ? null : ownersFrom(list);
+  const note = readEvents(f, play).flatMap((e) => ("repsApproved" in e.data && "ownersFrom" in e.data ? [e.data.ownersFrom as OwnerField | null] : [])).at(-1);
+  if (!now || note === undefined) return null;
+  const said = planFrom(playDir(f, play));
+  if (note ? fieldSpec(note) === fieldSpec(now) : !said || said.some((x) => sameField(x, now))) return null;
+  return {
+    says: `${play.client}'s owners come from ${fieldWords(now)} now, and your yes at Gate A was to ${note ? fieldWords(note) : `${and(said!.map(fromWords))}, before Clay had been read`}`,
+    comment: `Read a record's owner from the ${now.on === "deals" ? "deal" : "company"} field ${now.field}`,
+  };
+}
+/** Gate B's first line when the draft reads owners where the client's no longer come from, or null. */
+export function ownerFieldMovedLine(f: Factory, play: PlayState): string | null {
+  const m = play.deliverable === "workflow" ? ownerFieldMoved(f, play) : null;
+  return m && `${m.says}, so this draft may give records to the wrong owner. To plan and build it with the new field: gw reject ${refString(play)} --gate B --to plan --comment ${quoteArg(m.comment)}`;
 }
 const approvedList = (f: Factory, ref: PlayRef): string | null => readEvents(f, ref).flatMap((e) => { const h = (e.data as { repsApproved?: unknown }).repsApproved; return typeof h === "string" ? [h] : []; }).at(-1) ?? null;
 
@@ -637,6 +697,25 @@ export function repsShown(f: Factory, play: PlayState, before?: Readonly<Record<
 /** The same as the next screen compares it. */
 export const repsAsShown = (reps: readonly RepShown[]): Record<string, string> => Object.fromEntries(reps.flatMap((x) => (x.kind === "gone" ? [] : [[ownerKey(x.ownerId), x.who]])));
 
+/** Where the plan reads a record's owner, when that isn't where the list's owners come from, or nobody can tell. */
+function planFromLines(f: Factory, play: PlayState, r: RepsRecord): string[] {
+  const from = ownersFrom(r);
+  if (!from) return [];
+  const says = planFrom(playDir(f, play));
+  const change = `gw reject ${refString(play)} --gate A --comment ${quoteArg(`Read a record's owner from the ${from.on === "deals" ? "deal" : "company"} field ${from.field}`)}`;
+  if (!says) return [`The plan doesn't say which field it reads a record's owner from, so Greenware can't tell whether it is that one. Build is told to use it. To have the plan say it: ${change}`];
+  const other = says.filter((x) => !sameField(x, from));
+  return other.length ? [`The plan reads a record's owner from ${and(other.map(fromWords))}, and the owners on ${play.client}'s rep list come from another field. An owner who isn't on the list gets nothing. To plan with the list's field: ${change}`] : [];
+}
+
+/** Which field says who owns a record, and why that one: what a yes at Gate A covers. Null where nobody knows yet. */
+export function ownersFromLine(f: Factory, play: PlayState): string | null {
+  const r = usesReps(f, play) ? readable(f, play.client) : "none";
+  const why = typeof r === "string" ? null : whyFrom(play.client, r);
+  if (!why || typeof r === "string") return null;
+  return `${why}${r.found!.source && !r.found!.source.noDealOwner && !r.chosen ? `. If a deal field holds it: gw client reps ${play.client} --owner-from deals:<field ID>` : ""}`;
+}
+
 /** What Gate A says about the client's reps under that: who Clay thinks the unknown owners are, and whose accounts nobody gets. Shown, never written to the play. */
 export function repsGateLines(f: Factory, play: PlayState, shown = repsShown(f, play)): string[] {
   if (!usesReps(f, play)) return [];
@@ -644,10 +723,11 @@ export function repsGateLines(f: Factory, play: PlayState, shown = repsShown(f, 
   if (typeof r === "string") return []; // nothingHandedOff says it
   const unknown = unknownOwners(r);
   const doubts = unknown.flatMap((o) => { const all = doubtOf(o); return all.length ? [{ o, all }] : []; });
-  const unread = ownersUnread(f, play);
+  const unread = ownersUnread(f, play, r.found?.at);
+  const open = openChoice(r);
   return [
-    ...(unread === null ? [] : [`Greenware couldn't read who owns ${play.client}'s deals while planning (${unread || "Clay gave no answer"}), so an owner who isn't on the rep list wasn't asked about, and what they own would be held. Read them again: gw client reps ${play.client} --refresh`]),
-    ...(r.found?.source ? [`${play.client}'s deals in Clay have no owner, so who gets a record comes from its company: ${ownerSource(r)!.replaceAll("`", "")}`] : []),
+    ...(open ? [`${choiceSays(play.client, open)}. Until somebody chooses, owners who aren't on the rep list aren't asked about, and what they own is held. Choose: gw client reps ${play.client}`] : unread === null ? [] : [`Greenware couldn't read who owns ${play.client}'s deals while planning (${unread || "Clay gave no answer"}), so an owner who isn't on the rep list wasn't asked about, and what they own would be held. Read them again: gw client reps ${play.client} --refresh`]),
+    ...planFromLines(f, play, r),
     ...shown.filter((x) => x.kind === "saves").map((x) => x.text),
     ...[namelessLine(r)].filter((x) => x !== null),
     ...unknown.flatMap((o) => { const c = partlySaid(o); return c ? [`Clay says owner ${o.ownerId} is ${c.says}, and gives no ${c.name ? "work email" : "name"}; nobody has confirmed it`] : []; }),
@@ -684,6 +764,8 @@ export function repsMissing(f: Factory, play: PlayState): string | null {
   const list = readable(f, play.client);
   if (typeof list === "string") return list;
   if (!currentRepsHash(list)) return `${upper(noList(play))}. Then: gw retry ${refString(play)}`;
+  const moved = ownerFieldMoved(f, play);
+  if (moved) return `${moved.says}. Nothing was built, because a draft on the earlier field could give records to the wrong owner. To plan with the new one: gw reopen ${refString(play)} --gate A --comment ${quoteArg(moved.comment)}`;
   // A list that was only read again names nobody yet: building on it would hold every row, though the person approved a list with people on it.
   const approved = approvedList(f, play);
   if (!approved || list.versions.some((v) => v.hash === approved) || list.reps.some((rep) => "to" in handsTo(list.reps, rep))) return null;
@@ -701,7 +783,7 @@ const USER_LOOKUPS = new Set(["salesforce-lookup-via-soql", "salesforce-lookup-r
  * other code, or the CRM's answer doesn't reach it straight from a lookup. Where the sends go is draftSends' to check.
  * A list that changed while Build ran doesn't fail it: the code it was given at `startedAt` still counts.
  */
-export function repsGraphErrors(f: Factory, play: PlayRef, graph: unknown, startedAt: string): { errors: string[]; hash?: string; trustsList?: boolean } {
+export function repsGraphErrors(f: Factory, play: PlayRef, graph: unknown, startedAt: string): { errors: string[]; hash?: string; trustsList?: boolean; ownerUnseen?: string[] } {
   const dir = playDir(f, play);
   if (!routesToReps(dir)) return { errors: [] };
   const r = loadReps(f, play.client);
@@ -729,11 +811,24 @@ export function repsGraphErrors(f: Factory, play: PlayRef, graph: unknown, start
     // The settings step holds what a person answered to a to-do, as Greenware wrote it.
     if (isWho(n.name) || n.name === FIND_NODE || n.name === SETTINGS_NODE) continue;
     const text = JSON.stringify(n.raw);
-    const missing = missingDealOwners(text, r);
-    if (missing.length) errors.push(readsMissing(`"${n.name}"`, missing, play.client, r));
+    const missing = missingOnDeals(n.raw.tools, r, true);
+    if (missing.length) errors.push(asksForMissing(`"${n.name}"`, missing, play.client, r));
     for (const rep of r.reps) if (rep.email && holdsAddress(text, rep.email)) errors.push(`"${n.name}" types the address of the rep with owner ID ${rep.ownerId}. Pin $.send_to_email of "${WHO_NODE}" instead, so a rep who leaves stops getting handoffs`);
   }
-  return { errors, ...(hashes.size === 1 ? { hash: [...hashes][0]! } : {}), ...(usesCrm ? {} : { trustsList: true }) };
+  const unseen = ownerFieldsOf(f, play).filter((x) => !nodes.some((n) => !isWho(n.name) && n.name !== FIND_NODE && namesField(n, x.field.split(".").at(-1)!)));
+  return { errors, ...(hashes.size === 1 ? { hash: [...hashes][0]! } : {}), ...(usesCrm ? {} : { trustsList: true }), ...(unseen.length ? { ownerUnseen: unseen.map(fromWords) } : {}) };
+}
+
+/** Whether a step names this field where it reads something: in its settings or its inputs, or in its code outside a comment. A prompt or a comment that mentions it shows nothing. */
+function namesField(n: BuiltNode, field: string): boolean {
+  const says = new RegExp(`(?<![\\w])${field.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`);
+  const code = nodeKind(n.type) === "code" && typeof n.raw.code === "string" ? n.raw.code.replace(/^\s*#.*$/gm, "") : "";
+  return says.test(code) || says.test(JSON.stringify([n.raw.tools ?? null, n.raw.inputSchema ?? null]));
+}
+/** What Gate B says when the draft doesn't show that it reads the owner where the plan says, or null. */
+export function ownerUnseenLine(f: Factory, play: PlayState): string | null {
+  const unseen = play.deliverable === "workflow" ? snapshotOf(f, play)?.ownerFieldUnseen : undefined;
+  return unseen?.length ? `Greenware can't tell from the draft that it reads a record's owner from ${and(unseen)}: no step names that field. Look at who gets the tested rows before you say yes` : null;
 }
 
 /** Why a real row was held, by how its `reason` reads. */

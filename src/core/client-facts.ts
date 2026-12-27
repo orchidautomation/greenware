@@ -98,6 +98,8 @@ export interface ClientPart {
   id: SheetSection["id"];
   /** Reads the client's Clay with free, read-only calls. Returns what it couldn't read, in plain words. */
   collect(f: Factory, client: ClientConfig): Promise<string[]>;
+  /** When it was last read whole, for a part that is also read elsewhere (`gw client reps`, Plan): what an earlier read for the page couldn't give is out of date then. */
+  readAt?(f: Factory, clientId: string): string | null;
   /** Null until something was collected. */
   section(f: Factory, clientId: string): SheetSection | null;
   /**

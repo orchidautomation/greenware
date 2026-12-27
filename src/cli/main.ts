@@ -388,7 +388,8 @@ Clients
       a test send something real. Without an id, list the declared ones;
       --revoke takes one back
   gw client reps <id> [--refresh] [--accept --expect <hash>]
-        [--rep "<owner-id> = ..."]... [--json]
+        [--rep "<owner-id> = ..."]... [--owner-from <deals|companies>:<field>]
+        [--json]
       the client's sales reps, and who takes over for one who left
       CRM owner ID, name and work email of each. Every play that hands work to
       a rep uses this list, and Gate A asks about an owner who isn't on it.
@@ -397,7 +398,9 @@ Clients
       saves the names shown as active, with the --expect printed beside them.
       --rep adds or corrects one: "005... = Riley Novak, riley@acme.example,
       active", or "005... = left, Riley Novak takes over". Words that don't
-      say all of that are shown back as gw reads them, and nothing is saved
+      say all of that are shown back as gw reads them, and nothing is saved.
+      --owner-from names the Clay field that holds a record's owner ID, once
+      per client, where only a person can tell (free; it reads them again)
   gw client resolve-call <id> <call-id> happened|did-not-happen
         [--note '...'] [--not-a-secret] [--json]
       record what a Clay call that never answered did
@@ -2646,7 +2649,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "reps") {
     const { clientReps, renderReps, repsJson } = await import("./client-reps.ts");
-    const view = await clientReps(f, cid, { refresh: p.bool("refresh"), accept: p.bool("accept"), expect: p.str("expect"), rep: p.list("rep"), by: process.env.USER ?? "human" });
+    const view = await clientReps(f, cid, { refresh: p.bool("refresh"), accept: p.bool("accept"), expect: p.str("expect"), ownerFrom: p.str("owner-from"), rep: p.list("rep"), by: process.env.USER ?? "human" });
     if (io.json) io.emit(repsJson(cid, view));
     else console.log(renderReps(cid, view));
     return 0;

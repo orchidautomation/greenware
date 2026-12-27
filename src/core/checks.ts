@@ -217,6 +217,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   // Function plays have no plan graph; their contract assertions carry no pathNode, so this is a workflow check.
   let repsHash: string | undefined;
   let repsUnchecked: boolean | undefined;
+  let ownerFieldUnseen: string[] | undefined;
   let steps: unknown;
   /** What is wrong with the draft, all of it: a Build gets one retry, and fixes only what it is told. */
   const wrong: string[] = [];
@@ -289,6 +290,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     wrong.push(...reps.errors);
     repsHash = reps.hash;
     repsUnchecked = reps.trustsList;
+    ownerFieldUnseen = reps.ownerUnseen;
   }
   // Who gets what it sends or writes outside Clay (ORCHID-772): checked against the plan, and kept for Gate B to show.
   if (!steps) {
@@ -370,6 +372,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       ...(Object.keys(supHashes).length ? { suppressionHashes: supHashes } : {}),
       ...(repsHash ? { repsHash } : {}),
       ...(repsUnchecked ? { repsUnchecked: true as const } : {}),
+      ...(ownerFieldUnseen ? { ownerFieldUnseen } : {}),
       sends,
       draftNodes: freeze.draftNodes,
       ...(planDiff ? { planGraph: planDiff } : {}),

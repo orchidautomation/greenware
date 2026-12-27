@@ -521,6 +521,8 @@ export const SnapshotRecord = z.object({
   repsHash: z.string().optional(),
   /** The draft hands work to a rep without asking a CRM whether they still work there: it uses none. */
   repsUnchecked: z.literal(true).optional(),
+  /** The field a record's owner should come from, where no step of the draft names it, so nobody can tell from the draft that it does. */
+  ownerFieldUnseen: z.array(z.string()).optional(),
   /** Each step that may act outside Clay, who the plan says gets it, and what it really uses (send-to.ts). Absent for a draft an earlier gw built. */
   sends: z.array(DraftSend).optional(),
   /**
@@ -733,7 +735,13 @@ export type PlanTrigger = z.infer<typeof PlanTrigger>;
 /** A concept in a client's field map (clients/<id>/fields.yaml), like icp_score. */
 export const FieldConcept = z.string().regex(/^[a-z][a-z0-9_-]*$/, "a concept is lowercase letters, digits, _ and -, like icp_score");
 
+/** Where a play reads a record's owner: a field of the deal or the company in Clay, or one the CRM is asked for. */
+export const OwnerFrom = z.strictObject({ on: z.enum(["deals", "companies", "crm"]), field: z.string().regex(/^[A-Za-z][\w.]{0,127}$/, "a field's ID, as Clay or the CRM writes it") });
+export type OwnerFrom = z.infer<typeof OwnerFrom>;
+
 export const Prereqs = z.object({
+  /** For a play that hands work to reps: every field it reads a record's owner from, as a fact Plan states instead of prose the engine reads (ORCHID-793). */
+  ownerFrom: z.array(OwnerFrom).min(1).optional(),
   fieldBudgetRequest: z.string().trim().min(1).optional(),
   /** New fields that duplicate a mapped client field, each with the reason a person approves at Gate A (ORCHID-286). */
   fieldMapRequest: z.array(z.object({ field: GreenwareName, concept: FieldConcept, reason: z.string().trim().min(1) })).optional(),

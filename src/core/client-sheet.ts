@@ -140,6 +140,18 @@ export async function collectSheet(f: Factory, clientId: string, opts: { parts?:
   }
 }
 
+/** What the page's own last read of a part couldn't give, or without that when the part was read whole since. */
+function readSince<T extends { at: string; problems: string[]; stopped?: string }>(f: Factory, clientId: string, part: ClientPart, last: T | undefined): T | undefined {
+  if (!last || !part.readAt || (!last.problems.length && !last.stopped)) return last;
+  let at: string | null;
+  try {
+    at = part.readAt(f, clientId);
+  } catch {
+    return last; // its section says why its file can't be read
+  }
+  return at && Date.parse(at) > Date.parse(last.at) ? { ...last, at, problems: [], stopped: undefined } : last;
+}
+
 /** A part names what it couldn't read ("the deals fields"), or says it in a sentence of its own. */
 const unreadWhy = (problems: readonly string[]): string => {
   const [told, named] = [problems.filter((x) => /^\p{Lu}/u.test(x)), problems.filter((x) => !/^\p{Lu}/u.test(x))];
@@ -154,7 +166,7 @@ export function buildSheet(f: Factory, clientId: string, parts: readonly ClientP
   const unread: SheetGap[] = [];
   for (const part of parts) {
     const title = PART_NAMES[part.id];
-    const last = read[part.id];
+    const last = readSince(f, clientId, part, read[part.id]);
     const failed = last?.stopped ? `couldn't read it: ${last.stopped}` : last?.problems.length ? unreadWhy(last.problems) : "";
     let section: SheetSection | null = null;
     let broken = "";
