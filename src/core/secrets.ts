@@ -539,10 +539,42 @@ export function withoutTypedSecrets(message: string, args: readonly string[]): s
   return all.length ? message.replace(new RegExp(all.join("|"), "gi"), "…") : message;
 }
 
-/** An error as it may be saved and shown: on one line, without control characters. Clay may quote the call it answers, and what looks like a secret is never kept. */
-export const errorShown = (text: string): string => {
-  return hideSecrets([oneLine(text)])[0] ?? "its error holds what looks like a secret, so it isn't shown here";
-};
+/** What stands where something was left out. */
+export const HIDDEN = "…";
+
+/** `?key=…&next=…`: every value of a link's query, whatever its name. */
+const QUERY_VALUE = /((?:[?&#]|\\u0026)(?:amp;)?[A-Za-z0-9_.~%[\]-]{1,80}=)[^\s&#"'<>\\)]+/g;
+/** A field that signs in, by its name: any `X-…` header, and names such as `Authorization`, `auth_token`, `api-key`. */
+const SIGNS_IN = `(?:x-[a-z0-9-]{1,60}|(?:set-)?cookie|(?:[a-z0-9]{1,30}[-_]){0,4}(?:auth|authorization|token|api[-_]?key|access[-_]?key|secret|session(?:[-_]?id)?|signature|credentials?|passw(?:or)?d|pwd)(?:[-_][a-z0-9]{1,30}){0,3})`;
+/** `"X-Auth": "…"`, also with its quotes escaped or as a pair. */
+const QUOTED_FIELD = new RegExp(`(?<![A-Za-z0-9_-])((\\\\?["'])${SIGNS_IN}\\2\\s{0,5}(?::|=>?|,)\\s{0,5}b?)(?:(\\\\?["'])(?:(?!\\3)[^\\n]){0,4000}(?:\\3|$)|[^\\s,}\\])]{1,4000})`, "gim");
+/** `X-Auth: …` on a line of its own or in a sentence: with the word before a token (`Bearer …`), and a cookie to the end of its line. */
+const BARE_FIELD = new RegExp(`(?<![A-Za-z0-9_?&#;-])(${SIGNS_IN}[ \\t]{0,5}[:=][ \\t]{0,5})((?:bearer|basic|token|digest|apikey)[ \\t]{1,5})?[^\\s,;}\\])"']{1,4000}`, "gi");
+const COOKIES = /(?<![A-Za-z0-9_-])((?:set-)?cookie["']?[ \t]{0,5}[:=])(?![ \t]{0,5}…)[ \t]{0,5}[^\n"'}]{1,8000}/gi;
+
+/** `user:password@host`, with or without `https://` before it. One pass over each word. */
+const withoutLogins = (text: string) => text.replace(/[^\s"'<>]+/g, (word) => {
+  const at = word.lastIndexOf("@");
+  return at > 0 && word.slice(0, at).includes(":") && /[\w[]/.test(word[at + 1] ?? "") ? `${HIDDEN}${word.slice(at)}` : word;
+});
+
+/**
+ * An error Clay or a step gave, on one line and without what may sign in: the values of a link's query, a login before a
+ * host, and the value of a header or field that holds a token. A step's error often repeats the call it made. Null when
+ * something that looks like a secret is left even so, or when nothing is left to read.
+ */
+export function masked(text: string): string | null {
+  const said = withoutLogins(plain(text))
+    .replace(COOKIES, `$1 ${HIDDEN}`)
+    .replace(QUOTED_FIELD, (_all, name: string, _q, quote?: string) => `${name}${quote ?? ""}${HIDDEN}${quote ?? ""}`)
+    .replace(BARE_FIELD, `$1${HIDDEN}`)
+    .replace(QUERY_VALUE, `$1${HIDDEN}`);
+  const shown = hideSecrets([oneLine(said)])[0] ?? null;
+  return shown?.includes(HIDDEN) && !/[\p{L}\p{N}]/u.test(shown) ? null : shown;
+}
+
+/** An error as it may be saved and shown: on one line, without control characters. What looks like a secret is never kept. */
+export const errorShown = (text: string): string => masked(text) ?? "its error holds what looks like a secret, so it isn't shown here";
 
 /**
  * The arguments of a command to show back, null for each that may hold a secret. Once there is one, which words belong

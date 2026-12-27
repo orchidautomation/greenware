@@ -91,6 +91,11 @@ test("a step written as Clay documents it has nothing wrong", () => {
     { name: "Score", nodeType: "subworkflow_call", subworkflowId: "wf_fn" }, { name: "Score", nodeType: "subworkflow_call", nodeConfig: { subworkflowId: "wf_fn" } },
     { name: "Research", nodeType: "agent", agentClaygentId: "c_1", tools: [] }, { name: "Write", nodeType: "agent", agentName: "w", agentPrompt: "Write" },
     { name: "Find email", nodeType: "waterfall", waterfallConfig: { providers: [{ id: "a", ...SOQL }], validation: null } },
+    // The right field is there, so another name beside it hides nothing.
+    { name: "Find email", nodeType: "waterfall", waterfall: { providers: [] }, waterfallConfig: { providers: [{ id: "a", ...SOQL }] } }, { name: "Find email", nodeType: "waterfall", waterfall: { x: 1 }, nodeConfig: { waterfallConfig: { providers: [{ id: "a", ...SOQL }] } } },
+    tool({ toolType: "clay_action", ...SOQL, inputMappings: [{ a: 1 }], inputMappingConfig: { a: lit("x") } }),
+    // Clay keeps a published agent step's prompt here (`workflows snapshots get --help`).
+    { name: "Research", nodeType: "agent", claygentSnapshot: { prompt: "Find it" } },
     { name: "Check", nodeType: "conditional" }, { name: "Code", nodeType: "code", code: "x" }, { name: "Later", nodeType: "a_type_clay_added" },
   ] as Body[]) expect([body, fieldProblems(body)]).toEqual([body, []]);
 });

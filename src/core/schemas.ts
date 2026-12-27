@@ -936,7 +936,7 @@ export const Verification = z.object({
       }),
     )
     .min(1),
-  /** Tests Verify says were meant to stop, each with the line of the approved plan or contract it says asks for the stop (expected-stops.ts). */
+  /** Tests Verify says were meant to stop, each with words of the approved plan or contract it says ask for the stop (expected-stops.ts). */
   expectedStops: z.array(z.object({
     nodeId: z.string().min(1), runId: z.string().min(1),
     /** Words of the error the step had to stop with. */
@@ -944,6 +944,10 @@ export const Verification = z.object({
     line: z.string().trim().min(12),
     /** Written by the engine: the error the step really stopped with, secrets hidden. */
     error: z.string().optional().catch(undefined),
+    /** Written by the engine: that error holds what looks like a secret, so nothing of it is kept. */
+    hidden: z.literal(true).optional().catch(undefined),
+    /** Written by the engine: the whole of what the approved files say where `line` stands. Gate B shows this, never `line`. */
+    asked: z.array(z.object({ file: z.enum(["plan.md", "contract.json"]), check: z.string().optional(), text: z.string() })).optional().catch(undefined),
   })).optional(),
   creditsUsed: z.number().nonnegative().default(0),
   /** The engine counts these itself and writes its number here when Verify passes, so nothing Verify writes can be wrong. */
