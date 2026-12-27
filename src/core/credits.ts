@@ -129,7 +129,7 @@ export function spentCredits(f: Factory, ref: PlayRef): { total: number; assumed
   const meter = readMeter(f, ref, f.config.clay);
   const play = loadPlay(f, ref);
   const { spend } = play;
-  const s = creditsSpent(meter, spend, creditLimit(f, play));
+  const s = creditsSpent(meter, spend, f.config.maxCreditsPerPlay);
   const metered = new Set([...spend.countedRuns, ...[...meter.runs.values()].filter((r) => r.kind && costOf(r.cost) > 0).map((r) => r.runId)]).size;
   return { metered, total: round(s.total), assumed: round(s.assumed), runs: s.runs.length + s.unnamed, others: { runs: s.others.runs, credits: round(s.others.credits) } };
 }

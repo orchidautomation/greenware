@@ -1340,7 +1340,7 @@ The play's test runs have spent `maxCreditsPerPlay`. The message says how much o
 
 The call starts more rows than fit. Before a first run of the draft has completed at a cost Clay has settled, that is more than one row (0 credits counts as settled about a minute after the run finished); after, more than what is left divided by the costliest run measured, or more than 10 rows for each finished run. The error's `runsThatFit` is the number to send. At `0`, one more run wouldn't fit: raise `maxCreditsPerPlay`, or approve with those assertions unverified.
 
-For Verify, the message may name what this round of tests may use instead of the whole limit: the first round uses at most half of what is left, so another fits after a repair. At `0` Verify finishes, and Gate B prints the `gw test-more` command that goes on.
+For Verify, the message may name what this round of tests may use instead of the whole limit: the first round uses at most half of what is left, so another fits after a repair. When Clay hasn't shown what any run of this draft costs, each counts as a tenth of `maxCreditsPerPlay`, and the message says so; with `retryAfterSeconds`, a run that just finished at 0 credits is about to be read again, so retry then. Otherwise, at `0` Verify finishes, and Gate B prints the `gw test-more` command that goes on.
 
 ### `sample_full` (exit 79)
 
@@ -1348,11 +1348,11 @@ Verify tests [a sample of the source](/guides/running-plays#a-sample-of-the-sour
 
 ### `gw test-more` says the play isn't waiting at Gate B
 
-It goes on only with a workflow that waits at Gate B, or that Verify stopped on (`blocked` or `manual`). `gw show <play>` says where the play is and what to run there.
+It goes on only with a workflow that waits at Gate B, or that Verify stopped on (`blocked` or `manual`). `gw show <play>` says where the play is and what to run there. When it says `verify · ready`, an earlier `gw test-more` already went through, and this one added no credits.
 
 ### "A1 is proven on this draft already"
 
-After `gw test-more`, Verify's report took back a check that was proven on the same draft. Verify gets one retry with this message. If it stops again, run `gw test-more` once more: what was proven still stands.
+After `gw test-more`, Verify's report took back a check that was proven on the same draft. Verify gets one retry with this message. If it stops again, run `gw test-more` once more: what was proven still stands. A check whose test rows were deleted (`gw test-data <play> delete`) no longer counts as proven, so Verify may test it on other rows or leave it unverified.
 
 ### `budget_unverifiable` (exit 79)
 

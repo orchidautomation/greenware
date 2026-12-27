@@ -1156,12 +1156,12 @@ A source can hold thousands of records, so Verify tests a sample. Greenware size
 
 `gw clay` holds Verify to it:
 
-- **Credits.** The first round of tests may use half of what is left of `maxCreditsPerPlay`, so another round fits after a repair. The round after a repair may use the rest. So may a round you asked for, and one with no build loop left. A call over the share is refused with `budget_would_exceed`.
+- **Credits.** The first round of tests may use half of what is left of `maxCreditsPerPlay`, so another round fits after a repair. The round after a repair may use the rest. So may a round you asked for, and one with no build loop left. A call over the share is refused with `budget_would_exceed`. A run whose cost Clay hasn't shown counts as an [assumed cost](/reference/security), and Gate B says how much of the total that is.
 - **Records.** One round tests at most twice the sample, and never fewer than 10. More is refused with `sample_full`. Rows you required with `--rows`, golden records and the rows Greenware writes don't count.
 
-Tests of a single step (`workflows nodes test`) are held only to `maxCreditsPerPlay`.
+Tests of a single step (`workflows nodes test`) are held only to `maxCreditsPerPlay`. With `--from-here`, such a test runs every later step too, so it is held to the round's credits like a whole run.
 
-Gate B says how many of how many were tested. When a limit ended the tests, the play still reaches Gate B, with what was proven, what wasn't, and the one command that goes on:
+Gate B says how many of how many were tested. Only records that Clay lists in the saved audience the workflow runs on count as tested from the source; others are named apart. When a limit ended the tests, the play still reaches Gate B, with what was proven, what wasn't, and the one command that goes on:
 
 ```txt
 Tested on a sample: 12 of the 2,792 people in the source.
@@ -1169,7 +1169,19 @@ Testing stopped at the credits this round of tests could use (240 of 260), with 
 it too and keep what is proven: gw test-more acme/lookalikes-01 --credits 100
 ```
 
-[`gw test-more`](/reference/cli#gw-test-more) tests the same draft again. What is proven stays proven and its runs aren't paid for twice. The number of records in the source is shown when every trigger runs on a saved audience; for other triggers Gate B shows only how many were tested.
+[`gw test-more`](/reference/cli#gw-test-more) tests the same draft again. What is proven stays proven and its runs aren't paid for twice, and rows you required with `--rows` stay required until a report with them is accepted. A check whose test rows were deleted meanwhile is tested again. Before it starts, it says what it may spend, and where:
+
+```txt
+These tests may spend up to 360 more credits in the Clay workspace "Acme" (ws_123).
+```
+
+When the source can't be counted, Gate B says that instead:
+
+| Gate B says | What it means |
+| --- | --- |
+| `Tested on 6 real records. How many the source holds isn't known: not every trigger runs on a saved audience.` | Only a saved audience can be counted |
+| `Tested on 6 real records. How many the source holds isn't known: Clay didn't give the number.` | The count failed when Verify started |
+| `Tested on 6 real records, none of them shown to be in the source, which holds 688 people.` | Verify picked records from outside the audience. `gw reject <play> --gate B --to verify --comment 'test records of the audience itself'` has it test others |
 
 ## Gate B
 

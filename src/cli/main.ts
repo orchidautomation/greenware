@@ -1843,14 +1843,15 @@ async function main(argv: string[], io: Io): Promise<number> {
       const go = runFlags(p);
       const before = loadPlay(f, ref);
       const t0 = nowIso();
-      const { testMore } = await import("../core/test-more.ts");
+      const { testMore, testMoreSpend } = await import("../core/test-more.ts");
       try {
         testMore(f, ref, { credits: p.int("credits") });
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
       const said = done(`${refString(ref)}: ${loadPlay(f, ref).statusMessage}`);
-      return carryOn(f, io, { command: "test-more", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
+      const maySpend = testMoreSpend(f, ref);
+      return carryOn(f, io, { command: "test-more", ref, from: playState(before), t0, extra: { maySpend }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said, `These tests may spend up to ${maySpend.credits} more credits in the Clay workspace ${maySpend.workspace}.`] });
     }
     case "reopen": {
       const ref = refArg(need(p.positional[0], "play"), f);

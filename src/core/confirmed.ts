@@ -35,6 +35,8 @@ export interface Confirmed {
   /** Assertion ids by what they rest on, cost caps left out. */
   by: Record<Proof, string[]>;
   realRecords: number;
+  /** How many of them are in the saved audience the workflow runs on; missing when nobody can say. */
+  fromSource?: number;
   /** An older Greenware counted the real records by Clay's label alone, so nothing checked who supplied them. */
   unchecked?: true;
   stopped?: NonNullable<Verification["stopped"]>;
@@ -96,6 +98,7 @@ export function confirmedChecks(f: Factory, ref: PlayRef): Confirmed | null {
       total: verdicts.length,
       by,
       realRecords: report.realRecordsTested,
+      ...(report.fromSource !== undefined ? { fromSource: report.fromSource } : {}),
       runsUnread: report.runsUnread ?? 0,
       ...(report.realRecordsTested && !report.suppliersRead ? { unchecked: true as const } : {}),
       ...(report.stopped ? { stopped: report.stopped } : {}),
@@ -211,7 +214,7 @@ function stoppedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
 export function confirmedOpening(f: Factory, play: PlayState, opts: { published?: boolean } = {}): string[] {
   const c = confirmedChecks(f, play);
   if (!c) return [];
-  const warnings = [stoppedLine(f, play, c), untestedLine(f, play, c), ...stopsToCheck(f, play), ...sampleLines(f, play, c.realRecords, c.by.unverified, opts)];
+  const warnings = [stoppedLine(f, play, c), untestedLine(f, play, c), ...stopsToCheck(f, play), ...sampleLines(f, play, { real: c.realRecords, fromSource: c.fromSource }, c.by.unverified, opts)];
   return [confirmedLine(c), ...warnings.filter((x): x is string => x !== null)];
 }
 

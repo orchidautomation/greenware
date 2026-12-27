@@ -198,11 +198,11 @@ export const PlayState = z.object({
   buildLoops: z.number().int().nonnegative().default(0),
   /** The latest gate ruling Build and Verify must act on: `rowIds` are the test rows a person named with `--rows`; `gate` is the gate whose decision it came from. */
   gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional(), /** Set by a Verify or Audit loop back to Build: that Build must change the draft, but a retest isn't what it waits for. */ loop: z.boolean().optional(), /** That loop is the one for a first step no real row got past (`firstStepSent`): Build may answer that the step is right. */ firstStep: z.boolean().optional(),
-    /** Set by `gw test-more`: runs of this draft since `since` still count, and these checks are proven. */
+    /** Set by `gw test-more`: runs of this draft since `since` still count, and these checks are proven. Each has a hash of its verdict; the words stay in verification.json, because they may name people. */
     goesOn: z.object({
       since: z.string().optional(),
       runs: z.array(z.object({ runId: z.string(), rowId: z.string() })),
-      proven: z.array(z.object({ id: z.string(), status: z.enum(["passed", "step_tested"]), evidence: z.string(), nodeId: z.string().optional(), rowIds: z.array(z.string()) })),
+      proven: z.array(z.object({ id: z.string(), rowIds: z.array(z.string()), hash: z.string() })),
     }).optional() }).optional(),
   /**
    * The first step that failed on every real row and went back to Build for it, once for each plan (a hash of plan.md): the
@@ -213,7 +213,8 @@ export const PlayState = z.object({
   testCredits: z.array(z.object({ credits: z.number().int().positive(), by: z.string(), at: z.string() })).optional(),
   /**
    * The sample Verify tests of the source (test-sample.ts): `rows` it aims at, and how many records the source holds.
-   * `stopped`: a limit ended the tests with checks unproven; `add` is what going on needs beyond the credits left.
+   * `uncounted`: why that number isn't known. `stopped`: a limit ended the tests with checks unproven; `assumed` is the part
+   * of `used` Clay hasn't shown, and `add` what going on needs beyond the credits left.
    */
   testSample: z.object({
     snapshotId: z.string(),
@@ -221,7 +222,8 @@ export const PlayState = z.object({
     /** Steps no test of this draft reaches: writes behind a live-run check. */
     off: z.array(z.string()).optional(),
     source: z.object({ count: z.number().int().nonnegative(), what: z.enum(["people", "companies", "records"]) }).optional(),
-    stopped: z.object({ why: z.enum(["credits", "rows"]), used: z.number(), share: z.number(), add: z.number().int().positive().optional() }).optional(),
+    uncounted: z.enum(["no_audience", "no_answer"]).optional(),
+    stopped: z.object({ why: z.enum(["credits", "rows"]), used: z.number(), assumed: z.number().optional(), share: z.number(), add: z.number().int().positive().optional() }).optional(),
   }).optional().catch(undefined),
   /** Why no test could take a real record through this draft, when none did (untested.ts): Gate B says it. `fixes`: what of it Build can put right. */
   untested: z.object({ snapshotId: z.string(), steps: z.array(z.string()), fixes: z.array(z.enum(["field", "gate"])), /** Clay didn't show the draft, so nobody knows. */ unread: z.boolean().optional() }).optional().catch(undefined),
@@ -990,6 +992,8 @@ export const Verification = z.object({
   runsUnread: z.number().int().positive().optional().catch(undefined),
   /** Written by the engine: it read who supplied each row it counted. Missing when an older gw counted them by Clay's label alone. */
   suppliersRead: z.literal(true).optional().catch(undefined),
+  /** Written by the engine: how many of `realRecordsTested` Clay lists in the saved audience the draft runs on. Missing when nobody can say. */
+  fromSource: z.number().int().nonnegative().optional().catch(undefined),
 });
 export type Verification = z.infer<typeof Verification>;
 
