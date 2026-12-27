@@ -44,12 +44,9 @@ export interface Next {
   alternatives?: Next[];
   /** Set when the play waits at a gate its approval would refuse until it's replanned (gateReplan). */
   replan?: true;
-  /** When this command is the one to run, as "to …". Set on the step and its alternatives when gw can't tell which fits: a person chooses, and a view with room for one command shows `gw show` (soleCommand). */
+  /** When this command is the one to run, as "to …". Set on the step and its alternatives when gw can't tell which fits: a person chooses, and a view with room for one command shows `gw show`, which names each case. */
   when?: string;
 }
-
-/** The command for a view that has room for one: a choice between several is made in `gw show`, which names each case. */
-export const soleCommand = (play: PlayState, n: Next): string | null => (n.when ? `gw show ${refString(play)}` : n.command);
 
 export type NextAction =
   | "run"

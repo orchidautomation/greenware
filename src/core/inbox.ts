@@ -17,7 +17,7 @@ import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
 import { cutShort, inspectRun } from "./lease.ts";
 import { liveItems } from "./opt-outs.ts";
 import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
-import { nextStep, soleCommand } from "./next.ts";
+import { nextStep } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
 import { listPlaysWithProblems, refString } from "./play.ts";
 import { loadQuestions, openQuestions } from "./questions.ts";
@@ -89,7 +89,8 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
   const ref = refString(play);
   const base = { client: play.client, play: ref };
   const step = nextStep(f, play);
-  const next = soleCommand(play, step) ?? undefined;
+  // One command fits here: a choice between two is made in gw show, which names each case.
+  const next = step.when ? `gw show ${ref}` : (step.command ?? undefined);
   const title = stageDef(play.stage).title;
   switch (play.status) {
     case "waiting_human": {
