@@ -29,7 +29,7 @@ import { readClayVersion } from "./catalog.ts";
 import { clayBin } from "./bin.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
 import { addPendingResource, addResource, dropPendingResource, type FactoryResource, loadResources, markResourceRetired, pendingResource, type ResourceKind, workflowScope } from "./resources.ts";
-import { answerShape, type CallPart, callName, type ClayReads, isRegistered, lookFor, madeBy, recordedBefore, recordedBy, sentCall, settledAs } from "./said.ts";
+import { answerShape, type CallPart, callName, callTarget, type ClayReads, isRegistered, lookFor, madeBy, recordedBefore, recordedBy, sentCall, settledAs, stillThere } from "./said.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, signalEventCommand } from "./triggers.ts";
 import { cachedSnapshots, type HeldTest, RUNS, testRefusal } from "../core/test-guard.ts";
 import { type DraftHold, holdDrafts, SETTLE_S } from "../core/draft-lock.ts";
@@ -694,13 +694,20 @@ function saidDone(o: ClayCallOptions, p: { runArgs: string[]; stdin?: string; cl
   });
   if (before.state === "unsure") return refuse("Greenware can't tell this call from that one");
   let ids = settledAs(play, call)?.ids ?? [];
-  if (isRegistered(call) && !ids.length) {
+  let gone = false;
+  if (!isRegistered(call)) {
+    // What was found when the stage started may have been removed since.
+    const s = ids.length ? stillThere(o.factory, call, ids, clayReads(o)) : lookFor(o.factory, call, clayReads(o));
+    if (s.state === "unread") return refuse(`Greenware couldn't look it up: ${s.why}`);
+    if (ids.length && s.state === "none") return refuse(`what it made (${ids.join(", ")}) is no longer in Clay. If this play still needs it, a person records that: gw client resolve-call ${o.client.id} ${call.callId} did-not-happen`);
+    gone = s.state === "no-trace" && s.gone === true;
+  } else if (!ids.length) {
     const s = lookFor(o.factory, call, clayReads(o));
     if (s.state !== "seen") return refuse(s.state === "unread" ? `Greenware couldn't look it up: ${s.why}` : "Clay doesn't show one result that is certainly its own");
     ids = s.ids;
     addResource(o.factory, o.client, madeBy(call, ids[0]!, loadResources(o.factory, o.client)));
   }
-  const message = `Already done: ${recordedBy(call)}. Nothing was sent. ${before.changed ? "This call asks for other settings than that one: read what is there and update it." : ids.length ? "Use what is there." : "Read the draft for what it made or changed."}`;
+  const message = `Already done: ${recordedBy(call)}. Nothing was sent. ${gone ? `Workflow ${callTarget(call)} is no longer in Clay, so nothing of it is left: work on the workflow you have now.` : before.changed ? "This call asks for other settings than that one: read what is there and update it." : ids.length ? "Use what is there." : "Read the draft for what it made or changed."}`;
   const json = { ...answerShape(call, ids, () => clayReads(o)), alreadyDone: true, message, ...(call.resolution.note ? { note: call.resolution.note } : {}) };
   return { result: { exitCode: 0, stdout: `${JSON.stringify(json)}\n`, stderr: "", json, classified: p.classified }, ids };
 }

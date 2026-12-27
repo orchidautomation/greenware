@@ -21,6 +21,7 @@ import { leftOpen } from "../src/core/wait-out.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
+import { editTwin } from "./twin-post-publish.ts";
 import { decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
@@ -90,11 +91,12 @@ const say = (id: string, outcome: "happened" | "did-not-happen", note?: string) 
 const sentTimes = (command: string) => readFileSync(ledgerPath(t.f, "acme"), "utf8").split("\n").filter((l) => l.includes('"phase":"started"') && (JSON.parse(l) as { args: string[] }).args.join(" ").startsWith(command)).length;
 
 /** Build starts over: it sends `args` once more, then builds its workflow as the sample does. */
-function buildAgain(calls: string[][]): Runner & { answers: ReturnType<typeof clay>[]; runs: number } {
+function buildAgain(calls: string[][]): Runner & { answers: ReturnType<typeof clay>[]; runs: number; before?: () => void } {
   const scripted = new ScriptedRunner("lookalikes");
-  const runner = { ...scripted, name: "scripted" as const, answers: [] as ReturnType<typeof clay>[], runs: 0, runStage: (async (ctx: Parameters<Runner["runStage"]>[0]) => {
+  const runner = { ...scripted, name: "scripted" as const, answers: [] as ReturnType<typeof clay>[], runs: 0, before: undefined as (() => void) | undefined, runStage: (async (ctx: Parameters<Runner["runStage"]>[0]) => {
     if (loadPlay(t.f, P).stage === "build") {
       runner.runs++;
+      runner.before?.();
       for (const args of calls) {
         runner.answers.push(clay(args));
         // Build reads back each step it edits.
@@ -338,6 +340,44 @@ describe("Clay doesn't bear out that it happened", () => {
     say(id, "did-not-happen");
     expect((await goOn(runner)).stage).toBe("verify");
     expect(step.count(d)).toBe(1);
+  });
+});
+
+describe("the unfinished workflow is gone from Clay", () => {
+  for (const what of ["a step", "a trigger", "test rows"]) {
+    test(`${what} recorded as happened: Build starts, and is told that nothing of it is left`, async () => {
+      const d = await midBuild();
+      const k = KINDS[what]!;
+      const id = cutOff(k.args(d), true);
+      say(id, "happened", "It was there, and I deleted the workflow");
+      editTwin(t.f, (s) => void delete s.workflows[d.wf]);
+      const runner = buildAgain([k.args(d)]);
+      // A list that fails can't say that it is gone.
+      injectFault(t.f.root, { command: "workflows list", kind: "error", exitCode: 5, code: "network_error", times: 1 });
+      const held = await goOn(runner);
+      expect([held.status, runner.runs]).toEqual(["blocked", 0]);
+      expect(held.statusMessage).toContain("When Clay answers again: gw retry acme/p-01");
+      clearFaults(t.f.root);
+      const play = await goOn(runner);
+      expect([play.stage, play.stage === "verify" ? "" : play.statusMessage]).toEqual(["verify", ""]);
+      expect(runner.answers[0]!.json).toMatchObject({ alreadyDone: true, message: expect.stringContaining(`Workflow ${d.wf} is no longer in Clay`) });
+    });
+  }
+
+  test("a step that was found and then removed isn't named as there: the way on is that it didn't happen", async () => {
+    const d = await midBuild();
+    const k = KINDS["a step"]!;
+    const id = cutOff(k.args(d), true);
+    say(id, "happened");
+    const runner = buildAgain([k.args(d)]);
+    const made = () => loadPlay(t.f, P).said?.[id]?.ids[0];
+    runner.before = () => editTwin(t.f, (s) => void (s.workflows[d.wf]!.nodes = s.workflows[d.wf]!.nodes.filter((n) => n.id !== made())));
+    await goOn(runner);
+    expect(runner.answers[0]!.stderr).toContain(`(${made()}) is no longer in Clay`);
+    expect(runner.answers[0]!.stderr).toContain(`gw client resolve-call acme ${id} did-not-happen`);
+    say(id, "did-not-happen");
+    expect(clay(k.args(d)).exitCode).toBe(0);
+    expect(k.count(d)).toBe(1);
   });
 });
 

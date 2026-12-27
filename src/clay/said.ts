@@ -185,12 +185,21 @@ export type Shown =
   | { state: "none" }
   | { state: "several"; ids: string[] }
   | { state: "unread"; why: string }
-  /** Nothing in Clay says whether it was this call: an edit, a deletion. */
-  | { state: "no-trace" };
+  /** Nothing in Clay says whether it was this call: an edit, a deletion. `gone`: the workflow it was for is no longer there, so nothing of it is either. */
+  | { state: "no-trace"; gone?: true };
 
 const wordsIn = (note: string | undefined): string[] => note?.match(/[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_-]+/g) ?? [];
 /** The ids a note names of the kind these rows have. */
 const notedIds = (note: string | undefined, prefixes: string[]): string[] => [...new Set(wordsIn(note).filter((w) => prefixes.includes(w.split("_")[0]!)))];
+
+const listOf = (c: SaidCall): string[] => (kindOf(c) === "workflow" ? ["workflows", "list"] : ["audiences", "list", "--entity-type", c.args[c.args.indexOf("--entity-type") + 1] ?? ""]);
+const notAll = (list: string[]): string => `\`clay ${list.slice(0, 2).join(" ")}\` didn't answer with a complete list`;
+
+/** A read of something in `wf` that failed: the workflow may be gone, which only a complete list says. Anything else is no answer. */
+const unreadOf = (wf: string, clay: ClayReads, why: string): Shown => {
+  const rows = clay.rows(["workflows", "list"]);
+  return rows && rows.every((r) => typeof r.id === "string") && !rows.some((r) => r.id === wf) ? { state: "no-trace", gone: true } : { state: "unread", why };
+};
 
 /** Reads Clay for what a recorded call left there. */
 export function lookFor(f: Factory, c: SaidCall, clay: ClayReads): Shown {
@@ -199,10 +208,9 @@ export function lookFor(f: Factory, c: SaidCall, clay: ClayReads): Shown {
   const kind = kindOf(c);
   const pick = (ids: string[]): Shown => (ids.length === 1 ? { state: "seen", ids } : ids.length ? { state: "several", ids } : { state: "none" });
   if (kind) {
-    const type = c.args[c.args.indexOf("--entity-type") + 1];
-    const list = kind === "workflow" ? ["workflows", "list"] : ["audiences", "list", "--entity-type", type ?? ""];
+    const list = listOf(c);
     const rows = clay.rows(list);
-    if (!rows) return { state: "unread", why: `\`clay ${list.slice(0, 2).join(" ")}\` didn't answer with a complete list` };
+    if (!rows) return { state: "unread", why: notAll(list) };
     // One that this very call made and gw registered, just before it was cut off.
     const mine = (r: FactoryResource) => r.kind === kind && !r.pending && r.play === c.play && (r.fromCall === c.callId || (!r.fromCall && r.name === nameIn(c) && Date.parse(r.createdAt) >= Date.parse(c.ts)));
     const taken = new Set(clay.owned.filter((r) => r.kind === kind && !r.pending && !mine(r)).map((r) => r.id));
@@ -221,14 +229,14 @@ export function lookFor(f: Factory, c: SaidCall, clay: ClayReads): Shown {
   if (command === "workflows test-data add") {
     const trigger = c.args.flatMap((a, i) => (a === "--trigger" ? ["--trigger", c.args[i + 1]!] : a.startsWith("--trigger=") ? [a] : []));
     const rows = clay.rows(["workflows", "test-data", "list", wf, ...trigger]);
-    if (!rows) return { state: "unread", why: "`clay workflows test-data list` didn't answer with every row" };
+    if (!rows) return unreadOf(wf, clay, "`clay workflows test-data list` didn't answer with every row");
     const found = left!.map((hash) => rows.filter((r) => is(rowForm(isObject(r.record) && r.record.id !== undefined ? { recordId: r.record.id } : r), hash)).map((r) => String(r.id)));
     return found.every((ids) => ids.length) ? { state: "seen", ids: [...new Set(found.flat())] } : c.resolution.clayShows ? { state: "no-trace" } : { state: "none" };
   }
   if (!inDraft) return { state: "no-trace" };
   const summary = clay.json(["workflows", "graph", "get", wf]);
   const things = isObject(summary) && isObject(summary.summary) ? summary.summary[inDraft] : undefined;
-  if (!Array.isArray(things)) return { state: "unread", why: "`clay workflows graph get` didn't answer with the draft" };
+  if (!Array.isArray(things)) return unreadOf(wf, clay, "`clay workflows graph get` didn't answer with the draft");
   const listed = things.filter((x): x is Record<string, unknown> & { id: string } => isObject(x) && typeof x.id === "string");
   const noted = listed.filter((x) => wordsIn(c.resolution.note).includes(x.id)).map((x) => x.id);
   if (noted.length === 1) return { state: "seen", ids: noted };
@@ -236,6 +244,28 @@ export function lookFor(f: Factory, c: SaidCall, clay: ClayReads): Shown {
   const shown = pick(matches.map((x) => x.id));
   // The person looked twice and says that it happened, so nothing more is asked.
   return shown.state !== "seen" && c.resolution.clayShows ? { state: "no-trace" } : shown;
+}
+
+/** Whether what a recorded call was found to have made is still there, by its id: a step may have been renamed since. */
+export function stillThere(f: Factory, c: SaidCall, ids: string[], clay: ClayReads): Shown {
+  const command = classify(c.args).path.join(" ");
+  const wf = targetOf(c.args)[0]!;
+  let here: unknown[] | null | undefined;
+  if (isRegistered(c)) {
+    const list = listOf(c);
+    here = clay.rows(list)?.map((r) => r.id);
+    if (!here) return { state: "unread", why: notAll(list) };
+  } else if (command === "workflows test-data add") {
+    const s = lookFor(f, c, clay);
+    if (s.state !== "none" && s.state !== "several") return s;
+    here = [];
+  } else {
+    const summary = clay.json(["workflows", "graph", "get", wf]);
+    const parts = isObject(summary) && isObject(summary.summary) ? summary.summary : undefined;
+    if (!parts) return unreadOf(wf, clay, "`clay workflows graph get` didn't answer with the draft");
+    here = [parts.nodes, parts.triggers, parts.nodeGroups].flatMap((xs) => (Array.isArray(xs) ? xs.map((x) => (isObject(x) ? x.id : undefined)) : []));
+  }
+  return ids.every((id) => here!.includes(id)) ? { state: "seen", ids } : { state: "none" };
 }
 
 /** The registry entry for what a recorded create made: the one it has, or a new one. */
@@ -281,6 +311,8 @@ export function recordedBefore(f: Factory, play: PlayState, now: Sending, split:
   return unsure;
 }
 
+/** The first id a recorded call acts on. */
+export const callTarget = (c: SaidCall): string | undefined => targetOf(c.args)[0];
 /** `clay workflows nodes create wf_1`: a recorded call as a message names it. */
 export const callName = (c: { args: string[] }): string => `clay ${[...classify(c.args).path, ...targetOf(c.args)].join(" ")}`;
 export const recordedBy = (c: SaidCall): string => `${c.resolution.by} recorded on ${c.resolution.ts.slice(0, 10)} that it happened${c.resolution.note ? ` ("${c.resolution.note}")` : ""}`;
