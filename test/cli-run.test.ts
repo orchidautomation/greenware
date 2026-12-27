@@ -295,6 +295,9 @@ test("a researched client with accepted standards reaches Gate A on the scripted
   expect(run("client", "standard", "acme", "icp.company.default", "--rule", "Field service companies with 200-2,000 employees in North America").code).toBe(0);
   const inForce = JSON.parse(readFileSync(join(root, "clients", "acme", "standards.json"), "utf8")).standards.map((s: { key: string }) => s.key);
   expect([...inForce].sort()).toEqual([...core].sort());
+  // Research's guess waits for nobody any more, so the client is ready.
+  expect(existsSync(proposed)).toBe(false);
+  expect(run("client", "list").out).toMatch(/^acme .* ready /m);
   // A standard the sample plan has no node for is mapped "n/a" with a reason, and still passes Plan.
   expect(run("client", "standard", "acme", "naming.prefix", "--rule", "Prefix every play's audiences with ACME").code).toBe(0);
 

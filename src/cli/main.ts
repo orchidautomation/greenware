@@ -2533,7 +2533,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "standard") {
-    const { constraintLines, loadStandards, parseGolden, parsePrecedes, parseRequiresInput, parseWriteSwitch, setStandard } = await import("../core/standards.ts");
+    const { constraintLines, loadStandards, parseGolden, parsePrecedes, parseRequiresInput, parseWriteSwitch, retireProposal, setStandard } = await import("../core/standards.ts");
     const key = need(p.positional[1], "standard key (e.g. customer.definition)");
     const { CORE_STANDARDS } = await import("../core/readiness.ts");
     const vouched = vouchedWords(p, argv.slice(2), { subject: cid, others: [...CORE_STANDARDS, ...loadStandards(f, cid).map((x) => x.key)] });
@@ -2559,6 +2559,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     });
     console.log(`${green("✓")} ${cid}: ${s.key} v${s.version} set. Every plan must map it; Verify runs its ${s.golden.length} golden record(s).`);
     const { approvalEnded, ICP_STANDARD } = await import("../core/icp.ts");
+    if (key === ICP_STANDARD && rule !== undefined) retireProposal(f, cid, key);
     const ended = key === ICP_STANDARD ? approvalEnded(f, cid) : null;
     if (ended) console.log(yellow(`  ${ended} gw client icp ${cid}`));
     const lines = constraintLines(s).trim();

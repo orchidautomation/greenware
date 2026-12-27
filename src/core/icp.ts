@@ -26,7 +26,7 @@ import type { ClientConfig, PlayState } from "./schemas.ts";
 import { stageDef } from "./pipeline.ts";
 import { refuseSecrets, secretKinds } from "./secrets.ts";
 import { findsMore, standingLine, standingOf, withRest } from "./icp-aim.ts";
-import { ClientFileError, howToApply, ICP_FILTER, ICP_HOW, loadStandards, NOT_KNOWN, parseClientJson, parseClientLine, ProposedStandards, setStandard, shownRule, type Standard, standardMapping, standardsIn, withClientLock } from "./standards.ts";
+import { ClientFileError, howToApply, ICP_FILTER, ICP_HOW, loadStandards, NOT_KNOWN, parseClientJson, parseClientLine, ProposedStandards, retireProposal, setStandard, shownRule, type Standard, standardMapping, standardsIn, withClientLock } from "./standards.ts";
 import { section as markdownSection } from "./validate.ts";
 
 /**
@@ -1733,6 +1733,7 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
     const saved = unchanged ? inPlace.cut : cut;
     if (!unchanged) refuseSecrets(`${sentence}\n${how}`, "This profile");
     if (!unchanged) setStandard(f, clientId, { key: ICP_STANDARD, rule: sentence, implementation: filterWords(saved, how), by });
+    retireProposal(f, clientId, ICP_STANDARD);
     const approved: ApprovedProfile = {
       rule, sentence, how, labels: Object.fromEntries([...(rule.countries ?? []), ...(rule.industries ?? [])].map((k) => [k, r.labels[k] ?? k])),
       settled: [...settled, ...v.settled].filter((x, i, all) => rule.also.includes(x.words) && all.findIndex((y) => y.words === x.words) === i),

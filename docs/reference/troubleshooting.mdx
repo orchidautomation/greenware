@@ -2933,7 +2933,7 @@ With nothing read, there is no profile to show and the exit code is 1. The line 
 
 ### "has no standards.proposed.json"
 
-`gw client standards <client> --accept` has no proposal to adopt. Run `gw client research <client>` first (on the scripted twin too, where it proposes the five core standards). Accepting removes the proposal, so a second `--accept` says this as well: `gw client standards <client>` lists what is already in force. If research ran and still left no proposal, its `standards.json` was invalid: research printed `standards.json from the research agent was not valid and was skipped`. Run research again, or set each standard with `gw client standard`.
+`gw client standards <client> --accept` has no proposal to adopt. Run `gw client research <client>` first (on the scripted twin too, where it proposes the five core standards). Accepting removes the proposal (all but the customer profile, while that is [a question for you](#gw-client-standards-icpcompanydefault-isnt-adopted)), so a second `--accept` says this as well: `gw client standards <client>` lists what is already in force. If research ran and still left no proposal, its `standards.json` was invalid: research printed `standards.json from the research agent was not valid and was skipped`. Run research again, or set each standard with `gw client standard`.
 
 ### "Nothing was approved: …'s sheet changed since you read it"
 

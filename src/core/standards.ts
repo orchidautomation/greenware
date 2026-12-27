@@ -273,6 +273,22 @@ export function acceptProposedStandards(f: Factory, clientId: string, by?: strin
   });
 }
 
+/** A person said it themselves, so research's guess at `key` waits for nobody any more. A file nobody can read stays for them. */
+export function retireProposal(f: Factory, clientId: string, key: string): void {
+  const p = join(clientDir(f, clientId), "standards.proposed.json");
+  withClientLock(f, clientId, () => {
+    if (!existsSync(p)) return;
+    try {
+      const { standards } = parseClientJson(readFile(p), ProposedStandards, clientId, "standards.proposed.json");
+      const left = standards.filter((s) => s.key !== key);
+      if (!left.length) removeFile(p);
+      else if (left.length < standards.length) writeJson(p, { standards: left });
+    } catch (e) {
+      if (!(e instanceof ClientFileError)) throw e;
+    }
+  });
+}
+
 /**
  * The functions an `implementation` says apply the rule, so a plan can be held to them: ids the client's catalog lists.
  * None when the text hedges or gives a choice ("unknown", "t_a or t_b"): that stays prose.

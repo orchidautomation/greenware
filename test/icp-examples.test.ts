@@ -258,6 +258,17 @@ test("while the profile is a question, research's guess at it isn't adopted, and
   expect(c.rule()).toStartWith("Not known yet:");
 });
 
+test("once a person says who the client sells to, research's guess at it waits no more, and its other proposals still do", async () => {
+  const c = stated(ACME, MUSIC);
+  await c.page();
+  const [guess, other] = [{ key: ICP_STANDARD, rule: "Companies whose industry is Music or Entertainment.", implementation: "" }, { key: "persona.default", rule: "VP Sales", implementation: "" }];
+  writeFileSync(c.file("standards.proposed.json"), JSON.stringify({ standards: [guess, other] }));
+  await c.page();
+  c.yes({ industries: "Software" });
+  expect(c.rule()).toContain("Software");
+  expect(JSON.parse(readFileSync(c.file("standards.proposed.json"), "utf8")).standards).toEqual([other]);
+});
+
 /** The client page as a person sees it, and a yes to it. */
 const page = (f: Factory) => buildSheet(f, "acme");
 const approve = (f: Factory, ...corrections: string[]) => approveSheet(f, "acme", { expect: page(f).hash, corrections, by: "dana" });
