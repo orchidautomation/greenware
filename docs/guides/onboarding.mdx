@@ -99,6 +99,7 @@ It writes:
 - `clients/acme/research/deals-profile.json`, `activities-summary.json` and `signals.json`: deal stage, type and owner distributions, activity groups by type and source, and configured signals. The engine writes these after the web research step; the play's Research stage can read them, the web agent can't. Deal distributions keep the top 20 buckets per field, and activity counts are for up to 25 records per entity type, not the whole workspace. A null result means a read was unavailable, not that Clay returned no records.
 - `clients/acme/functions.md`: the shortlist. Plans must include a `## Function reuse` table, and an id the catalog doesn't have fails the Plan stage. That covers table functions (`t_…`) and workflow functions (`wf_…`, also written `function:wf_…` or `workflow:wf_…`); a workflow counts only once it's published as a function (`clay workflows groups publish-as-function`), because only those are in the catalog.
 - `clients/acme/standards.proposed.json`: the standards research proposes.
+- `clients/acme/icp-reading.proposed.json`: how the agent reads the client's own customer profile, line by line. You see it, and approve it or not, in [`gw client icp`](#check-the-customer-profile-against-the-wins).
 
 Options: `--domain <company.com>` if the client was added without one, `--model <m>` to pick the research model.
 
@@ -434,7 +435,7 @@ The plan's `## Standards` row for each one must quote the value or node that sat
 
 ### Check the customer profile against the wins
 
-A client's stated customer profile is often older than its sales. The client sheet shows it beside the wins, and approving the sheet approves it. `gw client icp` is the same check on its own, for one that needs a closer look or changes later. It counts the companies the client won and lost in the last 12 months and sets them beside what it says. It reads the profile from `icp.company.default`, else from `CLAUDE.md` or Clay's business context.
+A client's stated customer profile is often older than its sales. The client sheet shows it beside the wins, and approving the sheet approves it. `gw client icp` is the same check on its own, for one that needs a closer look or changes later. It counts the companies the client won and lost in the last 12 months and sets them beside what it says. It reads the profile from `icp.company.default`, else from the client's own words (a `CLAUDE.md` you edited, or Clay's business context) when research read them, else from research's proposed standard, `CLAUDE.md` or Clay. Approve the profile, on the sheet or here, before you run `gw client standards acme --accept` on its own: accepting puts research's rewording of the profile in force, and the reading of the client's own words is then no longer used.
 
 ```bash
 gw client icp acme
@@ -498,7 +499,8 @@ Not saved yet. With your corrections, every play would follow:
 
   Companies with 50–1,000 employees, based in the United States or Canada, whose
   industry is "Hospital and Health Care". Also, as stated and not checked
-  against deals: exclude our customers.
+  against deals (the limits above win over any other target or number here;
+  whatever is ruled out here stays ruled out): exclude our customers.
   130 companies in Clay match it. Its share of the past wins is counted at the
   next reading.
   Plays target: 50–1,000 employees; United States or Canada; Hospital and Health
@@ -510,7 +512,61 @@ Not saved yet. With your corrections, every play would follow:
 To save exactly this:  gw client icp acme --accept --expect a7144341dfd9 --set size=50-1,000
 ```
 
-gw reads a market as a target only when it knows every word around it. "Construction companies in the US, 50-500 employees" is three limits. Beside any other word ("Canada is a stretch", "non-US", "Tier 3") a market is kept in the client's words, targeted by nothing, and quoted under `Check first`. gw then recommends nothing until you settle it with `--set`, since the rest may be wider than what the client said. "US only" means the US and nowhere else.
+#### How the client's words are read
+
+Code can't read free text safely: a "no" can stand anywhere near the market it means, and "we are based in Canada" wants nothing there. So gw reads a market as a target by itself only when the whole block around it is a bare list of markets and sizes. A block is everything between two headings, or the whole text when there are none. A profile written like this needs nothing from you:
+
+```txt
+## Target
+- Construction companies
+- 50-500 employees
+- United States
+
+## Never
+- Retail
+```
+
+What stands under a heading like `Never`, `Exclude` or `Not a fit` is all ruled out. Any other block ("We sell to retail companies", "Canada is a stretch", "We avoid retail", `Canada: none`, ❌) is in doubt as a whole. So is one under a heading that could be about the client itself, such as `Company` or `Staff`: write `Target companies` instead. gw targets nothing in it, recommends nothing, and shows the client's lines in full with one question:
+
+```txt
+Read so far: any size; any country; any industry.
+Never: not settled for the lines below.
+
+Which of these are targets, and which never?
+  Commercial HVAC and construction contractors in the US, 20-200 employees,
+  running ServiceTitan. No residential-only shops.
+To answer ("any" where there is no limit, "none" where nothing is ruled out),
+and see what that saves:
+  gw client icp acme --set size="<a range>" --set countries="<names>" --set industries="<names>" --set never="<what is ruled out>"
+```
+
+Fill in each part. gw shows the profile that makes and names every market in the lines that you left out, then saves it with the command printed there.
+
+Most of the time you don't have to type it, because the research agent has proposed how to read those lines. Each target whose line says more than gw can read then stands just above the yes, beside that whole line:
+
+```txt
+Plays target: 20–200 employees; United States; Construction.
+Never: only what is in words, below.
+What else the lines below say is kept in words, and in no filter.
+gw can't check this, so plays may still find such companies: No residential-only
+shops.
+
+Check first
+- Construction, United States and 20–200 employees are targets only because the
+  agent read this line so: "Commercial HVAC and construction contractors in the
+  US, 20-200 employees, running ServiceTitan. No residential-only shops". It
+  took this for a "never": "No residential-only shops".
+
+To approve:  gw client icp acme --accept --expect 61d01a38264d
+```
+
+Read those lines first: an agent can take "Canada was a push for us through 2024 and we have since handed it to a reseller" for a target, and only you can tell. The client's other lines are above them, each with what was made of it or `left out, and kept in words only`, so nothing the client said goes missing. `the agent found nothing ruled out` after `Never:` means just that: look for a "no" it missed.
+
+One yes approves them all, and gw doesn't ask again. To change something, correct the part it sets (`--set industries="Construction, Consumer Services"`). A change the deals suggest is shown beside them and never marked `(recommended)`, because the counts rest on a reading only the agent could make: you pick one of the two options.
+
+`Every industry is searched in every country.` is said when the profile names more than one of each. "Construction in the US, retail in Canada" becomes one filter, so plays also look for retail in the US.
+
+gw checks the agent's reading before you see it. Each quote has to be in one line word for word, and each name has to be one Clay's companies hold (or a real country). A target is refused while a "no" or a word of doubt in its line, its heading or the lines around it isn't accounted for. The agent gets one more try; what still doesn't hold becomes the question above.
 
 What the client rules out ("never contact union contractors") is kept word for word whichever option you take, and never proposed. What the standard already said about applying the profile ("minus the Do Not Target list") is shown too, and stays after the filter.
 
