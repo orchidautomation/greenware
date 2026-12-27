@@ -285,6 +285,8 @@ export const PlayState = z.object({
   began: z.object({ stage: StageId, ledger: LedgerMark }).optional(),
   /** How often gw died while running this stage, with no other outcome since, and how often test runs had been paid for by then. The first is carried on by itself. */
   died: z.object({ stage: StageId, times: z.number().int().positive(), paid: z.number().int().nonnegative().default(0) }).optional(),
+  /** Calls to Clay a person recorded as "happened", by call id: `seen` once gw found what they made, `cleared` once the person removed what gw can't tell apart. `at` is the answer's time: a later answer is looked up again (src/clay/said.ts). */
+  said: z.record(z.string(), z.object({ how: z.enum(["seen", "cleared"]), at: z.string(), ids: z.array(z.string()).default([]) })).optional(),
   autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional() }).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),

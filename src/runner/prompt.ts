@@ -5,6 +5,7 @@ import { PACKAGE_BLUEPRINTS_DIR, resolveBlueprints } from "../core/blueprints.ts
 import { clientDir, PACKAGE_ROOT } from "../core/factory.ts";
 import { signalEventRowIds } from "../core/ledger.ts";
 import type { Factory } from "../core/factory.ts";
+import { saidCalls, settledAs } from "../clay/said.ts";
 import { feedbackFrom, personsWords, withoutPlanners } from "../core/open-decisions.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { simulatedQueryGuide } from "../core/plan-queries.ts";
@@ -126,6 +127,9 @@ export interface PromptDirs {
   blueprints: string;
 }
 
+/** How many recorded calls a prompt lists. */
+const SAID_SHOWN = 20;
+
 export function renderStagePrompt(
   f: Factory,
   play: PlayState,
@@ -213,6 +217,15 @@ export function renderStagePrompt(
   });
   if (idLines.length) {
     prompt += `\n\n### Ids named in this person's words\n\nThese are every id and key in the words above, read from the whole text so a shortened excerpt never hides one. Use the id a ruling names; never substitute another.\n\n${idLines.join("\n")}\n`;
+  }
+  const recorded = saidCalls(f, play).filter((c) => settledAs(play, c)?.how !== "cleared").slice(-SAID_SHOWN);
+  if ((stage === "build" || stage === "verify") && recorded.length) {
+    const lines = recorded.map((c) => {
+      const ids = settledAs(play, c)?.ids ?? [];
+      const what = c.resolution.outcome === "happened" ? `it was carried out${ids.length ? `: use ${ids.join(", ")}` : ""}. Do not send it again; read Clay for what it left` : "it never reached Clay. Send it if this stage still needs it";
+      return `- \`${flattenFeedback(["clay", ...c.args].join(" ")).slice(0, 300)}\` (${c.stage}, ${c.ts}): ${what}.${c.resolution.note ? ` Their note: "${flattenFeedback(c.resolution.note)}"` : ""}`;
+    });
+    prompt += `\n\n## Clay calls of an earlier run that a person looked up\n\nAn earlier run was cut off while Clay had not answered these. A person looked in Clay and recorded what became of each:\n\n${lines.join("\n")}\n`;
   }
   if (previousErrors.length) {
     prompt += `\n\n## Your previous attempt failed validation\n\nFix every item, then stop:\n${previousErrors.map((e) => `- ${e}`).join("\n")}\n`;

@@ -545,7 +545,7 @@ gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen 
 | `Clay lists N runs that call <id> may have started` | It can't be recorded as `did-not-happen`: a run that may be its own is in Clay and counts at its real cost. If the run is yours, raise `maxCreditsPerPlay` by what it cost, then record the call as `happened` |
 | `Call <id> has an answer from Clay` | The call finished after all, or Clay refused it; there is nothing to resolve. One that timed out, or failed without a clear answer (exit `1`, `5` or `81`), can be answered |
 | `Call <id> is still running` | The `gw` that made it is alive (or another machine's call is before its deadline). Wait, then try again |
-| `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands |
+| `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands. A second one is taken only when Clay shows nothing that a call recorded as `happened` made, or several it could have made |
 | `is for a person who has checked Clay` (exit 2) | `GW_STAGE` or `GW_STAGE_PROOF` is set. Stage agents never answer: run it from your own shell |
 
 ### `workspace_unpinned`
@@ -1963,9 +1963,31 @@ A call that can change Clay or spend credits got no clear answer: the network dr
 
 If you can't tell whether it happened, record nothing. The play waits as long as you like, and Greenware sends nothing for it. Ask somebody who knows the workspace, or look again later.
 
+**What your answer does.** After "did not happen", the stage may send the call once more. After "happened", Greenware never sends the same call again by itself:
+
+- A workflow or an audience is looked up in Clay, by the id in your `--note` when it holds one (`--note 'It is wf_abc123'`), otherwise by its name. The stage then uses that one.
+- For a step, a trigger, a group of steps, test rows or an edit, `gw clay` answers `alreadyDone` with your name and note, and with the id when Clay shows it. An edit may be sent again once a later edit of the same thing has worked.
+- The next run's prompt holds the call, your answer and your note.
+
 A play you stopped during such a call says the same after "Stopped by …". When there is no call to record (Clay holds a publish, or the ledger can't say which calls were made), the message ends with `gw retry <client>/<play> --looked <code>`. `gw retry` refuses without that code, and `gw reopen` takes it too. The code is for that one stop: another run has another.
 
 Test runs are paid for, so one without a clear answer stops here too: look for it in the workflow's runs in Clay. Creates that Greenware can find again by name, and publishing a workflow, don't stop here: Greenware reads Clay before it sends them again.
+
+### "recorded on … that it happened … but Clay now shows"
+
+```txt
+Build wasn't started: pat recorded on 2026-12-27 that it happened ("I think so") (`clay workflows create`), but Clay now shows nothing of it, so nothing is sent again by itself. If it didn't happen: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen. If it did: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a happened --note "<the id of the one it made>". Then gw retry acme/lookalikes-01. If you can't tell, leave it: the play waits, and nothing is sent
+```
+
+Before the stage starts again, Greenware reads Clay for what the call made. It found nothing, or several it could have made. Look in Clay and answer again with one of the two commands. Greenware reads Clay once more before it takes a second answer, and refuses it when Clay shows what the call made. Your first answer stays in the ledger, and the last one counts.
+
+"Greenware couldn't look it up" means that Clay didn't answer. Nothing was started; run `gw retry <client>/<play>` when it does.
+
+For an edit, nothing in Clay says whether it was this call, so the answer is final. If the change isn't there, make it in Clay yourself, then `gw retry <client>/<play>`.
+
+### "Greenware can't tell it from a new call"
+
+You recorded that a call happened, but an older Greenware sent it, or one on a computer with another factory secret. The ledger keeps none of a call's content, only a fingerprint made with that secret, so this Greenware can't tell whether the stage is about to send the same call. It starts nothing. Look in Clay for what the call made and remove it there, since the stage makes it again. Then run the `gw retry … --looked` command from the message.
 
 ### The board says "1 damaged play, not listed" or "Not opened"
 

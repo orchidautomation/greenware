@@ -99,7 +99,8 @@ import { checkSegmentCount } from "./segments.ts";
 import { confirmedLines, noteConfirmed, planHash } from "./confirmed.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
-import { afterDeath, blockedIfOpen, clayTrouble, type Clock, goOnAfterLogin, lookFirst, loginWait, passingOf, refuseWhileOpen, settled, stoppedToLook, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workBegan } from "./wait-out.ts";
+import { settleSaid } from "./said-done.ts";
+import { afterDeath, blockedIfOpen, clayTrouble, clearUntold, type Clock, goOnAfterLogin, lookFirst, loginWait, passingOf, refuseWhileOpen, settled, stoppedToLook, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workBegan } from "./wait-out.ts";
 import { markLedger } from "./ledger-mark.ts";
 import { clayPassing, type Passing } from "./passing.ts";
 import { awaitingRuling, carryRulings, confirmFixes, currentRulings, withRulings } from "./rulings.ts";
@@ -1866,6 +1867,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   const recovered = play.status === "running";
   play = blockedIfOpen(f, recoverIfRunning(f, play, inspected));
   refuseWhileOpen(f, play, opts.looked);
+  if (opts.looked) play = clearUntold(f, play);
   // A recovered run resumes where it was killed; the interrupted attempt stays on record and costs no retry.
   if (play.died) play = savePlay(f, { ...play, died: undefined }); // a person says go: a run that dies again is counted afresh
   if (recovered && play.status === "ready" && !from && !opts.freshBudget) return play;
@@ -2004,6 +2006,10 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
       if (play.status !== "ready" || run.signal.aborted || !run.lease.held()) return play;
       try {
         const resumed = resumeAnsweredClarify(f, play);
+        if (!resumed) {
+          play = settleSaid(f, play);
+          if (play.status !== "ready") return play;
+        }
         play = resumed ?? (await runStageHeld(f, ref, opts, run));
       } catch (e) {
         return blockOnEngineError(f, ref, run, e, clockNow(opts));

@@ -1,0 +1,392 @@
+/**
+ * A person recorded what became of a Clay call that never answered (ORCHID-761), and the stage starts over: what
+ * happened is never sent again by itself, what didn't is sent once, and every play has a way on.
+ */
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
+import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
+import { advance, resetForRetry } from "../src/core/engine.ts";
+import { loadClient } from "../src/core/factory.ts";
+import { decideGate } from "../src/core/gates.ts";
+import { ledgerPath, readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
+import { markLedger } from "../src/core/ledger-mark.ts";
+import { nextStep } from "../src/core/next.ts";
+import { loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
+import type { PlayState } from "../src/core/schemas.ts";
+import { mayAnswerAgain } from "../src/core/said-done.ts";
+import { spentRecordPath } from "../src/core/spent-record.ts";
+import { renderStagePrompt } from "../src/runner/prompt.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
+import type { Runner } from "../src/runner/types.ts";
+import { decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
+
+setDefaultTimeout(60_000);
+const P: PlayRef = { client: "acme", id: "p-01" };
+let t: TempFactory;
+afterEach(() => t?.cleanup());
+
+const build = (): ClayCallOptions => ({ factory: t.f, client: loadClient(t.f, "acme"), play: P, mode: "twin", stage: "build" });
+const clay = (args: string[]) => clayx(args, build());
+const json = (args: string[]) => {
+  const r = clay(args);
+  if (r.exitCode !== 0) throw new Error(`${args.join(" ")}: ${r.stderr}`);
+  return r.json as Record<string, never> & { id: string; nodeId: string; data: { id: string; name?: string; inputs?: unknown }[] };
+};
+const code = (name: string, more = "") => JSON.stringify({ name, nodeType: "code", code: `def handler(context):\n    return {"x": "${more}"}\n` });
+
+/** A draft with a trigger and two steps, and Build stopped in the middle of its first attempt. */
+interface Draft { wf: string; step: string; other: string }
+async function midBuild(): Promise<Draft> {
+  t = await factoryAtGateA();
+  decideGate(t.f, P, { gate: "A", decision: "approved" });
+  const wf = json(["workflows", "create", "--name", "base"]).id;
+  json(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"audience_scheduled"}']);
+  const [step, other] = ["first", "second"].map((n) => json(["workflows", "nodes", "create", wf, "--input", code(n)]).nodeId) as [string, string];
+  savePlay(t.f, { ...loadPlay(t.f, P), stage: "build", status: "running", attempts: [...loadPlay(t.f, P).attempts, { stage: "build", attempt: 1, startedAt: new Date().toISOString(), ledger: markLedger(t.f, "acme"), errors: [], runner: "scripted", runId: "r-old" } as never] });
+  return { wf, step, other };
+}
+
+/** Edits every ledger line, and drops gw's own copy of them. */
+function rewrite(change: (e: Record<string, unknown>) => Record<string, unknown> | null): void {
+  const path = ledgerPath(t.f, "acme");
+  const lines = readFileSync(path, "utf8").trim().split("\n").flatMap((l) => {
+    const e = change(JSON.parse(l) as Record<string, unknown>);
+    return e ? [JSON.stringify(e)] : [];
+  });
+  writeFileSync(path, `${lines.join("\n")}\n`);
+  if (existsSync(spentRecordPath(t.f, P))) rmSync(spentRecordPath(t.f, P));
+}
+type Kept = "this version" | "an older gw" | "another key";
+/** Sends a call that gw dies in: Clay carried it out or didn't, and nothing says which. Returns its id. */
+function cutOff(args: string[], carriedOut: boolean, kept: Kept = "this version"): string {
+  injectFault(t.f.root, { command: args.slice(0, args.findIndex((a) => /_|^-/.test(a))).join(" "), kind: "timeout", times: 1, commit: carriedOut });
+  const cut = clay(args);
+  // The simulated Clay has no fault for an approval: it answers, and the answer is dropped below.
+  expect(cut.exitCode).toBe(args[0] === "approvals" ? 0 : 81);
+  const id = readLedger(t.f, "acme").calls.at(-1)!.callId!;
+  const pid = Bun.spawnSync(["true"]).pid;
+  // Killed: the answer's line and the registry's pending entry were never written.
+  const mark = loadPlay(t.f, P).attempts.at(-1)!.ledger!.bytes;
+  rewrite((e) => {
+    if (e.callId !== id) return e;
+    if (e.phase !== "started") return null;
+    const { sent, inputMacs, ...rest } = e as { sent?: { key: string }; inputMacs?: unknown };
+    return { ...rest, pid, start: null, ...(kept === "an older gw" ? {} : { inputMacs, sent: kept === "another key" ? { ...sent, key: "0000000000000000" } : sent }) };
+  });
+  expect(readFileSync(ledgerPath(t.f, "acme")).length).toBeGreaterThan(mark);
+  const registry = join(t.f.root, "clients", "acme", "resources.json");
+  const { resources } = JSON.parse(readFileSync(registry, "utf8")) as { resources: { pending?: boolean }[] };
+  writeFileSync(registry, JSON.stringify({ resources: resources.filter((r) => !r.pending) }));
+  return id;
+}
+const say = (id: string, outcome: "happened" | "did-not-happen", note?: string) => {
+  const again = mayAnswerAgain(t.f, "acme", id, outcome, note);
+  return resolveInterruptedCall(t.f, "acme", id, outcome, { by: "pat", note, ...(again ? { clayShows: again.shows } : {}) });
+};
+/** How often this command went out to Clay. */
+const sentTimes = (command: string) => readFileSync(ledgerPath(t.f, "acme"), "utf8").split("\n").filter((l) => l.includes('"phase":"started"') && (JSON.parse(l) as { args: string[] }).args.join(" ").startsWith(command)).length;
+
+/** Build starts over: it sends `args` once more, then builds its workflow as the sample does. */
+function buildAgain(calls: string[][]): Runner & { answers: ReturnType<typeof clay>[]; runs: number } {
+  const scripted = new ScriptedRunner("lookalikes");
+  const runner = { ...scripted, name: "scripted" as const, answers: [] as ReturnType<typeof clay>[], runs: 0, runStage: (async (ctx: Parameters<Runner["runStage"]>[0]) => {
+    if (loadPlay(t.f, P).stage === "build") {
+      runner.runs++;
+      for (const args of calls) {
+        runner.answers.push(clay(args));
+        // Build reads back each step it edits.
+        if (args[1] === "nodes" && args[2] === "update") json(["workflows", "nodes", "get", args[3]!, args[4]!]);
+      }
+    }
+    return scripted.runStage(ctx);
+  }) as Runner["runStage"] };
+  return runner;
+}
+const goOn = (runner: Runner, looked?: string, maxSteps = 1): Promise<PlayState> => {
+  resetForRetry(t.f, P, undefined, looked ? { looked } : {});
+  return advance(t.f, P, { runner, maxSteps });
+};
+
+const filter = (n: number) => JSON.stringify({ type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "employees", dataPath: ["employees"], operator: "GreaterThan", value: n, entityType: "ACCOUNT" }] });
+interface Kind {
+  command: string;
+  args: (d: Draft) => string[];
+  /** The same target, other content. */
+  changed: (d: Draft) => string[];
+  /** How many of it Clay holds. */
+  count: (d: Draft) => number;
+  /** An edit: a later edit of the same target lets it be sent again. */
+  edit?: true;
+  /** The ledger's own words hold all of it, so it can be compared whoever sent it. */
+  inFull?: true;
+}
+const nodes = (d: Draft) => ((json(["workflows", "graph", "get", d.wf]) as unknown as { summary: { nodes: { id: string; name: string }[]; triggers: { triggerType: string }[]; nodeGroups: { name: string }[] } }).summary);
+const KINDS: Record<string, Kind> = {
+  "a workflow": { command: "workflows create", args: () => ["workflows", "create", "--name", "made once"], changed: () => ["workflows", "create", "--name", "another one"], count: () => json(["workflows", "list"]).data.filter((x) => x.name === "made once").length, inFull: true },
+  "an audience": { command: "audiences create", args: () => ["audiences", "create", "--name", "[GREENWARE] p-01: once", "--entity-type", "companies", "--filter", filter(5)], changed: () => ["audiences", "create", "--name", "[GREENWARE] p-01: two", "--entity-type", "companies", "--filter", filter(5)], count: () => json(["audiences", "list", "--entity-type", "companies"]).data.filter((x) => x.name === "[GREENWARE] p-01: once").length, inFull: true },
+  "a step": { command: "workflows nodes create", args: (d) => ["workflows", "nodes", "create", d.wf, "--input", code("once")], changed: (d) => ["workflows", "nodes", "create", d.wf, "--input", code("two")], count: (d) => nodes(d).nodes.filter((x) => x.name === "once").length },
+  "a trigger": { command: "workflows triggers create", args: (d) => ["workflows", "triggers", "create", d.wf, "--input", '{"triggerType":"webhook"}'], changed: (d) => ["workflows", "triggers", "create", d.wf, "--input", '{"triggerType":"csv"}'], count: (d) => nodes(d).triggers.filter((x) => x.triggerType === "webhook").length },
+  "test rows": { command: "workflows test-data add", args: (d) => ["workflows", "test-data", "add", d.wf, "--rows", '[{"inputs":{"domain":"once.com"},"label":"a"}]'], changed: (d) => ["workflows", "test-data", "add", d.wf, "--rows", '[{"inputs":{"domain":"two.com"},"label":"a"}]'], count: (d) => json(["workflows", "test-data", "list", d.wf]).data.filter((x) => JSON.stringify(x.inputs).includes("once.com")).length },
+  "a draft edit": { command: "workflows nodes update", args: (d) => ["workflows", "nodes", "update", d.wf, d.step, "--input", '{"description":"once"}'], changed: (d) => ["workflows", "nodes", "update", d.wf, d.step, "--input", '{"description":"two"}'], count: () => 1, edit: true },
+};
+
+for (const [what, k] of Object.entries(KINDS)) {
+  describe(`${what} whose answer never came`, () => {
+    for (const kept of ["this version", "an older gw", "another key"] as const) {
+      const compared = kept === "this version" || k.inFull === true;
+      test(`recorded as happened, in the ledger of ${kept}: ${compared ? "never sent again by itself" : "asks before Build starts, and goes on with the code"}`, async () => {
+        const d = await midBuild();
+        const id = cutOff(k.args(d), true, kept);
+        const before = sentTimes(k.command);
+        say(id, "happened", "It is there");
+        const runner = buildAgain([k.args(d), k.changed(d), k.args(d)]);
+        if (!compared) {
+          expect(() => resetForRetry(t.f, P)).toThrow("Greenware can't tell it from a new call");
+          let play = loadPlay(t.f, P);
+          expect(play).toMatchObject({ stage: "build", status: "blocked" });
+          expect([runner.runs, sentTimes(k.command)]).toEqual([0, before]);
+          const looked = /--looked ([0-9a-f]{6})\. If you can't tell, leave it/.exec(play.statusMessage!)![1]!;
+          expect(() => resetForRetry(t.f, P)).toThrow("Nothing was started");
+          expect(nextStep(t.f, play).command).toBe('gw retry acme/p-01 --looked "<the code in its message>"');
+          play = await goOn(runner, looked);
+          expect(play.stage).toBe("verify");
+          return;
+        }
+        const play = await goOn(runner);
+        expect([play.stage, play.stage === "verify" ? "" : play.statusMessage, runner.answers.map((a) => a.stderr)]).toEqual(["verify", "", ["", "", ""]]);
+        const [same, changed, afterEdit] = runner.answers;
+        expect(same).toMatchObject({ exitCode: 0, json: { alreadyDone: true, message: expect.stringContaining("pat recorded on"), note: "It is there" } });
+        expect(changed!.exitCode).toBe(0);
+        expect(changed!.json).not.toMatchObject({ alreadyDone: true });
+        // Sent again only once a later edit of the same target is known to have worked.
+        if (k.edit) expect(afterEdit!.json).not.toMatchObject({ alreadyDone: true });
+        else expect(afterEdit!.json).toMatchObject({ alreadyDone: true });
+        expect(k.count(d)).toBe(1);
+      });
+    }
+
+    test("recorded as not happened: sent once, and Build finishes", async () => {
+      const d = await midBuild();
+      const id = cutOff(k.args(d), false);
+      const before = sentTimes(k.command);
+      say(id, "did-not-happen");
+      const runner = buildAgain([k.args(d)]);
+      const play = await goOn(runner);
+      expect([play.stage, play.stage === "verify" ? "" : play.statusMessage]).toEqual(["verify", ""]);
+      expect(runner.answers[0]).toMatchObject({ exitCode: 0 });
+      expect(runner.answers[0]!.json).not.toMatchObject({ alreadyDone: true });
+      expect(sentTimes(k.command)).toBeGreaterThan(before);
+      expect(k.count(d)).toBe(1);
+    });
+
+    test("nobody can tell: nothing starts and nothing is sent", async () => {
+      const d = await midBuild();
+      cutOff(k.args(d), true);
+      const before = readFileSync(ledgerPath(t.f, "acme"), "utf8");
+      const runner = buildAgain([k.args(d)]);
+      for (const opts of [{}, { freshBudget: true }]) expect(() => resetForRetry(t.f, P, undefined, opts)).toThrow("If you can't tell, leave it");
+      await advance(t.f, P, { runner });
+      expect(runner.runs).toBe(0);
+      expect(readFileSync(ledgerPath(t.f, "acme"), "utf8")).toBe(before);
+    });
+  });
+}
+
+describe("the same call, however it is written", () => {
+  const body = { name: "once", nodeType: "code", code: "def handler(context):\n    return {}\n" };
+  const turned = JSON.stringify({ code: body.code, nodeType: "code", name: "once" }, null, 2);
+  for (const [how, again] of [
+    ["its keys in another order and with spaces", (wf: string) => ["workflows", "nodes", "create", wf, "--input", turned]],
+    ["from a file, with a reason and a request id", (wf: string) => ["workflows", "nodes", "create", wf, "--intent", "again, 2026-12-27T18:00:00Z", "--input=build/once.json"]],
+  ] as const) {
+    test(how, async () => {
+      const d = await midBuild();
+      const id = cutOff(["workflows", "nodes", "create", d.wf, "--input", JSON.stringify(body)], true);
+      say(id, "happened");
+      const dir = join(playDir(t.f, P), "build");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "once.json"), JSON.stringify({ requestId: "req-2", ...JSON.parse(turned) }));
+      const runner = buildAgain([again(d.wf)]);
+      await goOn(runner);
+      expect(runner.answers[0]!.json).toMatchObject({ alreadyDone: true, nodeId: expect.stringMatching(/^nd_/) });
+    });
+  }
+
+  test("nothing of a call's content is in the ledger, in a message or in the play's state", async () => {
+    const d = await midBuild();
+    const id = cutOff(["workflows", "test-data", "add", d.wf, "--rows", '[{"inputs":{"domain":"secret-customer.com"},"label":"Quiet Label"}]'], true);
+    say(id, "happened");
+    const runner = buildAgain([["workflows", "test-data", "add", d.wf, "--rows", '[{"inputs":{"domain":"secret-customer.com"},"label":"Quiet Label"}]']]);
+    const play = await goOn(runner);
+    const started = readFileSync(ledgerPath(t.f, "acme"), "utf8").split("\n").find((l) => l.includes(id))!;
+    expect(JSON.parse(started).sent).toEqual({ key: expect.stringMatching(/^[0-9a-f]{16}$/), call: expect.stringMatching(/^[0-9a-f]{64}$/), left: [expect.stringMatching(/^[0-9a-f]{64}$/)] });
+    for (const text of [readFileSync(ledgerPath(t.f, "acme"), "utf8"), JSON.stringify(play), readFileSync(join(playDir(t.f, P), "events.jsonl"), "utf8")]) expect(text).not.toMatch(/secret-customer|Quiet Label/);
+  });
+});
+
+test("an edit counts as done until a later edit of the same step is known to have worked: one with no answer changes nothing", async () => {
+  const d = await midBuild();
+  const update = (step: string, description: string) => ["workflows", "nodes", "update", d.wf, step, "--input", JSON.stringify({ description })];
+  const first = cutOff(update(d.step, "once"), true);
+  say(first, "happened");
+  injectFault(t.f.root, { command: "workflows nodes update", kind: "timeout", times: 1 });
+  expect(clay(update(d.step, "two")).exitCode).toBe(81);
+  expect(clay(update(d.other, "three")).exitCode).toBe(0);
+  expect(clay(update(d.step, "once")).json).toMatchObject({ alreadyDone: true });
+  expect(clay(update(d.step, "four")).exitCode).toBe(0);
+  expect(clay(update(d.step, "once")).json).not.toMatchObject({ alreadyDone: true });
+});
+
+describe("Clay doesn't bear out that it happened", () => {
+  const CREATE = ["workflows", "create", "--name", "made once"];
+  const made = () => json(["workflows", "list"]).data.filter((x) => x.name === "made once").map((x) => x.id);
+  async function blocked(carriedOut: boolean, before?: () => void) {
+    await midBuild();
+    const id = cutOff(CREATE, carriedOut);
+    before?.();
+    say(id, "happened", "I think so");
+    const runner = buildAgain([CREATE]);
+    const play = await goOn(runner);
+    expect(play).toMatchObject({ stage: "build", status: "blocked" });
+    expect(runner.runs).toBe(0);
+    return { id, runner, play };
+  }
+
+  test("nothing of that name: Build doesn't start, and the person may take it back; then it is sent once", async () => {
+    const { id, runner, play } = await blocked(false);
+    expect(play.statusMessage).toContain('pat recorded on');
+    expect(play.statusMessage).toContain('("I think so")');
+    expect(play.statusMessage).toContain("but Clay now shows nothing of it, so nothing is sent again by itself");
+    expect(play.statusMessage).toContain(`gw client resolve-call acme ${id} did-not-happen`);
+    expect(nextStep(t.f, play)).toMatchObject({ action: "resolve_call", command: `gw client resolve-call acme ${id} "<happened or did-not-happen>"`, needsHuman: true });
+    expect(() => say(id, "happened")).toThrow("Name the one it made by its id");
+    expect(() => say(id, "happened", "it is wf_nope")).toThrow("Name the one it made by its id");
+    say(id, "did-not-happen");
+    // The first answer stays on record, and the second one counts.
+    const answers = readFileSync(ledgerPath(t.f, "acme"), "utf8").split("\n").filter((l) => l.includes('"resolved"')).map((l) => JSON.parse(l) as { outcome: string; clayShows?: string[] });
+    expect(answers).toMatchObject([{ outcome: "happened" }, { outcome: "did-not-happen", clayShows: [] }]);
+    expect((await goOn(runner)).stage).toBe("verify");
+    expect(made()).toHaveLength(1);
+  });
+
+  test("several of that name: the person names the one it made, and Build uses it", async () => {
+    const { id, runner, play } = await blocked(true, () => {
+      // Somebody made one of the same name in Clay.
+      clayx(CREATE, { ...build(), play: undefined } as ClayCallOptions);
+      const registry = join(t.f.root, "clients", "acme", "resources.json");
+      const { resources } = JSON.parse(readFileSync(registry, "utf8")) as { resources: { name: string }[] };
+      writeFileSync(registry, JSON.stringify({ resources: resources.filter((r) => r.name !== "made once") }));
+    });
+    const ids = made();
+    expect(ids).toHaveLength(2);
+    expect(play.statusMessage).toContain(`Clay now shows 2 that it could have made (${ids.join(", ")})`);
+    say(id, "happened", `It is ${ids[0]}`);
+    expect((await goOn(runner)).stage).toBe("verify");
+    expect(runner.answers[0]!.json).toMatchObject({ alreadyDone: true, id: ids[0] });
+    expect(made()).toEqual(ids);
+  });
+
+  test("a read of Clay that fails starts nothing and opens no second answer", async () => {
+    await midBuild();
+    const id = cutOff(CREATE, false);
+    say(id, "happened");
+    const runner = buildAgain([CREATE]);
+    injectFault(t.f.root, { command: "workflows list", kind: "error", exitCode: 5, code: "network_error", times: 2 });
+    const play = await goOn(runner);
+    expect(play).toMatchObject({ stage: "build", status: "blocked" });
+    expect(play.statusMessage).toContain("Greenware couldn't look it up");
+    expect(play.statusMessage).not.toContain("resolve-call");
+    expect(() => say(id, "did-not-happen")).toThrow("couldn't read in Clay whether that still holds");
+    expect(runner.runs).toBe(0);
+    // Clay answers again: now it says what it shows.
+    expect((await goOn(runner)).statusMessage).toContain("Clay now shows nothing of it");
+  });
+
+  test("an answer Clay bears out is final, and so is one nothing in Clay speaks to", async () => {
+    const d = await midBuild();
+    const id = cutOff(CREATE, true);
+    say(id, "happened");
+    expect(() => say(id, "did-not-happen")).toThrow(/Clay shows it: wf_\w+\. That answer is final/);
+    const edit = cutOff(["workflows", "nodes", "update", d.wf, d.step, "--input", '{"description":"once"}'], false);
+    say(edit, "happened");
+    expect(() => say(edit, "did-not-happen")).toThrow("make it in Clay yourself, then gw retry acme/p-01");
+  });
+
+  test("a step that isn't there: taken back and sent once", async () => {
+    const d = await midBuild();
+    const step = KINDS["a step"]!;
+    const id = cutOff(step.args(d), false);
+    say(id, "happened");
+    const runner = buildAgain([step.args(d)]);
+    expect((await goOn(runner)).statusMessage).toContain("Clay now shows nothing of it");
+    say(id, "did-not-happen");
+    expect((await goOn(runner)).stage).toBe("verify");
+    expect(step.count(d)).toBe(1);
+  });
+});
+
+test("the reviewer's case, to done: the workflow the person found is the one that is built, tested and published", async () => {
+  await midBuild();
+  const CREATE = ["workflows", "create", "--name", "Closed-won lookalikes"];
+  const id = cutOff(CREATE, true);
+  const [wf] = json(["workflows", "list"]).data.filter((x) => x.name === "Closed-won lookalikes").map((x) => x.id);
+  say(id, "happened", `It is ${wf} in Clay`);
+  expect(renderStagePrompt(t.f, { ...loadPlay(t.f, P), stage: "build" }, "build", [])).toContain(`Their note: "It is ${wf} in Clay"`);
+  const runner = new ScriptedRunner("lookalikes");
+  const play = await goOn(runner, undefined, 20);
+  expect(play).toMatchObject({ status: "gate", stage: "gate_b" });
+  expect(renderStagePrompt(t.f, { ...play, stage: "build" }, "build", [])).toContain(`it was carried out: use ${wf}`);
+  decideShown(t.f, P, { gate: "B", decision: "approved", ackNoStandards: true, acceptUnverified: "The twin has no holdout data" });
+  expect(await advance(t.f, P, { runner })).toMatchObject({ status: "done" });
+  expect(json(["workflows", "list"]).data.filter((x) => x.name === "Closed-won lookalikes")).toHaveLength(1);
+  expect(JSON.parse(readFileSync(join(playDir(t.f, P), "published.json"), "utf8"))).toMatchObject({ workflowId: wf });
+  expect(sentTimes("workflows publish")).toBe(1);
+});
+
+describe("a test Build runs on one step", () => {
+  const stepTest = (d: Draft) => ["workflows", "nodes", "test", d.wf, d.step, "--inputs", "{}"];
+
+  test("the approval of a held one, recorded as happened, is given once", async () => {
+    const d = await midBuild();
+    injectFault(t.f.root, { command: "workflows nodes test", kind: "approval_required", times: 1 });
+    const request = /aar_\w+/.exec(clay(stepTest(d)).stderr)![0];
+    const id = cutOff(["approvals", "approve", request], true);
+    say(id, "happened");
+    const before = sentTimes("approvals approve");
+    const runner = buildAgain([["approvals", "approve", request]]);
+    await goOn(runner);
+    // gw reads the request first, and Clay says that it is approved.
+    expect(runner.answers[0]!.stderr).toContain(`approval request ${request} is already approved`);
+    expect(sentTimes("approvals approve")).toBe(before);
+  });
+
+  test("recorded as happened: no other test goes out before gw has read its runs in Clay", async () => {
+    const d = await midBuild();
+    const id = cutOff(stepTest(d), true);
+    say(id, "happened");
+    const before = sentTimes("workflows nodes test");
+    injectFault(t.f.root, { command: "workflows runs list", kind: "error", exitCode: 5, code: "network_error", times: 50 });
+    const refused = clay(stepTest(d));
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.stderr).toContain("budget_unverifiable");
+    expect(sentTimes("workflows nodes test")).toBe(before);
+    clearFaults(t.f.root);
+    // It reads them now, and holds the next test until Clay had time to list the first one's runs.
+    expect(clay(stepTest(d)).stderr).toContain("Clay can take a while to list them; nothing new starts until then");
+    expect(sentTimes("workflows nodes test")).toBe(before);
+  });
+});
+
+test("a create whose name is only in its body is known again by the whole call", async () => {
+  const d = await midBuild();
+  const args = ["workflows", "create", "--input", '{"name":"made once"}'];
+  const id = cutOff(args, false);
+  const [wf] = [d.wf];
+  say(id, "happened", `It is ${wf}`);
+  expect(clay(args).json ?? clay(args).stderr).toBeDefined();
+  const before = sentTimes("workflows create");
+  clay(args);
+  expect(sentTimes("workflows create")).toBe(before);
+});

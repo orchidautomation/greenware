@@ -29,6 +29,7 @@ import { readClayVersion } from "./catalog.ts";
 import { clayBin } from "./bin.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
 import { addPendingResource, addResource, dropPendingResource, type FactoryResource, loadResources, markResourceRetired, pendingResource, type ResourceKind, workflowScope } from "./resources.ts";
+import { answerShape, type CallPart, callName, type ClayReads, isRegistered, lookFor, madeBy, recordedBefore, recordedBy, sentCall, settledAs } from "./said.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, signalEventCommand } from "./triggers.ts";
 import { cachedSnapshots, type HeldTest, RUNS, testRefusal } from "../core/test-guard.ts";
 import { type DraftHold, holdDrafts, SETTLE_S } from "../core/draft-lock.ts";
@@ -654,6 +655,53 @@ function inputMacs(o: ClayCallOptions, args: string[], classified: Classified): 
   return macs.length ? { inputMacs: Object.fromEntries(macs) } : {};
 }
 
+/** The stages whose agent changes Clay, and may send the same change again when it starts over. */
+const AGENT_WRITES = new Set<string>(["build", "verify"]);
+/** A call as it goes to Clay, its files read, for comparing it with an earlier one (said.ts). */
+const sending = (args: string[], stdin: string | undefined, { path }: Classified) =>
+  ({ path, parts: splitArgs(args, path.length) as CallPart[], stdin, isFile: (flag: string) => fileFlag(path.join(" "), flag) === "path" });
+
+/** Reads of Clay outside the ledger, for what a recorded call left there. Another client's workspace is never read. */
+export function clayReads(o: ClayCallOptions): ClayReads {
+  const json = (args: string[]) => {
+    if (workspaceSharedDenial(o, classify(args))) return undefined;
+    const r = exec(args, o);
+    const body = r.exitCode === 0 ? parseJson(r.stdout) : undefined;
+    const from = workspaceIdOf(body);
+    return from && o.client.clayWorkspaceId && from !== o.client.clayWorkspaceId ? undefined : body;
+  };
+  return { json, rows: (args) => allPages<Record<string, unknown>>((cursor) => json([...args, ...cursor])), owned: loadResources(o.factory, o.client) };
+}
+
+/**
+ * The answer to a call a person recorded as already done: Clay isn't asked again (ORCHID-761). A create gives back what the
+ * first one made. Null when nothing of the kind is on record, so the call goes out.
+ */
+function saidDone(o: ClayCallOptions, p: { runArgs: string[]; stdin?: string; classified: Classified }): { result: ClayCallResult; ids: string[] } | null {
+  if (!o.play || !AGENT_WRITES.has(o.stage) || inert(p.classified) || p.classified.cls === "sizing" || (p.classified.cls === "spend" && p.classified.path[0] !== "approvals")) return null;
+  const play = loadPlay(o.factory, o.play);
+  const before = recordedBefore(o.factory, play, sending(p.runArgs, p.stdin, p.classified), (args, n) => splitArgs(args, n) as CallPart[]);
+  if (!before) return null;
+  const { call } = before;
+  const name = callName(call);
+  const refuse = (why: string) => ({
+    result: denial(o, p.classified, EXIT_DENIED, "recorded_call_unsettled", `${recordedBy(call)} (\`${name}\`), and ${why}; nothing was sent`, {
+      retryable: false, hint: "do not send it another way. Stop and record it as a blocker: a person looks in Clay, and gw retry then settles it before the stage starts",
+    }), ids: [],
+  });
+  if (before.state === "unsure") return refuse("Greenware can't tell this call from that one");
+  let ids = settledAs(play, call)?.ids ?? [];
+  if (isRegistered(call) && !ids.length) {
+    const s = lookFor(o.factory, call, clayReads(o));
+    if (s.state !== "seen") return refuse(s.state === "unread" ? `Greenware couldn't look it up: ${s.why}` : "Clay doesn't show one result that is certainly its own");
+    ids = s.ids;
+    addResource(o.factory, o.client, madeBy(call, ids[0]!, loadResources(o.factory, o.client)));
+  }
+  const message = `Already done: ${recordedBy(call)}. Nothing was sent. ${before.changed ? "This call asks for other settings than that one: read what is there and update it." : ids.length ? "Use what is there." : "Read the draft for what it made or changed."}`;
+  const json = { ...answerShape(call, ids, () => clayReads(o)), alreadyDone: true, message, ...(call.resolution.note ? { note: call.resolution.note } : {}) };
+  return { result: { exitCode: 0, stdout: `${JSON.stringify(json)}\n`, stderr: "", json, classified: p.classified }, ids };
+}
+
 /** Help and reads change nothing in Clay and spend nothing, so they need no write-ahead line. */
 function inert(classified: Classified): boolean {
   return classified.help || classified.cls === "read";
@@ -667,7 +715,7 @@ const START_GRACE_MS = 60_000;
  * `started` line, so a `gw` killed, crashed or timed out mid-call still leaves a record. The call's own line
  * carries the same callId; readers (src/core/ledger.ts) report a started line without one as interrupted.
  */
-function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, human?: HumanTestData, starts?: SpendStart, buildTest = false, recordIds?: number[]): string {
+function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, human?: HumanTestData, starts?: SpendStart, buildTest = false, recordIds?: number[], sent?: { runArgs: string[]; stdin?: string }): string {
   const callId = randomUUID();
   const ts = Date.now();
   const timeoutMs = o.timeoutMs ?? commandTimeoutMs(args);
@@ -686,6 +734,7 @@ function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, 
     ...(starts ? { starts } : {}),
     ...(buildTest ? { buildTest } : {}),
     ...(recordIds ? { rowsChecked: true } : {}),
+    ...(sent && o.play && AGENT_WRITES.has(o.stage) ? sentCall(o.factory.root, callId, sending(sent.runArgs, sent.stdin, classified)) : {}),
     pid: process.pid,
     host: hostName(),
     ...identityFields(),
@@ -2882,12 +2931,19 @@ function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): Cl
 
 /** Sends a call that passed every guard, and records what came of it. */
 function send(args: string[], o: ClayCallOptions, human: HumanTestData | undefined, p: Exclude<Prepared, { denied: unknown }>): ClayCallResult {
+  const done = human ? null : saidDone(o, p);
+  if (done) {
+    // Rows an agent typed stay an agent's, however gw came to know their ids.
+    const rows = p.classified.path.join(" ") === "workflows test-data add" && done.result.exitCode === 0 ? { rowsChecked: true as const, agentRows: done.ids } : undefined;
+    record(o, args, done.result, human, undefined, undefined, rows);
+    return done.result;
+  }
   const adopted = adoptPendingCreate(o, args, p.classified);
   if (adopted) {
     record(o, args, adopted, human);
     return adopted;
   }
-  const callId = inert(p.classified) ? undefined : writeAhead(o, args, p.classified, human, p.starts, p.buildTest, p.recordIds);
+  const callId = inert(p.classified) ? undefined : writeAhead(o, args, p.classified, human, p.starts, p.buildTest, p.recordIds, p);
   const command = p.classified.path.join(" ");
   const watched = !!o.play && !p.classified.help && command === "workflows runs get";
   const asked = Date.now();

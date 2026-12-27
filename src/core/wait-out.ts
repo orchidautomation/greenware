@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { classify } from "../clay/classes.ts";
+import { callName, recordedBy, uncompared } from "../clay/said.ts";
 import { ClayUnavailableError, definitelyNotAccepted, readsBackFirst, startsRuns } from "../clay/clayx.ts";
 import { couldMake } from "./could-make.ts";
 import { loginExpired } from "./cuts.ts";
@@ -336,7 +337,7 @@ interface OpenItem {
   code: string | null;
 }
 
-const UNSURE = "If you can't tell, leave it: the play waits, and nothing is sent";
+export const UNSURE = "If you can't tell, leave it: the play waits, and nothing is sent";
 
 /** A short word for one thing to look at: another call, or another run, has another. */
 const codeFor = (play: PlayState, about: unknown): string => createHash("sha256").update(JSON.stringify([refString(play), play.stage, about])).digest("hex").slice(0, 6);
@@ -459,8 +460,25 @@ export function afterDeath(f: Factory, closed: PlayState, from: LedgerMark | und
   return counted;
 }
 
-/** What the last run of a play's stage left open in Clay. */
-export const leftOpen = (f: Factory, play: PlayState): OpenItem | null => unsettled(f, play, workBegan(f, play), true);
+/** A call recorded as done that gw can't tell from a new one. It keeps no other from being looked at first. */
+function untold(f: Factory, play: PlayState): OpenItem | null {
+  const calls = uncompared(f, play);
+  if (!calls.length) return null;
+  const code = codeFor(play, calls.map((c) => c.callId));
+  const title = stageDef(play.stage, play.deliverable).title;
+  return { why: `${calls.map((c) => `${recordedBy(c)} (\`${callName(c)}\`)`).join("; ")}. ${CANT_TELL} ${calls.length === 1 ? "it" : "them"} from a new call, because an older gw or one with another factory secret sent ${calls.length === 1 ? "it" : "them"}. Nothing is sent again by itself. Look in Clay for what was made and remove it there, since ${title} makes it again, then gw retry ${refString(play)} --looked ${code}. ${UNSURE}`, record: null, code };
+}
+const CANT_TELL = "Greenware can't tell";
+
+/** What the last run of a play's stage left open in Clay. `onlySaid`: only what a person recorded and gw can't compare. */
+export const leftOpen = (f: Factory, play: PlayState, onlySaid = false): OpenItem | null => (onlySaid ? null : unsettled(f, play, workBegan(f, play), true)) ?? untold(f, play);
+
+/** The person gave the code for calls gw can't compare: they removed what those made, so the stage may send them again. */
+export function clearUntold(f: Factory, play: PlayState): PlayState {
+  if (unsettled(f, play, workBegan(f, play), true)) return play; // the code was for that
+  const calls = uncompared(f, play);
+  return calls.length ? savePlay(f, { ...play, said: { ...play.said, ...Object.fromEntries(calls.map((c) => [c.callId, { how: "cleared" as const, at: c.resolution.ts, ids: [] }])) } }) : play;
+}
 
 /**
  * A play about to go on from a run that was cut short, whoever ended it (a forced stop, Ctrl-C, a kill): blocked when that
@@ -473,7 +491,7 @@ export function blockedIfOpen(f: Factory, play: PlayState): PlayState {
   return open ? setStatus(f, play, "blocked", `${stageDef(play.stage, play.deliverable).title} was cut off (${why}), and ${open.why}`) : play;
 }
 
-const LOOK = /` may or may not have reached Clay, | Clay holds the publish for approval, |Greenware can't tell which Clay calls it made, /;
+const LOOK = /` may or may not have reached Clay, | Clay holds the publish for approval, |Greenware can't tell which Clay calls it made, |Greenware can't tell (?:it|them) from a new call, /;
 /** Whether a play was stopped on something to look at in Clay. Once refuseWhileOpen lets it pass, `gw retry` starts it, as it does from the block itself. */
 export const stoppedToLook = (play: PlayState): boolean => play.status === "stopped" && LOOK.test(play.statusMessage ?? "");
 /** What a play that says "look in Clay" still waits for: null once it is recorded, and for a play that never said it. */

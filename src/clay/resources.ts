@@ -36,6 +36,8 @@ export interface FactoryResource {
    * back by exact name and adopts it (replacing this entry) or drops the entry.
    */
   pending?: true;
+  /** The call that made it, when gw never saw the answer and a person recorded that it happened (said.ts). */
+  fromCall?: string;
   /** Set once the resource was archived, hidden, paused or deleted (or Clay no longer has it): retire skips it. */
   retiredAt?: string;
 }
