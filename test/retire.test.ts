@@ -9,8 +9,8 @@ import { loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { acquireLease } from "../src/core/lease.ts";
-import { createPlay, playDir, readEvents, refString, setStatus } from "../src/core/play.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { createPlay, loadPlay, playDir, readEvents, refString, savePlay, setStatus } from "../src/core/play.ts";
+import { decideConfirmed, factoryAtGateA, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -134,8 +134,38 @@ test("a live play without its setup.json stops a neighbour's cleanup, which coul
   writeFileSync(record, was);
   expect(ownedResources(f, play).find(({ resource: r }) => r.id === "fld_reused")?.keep).toContain("used by another play (acme/other)");
   rmSync(record);
+  setStatus(f, other, "stopped"); // stopped, but it still runs in Clay
+  expect(() => ownedResources(f, play)).toThrow(says);
   setStatus(f, other, "retired");
   expect(() => ownedResources(f, play)).not.toThrow();
+});
+
+test("so does a play in flight past Gate A, until it is stopped, or Gate A has written the file again (ORCHID-787)", async () => {
+  t = await factoryAtGateA();
+  const f = t.f;
+  const flying = { client: "acme", id: "p-01" };
+  const approve = () => decideConfirmed(f, flying, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
+  const watch = createPlay(f, "acme", "watch companies", { id: "watch" });
+  setStatus(f, watch, "stopped");
+  addResource(f, loadClient(f, "acme"), { kind: "audience", id: "aud_watch", name: "[GREENWARE] Watch", stage: "gate_a", play: "acme/watch", createdAt: "2026-01-01", entityType: "companies" });
+  const cleanup = () => ownedResources(f, watch);
+  const record = join(playDir(f, flying), "setup.json");
+  // At Gate A for the first time, or only ever rejected there, it has made and chosen nothing.
+  expect(cleanup).not.toThrow();
+  approve();
+  expect(cleanup).not.toThrow();
+  rmSync(record);
+  const says = "acme/p-01 is past Gate A and has no setup.json, so gw can't tell which of acme/watch's audiences and fields it uses: restore plays/acme/p-01/setup.json from git, then run this again. Without a copy, a person has Gate A write it again";
+  for (const confirm of [false, true]) expect(() => retirePlay(f, watch, confirm)).toThrow(says);
+  // The ways on, with no copy of the file: stop it, or approve Gate A again.
+  const at = loadPlay(f, flying);
+  setStatus(f, at, "stopped");
+  expect(cleanup).not.toThrow();
+  savePlay(f, { ...at, stage: "gate_a", status: "gate" });
+  expect(cleanup).toThrow(says);
+  approve();
+  expect(existsSync(record)).toBe(true);
+  expect(cleanup).not.toThrow();
 });
 
 test("published or unknown publication status blocks every cleanup write; no substitute delete", () => {

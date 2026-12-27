@@ -2,8 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { isSharedLedgerField } from "../core/field-budget.ts";
-import { livePlays } from "../core/live-plays.ts";
-import { playDir, playDirs, type PlayRef, refString } from "../core/play.ts";
+import { loadApproval } from "../core/gates.ts";
+import { livePlay } from "../core/live-plays.ts";
+import { listPlays, playDir, playDirs, type PlayRef, readEvents, refString } from "../core/play.ts";
 import { loadSetup } from "../core/setup.ts";
 import { recipeAudienceKeep } from "../core/audience-recipes.ts";
 import { resourcesNow, saidAgainst } from "./answers.ts";
@@ -68,20 +69,35 @@ export function ownedResources(f: Factory, ref: PlayRef, also: FactoryResource[]
       : r.kind === "audience" ? recipeAudienceKeep(f, ref.client, r.id, ref) : null;
     return { resource: r, keep };
   });
-  const unknown = owned.some(({ resource: r, keep }) => !keep && !r.retiredAt && (r.kind === "audience" || r.kind === "field")) ? liveWithoutSetup(f, ref) : null;
+  const unknown = owned.some(({ resource: r, keep }) => !keep && !r.retiredAt && (r.kind === "audience" || r.kind === "field")) ? withoutSetup(f, ref) : null;
   if (unknown) {
+    const { name, live } = unknown;
     throw new FactoryError(
-      `${unknown} is live and has no setup.json, so gw can't tell which of ${refString(ref)}'s audiences and fields it uses: restore plays/${unknown}/setup.json from git, then run this again. Without a copy, look in Clay which audiences and fields ${unknown} uses before you archive or hide any there yourself.`,
+      `${name} ${live ? "is live" : "is past Gate A"} and has no setup.json, so gw can't tell which of ${refString(ref)}'s audiences and fields it uses: restore plays/${name}/setup.json from git, then run this again. Without a copy, ${
+        live ? `look in Clay which audiences and fields ${name} uses before you archive or hide any there yourself`
+          : `a person has Gate A write it again (the steps are under "setup.json isn't valid JSON" at https://docs.greenware.sh/reference/troubleshooting) or, if ${name} isn't going on, stops it: gw stop ${name} --comment "<why>"`
+      }.`,
     );
   }
   return owned;
 }
 
-/** Another live workflow play of the client whose record of what it uses is gone. One Gate A never wrote has nothing live. */
-function liveWithoutSetup(f: Factory, ref: PlayRef): string | null {
-  const found = livePlays(f, ref.client).find(({ play }) => play.id !== ref.id && play.deliverable === "workflow" && play.status !== "retired" && !existsSync(join(playDir(f, play), "setup.json")));
-  return found?.ref ?? null;
+/**
+ * Another workflow play of the client that uses things in Clay, and whose record of what is gone: one that is live, or one
+ * in flight whose Gate A was approved. One a person stopped uses nothing until it goes on; a live one runs whatever its status.
+ */
+function withoutSetup(f: Factory, ref: PlayRef): { name: string; live: boolean } | null {
+  for (const play of listPlays(f, ref.client)) {
+    if (play.id === ref.id || play.deliverable !== "workflow" || play.status === "retired" || existsSync(join(playDir(f, play), "setup.json"))) continue;
+    const live = livePlay(f, play) !== null;
+    if (live || (play.status !== "stopped" && gateAWasApproved(f, play))) return { name: refString(play), live };
+  }
+  return null;
 }
+
+/** By its history or, when that is gone, its signed record: a play Gate A only ever rejected has made nothing. */
+const gateAWasApproved = (f: Factory, play: PlayRef): boolean =>
+  loadApproval(f, play, "A")?.decision === "approved" || readEvents(f, play).some((e) => e.type === "gate.decided" && e.data.gate === "A" && e.data.decision === "approved");
 
 /** Whose a target is: this play's, another play's (`play` names it), or nobody's the factory knows. */
 function ownership(f: Factory, ref: PlayRef, kind: TargetKind, id: string): { state: "mine" | "other" | "unowned"; play?: string } {
