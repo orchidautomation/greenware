@@ -224,8 +224,10 @@ export interface SheetChange {
 interface PageSection {
   id: string;
   hash: string;
-  facts: Array<Pick<SheetFact, "key" | "says" | "state" | "words">>;
+  /** `ask`: the question, or the fingerprint a log keeps of it. */
+  facts: Array<Pick<SheetFact, "key" | "says" | "state" | "words"> & { ask?: SheetFact["ask"] | string }>;
 }
+const askMark = (ask: PageSection["facts"][number]["ask"]): string | undefined => (ask === undefined || typeof ask === "string" ? ask : sha256([canonical(ask)]));
 
 /** The facts that read differently now. A section that can't be read now is no change: the page shows it as a gap. */
 export function changesSince(before: readonly PageSection[], now: readonly SheetSection[]): SheetChange[] {
@@ -233,7 +235,7 @@ export function changesSince(before: readonly PageSection[], now: readonly Sheet
     const was = before.find((x) => x.id === s.id);
     if (was?.hash === s.hash) return [];
     const old = new Map(was?.facts.map((x) => [x.key, x]) ?? []);
-    const changed = s.facts.filter((x) => old.get(x.key)?.says !== x.says || old.get(x.key)?.words !== x.words || (x.state === "gap") !== (old.get(x.key)?.state === "gap") || (x.ask && old.has(x.key)));
+    const changed = s.facts.filter((x) => old.get(x.key)?.says !== x.says || old.get(x.key)?.words !== x.words || (x.state === "gap") !== (old.get(x.key)?.state === "gap") || (x.ask && old.has(x.key) && askMark(x.ask) !== askMark(old.get(x.key)!.ask)));
     return [
       ...changed.map((x) => ({ key: `${s.id}.${x.key}`, before: old.get(x.key)?.says ?? null, after: x.says })),
       ...[...old.values()].filter((x) => !s.facts.some((y) => y.key === x.key)).map((x) => ({ key: `${s.id}.${x.key}`, before: x.says, after: null })),
@@ -246,9 +248,9 @@ const NOT_IN_GIT = "kept in the client's own files, out of git";
 
 /** The section as a file that is committed keeps it. A private part's lines are fingerprints under the factory's key: enough to tell a change, and nothing to read. */
 function logged(f: Factory, s: SheetSection, parts: readonly ClientPart[]): SheetApproval["sections"][number] {
-  const facts = s.facts.map(({ key, says, state, words, against }) => ({ key, says, state, ...(words ? { words } : {}), ...(against ? { against } : {}) }));
+  const facts = s.facts.map(({ key, says, state, words, ask, against }) => ({ key, says, state, ...(words ? { words } : {}), ...(ask ? { ask: askMark(ask)! } : {}), ...(against ? { against } : {}) }));
   if (!parts.some((p) => p.id === s.id && p.private)) return { id: s.id, title: s.title, hash: s.hash, facts };
-  return { id: s.id, title: s.title, hash: fingerprintOf(f.root, s.hash), facts: facts.map((x) => ({ key: x.key, says: NOT_IN_GIT, state: x.state, words: fingerprintOf(f.root, x.says) })) };
+  return { id: s.id, title: s.title, hash: fingerprintOf(f.root, s.hash), facts: facts.map((x) => ({ key: x.key, says: NOT_IN_GIT, state: x.state, words: fingerprintOf(f.root, x.says), ...(x.ask ? { ask: fingerprintOf(f.root, x.ask) } : {}) })) };
 }
 
 /** What reads differently from what was approved, in the words of now. */

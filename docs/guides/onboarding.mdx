@@ -221,6 +221,15 @@ next: gw client approve acme --expect 7c855c9b5656
 - What gw counted that speaks against a line is always under it, also after you approved it: `off for 12 of 40 companies with a closed-won deal` under a customer field, or `of 5 "Rejected" deals, 5 marked won` under closed-lost. A play that keeps customers out by that field reaches those 12.
 - A **gap** is something nobody could read or tell. Here the deal type holds Salesforce ids, which don't say what they mean. It counts as nothing, and doesn't hold up the rest. If you know the answer, give it with `--correct`. If Clay couldn't be read, the page is read again the next time you open it. Approving while a rule is not set says so, because plays then leave nobody out by it.
 
+In a terminal, `gw start` and the Herdr popup, the page stops at each screenful, because your yes covers all of it. Press Enter for more, or `n` to stop. The approve command, or the question that takes your yes, only comes after the last line. Beside it gw repeats what you leave open:
+
+```txt
+12 questions still open. What 12 owners own stays held until you say who they
+are.
+```
+
+In `gw start` and the popup you can type a correction at any of those stops; it is taken once you have read to the end. An agent, a pipe or a file gets the whole page at once.
+
 Fix lines and approve in one command. Name each line by its key:
 
 ```bash
@@ -255,11 +264,24 @@ The code ties your yes to the page you read, counts included, and nothing is sav
   fields.open_deal
     was: An open deal means the deal field "Stage" is "Demo" or "Legal".
     now: An open deal means the deal field "Stage" is "Demo".
-    Every deal at "Legal" (5) has been won since a person approved that stage as
-       open. Does it count as closed-won now?
+    asked: approved as open, and every deal there has since been won:
+           "Legal" (5)
+    Every deal at "Legal" (5) has been won since a person approved that stage
+       as open. Does it count as closed-won now?
     1. As closed-won (recommended)
     2. Still as open
 ```
+
+A line nobody has confirmed says how sure it is, and why: `guess`, `asked`, `gap`, or `known` when every record agrees. A new deal owner, for example, is a guess until you say yes to it:
+
+```txt
+  reps.005SIM000000002AAA
+    was: nothing
+    now: 005SIM000000002AAA is Sam Idris, sam@acme.example, active
+    guess: Clay's users; 2 won and 1 open deal
+```
+
+A line without one of those words was confirmed by a person, for example with `gw client reps`.
 
 A client you onboarded before the sheet existed keeps working; its next refresh or idea mentions the page once.
 

@@ -239,8 +239,9 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     }
     if (unresearched || proposedStandards(f, cid).length) {
       const { reviewSheet } = await import("./client-sheet.ts");
+      const { terminalSize } = await import("./read-to-end.ts");
       log("");
-      if (!(await reviewSheet(f, cid, (q) => r.question(`  ${q}`), log))) return finish(log, `gw client sheet ${cid}`, cid);
+      if (!(await reviewSheet(f, cid, (q) => r.question(`  ${q}`), log, undefined, deps.asker ? undefined : terminalSize))) return finish(log, `gw client sheet ${cid}`, cid);
     } else {
       const { unapprovedLine } = await import("./client-sheet.ts");
       const line = unapprovedLine(f, cid);

@@ -2584,6 +2584,10 @@ The [client sheet](/guides/onboarding#4-read-the-client-sheet-and-approve-it) as
 
 The page couldn't read the client's fields. Run the `gw client login <client>` it names, then open the page again with `gw client sheet <client>`. "couldn't read how many companies …" is one count that failed: the next `gw client sheet` tries it again. What you approved earlier stands in both cases.
 
+### "You stopped before the end of the page"
+
+A yes to the [client sheet](/guides/onboarding#4-read-the-client-sheet-and-approve-it) covers every line, so its code is only shown after the last one. Open the page again with `gw client sheet <client>` and press Enter to the end. What you had typed is in the command gw prints: put the code where it says `<code>`. "This window is too small to show what a yes covers" means there is no room to read: make the window at least 7 rows high.
+
 ### Setup says "Kept, but nothing can be approved yet"
 
 Before a yes, setup works out what your correction would save on a copy of the client's folder. It can't make that copy when `client.yaml` keeps the client's Clay login loose among its other files (`clayConfigHome`), because a login is never copied. Your correction is kept, and Enter approves nothing meanwhile. Give the login a folder of its own, such as `.clay`, sign in again, and press Enter to try again. `drop` leaves the correction out, and `n` stops and prints it in a command to run later.

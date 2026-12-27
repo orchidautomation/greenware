@@ -1990,6 +1990,28 @@ function branchChange(sub: string, cid: string, p: Parsed): { slug: string; titl
 }
 
 /**
+ * Print what a yes covers, ending with the command that says it. At a terminal it stops at each screenful, and that
+ * command only comes once the end was shown. `send`: the corrections typed, for somebody who stops before it.
+ */
+async function printToEnd(client: string, lines: readonly string[], send: string | null = null): Promise<void> {
+  const { terminalSize } = await import("./read-to-end.ts");
+  if (!process.stdin.isTTY || terminalSize().rows === null) {
+    for (const line of lines) console.log(line);
+    return;
+  }
+  const { readThrough, unreadLines } = await import("./client-sheet.ts");
+  const { nextCommand } = await import("./format.ts");
+  const { ttyAsker } = await import("./tty.ts");
+  const asker = ttyAsker();
+  try {
+    const end = await readThrough(lines, { ask: (q) => asker.question(q), print: (row) => console.log(row), size: terminalSize });
+    if (end) for (const line of [...unreadLines(end, send), nextCommand(`gw client sheet ${client}`)]) console.log(line);
+  } finally {
+    asker.close();
+  }
+}
+
+/**
  * After `gw client refresh` re-read the workspace: what a person approved and now reads differently, and only that. A
  * client set up before the sheet existed is told about it once.
  */
@@ -2010,24 +2032,26 @@ async function sheetSince(f: Factory, cid: string): Promise<void> {
     }
     return;
   }
-  const { changeLines, sinceLines, yesCommand } = await import("./client-sheet.ts");
+  const { changeLines, openLine, sinceLines, yesCommand } = await import("./client-sheet.ts");
   for (const g of unread) console.log(dim(wrapHanging(`${g.title}: ${g.why}. What was approved stands.`, termWidth()).join("\n")));
   if (!changes?.length && !grown.length) {
     console.log(wrapHanging(`Nothing changed on the client's sheet since ${sheet.approved!.by} approved it on ${sheet.approved!.at.slice(0, 10)}.`, termWidth()).join("\n"));
     return;
   }
   recordShown(f, sheet);
+  const out: string[] = [];
   if (changes?.length) {
-    console.log(`${changes.length} ${changes.length === 1 ? "line" : "lines"} of the client's sheet changed since ${sheet.approved!.by} approved it:`);
-    for (const line of sinceLines(sheet, changes)) console.log(line);
+    out.push(`${changes.length} ${changes.length === 1 ? "line" : "lines"} of the client's sheet changed since ${sheet.approved!.by} approved it:`);
+    for (const line of sinceLines(sheet, changes)) out.push(line);
   }
   if (grown.length) {
-    console.log(wrapHanging(`More records speak against ${grown.length} ${grown.length === 1 ? "line" : "lines"} than when ${sheet.approved!.by} approved ${grown.length === 1 ? "it" : "them"}. Plays go on using ${grown.length === 1 ? "it" : "them"}:`, termWidth()).join("\n"));
-    for (const line of changeLines(grown)) console.log(line);
+    out.push(wrapHanging(`More records speak against ${grown.length} ${grown.length === 1 ? "line" : "lines"} than when ${sheet.approved!.by} approved ${grown.length === 1 ? "it" : "them"}. Plays go on using ${grown.length === 1 ? "it" : "them"}:`, termWidth()).join("\n"));
+    for (const line of changeLines(grown)) out.push(line);
   }
-  console.log(dim(`Other counts that moved aren't listed: gw client sheet ${cid} --all`));
-  console.log(dim(`To fix one while approving, add --correct "${(changes?.[0] ?? grown[0])!.key}=<what is right>"`));
-  console.log(nextCommand(yesCommand(sheet)));
+  out.push(dim(`Other counts that moved aren't listed: gw client sheet ${cid} --all`));
+  out.push(dim(`To fix one while approving, add --correct "${(changes?.[0] ?? grown[0])!.key}=<what is right>"`));
+  out.push(...openLine(sheet), nextCommand(yesCommand(sheet)));
+  await printToEnd(cid, out);
 }
 
 async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof needFor>, io: Io, onBranch = false): Promise<number> {
@@ -2162,7 +2186,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     await researchClient(f, cid, { domain: p.str("domain"), model: p.str("model"), skipFunctions: p.bool("skip-functions") });
     const { sheetLines, showSheet } = await import("./client-sheet.ts");
     console.log("");
-    for (const line of sheetLines(await showSheet(f, cid, { again: true }))) console.log(line);
+    await printToEnd(cid, sheetLines(await showSheet(f, cid, { again: true })));
     return 0;
   }
   if (sub === "login") {
@@ -2292,7 +2316,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const sheet = await showSheet(f, cid);
     // `approve` is always there: correcting an approved page takes its code as well.
     if (io.json) io.emit({ ...sheet, approve: yesCommand(sheet), next: sheet.approved?.current ? null : yesCommand(sheet) });
-    else for (const line of sheetLines(sheet, termWidth(), p.bool("all"))) console.log(line);
+    else await printToEnd(cid, sheetLines(sheet, termWidth(), p.bool("all")));
     return 0;
   }
   if (sub === "approve") {
@@ -2309,9 +2333,11 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     // The saved correction is committed on its own branch, so the page read with it can only be approved from there.
     if (onBranch && done.outcome.kind === "reread") done.next = `git switch ${(await import("../core/git-branch.ts")).branchNow(f.root)} && ${done.next}`;
     if (io.json) io.emit({ ...done.outcome, next: done.next });
+    else if (ok) for (const line of [...done.lines, nextCommand(done.next)]) console.log(line);
     else {
-      for (const line of done.lines) console.log(line);
-      console.log(nextCommand(done.next));
+      const o = done.outcome;
+      const words = o.kind === "reread" ? o.kept : o.kind === "read" ? o.corrections : corrections;
+      await printToEnd(cid, [...done.lines, nextCommand(done.next)], words.length ? approveCommand(cid, "<code>", words, vouched?.notASecret, onBranch) : null);
     }
     return ok ? 0 : 1;
   }
