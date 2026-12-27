@@ -11,7 +11,7 @@ import { type CutCount, emptyCuts, expectsNone } from "../src/core/cuts.ts";
 import { decide } from "../src/core/decisions.ts";
 import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, loadClient } from "../src/core/factory.ts";
-import { AUDIENCE_CHANGES, askLines, gateAList, previewAudienceChanges, rulingsFor } from "../src/core/gate-asks.ts";
+import { askLines, audienceChangesPath, gateAList, previewAudienceChanges, rulingsFor } from "../src/core/gate-asks.ts";
 import { renderDecisions } from "../src/core/gate-decisions.ts";
 import { applyAutoApprove, decideGate, gateAArtifactProblem, gateACommand, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -264,7 +264,7 @@ test("a changed plan has a new list: the audience change read for the old one is
   const { ref } = await everything();
   const kinds = () => gateAList(t.f, loadPlay(t.f, ref)).asks.map((a) => a.kind);
   expect(kinds()).toContain("audience");
-  const file = join(playDir(t.f, ref), AUDIENCE_CHANGES);
+  const file = audienceChangesPath(t.f, ref);
   const signed = readFileSync(file, "utf8");
   writeFileSync(file, signed.replace("reviewed 2 records", "reviewed 1 records"));
   expect(kinds()).not.toContain("audience");

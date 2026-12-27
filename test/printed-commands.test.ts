@@ -83,13 +83,16 @@ test("the approval a refusal prints keeps every flag gw approve takes, one added
     const shared = flagNames(SPECS.reject!).filter((name) => typed.some(([x]) => x === name));
     expect(back).toEqual(expect.arrayContaining(shared));
   };
-  check("A", `--no-run --not-a-secret --max-fanout 5 --expect ${"0".repeat(64)} --waive-gold 'It costs $5 & "more"' --waive-field-budget tok-1 --waive-field-map tok-2 --allow-table source:t_a --allow-table destination:t_b --ack-todo a --ack-todo b --update-audience audseg_1 --update-audience audseg_2`);
+  check("A", `--no-run --not-a-secret --max-fanout 5 --expect ${asItIs(ref)[1]} --waive-gold 'It costs $5 & "more"' --waive-field-budget tok-1 --waive-field-map tok-2 --allow-table source:t_a --allow-table destination:t_b --ack-todo a --ack-todo b --update-audience audseg_1 --update-audience audseg_2`);
   check("A", "--detach");
   check("A", "--json --no-run");
 
   // An approval that lets the words stand is refused further on, by the hash: its own line under next: holds back too.
   const held = paste(`gw approve ${REF} --gate A ${words} --as-is --no-run --expect ${"0".repeat(64)}`);
-  expect([held.code, flagsOf(nextLine(held.out))]).toEqual([1, sorted([["gate", "A"], ["no-run"]])]);
+  expect([held.code, flagsOf(nextLine(held.out))]).toEqual([1, sorted([["gate", "A"], ["comment", "<your rulings on the list above>"], ["no-run"], asItIs(ref)])]);
+  // It approves the list it just printed. A yes to something on the old one isn't carried over.
+  const moved = refusal(`gw approve ${REF} --gate A --no-run --max-fanout 5 --ack-todo a --allow-table source:t_a --expect ${"0".repeat(64)}`);
+  expect(flagsOf(between(moved, /this says yes to each: /, "\n"))).toEqual(sorted([["gate", "A"], ["max-fanout", "5"], ["no-run"], asItIs(ref)]));
   seen.add("as-is");
   expect(paste(`gw approve ${REF} --gate A --waive-gold "The twin has no holdout data" --no-run`).code).toBe(0);
   await advance(t.f, ref, { runner });
@@ -210,7 +213,8 @@ test("a rejection or reopening gw prints in place of the refused one keeps its f
   const elsewhere = paste(`gw reject ${REF} --gate A --comment "Cap the list at 10 companies" --no-run --not-a-secret`);
   expect(elsewhere.code).toBe(1);
   expect(flagsOf(/To change it: (gw .*)/.exec(elsewhere.err)![1]!)).toEqual(sorted([["gate", "B"], ["to", "plan"], ["comment", "Cap the list at 10 companies"], ["no-run"], ["not-a-secret"]]));
-  expect(flagsOf(nextLine(elsewhere.out))).toContainEqual(["no-run"]);
+  // The review comes first, and showing it runs nothing.
+  expect(nextLine(elsewhere.out)).toBe(`gw show ${REF}`);
   const reopened = refusal(`gw reopen ${REF} --gate B --comment "Cap the list at 10 companies" --detach`);
   expect(flagsOf(/ (gw approve .*), or/.exec(reopened)![1]!)).toContainEqual(["detach"]);
   expect(flagsOf(/, or (gw reject .*)/.exec(reopened)![1]!)).toContainEqual(["detach"]);

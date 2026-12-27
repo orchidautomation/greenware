@@ -7,7 +7,7 @@ import type { Factory } from "../core/factory.ts";
 import { FactoryError } from "../core/factory.ts";
 import { playDamage } from "../core/inbox.ts";
 import type { RunInspection } from "../core/lease.ts";
-import { type Next, nextStep } from "../core/next.ts";
+import { type Next, nextStep, showFirst } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadPlay, type PlayRef, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
@@ -87,7 +87,7 @@ export function whereLine(play: PlayState, n?: Next, width = termWidth()): strin
  * whole on its own line, still pasteable. With no command (a finished play) it points at `gw show`.
  */
 export function nextFor(play: PlayState, step: Next, width = termWidth()): string {
-  const n = forReader(step);
+  const n = forReader(showFirst(step));
   if (!n.command) return nextLine(`gw show ${refString(play)}`);
   const alts = (n.alternatives ?? []).filter((a) => a.command);
   const head = `${n.reason} → ${n.command}`;

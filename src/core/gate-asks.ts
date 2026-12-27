@@ -13,7 +13,7 @@ import { canonical, verifyRecord } from "./integrity.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { NAMES_NO_RISK, planRisks, RISKS_UNSAID, risksSaid } from "./plan-risks.ts";
 import { type PlayRef, playDir } from "./play.ts";
-import { nothingHandedOff } from "./play-reps.ts";
+import { NO_REPS, nothingHandedOff } from "./play-reps.ts";
 import { changeCommand } from "./questions.ts";
 import { oneLine, visible } from "./reasons.ts";
 import { todoText } from "./review.ts";
@@ -172,9 +172,8 @@ const keptLine = (kept: readonly KeptConsent[]): AskLine[] => (kept.length ? [{ 
 /** The list as every view shows it. `below`: the risks and what holds every row stand at the top of the review, so they aren't said twice. */
 export function askLines(list: GateAList, below = false): AskLine[] {
   const { waits, asks, accepts, settled, kept } = list;
-  const lines: AskLine[] = below ? [] : riskLines(list);
+  const lines: AskLine[] = below ? [] : [...waits.map((x): AskLine => ({ text: x.text, tone: "warn" })), ...riskLines(list)];
   const n = asks.length;
-  if (!below) lines.push(...waits.map((x): AskLine => ({ text: x.text, tone: "warn" })));
   lines.push({ text: n ? `Gate A needs your yes to ${n === 1 ? "this" : `these ${n}`}:` : NEEDS_NOTHING, tone: "heading" });
   for (const a of asks) lines.push({ text: `  ${a.text}`, tone: a.kind === "decision" ? undefined : "warn" });
   if (settled) lines.push({ text: "Not asked, because the plan keeps your answer from Clarify:", tone: "heading" }, ...settled.lines.map((x): AskLine => ({ text: `  ${x}` })), { text: `  ${settled.change}`, tone: "dim" });
@@ -184,12 +183,14 @@ export function askLines(list: GateAList, below = false): AskLine[] {
 }
 
 /** What a yes would cover that the person hasn't said themselves, as lines for a refusal: the same words as the list. */
-export function coveredLines(list: GateAList, given: { waiveGold?: string; waiveFieldBudget?: string; ackTodos?: string[]; allowTables?: string[] }): string[] {
+export function coveredLines(list: GateAList, given: { waiveGold?: string; waiveFieldBudget?: string; ackTodos?: string[]; allowTables?: string[]; repsNamed?: boolean }): string[] {
   const said = (xs: string[] | undefined, key: string) => Boolean(xs?.some((x) => x.trim() === key));
   const kept = list.kept.filter((x) => !(x.kind === "gold" ? given.waiveGold?.trim() : said(x.kind === "todo" ? given.ackTodos : given.allowTables, x.key)));
   const accepts = list.accepts.filter((x) => !(x.kind === "gold" ? given.waiveGold?.trim() : x.kind === "field_budget" && given.waiveFieldBudget));
-  if (!list.risks.length && !list.waits.length && !list.settled && !kept.length && !accepts.length) return [];
-  return askLines({ risks: list.risks, risksSaid: list.risks.length ? list.risksSaid : undefined, waits: list.waits, asks: [], settled: list.settled, kept, accepts }).filter((l) => l.text !== NEEDS_NOTHING).map((l) => l.text);
+  // Naming the reps in this very approval is what that line asks for.
+  const waits = list.waits.filter((x) => !(x.key === NO_REPS && given.repsNamed));
+  if (!list.risks.length && !waits.length && !list.settled && !kept.length && !accepts.length) return [];
+  return askLines({ risks: list.risks, risksSaid: list.risks.length ? list.risksSaid : undefined, waits, asks: [], settled: list.settled, kept, accepts }).filter((l) => l.text !== NEEDS_NOTHING).map((l) => l.text);
 }
 
 /** The --comment that answers every decision: their recommendation, or a place for the person's own ruling where there is none. */
@@ -222,7 +223,7 @@ export function withConsents(asks: readonly GateAsk[], given: Consents = {}): Co
 // ---------------------------------------------------------------------------------------------------------------------
 // Saved audiences approving would change, read in Clay when the play reaches the gate
 
-export const AUDIENCE_CHANGES = "audience-changes.json";
+const AUDIENCE_CHANGES = "audience-changes.json";
 export const AudienceChanges = z.object({
   /** The reviewed artifacts these were read for: a changed plan has none until the gate reads them again. */
   hash: z.string(),
@@ -230,17 +231,23 @@ export const AudienceChanges = z.object({
   mac: z.string().optional(),
 });
 
+/**
+ * The filters can list who opted out, so these lines stay in `.greenware/`, which git ignores and no stage reads, like
+ * the filters themselves (kept-filter.ts). Another machine has none: its approval reads Clay, and is refused with the list.
+ */
+export const audienceChangesPath = (f: Factory, ref: PlayRef): string => join(f.root, ".greenware", "audience-changes", ref.client, `${ref.id}.json`);
+
 /** What a filter is, for telling whether it is still the one the person was shown. */
 export const filterMark = (filter: unknown): string => sha256([canonical(filter ?? null)]);
 
 /** Keep what approving would change in saved audiences, read just now, for the list to show. */
 export function noteAudienceChanges(f: Factory, play: PlayState, changes: readonly SavedAudienceChange[]): void {
-  writeSignedRecord(f, join(playDir(f, play), AUDIENCE_CHANGES), AUDIENCE_CHANGES, { hash: gateHash(f, play, "A"), changes: changes.map(({ id, lines, saved, reviewed }) => ({ id, lines, saved: filterMark(saved), reviewed: filterMark(reviewed) })) });
+  writeSignedRecord(f, audienceChangesPath(f, play), AUDIENCE_CHANGES, { hash: gateHash(f, play, "A"), changes: changes.map(({ id, lines, saved, reviewed }) => ({ id, lines, saved: filterMark(saved), reviewed: filterMark(reviewed) })) });
 }
 
 /** Signed, because the person says yes to what it says. The approval reads Clay again before it changes anything. */
 function loadAudienceChanges(f: Factory, play: PlayState): z.infer<typeof AudienceChanges>["changes"] {
-  const p = join(playDir(f, play), AUDIENCE_CHANGES);
+  const p = audienceChangesPath(f, play);
   if (!existsSync(p)) return [];
   try {
     const raw = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
@@ -257,7 +264,7 @@ function loadAudienceChanges(f: Factory, play: PlayState): z.infer<typeof Audien
  */
 export function previewAudienceChanges(f: Factory, play: PlayState & PlayRef): void {
   const dir = playDir(f, play);
-  rmSync(join(dir, AUDIENCE_CHANGES), { force: true });
+  rmSync(audienceChangesPath(f, play), { force: true });
   const planned = loadPrereqs(dir)?.audiences ?? [];
   if (!planned.length) return;
   const known = loadResources(f, loadClient(f, play.client)).filter((r) => r.kind === "audience");
