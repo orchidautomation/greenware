@@ -346,6 +346,29 @@ When the plan itself says Build may stop, or that nothing may be sent or found, 
 A `--approve` ruling that approves a replan unseen covers neither: you review that plan at the gate.
 
 The gates popup and the board show the same list. There, `approve` is your yes to every line of it, after your rulings when a decision is open, so neither takes it before the end of the list has been on your screen: `↓` and PgDn scroll it on the board, and Enter shows the next part in the popup. A window too small to read it in takes no approval and names `gw show`. An agent gets the list as data and reads it to you. Its command has a placeholder for each yes, which it fills in only for what you agreed to.
+### Other plays that could reach the same people
+
+Two plays built for one client can end up contacting the same people. So both gates list the client's other workflow plays that are unfinished, paused or live, the ones that overlap with this one first:
+
+```txt
+acme's other plays, unfinished or live, and whether they could reach the same people:
+  acme/lookalikes-01 (live: wf_twin1): same source audience audseg_closedwon45d; same destination "Audiences: pending_ae_review", "Rep task to seed AE"; 3 records in both source audiences (Clay, 2026-12-25 19:21 UTC)
+  acme/winback-01 (Decompose, stopped): records in both: not known, because it has no plan yet
+  Destinations are compared as each play wrote them. This list stops nothing: to keep two plays apart, finish or stop one, or reject this one with what to leave out.
+```
+
+- **Same source audience** means the same saved audience, table, filter or query, whatever each play calls it.
+- **Records in both** is counted in Clay when a play reaches the gate, with reads that cost nothing. It compares the audiences the two plays start from, not who each will contact in the end. `at least 2` means one of the audiences couldn't be counted.
+- **Not compared** means a file of one of the plays is damaged, such as `acme/winback-02 (live: wf_twin7): not compared, because its state.json is damaged or missing`. Restore the file from git and the comparison is made again. `may be live` in the brackets means the files that say which workflow the play built are gone. While that play is or may be live, Gate B and Publish ask for `--ack-live`.
+- **Not known** means there is no number, not that there is no overlap. The line says why: the other play has no plan yet, one plan starts from people and the other from companies, Clay couldn't run the count, or a plan changed since it was counted. With many plays, `gw` makes at most 30 Clay reads for this at one gate and counts the ones it left first the next time.
+
+Three or more plays that start from the same audience share a line. What isn't the same for all of them stands with the name:
+
+```txt
+  4 plays with the same source audience audseg_closedwon45d; 3 records in both source audiences (Clay, 2026-12-27 11:40 UTC): acme/east-01 (live: wf_twin1), acme/north-01 (Plan, ready), acme/south-01 (Gate A, gate; same destination "Rep task to seed AE"), acme/west-01 (Build, stopped)
+```
+
+A play that is known to overlap always has a line or is named in the last one, such as `and 22 more: 3 not compared, which may overlap: acme/a-04, acme/a-09, acme/b-02; 19 with no records in both`. The gate's status line says it too: `may reach the same people as acme/lookalikes-01 (live; 3 records in both) (gw show acme/lookalikes-02)`. A stopped play is left out only when this gate's own count found nothing in both; the next gate counts it again. Workflows that are already published are also checked [at Gate B and again at Publish](#changing-a-published-workflow).
 
 ### What only you can supply
 
@@ -1322,13 +1345,21 @@ the draft>"
 
 ### Changing a published workflow
 
-A new play never replaces a published workflow. It builds a second workflow and cannot edit the first, and Greenware has no unpublish command (the Clay CLI has none), so until you unpublish the old one in Clay, both run on the same trigger: double credits and duplicate CRM writes. So at Gate B, Greenware lists the client's other published workflows that share this play's name (ignoring case and a trailing `v2`) or its trigger source (the same saved segment, signal or Find leads query):
+A new play never replaces a published workflow. It builds a second workflow and cannot edit the first, and Greenware has no unpublish command (the Clay CLI has none), so until you unpublish the old one in Clay, both run on the same trigger: double credits and duplicate CRM writes. So at Gate B, Greenware lists the client's other published workflows that share this play's name (ignoring case and a trailing `v2`), its trigger source (the same saved segment, signal or Find leads query) or the audience it starts from. A live one that can't be compared, because a file of its play is damaged, is listed too:
 
 ```txt
-Gate B: approve publishing wf_twin34 … · still live next to this one: wf_twin1 "Closed-won lookalikes" (same name). Unpublish in Clay, or approve with --ack-live wf_twin1
+Gate B: approve publishing wf_twin34 … · still live next to this one: wf_twin1 "Closed-won lookalikes" (same name and audience). Unpublish in Clay, or approve with --ack-live wf_twin1
 ```
 
-Unpublish the old workflow in Clay, then approve. If you can't unpublish it yet, `gw pause` stops it, but it stays published, so Gate B still names it. If you deliberately keep both live, approve with `--ack-live <workflow id>` for each one. The acknowledgement is part of the signed decision, and `ops.md` lists the workflow under "Still live; unpublish in Clay". If Gate B cannot read the client's workflows, it refuses to approve rather than assume none are live.
+Unpublish the old workflow in Clay, then approve. If you can't unpublish it yet, `gw pause` stops it, but it stays published, so Gate B still names it. If you deliberately keep both live, approve with `--ack-live <workflow id>` for each one. Where the damage also hides which workflow a play built, the message names the play, and `--ack-live <client>/<play>` accepts it. The acknowledgement is part of the signed decision, and `ops.md` lists the workflow under "Still live; unpublish in Clay". If Gate B cannot read the client's workflows, it refuses to approve rather than assume none are live.
+
+Publish makes the same check again just before it publishes, and one client's workflows publish one at a time. If you approved two plays before either was live, the first publishes and the second goes back to Gate B, naming the first:
+
+```txt
+acme/lookalikes-02  Gate B · gate · Not published: acme/lookalikes-01: wf_twin1 "Closed-won lookalikes" (same name and audience) is live now and wasn't when Gate B was approved, so both could reach the same people · Gate B: approve publishing wf_twin34 …
+```
+
+Nothing was published, and the earlier approval no longer counts. Decide again: approve with `--ack-live wf_twin1` to run both, or reject.
 
 ## When a play stops for you
 
@@ -1536,7 +1567,7 @@ gw resume            # go on with every play whose run died, one after another
 gw resume --detach   # the same, in the background
 ```
 
-One command for every client. It goes on with the plays whose run died without a person ending it: the machine went down, `gw` was killed, or its terminal closed. The next plain `gw run` does that too, along with every other ready play; `gw resume` runs only the ones that were cut off, and those whose [wait](#when-a-play-waits-by-itself) is over. It leaves the others alone and says why. Like `gw run`, it runs one play at a time, also with `--detach`, however many died. One that died more than 24 hours ago is left, with its `gw retry` command. A play whose `state.json` is damaged is named and not run, and the exit code is then `1`:
+One command for every client. It goes on with the plays whose run died without a person ending it: the machine went down, `gw` was killed, or its terminal closed. It also applies an approval or your last answer at Clarify when it was saved just before `gw` was cut off (see [If gw stops partway](#if-gw-stops-partway)). The next plain `gw run` does that too, along with every other ready play; `gw resume` runs only the ones that were cut off, and those whose [wait](#when-a-play-waits-by-itself) is over. It leaves the others alone and says why. Like `gw run`, it runs one play at a time, also with `--detach`, however many died. One that died more than 24 hours ago is left, with its `gw retry` command. A play whose `state.json` is damaged is named and not run, and the exit code is then `1`:
 
 ```text
 $ gw resume
@@ -1554,6 +1585,19 @@ left acme/tam-01 (Decompose): a person stopped it
 ```
 
 A play that runs on another computer sharing the factory is left while that computer's heartbeat is less than two minutes old. With a play named it is another command: `gw resume <client>/<play>` starts a live play again that you [paused](/guides/live-plays), so it is sending again. Without a name, `gw resume` never starts a paused live play, after a reboot either. Running `gw resume` again is harmless: a play that has moved on isn't picked up a second time. To have the machine do it by itself, see [Headless, cron and CI](/cookbook/headless-cron-and-ci).
+### If gw stops partway
+
+A closed terminal or a reboot can stop `gw` after it saved your answer or decision and before the play moved on. Run the command `gw show` suggests; it finishes what was saved. `gw resume` and a plain `gw run` do it too, except for a decision you made more than 24 hours ago: name that play, `gw run <client>/<play>`.
+
+```txt
+$ gw show acme/lookalikes-01
+next: Greenware was stopped before the decision on record moved the play: running it does that, and goes on. If anything approved has changed since, it waits at the gate again → gw run acme/lookalikes-01 --detach
+```
+
+- **Your answers at Clarify**: `gw run` goes on with them. They aren't asked again.
+- **An approval**: `gw run` applies it to exactly the files you approved, with every check of the gate made again. It does that only while the gate would show you what it showed you then: the files, the questions, the warnings, the limits in `factory.yaml`, the client's other plays, and the numbers of records, which are counted in Clay again: the plan's audiences, the audiences the triggers run on, and the records shared with other plays. Every client decision counts too: one added, changed or removed since your approval (`gw client decide`), such as a new do-not-contact list, asks you again, whatever it is about. If any of that changed, the play waits at the gate, says what changed and what you had said, and needs a new approval. A number that moved is shown with both values, such as `records in source audience audseg_closedwon45d: 40 records → 540 records`.
+- **Stopping the play** (`gw stop`) ends an approval that wasn't applied yet. After `gw retry` the play waits at the gate again, and your words stay on record.
+- **A rejection or a reopening**: `gw show` suggests the same command again, with your words in it.
 
 ### Stop
 

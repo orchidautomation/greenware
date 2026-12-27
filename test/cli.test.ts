@@ -333,10 +333,10 @@ test("gw approve --gate B refuses while v1 of the same workflow stays published,
   expect(show.out.replace(/\n +/g, " ")).toContain("stays published next to the new workflow");
   const refused = gw("approve", "acme/p-02", "--gate", "B", "--accept-unverified", "Pilot without a backtest");
   expect(refused.code).not.toBe(0);
-  expect(refused.err).toContain('wf_twin1 "Closed-won lookalikes" (same name)');
+  expect(refused.err).toContain('wf_twin1 "Closed-won lookalikes" (same name and audience)');
   expect(refused.err).toContain("unpublish it in Clay and approve again, or approve with --ack-live wf_twin1");
   expect(gw("approve", "acme/p-02", "--gate", "B", "--accept-unverified", "Pilot without a backtest", "--ack-live", "wf_twin1", "--ack-no-standards").out).toContain("done");
-  expect(readFileSync(join(root, "plays", "acme", "p-02", "ops.md"), "utf8")).toContain('- wf_twin1 "Closed-won lookalikes" (same name): still live; unpublish in Clay');
+  expect(readFileSync(join(root, "plays", "acme", "p-02", "ops.md"), "utf8")).toContain('- wf_twin1 "Closed-won lookalikes" (same name and audience): still live; unpublish in Clay');
 }, 120_000);
 
 test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one goes back to Build, the other waits unruled until accepted, and Gate B shows both", () => {

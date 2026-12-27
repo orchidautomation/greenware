@@ -40,6 +40,8 @@ import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished, revert
 import { clayPassing, type Passing } from "./passing.ts";
 import { CUT_OFF, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, NO_ACCESS, type Refused, reopenForDraft, settleSeenLive, UNCLEAR } from "./publish-refusal.ts";
 import { approvalDecision, HeldRequest, liveWaysOn, type MayLand, stillOut, WENT_LIVE } from "./live-version.ts";
+import { describeSibling } from "./live-workflows.ts";
+import { liveBesides } from "./overlap.ts";
 import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from "./credits.ts";
 import { keptSignals } from "./engine-signals.ts";
 import { firstLiveCheck, runModeAtPublish, runModeReopen } from "./gate-steps.ts";
@@ -633,7 +635,7 @@ const FunctionSubmission = z.object({ review: z.string(), approvedAt: z.string()
  * Publish again would not continue this, whatever failed, so the play never tries again by itself (wait-out.ts). `passing`:
  * what the publish itself failed on, when that passes with time, whatever Clay answered since.
  */
-type PublishResult = { ok: true; versionNumber: number | null } | { ok: false; error: string; draft?: DraftRefusal; unclear?: string[]; waits?: NonNullable<PlayState["refusalWaits"]>; final?: true; passing?: Passing | null };
+type PublishResult = { ok: true; versionNumber: number | null } | { ok: false; error: string; draft?: DraftRefusal; unclear?: string[]; waits?: NonNullable<PlayState["refusalWaits"]>; backToGateB?: true; final?: true; passing?: Passing | null };
 
 /**
  * Clay's own validation of the play's draft: what it finds wrong, [] when it passes. Throws ClayUnavailableError when
@@ -814,9 +816,9 @@ function stillLive(approval: Approval | null): string {
   return `
 ## Still live; unpublish in Clay
 
-These published workflows share this play's name or trigger and were still live when ${approval?.by ?? "a person"} approved Gate B (\`--ack-live\`). Greenware has no unpublish command and this play did not touch them: until a person unpublishes them in Clay, they keep running next to this one (double credits, duplicate CRM writes). \`gw clay workflows get <id>\` shows \`publishedSnapshotId: null\` once one is unpublished.
+These published workflows share this play's name, trigger or source audience and were still live when ${approval?.by ?? "a person"} approved Gate B (\`--ack-live\`). Greenware has no unpublish command and this play did not touch them: until a person unpublishes them in Clay, they keep running next to this one (double credits, duplicate CRM writes). \`gw clay workflows get <id>\` shows \`publishedSnapshotId: null\` once one is unpublished.
 
-${kept.map((x) => `- ${x.id} "${x.name}" (same ${x.reasons.join(" and ")}): still live; unpublish in Clay`).join("\n")}\n`;
+${kept.map((x) => `- ${describeSibling(x)}: still live; unpublish in Clay`).join("\n")}\n`;
 }
 
 
@@ -980,6 +982,9 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
     if ("shut" in runMode) return { ok: false, final: true, error: `nothing was published. ${runMode.shut}. ${runModeReopen(play)}` };
     return { ok: false, error: `nothing was published. ${runMode.unread}. Clay didn't show the draft, so gw can't tell which steps those are. gw retry ${refString(play)} reads it again. If that keeps failing: ${runModeReopen(play).replace(/^H/, "h")}` };
   }
+  // Last of all, so it is as new as it can be: a play approved beside this one may have gone live since.
+  const beside = liveBesides(f, play, snap.workflowId, approval);
+  if (beside) return { ok: false, ...beside, ...(journal ? { error: `${beside.error}. Its go-live edits are already in the draft, so unpublish it in Clay and gw retry ${refString(play)}, or gw reopen ${refString(play)} --gate B to decide again`, backToGateB: undefined } : {}) };
   // Exactly the tested draft: no drift, and its latest snapshot is the one Gate B approved.
   const tested = (): string | null => {
     const drift = draftDrift(f, play, "publish", snap);

@@ -18,7 +18,7 @@ import { gateBReport, gateBLines } from "../src/core/review.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
-import { approveShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { approveShown, cutShort, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(90_000);
 const P: PlayRef = { client: "acme", id: "p-01" };
@@ -290,4 +290,13 @@ describe("the popup and the board", () => {
 test("what the preview says is what the approval does", async () => {
   t = await factoryAtGateA(false);
   expect(approvalWords(t.f, loadPlay(t.f, P), "A", "No past results yet")).toMatchObject({ comment: "No past results yet", open: [] });
+});
+
+test("an approval gw was killed while applying is finished with the same words as its reason, given once", async () => {
+  t = await factoryAtGateA(false);
+  const { play, given, resumed } = await cutShort(t.f, P, () => approveShown(t.f, P, { comment: "We have no past results, go ahead", waiveGold: "The client only started in May" }));
+  expect(given).toMatchObject({ waiveGold: "The client only started in May; We have no past results, go ahead", missingGold: [expect.any(String)] });
+  expect(given.comment).toBeUndefined();
+  expect(resumed).toEqual(given);
+  expect(play).toMatchObject({ stage: "build", status: "ready" });
 });

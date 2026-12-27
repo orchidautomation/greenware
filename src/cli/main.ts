@@ -21,6 +21,7 @@ import { holderName, inspectRun, knownPid } from "../core/lease.ts";
 import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
 import { boundTo, nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
+import { goesOn, goesOnInTime } from "../core/pick-up.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { BUILT_GRAPH } from "../core/built-graph.ts";
@@ -1161,9 +1162,10 @@ async function main(argv: string[], io: Io): Promise<number> {
         return carryOn(f, io, { command: "run", ref, from: playState(before), t0: nowIso() }, { detach });
       }
       if (detach) throw new UsageError("--detach needs a play: gw run <client>/<play> --detach (gw run without one runs every ready play here)");
-      // Also what goes on by itself: a wait that is over, a login that works again, a run whose process died (wait-out.ts).
+      // Also what goes on by itself (a wait that is over, a login that works again, a run whose process died, wait-out.ts),
+      // and what a kill left half-way at a gate or at Clarify (pick-up.ts).
       const plays = listPlays(f).filter(sound);
-      const ready = plays.filter((x) => (pendingWait(x) || x.status !== "ready" ? goesOnByItself(f, x) : true));
+      const ready = plays.filter((x) => goesOnByItself(f, x) || (!pendingWait(x) && goesOnInTime(f, x)));
       /** The plays another gw has in hand: said, and no failure, so a scheduled gw run beside others ends well. Not in `results`, which is what this run did. */
       const alreadyRunning: { ref: string; lease: Omit<PlayBusyError["lease"], "pid"> & { pid: number | null } }[] = [];
       const leave = (x: PlayRef, lease: PlayBusyError["lease"]) => {
@@ -1188,10 +1190,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       for (const x of ready) {
         const t0 = nowIso();
         // Nobody told gw to start this one: it goes on only if it still would once this process holds it.
-        const unasked = pendingWait(x) !== undefined || x.status !== "ready";
         try {
           // The other plays don't sit its waits out: one is left to the background below.
-          const play = await runHere(f, x, { onWait: "return", ...(unasked ? { mayGoOn: stillGoesOn(f) } : {}) });
+          const play = await runHere(f, x, { onWait: "return", ...(pendingWait(x) !== undefined || x.status === "running" ? { mayGoOn: stillGoesOn(f) } : {}) });
           const r = landing(f, { command: "run", ref: x, play, from: playState(x), t0 });
           if (!io.json) for (const l of r.text) io.print(l);
           results.push(r.json);
