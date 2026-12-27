@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { decideGate, isGateApproved } from "../src/core/gates.ts";
+import { signRecord } from "../src/core/integrity.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -260,6 +261,7 @@ function exporting(runs: { runId: string; createdAt: string }[], answer: string,
   const ref = createPlay(t.f, "acme", "lookalikes", { id: "p1" });
   const dir = playDir(t.f, ref);
   writeFileSync(join(dir, "build.json"), JSON.stringify({ workflowId: "wf_9", workflowName: "x", triggerIds: ["trg_1"], nodes: [{ id: "nd_res", name: "[GREENWARE] result", nodeType: "code" }] }));
+  writeFileSync(join(dir, "snapshot.json"), JSON.stringify(signRecord(t.f.root, { play: "acme/p1", workflowId: "wf_9", snapshotId: "snap_1", takenAt: "now", estimatedCredits: null, draftNodes: { nd_res: { name: "[GREENWARE] result", hash: "h" }, nd_raw: { name: "Look up person", hash: "h" } } })));
   if (published) writeFileSync(join(dir, "published.json"), JSON.stringify({ workflowId: "wf_9", publishedAt: published }));
   writeFileSync(join(t.f.root, "runs.json"), JSON.stringify({ data: runs, workspace: { id: "ws_demo" } }));
   // The fake Clay writes the CSV where --output says, like the real CLI with --wait.
@@ -311,6 +313,39 @@ test("gw export writes nothing when it can't vouch for the file", () => {
   const unpublished = exporting([live("wfr_1")], say("finished"), "");
   expect(() => exportResults(t.f, unpublished.ref)).toThrow(/isn't published, so it has no live runs\. No CSV was written\. Its 1 completed test run was left out/);
   expect(existsSync(join(t.f.root, "clay-calls.txt")) ? unpublished.calls() : []).toEqual([]);
+});
+
+test("gw export reads the workflow the engine signed, and refuses when build.json names another one (ORCHID-799)", () => {
+  const { ref, dir } = exporting([live("wfr_1")], `${file("nd_res,nd_raw", '"{""domain"":""acme.com""}","{""phone"":""1""}"')}; ${say("finished")}`);
+  const files = ["build.json", "snapshot.json"].map((name) => join(dir, name));
+  const [build, snapshot] = files.map((path) => readFileSync(path, "utf8")) as [string, string];
+  const resigned = (change: object) => {
+    const { mac: _, ...record } = JSON.parse(snapshot);
+    return JSON.stringify(signRecord(t.f.root, { ...record, ...change }));
+  };
+  const cases: [string, string | null, RegExp][] = [
+    // A late process points build.json at another workflow: both are named, and neither is picked.
+    [build.replace("wf_9", "wf_other"), snapshot, /build\.json names the workflow wf_other, and the signed snapshot names wf_9, .*No CSV was written/],
+    // The right workflow, and another of its steps called the result.
+    [build.replace("nd_res", "nd_raw"), snapshot, /build\.json says the step nd_raw is "\[GREENWARE\] result", and the signed snapshot says it is "Look up person"/],
+    [build.replace("nd_res", "nd_gone"), snapshot, /the signed snapshot has no such step/],
+    // The snapshot changed to match, without this factory's signature; another play's, signed; none.
+    [build.replace("wf_9", "wf_other"), snapshot.replace("wf_9", "wf_other"), /snapshot\.json that isn't as this factory signed it/],
+    [build, resigned({ play: "acme/p2" }), /snapshot\.json is acme\/p2's, not its own/],
+    [build, null, /has no signed snapshot/],
+  ];
+  for (const [b, s, error] of cases) {
+    writeFileSync(files[0]!, b);
+    if (s === null) rmSync(files[1]!);
+    else writeFileSync(files[1]!, s);
+    for (const testRuns of [false, true]) expect(() => exportResults(t.f, ref, { testRuns })).toThrow(error);
+  }
+  // Refused before Clay is asked anything.
+  expect(existsSync(join(t.f.root, "clay-calls.txt"))).toBe(false);
+  expect(existsSync(join(dir, "deliverables", "results.csv"))).toBe(false);
+  writeFileSync(files[0]!, build);
+  writeFileSync(files[1]!, snapshot);
+  expect(exportResults(t.f, ref)).toMatchObject({ workflowId: "wf_9", nodeId: "nd_res", rows: 1, columns: ["domain"] });
 });
 
 test("the README of a play that exports its results names the file's columns, as its result step declares them", () => {

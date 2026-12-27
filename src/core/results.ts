@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type ClayCallOptions, clayx } from "../clay/clayx.ts";
 import { FactoryError, type Factory, loadClient } from "./factory.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
-import { BuildRecord, type PlayState } from "./schemas.ts";
+import { BuildRecord, type PlayState, type SnapshotRecord } from "./schemas.ts";
 import { RESULT_NODE } from "./validate.ts";
 import { currentApproval } from "./gates.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -64,7 +64,7 @@ const TESTS = ["test-data run", "runs test", "nodes test"];
 function sortedRuns(f: Factory, play: PlayState, workflowId: string, status: string, options: ClayCallOptions): SortedRuns {
   const found = livePlay(f, play);
   if (found && isUnread(found)) throw new FactoryError(`${refString(play)}: ${found.problem}, so its test runs can't be told from live ones. No CSV was written.`);
-  if (found && found.workflowId !== workflowId) throw new FactoryError(`${refString(play)} published ${found.workflowId}, and its build is ${workflowId}, so its test runs can't be told from live ones. No CSV was written.`);
+  if (found && found.workflowId !== workflowId) throw new FactoryError(`${refString(play)} published ${found.workflowId}, and its signed snapshot names ${workflowId}, so its test runs can't be told from live ones. No CSV was written.`);
   const since = found ? Date.parse(found.publishedAt) : Infinity;
 
   const { calls, interrupted } = readLedger(f, play.client);
@@ -98,6 +98,19 @@ function sortedRuns(f: Factory, play: PlayState, workflowId: string, status: str
   }
 }
 
+/**
+ * The workflow this play's results are read from (ORCHID-799): the one in the snapshot the engine signed, never
+ * build.json's. That file is an ordinary one any process can change, and Gate B doesn't compare it.
+ */
+function signedWorkflow(f: Factory, ref: PlayRef, build: BuildRecord): SnapshotRecord {
+  const none = "so Greenware can't tell which workflow holds its results. No CSV was written.";
+  const snap = snapshotOf(f, ref);
+  if (!snap) throw new FactoryError(`${refString(ref)} ${existsSync(join(playDir(f, ref), "snapshot.json")) ? "has a snapshot.json that isn't as this factory signed it" : "has no signed snapshot (snapshot.json) of what Build made"}, ${none}`);
+  if (snap.play !== undefined && snap.play !== refString(ref)) throw new FactoryError(`${refString(ref)}'s snapshot.json is ${snap.play}'s, not its own, ${none}`);
+  if (snap.workflowId !== build.workflowId) throw new FactoryError(`${refString(ref)}: build.json names the workflow ${build.workflowId}, and the signed snapshot names ${snap.workflowId}, ${none}`);
+  return snap;
+}
+
 export interface Exported {
   path: string;
   workflowId: string;
@@ -126,10 +139,11 @@ export function exportResults(f: Factory, ref: PlayRef, opts: { status?: string;
   const buildFile = join(dir, "build.json");
   if (!existsSync(buildFile)) throw new FactoryError(`${refString(ref)} has no build yet; results come from its built workflow.`);
   const build = BuildRecord.parse(JSON.parse(readFileSync(buildFile, "utf8")));
+  const snap = signedWorkflow(f, ref, build);
+  const { workflowId } = snap;
   const table = opts.table;
   if (table !== undefined) {
     if (!currentApproval(f, ref, "A")?.tableConsent?.uses.includes(`destination:${table}`)) throw new FactoryError("This table is not a Gate A-approved destination of the current plan.");
-    if (snapshotOf(f, ref)?.workflowId !== build.workflowId) throw new FactoryError("Table handoff needs this play's engine-recorded workflow.");
     if (opts.status && opts.status !== "completed") throw new FactoryError("Table handoffs export completed runs only.");
     if (opts.testRuns) throw new FactoryError("Table handoffs export live runs only: a test row would end up in the client's table.");
   }
@@ -138,16 +152,19 @@ export function exportResults(f: Factory, ref: PlayRef, opts: { status?: string;
     ? build.nodes.find((n) => n.name === name) ?? build.nodes.find((n) => n.name.startsWith(name))
     : build.nodes.find((n) => n.name === name && n.nodeType === "code");
   if (!node) throw new FactoryError(`${refString(ref)}'s workflow has no "${name}" node to export; it writes its results elsewhere (see deliverables/README.md).`);
+  // Which step holds the results is build.json's word too. A snapshot from before the draft freeze lists no steps.
+  const signed = snap.draftNodes;
+  if (signed && signed[node.id]?.name !== node.name) throw new FactoryError(`${refString(ref)}: build.json says the step ${node.id} is "${node.name}", and the signed snapshot ${signed[node.id] ? `says it is "${signed[node.id]!.name}"` : "has no such step"}, so Greenware can't tell which step holds the results. No CSV was written.`);
   const options = { factory: f, client: loadClient(f, play.client), stage: "human" as const, play: ref, mode: f.config.clay };
   if (table !== undefined) {
-    const r = clayx(["workflows", "nodes", "get", build.workflowId, node.id], options);
+    const r = clayx(["workflows", "nodes", "get", workflowId, node.id], options);
     const actual = (r.json as { node?: { id?: string; nodeType?: string; name?: string } } | undefined)?.node;
     if (r.exitCode || !actual || actual.id !== node.id || actual.name !== name || actual.nodeType !== "code") {
       throw new FactoryError(`Clay did not confirm the code node "${name}" in this play's recorded workflow.`);
     }
   }
   const status = opts.status ?? "completed";
-  const runs = sortedRuns(f, play, build.workflowId, status, options);
+  const runs = sortedRuns(f, play, workflowId, status, options);
   const tests = runs.tests.length;
   if (!runs.live.length && !(opts.testRuns && tests)) {
     const why = runs.published ? `${refString(ref)} has no ${status} live run yet` : `${refString(ref)} isn't published, so it has no live runs`;
@@ -164,7 +181,7 @@ export function exportResults(f: Factory, ref: PlayRef, opts: { status?: string;
       const some = ids.slice(i, i + RUNS_PER_EXPORT);
       const file = join(scratch, "runs.csv");
       rmSync(file, { force: true });
-      runExport(build.workflowId, node.id, some, file, opts.waitSeconds ?? 240, options);
+      runExport(workflowId, node.id, some, file, opts.waitSeconds ?? 240, options);
       out.push(...resultCells(readFileSync(file, "utf8"), node.id, some.length));
     }
     return out;
@@ -189,7 +206,7 @@ export function exportResults(f: Factory, ref: PlayRef, opts: { status?: string;
     writeAtomic(path, csv);
     const readme = join(dir, "deliverables", "README.md");
     const promised = table === undefined && existsSync(readme) ? (readmeColumns(readFileSync(readme, "utf8")) ?? []) : [];
-    return { path, workflowId: build.workflowId, nodeId: node.id, rows: records.length, columns, tests, withoutResult, unnamed: runs.unnamed, missing: promised.filter((c) => !columns.includes(c)) };
+    return { path, workflowId, nodeId: node.id, rows: records.length, columns, tests, withoutResult, unnamed: runs.unnamed, missing: promised.filter((c) => !columns.includes(c)) };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

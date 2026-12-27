@@ -1730,6 +1730,10 @@ Only plays that end in a `[GREENWARE] result` node export a CSV (every play on a
 - **`Clay's CSV has 5 rows for the 4 runs asked for`**, or it is **`missing the result column`**: the file isn't what Greenware asked for, so it can't tell which rows are tests. Read a run with `gw clay --client <client> workflows runs get <runId> --verbose`, and report it as a Greenware bug.
 - **`Clay listed a run … without its id or when it started`**, or **`its test runs can't be told from live ones`**: fix what the message names, such as a damaged `published.json`, then export again.
 
+### `gw export` says build.json and the signed snapshot name different workflows
+
+`build.json names the workflow wf_…, and the signed snapshot names wf_…`, or the same about the result step. Greenware signs `snapshot.json` when Build ends; `build.json` is an ordinary file, and something changed it since. Look at what changed it (`git log -p` on the file), and restore it from git. The same goes for `snapshot.json isn't as this factory signed it`, and for `no signed snapshot`: restore `snapshot.json`. If git doesn't have it, export the runs in Clay instead.
+
 ### `gw export` warns that a test row may be in the file
 
 `… started since it went live never named its runs`. A test of the published play got no clear answer from Clay, so Greenware doesn't know which run it was. Compare the file with the runs in Clay before you hand it over.
