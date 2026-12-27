@@ -1421,7 +1421,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
   const reps = gate === "A" ? repsReadBack(f, state, withAsIs) : null;
   const inFull = (line: string) => (reps ? line.replaceAll(reps.answer, reps.inFull) : line);
   const told = back.map((x) => {
-    if (reps && x.name === reps.name) return `${x.question} ${reps.reads}`;
+    if (reps && x.name === reps.name) return `${x.question} → the client's rep list`;
     const pick = withAsIs.picked.get(x.name);
     if (!pick) return `${x.question} → "${x.ruling}"`;
     const which = pick.recommended ? "the recommended option" : pick.action === "later" ? "for after go-live" : "not the recommended option";
@@ -1430,8 +1430,8 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
   }).join("; ");
   const own = back.some((x) => !withAsIs.picked.has(x.name) && !asRecommended(withAsIs.answers.get(x.name) ?? ""));
   const why = toConfirm
-    ? `Nothing was approved yet: Build would be told exactly this${own ? ", in your words" : ""}, and ${approvingDoes(state, gate) === "starts Build right away" ? "would start right away" : `approving ${approvingDoes(state, gate)}`}: ${told}. Approve only if that says what should happen.${still}`
-    : `Nothing was approved: "${sorted.refused.join("; ")}" ${isnt}, and approving ${approvingDoes(state, gate)}.${still}`;
+    ? `${reps ? `${reps.reads}. ` : ""}Nothing was approved yet: Build would be told exactly this${own ? ", in your words" : ""}, and ${approvingDoes(state, gate) === "starts Build right away" ? "would start right away" : `approving ${approvingDoes(state, gate)}`}: ${told}. Approve only if that says what should happen.${still}`
+    : `${reps ? `${reps.reads}. ` : ""}Nothing was approved: "${sorted.refused.join("; ")}" ${isnt}, and approving ${approvingDoes(state, gate)}.${still}`;
   const vague = classifyReply(words) === "vague" ? `${WHAT_IS_WRONG} ` : "";
   const what = canStand
     ? withAsIs.rulings.length ? "with your rulings going to Build and any other words only on record" : "with your words on record and changing nothing"

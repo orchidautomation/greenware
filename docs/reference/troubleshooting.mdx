@@ -1746,6 +1746,8 @@ A factory suppression list was re-saved after Build embedded the earlier list in
 Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme
 Nothing was handed off in testing: none of the 3 real rows reached a step that hands a rep something (2: the record has no owner; 1: the CRM says the rep isn't active), so no check shows that a rep gets anything.
 Handed off in testing: 1 of 3 real rows. The others: 2: the record has no owner. The rep list is in gw client reps acme
+2 rows the CRM says are inactive still reach "Handoff". Published, the workflow would send for them.
+Greenware can't tell whether anything was handed off in testing: of 3 real rows, 3: Clay didn't show what the rep step or the CRM lookup gave.
 Greenware couldn't read who owns acme's deals while planning (…), so an owner who isn't on the rep list wasn't asked about, and what they own would be held.
 ```
 
@@ -1754,6 +1756,10 @@ At Gate A, every row would be held or dropped until the thing named is done. For
 When the owners couldn't be read, run `gw client reps <client> --refresh`. It shows owners nobody has confirmed.
 
 At Gate B, every check can pass while every row was held. The line counts the rows and says why. A row counts as handed off when it had an active rep and reached the step that sends, or the live-run gate in front of it. Fix the reason, then use the `gw reject … --to verify` command shown.
+
+A row counts as held only when it got to no step that sends to a rep or an owner. When one that should be held "still reaches" a send, Verify sends the play back to Build by itself, up to its usual limit of build loops. If you see the line at Gate B or on a play that needs you, reject to Build with the command shown: the send has to sit behind a conditional that holds such rows.
+
+When Greenware "can't tell", Clay didn't answer when it read the test runs. Use the command shown to test and read them again.
 
 ### "This factory has no rep list for …"
 
@@ -1769,11 +1775,13 @@ Only plays that hand work to reps stop for this. Once it is right, use `gw retry
 
 ### Build is `flawed`: "hands off without asking the CRM whether the rep still works there"
 
-The draft uses Salesforce or HubSpot, and sends work to a rep on the list alone. Someone may have left since a person confirmed the list. Every step that may send or save counts when it comes after a step that reads the rep, also when a code step in between passes the rep on. Build retries once with this message. The fix is a lookup of `rep_id` after `[GREENWARE] reps`, and a held route unless that rep is active.
+The draft uses Salesforce or HubSpot, and sends work to a rep on the list alone. Someone may have left since a person confirmed the list. Every step that may send or save counts when it comes after a step that reads the rep, also when a code step in between passes the rep on. Build retries once with this message. The fix is a lookup of `rep_id` after `[GREENWARE] reps`, then a conditional that reads its answer, with the send only on the active route. A code step that works out whether the rep is active holds nothing back by itself.
+
+"sends to the owner on the record, who may have left" is the same problem: the step takes the owner from the record instead of the rep that `[GREENWARE] reps` gives. It is refused with or without a CRM, unless that check stands before it.
 
 ### "the draft still hands work to a rep who left after it was built"
 
-The rep list changed after Build, and the draft would still send to that person. The same goes for "still sends work to the earlier address of a rep corrected after it was built", and for "was built with a rep list that … has no record of", which is what deleting the list leads to. Use the `gw reject … --to build` command shown: Build takes the current list, and Verify tests that draft.
+The rep list changed after Build, and the draft would still send to that person. The same goes for "still sends work to the earlier address of a rep corrected after it was built", for "still gives owner …'s work to owner …, which was corrected after it was built" (someone else takes over now, or the owner never left), and for "was built with a rep list that … has no record of", which is what deleting the list leads to. Use the `gw reject … --to build` command shown: Build takes the current list, and Verify tests that draft.
 
 ### Gate B: "audience changed since Plan" (or "which the plan doesn't name")
 

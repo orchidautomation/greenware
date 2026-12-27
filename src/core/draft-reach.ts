@@ -308,7 +308,7 @@ function routesOf(nodes: readonly Raw[], summary: unknown): Route[] | null {
  * Whether a run takes each connection of a draft, when `is` says what a conditional's rule comes to: true, false, or
  * null when it can't be told. Null when a connection can't be read.
  */
-export function routesWhen(graph: unknown, is: (gate: Raw, condition: unknown) => boolean | null): { from: string; to: string; taken: boolean | null; isDefault: boolean }[] | null {
+export function routesWhen(graph: unknown, is: (gate: Raw, condition: unknown) => boolean | null): { from: string; to: string; taken: boolean | null; isDefault: boolean; named: boolean }[] | null {
   if (!isRecord(graph) || !Array.isArray(graph.nodes) || !graph.nodes.every(isRecord)) return null;
   const nodes = graph.nodes as Raw[];
   return routesOf(nodes, isRecord(graph.summary) ? graph.summary.edges : [])?.map((e) => {
@@ -317,7 +317,7 @@ export function routesWhen(graph: unknown, is: (gate: Raw, condition: unknown) =
     const rule = gate && ruleOf(gate, e);
     // The default route runs only when no rule is true.
     const taken = answers.length ? (answers.includes(true) ? false : answers.every((x) => x === false) ? true : null) : rule ? is(gate!, rule.condition) : null;
-    return { from: e.from, to: e.to, taken, isDefault: e.isDefault };
+    return { from: e.from, to: e.to, taken, isDefault: e.isDefault, named: e.isDefault || e.rule !== undefined };
   }) ?? null;
 }
 

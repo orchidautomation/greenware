@@ -44,11 +44,11 @@ export async function clientReps(f: Factory, clientId: string, o: RepsOptions): 
   if (o.accept && !proposedReps(before).length) throw new FactoryError(`Clay has proposed nobody for ${clientId} to accept. gw client reps ${clientId} --refresh reads the deals again; or say who someone is with --rep '<owner ID> = <name>, <work email>, active'.`);
   const acceptCommand = o.accept ? ` --accept --expect ${proposalsHash(before)}` : "";
   if (o.accept && o.expect !== proposalsHash(before)) {
-    throw new FactoryError(`${o.expect ? "What Clay says about them changed since you were shown it, so nothing was saved" : "Nothing was saved yet: --accept goes with the --expect of what you were shown"}. ${readsAs(proposedReps(before))}. If that is right: gw client reps ${clientId}${acceptCommand}`);
+    throw new FactoryError(`${readsAs(proposedReps(before))}. ${o.expect ? "What Clay says about them changed since you were shown it, so nothing was saved" : "Nothing was saved yet: --accept goes with the --expect of what you were shown"}. If that is right: gw client reps ${clientId}${acceptCommand}`);
   }
   // Saved only from words that say all of it, so a slip like "Sam Idris (left)" is read by a person before it counts.
   const unsaid = typed.filter((x) => !saysInFull(x.rep, x.words)).map((x) => x.rep);
-  if (unsaid.length) throw new FactoryError(`Nothing was saved yet. ${readsAs(unsaid)}. If that is right: gw client reps ${clientId}${acceptCommand}${said.map((x) => ` --rep ${quoteArg(`${x.ownerId} = ${repWords(x)}`)}`).join("")}`);
+  if (unsaid.length) throw new FactoryError(`${readsAs(unsaid)}. Nothing was saved yet. If that is right: gw client reps ${clientId}${acceptCommand}${said.map((x) => ` --rep ${quoteArg(`${x.ownerId} = ${repWords(x)}`)}`).join("")}`);
   const problems = o.refresh || (!before.found && !said.length) ? await repsPart.collect(f, client) : [];
   const named = new Set(said.map((s) => ownerKey(s.ownerId)));
   const all = [...(o.accept ? proposedReps(before).filter((p) => !named.has(ownerKey(p.ownerId))) : []), ...said];
@@ -77,7 +77,7 @@ export function renderReps(clientId: string, v: RepsView): string {
   for (const p of v.problems) lines.push(`! ${p}.`);
   for (const h of heldReps(reps)) lines.push(`! ${h.why}, so what they own is held. Who takes over? gw client reps ${clientId} --rep '${h.rep.ownerId} = left, <who> takes over'`);
   if (v.told.length) lines.push("", `Built with the earlier list, and told so: ${v.told.join(", ")}. They keep working; gw show <client>/<play> says how to move one to the new list.`);
-  if (proposedReps(v.record).length) lines.push("", "Nothing uses the names Clay gave until you say they are right. This saves each of them as active:", nextCommand(`gw client reps ${clientId} --accept --expect ${proposalsHash(v.record)}`, "save the names Clay gave, as active"));
+  if (proposedReps(v.record).length) lines.push("", "Nothing uses the names Clay gave until you say they are right. This says that each of them still works there and gets the work:", nextCommand(`gw client reps ${clientId} --accept --expect ${proposalsHash(v.record)}`, "save the names Clay gave, as active"));
   const blank = unknown.find((o) => !o.name || !o.email);
   if (blank) lines.push("", 'For someone who left, write "left, " and who takes over.', nextCommand(`gw client reps ${clientId} --rep '${blank.ownerId} = <name, work email, active>'`));
   return lines.join("\n");

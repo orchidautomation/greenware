@@ -43,7 +43,7 @@ Say who they are, and who left:
 gw client reps acme --rep '005SIM000000001AAA = Riley Novak, riley@acme.example, active' --rep '005SIM000000002AAA = left, Riley Novak takes over'
 ```
 
-Write it in full like this and it is saved. Anything shorter or less clear is shown back as Greenware reads it (`005SIM000000001AAA → Riley Novak, riley@acme.example, active`), with the command that saves exactly that. So a note such as "Sam Idris (left)" never becomes an active rep.
+Write it in full like this and it is saved. Anything shorter or less clear is shown back as what it would mean (`Riley Novak still works there and gets the work, at riley@acme.example (owner 005SIM000000001AAA)`), with the command that saves exactly that. So a note such as "Sam Idris (left)" never becomes an active rep.
 
 Where Clay's own users are linked to the CRM's, it also fills in names and emails for you to check, and prints the command that saves them. Nobody receives anything until a person has confirmed them.
 
@@ -83,7 +83,7 @@ The names and emails go to the client's list and nowhere else. The approval on r
 
 ### When the list changes later
 
-A play that is already built keeps working on the earlier list, and `gw show` and Gate B say that it changed and how to rebuild. One case stops: a draft that still hands work to someone who has left since can't be published until it is rebuilt.
+A play that is already built keeps working on the earlier list, and `gw show` and Gate B say that it changed and how to rebuild. Some drafts can't be published until they are rebuilt: one that still hands work to someone who has left since, or uses an address or a takeover that you corrected since.
 
 The list is in `clients/<id>/reps/`, which git ignores: it holds staff contact details. Greenware signs it, so change it with the command, never by hand.
 

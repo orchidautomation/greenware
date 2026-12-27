@@ -63,8 +63,8 @@ export const RepsRecord = z.object({
   reps: z.array(Rep),
   /** What the last read of the client's deals found. Null before one worked. */
   found: z.object({ at: z.string().min(1), owners: z.array(FoundOwner), noOwner: z.number().int().nonnegative(), partial: z.boolean() }).nullable(),
-  /** Every version of reps.py, oldest first, with who gets work in it and at which address, so a draft built on an older one can be judged. */
-  versions: z.array(z.object({ hash: z.string().min(1), at: z.string().min(1), receives: z.array(z.object({ ownerId: OwnerId, email: z.string().min(3) })) })),
+  /** Every version of reps.py, oldest first, with whose work goes to whom in it and at which address, so a draft built on an older one can be judged. */
+  versions: z.array(z.object({ hash: z.string().min(1), at: z.string().min(1), receives: z.array(z.object({ ownerId: OwnerId, to: OwnerId, email: z.string().min(3) })) })),
   mac: z.string().optional(),
 });
 export type RepsRecord = z.infer<typeof RepsRecord>;
@@ -156,7 +156,7 @@ function save(f: Factory, clientId: string, next: Omit<RepsRecord, "versions" | 
   const dir = dirOf(f, clientId);
   const code = repsCode(next.reps);
   const hash = codeHash(code);
-  const receives = next.reps.filter((r) => next.reps.some((x) => { const h = handsTo(next.reps, x); return "to" in h && h.to === r; })).map((r) => ({ ownerId: r.ownerId, email: r.email! }));
+  const receives = next.reps.flatMap((r) => { const h = handsTo(next.reps, r); return "to" in h ? [{ ownerId: r.ownerId, to: h.to.ownerId, email: h.to.email! }] : []; });
   const versions = currentRepsHash(before) === hash ? before.versions : [...before.versions, { hash, at: nowIso(), receives }];
   // Written once, with the folder: a person who decides to commit the list deletes it, and it stays deleted.
   if (!existsSync(dir)) writeAtomic(join(dir, ".gitignore"), "*\n");
@@ -199,8 +199,10 @@ export function repWords(s: RepSaid): string {
 const same = (a: string, b: string) => { const flat = (s: string) => visible(s).replace(/\s+/g, " ").trim().replace(/\.$/, "").toLowerCase(); return flat(a) === flat(b); };
 /** Whether the words already say everything they save, so there is nothing to show back. */
 export const saysInFull = (s: RepSaid, words: string): boolean => same(repWords(s), words);
-/** What would be saved, as it is shown before anything is. */
-export const repReading = (s: RepSaid): string => `${s.ownerId} → ${repWords(s)}`;
+/** What saving it would mean, as it is shown before anything is: what happens to the person's work comes first. */
+export const repReading = (s: RepSaid): string => (s.status === "active"
+  ? `${s.name} still works there and gets the work, at ${s.email} (owner ${s.ownerId})`
+  : `${s.name ?? `owner ${s.ownerId}`} left, and ${s.next ? `${s.next} gets their work` : "nobody gets their work: it is held"}${s.name ? ` (owner ${s.ownerId})` : ""}`);
 
 /** One rep in a person's words: a name and a work email, or that they left and who takes over. Never guesses at the rest. */
 export function readRep(ownerId: string, text: string): RepSaid {
@@ -225,7 +227,7 @@ export function readRep(ownerId: string, text: string): RepSaid {
     if (!name || !email) bad(`${name ? "the work email" : email ? "the name" : "the name and work email"} is missing`);
     const said: RepSaid = { ownerId, name, email, status: "active", next: null };
     const doubt = notAName(name!);
-    if (doubt && !typed.some((p) => same(p, `"${name}"`))) throw new FactoryError(`Owner ${ownerId}: "${name}" ${doubt}, and that would save them as active, so nothing was saved. If they left, write "left, Riley Novak takes over" or "left, nobody takes over". If it is the full name of someone who works there, put it in quotes: ${repReading(said)}`);
+    if (doubt && !typed.some((p) => same(p, `"${name}"`))) throw new FactoryError(`Owner ${ownerId}: "${name}" ${doubt}, and that would save them as active, so nothing was saved. If they left, write "left, Riley Novak takes over" or "left, nobody takes over". If it is the full name of someone who works there, put it in quotes: ${ownerId} = ${repWords(said)}`);
     return said;
   }
   const after = parts.slice(at + 1);
@@ -235,7 +237,7 @@ export function readRep(ownerId: string, text: string): RepSaid {
 }
 
 /** What every surface shows before it saves words that don't say it in full. */
-export const readsAs = (said: readonly RepSaid[]): string => `${said.length === 1 ? "That reads" : "Those read"} as: ${said.map(repReading).join("; ")}`;
+export const readsAs = (said: readonly RepSaid[]): string => said.map(repReading).join("; ").replace(/^owner/, "Owner");
 
 /** The list with what a person said laid over it. Throws, changing nothing, when it can't be used as said. */
 function withSaid(reps: readonly Rep[], found: readonly FoundOwner[], said: readonly RepSaid[], by: string): Rep[] {
@@ -452,7 +454,7 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
   if (stray.length) throw new FactoryError(`The rep list has no owner ${stray.join(", ")}. It has ${[...keys].join(", ") || "none"}.`);
   const said = Object.entries(corrections).filter(([, v]) => v.trim().toLowerCase() !== HOLD_FOR_NOW).map(([k, v]) => ({ rep: readRep(k, v), words: v }));
   const unsaid = said.filter((x) => !saysInFull(x.rep, x.words)).map((x) => x.rep);
-  if (unsaid.length) throw new FactoryError(`Nothing was saved yet. ${readsAs(unsaid)}. To save exactly that, write what follows the arrow.`);
+  if (unsaid.length) throw new FactoryError(`${readsAs(unsaid)}. Nothing was saved yet. If that is right, write: ${unsaid.map((x) => `${x.ownerId}: ${repWords(x)}`).join("; ")}`);
   saveReps(f, clientId, [...proposedReps(r).filter((p) => !(p.ownerId in corrections)), ...said.map((x) => x.rep)], by);
 }
 

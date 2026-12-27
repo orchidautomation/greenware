@@ -11,7 +11,7 @@ import { advance } from "../src/core/engine.ts";
 import { decisionErrors } from "../src/core/gate-decisions.ts";
 import { approvalWords, approveWith, decideGate, holdRulings, holdWords, loadApproval, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, readEvents } from "../src/core/play.ts";
-import { askForReps, noteHandoffs, nothingHandedOff, nothingReachedARep, readRepAnswer, repsUnread, someHeld, repsChangedLine, repsDecision, repsGraphErrors, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION } from "../src/core/play-reps.ts";
+import { askForReps, noteHandoffs, nothingHandedOff, nothingReachedARep, readRepAnswer, repsUnread, someHeld, repsChangedLine, repsDecision, repsGraphErrors, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION, sentAnyway } from "../src/core/play-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { scrubTerms } from "../src/core/promote.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -45,12 +45,12 @@ function overlay(): string {
   edit("plan/plan.md", ["| Code: review card | code | Audiences: pending_ae_review |", `| Code: review card | code | Account owner |\n| Account owner | code | ${REPS_NODE} |\n| ${REPS_NODE} | code | Has a rep? |\n| Has a rep? | conditional | Look the rep up, Held: no rep |\n| Look the rep up | tool | Still active? |\n| Still active? | code | Active? |\n| Active? | conditional | Live handoff?, Held: inactive |\n| Live handoff? | conditional | Handoff, Audiences: pending_ae_review |\n| Held: inactive | code | — |\n| Held: no rep | code | — |\n| Handoff | tool | Audiences: pending_ae_review |`]);
   edit("build/script.ts",
     ["const terminals:", `const pin = (path: string) => ({ type: "string", sourceNodeId: reps, sourcePath: "$." + path });
-const owner = node("owner", { nodeType: "code", name: "Account owner", outputSchema: { owner_id: "string" }, inputSchema: { type: "object", properties: { domain: { type: "string", sourceNodeId: trig.workflowNodeId, sourcePath: "$.domain" } } }, code: \`def handler(context):\\n    only = \${JSON.stringify(process.env.TEST_ONLY ?? "")}\\n    return {"owner_id": \${JSON.stringify(process.env.TEST_OWNER ?? "")} if only in ("", context.get_input("domain")) else ""}\\n\`, incomingEdges: [{ sourceNode: ppl }] });
+const owner = node("owner", { nodeType: "code", name: "Account owner", outputSchema: { owner_id: "string" }, inputSchema: { type: "object", properties: { domain: { type: "string", sourceNodeId: trig.workflowNodeId, sourcePath: "$.domain" } } }, code: \`def handler(context):\\n    only = \${JSON.stringify(process.env.TEST_ONLY ?? "")}\\n    return {"owner_id": \${JSON.stringify(process.env.TEST_OWNER ?? "")} if only in ("", context.get_input("domain")) else \${JSON.stringify(process.env.TEST_ELSE ?? "")}}\\n\`, incomingEdges: [{ sourceNode: ppl }] });
 const reps: string = node("reps", { nodeType: "code", name: "${REPS_NODE}", code: readFileSync(".greenware/context/client/reps/reps.py", "utf8"), inputSchema: { type: "object", properties: { owner_id: { type: "string", sourceNodeId: owner, sourcePath: "$.owner_id" } } }, outputSchema: { rep_id: "string", rep_name: "string", rep_email: "string", took_over_from: "string", rep_missing: "string" }, incomingEdges: [{ sourceNode: owner }] });
 const has = node("has-rep", { nodeType: "conditional", name: "Has a rep?", conditionalMode: "rules", inputSchema: { type: "object", properties: { rep_missing: pin("rep_missing") } }, rulesConditionalConfig: { rules: [{ id: "rep", name: "Rep", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["rep_missing"], operator: "Equal", value: "" }] } }] }, incomingEdges: [{ sourceNode: reps }] });
 const pinOf = (node: string, path: string) => ({ type: "string", sourceNodeId: node, sourcePath: path });
 const look = node("look", { nodeType: "tool", name: "Look the rep up", inputSchema: { type: "object", properties: { rep_id: pin("rep_id") } }, tools: [{ toolType: "clay_action", actionKey: "salesforce-lookup-via-soql", actionPackageId: "d0c0a70d-7c1e-40de-b214-9d8d82672770", inputMappingConfig: { soql_query: ref("SELECT Id, IsActive FROM User WHERE Id = '{{rep_id}}' LIMIT 1") } }], incomingEdges: [{ sourceNode: has, ruleId: "rep" }] });
-const works = node("works", { nodeType: "code", name: "Still active?", inputSchema: { type: "object", properties: { found: pinOf(look, "$"), rep_id: pin("rep_id") } }, outputSchema: { rep_inactive: "string" }, code: 'def handler(context):\\n    rows = ((context.get_input("found") or {}).get("result") or {}).get("records") or []\\n    ok = len(rows) == 1 and rows[0].get("IsActive") is True\\n    return {"rep_inactive": "" if ok else "held: owner " + context.get_input("rep_id") + " is not active in the CRM"}\\n', incomingEdges: [{ sourceNode: look }] });
+const works = node("works", { nodeType: "code", name: "Still active?", inputSchema: { type: "object", properties: { found: pinOf(look, "$"), rep_id: pin("rep_id") } }, outputSchema: { rep_inactive: "string" }, code: 'def handler(context):\\n    rows = ((context.get_input("found") or {}).get("result") or {}).get("records") or []\\n    ok = len(rows) == 1 and rows[0].get("IsActive") is True\\n    return {"rep_inactive": "" if ok or ' + (process.env.TEST_BLIND ? "True" : "False") + ' else "held: owner " + context.get_input("rep_id") + " is not active in the CRM"}\\n', incomingEdges: [{ sourceNode: look }] });
 const active = node("active", { nodeType: "conditional", name: "Active?", conditionalMode: "rules", inputSchema: { type: "object", properties: { rep_inactive: pinOf(works, "$.rep_inactive") } }, rulesConditionalConfig: { rules: [{ id: "yes", name: "Active", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["rep_inactive"], operator: "Equal", value: "" }] } }] }, incomingEdges: [{ sourceNode: works }] });
 const gone = node("gone", { nodeType: "code", name: "Held: inactive", inputSchema: { type: "object", properties: { why: pinOf(works, "$.rep_inactive") } }, outputSchema: { status: "string" }, code: 'def handler(context):\\n    return {"status": context.get_input("why")}\\n', incomingEdges: [{ sourceNode: active, isDefaultRoute: true }] });
 const live = node("live-handoff", { nodeType: "conditional", name: "Live handoff?", conditionalMode: "rules", inputSchema: { type: "object", properties: { run_mode: { type: "string", sourceNodeId: settings, sourcePath: "$.run_mode" } } }, rulesConditionalConfig: { rules: [{ id: "live", name: "Live run", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["run_mode"], operator: "Equal", value: "live" }] } }] }, incomingEdges: [{ sourceNode: active, ruleId: "yes" }] });
@@ -88,7 +88,7 @@ beforeEach(() => {
   cpSync(atGate.root, root, { recursive: true });
   t = { f: loadFactory(root), cleanup: () => rmSync(root, { recursive: true, force: true }) };
 });
-afterEach(() => { t.cleanup(); delete process.env.TEST_OWNER; delete process.env.TEST_ONLY; });
+afterEach(() => { t.cleanup(); delete process.env.TEST_OWNER; delete process.env.TEST_ONLY; delete process.env.TEST_ELSE; delete process.env.TEST_BLIND; });
 
 const dir = () => playDir(t.f, REF);
 const prereqs = () => JSON.parse(readFileSync(join(dir(), "prereqs.json"), "utf8"));
@@ -184,16 +184,16 @@ function shown(typed: string) {
 
 test("what a rep's words are read as is shown before anything is saved, on every way in", () => {
   const typed = `1: Sam Idris moved on, ${EMAIL}`;
-  const reads = `That reads as: ${RILEY} → Sam Idris moved on, ${EMAIL}, active`;
+  const reads = `Sam Idris moved on still works there and gets the work, at ${EMAIL} (owner ${RILEY})`;
   const plain = () => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", comment: typed });
   expect(plain).toThrow(reads);
   // The printed command says all of it, so --as-is can't confirm what was never shown.
   expect(plain).toThrow(`--comment "1: Sam Idris moved on, ${EMAIL}, active"`);
-  expect(() => approve(typed)).toThrow(`Nothing was approved yet. ${reads}. If that is right, answer with it in full: "1: Sam Idris moved on, ${EMAIL}, active"`);
+  expect(() => approve(typed)).toThrow(`${reads}. Nothing was approved yet. If that is right, answer with it in full: "1: Sam Idris moved on, ${EMAIL}, active"`);
   expect(loadReps(t.f, "acme").reps).toEqual([]);
   // The popup and the board show the same, and "as is" there is a yes to what was shown.
   const refused = shown(typed);
-  expect(refused.message).toContain(reads);
+  expect(refused.message).toStartWith(reads);
   decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", ...approveWith(holdWords(refused), "as is") });
   expect(loadReps(t.f, "acme").reps).toMatchObject([{ name: "Sam Idris moved on", status: "active" }]);
 });
@@ -231,6 +231,12 @@ test("picking an option keeps names and addresses out of the approval too, and s
   expect(everything()).not.toContain(EMAIL);
   expect(everything()).not.toContain("Riley Novak");
   expect(loadReps(t.f, "acme").reps).toEqual([]);
+});
+
+test("a slash in an answer that was set aside leaves no second name on record", () => {
+  approve(`1: use-the-list\nTyped at the gate and set aside before approving: 1: Riley Novak, ${EMAIL} / Sam Idris covers / 2: keep it small`);
+  expect(loadApproval(t.f, REF, "A")!.comment).toBe("1: use-the-list\nTyped at the gate and set aside before approving: 2: keep it small / an answer about the client's reps, left out here");
+  expect(everything()).not.toContain("Sam Idris");
 });
 
 test("the names Clay has are confirmed at the gate by one answer, and only the ones that were shown", () => {
@@ -461,7 +467,7 @@ test("real rows whose owner is on the list reach the handoff, and Gate B has not
   await note([]);
   expect(nothingReachedARep(t.f, REF)).toBeNull();
   await note(["Live handoff?"]);
-  expect(nothingReachedARep(t.f, REF)).toContain("(3: a later step stopped it after a rep was found)");
+  expect(nothingReachedARep(t.f, REF)?.text).toContain("(3: a later step stopped it after a rep was found)");
 });
 
 test("someone the CRM says has left gets nothing, even when a person confirmed them as active", async () => {
@@ -471,7 +477,84 @@ test("someone the CRM says has left gets nothing, even when a person confirmed t
   approve("1: as recommended");
   const built = await advance(t.f, REF, { runner: runner() });
   expect(built.stage).toBe("gate_b");
-  expect(nothingReachedARep(t.f, REF)).toContain("none of the 3 real rows reached a step that hands a rep something");
+  expect(nothingReachedARep(t.f, REF)?.text).toContain("none of the 3 real rows reached a step that hands a rep something");
+});
+
+test("a row that should be held and still gets to a send isn't held: Verify sends the play back, and Gate B leads with it", async () => {
+  // The step that reads the CRM's answer says "active" whatever it is, which only a run can show.
+  Object.assign(process.env, { TEST_OWNER: RILEY, TEST_ONLY: "northwind.example", TEST_ELSE: SAM, TEST_BLIND: "1" });
+  confirm([RILEY, `Riley Novak, ${EMAIL}`], [SAM, "Sam Idris, sam@acme.example"]);
+  approve("1: as recommended");
+  const built = await advance(t.f, REF, { runner: runner() });
+  const says = '2 rows the CRM says are inactive still reach "Handoff"';
+  expect([built.stage, built.status]).toEqual(["verify", "manual"]);
+  expect(built.statusMessage).toContain(`without passing verify: ${says}`);
+  expect(gateReviewLines(t.f, built, "B")[0]).toEqual({ text: `${says}. Published, the workflow would send for them. To fix it: gw reject acme/p-01 --gate B --to build --comment "hold rows with no active rep before the send"`, tone: "bad" });
+  expect(gateSummary(t.f, built, "B")).toStartWith(says);
+  expect(someHeld(t.f, REF)).toBeNull();
+}, 60_000);
+
+test("no send may be reached by someone who left, by either route of the check or by the owner on the record", async () => {
+  Object.assign(process.env, { TEST_OWNER: SAM });
+  confirm([RILEY, `Riley Novak, ${EMAIL}`], [SAM, "Sam Idris, sam@acme.example"]);
+  approve("1: as recommended");
+  const built = await advance(t.f, REF, { runner: runner() });
+  expect(built.stage).toBe("gate_b");
+  const snap = snapshotOf(t.f, REF)!;
+  const read = (args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), play: built, mode: "twin", stage: "verify" }).json;
+  type Node = { id: string; name: string; incomingEdges?: object[] };
+  const draft = read(["workflows", "graph", "get", snap.workflowId, "--mode", "full"]) as { nodes: Node[] };
+  const id = (name: string) => { const n = draft.nodes.find((x) => x.name === name)!; return n.id ?? (n as unknown as { nodeId: string }).nodeId; };
+  // The list of connections is dropped: each step names its own.
+  const withNodes = (nodes: object[]) => ({ ...draft, summary: { edges: [] }, nodes });
+  const problems = (g: object) => repsGraphErrors(t.f, REF, g, new Date(0).toISOString()).errors.join("\n");
+  expect(problems(withNodes(draft.nodes))).toBe("");
+
+  // Both routes of "Active?" lead to the send.
+  const both = withNodes(draft.nodes.map((n) => (n.name === "Live handoff?" ? { ...n, incomingEdges: [...n.incomingEdges!, { sourceNode: id("Active?"), isDefaultRoute: true }] } : n)));
+  expect(problems(both)).toContain('"Handoff" hands off without asking the CRM');
+
+  // A message to the record's own owner: after the held step, beside the check, and behind it.
+  const dm = (...incomingEdges: object[]) => ({ id: "nd_dm", name: "Tell the account owner", nodeType: "tool", incomingEdges, inputSchema: { type: "object", properties: { owner_id: { type: "string", sourceNodeId: id("Account owner"), sourcePath: "$.owner_id" } } }, tools: [{ toolType: "clay_action", actionKey: "slack-send-message-to-dm", inputMappingConfig: { recipient: { type: "reference", expression: "{{owner_id}}" } } }] });
+  const refused = '"Tell the account owner" sends to the owner on the record, who may have left';
+  const onHeld = withNodes([...draft.nodes, dm({ sourceNode: id("Held: no rep") }, { sourceNode: id("Held: inactive") })]);
+  expect(problems(onHeld)).toContain(refused);
+  expect(problems(withNodes([...draft.nodes, dm({ sourceNode: id("Has a rep?"), ruleId: "rep" })]))).toContain(refused);
+  expect(problems(withNodes([...draft.nodes, dm({ sourceNode: id("Active?"), ruleId: "yes" })]))).toBe("");
+
+  // Had such a draft run, every row that got there is named, and none counts as held.
+  const runs = JSON.parse(readFileSync(join(dir(), "verification.json"), "utf8")).runs as { rowId: string; runId: string }[];
+  const rows = new Set(runs.map((r) => r.rowId));
+  const ran = new Map([REPS_NODE, "Look the rep up", "Held: inactive"].map((n) => [id(n), rows]));
+  const count = (g: object, run: (r: string) => string, by: ReadonlyMap<string, ReadonlySet<string>>) => noteHandoffs(t.f, built, snap.snapshotId, g, new Map(runs.map((r) => [r.rowId, run(r.runId)])), by, read);
+  await count(onHeld, (r) => r, new Map([...ran, ["nd_dm", rows]]));
+  expect(sentAnyway(t.f, REF)).toEqual(['3 rows the CRM says are inactive still reach "Tell the account owner"']);
+  expect(nothingReachedARep(t.f, REF)).toBeNull();
+  await count(onHeld, (r) => r, ran);
+  expect(sentAnyway(t.f, REF)).toEqual([]);
+
+  // Clay doesn't answer: nobody can say that nothing was handed off.
+  await count(draft, () => "wfr_none", ran);
+  expect(nothingReachedARep(t.f, REF)?.text).toStartWith("Greenware can't tell whether anything was handed off in testing: of 3 real rows, 3: Clay didn't show");
+  expect(gateSummary(t.f, built, "B")).toStartWith("not known whether anything was handed off in testing");
+});
+
+test("a takeover corrected after Build blocks publishing, whoever has the work now", async () => {
+  process.env.TEST_OWNER = SAM;
+  confirm([RILEY, `Riley Novak, ${EMAIL}`]);
+  confirm([SAM, "left, Riley Novak takes over"]);
+  approve("1: as recommended");
+  expect((await advance(t.f, REF, { runner: runner() })).stage).toBe("gate_b");
+  expect(draftDrift(t.f, REF, "human")).toEqual([]);
+  const publish = () => decideGate(t.f, REF, { gate: "B", decision: "approved", by: "dana", ackNoStandards: true });
+  const says = `still gives owner ${SAM}'s work to owner ${RILEY}, which was corrected after it was built`;
+  confirm(["005SIM000000009AAA", "Pat Osei, pat@acme.example"]);
+  expect(draftDrift(t.f, REF, "human")).toEqual([]);
+  for (const now of ["left, Pat Osei takes over", "Sam Idris, sam@acme.example", "left, nobody takes over"]) {
+    confirm([SAM, now]);
+    expect(draftDrift(t.f, REF, "human").join()).toContain(says);
+    expect(publish).toThrow(says);
+  }
 });
 
 test("a draft that uses the CRM has to ask it whether the rep is active; one that uses none says it trusts the list", () => {
@@ -481,11 +564,21 @@ test("a draft that uses the CRM has to ask it whether the rep is active; one tha
   const [reps, has, send] = graph({ extra: task }).nodes as Record<string, unknown>[];
   const look = { id: "nd_look", name: "Look the rep up", nodeType: "tool", tools: [{ actionKey: "salesforce-lookup-via-soql" }], incomingEdges: [{ sourceNode: "nd_has" }], inputSchema: { properties: { rep_id: pin("rep_id") } } };
   const judge = (code: string) => ({ id: "nd_ok", name: "Still active?", nodeType: "code", code, incomingEdges: [{ sourceNode: "nd_look" }], inputSchema: { properties: { found: { sourceNodeId: "nd_look", sourcePath: "$" } } } });
-  const after = { ...send, incomingEdges: [{ sourceNode: "nd_ok" }] };
-  expect(wrong({ nodes: [reps, has, look, judge('rows[0]["IsActive"] is True'), after] })).toBe("");
+  // A code step that only works it out holds nothing back: a conditional has to read what it says.
+  const active = { id: "nd_active", name: "Active?", nodeType: "conditional", conditionalMode: "rules", incomingEdges: [{ sourceNode: "nd_ok" }], inputSchema: { properties: { ok: { sourceNodeId: "nd_ok", sourcePath: "$.is_active" } } }, rulesConditionalConfig: { rules: [{ id: "yes", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["ok"], operator: "True" }] } }] } };
+  const after = { ...send, incomingEdges: [{ sourceNode: "nd_active", ruleId: "yes" }] };
+  expect(wrong({ nodes: [reps, has, look, judge('rows[0]["IsActive"] is True'), active, after] })).toBe("");
+  expect(wrong({ nodes: [reps, has, look, judge('rows[0]["IsActive"] is True'), { ...send, incomingEdges: [{ sourceNode: "nd_ok" }] }] })).toContain("A code step alone holds nothing back");
+  // On the route of those who left.
+  expect(wrong({ nodes: [reps, has, look, judge('rows[0]["IsActive"] is True'), active, { ...send, incomingEdges: [{ sourceNode: "nd_active", isDefaultRoute: true }] }] })).toContain("without asking the CRM");
   // Looked up and ignored, or gone around.
-  expect(wrong({ nodes: [reps, has, look, judge("return {}"), after] })).toContain("without asking the CRM");
-  expect(wrong({ nodes: [reps, has, look, judge('rows[0]["IsActive"] is True'), { ...send, incomingEdges: [{ sourceNode: "nd_ok" }, { sourceNode: "nd_has" }] }] })).toContain("without asking the CRM");
+  expect(wrong({ nodes: [reps, has, look, judge("return {}"), active, after] })).toContain("without asking the CRM");
+  expect(wrong({ nodes: [reps, has, look, judge('rows[0]["IsActive"] is True'), active, { ...send, incomingEdges: [{ sourceNode: "nd_active", ruleId: "yes" }, { sourceNode: "nd_has" }] }] })).toContain("without asking the CRM");
+  // A conditional in code routes by itself: one of its routes, not every one, may lead to the send.
+  const coded = { id: "nd_active", name: "Rep active?", nodeType: "conditional", conditionalMode: "code", code: 'if found["IsActive"] is True:\n    context.transition_to("Tell the rep", "active")', incomingEdges: [{ sourceNode: "nd_look" }], inputSchema: { properties: { found: { sourceNodeId: "nd_look", sourcePath: "$" } } } };
+  const held = { id: "nd_held", name: "Held", nodeType: "code", code: "", incomingEdges: [{ sourceNode: "nd_active", isDefaultRoute: true }] };
+  expect(wrong({ nodes: [reps, has, look, coded, held, { ...send, incomingEdges: [{ sourceNode: "nd_active", ruleId: "active" }] }] })).toBe("");
+  expect(wrong({ nodes: [reps, has, look, coded, held, { ...send, incomingEdges: [{ sourceNode: "nd_active", ruleId: "active" }, { sourceNode: "nd_held" }] }] })).toContain("without asking the CRM");
   const slack = repsGraphErrors(t.f, REF, graph({ extra: { tools: [{ actionKey: "slack-send-message-to-dm" }] } }), new Date().toISOString());
   expect([slack.errors, slack.trustsList]).toEqual([[], true]);
 });
@@ -508,10 +601,15 @@ test("the CRM is asked however many steps carry the rep to the send, and a step 
 
   // Asked first: the code between changes nothing, and what a held row's own route sends needs no rep.
   const look = { ...step("nd_look", "tool", "nd_has", { tools: [{ actionKey: "salesforce-lookup-via-soql" }], inputSchema: { properties: { rep_id: pin("rep_id") } } }), incomingEdges: [{ sourceNode: "nd_has", ruleId: "rep" }] };
-  const judge = step("nd_ok", "conditional", "nd_look", { inputSchema: { properties: { found: { sourceNodeId: "nd_look", sourcePath: "$.IsActive" } } } });
+  const judge = step("nd_ok", "conditional", "nd_look", { inputSchema: { properties: { found: { sourceNodeId: "nd_look", sourcePath: "$.IsActive" } } }, conditionalMode: "rules", rulesConditionalConfig: { rules: [{ id: "yes", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["found"], operator: "True" }] } }] } });
   const heldNote = { ...step("nd_held", "code", "nd_has", { code: "", inputSchema: { properties: { rep: { sourceNodeId: "nd_reps", sourcePath: "$" } } } }), incomingEdges: [{ sourceNode: "nd_has", isDefaultRoute: true }] };
   const tellTeam = step("nd_team", "tool", "nd_held", { tools: [{ actionKey: "send-message-to-channel" }], ...from("nd_held", "$.why") });
-  expect(wrong({ nodes: [reps, has, look, judge, { ...compose, incomingEdges: [{ sourceNode: "nd_ok" }] }, { ...send, incomingEdges: [{ sourceNode: "nd_msg" }] }, heldNote, tellTeam] })).toBe("");
+  const good = [reps, has, look, judge, { ...compose, incomingEdges: [{ sourceNode: "nd_ok", ruleId: "yes" }] }, { ...send, incomingEdges: [{ sourceNode: "nd_msg" }] }, heldNote, tellTeam];
+  expect(wrong({ nodes: good })).toBe("");
+  // Nor does a note to the team that the lookup didn't find them. The same note on every route is the handoff.
+  const note = (...incomingEdges: object[]) => ({ ...step("nd_note", "tool", "nd_ok", { tools: [{ actionKey: "send-message-to-channel", inputMappingConfig: { channel: { type: "literal", value: "C0OPS" }, text: { type: "reference", expression: "No active user {{rep_id}}" } } }], inputSchema: { properties: { rep_id: pin("rep_id") } } }), incomingEdges });
+  expect(wrong({ nodes: [...good, note({ sourceNode: "nd_ok", isDefaultRoute: true })] })).toBe("");
+  expect(wrong({ nodes: [...good, note({ sourceNode: "nd_ok", isDefaultRoute: true }, { sourceNode: "nd_ok", ruleId: "yes" })] })).toContain('"nd_note" hands off without asking the CRM');
 });
 
 // ------------------------------------------------------------------------------------------------------- where the list may go

@@ -73,7 +73,7 @@ test("someone described as gone, or in doubt, is never taken for an active rep",
 
 test("a surname that is such a word goes through in quotes, once gw has said how it reads", async () => {
   const flag = (words: string) => clientReps(t.f, "acme", { refresh: false, accept: false, rep: [`${SAM} = ${words}`], by: "dana" });
-  await expect(flag("Jordan Left, jordan@acme.example, active")).rejects.toThrow(`put it in quotes: ${SAM} → "Jordan Left", jordan@acme.example, active`);
+  await expect(flag("Jordan Left, jordan@acme.example, active")).rejects.toThrow(`put it in quotes: ${SAM} = "Jordan Left", jordan@acme.example, active`);
   expect(reps()).toEqual([]);
   await flag('"Jordan Left", jordan@acme.example, active');
   expect(reps()).toMatchObject([{ name: "Jordan Left", status: "active" }]);
@@ -82,10 +82,10 @@ test("a surname that is such a word goes through in quotes, once gw has said how
 test("--rep and the sheet show how the words read, and save only words that say all of it", async () => {
   const flag = (words: string) => clientReps(t.f, "acme", { refresh: false, accept: false, rep: [`${SAM} = ${words}`], by: "dana" });
   // No word on any list gives these away: the reading does.
-  await expect(flag("Sam Idris moved on, sam@acme.example")).rejects.toThrow(`Nothing was saved yet. That reads as: ${SAM} → Sam Idris moved on, sam@acme.example, active. If that is right: gw client reps acme --rep "${SAM} = Sam Idris moved on, sam@acme.example, active"`);
-  await expect(flag("left")).rejects.toThrow(`${SAM} → left, nobody takes over`);
+  await expect(flag("Sam Idris moved on, sam@acme.example")).rejects.toThrow(`Sam Idris moved on still works there and gets the work, at sam@acme.example (owner ${SAM}). Nothing was saved yet. If that is right: gw client reps acme --rep "${SAM} = Sam Idris moved on, sam@acme.example, active"`);
+  await expect(flag("left")).rejects.toThrow(`Owner ${SAM} left, and nobody gets their work: it is held. Nothing was saved yet`);
   say([RILEY, "Riley Novak, riley@acme.example"], [SAM, "Sam Idris, sam@acme.example"]);
-  expect(() => repsPart.accept(t.f, "acme", { [RILEY]: "Pat Osei, pat@acme.example" }, "dana")).toThrow(`${RILEY} → Pat Osei, pat@acme.example, active`);
+  expect(() => repsPart.accept(t.f, "acme", { [RILEY]: "Pat Osei, pat@acme.example" }, "dana")).toThrow(`Pat Osei still works there and gets the work, at pat@acme.example (owner ${RILEY})`);
   expect(reps().map((r) => r.name)).toEqual(["Riley Novak", "Sam Idris"]);
   await flag("left, Riley Novak takes over");
   expect(repOf(reps(), SAM)).toMatchObject({ status: "left", replacedBy: RILEY });
@@ -191,7 +191,7 @@ test("live reads: every page, one owner per ID however long, and a name only whe
   expect(repsPart.section(t.f, "acme")!.facts.map((x) => x.state)).toEqual(["proposed", "gap"]);
   const expectHash = /--expect (\S+)/.exec(renderReps("acme", v))![1]!;
   // A yes to names nobody was shown, or to other names than those, saves nothing and shows them.
-  for (const expect_ of [undefined, "0000"]) await expect(clientReps(t.f, "acme", { refresh: false, accept: true, expect: expect_, rep: [], by: "dana" })).rejects.toThrow(`${RILEY} → Riley Novak, riley@acme.example, active`);
+  for (const expect_ of [undefined, "0000"]) await expect(clientReps(t.f, "acme", { refresh: false, accept: true, expect: expect_, rep: [], by: "dana" })).rejects.toThrow(`Riley Novak still works there and gets the work, at riley@acme.example (owner ${RILEY})`);
   expect(reps()).toEqual([]);
 
   const yes = await clientReps(t.f, "acme", { refresh: false, accept: true, expect: expectHash, rep: [`${SAM} = left, Riley Novak takes over`], by: "dana" });
