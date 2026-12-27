@@ -1046,10 +1046,10 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
     const submitted = functionSubmitted(f, play);
     const drift = draftDrift(f, play, "publish", snap, !submitted);
     if (drift.length) return { ok: false, error: driftError(drift) };
-    const news = submitted ? null : listsSinceGateB(f, play, loadApproval(f, play, "B")?.savedLists);
-    if (news) return { ok: false, backToGateB: true, error: `Publish came back and published nothing, because your approval doesn't cover this: ${news}` };
     const calls = submitted ? null : publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits: [], unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, loadApproval(f, play, "B")?.uncheckedCalls);
     if (calls) return { ok: false, error: `${calls}. Nothing was published` };
+    const news = submitted ? null : listsSinceGateB(f, play, loadApproval(f, play, "B")?.savedLists);
+    if (news) return { ok: false, backToGateB: true, error: `Publish came back and published nothing, because your approval doesn't cover this: ${news}` };
     const published = publishFunction(f, play, snap);
     const result = published.ok && play.deliverable === "routine" ? registerRoutine(f, play, snap) : published;
     if (result.ok) writeNativeOps(f, play);
@@ -1193,8 +1193,11 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
   if ("shut" in found) return { ok: false, final: true, error: `${found.shut.why}. gw published nothing now. ${known()}. ${neverOnReopen(play)}` };
   if ("unread" in found) return { ok: false, passing: found.passing, error: `${found.unread}. gw published nothing now. ${known()}. gw retry ${refString(play)} reads it again${found.wrong ? `. If that keeps failing: ${neverOnReopen(play).replace(/^H/, "h")}` : ""}` };
   // What stays off is the person's to decide, and they decided on what Gate B showed them.
-  // So is a list saved, or saved again, since then: this play doesn't apply it.
-  const unseen = offUnseen(found, approval?.staysOff) ?? listsSinceGateB(f, play, approval?.savedLists);
+  const off = offUnseen(found, approval?.staysOff);
+  // What the draft calls, and the lists nobody could check: before anything is sent, and after a publish that already happened was recorded.
+  const calls = off ? null : publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits, unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, approval?.uncheckedCalls);
+  // So is a list saved, or saved again, since they approved: this play doesn't apply it.
+  const unseen = off ?? (calls ? null : listsSinceGateB(f, play, approval?.savedLists));
   if (unseen) {
     const live = elsewhere();
     if (live) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. ${live}. Then gw retry ${refString(play)} takes the play back to Gate B` };
@@ -1202,8 +1205,6 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
     if (why) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. golive.md's edits are still in the draft, and putting the tested values back failed: ${why}. gw retry ${refString(play)} tries again, and then takes the play back to Gate B` };
     return { ok: false, backToGateB: true, error: `Publish came back and published nothing, because your approval doesn't cover this: ${unseen}` };
   }
-  // What the draft calls, and the lists nobody could check: before anything is sent, and after a publish that already happened was recorded.
-  const calls = publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits, unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, approval?.uncheckedCalls);
   if (calls) {
     const live = elsewhere();
     return { ok: false, error: live ? `${calls}. gw published nothing now. ${live}` : `${calls}. Nothing was published` };

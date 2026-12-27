@@ -428,6 +428,18 @@ test("Build records which version of each opt-out list a function holds, and ref
   expect(changed.play.attempts.at(-1)!.errors[0]).toContain("holds other code than clients/acme/suppression/customers.py as it is saved now");
 });
 
+test("a list saved after a function's Gate B approval, that the function doesn't hold, makes nothing and goes back to Gate B", async () => {
+  const { runner } = await functionAtGateB(null);
+  approveB(fn);
+  save("b@optedout.example");
+  const back = await advance(f, fn, { runner });
+  expect(back).toMatchObject({ stage: "gate_b", status: "gate", statusMessage: expect.stringContaining("this function doesn't apply every saved opt-out list, and since you approved, customers was saved again") });
+  expect(made()).toEqual([]);
+  // Shown now, so a yes covers it.
+  approveB(fn);
+  expect((await advance(f, fn, { runner })).status).toBe("done");
+});
+
 test("Gate B and Publish refuse a function whose list changed after Build, and Build puts the new one in", async () => {
   const { runner } = await functionAtGateB(holding);
   save("b@optedout.example");
