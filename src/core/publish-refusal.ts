@@ -42,6 +42,9 @@ const NOT_SEEN = `was recorded as happened, but Clay shows no version of it live
 /** How a stop starts when Clay answers a publish with a request that was decided before (next.ts reads it). */
 export const ALREADY_DECIDED = "Clay holds this publish on approval";
 
+/** How the stop ends when Clay shows another version live than the one gw had it publish (next.ts reads it). */
+export const INSPECT = "Nothing was recorded; inspect the workflow in Clay.";
+
 /** How a stop says that Clay holds a publish nobody decided yet (next.ts reads it). */
 export const UNDECIDED = "is undecided, and approving it would still publish this draft";
 

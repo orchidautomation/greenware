@@ -224,10 +224,10 @@ function stopped(f: Factory, play: PlayState): DetailLine[] {
   return [
     { text: `✗ ${title} ${play.status === "blocked" ? "is blocked" : "stopped"}: ${why}.`, tone: "bad" },
     ...(play.attention ? [{ text: `! ${play.attention}`, tone: "warn" as const }] : []),
-    ...(first ? [{ text: `First: ${first}.`, tone: "warn" as const }] : []),
+    ...(first ? [{ text: `First: ${first.why}.`, tone: "warn" as const }] : []),
     { text: `full reason: gw show ${refString(play)}`, tone: "dim" },
     { text: "" },
-    { text: "Press r to retry once the cause is fixed.", tone: "dim" },
+    { text: first?.undecided ? "Press r only after you denied it." : "Press r to retry once the cause is fixed.", tone: "dim" },
     ...nextLines(f, play),
   ];
 }

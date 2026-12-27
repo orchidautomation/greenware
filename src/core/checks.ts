@@ -48,7 +48,7 @@ import { buildTriggerNames, checkedPlanTriggers, type GoLiveEdit, goLiveBuildErr
 import { givenValues, loadPrereqs, loadSetup, playSettings } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished, revertGoLive } from "./golive-publish.ts";
 import { clayPassing, type Passing } from "./passing.ts";
-import { CUT_OFF, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, NO_ACCESS, type Refused, reopenForDraft, settleSeenLive, UNCLEAR } from "./publish-refusal.ts";
+import { CUT_OFF, INSPECT, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, NO_ACCESS, type Refused, reopenForDraft, settleSeenLive, UNCLEAR } from "./publish-refusal.ts";
 import { approvalDecision, HeldRequest, liveWaysOn, type MayLand, stillOut, WENT_LIVE } from "./live-version.ts";
 import { describeSibling } from "./live-workflows.ts";
 import { liveBesides } from "./overlap.ts";
@@ -1253,7 +1253,7 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
   const claimed = out?.workflow?.publishedSnapshotId;
   if (after.publishedSnapshotId !== publishing || (claimed && claimed !== after.publishedSnapshotId)) {
     const expected = publishing === snap.snapshotId ? `the snapshot ${snap.snapshotId} Gate B approved` : `the snapshot ${publishing} Publish made by applying golive.md to the tested ${snap.snapshotId}`;
-    return { ok: false, error: `Clay shows ${snap.workflowId} published at snapshot ${after.publishedSnapshotId}${claimed && claimed !== after.publishedSnapshotId ? ` (the publish answer said ${claimed})` : ""}, not ${expected}. Nothing was recorded; inspect the workflow in Clay.` };
+    return { ok: false, error: `Clay shows ${snap.workflowId} published at snapshot ${after.publishedSnapshotId}${claimed && claimed !== after.publishedSnapshotId ? ` (the publish answer said ${claimed})` : ""}, not ${expected}. ${INSPECT}` };
   }
   if (!edits.length) return record(after, out?.publishedVersion ?? null, false);
   // What went live is read back from Clay, never assumed from the edit having been sent.

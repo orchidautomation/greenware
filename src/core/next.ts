@@ -40,7 +40,7 @@ import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { WENT_LIVE } from "./live-version.ts";
 import { readLedger } from "./ledger.ts";
-import { ALREADY_DECIDED, earlierPublishes, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, notLiveCommand, openPublishes, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
+import { ALREADY_DECIDED, earlierPublishes, GO_LIVE_REFUSED, CUT_OFF, INSPECT, MAY_LAND, NO_ACCESS, notLiveCommand, openPublishes, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
 import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
 
 /**
@@ -187,7 +187,7 @@ const does = (command: string | null) => command?.split(/ --(?:comment|value|no-
  * what they look for in Clay (lookFirst): once that is settled, the code in the text is refused.
  */
 function asPublishSaid(f: Factory, play: PlayState, n: Next): Next {
-  if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || approvalGone(f, play)?.edited || publishWaits(f, play)) return n;
+  if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || approvalGone(f, play)?.edited || publishWaits(f, play) || beforePublishing(f, play)) return n;
   const [first, ...rest] = waysNamed(play);
   if (!first || [first, ...rest].some((c) => does(c) === does(n.command) || c.includes(" --looked "))) return n;
   const reason = cut((play.statusMessage ?? "").replace(/^Publish: /, ""), 400);
@@ -291,18 +291,21 @@ export function publishNeeds(f: Factory, play: PlayState): string | null {
 /**
  * What may still put a version live, or already has, while Publish is stopped on what a person owes. The ledger says which
  * publishes have no answer and which ones Clay held for approval; what Clay showed of those, and a live version no play
- * recorded, is what the stop saved (publishSeen). None of it is read from the stop's words. `undecided`: a request that a
- * retry would approve.
+ * recorded, is what the stop saved (publishSeen). A stop that saved none says nothing about Clay, so the person looks there
+ * first. None of it is read from the stop's words. `undecided`: a request that a retry would approve.
  */
 function beforePublishing(f: Factory, play: PlayState): { why: string; record: string | null; undecided: boolean } | null {
   if (!OWED_STOP.test(play.statusMessage ?? "")) return null;
-  const { running, open, held, workflowId = "the workflow" } = earlierPublishes(f, play);
-  const { live, requests } = play.publishSeen ?? { live: null, requests: {} };
-  const waiting = held.filter((h) => ["undecided", "unread"].includes(requests[h.id] ?? "") || (!requests[h.id] && !h.settled));
+  const { running, open, held, ...sent } = earlierPublishes(f, play);
+  const workflowId = sent.workflowId ?? "the workflow";
+  const seen = play.publishSeen;
+  const { live, requests } = seen ?? { live: null, requests: {} };
+  const waiting = held.filter((h) => !seen || ["undecided", "unread"].includes(requests[h.id] ?? "") || (!requests[h.id] && !h.settled));
   const approved = held.filter((h) => requests[h.id] === "approved" && !h.settled);
   const calls = [...new Set([...open.filter((c) => c.args[0] !== "approvals"), ...approved.flatMap((h) => h.ask)])];
   const said = calls.length ? openPublishes(play, calls, workflowId) : null;
   const shown = [
+    !seen && (sent.workflowId || running || open.length || held.length) && `An earlier gw stopped this play, and what Clay showed then isn't on record, so a version may be live. Look at ${workflowId} in Clay, and unpublish a version that shouldn't run`,
     live && `Clay shows ${workflowId} live at snapshot ${live}, and this play has no record of that. Unpublish it there if it shouldn't run`,
     running && "Another gw process is still publishing it. Wait until that has ended",
     ...waiting.map((h) => `${requests[h.id] === "undecided" ? `Clay approval ${h.id} ${UNDECIDED}` : `Clay held a publish of this draft for approval ${h.id}, and gw doesn't know that it was denied`}. Deny ${h.id} in Clay`),
@@ -322,8 +325,11 @@ function settleFirst(f: Factory, play: PlayState): Next | null {
 }
 
 /** What a view says beside the retry of a play stopped at Publish, when that retry would publish although an earlier publish isn't settled. */
-export const retryPublishes = (f: Factory, play: PlayState): string | null =>
-  play.status === "blocked" && play.stage === "publish" && !approvalGone(f, play) && !publishWaits(f, play) ? settleFirst(f, play)?.reason ?? null : null;
+export function retryPublishes(f: Factory, play: PlayState): { why: string; undecided: boolean } | null {
+  if (play.status !== "blocked" || play.stage !== "publish" || approvalGone(f, play) || publishWaits(f, play)) return null;
+  const why = settleFirst(f, play)?.reason;
+  return why ? { why, undecided: Boolean(beforePublishing(f, play)?.undecided) } : null;
+}
 
 /** Publish waits for something the person still owes: running it stops there again, and only Gate B takes a yes to publishing without it. */
 function owedAtPublish(f: Factory, play: PlayState): Next | null {
@@ -905,6 +911,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
             { action: "reopen", command: reopenForDraft(play), needsHuman: true, reason: `when it's the draft after all${deny ? `, once ${deny} is denied in Clay` : record ? ", once every such publish is recorded" : ""}` },
           ],
         };
+      }
+      // Clay shows another version live than the one gw published: only a person can say which one should run.
+      if (atPublish && msg.includes(INSPECT)) {
+        return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `${cut(said, 400)} Only the user can say whether that version should run: once they have settled it there, retry goes on` };
       }
       // Clay keeps answering with a request that was decided: publishing the same draft again only ends here again.
       if (atPublish && msg.includes(ALREADY_DECIDED)) {

@@ -7,12 +7,15 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, setSystemTi
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { testRender } from "@opentui/solid";
+import { createComponent } from "solid-js";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { type FaultSpec, injectFault } from "../src/clay/twin-faults.ts";
 import { acquireLease } from "../src/core/lease.ts";
 import { readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { renderPlay } from "../src/herdr/watch.ts";
+import { App } from "../src/tui/App.tsx";
 import { nowLines } from "../src/tui/now.ts";
 import { questionsJson, statusCell, statusItem } from "../src/cli/views.ts";
 import { FIX_DOES, printDoctor } from "../src/cli/doctor.ts";
@@ -329,6 +332,87 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     expect(next.reason).not.toContain(ids[0]!);
     resolveInterruptedCall(t.f, "acme", ids[1]!, "did-not-happen", { by: "dana" });
     expect(nextStep(t.f, now())).toMatchObject({ command: "gw retry acme/old", needsHuman: false });
+  });
+
+  // A gw between the two saved no publishSeen with the stop: not knowing what Clay showed is never "nothing is there".
+  for (const [what, fault, live] of [
+    ["got no answer", LOST, false],
+    ["got no answer, and Clay shows a version live", LOST, true],
+    ["waits for approval in Clay", APPROVAL_LOST, false],
+  ] as const) {
+    test(`a stop that didn't save what Clay showed, after an earlier publish that ${what}: the person looks in Clay, before and after the call is recorded`, async () => {
+      const held = fault === APPROVAL_LOST;
+      await sentBefore(fault, { held });
+      clayShows.live = live;
+      record({ value: "C0123" });
+      await stop();
+      savePlay(t.f, { ...now(), publishSeen: undefined });
+      expect(nextStep(t.f, now()).reason).toContain("First: An earlier gw stopped this play");
+      record({ noValue: true });
+      const calls = readLedger(t.f, "acme").calls.filter((c) => c.args[0] === (held ? "approvals" : "workflows") && c.args[1] === (held ? "approve" : "publish"));
+      expect(calls).toHaveLength(1);
+      const id = calls[0]!.callId!;
+      for (const recorded of [false, true]) {
+        if (recorded) resolveInterruptedCall(t.f, "acme", id, "did-not-happen", { by: "dana" });
+        const { command, needsHuman, reason } = nextStep(t.f, now());
+        expect([recorded, command, needsHuman]).toEqual([recorded, "gw retry acme/old", true]);
+        expect(reason).toMatch(/An earlier gw stopped this play, and what Clay showed then isn't on record, so a version may be live\. Look at wf_\w+ in Clay/);
+        expect(reason.includes(`gw client resolve-call acme ${id} did-not-happen`)).toBe(!held && !recorded);
+        if (held) expect(reason).toMatch(/Deny aar_\w+ in Clay\. Only the user can deny it\. A gw retry before that publishes the play/);
+      }
+    });
+  }
+
+  test("Clay shows another version live than the one gw published: the retry needs the person", async () => {
+    await sentBefore(LOST);
+    clayShows.live = true;
+    resolveInterruptedCall(t.f, "acme", lostIds()[0]!, "did-not-happen", { by: "dana" });
+    expect(await stop()).toMatch(/published at snapshot snap_theirs .*, not .*inspect the workflow in Clay\.$/);
+    expect(nextStep(t.f, now())).toMatchObject({ action: "retry", command: "gw retry acme/old", needsHuman: true, reason: expect.stringContaining("Only the user can say whether that version should run") });
+  });
+
+  test("r on the board, from another tab at 80 by 24: the first press shows what comes first on Now, the second retries", async () => {
+    await sentBefore(APPROVAL_LOST, { held: true });
+    record({ value: "C0123" });
+    await stop();
+    record({ noValue: true });
+    const retried: string[] = [];
+    const s = await testRender(() => createComponent(App, { factory: t.f, refreshMs: 60_000, links: false, actions: { kick: () => {}, retry: (r) => void retried.push(r.id), quit: () => {} } }), { width: 80, height: 24 });
+    try {
+      const press = async (key: string) => {
+        s.mockInput.pressKey(key);
+        for (let i = 0; i < 3; i++) await s.renderOnce();
+        return s.captureCharFrame();
+      };
+      const warned = (frame: string) => frame.replace(/\s+/g, " ").includes(`Deny ${request()} in Clay. Only the user can deny it. A gw retry before that publishes the play: gw then approves the request itself. Press r again only after you denied it.`);
+      await s.renderOnce();
+      expect(warned(await press("l"))).toBe(false);
+      const frame = await press("r");
+      expect([warned(frame), retried]).toEqual([true, []]);
+      // The Now tab is open, and its own line doesn't say to press r before that either.
+      expect(frame).toContain("Press r only after you denied it.");
+      expect(frame).not.toContain("once the cause is fixed");
+      // Any other key takes the warning away, so the next r shows it again.
+      expect(warned(await press("l"))).toBe(false);
+      expect([warned(await press("r")), retried]).toEqual([true, []]);
+      await press("r");
+      expect(retried).toEqual(["old"]);
+      // Where it can't be read whole, r never retries.
+      const small: number[] = [];
+      for (let rows = 23; rows >= 7; rows--) {
+        s.resize(80, rows);
+        await press("l");
+        const shown = await press("r");
+        if (warned(shown)) continue;
+        small.push(rows);
+        const again = await press("r");
+        // Below 9 rows the panels leave no whole line for a notice.
+        for (const at of rows < 9 ? [] : [shown, again]) expect([rows, at]).toEqual([rows, expect.stringContaining("this window is too small to show what comes first")]);
+      }
+      expect([small.at(-1), small.length < 10, retried]).toEqual([7, true, ["old"]]);
+    } finally {
+      s.renderer.destroy();
+    }
   });
 
   test("the board and the inbox show the step for an earlier publish, once what was owed is recorded", async () => {

@@ -185,7 +185,7 @@ function nowLines(f: Factory, play: PlayState, open: number, maestro: boolean, d
     case "manual":
     case "blocked": {
       const first = retryPublishes(f, play);
-      return [`Stopped: ${headline(play.statusMessage ?? "a stage failed", 100)}.`, ...(first ? [`First: ${first}.`] : []), "The full reason is in gw show."];
+      return [`Stopped: ${headline(play.statusMessage ?? "a stage failed", 100)}.`, ...(first ? [`First: ${first.why}.`] : []), "The full reason is in gw show."];
     }
     case "done":
       return ["Done."];

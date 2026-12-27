@@ -127,7 +127,7 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
     case "manual":
     case "blocked": {
       const first = retryPublishes(f, play);
-      return [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped: ${play.statusMessage ?? play.status}`, next, ...(first ? { detail: first } : {}) }];
+      return [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped: ${play.statusMessage ?? play.status}`, next, ...(first ? { detail: first.why } : {}) }];
     }
     case "running": {
       // The process running it died: nothing moves until someone retries it.

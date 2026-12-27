@@ -16,6 +16,7 @@ import { type ApprovalStep, ListChanged, StepNeeded } from "../core/setup.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { wrapReflow } from "../cli/format.ts";
 import { statusCell } from "../cli/views.ts";
+import { retryPublishes } from "../core/next.ts";
 import { createPlay, loadPlay } from "../core/play.ts";
 import { askWhich, type NamedClient, namesOthers, otherClientsNamed, pickedClient, pickOne } from "../core/named-clients.ts";
 import { inOnePass } from "../core/hold.ts";
@@ -554,7 +555,13 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   };
 
   const typesHere = () => mode().kind === "approve" || mode().kind === "step";
+  /** What `r` says first of a play whose retry publishes although an earlier publish isn't settled, or "". */
+  const beforeRetry = (row: BoardRow): string => {
+    const first = retryPublishes(f, row.play);
+    return first ? `${row.ref} isn't retried yet. First: ${first.why}. ${first.undecided ? "Press r again only after you denied it." : "Press r again once that is settled."}` : "";
+  };
   useKeyboard((key) => {
+    const read = notice();
     if (mode().kind === "normal") setNotice("");
     // The approve confirm reads keys itself: an input element would also receive the "a" that opened it.
     if (typesHere()) {
@@ -640,7 +647,17 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       setDraft(unsent.get(`${row.ref} ${gate}`) ?? "");
       return ask({ kind: "reject", ref: row.ref, gate, print: questionsPrint(loadQuestions(f, row.play)), to: replan ? replanTo(row.play, replan) : undefined });
     }
-    if (k === "r" && (row.dead || row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);
+    if (k === "r" && (row.dead || row.play.status === "blocked" || row.play.status === "manual")) {
+      const first = beforeRetry(row);
+      const fits = height(first) + LEAST_PANEL <= dims().height - 3 - height(damagedLine());
+      // Only a second press, with all of it still on screen, retries.
+      if (first && (read !== first || !fits)) {
+        if (view() === "client") setView("board");
+        setTab("Now");
+        return setNotice(fits ? first : "Not retried: this window is too small to show what comes first. Make it larger, then press r.");
+      }
+      return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);
+    }
   });
 
   const header = () => {
