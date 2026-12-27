@@ -6,6 +6,7 @@ import { checkCachePath, loadCheck } from "../src/core/check.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { reopenGate } from "../src/core/gates.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
+import { liveNowLines } from "../src/cli/live-now.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import * as ledger from "../src/core/ledger.ts";
 import { liveOffApproval } from "../src/core/live-approved.ts";
@@ -166,8 +167,12 @@ describe("a pause of what the play ran before", () => {
     expect(w.state((s) => s.workflows[w.wf].triggers[0].status)).toBe("live");
     expect(nextStep(w.f, w.play).action).toBe("none");
     expect(listInbox(w.f).filter((x) => x.title.includes("paused"))).toEqual([]);
-    expect(readFileSync(join(playDir(w.f, w.ref), "ops.md"), "utf8")).not.toMatch(/Paused|gw resume/);
-    for (const view of [["show", "acme/p-01"], ["status"], ["inbox"]]) expect({ view, out: gw(w.f, ...view) }).toEqual({ view, out: expect.not.stringMatching(/still paused|gw resume/) });
+    // Its first-run steps name gw resume for whoever pauses it while they look, which says nothing of a pause that stands.
+    const ifPaused = "When both are right, and you paused it: `gw resume acme/p-01`.";
+    const ops = readFileSync(join(playDir(w.f, w.ref), "ops.md"), "utf8");
+    expect(ops).toContain(ifPaused);
+    expect(ops.replace(ifPaused, "")).not.toMatch(/Paused|gw resume/);
+    for (const view of [["show", "acme/p-01"], ["status"], ["inbox"]]) expect({ view, out: gw(w.f, ...view).replace(ifPaused.replaceAll("`", ""), "") }).toEqual({ view, out: expect.not.stringMatching(/still paused|gw resume/) });
     expect(loadPause(w.f, w.ref)).toBeNull();
     expect(readEvents(w.f, w.ref).filter((e) => String(e.data.message).includes("pause record of acme/p-01 was set aside"))).toHaveLength(1);
   }, 180_000);
@@ -188,6 +193,8 @@ describe("a pause of what the play ran before", () => {
     expect(standingPause(f, ref)).toBeNull();
     expect(provenPause(f, ref)).toBeNull();
     expect(pausedStep(f, { ...w.play, status: "done" })).toBeNull();
+    writeFileSync(join(playDir(f, ref), "published.json"), JSON.stringify({ workflowId: wf, publishedSnapshotId: snap.snapshotId, publishedAt: new Date().toISOString(), url: null }));
+    expect(liveNowLines(f, { ...w.play, status: "done", stage: "document" }, 200)[0]).toContain("Live in Clay:");
   }, 60_000);
 
   test("the record goes only when a trigger is live by a read that began after the pause", async () => {

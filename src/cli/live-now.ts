@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Factory } from "../core/factory.ts";
 import { isUnread, livePlay, targetOf } from "../core/live-plays.ts";
 import { workflowUrl } from "../core/live-starts.ts";
-import { loadPause, type PauseRecord } from "../core/pause-record.ts";
+import { type PauseRecord, standingPause } from "../core/pause-record.ts";
 import { playDir, type PlayRef, refString } from "../core/play.ts";
 import { visible } from "../core/reasons.ts";
 import type { PlayState } from "../core/schemas.ts";
@@ -36,7 +36,7 @@ function pausedSays(f: Factory, ref: PlayRef): string | null {
   const name = refString(ref);
   let record: PauseRecord | null;
   try {
-    record = loadPause(f, ref);
+    record = standingPause(f, ref);
   } catch (e) {
     return `Published, and paused as far as Greenware can tell: ${(e as Error).message}`;
   }
