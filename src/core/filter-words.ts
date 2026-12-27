@@ -1,7 +1,7 @@
 /**
  * A saved audience's filter in words, for the person who approves it (ORCHID-765). It says what the filter says and
  * nothing about what follows from it, with one exception: a plain list of conditions that all have to hold. There,
- * `email is not a` leaves a out whatever the others say, and a list that is only `email is a` is a. Even there it
+ * `email is not a` leaves out the records whose email is exactly a, whatever the others say. Even there it
  * names only a value that is exactly one address or domain: anything else may be several, and then leaves nobody out.
  */
 import { listConditions, oneAddress } from "./filter-lists.ts";
@@ -69,6 +69,13 @@ const RECORD = /^(?:id|(?:record|entity|person|people|contact|company|account|ow
 
 const plainName = (field: string) => field.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\s]+/g, " ").toLowerCase();
 
+/**
+ * The comparison, not the person: whether Clay ignores capitals isn't known, and a value may be of another kind than
+ * the field holds (a domain where names are), so the line names the field and the exact value.
+ */
+const exactly = (what: "left out" | "reached", field: string, values: string[]) =>
+  `${what} where ${field} is exactly: ${values.join(", ")} (other capitals may ${what === "reached" ? "not" : "still"} be reached)`;
+
 /** Every line `gw show` prints about one audience: who it surely reaches or leaves out, then its conditions, whole. */
 export function audienceLines(who: string, role: string | undefined, filter: unknown, name: FieldName = () => undefined): string[] {
   const lines: string[] = [];
@@ -94,15 +101,14 @@ export function audienceLines(who: string, role: string | undefined, filter: unk
         const value = sure(n, operator);
         return value === null ? [] : [{ field: calledOf(fieldOf(n)!, name), value }];
       });
-      const left = [...new Set(out("NotEqual").map((x) => x.value))];
-      if (left.length) lines.push(`${who}, left out: ${left.join(", ")}`);
+      const byField = (found: Array<{ field: string; value: string }>) => [...new Set(found.map((x) => x.field))].map((field) => ({ field, values: [...new Set(found.filter((x) => x.field === field).map((x) => x.value))] }));
+      for (const { field, values } of byField(out("NotEqual"))) lines.push(`${who}, ${exactly("left out", field, values)}`);
       // `globex.example` leaves mail.globex.example out too, so the line says how each is compared.
-      const parts = out("NotContain");
-      for (const field of new Set(parts.map((x) => x.field))) lines.push(`${who}, left out where ${field} contains: ${[...new Set(parts.filter((x) => x.field === field).map((x) => x.value))].join(", ")}`);
+      for (const { field, values } of byField(out("NotContain"))) lines.push(`${who}, left out where ${field} contains: ${values.join(", ")}`);
       rest = { ...filter, items: items.filter((n) => sure(n, "NotEqual") === null && sure(n, "NotContain") === null) };
     }
     const only = items.length === 1 && (role === "source" || role === "suppression") ? sure(items[0]!, "Equal") : null;
-    if (only !== null) return [`${who}, ${role === "source" ? "reached" : "left out"}: ${only}`];
+    if (only !== null) return [`${who}, ${exactly(role === "source" ? "reached" : "left out", calledOf(fieldOf(items[0]!)!, name), [only])}`];
     // Nothing is said of the others: whether Clay keeps a record whose email or domain is blank isn't known.
     if (lines.length && !(rest as { items: unknown[] }).items.length) return lines;
   }
