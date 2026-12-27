@@ -56,7 +56,7 @@ For a script, the same answer is in JSON: `gw status --json` gives every play's 
 After a call, paste the ask the way the client said it:
 
 ```bash
-gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-01
+gw idea acme 'lookalikes off last 45 days of closed-won, routed to AEs' --id lookalikes-01
 ```
 
 ```txt
@@ -124,10 +124,19 @@ next: gw answer acme/lookalikes-01 Q1 "<your answer>"
 Answer one at a time, take a default, or take them all:
 
 ```bash
-gw answer acme/lookalikes-01 Q1 "US only, 100-2000 employees"
+gw answer acme/lookalikes-01 Q1 'US only, 100-2000 employees'
 gw answer acme/lookalikes-01 Q2 -                  # "-", "default" or "skip" take the default
 gw answer acme/lookalikes-01 --defaults            # every open question takes its default
-gw answer acme/lookalikes-01 Q3 "Closed Won, any amount" --standing   # holds for every later play of this client
+gw answer acme/lookalikes-01 Q3 'Closed Won, any amount' --standing   # holds for every later play of this client
+```
+
+Keep the single quotes: in double quotes the shell turns `"over $50M"` into `over 0M` before `gw` sees it. An apostrophe inside them is written `'\''`. `gw` prints each answer as it saved it:
+
+```txt
+$ gw answer acme/lookalikes-01 Q1 'over $50M ARR, not the client'\''s own list'
+✓ Answered Q1 for acme/lookalikes-01
+  answer: over $50M ARR, not the client's own list
+Still open: Q2.
 ```
 
 `gw` reads a reply that isn't an answer as what it is, in the CLI, the Herdr popup and the board alike:
@@ -139,7 +148,7 @@ gw answer acme/lookalikes-01 Q3 "Closed Won, any amount" --standing   # holds fo
 | `same as last time` | Takes the client's earlier answer to the same question and quotes it, when there is exactly one. Otherwise the question stays open. |
 
 ```txt
-$ gw answer acme/lookalikes-01 Q1 "idk"
+$ gw answer acme/lookalikes-01 Q1 'idk'
 gw: Q1 stays open: "idk" isn't an answer, so nothing was recorded. To ask the client, forward this: Which hard ICP filters must every lookalike pass (geography, headcount band)? (if they have no preference: US + Canada, 50-1000 employees, B2B software)
 ```
 
@@ -152,10 +161,10 @@ An answer can be changed while Clarify waits for you: answer the question again,
 The reading names what the agent decided to make (a workflow, a saved segment, a function, a routine or a one-off search, and its blueprint), what starts it and where results go. Each line stays as the agent wrote it, before it asked you anything, with the answers you have given since behind it: `results:  Alert to the requester (channel to be confirmed) (Q7: A Slack direct message to me)`. The answer counts, not the words before it that call it open. A line that doesn't name its question shows no answer; `gw questions` lists them all. If it misread the idea, correct the reading while Clarify waits on you, or at Gate A:
 
 ```bash
-gw answer acme/lookalikes-01 reading "Daily, not weekly; results go to a Salesforce task, not an audience"
+gw answer acme/lookalikes-01 reading 'Daily, not weekly; results go to a Salesforce task, not an audience'
 ```
 
-A correction runs Decompose again with your words, so the deliverable, blueprint and destination are recomputed (a "saved segment, not a workflow" correction switches the route), and Clarify asks again; anything you already answered stays. "yes" or "looks right" confirms the reading and runs nothing. After Gate A is approved, `gw reopen` is the way back. When the last question is answered the play runs on: Research → Spec + Contract → Plan, and stops at Gate A. If you typed answers, Clarify first runs a follow-up round (up to `maxClarifyRounds`, 2 by default) and may ask about them; the last round says it's the last. Add `--no-run` to record answers without running, or `--detach` to run on in the background (then `gw wait <client>/<play>`).
+A correction runs Decompose again with your words, so the deliverable, blueprint and destination are recomputed (a "saved segment, not a workflow" correction switches the route), and Clarify asks again; anything you already answered stays. Send the correction on its own, before any answer: it runs in the background, and Clarify may ask something else as Q1. Until it has asked again and you have read the questions (`gw questions`), `gw` takes no answer to one that changed, so words meant for the old Q1 never land on the new one. "yes" or "looks right" confirms the reading and runs nothing. After Gate A is approved, `gw reopen` is the way back. When the last question is answered the play runs on: Research → Spec + Contract → Plan, and stops at Gate A. If you typed answers, Clarify first runs a follow-up round (up to `maxClarifyRounds`, 2 by default) and may ask about them; the last round says it's the last. Add `--no-run` to record answers without running, or `--detach` to run on in the background (then `gw wait <client>/<play>`).
 
 ### Which audience the play runs on
 
@@ -268,11 +277,11 @@ $ gw show acme/crm
 next: gw approve acme/crm --gate A --ack-todo crm.attio --expect b2a42a37…
 ```
 
-Read each line before you run it. A decision takes the plan's recommendation (`--comment "all as recommended"`): change it there if you want something else. Every other yes has a flag of its own, so you can take one out:
+Read each line before you run it. A decision takes the plan's recommendation (`--comment 'all as recommended'`): change it there if you want something else. Every other yes has a flag of its own, so you can take one out:
 
 | The list says | The command has |
 |---|---|
-| a decision, or a requirement that is blocked | `--comment "all as recommended"` |
+| a decision, or a requirement that is blocked | `--comment 'all as recommended'` |
 | an app Clay isn't connected to, or a Clay login | `--ack-todo <key>` |
 | a table the workflow reads, or one you import into | `--allow-table <use>` |
 | a new field that duplicates one of the client's | `--waive-field-map <token>` |
@@ -300,7 +309,7 @@ Approving also accepts:
 If all of that is right, this says yes to each: gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
 ```
 
-A reason you type yourself (`--waive-gold "<reason>"`) is your own word for the missing data, so it needs no second yes.
+A reason you type yourself (`--waive-gold '<reason>'`) is your own word for the missing data, so it needs no second yes.
 
 When Greenware sends a plan back by itself, what you had allowed is kept for your next approval, and the list says so: `Kept from your earlier approval: no gold data (your reason: …)`. Once you've decided again, nothing older is kept, and a new plan asks for it anew.
 
@@ -382,14 +391,14 @@ Greenware reads the built workflow back from Clay. Build fails if the step is mi
 Supply a value whenever you have it. Gate B names what is still missing, and nothing publishes without it:
 
 ```txt
-$ gw approve acme/owed --gate B --accept-unverified "No gold history" --ack-no-standards
+$ gw approve acme/owed --gate B --accept-unverified 'No gold history' --ack-no-standards
 gw: Gate B: one thing only you can supply is still missing: fallback_owner_id (The Salesforce User Id that reviews accounts with no owner; find it in Salesforce > Setup > Users > the person's page): gw todo done acme/owed owner.fallback --value "<value>". Then run gw reject acme/owed --gate B --to build --comment "use the values I supplied": Build puts them in, and Verify tests that draft.
 
 $ gw todo done acme/owed owner.fallback --value 005XX000001Sv6AAA
 ✓ Recorded owner.fallback done for acme/owed: 005XX000001Sv6AAA
   signed into setup.json by dana at 2026-12-24 20:24 UTC; Build reads it from there
 
-$ gw reject acme/owed --gate B --to build --comment "use the values I supplied"
+$ gw reject acme/owed --gate B --to build --comment 'use the values I supplied'
 ```
 
 The draft you tested held an empty value, so Build puts yours in and Verify tests that draft before you approve it. Record a to-do that has no value (a page you published) without `--value`. Never edit `setup.json` by hand, or let an assistant do it: the engine signs it, ignores an edited copy, and the play stops with `setup.json failed signature verification (edited by hand?)` until the edit is undone ([Troubleshooting](/reference/troubleshooting)). The Claude Code plugin refuses such an edit and names `gw todo done` instead.
@@ -416,7 +425,7 @@ Still needs you: 2 things, and they hold the publish
 Every open to-do **holds the publish**, unless the plan marked it for after go-live (`neededBy` `after_launch`, such as resuming the signal that starts the workflow) or as optional. Both gates show the first kind as `after go-live`. Read those: if one has to be settled before the workflow goes live, send the plan back. Do it and approve, or say in the same command that you publish without it:
 
 ```bash
-gw approve acme/p --gate B --accept-unverified "No gold history" --ack-todo slack.connect --ack-todo slack.channel
+gw approve acme/p --gate B --accept-unverified 'No gold history' --ack-todo slack.connect --ack-todo slack.channel
 ```
 
 When Clay didn't answer, the line says so: `Greenware couldn't check Clay for a hubspot connection (app-accounts list failed, exit 1)`.
@@ -436,8 +445,9 @@ A play planned by an older Greenware may say a to-do is due before Build or befo
 Build stops for a person only when Clay has no connection for an app the workflow needs, or Clay isn't logged in. Plan names which, Greenware checks it in Clay, and any other reason is refused. Gate A lists it with what needs your yes, and approving needs `--ack-todo` to say you've seen it:
 
 ```txt
-$ gw approve acme/crm --gate A --ack-todo crm.hubspot --comment "Seeds as recommended: every closed-won account"
+$ gw approve acme/crm --gate A --ack-todo crm.hubspot --comment 'Seeds as recommended: every closed-won account'
 ✓ Approved Gate A for acme/crm
+  comment: Seeds as recommended: every closed-won account
 acme/crm is blocked at Build: Build stopped on your to-do crm.hubspot
   · do this: Connect HubSpot in Clay: Settings > Connections
   · still missing: Clay has no hubspot connection
@@ -609,7 +619,7 @@ Write the events that happened to a file. `fields` is the record the signal fire
 
 ```bash
 gw test-data acme/signal-01 add --signal-event events.json
-gw reject acme/signal-01 --gate B --to verify --comment "test on the events I added"
+gw reject acme/signal-01 --gate B --to verify --comment 'test on the events I added'
 ```
 
 The second command is for a play already at Gate B: it runs Verify again.
@@ -683,7 +693,7 @@ Gate A also lists every other signal it has on file for the play that the plan d
 
 The same goes for every value you record with `gw todo done`. It carries over to a new plan only while the to-do asks the same thing: its wording, its setting (name, place and kind), whether it's needed, its connection and its reason, in the same Clay workspace. When any of that changed, Gate A lists it as open again, says what changed, and gives the `gw todo done` command that keeps your value.
 
-Gate A reads each audience cut's live size before you decide (free reads) and shows it beside the count Plan expected: `live counts: source audseg_closedwon45d: 41 records (plan expected ~40 seeds)`. An audience the plan reuses that isn't in the workspace stops the approval, and a source or suppression cut with **no records** needs your ruling (`gw approve … --comment "<why run on an empty cut>"`) unless the plan expected exactly `0`; then it is listed under "Approving also accepts". The ruling is there because an empty source runs the workflow over no one and an empty suppression cut suppresses no one.
+Gate A reads each audience cut's live size before you decide (free reads) and shows it beside the count Plan expected: `live counts: source audseg_closedwon45d: 41 records (plan expected ~40 seeds)`. An audience the plan reuses that isn't in the workspace stops the approval, and a source or suppression cut with **no records** needs your ruling (`gw approve … --comment '<why run on an empty cut>'`) unless the plan expected exactly `0`; then it is listed under "Approving also accepts". The ruling is there because an empty source runs the workflow over no one and an empty suppression cut suppresses no one.
 
 Plan also checks the contract against the design before Gate A. A `cap:<id>` assertion must sit on a node type that provides it, and every function output a node reads must be `$.result.<publishedOutput>` and produced by an earlier numbered node. No workflow node can provide the Clay run id, filesystem or table write; `cap:network` needs a tool, agent or workflow-function-call node. If either check fails, the stage names the node and the fix, and nothing is built. Unknown `cap:` ids fail Spec with the known ids.
 
@@ -698,7 +708,7 @@ signal: News, price per result unknown until the signal is created (Clay shows n
 Creating the signal is a person's step after publish (`gw action`, created paused); read its price in Clay before you resume it. `gw show` also lists what's there and what's next, including every answer Clarify assumed instead of asking you: `assumed: <answer> (default)`, or `(agent)` when it found the answer in your client context or Clay. To change one, reject Gate A back to Research with your answer after its `Qn:`, so the spec and contract are rebuilt on it. Several fit in one comment, and a comment with answers goes to Research by itself when you give no `--to`:
 
 ```bash
-gw reject acme/lookalikes-01 --gate A --comment "Q1: EMEA only; Q2: yes add competitors"
+gw reject acme/lookalikes-01 --gate A --comment 'Q1: EMEA only; Q2: yes add competitors'
 # Research, Spec and Plan run again; Gate A asks for a fresh review
 ```
 
@@ -708,7 +718,7 @@ Otherwise, run the command `gw show` ends with:
 gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
 ```
 
-Gate A checks that every holdout the contract names has data under the client's `gold/`, and lists what is missing. Approving goes ahead without it, as in the twin walkthrough, where there is none. With a real client, import the holdout first (`gw client gold`): without it Verify can't prove what it was for, and Gate B asks you why. Or, for a client that has none, record that once (`gw client decide <id> verify.holdouts "none: <reason>"`) so its gates stop asking.
+Gate A checks that every holdout the contract names has data under the client's `gold/`, and lists what is missing. Approving goes ahead without it, as in the twin walkthrough, where there is none. With a real client, import the holdout first (`gw client gold`): without it Verify can't prove what it was for, and Gate B asks you why. Or, for a client that has none, record that once (`gw client decide <id> verify.holdouts 'none: <reason>'`) so its gates stop asking.
 
 On approval the engine creates the fields and audiences in `prereqs.json` (never an agent) and records their ids in `setup.json`. Then Build → Verify → Audit run, and the play stops at Gate B.
 
@@ -765,7 +775,7 @@ Approving does something at once: Gate A starts Build, Gate B publishes. So `gw`
 Anything else approves nothing, starts nothing and spends nothing. `gw` prints two commands, and you pick one:
 
 ```txt
-$ gw approve acme/lookalikes-01 --gate A --comment "yes but only US"
+$ gw approve acme/lookalikes-01 --gate A --comment 'yes but only US'
 gw: Nothing was approved: "yes but only US" isn't a plain yes, and approving starts Build right away. To approve exactly what the gate shows, with your words on record and changing nothing: gw approve acme/lookalikes-01 --gate A --comment "yes but only US" --expect 4bdb7d13… --as-is. To send it back with your words: gw reject acme/lookalikes-01 --gate A --to research --comment "yes but only US".
 ```
 
@@ -776,16 +786,17 @@ gw: Nothing was approved: "yes but only US" isn't a plain yes, and approving sta
 The same happens at Gate B:
 
 ```txt
-$ gw approve acme/lookalikes-01 --gate B --comment "hold off until the client signs" --ack-no-standards
+$ gw approve acme/lookalikes-01 --gate B --comment 'hold off until the client signs' --ack-no-standards
 gw: Nothing was approved: "hold off until the client signs" isn't a plain yes, and approving publishes the draft right away. To approve exactly what the gate shows, with your words on record and changing nothing: gw approve acme/lookalikes-01 --gate B --comment "hold off until the client signs" --ack-no-standards --expect 4bdb7d13… --as-is. To send it back with your words: gw reject acme/lookalikes-01 --gate B --comment "hold off until the client signs".
 ```
 
 Expect the odd refusal of a comment you meant as a yes, such as "yes, and thanks to Sam". It costs one flag. Approving with `--as-is` says what became of your words, and, at Gate A, how to turn them into a change after all (`--json` has the same in `comment`):
 
 ```txt
-$ gw approve acme/lookalikes-01 --gate A --comment "Bob in finance wants a copy" --as-is
+$ gw approve acme/lookalikes-01 --gate A --comment 'Bob in finance wants a copy' --as-is
 Approved as shown. These words are on record and change nothing: "Bob in finance wants a copy". If they should: gw stop acme/lookalikes-01 --force --comment "changing the plan" && gw reopen acme/lookalikes-01 --gate A --comment "Bob in finance wants a copy"
 ✓ Approved Gate A for acme/lookalikes-01
+  comment: Bob in finance wants a copy
 ```
 
 **Reasons** (`--accept-unverified`, `--accept-failed`) are free text, so they can't be on a list of yeses. One that could mean a wait, a limit or a no ("once Sam is back", "only the US accounts") is refused the same way. Give a plain reason ("Pilot without a backtest"), or add `--as-is` if that reason is what you mean. A `--waive-gold` reason ("No past closed-won list to hand") is taken as you type it and kept word for word: Gate A goes ahead without gold data either way, and Gate B asks again.
@@ -856,14 +867,14 @@ Answer each by its number or its name. An answer is one of four things:
 If the plan has a question for you or a requirement is blocked, `gw show` lists them, and approving needs your rulings as a comment. **Every open decision needs an answer**, because Build starts on whatever you leave out. Put each ruling on its own line, or separate them with `;`, and start each with the number or key of what it answers. Rulings go to Build in `feedback/`, and Build follows them:
 
 ```bash
-gw approve acme/lookalikes-01 --gate A --comment "1-3 as recommended; 4: use the AE owner field, not territory; consent.eu: eGift only"
+gw approve acme/lookalikes-01 --gate A --comment '1-3 as recommended; 4: use the AE owner field, not territory; consent.eu: eGift only'
 ```
 
 - To finish quickly, rule on what you want changed and take the rest: `1: named; rest as recommended`. `all as recommended` takes every recommendation.
 - Answer the way you'd say it. `1: no`, `1 no`, `1 - no`, `01: no`, `1. no`, `1) no` and `(1) no` are the same, and so is the name a question is printed with (`seed-scope: named`, `seed-scope - named`). Several can stand on one line, and "Approve it." may end it:
 
   ```txt
-  $ gw approve acme/lookalikes-01 --gate A --comment "1 yes, 2 yes, 3 America/New_York. Approve it."
+  $ gw approve acme/lookalikes-01 --gate A --comment '1 yes, 2 yes, 3 America/New_York. Approve it.'
   Build follows, on each open decision:
     1. icp-or-wins: Seed from the ICP or from closed-won? → yes
     2. skip-personal: Skip personal emails? → yes
@@ -879,7 +890,7 @@ gw approve acme/lookalikes-01 --gate A --comment "1-3 as recommended; 4: use the
 - Give each decision one answer. Two different ones in the same comment are refused, with `--as-is` too, because `gw` doesn't choose between them. `all as recommended` counts as an answer to every decision; to change one, use `rest as recommended`:
 
   ```txt
-  $ gw approve acme/lookalikes-01 --gate A --comment "1: no, stop here; 1: closed-won; rest as recommended"
+  $ gw approve acme/lookalikes-01 --gate A --comment '1: no, stop here; 1: closed-won; rest as recommended'
   gw: Nothing was approved: "1: no, stop here" and "1: closed-won" are different answers to question 1 (give one), so question 1 still needs your decision, and approving starts Build right away. …
   ```
 - `as recommended` needs a recommendation to take. Where the planner gave none, or recommends waiting, a condition or not going on ("I don't recommend raising it", "hold off until legal signs"), say what you decide.
@@ -897,7 +908,7 @@ Read it and answer: `2: yes` when the decisions above settle all of it, or what 
 If you leave one out, nothing is approved. The message lists what is still open with its recommendation, gives one answer that works, and prints one command that keeps what you typed and takes the recommendation for the rest. Change any answer in it before you run it:
 
 ```txt
-$ gw approve acme/lookalikes-01 --gate A --comment "1: closed-won"
+$ gw approve acme/lookalikes-01 --gate A --comment '1: closed-won'
 gw: Gate A has decisions only you can make: the planner's questions in needs-ruling.md. Nothing was approved. Still open: 2. Mail EU contacts? (recommended: no); 3. Post to Slack? (recommended: yes). Answer each by its number or name, for example "2: as recommended". To approve, keeping your rulings and taking the recommendation where you gave no ruling: gw approve acme/lookalikes-01 --gate A --comment "1: closed-won; rest as recommended" --expect 4bdb7d13…. Change any answer first: --comment "<number or key>: <your ruling>". To replan instead: gw reject acme/lookalikes-01 --gate A --comment "<what to change>".
 ```
 
@@ -930,7 +941,7 @@ Nothing is approved yet. Type approve on its own to approve; your ruling goes al
 - A ruling that decides nothing is refused, with `--as-is` as well: "?", "tbd", "ask the client", a question, an emoji other than a yes, an unfilled `<your ruling>`, a clock time such as `10:00 Monday` while question 10 is open, or a no to the whole play ("cancel this play"). So is one in a script `gw` can't read, such as Japanese or Cyrillic (a plain yes like はい is fine). The play stays at the gate, and the message names what is still open:
 
 ```txt
-$ gw approve acme/lookalikes-01 --gate A --comment "1: yes; 2: ask the client"
+$ gw approve acme/lookalikes-01 --gate A --comment '1: yes; 2: ask the client'
 gw: Nothing was approved: "2: ask the client" doesn't say what you decide, so question 2 still needs your decision, and approving starts Build right away. Still open: 2. Mail EU contacts? (recommended: no). Answer it by its number or name, for example "2: as recommended". To approve, put your decision in: gw approve acme/lookalikes-01 --gate A --comment "1: yes; 2: <your ruling>" --expect 4bdb7d13…. To send it back: gw reject acme/lookalikes-01 --gate A --to plan --comment "<what is wrong>".
 ```
 
@@ -984,7 +995,7 @@ Your answers, and how spec.md and plan.md say they apply them:
 
 Verify tests each of those assertions against your answer as you gave it, and Gate B shows which answers each verdict covers (`✗ A1 … FAILED (tests your answer Q1)`). A failure sends the play back to Build like any other; only your ruling lets it through.
 
-Rule on it in your words, naming the question: `gw approve … --gate A --comment "Q1: keep US + UK"` to build as planned with your ruling, or `gw reject … --gate A --comment "Q1: keep US + UK"` to replan. Once a ruling of yours names the question, a later replan can keep that deviation without asking again. When the plan follows your answer, the line reads `plan.md: <the line that cites it>`.
+Rule on it in your words, naming the question: `gw approve … --gate A --comment 'Q1: keep US + UK'` to build as planned with your ruling, or `gw reject … --gate A --comment 'Q1: keep US + UK'` to replan. Once a ruling of yours names the question, a later replan can keep that deviation without asking again. When the plan follows your answer, the line reads `plan.md: <the line that cites it>`.
 
 ### What Gate A says about the plan's Salesforce queries
 
@@ -1018,7 +1029,7 @@ next: gw show acme/lookalikes-01   # Gate A needs a replan: see why, then reject
 Reject with what to change and the play goes back to Plan by default. `--to` picks the stage the correction belongs to, and every stage from there runs again on your feedback:
 
 ```bash
-gw reject acme/lookalikes-01 --gate A --comment "Cap at 25 lookalikes per seed; drop the competitor branch"
+gw reject acme/lookalikes-01 --gate A --comment 'Cap at 25 lookalikes per seed; drop the competitor branch'
 ```
 
 | `--to` | When |
@@ -1035,7 +1046,7 @@ A segment, function, routine or one-off search goes back to Spec by default, or 
 Add `--approve` only to authorize an exact numeric limit change, written as its own comment line (`Plan limit: cap 25 -> 10`). Any other line in the comment is refused with `--approve`, unless you add `--as-is` to leave it on record. A prose ruling can't be approved unseen, because it asks for a change: `--approve` is refused up front, and also when a decision has no answer yet (a new plan could drop it, and nobody would have answered it), when your answer to one isn't the recommendation, when the gate would show an answer back first (such as a "yes to all" that could mean the opposite of a recommendation; write `all as recommended`), when gold data is missing, `prereqs.json` asks for a field budget waiver or existing tables, or a requirement is still blocked. A validation retry, an unanticipated edit, new fields, audiences or assertions, or an open ruling stops the play at Gate A, and the gate's status says why. If Clay is unavailable while the approval is applied, it stays standing and `gw run` tries it again.
 
 ```bash
-gw reject acme/lookalikes-01 --gate A --comment "Plan limit: cap 25 -> 10" --approve
+gw reject acme/lookalikes-01 --gate A --comment 'Plan limit: cap 25 -> 10' --approve
 ```
 
 ## Build, Verify, Audit
@@ -1065,7 +1076,7 @@ gw approve acme/lookalikes-01 --gate B --ack-no-standards   # drop the flag once
 
 `--ack-no-standards` says you know no client standard was checked. Gate B needs it until at least one of the client's standards applies to the plan (until then `gw show` prints `Client standards: 0 apply`); add them with [`gw client standard`](/reference/cli#gw-client-standard) and approve without it.
 
-On the twin, where you approved Gate A without the holdout and the client has no standards yet, a bare approval is refused (`gw: Gate B: A2 is a holdout whose gold data was missing at Gate A, so it didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards`. The `next:` line of `gw show` always prints the flags this gate needs, and `--expect` with the hash of the review it just printed.
+On the twin, where you approved Gate A without the holdout and the client has no standards yet, a bare approval is refused (`gw: Gate B: A2 is a holdout whose gold data was missing at Gate A, so it didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified 'Twin demo has no holdouts' --ack-no-standards`. The `next:` line of `gw show` always prints the flags this gate needs, and `--expect` with the hash of the review it just printed.
 
 ### What an approval can ask for
 
@@ -1162,7 +1173,7 @@ The board's approve prompt (the `a` key) counts them on its summary line, for ex
 A play planned before Greenware 0.15.0 has a `golive.md` of notes (`- Run mode: test → production`), not edits. After you upgrade, such a play past Gate A stops as `blocked` before any stage runs, and its message ends with the one fix, a new plan:
 
 ```bash
-gw reopen acme/lookalikes-01 --gate A --comment "rewrite golive.md as edits"
+gw reopen acme/lookalikes-01 --gate A --comment 'rewrite golive.md as edits'
 ```
 
 Plan rewrites `golive.md` as edits and the play comes back to Gate A. See [the troubleshooting entry](/reference/troubleshooting#a-play-past-gate-a-is-blocked-golivemd-cant-be-applied-as-written--no-stage-ran) for the full message.
@@ -1229,7 +1240,7 @@ Each line gives the reason Greenware had for not running the step. For a functio
   "Partner check": is an agent (c_partner) whose tools Clay didn't show, so it counts as a write. If it only reads, say so with gw client read-only acme c_partner --play lookalikes-01. Once live, it runs for real people, whatever it does
 ```
 
-Run it only if the function or agent changes nothing and sends nothing, then `gw reject <client>/<play> --gate B --to verify --comment "test it now"`. Or approve, and try the step with the first live check.
+Run it only if the function or agent changes nothing and sends nothing, then `gw reject <client>/<play> --gate B --to verify --comment 'test it now'`. Or approve, and try the step with the first live check.
 
 A step that saves to Audiences is on the list until a test has run it as it is now. It also stays there while [something live in the workspace may start from Audiences](/reference/troubleshooting#a-write-to-audiences), and its line then says what that is. See [`test_writes_outside`](/reference/troubleshooting#test_writes_outside-exit-77) for how a test is checked.
 
@@ -1265,7 +1276,7 @@ Runs on the saved audience **[GREENWARE] lookalikes-01: AE review queue** (`auds
 Changed since the plan: audience changed since Plan: "[GREENWARE] lookalikes-01: qualified" → "[GREENWARE] lookalikes-01: AE review queue" (audseg_twin1).
 ```
 
-followed by the audience's filter in a `json` code block. Publishing also needs a reason on record when the evidence is thin: `--accept-unverified "<reason>"` when the share of assertions that did not pass (unverified or failed) is above `maxUnverifiedShare`, or when any holdout assertion did not verify (with or without a Gate A waiver), whatever the share; `--accept-failed "<reason>"` for any assertion that failed and that you accepted with `gw accept`; and `--ack-no-standards` when zero client standards apply to a workflow (Gate B prints `no client standards apply — approve with --ack-no-standards`). If a factory suppression list changed after Build, Gate B flags it and refuses approval until you rebuild (`gw reject <play> --gate B --to build`). Function and routine plays follow the same evidence rules at their Gate B: a pass needs `minRealRowsPerAssertion` distinct real rows through the cited node, and a holdout needs its gold data or a Gate A waiver. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
+followed by the audience's filter in a `json` code block. Publishing also needs a reason on record when the evidence is thin: `--accept-unverified '<reason>'` when the share of assertions that did not pass (unverified or failed) is above `maxUnverifiedShare`, or when any holdout assertion did not verify (with or without a Gate A waiver), whatever the share; `--accept-failed '<reason>'` for any assertion that failed and that you accepted with `gw accept`; and `--ack-no-standards` when zero client standards apply to a workflow (Gate B prints `no client standards apply — approve with --ack-no-standards`). If a factory suppression list changed after Build, Gate B flags it and refuses approval until you rebuild (`gw reject <play> --gate B --to build`). Function and routine plays follow the same evidence rules at their Gate B: a pass needs `minRealRowsPerAssertion` distinct real rows through the cited node, and a holdout needs its gold data or a Gate A waiver. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
 
 #### When Clay refuses to publish
 
@@ -1275,8 +1286,8 @@ What happens depends on why:
 | --- | --- |
 | The draft itself, and Clay shows nothing live | Goes back to Build with Clay's reason, as one of the `maxBuildLoops` fix rounds. The engine first puts `golive.md`'s values back to the tested ones. Verify, Audit and Gate B run again, and you approve the new draft: Gate B says why you are asked again |
 | The draft, with no build loop left | Stops `manual` at Build with the reason. `gw retry <client>/<play> --from build` starts a fresh loop budget |
-| Only `golive.md`'s edits (Clay passes the tested draft) | Stops `manual`: Build has nothing to fix. `gw reopen <client>/<play> --gate A --comment "<what golive.md should change instead>"` |
-| The rebuilt draft, for the same reason as before | Stops `blocked` at Publish instead of using up the rebuilds. `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"` gives Build your words with Clay's reason |
+| Only `golive.md`'s edits (Clay passes the tested draft) | Stops `manual`: Build has nothing to fix. `gw reopen <client>/<play> --gate A --comment '<what golive.md should change instead>'` |
+| The rebuilt draft, for the same reason as before | Stops `blocked` at Publish instead of using up the rebuilds. `gw reopen <client>/<play> --gate B --comment '<what Build should change in the draft>'` gives Build your words with Clay's reason |
 | Your Clay plan, billing, a seat, credits, an expired account, a permission, or Clay being unavailable | Stops `blocked` at Publish. Fix that in Clay first, then `gw retry` publishes the same draft. If it is the draft after all, `gw reopen … --gate B` |
 | It isn't clear whether the draft is at fault (an answer that names no step) | Stops `blocked` at Publish and asks you. If it is the draft, the same `gw reopen … --gate B`; if not, fix that and `gw retry` |
 | Something else: the network, a login, a lock | Stays `blocked` at Publish. `gw retry` reads the workflow in Clay before it publishes, and records a version that is live already |
@@ -1358,17 +1369,17 @@ Nothing was published, and the earlier approval no longer counts. Decide again: 
 | `waiting_human` at Decompose: "The idea names … too: which client is it for?" | `gw show <client>/<play>`, then the one of its two commands you mean |
 | `waiting_human` at Plan: "needs 1 suppression list" | Save the list with `gw client suppression`; the play moves on by itself. See [Workspaces without Audiences](/guides/no-audiences) |
 | `gate` | Review, then `gw approve` or `gw reject` |
-| `gw approve --gate A` fails: `Gate A setup failed on <clay command> … Nothing was approved` | The plan's own prerequisites (a segment query, a field) don't work in this workspace. The play stays at Gate A; send the error back to Plan in your words: `gw reject <client>/<play> --gate A --to plan --comment "<the error, and what to change>"`. On the twin, exit `80` ("Simulated Clay does not model …") means the query is fine but the twin can't run it (relationship predicates such as `opportunities.exists`, for example): that plan needs live Clay, or a replan that filters on fields the twin models |
+| `gw approve --gate A` fails: `Gate A setup failed on <clay command> … Nothing was approved` | The plan's own prerequisites (a segment query, a field) don't work in this workspace. The play stays at Gate A; send the error back to Plan in your words: `gw reject <client>/<play> --gate A --to plan --comment '<the error, and what to change>'`. On the twin, exit `80` ("Simulated Clay does not model …") means the query is fine but the twin can't run it (relationship predicates such as `opportunities.exists`, for example): that plan needs live Clay, or a replan that filters on fields the twin models |
 | `manual` at Verify or Audit (a finding only a person can rule on) | `gw accept` with your ruling (a plain accept accepts every needs-a-human finding; `--fix <ids>` sends those findings back to Build and leaves the rest unruled), or `gw reopen` to replan |
 | `manual` or `blocked` elsewhere | `gw logs <client>/<play> --errors`, fix the cause, then `gw retry` |
 | `manual`: "failed validation 2 times: `<file>` is missing" | The stage agent didn't write its artifact twice. Read `gw logs <client>/<play> --json` for what it did, then `gw retry`; `--from <stage>` re-runs an earlier stage on purpose |
 | `manual`: "failed validation 2 times: attempt 2 failed with the same errors as attempt 1, so another attempt on the same inputs can't pass" | The retry was shown the errors and changed nothing they check, so the engine stopped instead of spending another attempt (even when `maxStageAttempts` allows more). The cause is usually outside the agent's output: read every error with `gw logs <client>/<play> --errors`, fix it (the client's files or settings, a decision in the plan), then `gw retry` |
 | `interrupted · <stage> stopped partway` | The process running it died (a closed terminal, a reboot, a killed job): the next `gw run`, the open board or `gw retry` goes on with it, and [`gw resume`](#after-a-reboot) with every such play at once. After 24 hours, only `gw retry` does |
 | `manual` at Build: "Clay refused to publish the draft …" or "Clay says the draft can't be published …, and no build loop left" | Read Clay's reason in the message, then the command it ends with: `gw retry <client>/<play> --from build` for a fresh loop budget, or `gw reopen … --gate A` when `golive.md` is at fault ([details](#when-clay-refuses-to-publish)) |
-| `blocked` at Publish: "It isn't clear whether the draft is the reason" or "Clay refused the rebuilt draft for the same reason …" | `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"`, or `gw retry` once something outside the draft is fixed ([details](#when-clay-refuses-to-publish)) |
+| `blocked` at Publish: "It isn't clear whether the draft is the reason" or "Clay refused the rebuilt draft for the same reason …" | `gw reopen <client>/<play> --gate B --comment '<what Build should change in the draft>'`, or `gw retry` once something outside the draft is fixed ([details](#when-clay-refuses-to-publish)) |
 | `blocked` at Publish: "never got a clear answer from Clay, so it may still go live" | Look at the workflow in Clay. If no version went live, run the `gw client resolve-call … did-not-happen` command in the message, then `gw retry`; if one is live, only `gw retry` ([details](#a-publish-without-an-answer)) |
-| `blocked` at Publish: "This looks like the Clay plan, billing, an account, a permission or Clay itself" | Fix that in Clay, then `gw retry <client>/<play>`. If it is the draft after all, do what the message says about an earlier publish, then `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"` |
-| `blocked` at Publish: "Clay holds this publish on approval …, which is already denied" | Clay gives the same request for the same draft, so `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"` ([details](#when-clay-refuses-to-publish)) |
+| `blocked` at Publish: "This looks like the Clay plan, billing, an account, a permission or Clay itself" | Fix that in Clay, then `gw retry <client>/<play>`. If it is the draft after all, do what the message says about an earlier publish, then `gw reopen <client>/<play> --gate B --comment '<what Build should change in the draft>'` |
+| `blocked` at Publish: "Clay holds this publish on approval …, which is already denied" | Clay gives the same request for the same draft, so `gw reopen <client>/<play> --gate B --comment '<what Build should change in the draft>'` ([details](#when-clay-refuses-to-publish)) |
 | `blocked`: "A version of this workflow is live in Clay, although Clay had refused to publish it" | Unpublish it in Clay, then `gw retry <client>/<play>`; or keep it and `gw stop` the play |
 | `blocked`: "needs you to sign in" | Run the command it names (`gw client login <client>` or `claude auth login`), as the user that runs `gw` (for cron, the cron user). The play [goes on by itself](#when-a-login-expires) |
 | `blocked`: "stopped waiting: …" | It [waited](#when-a-play-waits-by-itself) as long as it may. When the service works again, `gw retry` |
@@ -1455,7 +1466,7 @@ For Claude, run `claude auth login`. Greenware looks for the login on the schedu
 When Verify or Audit stops on something only a person can resolve (an access problem, a budget, a decision), record your ruling and continue:
 
 ```bash
-gw accept acme/lookalikes-01 --comment "A10: the test-credit overrun is fine for this run"
+gw accept acme/lookalikes-01 --comment 'A10: the test-credit overrun is fine for this run'
 ```
 
 The ruling is recorded in your name and shown at Gate B. Accepting never waves defects through: failures the builder can fix still go back to Build, with your ruling beside them. With nothing fixable left, the play moves on.
@@ -1463,8 +1474,8 @@ The ruling is recorded in your name and shown at Gate B. Accepting never waves d
 When a finding should be fixed rather than accepted, send it back to Build with your ruling. `gw show` lists what the stage stopped on with ids (`A3` at Verify, `F1`, `F2` … at Audit):
 
 ```bash
-gw accept acme/lookalikes-01 --fix all --comment "These are build defects: score against 20, not 60, and skip the write when the lookup failed"
-gw accept acme/lookalikes-01 --fix F1,F3 --comment "Fix F1 and F3"
+gw accept acme/lookalikes-01 --fix all --comment 'These are build defects: score against 20, not 60, and skip the write when the lookup failed'
+gw accept acme/lookalikes-01 --fix F1,F3 --comment 'Fix F1 and F3'
 ```
 
 `--fix` rules only on the findings it names. A needs-a-human finding you don't name is **not** accepted: it stays unruled, and the stage stops on it again after Build, even when its next run doesn't raise it. Gate B refuses approval while one is unruled. A plain `gw accept` (no `--fix`) is the command that accepts every needs-a-human finding, and its `✓` line names each one.
@@ -1481,9 +1492,10 @@ needs a human: F3: [style] pick the sender name
 ```
 
 ```
-$ gw accept acme/lookalikes-01 --fix F1 --comment "Add the output schema to the Claygent prompt"
+$ gw accept acme/lookalikes-01 --fix F1 --comment 'Add the output schema to the Claygent prompt'
 ✓ Recorded your ruling on acme/lookalikes-01: Build-fixable F1 goes back to Build
   Not ruled on: F2, F3. They wait for your ruling: the stage stops on them again after Build.
+  comment: Add the output schema to the Claygent prompt
 acme/lookalikes-01 is manual (needs you) at Audit: Needs a human
   · F3: [style] pick the sender name (raised on an earlier draft and still unruled)
 next: gw accept acme/lookalikes-01 --comment "<their words>"
@@ -1492,8 +1504,9 @@ next: gw accept acme/lookalikes-01 --comment "<their words>"
 Build fixed F1, and Verify and Audit ran again. The second Audit raised nothing, but F2 and F3 still had no ruling, so it stopped on them. Rule on them now:
 
 ```
-$ gw accept acme/lookalikes-01 --comment "Data credits only is fine here; the sender is Sam"
+$ gw accept acme/lookalikes-01 --comment 'Data credits only is fine here; the sender is Sam'
 ✓ Recorded your ruling on acme/lookalikes-01: accepted F2, F3 as they are
+  comment: Data credits only is fine here; the sender is Sam
 acme/lookalikes-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin32
   · 1 assertion unverified
   · holdout A2 had no gold data at Gate A
@@ -1504,7 +1517,7 @@ acme/lookalikes-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_tw
 An id the stage didn't raise is refused with the valid ids by kind, and nothing is recorded:
 
 ```
-$ gw accept acme/lookalikes-01 --fix F9 --comment "Add the output schema"
+$ gw accept acme/lookalikes-01 --fix F9 --comment 'Add the output schema'
 gw: --fix takes all or ids of the findings Audit raised (needs a person: F2, F3; Build-fixable: F1); F9 isn't one
 ```
 
@@ -1515,25 +1528,27 @@ Each `--fix` round counts against `maxBuildLoops`; once none is left it is refus
 When a later stage shows the approved plan or contract was wrong, or you or your client changed your mind, reopen the gate. The play must be `blocked`, `manual` or `stopped`; stop a running one first (`--force` if a stage is mid-run). The approval is voided and the play goes back to Plan (Gate A) or Build (Gate B) with your rulings:
 
 ```bash
-gw reopen acme/lookalikes-01 --gate A --comment "Holdout must be closed_won_12m, not 45 days"
+gw reopen acme/lookalikes-01 --gate A --comment 'Holdout must be closed_won_12m, not 45 days'
 ```
 
 Any command that can't change a play past Gate A names the one that can. Changing an answer goes back to Research, so everything after it is rebuilt:
 
 ```txt
-$ gw reject acme/lookalikes-01 --gate A --comment "only US"
+$ gw reject acme/lookalikes-01 --gate A --comment 'only US'
 gw: acme/lookalikes-01 is not waiting at Gate A: it's ready at Build. To change it, stop it first: gw stop acme/lookalikes-01 --comment "changing the plan" && gw reopen acme/lookalikes-01 --gate A --comment "only US"
 
-$ gw stop acme/lookalikes-01 --comment "client changed the target"
+$ gw stop acme/lookalikes-01 --comment 'client changed the target'
 ✓ Stopped acme/lookalikes-01 at Build. Nothing runs it until you retry.
+  comment: client changed the target
 
-$ gw reopen acme/lookalikes-01 --gate A --comment "Q1: US only, 100-2000 employees" --no-run
+$ gw reopen acme/lookalikes-01 --gate A --comment 'Q1: US only, 100-2000 employees' --no-run
 Q1 now: US only, 100-2000 employees (was: US + Canada, 50-1000 employees, B2B software)
 ✓ Reopened Gate A for acme/lookalikes-01 with your rulings
+  comment: Q1: US only, 100-2000 employees
 acme/lookalikes-01 is ready to run Research: Gate A reopened from build
 ```
 
-A finished play can't be reopened, since its workflow is live. `gw` prints the new play to start instead: `gw idea acme "change acme/lookalikes-01: only US"`.
+A finished play can't be reopened, since its workflow is live. `gw` prints the new play to start instead: `gw idea acme 'change acme/lookalikes-01: only US'`.
 
 `--approve` (Gate A only) takes the same `Plan limit:` line and has the same limits as above, and only while Gate A's approval still covers the current artifacts. A holdout-file change needs a fresh review.
 
@@ -1591,7 +1606,7 @@ next: Greenware was stopped before the decision on record moved the play: runnin
 ### Stop
 
 ```bash
-gw stop acme/lookalikes-01 --comment "Client paused the project"
+gw stop acme/lookalikes-01 --comment 'Client paused the project'
 ```
 
 Takes the play off the active board. A running stage has to finish first, or add `--force` to stop it now. `gw retry` resumes it.
@@ -1630,7 +1645,7 @@ gw approve acme/lookalikes-01 --gate A --detach
 gw wait acme/lookalikes-01 --timeout 540     # blocks until the play stops moving
 ```
 
-`gw wait` prints where the play landed and the next step. It exits `124` if the timeout passes first: the play is still running, so wait again. The background run's own output is in `.greenware/logs/<client>--<play>.log`. While a play runs, every other command that would drive it exits `4` and names the process; `gw stop <client>/<play> --force --comment "<why>"` stops it.
+`gw wait` prints where the play landed and the next step. It exits `124` if the timeout passes first: the play is still running, so wait again. The background run's own output is in `.greenware/logs/<client>--<play>.log`. While a play runs, every other command that would drive it exits `4` and names the process; `gw stop <client>/<play> --force --comment '<why>'` stops it.
 
 ### Script it: JSON and exit codes
 
@@ -1861,7 +1876,7 @@ It names the play, what it needs and the one command to run:
 
 A live play that is off, overspends, stopped running or writes to the same place as another gets one like the last two. If a client's live plays couldn't be checked, one notice says so for the client. Greenware learns about live plays when [`gw check`](#after-publish-the-inbox) runs, so put that on a schedule too.
 
-A notice never quotes your idea, a question, an answer or a stage's message. It does show the play's name, on your screen and in Slack, and gw makes that name from the first words of your idea. It usually leaves email addresses and phone numbers out of the name, but forms like `jane(at)example.com` or `415·555·0134` still get through, and so does a person's or a company's name you type there. To choose the name yourself, pass `--id`: `gw idea acme "<raw idea>" --id renewals`. Plays you already have keep their names, whatever is in them.
+A notice never quotes your idea, a question, an answer or a stage's message. It does show the play's name, on your screen and in Slack, and gw makes that name from the first words of your idea. It usually leaves email addresses and phone numbers out of the name, but forms like `jane(at)example.com` or `415·555·0134` still get through, and so does a person's or a company's name you type there. To choose the name yourself, pass `--id`: `gw idea acme '<raw idea>' --id renewals`. Plays you already have keep their names, whatever is in them.
 
 A play that comes back to the same gate with a new plan is a new wait, so you get a new notice. A play that is running, or whose approval is being applied, sends none until that ends. Nor does one that is ready and waiting its turn, or one that [waits by itself](#when-a-play-waits-by-itself) for something to pass. When such a wait gives up, that is a stop, and you get one notice. A play you stopped yourself, or one you acknowledged in the inbox, sends none. A machine without a desktop shows none, and that is no error.
 
@@ -1941,8 +1956,8 @@ A play in progress shows how long it has waited, and the oldest comes first with
 When you know about an item, acknowledge it so it stops shouting:
 
 ```bash
-gw inbox ack broken:acme/lookalikes-01 --reason "Clay outage, fixing Monday"
-gw inbox snooze quiet:acme/heat-01 --reason "paused for the holidays" --for 14d
+gw inbox ack broken:acme/lookalikes-01 --reason 'Clay outage, fixing Monday'
+gw inbox snooze quiet:acme/heat-01 --reason 'paused for the holidays' --for 14d
 gw inbox --all          # hidden items too
 ```
 

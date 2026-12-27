@@ -10,6 +10,8 @@ The user talks; you run `gw`. Never ask them to type a command, except the sign-
 
 Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so Claude Code's allowed-tools patterns match.
 
+The user's words (an idea, a rule, a decision) go in single quotes, with an apostrophe written as `'\''`: in double quotes the shell changes them (`"over $50M"` is saved as `over 0M`). When a command gw prints has a `"<…>"` blank for their words, replace its double quotes too.
+
 ## 1. Tools
 Run `gw doctor`. Its `greenware version` line says whether a newer release is out; if so, offer `gw upgrade` before setting anything up (it takes a few seconds).
 - **Clay CLI missing:** run `gw doctor --fix`. It installs the Clay CLI with Bun into `~/.greenware` (no sudo).
@@ -47,13 +49,13 @@ Compare the `idea:` line it prints with what they said.
 
 - With Herdr running, the play opens in its own tab: tell them to switch to it (the `gw:<client>` workspace) and talk to its maestro there.
 - If gw says Herdr isn't running, tell them to open Herdr; the play appears there on its own.
-- Without Herdr, stages take minutes, longer than a Bash call can wait: add `--detach` (`gw idea <id> - --detach <<'GREENWARE_IDEA'`). It creates the play, starts the run in the background and prints `next: gw wait <id>/<play>`. Run `gw wait <id>/<play>` (give the Bash call a 10-minute timeout; `gw wait` gives up after 9 minutes on its own), and again while it exits 124. Report where it landed and what it needs from the `next` line it prints: usually questions, so go on with the greenware-inbox skill. If it exits 3, quote the status and offer the greenware-unblock skill; an interrupted run recovers with `gw retry <id>/<play>`.
+- Without Herdr, stages take minutes, longer than a Bash call can wait: add `--detach` (`gw idea <id> - --detach <<'GREENWARE_IDEA'`). It creates the play, starts the run in the background and prints `next: gw wait <id>/<play>`. Run `gw wait <id>/<play>` (give the Bash call a 10-minute timeout; `gw wait` gives up after 9 minutes on its own), and again while it exits 124. Report where it landed and what it needs from the `next` line it prints: usually questions. From here follow the greenware-idea skill: it carries the play on to published in this conversation. If it exits 3, quote the status and offer the greenware-unblock skill; an interrupted run recovers with `gw retry <id>/<play>`.
 
 ## Afterwards, tell them how it works
-- "Ask me what's waiting on you any time." That's the greenware skill.
-- "When a play has questions, I'll ask you them." That's the greenware-inbox skill.
-- "Approving a plan or a release is your call: type /greenware-gates and I'll walk you through it." (Tell them the form their agent uses: in Codex, type `$` and pick it from the list; in OpenCode 2, type `@greenware-gates`.) Gates always ask the user to confirm.
-- "If a play gets stuck, ask me to get it moving." That's the greenware-unblock skill.
+- "Tell me an idea in your own words, any time. I'll take it from there, and I'll come back when it needs you." That's the greenware-idea skill.
+- "Two decisions are always yours: building it and publishing it. Before each, I'll tell you what it does, what it costs and what isn't certain, and you answer in your own words."
+- "Come back whenever you like and ask where we got to." A new session is fine too.
+- "For everything behind a decision, file by file, type /greenware-gates." (Tell them the form their agent uses: in Codex, type `$` and pick it from the list; in OpenCode 2, type `@greenware-gates`.)
 - In Herdr, each play has its own tab with a maestro pane you can talk to.
 
 Never paste client employees' emails or phone numbers into chat. Never touch `clients/<id>/.clay/`.
