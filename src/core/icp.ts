@@ -17,6 +17,7 @@ import {
   andList, countryKey, countryName, isCountry, isShared, type Cut, type CutField, type CutFields, crmLabel, hasLimit, isNumeric, type Labels, limitWords, orList, overlaps, parseSize, type Rule, ruleCut, ruleSentence, type SizeRange, sizeWords, storedSize, targetWords, valueKey, whichPlace,
 } from "./icp-rule.ts";
 import { canonical } from "./integrity.ts";
+import { withoutEmails } from "./contact-details.ts";
 import { listPlays, playDir, refString } from "./play.ts";
 import { shellArg } from "./printable.ts";
 import { holdsMarker } from "./private-data.ts";
@@ -179,6 +180,15 @@ const Approved = z.object({
 });
 export type ApprovedProfile = z.infer<typeof Approved>;
 
+/** The approved profile as a stage's context has it: what was counted for it is of the Clay workspace it was counted in. */
+const ForStage = Approved.extend({ cut: CheckedCut.pick({ filter: true, query: true }) });
+type ForStage = z.infer<typeof ForStage>;
+export function writeProfileContext(dir: string): void {
+  const file = join(dir, APPROVED_FILE);
+  const copy = existsSync(file) ? ForStage.safeParse(readJsonFile(file)) : null;
+  if (copy?.success) writeJson(file, { ...copy.data, held: null });
+}
+
 function load<S extends z.ZodType>(f: Factory, clientId: string, file: string, schema: S): z.infer<S> | null {
   const p = join(clientDir(f, clientId), file);
   return existsSync(p) ? parseClientJson(readFile(p), schema, clientId, file) : null;
@@ -191,10 +201,10 @@ const lastReading = (f: Factory, clientId: string): Reading | null => {
 };
 
 /** How the standard names the filter: what every stage reads beside the rule. */
-const filterWords = (cut: CheckedCut, how: string): string => `${ICP_FILTER}${JSON.stringify(cut.filter)}\`; the same as a query: \`${cut.query}\`. ${count(cut.count, "company", "companies")} on ${day(cut.countedAt)}.${how ? ` ${ICP_HOW}${how}` : ""}`;
+const filterWords = (cut: Pick<CheckedCut, "filter" | "query">, how: string): string => `${ICP_FILTER}${JSON.stringify(cut.filter)}\`; the same as a query: \`${cut.query}\`.${how ? ` ${ICP_HOW}${how}` : ""}`;
 
 /** The approval stands while the standard still holds the rule and the filter that were approved. Changing either restates the profile. */
-const inForce = (a: ApprovedProfile | null, standards: Standard[]): ApprovedProfile | null => {
+const inForce = <A extends ForStage>(a: A | null, standards: Standard[]): A | null => {
   const s = standards.find((x) => x.key === ICP_STANDARD);
   return a && s?.rule === a.sentence && s.implementation === filterWords(a.cut, a.how) ? a : null;
 };
@@ -215,6 +225,8 @@ export function approvalEnded(f: Factory, clientId: string): string | null {
 /** The standard that says who the client sells to isn't known yet, while it is in force. */
 export const notKnown = (f: Factory, clientId: string): Standard | null => loadStandards(f, clientId).find((x) => x.key === ICP_STANDARD && x.rule.startsWith(NOT_KNOWN)) ?? null;
 const Kept = z.object({ key: z.string(), rule: z.string(), implementation: z.string().default(""), version: z.number() });
+/** A rule as a statement of the profile. A file written before rules held no email address may have one. */
+const from = (source: string, s: { rule: string; implementation: string }): StatedText => ({ source, text: withoutEmails(s.rule), how: withoutEmails(howToApply(s.implementation)) });
 /** What the client's own standard says of its profile, or said before somebody approved "not known yet": that is still what was stated. */
 function standardSaid(f: Factory, clientId: string): StatedText | null {
   let s: z.infer<typeof Kept> | undefined = loadStandards(f, clientId).find((x) => x.key === ICP_STANDARD);
@@ -223,7 +235,7 @@ function standardSaid(f: Factory, clientId: string): StatedText | null {
     const lines = readFile(join(clientDir(f, clientId), file)).split("\n");
     s = lines.flatMap((x, i) => (x.trim() ? [parseClientLine(x, i, Kept, clientId, file)] : [])).filter((x) => x.key === ICP_STANDARD && !x.rule.startsWith(NOT_KNOWN)).at(-1);
   }
-  return s ? { source: `the ${ICP_STANDARD} standard (v${s.version})`, text: s.rule, how: howToApply(s.implementation) } : null;
+  return s ? from(`the ${ICP_STANDARD} standard (v${s.version})`, s) : null;
 }
 
 // Clay.
@@ -430,7 +442,7 @@ export const RESEARCH_SAID = `research's proposed ${ICP_STANDARD} standard`;
 export function statedInContext(f: Factory, clientId: string): StatedText | null {
   const icp = icpIn(join(clientDir(f, clientId), "CLAUDE.md"));
   const { rule, doubt } = parseStated(icp);
-  return hasLimit(rule) || rule.also.length || doubt.length ? { source: IN_CONTEXT, text: icp, how: "" } : null;
+  return hasLimit(rule) || rule.also.length || doubt.length ? { source: IN_CONTEXT, text: withoutEmails(icp), how: "" } : null;
 }
 /** Where the client's own files state its profile today, the most binding first. Null too when its own words are in Clay. */
 function statedHere(f: Factory, clientId: string, own = clientsOwn(f, clientId)): StatedText | null {
@@ -438,11 +450,17 @@ function statedHere(f: Factory, clientId: string, own = clientsOwn(f, clientId))
   if (standard) return standard;
   if (own === IN_CLAY) return null;
   const waiting = load(f, clientId, "standards.proposed.json", ProposedStandards)?.standards.find((s) => s.key === ICP_STANDARD);
-  if (waiting && own !== IN_CONTEXT) return { source: RESEARCH_SAID, text: waiting.rule, how: howToApply(waiting.implementation) };
+  if (waiting && own !== IN_CONTEXT) return from(RESEARCH_SAID, waiting);
   return statedInContext(f, clientId);
 }
 /** The standard in force, as research hands it to its agent. */
 export const statedInStandard = (f: Factory, clientId: string): StatedText | null => standardSaid(f, clientId);
+
+/** The client's own words in Clay, as the last reading has them. Null when the profile it read was stated anywhere else. */
+export function readInClay(f: Factory, clientId: string): string | null {
+  const stated = load(f, clientId, READING_FILE, Reading)?.stated;
+  return stated?.source === IN_CLAY ? withoutEmails(stated.text) : null;
+}
 
 /** Why a stated profile isn't read: a password or key in it would be copied into the reading, the standard and every play. */
 export function secretIn(x: StatedText | null | undefined): string | null {
@@ -459,7 +477,7 @@ export function statedInClay(r: Pick<ClayCallResult, "json" | "exitCode">): Stat
   const sections = (r.json as { sections?: Array<{ id?: unknown; body?: unknown }> } | undefined)?.sections;
   if (r.exitCode !== 0 || !Array.isArray(sections)) return undefined;
   const body = sections.find((s) => s.id === "ideal-customer-profile")?.body;
-  return typeof body === "string" && body.trim() ? { source: IN_CLAY, text: body.trim(), how: "" } : null;
+  return typeof body === "string" && body.trim() ? { source: IN_CLAY, text: withoutEmails(body.trim()), how: "" } : null;
 }
 
 /** Fills in how each company's deals ended in each quarter of the period. Returns why it couldn't, in plain words. */
@@ -1384,7 +1402,14 @@ function factsOf(f: Factory, clientId: string, v: View): SheetFact[] {
   // The question comes first: what the option to keep it rests on is behind --all.
   if (v.which) facts.forEach((x, i) => { if (x.key.startsWith("line_")) facts[i] = { ...x, detail: true }; });
   const behind = new Set(v.which ? toCheck(r).map(ifKept) : []);
-  d.checks.forEach((x, i) => facts.push({ key: `check_${i + 1}`, says: x, evidence: "", asOf: r.readAt, ...(behind.has(x) ? { state, detail: true } : { state: "gap" }) }));
+  // The sheet is corrected at a prompt too, where no command can be run: it goes beside the line, never in what it says.
+  d.checks.forEach((x, i) => {
+    const [says, again] = x.split(" Read again before you approve: ");
+    facts.push({
+      key: `check_${i + 1}`, says: again ? `${says} The counts here are from before that.` : says!, evidence: again ? `To count again: ${again.replace(/\.$/, "")}` : "", asOf: r.readAt,
+      ...(behind.has(x) ? { state, detail: true } : { state: "gap" }),
+    });
+  });
 
   /** While nobody has said who the client sells to, what was stated is a claim, and no limit. */
   const unknownPart = (p: Part) => `${WHAT[p].title}: not known yet${r.stated?.rule[p] ? ` (stated: ${partWords(r.stated.rule, p, labels)})` : ""}.`;
@@ -1893,8 +1918,8 @@ export function profileLine(f: Factory, play: PlayState): { text: string; warn: 
   const planFile = join(dir, play.deliverable === "workflow" ? "plan.md" : "spec.md");
   const where = `clients/${play.client}/standards.md`;
   /** What the profile says in words, with what it rules out first. */
-  const beyond = (x: ApprovedProfile) => ((all: string[], no: (w: string) => boolean) => [...all.filter(no), ...all.filter((w) => !no(w))])([...new Set([...x.rule.also, ...exclusionsIn(x.how)])], (w) => saysNo(w, x.settled));
-  const uncompared = (why: string, by: ApprovedProfile | null) => ({ text: withRest(`Not fully checked against the approved profile: ${why}.`, by && beyond(by), findsMore(dir, planFile, play.deliverable), where), warn: false });
+  const beyond = (x: ForStage) => ((all: string[], no: (w: string) => boolean) => [...all.filter(no), ...all.filter((w) => !no(w))])([...new Set([...x.rule.also, ...exclusionsIn(x.how)])], (w) => saysNo(w, x.settled));
+  const uncompared = (why: string, by: ForStage | null) => ({ text: withRest(`Not fully checked against the approved profile: ${why}.`, by && beyond(by), findsMore(dir, planFile, play.deliverable), where), warn: false });
   let now: ApprovedProfile | null;
   try {
     now = approvedProfile(f, play.client);
@@ -1902,7 +1927,7 @@ export function profileLine(f: Factory, play: PlayState): { text: string; warn: 
     if (!(e instanceof ClientFileError)) throw e;
     return uncompared(`clients/${play.client}/${e.file} can't be read: line ${e.line} ${e.problem}`.replace(/\.$/, ""), null);
   }
-  const read = existsSync(join(dir, copy)) ? Approved.safeParse(readJsonFile(join(dir, copy))) : null;
+  const read = existsSync(join(dir, copy)) ? ForStage.safeParse(readJsonFile(join(dir, copy))) : null;
   if (read && !read.success) return uncompared(`this play's copy of it can't be read (${join(refString(play), copy)}), so ${now ? "have this play replanned" : again}`, now);
   const not = now ? null : notKnown(f, play.client);
   if (not) return { text: `The customer profile is not known yet (${not.by}, ${day(not.at)}), so nothing here checks which companies this play targets. Read whom it targets yourself. What the client rules out: ${where}.`, warn: false };

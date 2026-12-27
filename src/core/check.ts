@@ -11,13 +11,16 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { creditEstimate } from "./credits.ts";
+import { creditEstimate, planEstimate, planVolume } from "./credits.ts";
+import { liveCostsOf } from "./gate-block.ts";
+import { creditWords } from "./live-cost.ts";
 import { calledFunctions, checkWorkflowFunction, driftSummary, REFRESH_FIX } from "./function-contracts.ts";
 import { currentFunction, loadFunctionRecord, type RecordedFunction, recordedChange } from "./function-records.ts";
 import { type Factory, listClients } from "./factory.ts";
 import { writeJson } from "./fsutil.ts";
 import type { InboxItem } from "./inbox.ts";
 import { activeAck, itemFacts, loadAcks } from "./inbox-acks.ts";
+import { damageFrom } from "./gate-replan.ts";
 import { overlapItems, type Writes, writesOf } from "./live-overlap.ts";
 import type { StepLists } from "./held-lists.ts";
 import { heldNow, liveNow } from "./live-lists.ts";
@@ -183,21 +186,27 @@ export function runCredits(read: ReadJson, from: number): RunCredits {
 }
 
 /**
- * Spend against what the test runs measured (or, for a play none was measured for, Clay's estimate). A run is one
- * workflow run for one input record, so two comparisons: what the runs since publish cost against the per-run figure
- * times the runs observed, and that total against the monthly figure, prorated over the window (at least a week,
- * so one early batch isn't read as a month's overspend). The worse of the two is reported. The estimate of a
- * fan-out graph is a per-item floor, so there is nothing to compare a run with until one was measured. Every run in
- * the window counts; the detail says how many had their own credits read.
+ * Spend against what Gate B said it would be (`liveCostsOf`), or, for a play none was measured for, the estimate. A run
+ * is one workflow run for one input record, so two comparisons: what the runs since publish cost against the most a
+ * record was said to cost, times the runs observed, and that total against the most a month was, prorated over the
+ * window (at least a week, so one early batch isn't read as a month's overspend). Where Gate B couldn't tell what a month
+ * costs, the number of runs is held against the plan's. The worse of the two is reported. The estimate of a fan-out graph
+ * is a per-item floor, so there is nothing to compare a run with until one was measured. Every run in the window counts;
+ * the detail says how many had their own credits read.
  */
 function spendItem(f: Factory, read: ReadJson, live: LivePlay, runs: Run[], credits: RunCredits, now: Date): Pick<InboxItem, "title" | "facts" | "detail"> | null {
   const est = creditEstimate(f, live.play);
   if (!est) return null;
-  const perRun = est.atLeast ? null : est.total;
-  const measured = est.source === "measured";
+  const n = (x: number) => (Math.round(x * 10) / 10).toLocaleString("en-US");
+  const costs = est.source === "measured" ? liveCostsOf(f, live.play) : null;
+  const told = costs?.record ? { run: costs.record, month: "why" in costs.month ? null : costs.month.cost } : null;
+  const [perRun, runSaid] = told ? [told.run.high, `what Gate B said: ${creditWords(told.run, " a run", n)}`] : [est.atLeast ? null : est.total, `the ~${est.total}/run estimate`];
+  const planned = told ? null : planEstimate(f, live.play)?.perMonth ?? null;
+  const [perMonth, monthSaid] = told ? [told.month?.high ?? null, told.month && `what Gate B said: ${creditWords(told.month, " a month", (x) => n(Math.round(x)))}`] : [planned, `the ~${planned}/month estimate`];
+  const volume = told && !told.month ? planVolume(f, live.play) : null;
   const from = windowStart(live, now);
   const window = runs.filter((r) => r.status !== "cancelled" && (!r.createdAt || Date.parse(r.createdAt) >= from));
-  if (!window.length || (!perRun && !est.perMonth)) return null;
+  if (!window.length || (!perRun && !perMonth && !volume)) return null;
   const known = credits();
   let priced = window.flatMap((r) => known?.get(r.runId) ?? []);
   if (!priced.length) {
@@ -208,9 +217,12 @@ function spendItem(f: Factory, read: ReadJson, live: LivePlay, runs: Run[], cred
   }
   const spent = Math.round((priced.reduce((a, b) => a + b, 0) / priced.length) * window.length);
   const days = Math.max(7, (now.getTime() - from) / DAY);
+  const share = Math.min(days, 30) / 30;
+  const since = `since ${day(new Date(from).toISOString())}`;
   const checks = [
-    perRun ? { ratio: spent / (perRun * window.length), title: (r: number) => `${plural(window.length, "run")} cost ~${spent} credits, ${times(r)}× the ~${perRun}/run ${measured ? "measured in tests" : "estimate"}` } : null,
-    est.perMonth ? { ratio: spent / ((est.perMonth * Math.min(days, 30)) / 30), title: (r: number) => `~${spent} credits since ${day(new Date(from).toISOString())}, ${times(r)}× the ~${est.perMonth}/month ${measured ? "projected from tests" : "estimate"}` } : null,
+    perRun ? { ratio: spent / (perRun * window.length), title: (r: number) => `${plural(window.length, "run")} cost ~${spent} credits, ${times(r)}× ${runSaid}` } : null,
+    perMonth ? { ratio: spent / (perMonth * share), title: (r: number) => `~${spent} credits ${since}, ${times(r)}× ${monthSaid}` } : null,
+    volume ? { ratio: window.length / (volume * share), title: (r: number) => `${plural(window.length, "run")} for ~${spent} credits ${since}, ${times(r)}× the plan's ${plural(Math.round(volume), "run")} a month` } : null,
   ].filter((c): c is NonNullable<typeof c> => !!c && Number.isFinite(c.ratio));
   const worst = checks.sort((a, b) => b.ratio - a.ratio)[0];
   if (!worst || worst.ratio < SPEND_RATIO) return null;
@@ -525,7 +537,10 @@ export function checkClient(f: Factory, client: string, opts: { now?: Date } = {
       plays.push(check);
       if (got.running) running.push({ live, snapshotId: got.running, check });
     } catch (e) {
-      plays.push({ play: live.ref, workflowId: live.workflowId, items: [], error: (e as Error).message });
+      const lost = setupLoss(f, live);
+      // Left out of the comparison below, where silence would read as "writes nowhere another play does".
+      const overlaps = lost && lives.length > 1 ? { unread: [lost] } : {};
+      plays.push({ play: live.ref, workflowId: live.workflowId, items: [], error: (e as Error).message.replaceAll(`${f.root}/`, ""), ...overlaps });
     }
   }
   // A play whose own state can't be read may still run in Clay: named here, or nobody would know it isn't watched.
@@ -557,12 +572,29 @@ function waiting(f: Factory, client: string, plays: PlayCheck[], now: Date): Pic
   return { ...(Object.keys(found).length ? { found } : {}), ...(cannot ? { unreadSince: before?.unreadSince ?? now.toISOString() } : {}) };
 }
 
+/** That a live play's overlaps can't be told, because its setup.json, which names the fields it writes, can't be read; null when it can, or there is none. The file comes first: a terminal cuts the line. */
+function setupLoss(f: Factory, live: LivePlay): string | null {
+  try {
+    loadSetup(f, live.play);
+    return null;
+  } catch (e) {
+    const { file, problem } = damageFrom(f, live.play, e);
+    return `${file} can't be read, so its overlaps with the client's other live plays couldn't be checked: ${problem.replace(`${file} `, "it ")}. Restore it from git`;
+  }
+}
+
 /** Compare where the plays that are running write. One alone has nothing to overlap with, so nothing is read for it. */
 function addOverlaps(f: Factory, read: ReadJson, running: Array<{ live: LivePlay; snapshotId: string; check: PlayCheck }>): void {
   if (running.length < 2) return;
-  const fields = new Map(running.flatMap(({ live }) => Object.entries(loadSetup(f, live.play)?.fields ?? {}).map(([name, id]) => [id, name] as const)));
+  const lost = new Map(running.map(({ live }) => [live.ref, setupLoss(f, live)]));
+  const fields = new Map(running.flatMap(({ live }) => (lost.get(live.ref) ? [] : Object.entries(loadSetup(f, live.play)?.fields ?? {}).map(([name, id]) => [id, name] as const))));
   const writes: Writes[] = [];
   for (const { live, snapshotId, check } of running) {
+    const unreadable = lost.get(live.ref);
+    if (unreadable) {
+      check.unread = [...(check.unread ?? []), unreadable];
+      continue;
+    }
     try {
       writes.push({ ref: live.ref, publishedAt: live.publishedAt, to: writesOf(readSnapshotGraph(read, live.workflowId, snapshotId).nodes, fields) });
     } catch (e) {

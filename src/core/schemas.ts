@@ -613,6 +613,11 @@ export const SnapshotRecord = z.object({
     source: z.literal("table"),
     differences: z.array(z.string()).default([]),
   }).optional(),
+  /**
+   * The functions the draft calls that hold a waterfall, at any depth, and those of which Clay didn't show enough to tell:
+   * `estimatedCredits` is then the least a record costs. Not there when Build was run by an older gw.
+   */
+  waterfallsInFunctions: z.object({ holds: z.array(z.string()), unsure: z.array(z.string()) }).optional(),
   takenAt: z.string(),
   estimatedCredits: z.object({ data: z.number().nullable(), action: z.number().nullable(), hasFanOut: z.boolean() }).nullable(),
   mac: z.string().optional(),
@@ -958,6 +963,8 @@ export const KeptSignal = z.object({
 export type KeptSignal = z.infer<typeof KeptSignal>;
 
 export const SetupRecord = z.object({
+  /** The play Gate A wrote it for (`client/id`): signed, so another play's record is never read as this one's. Absent on older records. */
+  play: z.string().optional(),
   appliedAt: z.string(),
   /** The Clay mode and workspace these ids were created in: an approval made under another one doesn't cover them. */
   mode: z.enum(["live", "twin"]).optional(),

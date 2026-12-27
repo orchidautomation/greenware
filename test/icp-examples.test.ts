@@ -13,10 +13,11 @@ import { evidenceTables, approvedProfile, ICP_STANDARD, icpDecision, icpPart, ke
 import { AgentReading, readTogether } from "../src/core/icp-reading.ts";
 import { parseStated, sentencesIn, type Stated } from "../src/core/icp-read.ts";
 import { ruleSentence } from "../src/core/icp-rule.ts";
+import { blockLines, gateBlock } from "../src/core/gate-block.ts";
 import { createPlay, loadPlay } from "../src/core/play.ts";
 import { clientReadiness } from "../src/core/readiness.ts";
 import { acceptProposedStandards, loadStandards, setStandard } from "../src/core/standards.ts";
-import { tempFactory } from "./helpers.ts";
+import { factoryAtGateA, tempFactory } from "./helpers.ts";
 import { cleanUp, client, entries, type Entry, g, limits, made } from "./icp-agent.ts";
 import { fakeCrm, type Group, type Scenario } from "./icp-clay.ts";
 
@@ -447,6 +448,16 @@ test("while the profile is a question, research's guess at it isn't adopted, and
   // "Not known yet" is an answer too, and no guess replaces it.
   expect(acceptProposedStandards(c.f, "acme", "dana")).toEqual([]);
   expect(c.rule()).toStartWith("Not known yet:");
+});
+
+test("the gate itself says that nobody has said who the client sells to, among the lines every screen shows first", async () => {
+  const t = await factoryAtGateA();
+  made.push(t);
+  const play = loadPlay(t.f, { client: "acme", id: "p-01" });
+  const drawn = () => blockLines(gateBlock(t.f, play, "A"), "decide").map((l) => l.text.trim()).filter((l) => /customer profile/.test(l));
+  expect(drawn()).toEqual([]);
+  setStandard(t.f, "acme", { key: ICP_STANDARD, rule: "Not known yet: no play targets by a customer profile.", by: "dana" });
+  expect(drawn()).toEqual([profileLine(t.f, play)!.text]);
 });
 
 test("once a person says who the client sells to, research's guess at it waits no more, and its other proposals still do", async () => {

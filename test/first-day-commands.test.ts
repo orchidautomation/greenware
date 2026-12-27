@@ -27,6 +27,7 @@ const PROSE = [
   "gw retry 1/1 to run 1 again",
   "gw retry 1/1 --from build for a fresh loop budget",
   "gw received 1", // a signal, in the reason a run stopped
+  "gw couldn't match this step to the plan", // a planned step without a sentence, at Gate B
   "gw published nothing now", // what Publish says beside a live version it did not make
   "gw check, 1", // a table heading
   "gw bench: replayed play without holdouts",

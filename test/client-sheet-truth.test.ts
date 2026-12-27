@@ -84,27 +84,27 @@ describe("what is saved is what was typed or kept", () => {
   });
 
   test("keeping the rule in force changes nothing, down to an address the page doesn't show", () => {
-    const rule = "Never contact pat@bigco.example, their CFO, or anyone at BigCo";
+    const rule = "Never contact +1 415 555 0134, their CFO, or anyone at BigCo";
     setStandard(t.f, "acme", { key: "reach.person.exclude", rule, by: "sam" });
     propose({ key: "reach.person.exclude", rule: "Never contact anyone who opted out" });
-    expect(JSON.stringify(fact("rules.reach.person.exclude"))).not.toContain("bigco.example");
+    expect(JSON.stringify(fact("rules.reach.person.exclude"))).not.toContain("555 0134");
     yes("reach.person.exclude=1");
     expect(standard("reach.person.exclude")).toMatchObject({ rule, version: 1, by: "sam" });
     // The words shown for it, typed back, are no change either; and a stand-in is never saved as a rule.
-    yes("reach.person.exclude=Never contact (email left out), their CFO, or anyone at BigCo");
+    yes("reach.person.exclude=Never contact (phone number left out), their CFO, or anyone at BigCo");
     expect(standard("reach.person.exclude")).toMatchObject({ rule, version: 1 });
-    expect(() => yes("reach.person.exclude=Never contact (email left out)")).toThrow("stands for an address");
+    expect(() => yes("reach.person.exclude=Never contact (phone number left out)")).toThrow("stands for an address");
     expect(standard("reach.person.exclude").rule).toBe(rule);
   });
 
   test("a rule research proposed is saved word for word, by the page and by --accept, as v0.20.1 did", () => {
-    const rule = "Never contact pat@bigco.example or +1 415 555 0134; see `blocked`, https://bigco.example/list?id=4";
+    const rule = "Never contact +1 212 555 0100 or +1 415 555 0134; see `blocked`, https://bigco.example/list?id=4";
     propose({ key: "reach.person.exclude", rule });
-    expect(JSON.stringify(sheet())).not.toMatch(/pat@bigco|555/);
+    expect(JSON.stringify(sheet())).not.toMatch(/555/);
     expect(fact("rules.reach.person.exclude")!.evidence).toContain("standards.json keeps");
     // What the page can't show word for word is still under its code.
     const { hash } = sheet();
-    propose({ key: "reach.person.exclude", rule: rule.replace("pat@", "sam@") });
+    propose({ key: "reach.person.exclude", rule: rule.replace("0100", "0101") });
     expect(sheet().hash).not.toBe(hash);
     propose({ key: "reach.person.exclude", rule });
     yes();
@@ -310,7 +310,7 @@ describe("everything a play will use is on the page and under its code", () => {
   test("a part that names its own code gets back the one that was shown", () => {
     const facts: SheetFact[] = [{ key: "size", says: "50 to 1,000", evidence: "", state: "proposed", asOf: "2026-12-01" }];
     const got: Array<Record<string, string>> = [];
-    const part: ClientPart = { id: "icp", expects: true, collect: async () => [], section: () => ({ id: "icp", title: "Fit", facts, hash: "its-own" }), accept: (_f, _c, corrections) => void got.push(corrections) };
+    const part: ClientPart = { id: "icp", expects: true, collect: async () => [], section: () => ({ id: "icp", title: "Fit", facts, hash: "its-own" }), accept: (_f, _c, corrections, _by, _shown, preview) => { if (!preview) got.push(corrections); } };
     const other: ClientPart = { ...part, id: "reps", expects: undefined, section: () => ({ id: "reps", title: "Reps", facts, hash: factsHash(facts) }) };
     approveSheet(t.f, "acme", { parts: [part, other], expect: buildSheet(t.f, "acme", [part, other]).hash, corrections: ["icp.size=1 to 5"] });
     expect(got).toEqual([{ size: "1 to 5", expect: "its-own" }, {}]);

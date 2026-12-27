@@ -6,7 +6,7 @@ import { type ClientPart, factsHash, MADE_FROM, PICKED, pickedIn, readFrom, read
 import { clientParts } from "./client-parts.ts";
 import { dropProposed, loadProposed } from "./client-rules.ts";
 import { clayText } from "./client-text.ts";
-import { contactDetails } from "./contact-details.ts";
+import { contactDetails, emailsIn } from "./contact-details.ts";
 import { constraintFingerprint } from "./decisions.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { conceptInForce, type InForce, isMeaning, meaningsInForce } from "./field-meanings.ts";
@@ -21,7 +21,9 @@ import { isPlaceholder, oneLine } from "./reasons.ts";
 import { type AffectedPlay, ownerKey, REPS_DIR, repsInForce } from "./reps.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
 import { APPROVALS_FILE, type SheetApproval, sheetApprovals } from "./sheet-approvals.ts";
-import { confirmSaved, loadStandards, NOT_KNOWN, withClientLock } from "./standards.ts";
+import { movedBy, pageOf } from "./sheet-lines.ts";
+import { isSizeQuestion } from "./size-question.ts";
+import { confirmSaved, loadStandards, noEmail, NOT_KNOWN, withClientLock } from "./standards.ts";
 
 /**
  * The client sheet (ORCHID-763): one page with everything onboarding knows about a client, built by the engine from the
@@ -331,14 +333,16 @@ function pageChanges(before: Array<{ id: string; facts: PageFact[] }>, now: read
 
 // ------------------------------------------------------------------ a person's yes
 
-/** Questions on the page that have no recommended answer: a yes needs one from the person for each. `typed`: the corrections sent along. */
-export function openQuestions(sheet: ClientSheet, typed: readonly string[] = []): Array<{ key: string; ask: NonNullable<SheetFact["ask"]>; numbers: string }> {
+/** Every question on the page that `typed`, the corrections sent along, doesn't answer. */
+export function questionsLeft(sheet: ClientSheet, typed: readonly string[] = []): Array<{ key: string; ask: NonNullable<SheetFact["ask"]>; numbers: string }> {
   const answered = new Set(typed.map((x) => x.split(/[=:]/)[0]!.trim().toLowerCase()));
   return sheet.sections.flatMap((s) => s.facts.flatMap((x) => {
     const key = `${s.id}.${x.key}`;
-    return x.ask && x.ask.recommended === undefined && !answered.has(key.toLowerCase()) && !answered.has(x.key.toLowerCase()) ? [{ key, ask: x.ask, numbers: x.ask.options.map((_, i) => i + 1).join(" or ") }] : [];
+    return x.ask && !answered.has(key.toLowerCase()) && !answered.has(x.key.toLowerCase()) ? [{ key, ask: x.ask, numbers: x.ask.options.map((_, i) => i + 1).join(" or ") }] : [];
   }));
 }
+/** Those of them without a recommended answer: a yes needs one from the person for each. */
+export const openQuestions = (sheet: ClientSheet, typed: readonly string[] = []) => questionsLeft(sheet, typed).filter((x) => x.ask.recommended === undefined);
 
 /** A page as far as its questions go: what a number typed for it stands for. */
 export type AskedPage = ReadonlyArray<{ id: string; facts: ReadonlyArray<{ key: string; ask?: Pick<NonNullable<SheetFact["ask"]>, "question" | "options" | "recommended" | "words" | "counted" | "several"> }> }>;
@@ -347,10 +351,10 @@ const TYPED = /^\s*([^\s=:]+)\s*[=:]\s*([\s\S]*)$/;
 const NUMBER = /^\d{1,2}$/;
 /** "2, 3": more than one answer to a question that takes several. */
 const SEVERAL = /^\d{1,2}(?:\s*(?:,|\band\b)\s*\d{1,2})+$/i;
-/** What a number typed by itself answers: the page's question, when it has one. */
+/** What several numbers typed by themselves answer: the page's question, when it has one and that takes more than one. A single number is plain-answer.ts's. */
 export function soleQuestion(sheet: ClientSheet, typed: string): string | null {
-  const asks = sheet.sections.flatMap((s) => s.facts.flatMap((x) => (x.ask ? [`${s.id}.${x.key}`] : [])));
-  return asks.length === 1 && (NUMBER.test(typed) || SEVERAL.test(typed)) ? asks[0]! : null;
+  const asks = questionsLeft(sheet);
+  return asks.length === 1 && asks[0]!.ask.several && SEVERAL.test(typed) ? asks[0]!.key : null;
 }
 /** A question's options are numbered on the page, so a long one needn't be typed out. */
 const optionAt = (ask: { options: readonly string[]; several?: true | undefined } | undefined, said: string): string | undefined => {
@@ -566,22 +570,31 @@ export function readAgainFirst(f: Factory, clientId: string, a: Pick<Yes, "corre
   const [client, { read }] = [loadClient(f, clientId), loadNotes(f, clientId)];
   return (a.parts ?? clientParts()).some((p) => p.id !== "rules" && !!read[p.id] && !readHere(client, read[p.id]!.workspace));
 }
+/** The parts whose last reading failed, or left something unread. */
+export function notReadWhole(f: Factory, clientId: string, parts: readonly ClientPart[] = clientParts()): string[] {
+  const read = lastRead(f, clientId);
+  return parts.filter((p) => read[p.id]?.stopped || read[p.id]?.problems.length).map((p) => PART_NAMES[p.id]);
+}
 /** The files a yes writes are committed, all but a private part's: a client's rep has a work email. */
 function refuseContacts(f: Factory, clientId: string, sheet: ClientSheet, typed: readonly string[], parts: readonly ClientPart[]): void {
   const { domain } = loadClient(f, clientId);
   const mine = new Set(sheet.sections.filter((s) => parts.some((p) => p.id === s.id && p.private)).flatMap((s) => s.facts.flatMap((x) => [`${s.id}.${x.key}`.toLowerCase(), x.key.toLowerCase()])));
   for (const text of typed) {
-    if (mine.has((/^\s*([^\s=:]+)/.exec(text)?.[1] ?? "").toLowerCase())) continue;
+    const line = (/^\s*([^\s=:]+)/.exec(text)?.[1] ?? "").toLowerCase();
+    if (mine.has(line)) continue;
+    // A rule holds no address at all; a decision or a value may be about the client's own domain.
+    const [email] = /^(?:rules\.)?decision\.|^fields\./.test(line) ? [] : emailsIn(text);
+    if (email) throw new CorrectionError(noEmail(clientId, email));
     const [contact] = contactDetails(text, domain ? [domain] : []);
     if (contact) throw new CorrectionError(`"${contact}" is somebody's contact detail, and the sheet's files go into git when you commit the factory. To keep people out of every play, put them on a list: gw client suppression ${clientId} <list> --csv <file>`);
   }
 }
 
-/** How every line would read after a yes without corrections, or null when that yes wouldn't go through. */
-function plainYes(f: Factory, clientId: string, a: Yes): Map<string, string> | null {
+/** How every line would read after a yes with only `answers`, or null when that yes wouldn't go through. */
+function plainYes(f: Factory, clientId: string, a: Yes, answers: readonly string[]): ReturnType<typeof pageOf> | null {
   try {
-    const o = previewSheet(f, clientId, { ...a, corrections: [] });
-    return o.kind === "approved" ? new Map(o.sheet.sections.flatMap((s) => s.facts.map((x) => [`${s.id}.${x.key}`, x.says] as const))) : null;
+    const o = previewSheet(f, clientId, { ...a, corrections: answers });
+    return o.kind === "approved" ? pageOf(o.sheet.sections) : null;
   } catch {
     return null; // then every line that reads differently is reported
   }
@@ -655,10 +668,12 @@ function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetO
       const saved = part.accept(f, clientId, { ...Object.fromEntries(own.map((c) => [c.key, c.text])), ...(part.expects ? { expect: read.expects.get(part.id) ?? shown.hash } : {}) }, by, shown, preview);
       if (saved) { plays.push(...saved.plays); settled.push(...(saved.settled ?? [])); }
     };
-    const asked = new Set(sheet.sections.flatMap((s) => s.facts.flatMap((x) => (x.ask ? [`${s.id}.${x.key}`] : []))));
-    const answered = corrections.size && [...asked].some((key) => !corrections.has(key)) ? plainYes(f, clientId, { ...a, expect: sheet.hash }) : null;
     const firsts = rereads(parts, sheet, corrections);
     const again = parts.filter((p) => [...firsts].some((c) => c.section === p.id));
+    // Every yes has to say which size is right, so what that moves (the profile's counts are of another rule now) is no news of a correction.
+    const size = [...corrections].filter(([key, c]) => isSizeQuestion(key, sheet.sections.find((s) => s.id === c.section)!.facts.find((x) => x.key === c.key)!.ask)).map(([key, c]) => `${key}=${c.text}`);
+    const onlySize = size.length > 0 && size.length === corrections.size;
+    const plain = corrections.size && !onlySize && !again.length ? plainYes(f, clientId, { ...a, expect: sheet.hash }, size) : null;
     // Reading again approves nothing, and may answer the question or ask another. A preview goes on, and saves nothing for it.
     const [open] = again.length || preview ? [] : openQuestions(sheet, [...corrections.keys()].map((k) => `${k}=`));
     if (open) throw new UnansweredError(`${open.key} needs your answer: ${open.numbers}. ${open.ask.question} ${open.ask.options.map((o, i) => `${i + 1}. ${o}`).join(". ")}.`);
@@ -703,8 +718,7 @@ function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetO
       done = true;
       const changed = changesSince(sheet.sections, after.sections);
       const corrected = changed.filter((c) => corrections.has(c.key));
-      // A line with a question reads differently because the yes answered it. It moved when it doesn't read as that answer alone leaves it.
-      const moved = corrections.size ? changed.filter((c) => !corrections.has(c.key) && c.before !== c.after && !(asked.has(c.key) && answered?.get(c.key) === c.after)) : [];
+      const moved = corrections.size && !onlySize ? movedBy(changed.filter((c) => !corrections.has(c.key) && c.before !== c.after), pageOf(sheet.sections), pageOf(after.sections), plain) : [];
       const lines = (all: SheetApproval["sections"]) => canonical(all.map((s) => [s.id, s.facts]));
       const saves = !last || lines(last.sections) !== lines(approval.sections) || filesChanged(before, filesOf(dir));
       return { kind: "approved", sheet: buildSheet(f, clientId, parts), corrected, moved, saves, same: [...corrections.keys()].filter((key) => !corrected.some((c) => c.key === key)), asksAgain: reopened(), plays, settled, ...repsConfirmed(sheet, after, corrections) };

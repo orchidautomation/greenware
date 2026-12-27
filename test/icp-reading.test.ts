@@ -38,13 +38,13 @@ test("the ten ordinary profiles are each read in full or asked about by the sent
 });
 
 test("what a real model wrote from the prompt is read whole or asked about, and a market given up in plain words is ruled out", () => {
-  for (const { of, clauses, pieces } of BY_A_MODEL) {
+  for (const { of, clauses, old } of BY_A_MODEL) {
     const p = TEN[of]!;
     const given = clauses.at(-1)!.quote.includes("reseller");
     const r = read(given ? RESELLER : p.text, clauses, keys(p.clay));
     // The last says who its best customers are after the size and the country: an industry that comes back may be a second group.
     if (given) expect([limits(r.rule), r.doubt.flatMap((d) => d.lines)]).toEqual([" |  | ", expect.arrayContaining(["Construction companies with 51-500 employees in the United States.", "Best customers: general contractors and specialty trades."])]);
-    else if (pieces) expect([p.text, limits(r.rule), r.doubt.length > 0, r.problems]).toEqual([p.text, " |  | ", true, []]);
+    else if (old) expect([p.text, limits(r.rule), r.doubt.length > 0, r.problems]).toEqual([p.text, " |  | ", true, []]);
     else expect([p.text, limits(r.rule), r.doubt.flatMap((d) => d.lines), r.problems]).toEqual([p.text, p.asks ? " |  | " : p.limits, p.asks ? [p.asks] : [], []]);
     if (given) expect(r.settled.flatMap((s) => s.countries)).toEqual([CA]);
   }

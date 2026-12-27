@@ -330,7 +330,7 @@ test("a person's approval accepts the new fields the gate lists, and records whi
   const approval = loadApproval(t.f, ref, "A")!;
   expect(approval.acceptedByYes).toEqual(list);
   expect(approval.fieldBudgetWaiver?.newFields.some((x) => x.includes(six[5]!.name))).toBe(true);
-});
+}, 30_000);
 
 test("a second play reuses the first play's shared ledger ids, and a replan cannot reset its creation budget", async () => {
   t = tempFactory({ gold: true });

@@ -609,7 +609,7 @@ test("a function member that stopped as the plan asks, in a test Verify declared
   expect(stopTexts(t.f, loadPlay(t.f, ref), 40).map((l) => l.text).join("\n")).toMatch(/> \d+ \| .*Code: `[^`]+`\. A domain that isn't text stops the step\./);
   // A line under it stays indented on the way to the screen: in the review every view prints, and in gw show.
   const nested = "  2 |       - Not in the pilot.";
-  expect(gateReviewLines(t.f, { ...loadPlay(t.f, ref), stage: "gate_b", status: "gate" }, "B").map((l) => l.text)).toContain(nested);
+  expect(gateReviewLines(t.f, { ...loadPlay(t.f, ref), stage: "gate_b", status: "gate" }, "B").map((l) => l.text)).toContain(`  ${nested}`);
   savePlay(t.f, { ...loadPlay(t.f, ref), stage: "gate_b", status: "gate" });
   const shown = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "show", "acme/function-01"], { env: { ...process.env, GW_STAGE: "", GW_STAGE_PROOF: "", GW_HOME: t.f.root, GW_CLAY: "twin", NO_COLOR: "1" } });
   expect(shown.stdout.toString()).toContain(`\n  ${nested}\n`);
