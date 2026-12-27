@@ -253,8 +253,8 @@ test("the popup is open while the draft changes and a pane, or another person, l
   const lines: string[] = [];
   const log = spyOn(console, "log").mockImplementation((...a: unknown[]) => void lines.push(a.join(" ")));
   const popup = (meanwhile: () => void) => {
-    // The word, then a yes to approving without client standards.
-    const keys = [() => (meanwhile(), "approve"), () => "y"];
+    // The word, then the one for publishing without client standards.
+    const keys = [() => (meanwhile(), "approve"), () => "no standards"];
     return gatesPopup(t.f, { asker: { question: async () => keys.shift()?.() ?? null, close() {} } });
   };
   try {

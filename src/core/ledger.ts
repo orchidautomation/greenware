@@ -72,6 +72,8 @@ export interface LedgerCall {
   resolution?: LedgerResolution;
   /** The approval request Clay held this call on. The line's own `args` then say what an approval would run (src/clay/held.ts). */
   heldRequest?: string;
+  /** The names of the inputs that held call typed. `args` leaves the inputs out (ORCHID-765). Absent when they can't be told, which counts as any. */
+  heldInputs?: string[];
   /** Test rows a person added as signal events (`gw test-data add --signal-event`), on their `stage: "human"` line. */
   signalRows?: string[];
   /** Test rows a person added that aren't signal events (`gw test-data add`): theirs, so never counted as an agent's (ORCHID-739). */
