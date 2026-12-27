@@ -198,7 +198,7 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
       review: gateReviewFiles(f, play, gate),
       decidedSincePlan: decidedSincePlan(f, play, gate),
       ...(gate === "B" ? { audiences: planAudiencesSinceGateA(f, play) } : {}),
-      summary: gateReviewLines(f, play, gate, now).map((l) => l.text),
+      summary: gateReviewLines(f, play, gate, now, { planLines: Infinity }).map((l) => l.text),
       warnings: [...(pending.unreadable ? [`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so a ruling is needed before approving`] : []), ...gateWarnings(f, play, gate, now), ...[interruptedWarning(play.client, interruptedClayCalls(f, play))].filter((w) => w !== null)],
       writes: writesSaid(f, play, gate, now?.steps),
       ...(gate === "B" ? { report: gateBReport(f, play, now?.steps) } : {}),

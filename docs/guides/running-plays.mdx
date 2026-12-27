@@ -1060,7 +1060,7 @@ Nothing is approved yet. Type approve on its own to approve; your ruling goes al
 
 ```txt
 $ gw approve acme/lookalikes-01 --gate A --comment '1: yes; 2: ask the client'
-gw: Nothing was approved: "2: ask the client" doesn't say what you decide, so question 2 still needs your decision, and approving starts Build right away. Still open: 2. Mail EU contacts? (recommended: no). Answer it by its number or name, for example "2: as recommended". To approve, put your decision in: gw approve acme/lookalikes-01 --gate A --comment "1: yes; 2: <your ruling>" --expect 4bdb7d13…. To send it back: gw reject acme/lookalikes-01 --gate A --to plan --comment "<what is wrong>".
+gw: Nothing was approved: "2: ask the client" doesn't say what you decide, so question 2 still needs your decision, and approving starts Build right away. Still open: 2. Mail EU contacts? (recommended: no). Answer it by its number or name, for example "2: as recommended". To approve, put your decision in: gw approve acme/lookalikes-01 --gate A --comment "1: yes; 2: <your ruling>" --expect 4bdb7d13…. To send it back: gw reject acme/lookalikes-01 --gate A --to plan --comment '<what is wrong>'.
 ```
 
 What is open is decided from the audience counts Clay gives at that moment. When a cut has become empty since you were shown the counts, the approval is refused once and shows it, so a comment written before that can't pass as your ruling on it.
@@ -1216,6 +1216,37 @@ When a test row failed anywhere on this draft, the next line says so, on every o
 It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner). Greenware couldn't read 2
 test runs on this draft, so it can't say how they ended.
 ```
+
+When no real record was tested at all, because every test was refused, the play first [goes back to Build once](/reference/troubleshooting#gate-b-greenware-runs-no-test-through-the-whole-draft) if Build can fix the cause. If it still can't be tested, Gate B says so in its opening, with the step and the reason.
+
+A step can be meant to stop: the plan says a failed lookup ends the run, so Verify feeds the step a failed lookup and declares that test. Greenware reads the run itself. It checks that the step stopped with the error Verify named, and that the words Verify quotes stand in the approved plan's own text about that step (its list item, section or table row), or in the contract's check of exactly that step. Whether the plan asks for this stop, Greenware can't judge: a label, an exception or a later paragraph can turn any line round. So Gate B asks you:
+
+```txt
+To check: "Find account" stopped in 1 test on made-up inputs. Does the plan ask for this stop? Verify says so,
+and Greenware can't judge that itself. The error it stopped with: "ValueError: the account lookup failed".
+Verify quotes plan.md line 63: gw show acme/la-01 has the whole section.
+
+The approved plan there, whole (plan.md, ">" is what Verify quotes):
+   1 | # Plan
+  60 | ## Build steps
+  61 | 1. Trigger: `Closed-won accounts`.
+  62 | 2. Tool: `Find account`. Looks the account up by domain.
+> 63 |    A failed lookup stops the run here, with the reason.
+  64 | 3. Code: `Score fit`. Adds up the points.
+The approved contract's checks of "Find account":
+  A4 | An account that can't be found stops the run
+The plan also names "Find account" or its number (2) on line 34 (Graph) and line 57 (Risks).
+41 other lines of plan.md aren't shown here and don't name this step; a rule for every step may stand there. The
+whole plan: plays/acme/la-01/plan.md
+```
+
+You see the plan's whole section, from its heading to the next one of the same or a higher level, word for word, with the headings above it and the text that opens them. Below it stand the contract's checks of the step, and every other line of the plan that names the step or its number ("node 2", "steps 1-3"), so you can look up a later change of mind. The last line says how many lines of the plan are none of these. Greenware can't find every line that takes the quoted one back: a rule for every step, or one that speaks of the step in other words, may stand there, so open the file when you aren't sure. `gw show` prints the section however long it is. Over 40 lines, the gates popup and the board say how many there are and send you to `gw show` before you approve.
+
+Read the section and the error side by side. If the plan asks for no such stop, or the error is something else, such as a crash in the step's code, the step has a fault: send it back with `gw reject <client>/<play> --gate B --to build --comment '<what is wrong>'`. The values of a link's query, a login before a host, and tokens in headers are left out of the error (`…`), and an error that still holds what looks like a secret isn't shown at all. The line then prints the command that shows the run.
+
+In the plan's text, only what looks like a secret by itself is left out: a known kind of key, or a longer run that mixes letters with digits. A plain word always stays, so a password that is one plain word stays too. The line then says so and names its place: `[… is what looks like a secret: read line 63 of plan.md]`.
+
+Such a stop doesn't count against the step. It never stands in for a test in which the step works, and a failure Verify didn't declare still counts.
 
 When you fix what stopped the records and have them tested again, the failures stay counted, and the line says which records passed since:
 

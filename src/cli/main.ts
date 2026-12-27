@@ -16,7 +16,7 @@ import { creditEstimate, creditsShort, othersLine, spentCredits, unknownCost } f
 import { printable } from "../core/printable.ts";
 import { readinessWarning } from "../core/readiness.ts";
 import { takeOffNeeded } from "../core/play-reps.ts";
-import { gateReviewLines, laterLines, repsChangedLines } from "../core/review.ts";
+import { gateReviewLines, laterLines, repsChangedLines, underLead } from "../core/review.ts";
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
@@ -47,7 +47,7 @@ import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { commandOf, type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageError, withoutOwnComment } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
-import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
+import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, wrapReflow, yellow } from "./format.ts";
 import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
 import { clientArg, ideaCommand } from "./idea-input.ts";
 import { forReader } from "./next-words.ts";
@@ -815,7 +815,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
       if (!replan && approval) say(dim(`approve with: ${forPerson(approval)}`));
       if (!replan && ways.length) for (const l of waysLines(ways, width, "to approve:")) say(dim(l));
     }
-    for (const l of gateReviewLines(f, play, "B", gateB)) say(block(l.text, "  "));
+    for (const l of gateReviewLines(f, play, "B", gateB, { planLines: Infinity })) say(l.lead ? wrapReflow(`  ${l.text}`, width, underLead(l)).join("\n") : block(l.text, "  "));
   } else if (existsSync(join(playDir(f, ref), "published.json"))) {
     for (const l of [...(play.liveNotes?.lines ?? []), ...(play.liveNotes?.unsure ?? [])]) say(`\n${play.liveNotes!.wrong ? red(block(l, "")) : yellow(block(l, ""))}`);
     const owed = [...owedLines(f, play), ...laterLines(f, play)];
