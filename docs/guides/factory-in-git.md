@@ -84,7 +84,8 @@ clay.call   {"args":["workflows","nodes","update","wf_1","wfn_2","--input","[hid
 - **The plan names people, so keep the repository private.** `plan.md` and `prereqs.json` hold the exact filters you approve at Gate A, with every person and company in them, on every machine. A count there could let through someone who opted out. `spec.md`, `contract.json` and `golive.md` are approved too, and can name people such as record owners. At Gate A, `gw show` prints each audience's filter whole, in words:
 
   ```text
-      [GREENWARE] Fit (source), left out: stop@globex.example, globex.example
+      [GREENWARE] Fit (source), left out: stop@globex.example
+      [GREENWARE] Fit (source), left out where domain contains: globex.example
       [GREENWARE] Fit (source): country is "United States"
       [GREENWARE] Renewals (source): owner_email is not "jo@acme.example" or country is "Canada"
       [GREENWARE] Said no (suppression), left out: never@initech.example

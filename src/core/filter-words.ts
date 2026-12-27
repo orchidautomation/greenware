@@ -27,6 +27,13 @@ function fieldOf(n: Node): string | undefined {
   return path.length > 1 ? path.join(".") : (own ?? path[0]);
 }
 
+/** A deal's field is under `opportunity`, and Clay names it by its own id. */
+const nameOf = (field: string, name: FieldName) => name(field) ?? name(field.split(".").at(-1)!);
+const calledOf = (field: string, name: FieldName) => {
+  const called = nameOf(field, name);
+  return called && called !== field ? `${called} [${field}]` : field;
+};
+
 const isGroup = (n: unknown): n is Node & { items: unknown[] } => isNode(n) && n.type === "GroupOp" && Array.isArray(n.items) && typeof n.combinationMode === "string" && /^(?:and|or)$/i.test(n.combinationMode);
 /** What a node may hold and still read as words; with anything else in it, it is shown as it is saved. */
 const ONLY = (n: Node, ...keys: string[]) => Object.keys(n).every((k) => ["type", "id", "entityType", ...keys].includes(k));
@@ -46,9 +53,8 @@ export function filterWords(filter: unknown, name: FieldName = () => undefined):
   const field = fieldOf(filter);
   const operator = typeof filter.operator === "string" ? OPERATORS[filter.operator] : undefined;
   if (field === undefined || operator === undefined || !ONLY(filter, "key", "field", "fieldName", "fieldId", "column", "dataPath", "operator", "value", "timeUnit", "condition")) return JSON.stringify(filter);
-  const called = name(field);
   const value = filter.value === undefined ? "" : ` ${said(filter.value)}${typeof filter.timeUnit === "string" ? ` ${filter.timeUnit}${filter.value === 1 || filter.timeUnit.endsWith("s") ? "" : "s"}` : ""}`;
-  return `${called && called !== field ? `${called} [${field}]` : field} ${operator}${value}${filter.condition === undefined ? "" : ` (${filterWords(filter.condition, name)})`}`;
+  return `${calledOf(field, name)} ${operator}${value}${filter.condition === undefined ? "" : ` (${filterWords(filter.condition, name)})`}`;
 }
 
 /** A filter with no value of the client's in it: every record, or the ones Greenware's own field marks. */
@@ -76,15 +82,19 @@ export function audienceLines(who: string, role: string | undefined, filter: unk
     const sure = (n: Node, operator: "Equal" | "NotEqual" | "NotContain") => {
       const field = fieldOf(n);
       const values = textsOf(n.value);
-      if (n.operator !== operator || !field || !values || holdsMarker(JSON.stringify(values)) || !WHO_IT_IS.test(plainName(name(field) ?? field))) return null;
+      if (n.operator !== operator || !field || !values || holdsMarker(JSON.stringify(values)) || field.includes(".") || !WHO_IT_IS.test(plainName(name(field) ?? field))) return null;
       // `domain does not contain "acme"` leaves out more than acme.
       return operator !== "NotContain" || values.every((v) => isPerson(v) || ADDRESS.test(v)) ? values : null;
     };
     if (role === "source") {
-      const out = items.map((n) => sure(n, "NotEqual") ?? sure(n, "NotContain"));
-      const left = [...new Set(out.flatMap((v) => v ?? []))];
+      const left = [...new Set(items.flatMap((n) => sure(n, "NotEqual") ?? []))];
       if (left.length) lines.push(`${who}, left out: ${left.join(", ")}`);
-      rest = { ...filter, items: items.filter((_, i) => !out[i]) };
+      // `globex.example` leaves mail.globex.example out too, so the line says how each is compared.
+      for (const n of items) {
+        const parts = sure(n, "NotContain");
+        if (parts) lines.push(`${who}, left out where ${calledOf(fieldOf(n)!, name)} contains: ${parts.join(", ")}`);
+      }
+      rest = { ...filter, items: items.filter((n) => !sure(n, "NotEqual") && !sure(n, "NotContain")) };
     }
     const only = items.length === 1 && (role === "source" || role === "suppression") ? sure(items[0]!, "Equal") : null;
     if (only) return [`${who}, ${role === "source" ? "reached" : "left out"}: ${only.join(", ")}`];
@@ -103,6 +113,6 @@ function recordNumbers(node: unknown, name: FieldName): string[] {
   if (Array.isArray(node)) return [...new Set(node.flatMap((x) => recordNumbers(x, name)))];
   if (!isNode(node)) return [];
   const field = fieldOf(node);
-  const own = field !== undefined && (RECORD.test(field) || RECORD.test(name(field) ?? "")) ? (Array.isArray(node.value) ? node.value : [node.value]).filter((v) => /^\d+$/.test(String(v))).map(String) : [];
+  const own = field !== undefined && (RECORD.test(field) || RECORD.test(nameOf(field, name) ?? "")) ? (Array.isArray(node.value) ? node.value : [node.value]).filter((v) => /^\d+$/.test(String(v))).map(String) : [];
   return [...new Set([...own, ...recordNumbers(node.items ?? [], name), ...recordNumbers(node.condition ?? [], name)])];
 }

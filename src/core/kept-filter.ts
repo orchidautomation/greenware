@@ -34,7 +34,7 @@ function conditionOf(n: Record<string, unknown>): { negated: boolean; field: str
 /** The values of one condition, hidden when they are people or companies; the same value otherwise. */
 function hideValues(value: unknown, leavesOut: boolean, field: string, root: string | null): unknown {
   const all = valuesOf(value);
-  if (!all.length || all.every(holdsMarker)) return value;
+  if (!all.length || all.every((v) => holdsMarker(v))) return value;
   const people = all.filter(isPerson).length;
   const who = all.some((v) => ADDRESS.test(v));
   const hide = people > 0 || (leavesOut ? who || WHO.test(field) || all.length >= 3 : who && all.length >= A_LIST);

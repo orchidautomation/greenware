@@ -10,7 +10,7 @@ import { PlayBusyError, withPlayLease } from "../core/lease.ts";
 import type { PlayRef } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
 import { hideFilter, hideQuery } from "../core/kept-filter.ts";
-import { hideClay, hideCredentials, hideEvent, hideKeys, hidePeople, hidePrivate } from "../core/private-data.ts";
+import { GENERATED_VALUE, hideClay, hideCredentials, hideEvent, hideKeys, hidePeople, hidePrivate } from "../core/private-data.ts";
 import { decided, git } from "./git-asked.ts";
 
 export interface PrivateFile {
@@ -98,6 +98,23 @@ function withoutHashes(value: unknown): unknown {
 
 /** What a file anywhere in the factory holds that git shouldn't have, or null. */
 function holdsPrivate(path: string, text: string): Exclude<PrivateFile["why"], "login" | "client data"> | null {
+  const key = holdsKey(path, text);
+  if (key === "a key") return key;
+  // The plan holds the people it was approved with, however many. research.md is prose: a list pasted there is a list.
+  if (CAN_NAME_PEOPLE.test(path) && !path.endsWith("/research.md")) return null;
+  if (listed(text, /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}/g)) return "people's contacts";
+  if (/\.(?:json|jsonl|txt|bak)$/i.test(path) && !path.startsWith("plays/") && !NOT_LISTS.test(path) && listed(text, /"(?:[a-z_]{0,20}domain|website|linkedin(?:_?url)?)"\s{0,4}:\s{0,4}"[^"\n]{4,200}"/gi)) return "a list of companies";
+  return null;
+}
+
+/** Whether what hiding took out of a text was known by its name or its format, and not only by how it looks. */
+function knownKey(was: string, hidden: string): boolean {
+  const marks = (text: string) => (text.match(/\[hidden-by-greenware: [^\],]{1,80}/g) ?? []).filter((m) => !m.endsWith(GENERATED_VALUE.replace(/^an? /, ""))).length;
+  return marks(hidden) > marks(was);
+}
+
+/** `a key` by its name or its format; `generated` for a value that only looks like one, which is as often a sheet's or a list's id. */
+function holdsKey(path: string, text: string): "a key" | "generated" | null {
   let read = text;
   let value: unknown;
   if (/\.json$/i.test(path)) {
@@ -109,14 +126,11 @@ function holdsPrivate(path: string, text: string): Exclude<PrivateFile["why"], "
       // Not JSON after all: read as text.
     }
   }
-  if (hideCredentials(read) !== read || (OURS.test(path) && value === undefined && hideKeys(read) !== read)) return "a key";
-  // A key with no shape of its own is known by the setting it stands in.
-  if (value !== undefined && hideClay(value) !== value) return "a key";
-  // The plan holds the people it was approved with, however many. research.md is prose: a list pasted there is a list.
-  if (CAN_NAME_PEOPLE.test(path) && !path.endsWith("/research.md")) return null;
-  if (listed(text, /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}/g)) return "people's contacts";
-  if (/\.(?:json|jsonl|txt|bak)$/i.test(path) && !path.startsWith("plays/") && !NOT_LISTS.test(path) && listed(text, /"(?:[a-z_]{0,20}domain|website|linkedin(?:_?url)?)"\s{0,4}:\s{0,4}"[^"\n]{4,200}"/gi)) return "a list of companies";
-  return null;
+  if (hideCredentials(read) !== read) return "a key";
+  // In JSON a key with no shape of its own is known by the setting it stands in.
+  const hidden = value !== undefined ? JSON.stringify(hideClay(value)) : OURS.test(path) ? hideKeys(read) : read;
+  const before = value !== undefined ? JSON.stringify(value) : read;
+  return hidden === before ? null : knownKey(before, hidden) ? "a key" : OURS.test(path) ? "generated" : null;
 }
 
 /** Folders of code and tools a factory's repository may hold too. */
@@ -126,7 +140,7 @@ const NOT_THE_FACTORYS = /(?:^|\/)(?:node_modules|dist|vendor|\.venv|\.git)\//;
  * The files git tracks (`files`), or would take with `git add -A` (`waiting`), that hold a login, a key, client data or
  * a list of people or companies, the event logs written before gw hid any, and the plays' own files that name people.
  */
-export function privateFiles(f: Factory, loginFolders: readonly string[]): { files: PrivateFile[]; waiting: PrivateFile[]; logs: string[]; keys: string[]; people: string[] } {
+export function privateFiles(f: Factory, loginFolders: readonly string[]): { files: PrivateFile[]; waiting: PrivateFile[]; logs: string[]; keys: string[]; generated: string[]; people: string[] } {
   const list = (...args: string[]) => git(f.root, ["ls-files", "-z", ...args])?.split("\0").filter(Boolean) ?? [];
   const tracked = list();
   const ignored = matchesIgnores(tracked);
@@ -134,6 +148,7 @@ export function privateFiles(f: Factory, loginFolders: readonly string[]): { fil
   const files: PrivateFile[] = [];
   const waiting: PrivateFile[] = [];
   const logs: string[] = [];
+  const generated: string[] = [];
   const people: string[] = [];
   const keys: string[] = [];
   for (const path of tracked) {
@@ -159,6 +174,7 @@ export function privateFiles(f: Factory, loginFolders: readonly string[]): { fil
     if (why === "a key") keys.push(path);
     if (why) files.push({ path, why });
     else if (namesPeople(path, text)) people.push(path);
+    if (why !== "a key" && holdsKey(path, text) === "generated") generated.push(path);
   }
   // New since the last commit. gw cleans what it writes, so these are files a person or a stage put there.
   for (const path of list("--others", "--exclude-standard")) {
@@ -168,8 +184,9 @@ export function privateFiles(f: Factory, loginFolders: readonly string[]): { fil
     if (why === "a key") keys.push(path);
     if (why) waiting.push({ path, why });
     else if (text !== null && namesPeople(path, text)) people.push(path);
+    if (text !== null && why !== "a key" && holdsKey(path, text) === "generated") generated.push(path);
   }
-  return { files, waiting, logs, keys, people };
+  return { files, waiting, logs, keys, generated, people };
 }
 
 /** Which of these a new factory's .gitignore keeps out, except half-written files, which hold nothing of their own. */

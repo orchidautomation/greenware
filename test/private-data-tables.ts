@@ -3,6 +3,8 @@
 export const KEY = "Zk7Qw9Lm2Xv5Rt8Yp3Nb6Hd1"; // no service's own shape: only its place says it is a key
 export const SHORT = "abc12345";
 export const SLACK = `https://hooks.slack.com/${["services", "T0AAAA1AA", "B0BBBB2BB", "cccc3333dddd4444eeee5555"].join("/")}`; // joined, so a scanner of this repository sees no webhook
+const SCRIPT = `https://script.google.com/macros/s/${["AKfycb", "xQ2w9Er7Ty5Ui3Op1As"].join("")}/exec`;
+const ID = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"; // an id, unless its name is a service's or a key's
 const LOGIN = Buffer.from("ops:Winter2026!").toString("base64");
 
 /** Column settings as Clay gives them: each input of an action is an entry with its value in a formula. */
@@ -62,6 +64,25 @@ export const ALWAYS_HIDDEN: ReadonlyArray<[what: string, value: unknown, ...gone
   ["a generated value in small letters and one in hex", { a: "k3j9x7q2m5v8b1n4c6z0p2w9", b: "9f8b2c3d4e5f60718293a4b5c6d7e8f9" }, "k3j9x7q2m5v8", "9f8b2c3d4e5f"],
   ["code: a header of its own", { code: `fetch(u, { headers: { "X-Acme-Thing": "${SHORT}", "X-Domain": \`${"$"}{d}\` } });\nheaders["X-Acme-Other"] = "Winter-horses";\nreq.headers.set("X-Acme-Third", "${KEY}")` }, SHORT, "Winter-horses", KEY],
   ["appid in a URL", { url: "https://api.example.com/weather?q=Oslo&appid=9f8b2c3d4e5f60718293a4b5c6d7e8f9" }, "9f8b2c3d4e5f"],
+  ["the parameter api in a URL, as MillionVerifier has it", { url: `https://api.example.com/v3/?api=${KEY}&email=a` }, KEY],
+  ["the parameter api after a #", { url: `https://app.example.com/#api=${KEY}` }, KEY],
+  ["the parameter api, short", { url: `https://api.example.com/v3/?api=${SHORT}&email=a` }, SHORT],
+  ...["apiId", "api_id", "zone", "account"].map((name): [string, unknown, ...string[]] => [`the parameter ${name} in a URL, a formula and code`, { url: `https://api.example.com/v1?q=1&${name}=${KEY}`, formulaText: `"https://api.example.com/v1?${name}=${KEY}&d=" + {{f_1}}`, code: `get("https://api.example.com/v1?${name}=${KEY}")` }, KEY]),
+  ...["api", "apiId", "api_id"].flatMap((name): [string, unknown, ...string[]][] => [
+    [`${name} in a query's map`, column({ name: "queryString", formulaMap: { [name]: `"${KEY}"`, q: "{{f_1}}" } }), KEY],
+    [`${name} in a query's map, short`, column({ name: "queryString", formulaMap: { [name]: `"${SHORT}"` } }), SHORT],
+    [`${name} in a query, joined`, column({ name: `queryString|${name}`, formulaText: `"${KEY}"` }), KEY],
+    [`${name} in a query's text`, column({ name: "queryString", formulaText: `"${name}=${KEY}&q=acme"` }), KEY],
+    [`${name} in a query as an entry`, { queryParams: [{ name, value: KEY }] }, KEY],
+  ]),
+  ["the parameter api, as a UUID", { url: `https://api.example.com/v3/?api=${ID}` }, ID],
+  ["a UUID in a column called for a service", { field: { id: "f_0t1a2b3c4d5e6f", name: "Lusha", type: "formula", typeSettings: { formulaText: `"${ID}"`, formulaType: "text" } } }, ID],
+  ["a UUID in an input called for a service", column({ name: "Exa", formulaText: `"${ID}"` }, { name: "exa", formulaMap: { value: `"${ID}"` } }), ID],
+  ["a UUID in a map under a service's name", { inputs: { Lusha: ID } }, ID],
+  ["a login's cookie", { inputs: { "LinkedIn session": KEY }, fields: [{ name: "LinkedIn session", value: KEY }] }, KEY],
+  ["a login's cookie in a column", { field: { id: "f_0t1a2b3c4d5e6f", name: "LinkedIn session", type: "formula", typeSettings: { formulaText: `"${KEY}"` } } }, KEY],
+  ["a Google Apps Script's address", { url: SCRIPT }, "AKfycb"],
+  ["a Google Apps Script's address, a Workspace's", { url: SCRIPT.replace("macros/", "a/macros/acme.example.com/") }, "AKfycb"],
   ["a password field", { settings: { password: "correct horse battery staple" } }, "horse battery"],
   ["a number as a passcode", { settings: { passcode: 48151623 } }, "48151623"],
   ["code that assigns one", { code: `const apiKey = "${KEY}";\nreturn call(apiKey);` }, KEY],
@@ -162,6 +183,10 @@ export const NEVER_HIDDEN: ReadonlyArray<[what: string, value: unknown]> = [
   ["an open header in code", { code: 'fetch(u, { headers: { "Content-Type": "application/json", Accept: "application/json" } })' }],
   ["code with a type and a fallback", { code: 'const label: string = "Tier one";\nconst name = row.name ?? "Unknown company";' }],
   ["ids of other services", { spreadsheetId: "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms", sheet: [{ name: "Spreadsheet ID", value: "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms" }], member: "urn:li:fsd_profile:ACoAAA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7", ids: ["9f8b2c3d4e5f60718293a4b5c6d7e8f9"] }],
+  ["what a URL says of a visit, a place in a list and an id", { url: `https://acme.example.com/?gclid=${KEY}&utm_id=${KEY}&fbclid=${KEY}&_hsenc=${KEY}&cursor=${KEY}&pageToken=${KEY}&listId=${KEY}&spreadsheetId=${KEY}&after=${KEY}`, picture: `https://media.licdn.com/dms/image/v2/D4E03AQ/profile.jpg?e=1767225600&v=beta&t=${KEY}` }],
+  ["the parameter api in plain words", { url: "https://api.example.com/v1?api=people&apiId=search&api_id=v2", query: { api: "people" } }],
+  ["an id of the API's, outside a URL", { apiId: ID }],
+  ["what a column called for a service answers with", { fields: [{ name: "Lusha", value: "Jo Smith, VP Sales" }, { name: "Exa", formulaText: "{{f_1}}.results" }] }],
   ["edges between steps", { edge: "reactflow__edge-wfn_0t1a2b3c4d5e6f7g-wfn_0t9z8y7x6w5v4u3t", ref: "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b" }],
   ["names, slugs, files and pictures", { a: "acme-2026-q4-tier1-list-v2-final", b: "getCompanyDomainFromUrl2026", c: "clients/acme/research/9f8b2c3d4e5f60718293a4b5c6d7e8f9.json", d: "https://media.example.com/image/D4E03AQ9f8b2c3d4e5f60718293/logo.png", e: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk" }],
   ["people a step works on", { email: "jo@acme.example.com", phone: "+1 415 555 0132" }],

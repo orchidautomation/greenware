@@ -64,8 +64,10 @@ describe("gw show says what each audience's filter says, and what follows only w
   const or = (...items: unknown[]) => ({ type: "GroupOp", combinationMode: "Or", items });
 
   const CASES: ReadonlyArray<[what: string, role: string | undefined, filter: unknown, said: string[]]> = [
-    ["a plain list that leaves people out", "source", group(us, not(a), leaf("email", "NotContain", [b, "c@x.example"])), [`Fit, left out: ${a}, ${b}, c@x.example`, 'Fit: country is "United States"']],
+    ["a plain list that leaves people out", "source", group(us, not(a), leaf("email", "NotContain", [b, "c@x.example"])), [`Fit, left out: ${a}`, `Fit, left out where email contains: ${b}, c@x.example`, 'Fit: country is "United States"']],
     ["only who it leaves out", "source", group(not(a)), [`Fit, left out: ${a}`, "Fit: every other record"]],
+    ["a company left out with every address of its own", "source", group(leaf("domain", "NotContain", "globex.example")), ["Fit, left out where domain contains: globex.example", "Fit: every other record"]],
+    ["a deal's field, which Clay names by its own id", "source", group({ ...leaf("f_0abc123", "Equal", "Won"), dataPath: ["opportunity", "field", "f_0abc123"] }), ['Fit: Parent company [opportunity.f_0abc123] is "Won"']],
     ["only whom it reaches", "source", group(leaf("email", "Equal", a)), [`Fit, reached: ${a}`]],
     ["a suppression list that is one person", "suppression", group(leaf("email", "Equal", a)), [`Fit, left out: ${a}`]],
     ["either of two, which lets everyone through", "source", or(not(a), not(b)), [`Fit: email is not "${a}" or email is not "${b}"`]],
@@ -100,7 +102,7 @@ describe("gw show says what each audience's filter says, and what follows only w
     const at = plan.indexOf("\n", plan.search(/^\|\s*-/m)) + 1;
     writeFileSync(path("plan.md"), `${plan.slice(0, at)}${row("suppression", "audseg_no1234", "recipe no")}\n${row("source", "audseg_fit1234", "recipe fit")}\n${row("source", "audseg_gone999", "x")}\n${plan.slice(at)}`);
     const said = lines();
-    expect(said).toContain(`[GREENWARE] fit (source), left out: ${many.join(", ")}`);
+    expect(said).toContain(`[GREENWARE] fit (source), left out where email contains: ${many.join(", ")}`);
     expect(said).toContain('[GREENWARE] fit (source): country is "United States"');
     expect(said).toContain("Said no, recipe audience.suppression.no (suppression), left out: initech.example");
     expect(said).toContain("Fit, recipe audience.source.fit (source), left out: Globex");
