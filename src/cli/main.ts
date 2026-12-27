@@ -1847,7 +1847,7 @@ async function sheetSince(f: Factory, cid: string): Promise<void> {
     }
     return;
   }
-  const { approveCommand, changeLines } = await import("./client-sheet.ts");
+  const { approveCommand, sinceLines } = await import("./client-sheet.ts");
   for (const g of unread) console.log(dim(wrapHanging(`${g.title}: ${g.why}. What was approved stands.`, termWidth()).join("\n")));
   if (!changes?.length) {
     console.log(wrapHanging(`Nothing changed on the client's sheet since ${sheet.approved!.by} approved it on ${sheet.approved!.at.slice(0, 10)}.`, termWidth()).join("\n"));
@@ -1855,7 +1855,7 @@ async function sheetSince(f: Factory, cid: string): Promise<void> {
   }
   recordShown(f, sheet);
   console.log(`${changes.length} ${changes.length === 1 ? "line" : "lines"} of the client's sheet changed since ${sheet.approved!.by} approved it:`);
-  for (const line of changeLines(changes)) console.log(line);
+  for (const line of sinceLines(sheet, changes)) console.log(line);
   console.log(dim(`Counts that moved aren't listed: gw client sheet ${cid} --all`));
   console.log(dim(`To fix one while approving, add --correct "${changes[0]!.key}=<what is right>"`));
   console.log(nextCommand(approveCommand(cid, sheet.hash)));
