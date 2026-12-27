@@ -2586,6 +2586,8 @@ export interface ReopenDecision {
   report?: (line: string) => void;
   /** The same, one entry per answer, for `--json`. */
   answered?: (a: AnswerRuling[]) => void;
+  /** The code of what they looked for in Clay (refuseWhileOpen). */
+  looked?: string;
 }
 
 export function reopenGate(f: Factory, ref: PlayRef, d: ReopenDecision): void {
@@ -2744,9 +2746,9 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
     throw new FactoryError(`${ref.client}/${ref.id} hasn't passed Gate ${d.gate} yet: it's ${whereNow(state)}. ${instead()}`);
   }
   if (!d.comment.trim()) throw new FactoryError("Reopening a gate needs a comment: the rulings the planner must apply.");
-  refuseWhileOpen(f, state);
   requireSubstance(d.comment, "A reopen comment");
   requireSpecific(d.comment, sayWhatIsWrong("reopen", ref, d.gate, d.vouched?.typed));
+  refuseWhileOpen(f, state, d.looked);
   const priorGateAApproval = d.gate === "A" ? loadApproval(f, ref, "A") : null;
   if (d.approve) {
     if (!isGateApproved(f, ref, "A")) {

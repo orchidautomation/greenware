@@ -12,7 +12,7 @@ import { hostName, inspectRun } from "../src/core/lease.ts";
 import { ledgerPath, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { markLedger } from "../src/core/ledger-mark.ts";
 import { nextStep } from "../src/core/next.ts";
-import { createPlay, loadPlay, type PlayRef, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { survey } from "../src/core/resume.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { spawnDriver, until } from "./run-helpers.ts";
@@ -116,18 +116,122 @@ test("a run that was cut short any other way is looked at before it goes on: gw 
   expect(loadPlay(t.f, P)).toMatchObject({ status: "blocked", stage: "build", statusMessage: expect.stringContaining(LOOK) });
 });
 
-test("what nobody can record is shown once more before gw retry starts anything", () => {
-  t = tempFactory();
+/** Build, with a ledger that can't say any more which calls it made. */
+function ledgerCut(status: PlayState["status"] = "running") {
   midBuild();
   mkdirSync(dirname(ledgerPath(t.f, "acme")), { recursive: true });
-  savePlay(t.f, { ...loadPlay(t.f, P), attempts: loadPlay(t.f, P).attempts.map((a) => ({ ...a, ledger: { bytes: 5, sha: "0".repeat(64) } })) });
+  savePlay(t.f, { ...loadPlay(t.f, P), status, attempts: loadPlay(t.f, P).attempts.map((a) => ({ ...a, ledger: { bytes: 5, sha: "0".repeat(64) } })) });
   writeFileSync(ledgerPath(t.f, "acme"), "");
-  const stopped = stopPlay(t.f, P, { comment: "Its process was gone" });
-  expect(stopped.statusMessage).toContain("Greenware can't tell which Clay calls it made");
-  expect(() => resetForRetry(t.f, P, "build")).toThrow("starts nothing yet");
-  expect(() => reopenGate(t.f, P, { gate: "A", comment: "Use the domain to match, not the name" })).toThrow("starts nothing yet");
-  expect(resetForRetry(t.f, P)).toMatchObject({ status: "blocked", statusMessage: expect.stringContaining("Look in Clay") });
-  expect(resetForRetry(t.f, P)).toMatchObject({ status: "ready", stage: "build" });
+}
+const codeIn = (message: string | undefined) => /gw retry acme\/p1 --looked ([0-9a-f]{6})\. If you can't tell, leave it: the play waits, and nothing is sent/.exec(message ?? "")![1]!;
+
+test("what nobody can record needs the code its message says: two gw retry in a row start nothing, nor does a flag or a guess", () => {
+  t = tempFactory();
+  ledgerCut();
+  const { statusMessage } = stopPlay(t.f, P, { comment: "Its process was gone" });
+  expect(statusMessage).toContain("Greenware can't tell which Clay calls it made");
+  const code = codeIn(statusMessage);
+  const before = as();
+  for (const flags of [[], [], ["--from", "build"], ["--fresh-budget"], ["--looked", "000000"]]) {
+    const r = gw("retry", "acme/p1", ...flags);
+    expect([flags, r.code, r.err.includes("Nothing was started"), as()]).toEqual([flags, 1, true, before]);
+  }
+  expect(() => reopenGate(t.f, P, { gate: "A", comment: "Use the domain to match, not the name" })).toThrow("Nothing was started");
+  // Neither the next step nor the inbox has a command that starts it without the code.
+  const next = nextStep(t.f, loadPlay(t.f, P));
+  expect(next).toMatchObject({ command: 'gw retry acme/p1 --looked "<the code in its message>"', needsHuman: true });
+  expect(JSON.stringify(next)).not.toContain(code);
+  expect(listInbox(t.f).filter((x) => /gw retry acme\/p1(?! --looked "<)/.test(x.next ?? ""))).toEqual([]);
+  expect(resetForRetry(t.f, P, undefined, { looked: code })).toMatchObject({ status: "ready", stage: "build", statusMessage: expect.stringContaining("Retrying Build") });
+  // The code was for that run only.
+  expect(() => resetForRetry(t.f, P, undefined, { looked: code })).toThrow();
+});
+
+test("gw reopen takes the code too, and a code where nothing waits for one is refused", () => {
+  t = tempFactory();
+  ledgerCut();
+  const code = codeIn(stopPlay(t.f, P, { comment: "Its process was gone" }).statusMessage);
+  let said = "";
+  try {
+    reopenGate(t.f, P, { gate: "A", comment: "Use the domain to match, not the name", looked: code });
+  } catch (e) {
+    said = (e as Error).message;
+  }
+  expect(said).not.toContain("Nothing was started");
+  t.cleanup();
+  t = tempFactory();
+  midBuild();
+  stopPlay(t.f, P, { comment: "Its process was gone" });
+  expect(() => resetForRetry(t.f, P, undefined, { looked: "abc123" })).toThrow("nothing of acme/p1 waits for --looked");
+});
+
+test("a flag doesn't skip the look on a run that has just died", () => {
+  for (const opts of [{ from: "build" as const }, { freshBudget: true }, {}]) {
+    t = tempFactory();
+    ledgerCut();
+    const { from, ...rest } = opts as { from?: "build"; freshBudget?: boolean };
+    expect(() => resetForRetry(t.f, P, from, rest)).toThrow("Nothing was started");
+    const play = loadPlay(t.f, P);
+    expect(play).toMatchObject({ status: "blocked", stage: "build" });
+    expect(resetForRetry(t.f, P, from, { ...rest, looked: codeIn(play.statusMessage) })).toMatchObject({ status: "ready", stage: "build" });
+    t.cleanup();
+  }
+  t = tempFactory();
+});
+
+test("a damaged ledger's message names what Build could have made, from its plan", () => {
+  t = tempFactory();
+  ledgerCut();
+  writeFileSync(join(playDir(t.f, P), "workflow.mmd"), "flowchart LR\n  T[Schedule: closed-won 45d] --> S[Similar companies x25]\n");
+  writeFileSync(join(playDir(t.f, P), "prereqs.json"), JSON.stringify({ triggers: [{ name: "closed-won" }], audiences: [{ name: "[GREENWARE] p1: qualified" }] }));
+  expect(stopPlay(t.f, P, { comment: "Its process was gone" }).statusMessage).toContain(
+    "Build could have made a draft workflow, its trigger (closed-won), its steps (Schedule: closed-won 45d, Similar companies x25), the audience ([GREENWARE] p1: qualified), and test rows and test runs: look in Clay for those",
+  );
+});
+
+test("a run an older gw began has no place in the ledger: gw stop, gw retry and gw run all say so", () => {
+  const begin = () => {
+    t = tempFactory();
+    midBuild();
+    savePlay(t.f, { ...loadPlay(t.f, P), attempts: loadPlay(t.f, P).attempts.map(({ ledger: _, ...a }) => a) });
+  };
+  const WHY = "an older gw began it and noted no place in the client's ledger";
+  begin();
+  expect(stopPlay(t.f, P, { comment: "Its process was gone" }).statusMessage).toContain(WHY);
+  t.cleanup();
+  begin();
+  expect(() => resetForRetry(t.f, P)).toThrow(WHY);
+  t.cleanup();
+  begin();
+  gw("run", "acme/p1");
+  expect(loadPlay(t.f, P)).toMatchObject({ status: "blocked", statusMessage: expect.stringContaining(WHY) });
+});
+
+test("gw dying while it approves a held publish asks for one thing at a time: the approval's answer, then the request", () => {
+  t = tempFactory();
+  newPlay();
+  savePlay(t.f, { ...loadPlay(t.f, P), stage: "publish", status: "running", began: { stage: "publish", ledger: markLedger(t.f, "acme") } });
+  const line = { ts: new Date().toISOString(), play: "acme/p1", stage: "publish", mode: "twin", class: "gated" };
+  mkdirSync(dirname(ledgerPath(t.f, "acme")), { recursive: true });
+  appendFileSync(ledgerPath(t.f, "acme"), `${JSON.stringify({ ...line, callId: "call-0", args: ["workflows", "publish", "wf_1"], exitCode: 1, code: "approval_required", heldRequest: "aar_1" })}\n`);
+  sent(gone(), { stage: "publish", args: ["approvals", "approve", "aar_1"], class: "gated" });
+  const { statusMessage } = stopPlay(t.f, P, { comment: "Its process was gone" });
+  expect(statusMessage).toContain("`clay approvals approve aar_1` may or may not have reached Clay");
+  expect(statusMessage).toContain(RECORD);
+  expect(statusMessage).not.toContain("--looked");
+  expect(nextStep(t.f, loadPlay(t.f, P))).toMatchObject({ action: "resolve_call", command: RECORD });
+  expect(() => resetForRetry(t.f, P)).toThrow(RECORD);
+  resolveInterruptedCall(t.f, "acme", "call-1", "did-not-happen", { by: "pat" });
+  // The approval never reached Clay, so the request still waits there: another thing to do, and another command.
+  let said = "";
+  try {
+    resetForRetry(t.f, P);
+  } catch (e) {
+    said = (e as Error).message;
+  }
+  expect(said).toContain("Clay holds the publish for approval");
+  expect(said).not.toContain("resolve-call");
+  expect(resetForRetry(t.f, P, undefined, { looked: codeIn(said) })).toMatchObject({ status: "ready", stage: "publish" });
 });
 
 test("a stop with nothing open in Clay is as before: gw retry goes on", () => {

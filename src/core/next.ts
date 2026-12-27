@@ -169,6 +169,14 @@ function saidWhatClayShows(f: Factory, play: PlayState): boolean {
   return [...calls, ...resolved].some((c) => c.callId === id && c.resolution?.outcome === "did-not-happen");
 }
 
+/** What a person has to look for in Clay and can't record: `gw retry` takes the code from the play's message, so nothing goes on unread. */
+const afterLooking = (play: PlayState, why: string): Omit<Next, "action"> => ({
+  command: `gw retry ${refString(play)} --looked "<the code in its message>"`,
+  needsHuman: true,
+  reason: `${cut(why.replace(/, then gw retry \S+ --looked \S+\. .*$/, ""), 600)}. Only the user says that they looked. If they can't tell, the play waits and nothing is sent`,
+  alternatives: [{ action: "logs", command: `gw logs ${refString(play)}`, needsHuman: false, reason: "what it was doing" }],
+});
+
 /** The step of a play that waits by itself, or for a login (wait-out.ts). */
 function waitStep(f: Factory, play: PlayState): Next | null {
   const w = pendingWait(play);
@@ -187,8 +195,9 @@ function waitStep(f: Factory, play: PlayState): Next | null {
   }
   const open = lookFirst(f, play);
   if (open?.record) {
-    return { action: "resolve_call", command: open.record, needsHuman: true, reason: `${cut(open.why.split(", record what you find")[0]!, 300)} first: only the user says what they found, and gw retry goes on once it is recorded`, alternatives: [{ action: "logs", command: `gw logs ${ref}`, needsHuman: false, reason: "what it was doing" }] };
+    return { action: "resolve_call", command: open.record, needsHuman: true, reason: `${cut(open.why.split(", record what you find")[0]!, 300)} first: only the user says what they found, and gw retry goes on once it is recorded. If they can't tell, the play waits and nothing is sent`, alternatives: [{ action: "logs", command: `gw logs ${ref}`, needsHuman: false, reason: "what it was doing" }] };
   }
+  if (open) return { ...afterLooking(play, open.why), action: "retry" };
   if (gaveUp(play)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: cut(play.statusMessage ?? "", 400), alternatives: [{ action: "logs", command: `gw logs ${ref}`, needsHuman: false, reason: "what it was doing" }] };
   if (!w) return null;
   const reason = play.statusMessage ?? "";
@@ -749,7 +758,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     case "stopped": {
       if (unfinishedMove(f, play)) return heldStep(f, play);
       const look = lookFirst(f, play);
-      if (look) return { action: "resume", command: `gw retry ${ref}`, needsHuman: true, reason: `${cut(look.why.replace(/, then gw retry \S+$/, ""), 400)}. gw retry starts nothing yet: it puts the play back where it says this` };
+      if (look) return { ...afterLooking(play, look.why), action: "resume" };
       const open = play.stage === "clarify" ? openQuestions(loadQuestions(f, play)).length : 0;
       const questions = play.stage !== "clarify" || !loadQuestions(f, play) ? "" : open ? `; ${open} Clarify question${open === 1 ? " is" : "s are"} still open (gw questions ${ref}), and retry goes back to waiting on them` : "; every Clarify question is answered, so retry continues the play";
       return { action: "resume", command: `gw retry ${ref}`, needsHuman: true, reason: `a person stopped it (${cut(msg.replace(/^Stopped by [^:]+: /, ""), 200)})${questions}; resume only with their OK` };

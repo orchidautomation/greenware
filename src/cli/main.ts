@@ -242,19 +242,22 @@ Decide
       shows which were accepted, which were sent to Build, and which a later
       passing run confirmed fixed
   gw reopen <client>/<play> --gate A|B --comment '...'
-        [--approve [--as-is]] [--not-a-secret] [--no-run | --detach] [--json]
+        [--approve [--as-is]] [--looked <code>] [--not-a-secret]
+        [--no-run | --detach] [--json]
       void a passed gate from a blocked, manual or stopped play
       Back to the revision stage with your rulings as feedback. --approve
       (workflow A): your ruling approves an in-scope replan only, never a
-      validation retry; --as-is as for gw reject
+      validation retry; --as-is as for gw reject. --looked as for gw retry
   gw retry <client>/<play> [--from <stage>] [--fresh-budget] [--clear-rows]
-        [--detach] [--json]
+        [--looked <code>] [--detach] [--json]
       re-run a blocked or manual play, or resume one
       (--from build after Gate A); resumes a stopped one where it was, or
       recovers an interrupted run. A plain retry keeps the build loop count;
       --from <stage> or --fresh-budget starts a fresh maxBuildLoops budget. A
       stop that waits for your ruling (gw accept) takes only --from.
-      --clear-rows drops the test rows a Gate B rejection required
+      --clear-rows drops the test rows a Gate B rejection required.
+      --looked says you looked in Clay for what the play's message names, where
+      nothing can be recorded: the code is in that message
   gw todo done <client>/<play> <key> [--value '<value>'] [--not-a-secret]
         [--json]
       record a to-do of yours as done
@@ -1841,7 +1844,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const comment = need(p.str("comment"), '--comment "<rulings>"');
       let answers: AnswerRuling[] | undefined;
       try {
-        reopenGate(f, ref, { gate, comment, vouched: vouched(ref), approve: p.bool("approve"), asIs: p.bool("as-is"), answered: (a) => void (answers = a) });
+        reopenGate(f, ref, { gate, comment, vouched: vouched(ref), approve: p.bool("approve"), asIs: p.bool("as-is"), looked: p.str("looked"), answered: (a) => void (answers = a) });
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
@@ -1859,7 +1862,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       // play an older gw left "Interrupted" after a crash between stages, whose last attempt had succeeded (ORCHID-567).
       const interrupted = before.status === "ready" && (pendingWait(before) !== undefined || before.attempts.at(-1)?.outcome === "interrupted" || /^Interrupted: /.test(before.statusMessage ?? ""));
       try {
-        if (!interrupted || from || p.bool("clear-rows") || p.bool("fresh-budget")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget") });
+        if (!interrupted || from || p.bool("clear-rows") || p.bool("fresh-budget") || p.str("looked")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget"), looked: p.str("looked") });
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }

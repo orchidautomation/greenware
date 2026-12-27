@@ -1840,7 +1840,7 @@ The process that ran the stage died more than a day ago. The open board and `gw 
 
 ### "Clay holds the publish for approval"
 
-Your workspace asks for an approval before a workflow is published. Greenware gives it itself, because you approved Gate B, but its process ended before it could. Publishing again would ask for a second approval, so the play stops. Approve or decline the request in Clay, then `gw retry <client>/<play>`: Greenware reads the workflow first, and doesn't publish it again when it's live.
+Your workspace asks for an approval before a workflow is published. Greenware gives it itself, because you approved Gate B, but its process ended before it could. Publishing again would ask for a second approval, so the play stops. Approve or decline the request in Clay, then run the `gw retry <client>/<play> --looked <code>` from the message: Greenware reads the workflow first, and doesn't publish it again when it's live.
 
 ### "Greenware was cut off while it asked Clay to publish"
 
@@ -1852,13 +1852,21 @@ Publish: Greenware was cut off while it asked Clay to publish wf_123. It isn't l
 
 ### "Greenware can't tell which Clay calls it made"
 
-Greenware notes where the client's `clients/<id>/ledger.jsonl` ends when a stage begins, so that it knows which calls are the stage's. Here that place can't be found: the file was replaced, cut short or can't be read (a restored backup, a git checkout, an edit by hand), or an older Greenware began the stage. A change to Clay with no known result could be missing from it, so nothing is started again by itself. Look in Clay for drafts, nodes or runs the stage left there, then `gw retry <client>/<play>`.
+Greenware notes where the client's `clients/<id>/ledger.jsonl` ends when a stage begins, so that it knows which calls are the stage's. Here that place can't be found: the file was replaced, cut short or can't be read (a restored backup, a git checkout, an edit by hand), or an older Greenware began the stage. A change to Clay with no known result could be missing from it, so nothing is started again by itself. For Build, the message names what the plan has it make:
+
+```txt
+Build was cut off (its process is gone), and Greenware can't tell which Clay calls it made, because clients/acme/ledger.jsonl was replaced, cut short or can't be read since. Nothing is sent again by itself. Build could have made a draft workflow, its trigger (closed-won), its steps (Schedule: closed-won 45d, Similar companies x25), and test rows and test runs: look in Clay for those, then gw retry acme/lookalikes-01 --looked 3f9a1c. If you can't tell, leave it: the play waits, and nothing is sent
+```
+
+Look for those in Clay, then run that command. The code is only in this message, so a script that runs `gw retry` twice starts nothing.
 
 ### "may or may not have reached Clay"
 
-A call that can change Clay or spend credits got no clear answer: the network dropped, Clay had a server error, or `gw` was killed during the call. Greenware doesn't send it again by itself, because Clay may already have done it. Look in Clay for what the call would have changed. When the message names `gw client resolve-call`, record what you found with it. Then `gw retry <client>/<play>`. Until it is recorded, `gw retry` and `gw reopen` refuse with "Nothing was started", and nothing else starts the play either.
+A call that can change Clay or spend credits got no clear answer: the network dropped, Clay had a server error, or `gw` was killed during the call. Greenware doesn't send it again by itself, because Clay may already have done it. Look in Clay for what the call would have changed. When the message names `gw client resolve-call`, record what you found with it. Then `gw retry <client>/<play>`. Until it is recorded, `gw retry` (with any flag) and `gw reopen` refuse with "Nothing was started", and nothing else starts the play either.
 
-A play you stopped during such a call says the same after "Stopped by …". When there is no call to record (Clay holds a publish, or the ledger can't say which calls were made), the first `gw retry` of a stopped play only puts it back where it says what to look for. The next one starts it.
+If you can't tell whether it happened, record nothing. The play waits as long as you like, and Greenware sends nothing for it. Ask somebody who knows the workspace, or look again later.
+
+A play you stopped during such a call says the same after "Stopped by …". When there is no call to record (Clay holds a publish, or the ledger can't say which calls were made), the message ends with `gw retry <client>/<play> --looked <code>`. `gw retry` refuses without that code, and `gw reopen` takes it too. The code is for that one stop: another run has another.
 
 Test runs are paid for, so one without a clear answer stops here too: look for it in the workflow's runs in Clay. Creates that Greenware can find again by name, and publishing a workflow, don't stop here: Greenware reads Clay before it sends them again.
 

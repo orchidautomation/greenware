@@ -97,7 +97,7 @@ import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
-import { afterDeath, blockedIfOpen, clayTrouble, type Clock, goOnAfterLogin, lookedAt, lookFirst, loginWait, passingOf, refuseWhileOpen, settled, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workBegan } from "./wait-out.ts";
+import { afterDeath, blockedIfOpen, clayTrouble, type Clock, goOnAfterLogin, lookFirst, loginWait, passingOf, refuseWhileOpen, settled, stoppedToLook, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workBegan } from "./wait-out.ts";
 import { markLedger } from "./ledger-mark.ts";
 import { clayPassing, type Passing } from "./passing.ts";
 import { awaitingRuling, carryRulings, confirmFixes, currentRulings, withRulings } from "./rulings.ts";
@@ -1787,13 +1787,20 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   return afterSuccess(f, play);
 }
 
+export interface RetryOptions {
+  clearRows?: boolean;
+  freshBudget?: boolean;
+  /** The code of what the person looked for in Clay (refuseWhileOpen). */
+  looked?: string;
+}
+
 /**
  * Make a blocked or manual play ready to re-run. `from` restarts at an earlier agent stage (never before a gate the
  * play has already passed) and, like `freshBudget`, gives it a fresh build-loop budget; a plain retry keeps the count.
  * A play left `running` by a process that is gone is recovered first (its attempt closed as interrupted);
  * a live run throws PlayBusyError naming its pid, host and start time.
  */
-export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: { clearRows?: boolean; freshBudget?: boolean } = {}): PlayState {
+export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: RetryOptions = {}): PlayState {
   const before = loadPlay(f, ref);
   assertNotRetired(before, "be retried");
   const inspected = before.status === "running" ? inspectRun(f, before) : undefined;
@@ -1814,16 +1821,16 @@ function keptOnRetry(play: PlayState, stage: StageId): StageAttempt[] {
   return play.attempts.filter((a) => a.stage !== stage || a.outcome === "success" || a.outcome === "blocked");
 }
 
-function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspected?: RunInspection, opts: { clearRows?: boolean; freshBudget?: boolean } = {}): PlayState {
+function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspected?: RunInspection, opts: RetryOptions = {}): PlayState {
   let play = loadPlay(f, ref);
   assertNotRetired(play, "be retried");
   refuseWhileMoving(f, play);
   const recovered = play.status === "running";
   play = blockedIfOpen(f, recoverIfRunning(f, play, inspected));
-  refuseWhileOpen(f, play, !from && !opts.freshBudget && !opts.clearRows);
+  refuseWhileOpen(f, play, opts.looked);
   // A recovered run resumes where it was killed; the interrupted attempt stays on record and costs no retry.
   if (play.died) play = savePlay(f, { ...play, died: undefined }); // a person says go: a run that dies again is counted afresh
-  if (recovered && !from && !opts.freshBudget) return play;
+  if (recovered && play.status === "ready" && !from && !opts.freshBudget) return play;
   if (play.status === "ready" && pendingWait(play) && (from || opts.freshBudget || opts.clearRows)) {
     const name = refString(play);
     const flags = `${from ? ` --from ${from}` : ""}${opts.freshBudget ? " --fresh-budget" : ""}${opts.clearRows ? " --clear-rows" : ""}`;
@@ -1832,7 +1839,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   // Signed in again: the stage goes on from the attempts and finished files it has, as it does by itself.
   if (loginWait(play) && !from && !opts.freshBudget && !opts.clearRows) return goOnAfterLogin(f, play, true);
   // A play that was held for a person to say whose it is goes back to that: only gw run <client>/<play> starts it.
-  if (play.status === "stopped" && !lookedAt(f, play) && (!from || stoppedWhileHeld(f, play))) {
+  if (play.status === "stopped" && !stoppedToLook(play) && (!from || stoppedWhileHeld(f, play))) {
     const back = resumeStopped(f, play);
     return opts.freshBudget ? savePlay(f, { ...back, buildLoops: 0 }) : back;
   }

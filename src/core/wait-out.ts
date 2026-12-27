@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { classify } from "../clay/classes.ts";
 import { ClayUnavailableError, definitelyNotAccepted, readsBackFirst, startsRuns } from "../clay/clayx.ts";
+import { couldMake } from "./could-make.ts";
 import { loginExpired } from "./cuts.ts";
 import { type Factory, FactoryError, factoryAt, loadClient } from "./factory.ts";
 import { writeAtomic } from "./fsutil.ts";
@@ -297,7 +299,7 @@ export function nextTry(play: PlayState, p: Passing, now: number, ran: boolean, 
 }
 
 type UnknownCall = LedgerCall | LedgerStart;
-/** Whether a person can record what became of a call. One nobody can record is settled by their word: `gw retry`, once they were told of it. */
+/** Whether a person can record what became of a call. One nobody can record is settled by their word: `gw retry --looked`. */
 const recordable = (c: UnknownCall): boolean => "phase" in c || unanswered(c);
 
 /**
@@ -324,24 +326,54 @@ export function unknownWrite(f: Factory, play: PlayState, from: LedgerMark | und
   return [...interrupted, ...inFlight].find((c) => ours(c) && !readFirst(c, false)) ?? calls.find((c) => ours(c) && !c.resolution && open(c) && !readFirst(c, true)) ?? null;
 }
 
-const unknownWords = (play: PlayState, c: UnknownCall): string =>
-  `\`clay ${c.args.slice(0, 3).join(" ").replace(/ -.*$/, "")}\` may or may not have reached Clay, so nothing is sent again by itself. Look in Clay, ${recordable(c) ? `record what you find (${resolveCallCommand(play.client, c.callId!)}), ` : ""}then gw retry ${refString(play)}`;
+/** What keeps a play from going on until a person has looked in Clay. */
+interface OpenItem {
+  /** What is open, what to look for, and what to run then. */
+  why: string;
+  /** The command that records what became of the call. */
+  record: string | null;
+  /** For what nobody can record: the word `--looked` takes, which only the message says. */
+  code: string | null;
+}
+
+const UNSURE = "If you can't tell, leave it: the play waits, and nothing is sent";
+
+/** A short word for one thing to look at: another call, or another run, has another. */
+const codeFor = (play: PlayState, about: unknown): string => createHash("sha256").update(JSON.stringify([refString(play), play.stage, about])).digest("hex").slice(0, 6);
 
 /** The publish Clay holds for approval, when gw ended before it approved it: publishing again would ask for a second approval. */
-function heldPublish(f: Factory, play: PlayState, from: LedgerMark | undefined): boolean {
-  if (play.stage !== "publish") return false;
+function heldPublish(f: Factory, play: PlayState, from: LedgerMark | undefined): LedgerCall | null {
+  if (play.stage !== "publish") return null;
   const ref = refString(play);
   const ours = ledgerSince(f, play.client, from, play)?.calls.filter((c) => c.play === ref && c.stage === "publish" && !classify(c.args).help) ?? [];
   const held = ours.map((c) => c.code).lastIndexOf("approval_required");
-  return held >= 0 && !ours.slice(held + 1).some((c) => c.exitCode === 0 && c.args[0] === "approvals" && c.args[1] === "approve");
+  if (held < 0 || ours[held]!.resolution) return null;
+  const approved = (c: LedgerCall) => c.args[0] === "approvals" && c.args[1] === "approve" && (c.exitCode === 0 || c.resolution?.outcome === "happened");
+  return ours.slice(held + 1).some(approved) ? null : ours[held]!;
 }
 
 /** Why this play may not go on by itself: a call since `from` with no known result, or a publish Clay holds. */
-function unsettled(f: Factory, play: PlayState, from: LedgerMark | undefined, startsOver: boolean): string | null {
+function unsettled(f: Factory, play: PlayState, from: LedgerMark | undefined, startsOver: boolean): OpenItem | null {
+  const ref = refString(play);
+  const byCode = (why: string, about: unknown): OpenItem => {
+    const code = codeFor(play, about);
+    return { why: `${why}, then gw retry ${ref} --looked ${code}. ${UNSURE}`, record: null, code };
+  };
   const c = unknownWrite(f, play, from, startsOver);
-  if (c === "ledger") return `Greenware can't tell which Clay calls it made, because clients/${play.client}/ledger.jsonl was replaced, cut short or can't be read since, or an older gw began it. Nothing is sent again by itself. Look in Clay for what it may have left there, then gw retry ${refString(play)}`;
-  if (heldPublish(f, play, from)) return `Clay holds the publish for approval, so nothing is sent again by itself. Approve or decline it in Clay, then gw retry ${refString(play)}`;
-  return c && unknownWords(play, c);
+  if (c === "ledger") {
+    const made = couldMake(f, play);
+    const cause = from ? `clients/${play.client}/ledger.jsonl was replaced, cut short or can't be read since` : "an older gw began it and noted no place in the client's ledger";
+    return byCode(`Greenware can't tell which Clay calls it made, because ${cause}. Nothing is sent again by itself. ${made ? `${made}: look in Clay for those` : "Look in Clay for what it may have left there"}`, ["ledger", from ?? null, play.attempts.length]);
+  }
+  // The call with no answer comes first: an approval cut off halfway is recorded before the request it was for is looked at.
+  if (c) {
+    const call = `\`clay ${c.args.slice(0, 3).join(" ").replace(/ -.*$/, "")}\` may or may not have reached Clay, so nothing is sent again by itself. Look in Clay`;
+    if (!recordable(c)) return byCode(call, ["call", c.callId ?? c.ts]);
+    const record = resolveCallCommand(play.client, c.callId!);
+    return { why: `${call}, record what you find (${record}), then gw retry ${ref}. ${UNSURE}`, record, code: null };
+  }
+  const held = heldPublish(f, play, from);
+  return held && byCode("Clay holds the publish for approval, so nothing is sent again by itself. Approve or decline it in Clay", ["held", held.callId ?? held.ts]);
 }
 
 /**
@@ -390,7 +422,7 @@ export interface PassingStop {
 /** End work that failed on something that passes with time: wait, ask for the login, or stop for a person with the reason. */
 export function waitOrStop(f: Factory, play: PlayState, s: PassingStop): PlayState {
   const title = stageDef(play.stage, play.deliverable).title;
-  const open = unsettled(f, play, s.from, s.ran);
+  const open = unsettled(f, play, s.from, s.ran)?.why;
   const next: NextTry = open ? { stop: open } : nextTry(play, s.passing, s.now, s.ran, s.ran && paidTests(f, play, s.from));
   const waits = "wait" in next;
   const closed = s.finish?.(waits ? "interrupted" : "blocked") ?? play;
@@ -420,47 +452,45 @@ export function afterDeath(f: Factory, closed: PlayState, from: LedgerMark | und
   const paidBefore = diedPaid(closed) + (closed.wait?.stage === closed.stage ? closed.wait.paid : 0);
   const counted = savePlay(f, { ...closed, died: { stage: closed.stage, times, paid: diedPaid(closed) + (paid ? 1 : 0) } });
   const why = (closed.statusMessage ?? "").replace(/^Interrupted: /, "").replace(/; gw run resumes$/, "");
-  const open = unsettled(f, counted, from, true);
+  const open = unsettled(f, counted, from, true)?.why;
   if (open) return setStatus(f, counted, "blocked", `${title} was cut off (${why}), and ${open}`);
   if (times > 1) return setStatus(f, counted, "blocked", `${title} was cut off ${times} times without finishing, so it isn't started again by itself: ${why}. gw logs ${refString(closed)} has what it was doing; then gw retry ${refString(closed)}`);
   if (paid && paidBefore >= MAX_PAID_RESTARTS) return setStatus(f, counted, "blocked", `${title} was cut off (${why}), and ${PAID_TWICE}. To go on: gw retry ${refString(closed)}`);
   return counted;
 }
 
-/** What the last run of a play's stage left open in Clay, in words, and the command that records what became of it, when one can. */
-export function leftOpen(f: Factory, play: PlayState): { why: string; record: string | null } | null {
-  const from = workBegan(f, play);
-  const why = unsettled(f, play, from, true);
-  if (!why) return null;
-  const c = unknownWrite(f, play, from);
-  return { why, record: c && c !== "ledger" && recordable(c) ? resolveCallCommand(play.client, c.callId!) : null };
-}
+/** What the last run of a play's stage left open in Clay. */
+export const leftOpen = (f: Factory, play: PlayState): OpenItem | null => unsettled(f, play, workBegan(f, play), true);
 
 /**
  * A play about to go on from a run that was cut short, whoever ended it (a forced stop, Ctrl-C, a kill): blocked when that
- * run left a call to Clay with no known result, as after a death (afterDeath). An older gw's run left no mark to look from.
+ * run left a call to Clay with no known result, as after a death (afterDeath).
  */
 export function blockedIfOpen(f: Factory, play: PlayState): PlayState {
-  if (play.status !== "ready" || pendingWait(play) || !/^Interrupted: /.test(play.statusMessage ?? "") || !workBegan(f, play)) return play;
+  if (play.status !== "ready" || pendingWait(play) || !/^Interrupted: /.test(play.statusMessage ?? "")) return play;
   const open = leftOpen(f, play);
   const why = play.statusMessage!.replace(/^Interrupted: /, "").replace(/; gw run resumes$/, "");
   return open ? setStatus(f, play, "blocked", `${stageDef(play.stage, play.deliverable).title} was cut off (${why}), and ${open.why}`) : play;
 }
 
 const LOOK = /` may or may not have reached Clay, | Clay holds the publish for approval, |Greenware can't tell which Clay calls it made, /;
-/** Whether a play was stopped on a call that has been recorded since: `gw retry` then starts, as it does from the block itself. */
-export const lookedAt = (f: Factory, play: PlayState): boolean => play.status === "stopped" && LOOK.test(play.statusMessage ?? "") && !leftOpen(f, play);
+/** Whether a play was stopped on something to look at in Clay. Once refuseWhileOpen lets it pass, `gw retry` starts it, as it does from the block itself. */
+export const stoppedToLook = (play: PlayState): boolean => play.status === "stopped" && LOOK.test(play.statusMessage ?? "");
 /** What a play that says "look in Clay" still waits for: null once it is recorded, and for a play that never said it. */
-export const lookFirst = (f: Factory, play: PlayState): ReturnType<typeof leftOpen> => (["blocked", "stopped"].includes(play.status) && LOOK.test(play.statusMessage ?? "") ? leftOpen(f, play) : null);
+export const lookFirst = (f: Factory, play: PlayState): OpenItem | null => (["blocked", "stopped"].includes(play.status) && LOOK.test(play.statusMessage ?? "") ? leftOpen(f, play) : null);
 
 /**
  * Throws while a person has to look in Clay before anything of this play goes on: until they recorded what became of the
- * call. What can't be recorded holds a stopped play until `gw retry` has put it back where it says so (`putBack`).
+ * call or, for what can't be recorded, gave the code its message says (`looked`).
  */
-export function refuseWhileOpen(f: Factory, play: PlayState, putBack = false): void {
+export function refuseWhileOpen(f: Factory, play: PlayState, looked?: string): void {
   const open = lookFirst(f, play);
-  if (!open || (!open.record && (play.status === "blocked" || putBack))) return;
-  throw new FactoryError(`Nothing was started: ${open.why}${open.record ? "" : ", which starts nothing yet, and go on from there"}`);
+  if (!open) {
+    if (looked) throw new FactoryError(`Nothing was started: nothing of ${refString(play)} waits for --looked. Run it without --looked`);
+    return;
+  }
+  if (open.code && looked === open.code) return;
+  throw new FactoryError(`Nothing was started: ${looked && open.code ? `--looked ${looked.slice(0, 20)} isn't the code for what is open now. ` : ""}${open.why}`);
 }
 
 /** Whether a play stopped here for a person: its wait ran out, its run died twice, or a call to Clay has no known result. */
