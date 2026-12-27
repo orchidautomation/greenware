@@ -3,6 +3,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
+import { RUN_STATUSES } from "../core/meter.ts";
 import { parseCsv } from "../core/suppression.ts";
 import { readJson, sha256, writeJson } from "../core/fsutil.ts";
 import { z } from "zod";
@@ -118,7 +119,6 @@ const State = z.object({
 });
 
 const SEARCH_QUOTA = 1000;
-const RUN_STATUSES = ["pending", "running", "paused", "waiting", "completed", "failed", "cancelled"];
 type State = z.infer<typeof State>;
 type Wf = z.infer<typeof Workflow>;
 type NodeT = z.infer<typeof NodeRec>;
@@ -1353,7 +1353,7 @@ export class ClayTwin {
     for (const run of runs) Object.assign(run, { triggerId: trigger.id, batchId });
     const started = runs.filter((run) => run.status !== "failed");
     const ran = runGraph(this.world(s, w, { spent: 0 }), started.map((run) => ({ outputs: { [trigger.nodeId]: input(run) } })));
-    for (const run of runs) this.recordRun(run, input(run), ran[started.indexOf(run)] ?? { steps: [] }, estimated);
+    for (const run of runs) this.recordRun(run, input(run), ran[started.indexOf(run)] ?? { steps: [], saves: [] }, estimated);
   }
 
   /** `workflows code test`: one call of a Python handler, with exit 0 whether or not it worked. */

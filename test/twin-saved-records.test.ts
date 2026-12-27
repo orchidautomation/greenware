@@ -31,8 +31,19 @@ const save = (value: unknown, field: string, more: object = {}) => ({ nodeType: 
   entityType: lit("CONTACT"), "lookupFields|selectedLookupFields": lit(["id"]), "lookupFields|id": ref("{{id}}"), "recordFields|selectedRecordFields": lit([field]), [`recordFields|${field}`]: value, ...more,
 } }] });
 
-/** A weekly play that briefs each person once: it runs on the people with no brief yet, writes one, and saves when. */
-function briefOnce(saved: unknown = lit("2026-12-27")) {
+type Run = (...args: string[]) => Json;
+/** A published workflow function that runs these steps in a row on its inputs, as the spec of a step that calls it with what `given` maps. */
+function asFunction(run: Run, given: Record<string, unknown>, types: Record<string, string>, steps: object[]): Json {
+  const wf = run("workflows", "create", "--name", "Function").id as string;
+  const properties = Object.fromEntries(Object.entries(types).map(([k, type]) => [k, { type }]));
+  let last = run("workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: "manual", inputSchema: { type: "object", properties } })).workflowNodeId as string;
+  for (const s of steps) last = run("workflows", "nodes", "create", wf, "--input", JSON.stringify({ ...s, incomingEdges: [{ sourceNode: last }] })).nodeId;
+  run("workflows", "publish", wf, "--no-launch-sequences");
+  return { nodeType: "subworkflow_call", subworkflowId: wf, inputMappingConfig: given };
+}
+
+/** A weekly play that briefs each person once: it runs on the people with no brief yet, writes one, and saves when, in a function this many calls deep. */
+function briefOnce(saved: unknown = lit("2026-12-27"), deep = 0) {
   const field = clay("audiences", "fields", "create", "--entity-type", "people", "--name", "Briefed on", "--data-type", "text").id as string;
   const filter = { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: field, operator: "Empty" }] };
   const audience = clay("audiences", "create", "--entity-type", "people", "--name", "To brief", "--filter", JSON.stringify(filter)).id as string;
@@ -43,14 +54,17 @@ function briefOnce(saved: unknown = lit("2026-12-27")) {
   }));
   const node = (name: string, spec: object, from: string) => clay("workflows", "nodes", "create", wf, "--input", JSON.stringify({ name, ...spec, incomingEdges: [{ sourceNode: from }] })).nodeId as string;
   const brief = node("Brief", { nodeType: "message", message: { subject: "Brief", body: "About {{first_name}}" } }, trigger.workflowNodeId);
-  const write = node("Save briefed on", save(saved, field), brief);
+  let saving: object = save(saved, field);
+  for (let i = 0; i < deep; i++) saving = asFunction(clay, { id: ref("{{id}}") }, { id: "number" }, [{ name: "Save inside", ...saving }]);
+  const write = node("Save briefed on", saving, brief);
   clay("workflows", "publish", wf, "--no-launch-sequences");
   const waiting = () => clay("audiences", "records", "search-count", "--entity-type", "people", "--audience-id", audience).count as number;
   /** One week: who got a brief. */
   const week = () => twin().livePass(wf).map((run) => {
     const { nodes } = clay("workflows", "runs", "get", run, "--verbose") as { nodes: Json[] };
     expect(nodes.find((n) => n.nodeId === brief)!.status).toBe("completed");
-    return nodes.find((n) => n.nodeId === write)!.inputs["lookupFields|id"] as number;
+    const { inputs } = nodes.find((n) => n.nodeId === write)!;
+    return (inputs["lookupFields|id"] ?? inputs.id) as number;
   });
   return { field, wf, week, waiting };
 }
@@ -72,6 +86,47 @@ test("two weeks of a play that briefs a person once: nobody comes twice, until t
 test("the same play with its saving step broken briefs everybody again the next week", () => {
   const play = briefOnce(ref("{{briefed_on}}"));
   expect([play.week(), play.week()]).toEqual([[101, 102, 103], [101, 102, 103]]);
+});
+
+test("a save inside a function, or a function in a function, is there for the next week too: 3 people, then nobody", () => {
+  for (const deep of [1, 2]) {
+    const play = briefOnce(lit("2026-12-27"), deep);
+    expect([play.week(), play.waiting(), play.week()], `${deep} deep`).toEqual([[101, 102, 103], 0, []]);
+  }
+});
+
+test("a Repeat of a function that saves: each save inside is judged over every item, and the calling step says which proves nothing", () => {
+  const item = (path: string) => ({ type: "item", path: `$.${path}` });
+  const types = { id: "number", first: "string", second: "string", ok: "string" };
+  const pass = Object.fromEntries(Object.keys(types).map((k) => [k, ref(`{{${k}}}`)]));
+  // Real Clay fails this step where it returns nothing for its required output.
+  const check = { nodeType: "code", name: "Check", code: 'def handler(context):\n    return {"v": context.get_input("ok") or None}\n', inputSchema: { type: "object", properties: { ok: { type: "string" } } }, inputMappingConfig: { ok: ref("{{ok}}") }, outputSchema: { v: "string" } };
+  const steps = [check, { name: "Save first", ...save(ref("{{first}}"), "job_title") }, { name: "Save second", ...save(ref("{{second}}"), "country") }];
+  const person = (first: string, second: string, more: object = {}) => ({ id: 101, first, second, ok: "yes", ...more });
+  const cases: [string, object[], string[]][] = [
+    ["each save works for one item", [person("CFO", ""), person("", "FR")], []],
+    ["one item is blank", [person("CFO", "FR"), person("", "")], []],
+    ["one save is blank for every item", [person("CFO", ""), person("COO", "")], ["Save second"]],
+    ["both are", [person("", ""), person("", "")], ["Save first", "Save second"]],
+    ["it works only for an item real Clay leaves out", [person("CFO", "FR", { ok: "" }), person("", "FR")], ["Save first"]],
+    ["one item's save isn't recorded", [person("CFO", "FR"), person("CFO", "FR", { id: 9001 })], ["Save first", "Save second"]],
+  ];
+  for (const deep of [1, 2]) {
+    let call = asFunction(clay, pass, types, steps);
+    for (let i = 1; i < deep; i++) call = asFunction(clay, pass, types, [{ name: "Call inside", ...call }]);
+    const wf = clay("workflows", "create", "--name", "Each").id as string;
+    const start = clay("workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: "manual", inputSchema: { type: "object", properties: { list: { type: "array" } } } })).workflowNodeId as string;
+    const each = { ...call, listMode: true, listFailureMode: "ignore_errors", inputMappingConfig: Object.fromEntries(Object.keys(types).map((k) => [k, item(k)])) };
+    clay("workflows", "nodes", "create", wf, "--input", JSON.stringify({ name: "Each", ...each, listEntriesRef: { sourceNodeId: start, path: "$.list" }, incomingEdges: [{ sourceNode: start }] }));
+    for (const [what, list, named] of cases) {
+      const row = clay("workflows", "test-data", "add", wf, "--rows", JSON.stringify([{ inputs: { list } }])).data[0].id as string;
+      const id = clay("workflows", "test-data", "run", wf, "--rows", row).data[0].run.id as string;
+      const n = clay("workflows", "runs", "get", id, "--nodes").nodes[0] as Json;
+      const said = (n.unprovenSave ?? "") as string;
+      expect([deep, what, n.status, ["Save first", "Save second"].filter((s) => said.includes(`inside the function: ${s}: `))]).toEqual([deep, what, "completed", named]);
+      expect(said.split("inside the function: Call inside: ").length - 1, what).toBe(deep === 2 ? named.length : 0);
+    }
+  }
 });
 
 test("records are kept for one simulated workspace: another factory starts clean", () => {
@@ -164,10 +219,12 @@ test("a save on a record reaches neither the CRM nor the company directory", () 
   }
 });
 
-const saves = (d: Draft, value: unknown) => d.twin("workflows", "nodes", "create", d.wf, "--input", JSON.stringify({ name: "Save briefed on", incomingEdges: [{ sourceNode: d.twin("workflows", "graph", "get", d.wf, "--mode", "full").summary.triggers[0].nodeId }], nodeType: "tool", tools: [{
+const saveIndustry = (value: unknown, more: object = {}) => ({ nodeType: "tool", tools: [{
   toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "upsert-audiences-record",
-  inputMappingConfig: { entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"), "recordFields|selectedRecordFields": lit(["industry"]), "recordFields|industry": value },
-}] })).nodeId as string;
+  inputMappingConfig: { entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"), "recordFields|selectedRecordFields": lit(["industry"]), "recordFields|industry": value, ...more },
+}] });
+const add = (d: Draft, name: string, spec: object) => d.twin("workflows", "nodes", "create", d.wf, "--input", JSON.stringify({ name, incomingEdges: [{ sourceNode: d.twin("workflows", "graph", "get", d.wf, "--mode", "full").summary.triggers[0].nodeId }], ...spec })).nodeId as string;
+const saves = (d: Draft, value: unknown) => add(d, "Save briefed on", saveIndustry(value));
 
 test("a saving step that completes and saves nothing is no proof at Verify, and Gate B names it", async () => {
   for (const [value, broken] of [[lit("Briefed"), false], [ref("{{briefed_on}}"), true]] as const) {
@@ -188,5 +245,34 @@ test("a saving step that completes and saves nothing is no proof at Verify, and 
     } finally {
       d.t.cleanup();
     }
+  }
+});
+
+test("a save inside a function that proves nothing counts against the step that calls it, at Verify and at Gate B, two functions deep too", async () => {
+  const d = await builtDraft("brief-inside");
+  try {
+    const call = (saving: Json, deep: number): Json => asFunction(d.twin, { domain: ref("{{domain}}") }, { domain: "string" }, [deep === 1 ? { name: "Save briefed on", ...saving } : { name: "Call inside", ...call(saving, deep - 1) }]);
+    const kinds: [string, Json, string | null][] = [
+      ["works", saveIndustry(lit("Briefed")), null],
+      ["blank", saveIndustry(ref("{{briefed_on}}")), 'it saved nothing on companies record 101: "industry" was blank'],
+      ["open", saveIndustry(lit("Briefed"), { "recordFields|writeMode|industry": lit("overwrite") }), "what real Clay does with this save is not recorded: "],
+    ];
+    const made = [1, 2].flatMap((deep) => kinds.map(([kind, saving, why]) => {
+      const name = `Call ${kind} ${deep}`;
+      return { name, id: add(d, name, call(saving, deep)), why: why && `${"inside the function: Call inside: ".repeat(deep - 1)}inside the function: Save briefed on: ${why}` };
+    }));
+    const row = d.twin("workflows", "test-data", "add", d.wf, "--trigger", d.segment, "--rows", '[{"recordId":101}]').data[0].id as string;
+    const run = d.ran(row);
+    const nodes = runNodes(d.t.f, loadPlay(d.t.f, d.play), run);
+    const { proven, unproven } = provenNodes(nodes);
+    const lines = draftStepLines(openSteps(d.t.f, loadPlay(d.t.f, d.play), "files")!.list).map((l) => l.text);
+    for (const { name, id, why } of made) {
+      expect([name, nodes.find((n) => n.nodeId === id)!.status, proven.some((n) => n.nodeId === id)]).toEqual([name, "completed", why === null]);
+      expect(unproven.get(id) ?? null, name).toEqual(why && expect.stringContaining(why));
+      expect(unprovenNodeTest(d.t.f, id, [run], () => nodes) ?? null, name).toEqual(why && expect.stringContaining(why));
+      expect(lines.filter((l) => l.includes(name)), name).toEqual(why ? [expect.stringContaining(`It completed there, but ${why}`)] : []);
+    }
+  } finally {
+    d.t.cleanup();
   }
 });

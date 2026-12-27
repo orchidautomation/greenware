@@ -1,15 +1,18 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { type ClayCallOptions, clayx } from "../clay/clayx.ts";
+import { cellText, spreadsheetText } from "./csv-cells.ts";
 import { FactoryError, type Factory, loadClient } from "./factory.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { BuildRecord, type SnapshotRecord } from "./schemas.ts";
 import { RESULT_NODE } from "./validate.ts";
 import { currentApproval } from "./gates.ts";
 import { snapshotOf } from "./snapshot.ts";
-import { writeAtomic } from "./fsutil.ts";
+import { UsageError, writeAtomic, writeJson } from "./fsutil.ts";
+import { RUN_STATUSES } from "./meter.ts";
 import { parseCsv } from "./suppression.ts";
-import { sortedRuns } from "./run-sorting.ts";
+import { type SortedRuns, sortedRuns } from "./run-sorting.ts";
 import { readmeColumns } from "./result-columns.ts";
 
 /** The column --test-runs adds: whether a row came from a test, "yes", "no" or "unknown". No result field may have its name. */
@@ -38,22 +41,68 @@ function resultCells(raw: string, nodeId: string, runs: number): unknown[] {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** A number or a phone number that starts with a sign: a spreadsheet reads both as what they are. */
-const SIGNED_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$|^\+\d[\d ().-]*$/;
-/** The starts a spreadsheet takes for a formula, the full-width ones some versions take too. */
-const FORMULA = /^[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
-/** Text a spreadsheet would run as a formula, with a ' in front so that it shows it as text. The values come from strangers. */
-const asText = (v: string): string => (FORMULA.test(v) && !SIGNED_NUMBER.test(v) ? `'${v}` : v);
-
 /**
  * One column per field, in the order the results give them. A list or an object inside a result stays JSON in its cell.
  * `toOpen`: a person opens the file in a spreadsheet, so no cell or header may run there. Clay imports the other kind as it is.
  */
-function columnsCsv(records: Record<string, unknown>[], toOpen: boolean): { csv: string; columns: string[] } {
+function columnsCsv(records: Record<string, unknown>[], toOpen: boolean): { csv: string; columns: string[]; escaped: number } {
   const columns = [...new Set(records.flatMap((r) => Object.keys(r)))];
-  const text = (v: unknown) => (typeof v === "number" ? String(v) : toOpen ? asText(typeof v === "object" && v !== null ? JSON.stringify(v) : String(v ?? "")) : typeof v === "object" && v !== null ? JSON.stringify(v) : String(v ?? ""));
+  let escaped = 0;
+  const text = (v: unknown) => {
+    const plain = cellText(v);
+    const shown = toOpen ? spreadsheetText(v) : plain;
+    if (shown !== plain) escaped++;
+    return shown;
+  };
   const line = (cells: unknown[]) => cells.map((v) => `"${text(v).replaceAll('"', '""')}"`).join(",");
-  return { columns, csv: `${[line(columns), ...records.map((r) => line(columns.map((c) => (Object.hasOwn(r, c) ? r[c] : null))))].join("\r\n")}\r\n` };
+  const csv = `${[line(columns), ...records.map((r) => line(columns.map((c) => (Object.hasOwn(r, c) ? r[c] : null))))].join("\r\n")}\r\n`;
+  return { columns, csv, escaped };
+}
+
+const hash = (bytes: Buffer | string): string => createHash("sha256").update(bytes).digest("hex");
+/** What `gw export` last wrote for this play: a hash per file. Anything else in a file's place is somebody's own. */
+const writtenPath = (f: Factory, ref: PlayRef): string => join(f.root, ".greenware", "exports", ref.client, `${ref.id}.json`);
+function lastWritten(f: Factory, ref: PlayRef): Record<string, unknown> {
+  try {
+    const held: unknown = JSON.parse(readFileSync(writtenPath(f, ref), "utf8"));
+    return isRecord(held) ? held : {};
+  } catch {
+    // Without the record every file counts as somebody's, so it is kept.
+    return {};
+  }
+}
+
+/** Writes the CSV. A file in its place that isn't as Greenware last wrote it is kept beside it first, under its own date: the path of that copy. */
+function replaceCsv(f: Factory, ref: PlayRef, path: string, csv: string): string | undefined {
+  const name = basename(path);
+  const written = lastWritten(f, ref);
+  let kept: string | undefined;
+  const old = statSync(path, { throwIfNoEntry: false });
+  if (old && ![written[name], hash(csv)].includes(hash(readFileSync(path)))) {
+    const dated = `${path.slice(0, -".csv".length)}-${old.mtime.toISOString().slice(0, 16).replace("T", "-").replace(":", "")}`;
+    for (let n = 1; !kept; n++) {
+      const to = `${dated}${n === 1 ? "" : `-${n}`}.csv`;
+      try {
+        copyFileSync(path, to, constants.COPYFILE_EXCL);
+        kept = to;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      }
+    }
+  }
+  writeAtomic(path, csv);
+  writeJson(writtenPath(f, ref), { ...written, [name]: hash(csv) });
+  return kept;
+}
+
+/** The runs a file of `status` runs lacks for their status, by status: "2 failed live runs (wfr_1, wfr_2)". */
+function notIn(runs: SortedRuns, withTests: boolean): string[] {
+  return [...runs.others].flatMap(([status, r]) => {
+    const ids = [...r.live, ...r.unknown, ...(withTests ? r.tests : [])];
+    if (!ids.length) return [];
+    const doubt = !withTests && r.unknown.length ? `, ${r.unknown.length} of them maybe ${r.unknown.length === 1 ? "a test" : "tests"}` : "";
+    return [`${ids.length} ${status}${withTests ? "" : " live"} run${ids.length === 1 ? "" : "s"}${doubt} (${ids.slice(0, 5).join(", ")}${ids.length > 5 ? `, and ${ids.length - 5} more` : ""})`];
+  });
 }
 
 /**
@@ -80,6 +129,12 @@ export interface Exported {
   unknown: number;
   /** Runs that ended before the result step, so they have no row. */
   withoutResult: number;
+  /** Runs the file lacks because they have another status (failed, running, …), counted and named per status. */
+  others: string[];
+  /** Cells and column names that got a ' in front, as a spreadsheet could read them as a formula. */
+  escaped: number;
+  /** Where the older file is kept, when it wasn't as Greenware last wrote it. */
+  kept?: string;
   /** Columns the README names and the file doesn't have. */
   missing: string[];
 }
@@ -96,6 +151,7 @@ export function exportResults(f: Factory, ref: PlayRef, opts: ExportOptions = {}
   if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF) {
     throw new FactoryError("gw export writes the file a client gets, so a person runs it, outside a play stage: run it from your own shell, with GW_STAGE, GW_PLAY and GW_STAGE_PROOF unset.");
   }
+  if (opts.status !== undefined && !RUN_STATUSES.includes(opts.status)) throw new UsageError(`--status must be one of ${RUN_STATUSES.join(", ")} (got "${opts.status}")`);
   const folder = join(playDir(f, ref), "deliverables");
   if (lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink()) throw new FactoryError(`${folder} is a link, so the results would land wherever it points. No CSV was written: replace it with a folder.`);
   const path = join(folder, opts.table !== undefined ? `${opts.table}.csv` : opts.testRuns ? "results-with-tests.csv" : "results.csv");
@@ -149,7 +205,8 @@ function writeResults(f: Factory, ref: PlayRef, opts: ExportOptions, path: strin
   if (!runs.live.length && !(opts.testRuns && tests + runs.unknown.length)) {
     const why = runs.published ? `${refString(ref)} has no ${status} live run yet` : `${refString(ref)} isn't published, so it has no live runs`;
     const left = tests ? ` Its ${tests} ${status} test run${tests === 1 ? " was" : "s were"} left out${table === undefined ? `: to see ${tests === 1 ? "it" : "them"}, marked, ${every}` : ""}.` : "";
-    throw new FactoryError(`${why}. No CSV was written.${left}`);
+    const others = notIn(runs, Boolean(opts.testRuns));
+    throw new FactoryError(`${why}. No CSV was written.${left}${others.length ? ` It has ${others.join(", ")}.` : ""}`);
   }
 
   mkdirSync(dirname(path), { recursive: true });
@@ -183,11 +240,11 @@ function writeResults(f: Factory, ref: PlayRef, opts: ExportOptions, path: strin
       }
     }
     if (!records.length) throw new FactoryError(table === undefined ? `None of the ${withoutResult} ${status} runs reached "${name}", so there are no results. No CSV was written.` : "No completed runs have a table result to import.");
-    const { csv, columns } = columnsCsv(records, table === undefined);
-    writeAtomic(path, csv);
+    const { csv, columns, escaped } = columnsCsv(records, table === undefined);
+    const kept = replaceCsv(f, ref, path, csv);
     const readme = join(dir, "deliverables", "README.md");
     const promised = table === undefined && existsSync(readme) ? (readmeColumns(readFileSync(readme, "utf8")) ?? []) : [];
-    return { path, workflowId, nodeId: node.id, rows: records.length, columns, tests, unknown: runs.unknown.length, withoutResult, missing: promised.filter((c) => !columns.includes(c)) };
+    return { path, workflowId, nodeId: node.id, rows: records.length, columns, tests, unknown: runs.unknown.length, withoutResult, others: notIn(runs, Boolean(opts.testRuns)), escaped, ...(kept === undefined ? {} : { kept }), missing: promised.filter((c) => !columns.includes(c)) };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

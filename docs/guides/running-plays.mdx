@@ -2397,7 +2397,19 @@ gw: Greenware can't tell test runs from live ones for 10 of the 10 completed run
 
 Run it in the factory that published the play, or go through the rows marked `unknown` before you use them.
 
-The file is safe to open in a spreadsheet: text that would run there as a formula, such as `=HYPERLINK(…)`, gets a `'` in front. Numbers and phone numbers stay as they are.
+Cells that a spreadsheet could read as a formula, such as `=HYPERLINK(…)`, start with an apostrophe, and the command says how many. Numbers and phone numbers stay as they are.
+
+Live runs that failed or are still going have no row. The command counts them and names them, so you know the file is partial:
+
+```txt
+  ⚠ The file is partial: it has only completed runs. Not in it: 1 running live run (wfr_31), 2 failed live runs (wfr_28, wfr_30)
+```
+
+Exporting again replaces the file Greenware wrote. If you changed it in the meantime, say with notes of your own, your version is kept beside the new one under the date you last saved it:
+
+```txt
+  The older file wasn't as Greenware last wrote it, so it's kept: …/deliverables/results-2026-12-09-1015.csv
+```
 
 A play that writes its results elsewhere (an audience, a CRM), like the sample `acme/lookalikes-01`, says so, points at `deliverables/README.md` and exits `1`:
 

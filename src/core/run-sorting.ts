@@ -9,13 +9,17 @@ import { playDir, refString } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
 import { lostOfClient } from "./spent-record.ts";
 
-/** A workflow's runs of one status. `unknown`: they may be tests, and `why` says what Greenware is missing to tell. */
-export interface SortedRuns {
+/** A workflow's runs of one status. `unknown`: they may be tests. */
+export interface RunsByOrigin {
   live: string[];
   tests: string[];
   unknown: string[];
+}
+/** The runs of the status asked for. `why` says what Greenware is missing to tell the unknown ones; `others` has the runs of every other status. */
+export interface SortedRuns extends RunsByOrigin {
   why: string[];
   published: boolean;
+  others: Map<string, RunsByOrigin>;
 }
 
 /** Starts a run to test a draft. `triggers csv run` isn't one: it runs the published workflow on real rows. */
@@ -69,7 +73,7 @@ function unnamedTests(ledger: ReturnType<typeof readLedger>, ours: (e: { play: s
 const s = (n: number) => (n === 1 ? "" : "s");
 
 /**
- * The workflow's runs with this status, tests apart. Clay's help names nothing that marks a test run, so Greenware's
+ * The workflow's runs, the ones with this status first, tests apart. Clay's help names nothing that marks a test run, so Greenware's
  * own records tell: a run from before the workflow went live is a test, and so is one a test through gw started. Where
  * those records have a gap, a run is unknown, never live.
  */
@@ -91,24 +95,27 @@ export function sortedRuns(f: Factory, play: PlayState, workflowId: string, stat
     gaps.push(Number.isFinite(at) ? { from: at - AROUND_MS, to: at + AROUND_MS, why: `the answer to a test started around ${c.ts.slice(0, 16).replace("T", " ")} UTC never named its runs` } : { from: maybe, to: Infinity, why: `a test in ${file} has no time, and never named its runs` });
   }
 
-  const out: SortedRuns = { live: [], tests: [], unknown: [], why: [], published: maybe < Infinity };
+  const out: SortedRuns = { live: [], tests: [], unknown: [], why: [], published: maybe < Infinity, others: new Map() };
   const why = new Set<string>();
-  const place = (id: string, at: number) => {
-    if (at < maybe || started.has(id)) return out.tests.push(id);
+  const place = (id: string, at: number, its: string) => {
+    const to = its === status ? out : (out.others.get(its) ?? { live: [], tests: [], unknown: [] });
+    if (to !== out) out.others.set(its, to);
+    if (at < maybe || started.has(id)) return to.tests.push(id);
     const reasons = [...gaps.filter((g) => at >= g.from && at <= g.to).map((g) => g.why), ...(at < sure ? ["it isn't recorded when exactly the workflow went live"] : [])];
-    for (const r of reasons) why.add(r);
-    return (reasons.length ? out.unknown : out.live).push(id);
+    if (to === out) for (const r of reasons) why.add(r);
+    return (reasons.length ? to.unknown : to.live).push(id);
   };
   const seen = new Set<string>();
+  // Every status in one listing: a run that finishes between two of them would be in neither.
   for (let cursor: string | undefined; ; ) {
-    const r = clayx(["workflows", "runs", "list", workflowId, "--status", status, "--limit", "100", ...(cursor ? ["--cursor", cursor] : [])], options);
+    const r = clayx(["workflows", "runs", "list", workflowId, "--limit", "100", ...(cursor ? ["--cursor", cursor] : [])], options);
     if (r.exitCode !== 0) throw new FactoryError(`clay workflows runs list failed (exit ${r.exitCode}): ${r.stderr.trim().slice(0, 300)}`);
-    const page = r.json as { data?: { runId?: string; createdAt?: string }[]; cursor?: string | null } | undefined;
+    const page = r.json as { data?: { runId?: string; status?: string; createdAt?: string }[]; cursor?: string | null } | undefined;
     if (!Array.isArray(page?.data)) throw new FactoryError(`Clay listed no runs of ${workflowId}. No CSV was written.`);
     for (const run of page.data) {
       const at = Date.parse(run.createdAt ?? "");
-      if (!run.runId || Number.isNaN(at)) throw new FactoryError(`Clay listed a run of ${workflowId} without its id or when it started, so test runs can't be told from live ones. No CSV was written.`);
-      if (!seen.has(run.runId)) place(run.runId, at);
+      if (!run.runId || !run.status || Number.isNaN(at)) throw new FactoryError(`Clay listed a run of ${workflowId} without its id, its status or when it started, so Greenware can't tell whether it belongs in the file. No CSV was written.`);
+      if (!seen.has(run.runId)) place(run.runId, at, run.status);
       seen.add(run.runId);
     }
     if (!page.cursor || !page.data.length) return { ...out, why: why.size > 3 ? [...[...why].slice(0, 3), `and ${why.size - 3} more like these`] : [...why] };

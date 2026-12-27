@@ -122,7 +122,7 @@ A to-do in `prereqs.json` `external` about saving the lists (`suppression.save`,
 gw export initech/lookalikes-csv
 ```
 
-reads the play's `[GREENWARE] result` node through `clay workflows runs export` and writes `deliverables/results.csv`: a row per live run, a column per field the node returns. `--status` picks which runs (default `completed`). A run an opt-out list stops ends in another node, so it has no row in the file. Test runs are left out; `--test-runs` writes every run, tests marked, to `results-with-tests.csv`. It's a read, so it needs no gate. A text value that a spreadsheet would run as a formula gets a `'` in front.
+reads the play's `[GREENWARE] result` node through `clay workflows runs export` and writes `deliverables/results.csv`: a row per live run, a column per field the node returns. `--status` picks which runs (default `completed`). A run an opt-out list stops ends in another node, so it has no row in the file. Test runs are left out; `--test-runs` writes every run, tests marked, to `results-with-tests.csv`. It's a read, so it needs no gate. The command says how many live runs failed or are still going, as they have no row. Cells that a spreadsheet could read as a formula start with an apostrophe, and a file you changed yourself is kept under its own date.
 
 ## Holdouts from a CRM
 

@@ -1130,7 +1130,11 @@ When those records have a gap, no `results.csv` is written: a ledger line can't 
 
 `--test-runs` writes every run to a file of its own, `deliverables/results-with-tests.csv`. Its first column `greenware_test_run` says `yes`, `no` or `unknown` for each row. It's also how you look at the results of a play that isn't published yet. A result field may not have that name.
 
-Text that a spreadsheet would run as a formula gets a `'` in front, in cells and column names: anything that starts with `=`, `+`, `-`, `@`, a tab or a line break. Numbers and phone numbers like `+1 415 555 0100` stay as they are.
+When live runs have another status, such as `failed` or `running`, the file is partial: the command says how many there are of each, and names up to five.
+
+An export replaces the file of the last one. A file that isn't as Greenware last wrote it, because somebody added notes or an older Greenware wrote it, is kept first under the time it was last changed (UTC), such as `results-2026-12-09-1015.csv`, and the command says so.
+
+Cells and column names that a spreadsheet could read as a formula start with an apostrophe: any text that begins with `=`, `+`, `-`, `@`, a tab or a line break. Numbers and phone numbers like `+1 415 555 0100` stay as they are.
 
 The workflow and its result step come from the play's signed `snapshot.json`. If `build.json` names another one, the export refuses and names both.
 

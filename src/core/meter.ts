@@ -59,6 +59,8 @@ export const CREATED_SLACK_MS = 60_000;
 export const RELIST_MS = 600_000;
 /** How long a run that stays `waiting`, with the same cost, holds the next call. */
 export const WAITING_HOLD_MS = 600_000;
+/** Every status a run can have, by Clay's own error for `runs list --status`. */
+export const RUN_STATUSES: readonly string[] = ["pending", "running", "paused", "waiting", "completed", "failed", "cancelled"];
 /** Statuses that spend nothing more. */
 export const SETTLED_RUN: readonly string[] = ["completed", "failed", "cancelled"];
 /** Our own status for a run Clay no longer has: its workflow was deleted, or the run archived. */

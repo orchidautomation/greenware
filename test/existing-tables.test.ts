@@ -118,7 +118,7 @@ test("an Audiences-enabled play exports only the approved destination node's fla
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
     "tables get") echo '{"id":"t_demo123","type":"regular","workspace":{"id":"ws_demo"}}';;
     "workflows nodes") echo '{"node":{"id":"n_output","name":"[GREENWARE] result t_demo123","nodeType":"code"}}';;
-    "workflows runs") if [ "$3" = list ]; then echo '{"data":[{"runId":"wfr_1","createdAt":"2026-12-08T09:00:00.000Z"},{"runId":"wfr_0","createdAt":"2026-11-08T09:00:00.000Z"}],"workspace":{"id":"ws_demo"}}'; exit 0; fi; cp "${raw}" "\${!#}"; echo '{"status":"finished","workspace":{"id":"ws_demo"}}';;
+    "workflows runs") if [ "$3" = list ]; then echo '{"data":[{"runId":"wfr_1","status":"completed","createdAt":"2026-12-08T09:00:00.000Z"},{"runId":"wfr_0","status":"completed","createdAt":"2026-11-08T09:00:00.000Z"}],"workspace":{"id":"ws_demo"}}'; exit 0; fi; cp "${raw}" "\${!#}"; echo '{"status":"finished","workspace":{"id":"ws_demo"}}';;
   `);
   approve(destination);
   savePlay(t.f, { ...loadPlay(t.f, ref), status: "running" });

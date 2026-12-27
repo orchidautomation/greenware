@@ -88,7 +88,7 @@ test("an unknown preview is shown as unknown, and the run stops before the resul
   t.f.config.clay = "live";
   // Facts already collected: this test checks the play's own Clay calls, not the engine's workspace read.
   writeFileSync(join(clientDir(t.f, "acme"), "workspace.json"), JSON.stringify(wsFacts()));
-  const record = (id: number) => `{"clay_company_id":${id},"name":"Co ${id}"}`;
+  const record = (id: number) => `{"clay_company_id":${id},"name":"=Co ${id}"}`;
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
     "searches preview") echo '{"error":{"code":"auth_forbidden","message":"no preview scope"}}' >&2; exit 3;;
     "searches query-mode")
@@ -100,6 +100,8 @@ test("an unknown preview is shown as unknown, and the run stops before the resul
   expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
   const results = JSON.parse(readFileSync(join(dir, "deliverables", "results.json"), "utf8"));
   expect(results).toMatchObject({ count: 1, stoppedBecause: "quota_guard", periodQuota: { remaining: 16 } });
+  // The CSV is for a spreadsheet, so a name in it can't run as a formula there. The JSON keeps what Clay gave.
+  expect([results.records[0].name, readFileSync(join(dir, "deliverables", "results.csv"), "utf8")]).toEqual(["=Co 1", "clay_company_id,name\n1,'=Co 1\n"]);
   const calls = readFileSync(join(t.f.root, "clay-calls.txt"), "utf8");
   expect(calls.match(/^searches query-mode run search_live1 --limit 1$/gm)).toHaveLength(1);
   expect(calls).not.toContain("--limit 49");

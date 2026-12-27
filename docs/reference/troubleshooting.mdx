@@ -1728,7 +1728,15 @@ Only plays that end in a `[GREENWARE] result` node export a CSV (every play on a
 
 - **`Clay was still writing export ej_…`**: Clay takes a while for many runs. Run the command again later.
 - **`Clay's CSV has 5 rows for the 4 runs asked for`**, or it is **`missing the result column`**: the file isn't what Greenware asked for, so it can't tell which rows are tests. Read a run with `gw clay --client <client> workflows runs get <runId> --verbose`, and report it as a Greenware bug.
-- **`Clay listed a run … without its id or when it started`**, or **`its test runs can't be told from live ones`**: fix what the message names, such as a damaged `published.json`, then export again.
+- **`Clay listed a run … without its id, its status or when it started`**, or **`its test runs can't be told from live ones`**: fix what the message names, such as a damaged `published.json`, then export again.
+
+### `gw export` says the file is partial
+
+`The file is partial: it has only completed runs. Not in it: 1 running live run (wfr_…), 2 failed live runs (wfr_…, wfr_…)`. Only runs that completed have a result. Read why one failed with `gw clay --client <client> workflows runs get <runId> --verbose`, and export again once the others are done.
+
+### `gw export` says an older file is kept
+
+`The older file wasn't as Greenware last wrote it, so it's kept: …/results-2026-12-09-1015.csv`. Somebody changed the file since the last export, or Greenware has no record of writing it (an older version did, or this is a copy of the factory). The new results are in the usual file. Copy over what you need from the older one, then delete it.
 
 ### `gw export` says build.json and the signed snapshot name different workflows
 
@@ -1761,7 +1769,7 @@ The command it prints, `gw export <client>/<play> --test-runs`, exports every ru
 
 ### A saving step completed, but proves nothing
 
-Gate B lists it as `It completed there, but it saved nothing on companies record 101: "briefed_on" was blank`, and Verify can't pass on it. Clay finishes a Write to Audiences step whose values are all blank and keeps what the record holds. A play that looks at that field to know who it already handled would then handle everybody again. Send the play back to Build with the step's name: its input isn't mapped, or the record doesn't hold the value. Only simulated Clay says this. Real Clay shows the step as completed, so after a live test read the record: `gw clay --client <client> audiences records get --entity-type companies --ids <id>`.
+Gate B lists it as `It completed there, but it saved nothing on companies record 101: "briefed_on" was blank`, and Verify can't pass on it. The saving step can sit inside a function the play calls: the message then names the calling step and says `inside the function: <step>`. Clay finishes a Write to Audiences step whose values are all blank and keeps what the record holds. A play that looks at that field to know who it already handled would then handle everybody again. Send the play back to Build with the step's name: its input isn't mapped, or the record doesn't hold the value. Only simulated Clay says this. Real Clay shows the step as completed, so after a live test read the record: `gw clay --client <client> audiences records get --entity-type companies --ids <id>`.
 
 It can also say `what real Clay does with this save is not recorded`, and why: words in a number, date or yes/no field, a write mode Clay's help doesn't name, a record looked up by an id that doesn't exist, a field cleared with `always_write_including_blanks`, or one of Clay's own fields the simulated records don't hold. Simulated Clay keeps nothing of that part. Fix the value or the mode, or have a person check the step on the live workspace.
 

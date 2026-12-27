@@ -50,8 +50,9 @@ export const Step = z.object({
   /** Real Clay would fail this step, or one inside the function it calls, and simulated Clay let it pass: why. Verify counts no such step. */
   clayWouldFail: z.string().optional(),
   /**
-   * It completed a save to an Audiences record that proves nothing: it changed nothing there (for every item of a
-   * Repeat), or what real Clay does with it is not recorded (for any item). Verify and Gate B count no such save as tested.
+   * It completed a save to an Audiences record that proves nothing, itself or inside the function it calls: it changed
+   * nothing there (for every item of a Repeat), or what real Clay does with it is not recorded (for any item). Verify and
+   * Gate B count no such save as tested.
    */
   unprovenSave: z.string().optional(),
   /** A Repeat step's items. */
@@ -123,6 +124,8 @@ export interface Ran {
   declined?: true;
   /** A step's answer was simulated, so what the run gives rests on one. */
   simulated?: true;
+  /** The saves its steps made, as the step that calls this graph as a function tells them. */
+  saves: Save[];
 }
 
 /** Functions calling functions: deeper than this the twin stops, as a function that calls itself would never end. */
@@ -185,10 +188,30 @@ interface Outcome {
   simulated?: true;
   /** Why real Clay would fail the step that simulated Clay completes. */
   clayWouldFail?: string;
-  /** Why a save to an Audiences record changed nothing there. */
-  savedNothing?: string;
-  /** What Clay's help leaves open about a save. */
-  unrecordedSave?: string;
+  /** The saves to Audiences records it made: its own, or those inside the function it called. */
+  saves?: Save[];
+}
+/** One try of a save to an Audiences record. */
+interface Save {
+  /** Which step made it: "" for the step itself, a path of step ids for one inside a function. */
+  at: string;
+  /** Why it changed nothing there. */
+  nothing?: string;
+  /** What Clay's help leaves open about it. */
+  open?: string;
+}
+/**
+ * Why these saves prove nothing, each step's judged apart: for any try whose outcome on real Clay isn't recorded, or
+ * when no try of that step changed anything. So one blank item of a Repeat is fine, also inside a function.
+ */
+function unproven(saves: Save[]): string | undefined {
+  const why = [...new Set(saves.map((s) => s.at))].flatMap((at) => {
+    const tries = saves.filter((s) => s.at === at);
+    const open = tries.flatMap((s) => s.open ?? []);
+    const nothing = tries.flatMap((s) => s.nothing ?? []);
+    return open.length ? open : nothing.length === tries.length ? nothing : [];
+  });
+  return why.length ? [...new Set(why)].join("; ") : undefined;
 }
 /** A node ready to run for one job (and one item of a Repeat): the inputs it resolved, and how to read more. */
 interface Call {
@@ -212,7 +235,7 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
   const runs = jobs.map((job) => {
     const saved = new Map((job.saved ?? []).map((s) => [s.nodeId, s]));
     const kept = [...saved.values()].filter((s) => s.status === "completed").map((s) => [s.nodeId, s.output]);
-    return { job, saved, outputs: { ...Object.fromEntries(kept), ...job.outputs } as Record<string, unknown>, steps: new Map<string, Step>(), error: undefined as string | undefined, declined: false, simulated: new Set([...saved.values()].filter((s) => s.simulated).map((s) => s.nodeId)) };
+    return { job, saved, outputs: { ...Object.fromEntries(kept), ...job.outputs } as Record<string, unknown>, steps: new Map<string, Step>(), saves: [] as Save[], error: undefined as string | undefined, declined: false, simulated: new Set([...saved.values()].filter((s) => s.simulated).map((s) => s.nodeId)) };
   });
   type Run = (typeof runs)[number];
   /** Each run's saved steps that real Clay would not have completed, and why: one it would fail, and what follows from it. */
@@ -250,10 +273,14 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
       const step = items ? repeated(world, n, calls, mine, items) : single(world, n, calls[0]!, mine[0]!);
       const wouldFail = [...new Set(mine.flatMap((o) => o.clayWouldFail ?? []))];
       // Under ignore_errors real Clay leaves out the items it fails, and the step fails only when none is left.
-      const open = mine.flatMap((o) => o.unrecordedSave ?? []);
-      const nothing = mine.flatMap((o) => o.savedNothing ?? []);
-      if (open.length || (mine.length && nothing.length === mine.length)) step.unprovenSave = [...new Set(open.length ? open : nothing)].join("; ");
-      if (wouldFail.length && !(items && goesOn(n, mine))) step.clayWouldFail = wouldFail.join("; ");
+      const leavesOut = items !== undefined && goesOn(n, mine);
+      if (wouldFail.length && !leavesOut) step.clayWouldFail = wouldFail.join("; ");
+      // A save of an item real Clay leaves out is no proof that the save works.
+      const saves = mine.flatMap((o) => (o.saves ?? []).filter((s) => s.nothing !== undefined || s.open !== undefined || !(leavesOut && o.clayWouldFail !== undefined)));
+      const unprovenSave = unproven(saves);
+      if (unprovenSave !== undefined) step.unprovenSave = unprovenSave;
+      const inside = (what: string | undefined) => what && `inside the function: ${n.name}: ${what}`;
+      run.saves.push(...saves.map((s) => ({ at: `${n.id}/${s.at}`, nothing: inside(s.nothing), open: inside(s.open) })));
       // Inputs the source run recorded came from the same steps the node reads now.
       const { start } = run.job;
       if (start?.nodeId === n.id && start.typed) for (const id of prepare(world, n, run.outputs, start.typed).reads) reads.add(id);
@@ -286,7 +313,7 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
       } else run.outputs[n.id] = step.output;
     }
   }
-  return runs.map((r) => ({ steps: [...r.steps.values()], ...(r.error === undefined ? {} : { error: r.error }), ...(r.declined ? { declined: true as const } : {}), ...(r.simulated.size ? { simulated: true as const } : {}) }));
+  return runs.map((r) => ({ steps: [...r.steps.values()], saves: r.saves, ...(r.error === undefined ? {} : { error: r.error }), ...(r.declined ? { declined: true as const } : {}), ...(r.simulated.size ? { simulated: true as const } : {}) }));
 
   /** The node's inputs for one run: once, or once per item of a Repeat. */
   function prepare(w: World, n: Node, outputs: Record<string, unknown>, given?: Record<string, unknown>): { calls: Call[]; items?: unknown[]; reads: Set<string> } {
@@ -690,14 +717,14 @@ function audienceWrite(world: World, inputs: Fields, done: (result: unknown, not
   });
   if (onlyId) {
     const id = String(wanted[0]![1]);
-    return { unrecordedSave: unrecorded(open), ...done({ recordId: id, created: false, entityId: id }, `simulated write: it saved nothing. ${unrecorded(open)}`) };
+    return { saves: [{ at: "", open: unrecorded(open) }], ...done({ recordId: id, created: false, entityId: id }, `simulated write: it saved nothing. ${unrecorded(open)}`) };
   }
   const id = world.saveRecord(entity, match?.id ?? null, Object.fromEntries([...(match ? [] : wanted.filter(([k]) => k !== "id" && types.has(k)).map(([k, v]) => [k, kept(v)] as const)), ...values]));
   const saved = values.length ? `saved ${quote(values.map(([k]) => k))}` : "saved nothing";
   // Clay finishes such a step all the same. A field that write_if_empty found filled is a save that worked.
   const blanks = !open.length && given.every(([, v]) => blank(v)) ? `it saved nothing on ${entity} record ${id}: ${given.length ? `${quote(given.map(([k]) => k))} ${given.length > 1 ? "were" : "was"} blank, and Clay keeps what a record holds when the new value is blank` : "it names no field to save"}. Whatever reads that record later finds no trace of this step` : undefined;
   return {
-    ...(open.length ? { unrecordedSave: unrecorded(open) } : blanks ? { savedNothing: blanks } : {}),
+    saves: [{ at: "", ...(open.length ? { open: unrecorded(open) } : blanks ? { nothing: blanks } : {}) }],
     ...done({ recordId: String(id), created: !match, entityId: String(id) }, `simulated write: it ${match ? `${saved} on` : `created and ${saved} on`} ${entity} record ${id} of this simulated workspace, where later runs read it${open.length ? `. ${unrecorded(open)}` : ""}`),
   };
 }
@@ -728,13 +755,13 @@ function workflowFunction(world: World, id: string, calls: Call[], depth: number
   if ("outputSchema" in fn) return calls.map((c) => ({ output: { success: true, result: simulate(fn.outputSchema, [id, c.inputs]) }, notes: ["simulated result: the function did not run"], simulated: true as const }));
   if (depth >= MAX_DEPTH) return calls.map(() => ({ error: `functions call each other more than ${MAX_DEPTH} deep` }));
   const ran = runGraph(fn.world, calls.map((c) => ({ outputs: Object.fromEntries(fn.world.triggerIds.map((t) => [t, c.inputs])) })), undefined, depth + 1);
-  return ran.map(({ steps, error, declined, simulated }) => {
+  return ran.map(({ steps, saves, error, declined, simulated }) => {
     // The caller's step is all a reader sees of the function, so it carries what its simulated steps say of themselves,
-    // and every step real Clay would fail.
+    // every step real Clay would fail, and every save.
     const said = (s: Step, what: string | undefined) => (what ? [`inside the function: ${s.name}: ${what}`] : []);
     const inside = steps.flatMap((s) => said(s, s.simulated && !s.detail?.includes(RESTS_ON) ? s.detail : s.clayWouldFail ?? (s.detail?.includes(WOULD_FAIL) ? s.detail : undefined)));
     const wouldFail = steps.flatMap((s) => said(s, s.clayWouldFail)).join("; ");
-    const carried = wouldFail ? { clayWouldFail: wouldFail } : {};
+    const carried = { saves, ...(wouldFail ? { clayWouldFail: wouldFail } : {}) };
     if (error !== undefined) return { error: `the function failed at ${error}`, notes: inside, ...carried, ...(declined ? { declined: true as const } : {}), ...(simulated ? { simulated } : {}) };
     const outputs = Object.fromEntries(steps.map((s) => [s.nodeId, s.output]));
     const returned = steps.find((s) => s.status === "completed" && /return|output/i.test(s.nodeType));

@@ -156,8 +156,9 @@ Run and watch
       (plays × stages, inbox, gates, graph, contract, log, cost); --client: one
       client's board (its plays, what needs you, its workflows, onboarding)
   gw export <client>/<play> [--status completed] [--test-runs] [--table t_ID]
-      the play's results as deliverables/results.csv: a row per live run, a
-      column per field its [GREENWARE] result node returned
+      the play's results as deliverables/results.csv
+      (a row per live run, a column per field its [GREENWARE] result node
+      returned)
       --test-runs: every run, tests marked in a column greenware_test_run,
         as deliverables/results-with-tests.csv
   gw brief <client>/<play> --for decision-maker|crm-admin|reps [--flow]
@@ -1656,7 +1657,10 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (p.bool("test-runs")) console.log(yellow(`  ⚠ ${r.tests} test run${s(r.tests)}${r.unknown ? ` and ${r.unknown} that may be tests` : ""} in it too: greenware_test_run says which. Don't hand it to a client`));
       else if (r.tests) console.log(`  ${r.tests} test run${s(r.tests)} left out (--test-runs writes them too, marked, to results-with-tests.csv)`);
       if (p.str("table")) console.log(yellow("  ⚠ This file is for importing into Clay, not for opening: a value from a stranger can run as a formula in a spreadsheet"));
+      if (r.others.length) console.log(yellow(`  ⚠ The file is partial: it has only ${p.str("status") ?? "completed"} runs. Not in it: ${r.others.join(", ")}`));
       if (r.withoutResult) console.log(`  ${r.withoutResult} run${s(r.withoutResult)} ended before the result step, so ${r.withoutResult === 1 ? "it has" : "they have"} no row`);
+      if (r.escaped) console.log(`  ${r.escaped} cell${s(r.escaped)} that a spreadsheet could read as a formula start${r.escaped === 1 ? "s" : ""} with an apostrophe (')`);
+      if (r.kept) console.log(`  The older file wasn't as Greenware last wrote it, so it's kept: ${r.kept}`);
       if (r.missing.length) console.log(yellow(`  ⚠ deliverables/README.md names ${r.missing.join(", ")}, which no result has`));
       return 0;
     }
