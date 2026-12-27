@@ -33,7 +33,7 @@ import { type Classified, classify, isKnownCommand, subcommandsOf, suggestComman
 import { addPendingResource, addResource, dropPendingResource, type FactoryResource, loadResources, markResourceRetired, pendingResource, type ResourceKind, workflowScope } from "./resources.ts";
 import { answerShape, type CallPart, callName, callTarget, type ClayReads, isRegistered, lookFor, madeBy, recordedBefore, recordedBy, sentCall, settledAs, stillThere, unreadWords } from "./said.ts";
 import { carryOut, type Late, lateLine, notOurs } from "./answers.ts";
-import { canBeMadeBy, CLOCKS_APART_MS, confirmable, type Found, foundLine, likeliest, whyNot } from "./made-by.ts";
+import { canBeMadeBy, confirmable, type Found, foundLine, likeliest, stateOf, whyNot } from "./made-by.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, signalEventCommand } from "./triggers.ts";
 import { cachedSnapshots, type HeldTest, RUNS, testRefusal } from "../core/test-guard.ts";
 import { type DraftHold, holdDrafts, SETTLE_S } from "../core/draft-lock.ts";
@@ -2808,9 +2808,9 @@ export function checkUse(o: ClayCallOptions, pending: FactoryResource, use: stri
 
 /**
  * What Clay calls something of the registry now, for a person who is about to change it. `gone`: Clay no longer lists it.
- * `unread`: it can't be read, with the reason. Lists are read once each (`lists`).
+ * `unread`: it can't be read, with the reason. `state`: whether it runs or shows, when Clay says. Lists are read once each (`lists`).
  */
-export function nameNow(clay: ClayReads, r: FactoryResource, lists: Map<string, Record<string, unknown>[] | null>): { name: string } | { gone: true } | { unread: string } {
+export function nameNow(clay: ClayReads, r: FactoryResource, lists: Map<string, Record<string, unknown>[] | null>): { name: string; state?: string } | { gone: true } | { unread: string } {
   // Clay lists neither of these two by itself: a function is a workflow, and a group is in its workflow's draft.
   const alone = r.kind === "function" ? clay.json(["workflows", "get", r.id]) : r.kind === "node-group" && r.workflowId
     ? (clay.json(["workflows", "graph", "get", r.workflowId]) as { summary?: { nodeGroups?: { id?: string }[] } } | undefined)?.summary?.nodeGroups?.find((x) => x?.id === r.id) : undefined;
@@ -2822,7 +2822,7 @@ export function nameNow(clay: ClayReads, r: FactoryResource, lists: Map<string, 
   const rows = lists.get(key);
   if (!rows) return { unread: clay.refused?.() ?? `\`clay ${classify(list).path.join(" ")}\` didn't answer with a complete list` };
   const row = rows.find((x) => x?.id === r.id);
-  return !row ? { gone: true } : typeof row.name === "string" ? { name: row.name } : { name: "without a name" };
+  return !row ? { gone: true } : { name: typeof row.name === "string" ? row.name : "without a name", state: stateOf(row) };
 }
 
 /**
@@ -2864,7 +2864,7 @@ export function lookAtPending(o: ClayCallOptions, pending: FactoryResource): Rea
   for (const row of found) {
     const j = canBeMadeBy({ kind: pending.kind, row, since, until, read });
     if ("unread" in j) return { state: "unreadable", reason: j.unread };
-    if (!j.found.why && Date.parse(j.found.createdAt!) <= refused.until + CLOCKS_APART_MS) j.found.why = "may be said not ours";
+    if (!j.found.why && refused.may(j.found.createdAt)) j.found.why = "may be said not ours";
     (j.found.why === "older" ? older : could).push(j.found);
   }
   const [first, ...more] = likeliest(could);

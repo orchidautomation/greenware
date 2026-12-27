@@ -749,6 +749,20 @@ export function doctorGroup(name: string): (typeof DOCTOR_GROUPS)[number] {
   return "tools";
 }
 
+/** Everything `gw doctor --fix` may do (src/cli/main.ts), in its order. It is one command, so a check that names it says all of it first. */
+export const FIX_DOES = [
+  "installs the pinned Clay CLI, in ~/.greenware",
+  "takes the clay command an older Greenware put on your PATH away again (one you installed yourself stays)",
+  "refreshes the Clay catalog and Clay's official skills",
+  "trusts the factory folder in Claude Code, when stages run in Herdr (backs up ~/.claude.json)",
+  "deletes stage settings files a killed run left behind",
+  "takes the retired agents.mcpStages out of factory.yaml (backs it up)",
+  "makes a new signing secret when the one there can't be read and signed nothing (keeps the old file)",
+  "adds missing lines at the end of the factory's .gitignore",
+  "takes private data out of the event logs git tracks (events.jsonl; every event stays)",
+  "collects a client's workspace.json again from Clay when it can't be used",
+];
+
 /**
  * Every check, grouped (tools, Clay, Herdr, factory, clients), after a one-line verdict. A pass is one line; a
  * problem (✗, red) or a note (·) wraps its whole detail under the row, and every problem ends with its `next:`.
@@ -791,6 +805,10 @@ export function printDoctor(checks: Check[]): number {
       console.log(pad + (c.ok === false ? nextLine(fix[0]!.slice(lead.length)) : dim(fix[0]!)));
       for (const l of fix.slice(1)) console.log(pad + (c.ok === false ? l : dim(l)));
     }
+  }
+  if (checks.some((c) => c.ok !== true && /\bgw doctor --fix\b/.test(`${c.fix ?? ""} ${c.detail}`))) {
+    console.log(`\n${bold("What gw doctor --fix does")}, all in one go, each only where it's needed:`);
+    for (const x of FIX_DOES) for (const l of wrapHanging(x, width - 4).map((line, i) => `  ${i ? " " : "·"} ${line}`)) console.log(dim(l));
   }
   if (failed.length) {
     const command = failed.map((c) => fixCommand(c.fix)).find((x) => x !== null);

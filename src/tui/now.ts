@@ -10,7 +10,7 @@ import { loadClient } from "../core/factory.ts";
 import { heldFor, heldPlay, isHeld, settleLines } from "../core/hold.ts";
 import { type InboxItem, listInbox } from "../core/inbox.ts";
 import { inspectRun, unrun } from "../core/lease.ts";
-import { nextStep } from "../core/next.ts";
+import { nextStep, publishNeeds } from "../core/next.ts";
 import { gateACommand, type GateReview, type OpenedReview, tryReview } from "../core/gates.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { pendingWait } from "../core/wait-out.ts";
@@ -92,8 +92,9 @@ function working(f: Factory, play: PlayState, now: number): DetailLine[] {
   const title = stageDef(play.stage, play.deliverable).title;
   const started = [...readEvents(f, play)].reverse().find((e) => e.type === "stage.started" && e.stage === play.stage);
   const attempt = started ? Number((started.data as { attempt?: number }).attempt ?? 1) : null;
+  const needs = play.status === "ready" ? publishNeeds(f, play) : null;
   const lines: DetailLine[] = [
-    { text: `${play.status === "running" ? `◐ ${title} is running.` : (pendingWait(play) && play.statusMessage) || `${title} is next.`}${play.attention || (pendingWait(play) && play.statusMessage) ? "" : " Nothing needed from you."}`, tone: "work" },
+    needs ? { text: `${title} waits for you: ${needs}`, tone: "warn" } : { text: `${play.status === "running" ? `◐ ${title} is running.` : (pendingWait(play) && play.statusMessage) || `${title} is next.`}${play.attention || (pendingWait(play) && play.statusMessage) ? "" : " Nothing needed from you."}`, tone: "work" },
   ];
   if (play.status === "running" && started) lines.push({ text: `${title} · ${ago(now - Date.parse(started.ts))} so far${attempt && attempt > 1 ? ` · attempt ${attempt}` : ""}`, tone: "dim" });
   if (play.attention) lines.push({ text: `! ${play.attention}`, tone: "warn" });
@@ -103,7 +104,7 @@ function working(f: Factory, play: PlayState, now: number): DetailLine[] {
   }
   const activity = recentActivity(f, play, now);
   if (activity.length) lines.push({ text: "" }, ...activity);
-  if (play.attention) lines.push({ text: "" }, ...nextLines(f, play));
+  if (play.attention || needs) lines.push({ text: "" }, ...nextLines(f, play));
   return lines;
 }
 
