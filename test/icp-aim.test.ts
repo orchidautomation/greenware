@@ -100,7 +100,7 @@ test("a search is read from its query, and only as far as gw can follow it", () 
   expect(search('company.employee_count between 51 and 2000 and company.country = "US" and company.industry = "Construction" and title contains "Germany"', "people")).toEqual(INSIDE);
   expect(search('employee_count between 51 and 5000 and (country = "US" or country = "Germany") and industry in ("Construction")').departs).toEqual(["it aims at 51–5,000 employees, and at Germany"]);
   for (const country of [
-    'not (country = "US")', 'not country = "US"', 'country not in ("US")', 'country != "US"', 'people.any(country = "US")', 'parent.country = "US"', '(country = "US" or is_customer = true)', 'country contains "US"',
+    'not (country = "US")', 'not country = "US"', 'country not in ("US")', 'country not_in ("US")', 'country != "US"', 'people.any(country = "US")', 'parent.country = "US"', '(country = "US" or is_customer = true)', 'country contains "US"',
     'country = "US" xor country = "Germany"', 'country = lower("US")', 'country in ("US", other)', 'country is_not_null',
   ]) expect([country, search(`${SIZED} and ${country}`)]).toEqual([country, open("search.json", "countries")]);
   // Where it loses its way in the query, nothing in it is sure.

@@ -594,6 +594,14 @@ gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen 
 | `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands. A second one is taken only when Clay shows nothing that a call recorded as `happened` made, or several it could have made. The same answer again succeeds and changes nothing |
 | `is for a person who has checked Clay` (exit 2) | `GW_STAGE` or `GW_STAGE_PROOF` is set. Stage agents never answer: run it from your own shell |
 
+### "Internal server error" from Clay on a count or a read
+
+Clay breaks now and then when several reads go out together, most of all on counts over hundreds of thousands of people, and answers the same one when it is asked alone. So gw sends at most two counts of a whole group at once, and asks a read that broke again, by itself, up to three times with a few seconds in between. When you still see the error, Clay broke on every try. The count is then unknown, never 0: gw says it couldn't count. Wait a few minutes and run the command again.
+
+### `argument_too_long`: "the value of `--filter` is 4.2 MB, and this computer passes a program at most 128 KB in one argument"
+
+Nothing was sent to Clay (exit 77). A saved audience can hold thousands of record ids, so its filter, or several filters put together, can be larger than Linux passes to a program in one piece. macOS allows more. Ask for less at once: count a saved audience by `--audience-id` instead of by its filter, or name fewer record ids. Simulated Clay refuses the same call.
+
 ### `workspace_unpinned`
 
 The client has no `clayWorkspaceId`, so only reads are allowed. Run `gw client login <id>`.
@@ -1156,6 +1164,14 @@ These never stop a plan. Each is one line about the plan's lookups and messages:
 - **`May not work, and Build will show it: …`**: something that looks wrong but may be right, such as an owner ID that comes from a value named `owner_email`, a Slack message with no `recipientType`, or a query that can find nothing, such as one with `LIMIT 0` or two date limits that may leave no day. Inside `NOT IN (SELECT …)`, such limits leave nothing out, so customers stay on the list. Build doesn't show that, and the line starts with `May not work:` alone. It names another way to write the dates only when that surely means the same.
 - **`Simulated Clay can't answer …`**: only on simulated Clay. Salesforce takes the query, but Build here can't test it and will stop. Reject to Plan for another form, or run the play on live Clay. A play on live Clay never shows this.
 
+### Plan fails: 'Clay refuses "industry not in (…)"'
+
+```txt
+prereqs.json "[GREENWARE] prospects": Clay refuses "industry not in (…)". Write industry not_in (…), or not (industry in (…))
+```
+
+Clay's search language has no `not` after a field. Live and simulated Clay both answer `Search DSL parse error: Expected comparison operator but got NOT (at line 1, col 37)`. The same goes for a field name in quotes (`"industry" not in ("x")`). The message has the spelling that works, and the stage tries once more with it. If you typed the query yourself, change it the same way. A Salesforce query (`Id NOT IN (SELECT …)`) is another language, where `NOT IN` is right.
+
 ### Plan fails on `neededBy`
 
 `neededBy` is one of `gate_a`, `build`, `verify`, `gate_b`, `launch` or `after_launch`. Leave it out for `launch` (before go-live), which is right for nearly everything. `after_launch` is for what can only be done once the workflow is live, like resuming its signal, and is the only one that doesn't hold the publish. `build` needs a `reason`, below.
@@ -1444,7 +1460,7 @@ next: gw show acme/lookalikes-01   # Gate A needs a replan: see why, then reject
 Gate A can't be approved: it fails today's checks, so only a replan fixes it. It was planned under
 gw 0.16.2; this is 0.17.0.
   - prereqs.json: triggers is missing; list every trigger this plan builds as …
-replan: gw reject acme/lookalikes-01 --gate A --to plan --comment "<your rulings for the replan>"
+replan: gw reject acme/lookalikes-01 --gate A --to plan --comment '<your rulings for the replan>'
 ```
 
 Run that command. `--to plan` reruns Plan, which writes the plan again under this `gw` and stops at Gate A for you; when a Spec check fails (a contract problem) the command says `--to spec` instead. If you'd already decided anything about the plan (rulings on the planner's questions, a limit), put it in `--comment` so the replan keeps it. `gw retry` doesn't apply: a play waiting at a gate moves only on your decision.
@@ -1461,7 +1477,7 @@ The play was planned before Greenware 0.15.0, whose Plan wrote `golive.md` as no
 $ gw retry acme/lookalikes-01
 ✓ Retrying acme/lookalikes-01 at Verify
 acme/lookalikes-01 is blocked at Verify: golive.md can't be applied as written
-next: gw reopen acme/lookalikes-01 --gate A --comment "rewrite golive.md as edits"
+next: gw reopen acme/lookalikes-01 --gate A --comment 'rewrite golive.md as edits'
 ```
 
 `gw show` prints the whole message under `detail:`: which line is not an edit (`golive.md line 3 has an arrow but is not an edit ("- Run mode: test → production")`), the shape an edit takes, "No stage ran.", and the same command.
@@ -1489,7 +1505,7 @@ You have nothing to do while Plan retries. If a play planned on an older Greenwa
 A check of the run mode keeps a step that writes or sends off, and nothing opens it at go-live. The workflow would run and that step never would. Greenware reads this from the draft in Clay, whatever `golive.md` says. Build is told first and tries once more, so you only meet this on a play an older Greenware built. Approving Gate B is refused, and a play that an older Greenware already took past Gate B stops at Publish:
 
 ```text
-Publish: "Create AE task" writes or sends, and would stay off after go-live: run_mode is "test" and "Mode gate" asks for "live", and golive.md doesn't change that. gw published nothing now. Clay shows no version live. Have it planned again: gw reopen acme/lookalikes-01 --gate A --comment "set the run mode to live at go-live in the step the live-run checks read it from, and have each of them ask for live"
+Publish: "Create AE task" writes or sends, and would stay off after go-live: run_mode is "test" and "Mode gate" asks for "live", and golive.md doesn't change that. gw published nothing now. Clay shows no version live. Have it planned again: gw reopen acme/lookalikes-01 --gate A --comment 'set the run mode to live at go-live in the step the live-run checks read it from, and have each of them ask for live'
 ```
 
 Run the command it ends with. Plan and Build then have one run mode that `golive.md` sets to `live` and that every live-run check reads, and you approve again.
@@ -1704,7 +1720,7 @@ These messages have a fix or a reason worth knowing:
 - **`MALFORMED_QUERY: … Salesforce refuses this query, or never matches it`** (or `INVALID_FIELD`, `INVALID_TYPE`, `INVALID_QUERY_FILTER_OPERATOR`, `NUMBER_OUTSIDE_VALID_RANGE`): the query is wrong on real Clay too. Use the form after `Instead:`. `the query is empty` or `the query starts with …, where SELECT belongs` means the step was sent no query, or one with quotes or other text around it.
 - **`email is given {"value":"…"}, an object, where hubspot-find-owner takes one value`** (or another input, or a list of objects): the step is bound to a whole record. Bind the field inside it.
 - **`onNodeFailure continue_empty does not go past this`**: the workflow continues past failed steps, but Clay still fails the run for missing inputs, credits, account problems, misconfigured steps and its own errors. Fix the step it names. A failed lookup should stop the run: read as "not found", it creates duplicate leads and tasks.
-- **`Simulated Clay does not model a negative condition on a blank value: "loss_reason" is blank on some records, …`**: nobody has recorded whether Clay counts a blank as different from a value, and here it changes the answer. Say which you mean. In a query, `(loss_reason is_null or loss_reason != "Company closed down")` keeps the blanks and `(loss_reason is_not_null and loss_reason != "Company closed down")` leaves them out, inside the same `exists(…)` for a deal field. In a saved filter, put `Empty` beside the condition in an `Or` group, or `NotEmpty` beside it in the `And` group.
+- **`Simulated Clay does not model a negative condition on a blank value: "loss_reason" is blank on some records, …`**: Clay counts a blank text field under a query's `!=`, `not_in (…)` and `not (… in (…))`. For anything else (a dropdown, a number, `contains`, a saved filter's `NotEqual`) nobody has recorded it, and here it changes the answer. Say which you mean. In a query, `(loss_reason is_null or not loss_reason contains "closed")` keeps the blanks and `(loss_reason is_not_null and not loss_reason contains "closed")` leaves them out, inside the same `exists(…)` for a deal field. In a saved filter, put `Empty` beside the condition in an `Or` group, or `NotEmpty` beside it in the `And` group.
 - **`Simulated Clay does not model comparing the number field "employees" with "100". Drop the quotes: 100`**: the value isn't of the field's type, and Clay's answer to that isn't recorded. The message says how to write it, for dates and yes/no fields too.
 - **Either of these, or another `Simulated Clay does not model …`, from `audiences create` or `update`**: the filter could be saved, but no later count of it could be answered, so it is refused before Gate A. Change the filter as the message says.
 - **`Simulated Clay does not model running Python code: no working python3 on this machine`**: install Python 3 so code steps can run. Until then, treat what that step returns as unknown.
@@ -2581,7 +2597,7 @@ gw: Gate A has something to show you before you say yes, so nothing was approved
 Approving also accepts:
   no gold data: A2: provide gold/closed_won.csv …. Verify can't prove it, and Gate B asks you for a reason
 If all of that is right, this says yes to each: gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
-To change the plan instead: gw reject acme/lookalikes-01 --gate A --comment "<what to change>"
+To change the plan instead: gw reject acme/lookalikes-01 --gate A --comment '<what to change>'
 ```
 
 You approved without the hash of a review, and a yes covers something: a client decision the play was planned without, missing gold data, a risk, more new fields than the limit, an empty audience, an answer the plan says you settled, or what you had allowed before the plan went back by itself. Read the lines, then run the command. In a script, give your own reason for missing gold data with `--waive-gold '<reason>'`; the other lines need a person who has read them.
@@ -2603,7 +2619,7 @@ gw: Gate A needs your yes to 2 more things, so nothing was approved. Approving s
 - crm.hubspot: Build stops until you do this: Connect HubSpot in Clay, so Build can write to it
 - source:t_abc123: the workflow reads this table's rows
 If all of that is right, this says yes to each: gw approve acme/crm --gate A --ack-todo crm.hubspot --allow-table source:t_abc123 --expect 4bdb7d13…
-To change the plan instead: gw reject acme/crm --gate A --comment "<what to change>"
+To change the plan instead: gw reject acme/crm --gate A --comment '<what to change>'
 ```
 
 A yes to the plan isn't a yes to these, so each has a flag of its own: a to-do that stops Build, a table, a new field that duplicates one of the client's, a saved audience the approval would change. Nothing was approved or created. Read each line, then run the command: it keeps the comment you typed. `gw show` ends with the same command before you approve ([one list and one command](/guides/running-plays#one-list-and-one-command)). When a decision is open too, one message names both and its one command settles both.
@@ -3338,7 +3354,7 @@ The plan cuts by part of a field meaning a person approved, or counts a value th
 
 The [client sheet](/guides/onboarding#4-read-the-client-sheet-and-approve-it) asks which of yes and no a field's meaning is, because its counts disagree with yes: "OK to contact" is yes for nearly everybody, so yes can't well mean "do not contact". gw doesn't guess here. Look at the field in the CRM, then put the number in the command it prints, `--correct 'fields.do_not_contact_value=2'`, or type it in `gw start`. If the field is about something else, correct which field it is: `--correct 'fields.do_not_contact=<the right field, or none>'`.
 
-`Not kept: fields.customer_value=No means a current customer` means that a correction in the same command changed the counts under the question. Read the new page, and answer again if it still asks.
+`Not kept: fields.customer_value=No, or not filled in, means a current customer` means that a correction in the same command changed the counts under the question. Read the new page, and answer again if it still asks.
 
 ### "couldn't read it: acme's Clay login has expired"
 
@@ -3380,8 +3396,9 @@ Only a [few exact shapes](/guides/onboarding#what-a-play-does-with-a-field-meani
 - `… decides who is left out, and everyone else still gets in`: a list the play leaves out stops early (`limit 10`) or asks for more than the approved values (`region = "EMEA"`, beside the values or anywhere else in the cut). Have the plan take that out.
 - `keeps nobody out, because its conditions never hold together`: the list is empty whatever the client's records say (`region = "EMEA" and not region = "EMEA"`). Have the plan write the cut again.
 - `and nobody has confirmed whether yes or no means "do not contact"`, or `which of its values mean …`: the client's map names this field, and nobody has approved what it means, so gw doesn't say who gets in. Open the page with `gw client sheet <client>` and approve the line `fields.do_not_contact_value`, with `--correct 'fields.do_not_contact_value=no'` if it is the other way round, or `--correct 'fields.do_not_contact_value="1"'` for a code. Then start the play again.
-- `takes people whose "Opted Out" is no, and blank ones if Clay counts them`: Clay doesn't document whether a blank counts as a no.
-- `leaves values out by "Email Preference", blank for 4,000 of 4,935 people: Greenware doesn't know whether Clay lets a blank through`: compare the audience's count with what you expect before you approve.
+- `takes people whose "Opted Out" is no, or not filled in`: Clay's search answers a stored no and an empty field alike.
+- `asks with … whether a yes/no field is filled in, which Clay can't tell`: `is_null` on a yes/no field counts everybody who isn't a yes, and `is_not_null` only the yes, so a play can't leave the empty ones out or show them apart. Have the plan write `= true` for the yes and `!= true` for everybody else.
+- `leaves values out by "Email Preference", blank for 4,000 of 4,935 people: Clay lets the blank ones through on a text field, and gw hasn't checked a dropdown one`: the people whose field is empty are in the audience. If they shouldn't be, have the plan add `is_not_null`.
 - `lets in every value of "DNC Code" that gw didn't read`: the field holds numbers, or more values than gw reads, so a new code that means the same wouldn't be noticed.
 
 Approve if the cut is right, or `gw reject … --gate A --comment '…'` with what it should say.

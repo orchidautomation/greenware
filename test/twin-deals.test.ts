@@ -109,8 +109,7 @@ test("what is not recorded stays twin_unsupported", () => {
     byQuery("opportunities.count(is_won = true) >= 2"),
     byQuery('opportunities.exists(close_date >= "2026-11-01")'),
     byQuery("opportunities.exists(close_date >= today() - interval 2 month)"),
-    byQuery(`opportunities.exists(owner_id != "${OWNER_ID}")`),
-    byQuery(`opportunities.exists(not owner_id = "${OWNER_ID}")`),
+    byQuery(`opportunities.exists(not owner_id contains "${OWNER_ID}")`),
     byQuery('opportunities.exists(amount > "20000")'),
     clay("audiences", "records", "search-count", "--query", "count from people where opportunities.exists(is_won = true)"),
     clay("audiences", "records", "search-ids", "--query", "select from opportunities where is_won = true order by amount desc"),
@@ -120,6 +119,11 @@ test("what is not recorded stays twin_unsupported", () => {
     byFilter(all("And", deal("owner_id", "NotEqual", OWNER_ID))),
   ];
   expect(refused.map((r) => [r.code, r.error?.code])).toEqual(refused.map(() => [80, "twin_unsupported"]));
+});
+
+test("a deal whose text field is blank is one of the others: Clay counts it under != and under not", () => {
+  // Northwind's rejected deal has no owner; both won deals have this one.
+  for (const inside of [`owner_id != "${OWNER_ID}"`, `not owner_id = "${OWNER_ID}"`, `owner_id not_in ("${OWNER_ID}")`, `not (owner_id in ("${OWNER_ID}"))`]) expect([inside, byQuery(`opportunities.exists(${inside})`).json.data]).toEqual([inside, [101]]);
 });
 
 test("a search, filter or saved audience on a field the workspace doesn't have is refused by name, never counted", () => {
