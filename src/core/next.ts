@@ -10,6 +10,7 @@ import { oneLine } from "./reasons.ts";
 import { isNumberName } from "./open-decisions.ts";
 import { SETUP_USES_IT } from "../clay/answers.ts";
 import { neverOnCommand } from "./gate-steps.ts";
+import { hasApprovedCopy } from "./approved-files.ts";
 import { backToGateA, gateAArtifactProblem, gateApprovalProblem, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, listedAfterGateA, loadApproval, NEEDS_RULING, openDecisions, pendingRulings, publishSent } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, hadGateA, replanSummary } from "./gate-replan.ts";
@@ -715,7 +716,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
             action: "retry",
             command: `gw retry ${ref}`,
             needsHuman: true,
-            reason: `the play is already published, but its spec, contract or plan (${GATE_A_FILES.join(", ")}, prereqs.json) is no longer what Gate A approved, or can't be read: restore the changed file from git, then retry`,
+            reason: `the play is already published, but its spec, contract or plan (${GATE_A_FILES.join(", ")}, prereqs.json) is no longer what Gate A approved, or can't be read: ${hasApprovedCopy(playDir(f, play)) ? "retrying puts back the copy kept when Gate A was approved; if it stops here again, restore the changed file from git or a backup first" : "restore the changed file from git, then retry"}`,
           };
         }
         return {
