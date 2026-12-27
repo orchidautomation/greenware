@@ -16,8 +16,8 @@ import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
-import { planApplies, planDescribesData, planSuppressionLists } from "./validate.ts";
-import type { Applied } from "./audience-exclusions.ts";
+import { planDescribesData, planSuppressionLists } from "./validate.ts";
+import { planLeavesOut } from "./leaves-out.ts";
 import { repsGraphErrors } from "./play-reps.ts";
 import { planSuppressionHashes } from "./suppression.ts";
 import { type LedgerCall, readLedger, resolveCallCommand } from "./ledger.ts";
@@ -28,7 +28,7 @@ import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
 import { builtGraph, deltaExample, deltaReasons, describeDifference, differenceLine, draftTriggerId, graphDifferences, pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePathNode, uncoveredDifferences } from "./plan-graph.ts";
-import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, type Prereqs, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
+import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { rowlessCheck } from "./trigger-plan.ts";
@@ -834,35 +834,6 @@ export { planEstimate } from "./credits.ts";
 export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): string | null {
   const over = gate === "B" ? costCapWarnings(f, ref) : [];
   return over.length ? `Warning: over a cost cap. ${over.join("; ")}. It doesn't stop the play: approve it as it is, or reject for a cheaper design.` : null;
-}
-
-/** Whom a play leaves out, by its plan and prereqs.json as they are now. */
-export function planLeavesOut(f: Factory, play: PlayRef): Applied {
-  const dir = playDir(f, play);
-  let prereqs: Prereqs | null = null;
-  try {
-    prereqs = loadPrereqs(dir);
-  } catch {
-    // Gate A's own check names what is wrong with the file.
-  }
-  return planApplies(dir, readWorkspaceFacts(join(clientDir(f, play.client), "workspace.json")), prereqs);
-}
-
-const LeavesOut = z.object({
-  filters: z.array(z.object({ entityType: z.string(), filter: z.unknown(), id: z.string().optional() })),
-  lists: z.array(z.string()),
-  source: z.string().optional(),
-  leftIn: z.array(z.object({ entry: z.string(), why: z.string() })),
-});
-/** The same of what Publish turned on, with a reused audience as Clay has it now. Null for a play published before that was recorded. */
-export function publishedApplies(dir: string, facts: ReturnType<typeof readWorkspaceFacts>): Applied | null {
-  let was: z.infer<typeof LeavesOut>;
-  try {
-    was = LeavesOut.parse((JSON.parse(readFileSync(join(dir, "published.json"), "utf8")) as { leavesOut?: unknown }).leavesOut);
-  } catch {
-    return null;
-  }
-  return { ...was, filters: was.filters.map((x) => ({ ...x, filter: (x.id && facts?.audiences[x.entityType]?.find((a) => a.id === x.id)?.filter) || x.filter })) };
 }
 
 /**

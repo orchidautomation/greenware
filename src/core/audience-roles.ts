@@ -10,7 +10,7 @@ import { conceptAliases } from "./fields.ts";
 import { canonical } from "./integrity.ts";
 import { saysOptOut, spaced } from "./opt-out-words.ts";
 import { oneLine } from "./reasons.ts";
-import { type AudienceMap, type AudienceMapEntry, AudienceMapSchema, type WorkspaceAudience } from "./schemas.ts";
+import { type AudienceMap, type AudienceMapEntry, AudienceMapSchema, type RefusedCut, type WorkspaceAudience } from "./schemas.ts";
 import { normalizeFilterForComparison } from "./workspace.ts";
 
 export const ROLES = ["customers", "open_deals", "recent_wins", "lost_deals", "fits_profile", "never_contact", "contacted_recently"] as const;
@@ -100,6 +100,14 @@ export function covers(filters: readonly unknown[], filter: unknown): boolean {
   const parts = disjuncts(filter).map(conjuncts);
   return parts.length > 0 && parts.every((d) => d.length > 0 && wide.some((c) => c.every((w) => d.some((x) => implies(x, w)))));
 }
+
+/** Conditions that stand together, by their keys. */
+export const cutKeys = (cut: unknown): string[] => [...new Set(conjuncts(cut).map(filterKey))];
+/** Whether Clay refuses a filter: one set of conditions in it that Clay refuses is enough. */
+export const refuses = (refused: readonly RefusedCut[] | undefined, entityType: string, filter: unknown): boolean => {
+  const bad = (refused ?? []).filter((r) => r.entityType === entityType);
+  return bad.length > 0 && disjuncts(filter).map(cutKeys).some((mine) => bad.some((r) => r.all.every((k) => mine.includes(k))));
+};
 
 /** Whether a field or an audience is named for people who must not be contacted: surely, or likely. */
 export const optOutName = (name: string): "yes" | "likely" | null => {

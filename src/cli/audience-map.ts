@@ -1,7 +1,7 @@
 /** `gw client audience map`: what each audience a play needs is, for one client, and a person's yes to it (ORCHID-746). */
 import { NONE, quoted } from "../core/audience-exclusions.ts";
 import { acceptCommand, type AudienceMapInputs, audienceMapPart, fieldValues, INPUTS, loadAudienceMap, OPT_OUTS_UNREAD } from "../core/audience-map.ts";
-import { settledSays, unshownFields } from "../core/audience-opt-outs.ts";
+import { optOutLost, settledSays, unshownFields } from "../core/audience-opt-outs.ts";
 import type { SheetFact } from "../core/client-facts.ts";
 import { shellArg } from "../core/printable.ts";
 import { type Factory, loadClient } from "../core/factory.ts";
@@ -110,11 +110,10 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   unread = unread.length ? unread : (map?.unread ?? []);
   // Whoever is left out since the last look, a play that is already sending doesn't know of.
   const behind = playsWithoutOptOuts(f, clientId);
-  for (const x of behindSays(behind)) notes.push(`${x}${PAUSES && x.startsWith("Published") ? " To stop one now:" : ""}`);
   const waiting = (map?.examples ?? []).filter((x) => x.correction && !x.correction.filed);
   for (const key of new Set(waiting.map((x) => x.correction!.standard))) notes.push(`${waiting.filter((x) => x.correction!.standard === key).map((x) => x.name).join(", ")}: kept here until ${clientId} has the standard ${key}, whose golden records it belongs to.`);
   if (a.json) {
-    emit({ client: clientId, ...(section ?? { id: part.id, facts: [] }), setAside: map?.setAside ?? [], unread, stillSending: behind.published, pastGateA: behind.pastGateA });
+    emit({ client: clientId, ...(section ?? { id: part.id, facts: [] }), setAside: map?.setAside ?? [], unread, stillSending: behind.published, pastGateA: behind.pastGateA, refusedFilter: behind.refused, onlyTodaysValues: behind.today });
     return section ? 0 : 1;
   }
   const say = (text: string, paint: (s: string) => string = (s) => s) => wrapHanging(text, width).forEach((l) => console.log(paint(l)));
@@ -123,6 +122,12 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
     console.log(nextCommand(`gw client login ${clientId}`));
     return 1;
   }
+  const sayPlays = () => {
+    for (const x of behindSays(behind)) say(x, yellow);
+    if (PAUSES && behind.published.length) say("To stop a published one now:");
+    if (PAUSES) for (const ref of behind.published) console.log(dim(`  gw pause ${ref}`));
+  };
+  const lost = map?.optOuts ? optOutLost(map.optOuts) : null;
   const asked = section.facts.filter((x) => x.ask);
   const gaps = section.facts.filter((x) => x.state === "gap" && !x.ask).length;
   // The lines under the first one about opt-outs have nothing of their own to say yes to.
@@ -138,14 +143,14 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
     const entity = x.key === "never_contact.people" ? "people" : x.key === "never_contact.companies" ? "companies" : null;
     const lists = entity && map?.optOuts ? unshownFields(map.optOuts, entity).map(([line, field]): [string, string] => [line, `gw client audience map ${clientId} --values ${shellArg(field)}`]) : [];
     for (const l of factLines(x, width, a.details, lists)) console.log(l);
+    // Right under who is no longer left out: the plays that concerns.
+    if (lost && x.key === "never_contact") sayPlays();
   }
   console.log("");
   // What opt-outs couldn't be read from has a line on the map.
   for (const u of unread.filter((x) => !x.startsWith(OPT_OUTS_UNREAD))) say(u.startsWith("Clay can't be reached") ? `! ${u}: this is the map as it was last read.` : `! Couldn't tell ${u}`, yellow);
-  for (const x of notes) {
-    say(x);
-    if (PAUSES && x.startsWith("Published and still")) for (const ref of behind.published) console.log(dim(`  gw pause ${ref}`));
-  }
+  if (!lost) sayPlays();
+  for (const x of notes) say(x);
   if (yes) say(yes.says);
   // More than half left out is never recommended, so it takes an answer of its own.
   const own = asked.find((x) => !x.ask!.recommended);

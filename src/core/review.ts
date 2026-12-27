@@ -12,7 +12,7 @@ import { type AudienceMap, AuditRecord, Contract, type PlayState, Verification }
 import { type Debt, howMany, notApplied, titleOf } from "./audience-exclusions.ts";
 import { exclusionOf } from "./audience-roles.ts";
 import { audienceMapNotes, audienceMapWarnings, loadAudienceMap, readAt } from "./audience-map.ts";
-import { standing, todayOnlySays } from "./audience-opt-outs.ts";
+import { neverKey, optOutLost, optOutUnchecked, standing, todayOnlySays, usesRefused } from "./audience-opt-outs.ts";
 import { overlapLines } from "./overlap.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
@@ -43,7 +43,7 @@ import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
-import { planLeavesOut, publishedApplies } from "./checks.ts";
+import { planLeavesOut, publishedApplies, savedNow } from "./leaves-out.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { leftSinceBuild, nothingHandedOff, nothingReachedARep, someHeld, repsChangedLine, repsGateLines, trustsListLine } from "./play-reps.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
@@ -339,54 +339,91 @@ function queryLines(f: Factory, play: PlayState): { answered: ReviewLine[]; rest
 
 /** Each exclusion the client's map knows and this plan doesn't apply, from the map and the plan as they are now, with how many that is. */
 function notLeftOut(f: Factory, play: PlayState, map: AudienceMap, gate: "A" | "B"): string[] {
-  return debts(f, play, map).map((d) =>
-    d.why ? `this play may reach ${howMany(d)} in ${titleOf(d.entry)}; the plan says why: ${d.why}` : `this plan doesn't leave out ${titleOf(d.entry)}: ${howMany(d)}. To leave them out: gw reject ${play.client}/${play.id} --gate ${gate} --to plan --comment "leave out ${d.entry.key}"`,
-  );
+  if (!existsSync(join(playDir(f, play), "plan.md"))) return [];
+  const applied = planLeavesOut(f, play, savedNow(f, play.client, map));
+  const again = (d: { key: string }) => `gw reject ${play.client}/${play.id} --gate ${gate} --to plan --comment "leave out ${d.key}"`;
+  const debts = notApplied(map, applied);
+  const refused = usesRefused(map.optOuts, applied);
+  return [
+    ...(refused ? [`Clay refuses a filter this plan leaves people out by, so it leaves nobody out by it. To plan it again without: ${again({ key: "never_contact" })}`] : []),
+    ...debts.map((d) =>
+      d.why ? `this play may reach ${howMany(d)} in ${titleOf(d.entry)}; the plan says why: ${d.why}`
+      : d.today ? `this plan leaves out only the values ${d.today.join(" and ")} has today, so whoever gets one added later is contacted. To leave them out too: ${again(d.entry)}`
+      : `this plan doesn't leave out ${titleOf(d.entry)}: ${howMany(d)}. To leave them out: ${again(d.entry)}`,
+    ),
+  ];
 }
-/** Who the plan leaves in, as `plan.md` and `prereqs.json` are now. */
-const debts = (f: Factory, play: PlayState, map: AudienceMap): Debt[] => (existsSync(join(playDir(f, play), "plan.md")) ? notApplied(map, planLeavesOut(f, play)) : []);
 /**
- * The client's plays that don't leave out everybody a person agreed has opted out, and don't say why: `published` ones go on
- * sending, by what was published and not by a plan that was written since; `pastGateA` ones were approved with such a plan.
+ * The client's plays past Gate A that may reach somebody a person agreed has opted out, and don't say why. A published one goes
+ * on sending by what was published, whatever plan was written since. `refused`: those of them whose filter Clay refuses now.
+ * `today`: those that miss nobody yet, but leave out only the values a dropdown had when they were planned.
  */
-export function playsWithoutOptOuts(f: Factory, clientId: string): { published: string[]; pastGateA: string[] } {
+export interface PlaysBehind {
+  published: string[];
+  pastGateA: string[];
+  refused: string[];
+  today: string[];
+}
+export function playsWithoutOptOuts(f: Factory, clientId: string): PlaysBehind {
   const map = loadAudienceMap(f, clientId);
-  const found: { published: string[]; pastGateA: string[] } = { published: [], pastGateA: [] };
+  const found: PlaysBehind = { published: [], pastGateA: [], refused: [], today: [] };
   if (!map) return found;
-  const facts = readWorkspaceFacts(join(clientDir(f, clientId), "workspace.json"));
-  const misses = (of: Debt[]) => of.some((d) => !d.why && d.entry.state === "confirmed" && exclusionOf(d.entry.key) === "never_contact");
+  const saved = savedNow(f, clientId, map);
   for (const p of listPlays(f, clientId)) {
     if (p.deliverable !== "workflow" || p.status === "retired") continue;
     const order = pipelineFor(p.deliverable).map((s) => s.id);
     const live = existsSync(join(playDir(f, p), "published.json"));
     if (!live && order.indexOf(p.stage) <= order.indexOf("gate_a")) continue;
-    const was = live ? publishedApplies(playDir(f, p), facts) : null;
+    const was = live ? publishedApplies(playDir(f, p), saved) : null;
     // Published before that was recorded: its plan is what went live, unless it is being planned again.
     const again = live && !was && p.status !== "done" && order.indexOf(p.stage) < order.indexOf("publish");
-    const behind = misses(was ? notApplied(map, was) : again ? notApplied(map, { filters: [], lists: [], leftIn: [] }) : debts(f, p, map));
-    if (behind) found[live ? "published" : "pastGateA"].push(`${p.client}/${p.id}`);
+    if (!was && !again && !existsSync(join(playDir(f, p), "plan.md"))) continue;
+    const applied = was ?? (again ? { filters: [], lists: [], leftIn: [] } : planLeavesOut(f, p, saved));
+    const debts = notApplied(map, applied).filter((d) => !d.why && d.entry.state === "confirmed" && exclusionOf(d.entry.key) === "never_contact");
+    const refused = usesRefused(map.optOuts, applied);
+    const ref = `${p.client}/${p.id}`;
+    if (refused) found.refused.push(ref);
+    if (refused || debts.some((d) => !d.today)) found[live ? "published" : "pastGateA"].push(ref);
+    else if (debts.length) found.today.push(ref);
   }
   return found;
 }
-/** The same in words. */
-export function behindSays({ published, pastGateA }: { published: string[]; pastGateA: string[] }): string[] {
+/** The same in words, without the play whose own gate says it. */
+export function behindSays({ published, pastGateA, refused, today }: PlaysBehind, own?: string): string[] {
+  const named = (refs: string[]) => refs.filter((x) => x !== own).join(", ");
+  const which = named(refused.map((x) => `${x} (${published.includes(x) ? "published" : "past Gate A"})`).filter((x) => !own || !x.startsWith(`${own} (`)));
+  const [live, built] = [named(published.filter((x) => !refused.includes(x))), named(pastGateA.filter((x) => !refused.includes(x)))];
   return [
-    ...(published.length ? [`Published and still sending to people who opted out, because what was published doesn't leave them all out: ${published.join(", ")}.`] : []),
-    ...(pastGateA.length ? [`Past Gate A with a plan that doesn't leave out everyone who opted out: ${pastGateA.join(", ")}. Gate B names whom, with the command that plans it again.`] : []),
+    ...(which ? [`Clay refuses a filter that these plays leave people out by, so they leave nobody out by it: ${which}.`] : []),
+    ...(live ? [`Published and still sending to people who opted out, because what was published doesn't leave them all out: ${live}.`] : []),
+    ...(built ? [`Past Gate A with a plan that doesn't leave out everyone who opted out: ${built}. Gate B names whom, with the command that plans it again.`] : []),
+    ...(named(today) ? [`Leaving out only the values a field had when they were planned, so whoever gets one added later is contacted: ${named(today)}.`] : []),
   ];
 }
 
 /**
- * What both gates say of the client's audience map: every group it says to leave out and this play's plan doesn't, with the
- * reject command for that gate, whose later values aren't covered, and when Clay was read. The map can have changed since
- * the plan was approved, so Gate B says it again.
+ * What both gates say of the client's audience map: first of all (tone "bad") whom a person agreed to leave out and is no
+ * longer, with the plays that concerns; then every group it says to leave out and this play's plan doesn't, with the reject
+ * command for that gate, whose later values aren't covered, and when Clay was read. The map can have changed since the plan
+ * was approved, so Gate B says it again.
  */
 export function notLeftOutLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   if (play.deliverable !== "workflow") return [];
-  const line = (text: string, tone: "warn" | "dim" = "warn"): ReviewLine => ({ text: `Audience map: ${text}`, tone });
+  const line = (text: string, tone: "warn" | "dim" | "bad" = "warn"): ReviewLine => ({ text: `Audience map: ${text}`, tone });
   try {
     const map = loadAudienceMap(f, play.client);
-    return map ? [...[...notLeftOut(f, play, map, gate), ...(map.optOuts ? todayOnlySays(map.optOuts) : [])].map((x) => line(x)), line(readAt(map), "dim")] : [];
+    if (!map) return [];
+    const o = map.optOuts;
+    const lost = o ? optOutLost(o) : null;
+    // What a new reading of Clay found, before anybody has answered it.
+    const behind = o?.settled && standing(o).news.some((x) => !x.unread) ? behindSays(playsWithoutOptOuts(f, play.client), gate === "B" ? `${play.client}/${play.id}` : undefined) : [];
+    const unread = map.entries.find((e) => neverKey(e.key) && e.flag?.kind === "unread")?.flag?.says ?? (o ? optOutUnchecked(o) : null);
+    return [
+      ...(lost ? [line([`${lost} (gw client audience map ${play.client}).`, ...behind].join(" "), "bad")] : behind.map((x) => line(x))),
+      ...(gate === "B" && unread ? [line(`Never contact: ${unread}`)] : []),
+      ...[...notLeftOut(f, play, map, gate), ...(o ? todayOnlySays(o) : [])].map((x) => line(x)),
+      line(readAt(map), "dim"),
+    ];
   } catch (e) {
     return [line((e as Error).message)];
   }
@@ -404,9 +441,7 @@ function audienceMapLines(f: Factory, play: PlayState): ReviewLine[] {
     const map = loadAudienceMap(f, play.client);
     if (map) {
       return [
-        ...audienceMapWarnings(map).map((text): ReviewLine => ({ text: `Audience map: ${text} (${next})`, tone: "warn" })),
-        // What a new reading of Clay found, before anybody has answered it.
-        ...(map.optOuts?.settled && standing(map.optOuts).news.some((x) => !x.unread) ? behindSays(playsWithoutOptOuts(f, play.client)) : []).map((text): ReviewLine => ({ text: `Audience map: ${text}`, tone: "warn" })),
+        ...audienceMapWarnings(map).filter((text) => !map.optOuts || text !== optOutLost(map.optOuts)).map((text): ReviewLine => ({ text: `Audience map: ${text} (${next})`, tone: "warn" })),
         ...notLeftOutLines(f, play, "A"),
         ...audienceMapNotes(map).map((text): ReviewLine => ({ text: `Audience map: ${text}`, tone: "dim" })),
       ];
@@ -472,13 +507,15 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
     const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
     const queries = queryLines(f, play);
     const departs = profileDeparture(f, play);
-    return plainLines([...ledger, ...lead, ...replannedLines(play), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...audienceMapLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
+    const opted = audienceMapLines(f, play);
+    return plainLines([...ledger, ...opted.filter((l) => l.tone === "bad"), ...lead, ...replannedLines(play), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...opted.filter((l) => l.tone !== "bad"), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
   }
   const report = gateBReport(f, play, opened?.steps);
   const trusts = trustsListLine(f, play);
   const nobody = play.deliverable === "workflow" ? nothingReachedARep(f, play) : null;
   const some = play.deliverable === "workflow" ? someHeld(f, play) : null;
-  return [...plainLines([...ledger, ...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...notLeftOutLines(f, play, "B"), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report)];
+  const opted = notLeftOutLines(f, play, "B");
+  return [...plainLines([...ledger, ...opted.filter((l) => l.tone === "bad"), ...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...opted.filter((l) => l.tone !== "bad"), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report)];
 }
 
 /** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */
@@ -526,6 +563,7 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
     if (over.length) warnings.push(`over a cost cap: ${over.slice(0, 4).join(", ")}${over.length > 4 ? ` and ${over.length - 4} more` : ""}`);
     if (missed) warnings.push(`${missed} of ${r.assertions.length} checks didn't pass${r.counts.failed ? ` (${r.counts.failed} failed)` : ""}`);
     if (r.audit && r.audit.verdict !== "pass") warnings.push("the audit asks for changes");
+    if (notLeftOutLines(f, play, "B").some((l) => l.tone === "bad")) warnings.unshift("people who opted out are no longer left out");
     if (oneWay) warnings.push(`${oneWay} go-live edit${s(oneWay)} can't be taken back`);
     const listed = r.draftSteps;
     if (listed?.off?.length) warnings.unshift(offInShort(listed));

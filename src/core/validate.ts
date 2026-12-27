@@ -508,7 +508,7 @@ export const JUSTIFICATION_FORMS = "`recipe <slug>`, `std:<key>`, `candidate <au
  * only in prereqs.json leaves nobody out), with the reasons it and Research
  * give for an exclusion it doesn't apply (ORCHID-746).
  */
-export function planApplies(dir: string, facts: WorkspaceFacts | null, prereqs: Prereqs | null): Applied {
+export function planApplies(dir: string, facts: Pick<WorkspaceFacts, "audiences"> | null, prereqs: Prereqs | null): Applied {
   const plan = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
   const named = new Set(audienceTable(section(plan, "## Audiences")).rows.filter((r) => r.role.toLowerCase() === "suppression").map((r) => r.audience.replace(/^`|`$/g, "")));
   const made = (prereqs?.audiences ?? []).filter((a) => named.has(a.name) && typeof a.filter !== "string").map((a) => ({ entityType: a.entityType as string, filter: a.filter as unknown }));

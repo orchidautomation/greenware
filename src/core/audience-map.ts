@@ -12,18 +12,19 @@ import { allPages, type ClayCallResult, clayx, clayxReads, notFound } from "../c
 import { countMoved, loadRecipes, recipeLive } from "./audience-recipes.ts";
 import { type DealTypes, dealTypeFields, readDealTypes } from "./deal-types.ts";
 import { answerExclusion, asides, cutId, exactly, exclusionAsk, exclusionSays, type Found, keepExclusion, labelOf, LEAVE_OUT, NONE, noneWhy, notKnown, type Now, proposeExclusion, quoted, type Reader, records, sameEmailSays, saysYes, seenAs, together, unreadOf, unreadSays } from "./audience-exclusions.ts";
-import { asideReason, conjuncts, covers, customerValue, type Exclusion, exclusionOf, fieldTag, type FieldNames, filterKey, holdsEverything, MAP_FILE, markOf, optOutField, readFilter, type Reading, type Role, ROLE_TITLES, ROLES, stageField, usableEntries, windowDays, windowMismatch } from "./audience-roles.ts";
+import { asideReason, conjuncts, covers, customerValue, cutKeys, disjuncts, type Exclusion, exclusionOf, fieldTag, type FieldNames, filterKey, holdsEverything, MAP_FILE, markOf, optOutField, readFilter, type Reading, refuses, type Role, ROLE_TITLES, ROLES, stageField, usableEntries, windowDays, windowMismatch } from "./audience-roles.ts";
 import { type ClientPart, MADE_FROM, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { loadFieldMap, mappedFields } from "./fields.ts";
 import { nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { shellArg } from "./printable.ts";
-import { type AudienceMap, type AudienceMapCut, type AudienceMapEntry, type AudienceMapExample, AudienceMapSchema, type AudienceRecipe, type ClientConfig, type OptOutItem, type OptOuts, type OptOutValue, type WorkspaceAudience, type WorkspaceFacts } from "./schemas.ts";
+import { type AudienceMap, type AudienceMapCut, type AudienceMapEntry, type AudienceMapExample, AudienceMapSchema, type AudienceRecipe, type ClientConfig, type OptOutItem, type OptOuts, type OptOutValue, type RefusedCut, type WorkspaceAudience, type WorkspaceFacts } from "./schemas.ts";
+import { filtersInUse, savedNow } from "./leaves-out.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { listPlays, playDir } from "./play.ts";
 import { spaced } from "./opt-out-words.ts";
-import { all, asAgreed, asksHalf, audienceItem, bothForms, fieldItem, filledIn, itemKey, keptValues, leaf, LEAVES, looks, namedForIt, NEVER_LISTED, neverKey, newlyHalf, optOutEntries, optOutLines, optOutNote, optOutWarnings, overHalf, settleOptOuts, standing, toAskAgain, yesNo } from "./audience-opt-outs.ts";
+import { all, asAgreed, asksHalf, audienceItem, bothForms, fieldItem, filledIn, filtersOf, itemKey, keptValues, leaf, LEAVES, looks, namedForIt, NEVER_LISTED, neverKey, newlyHalf, optOutEntries, optOutLines, optOutNote, optOutWarnings, overHalf, settleOptOuts, standing, toAskAgain, yesNo } from "./audience-opt-outs.ts";
 import { oneLine } from "./reasons.ts";
 import { loadStandards, setStandard, standardsIn, withClientLock } from "./standards.ts";
 import { suppressionLists } from "./suppression.ts";
@@ -382,11 +383,35 @@ function fieldRead(dataType: string, r: ClayCallResult, always: boolean): Parame
   return { ...kept, count: read.values.reduce((k, v) => k + v.count, 0), ...(read.cut ? { partly: true } : {}) };
 }
 /** How many a filter holds, or why Clay refuses it. Neither when Clay couldn't be asked. */
-function holdsNow(f: Factory, client: ClientConfig, entity: Entity, filter: unknown): { count: number | null; refused?: string } {
+function holdsNow(f: Factory, client: ClientConfig, entity: Entity, filter: unknown): { count: number | null; refused?: string; unread?: string } {
   const r = clayx(["audiences", "records", "search-count", "--entity-type", entity, "--filter", JSON.stringify(filter)], human(f, client));
   // 2 is a filter Clay doesn't take, 6 a field it doesn't have, 80 one the twin doesn't answer: asking again changes none of them.
-  return r.exitCode === 0 ? { count: countIn(r.json) } : { count: null, ...([2, 6, 80].includes(r.exitCode) ? { refused: errorText(r.stderr) } : {}) };
+  return r.exitCode === 0 ? { count: countIn(r.json) } : { count: null, [[2, 6, 80].includes(r.exitCode) ? "refused" : "unread"]: errorText(r.stderr) };
 }
+/** Which of these filters' conditions Clay refuses now. All are asked at once, and one by one only when Clay refuses that. Where Clay can't be asked, what was known stands. */
+function refusedNow(f: Factory, client: ClientConfig, filters: ReadonlyArray<{ entityType: string; filter: unknown }>, prior: OptOuts | undefined): Pick<OptOuts, "refused" | "unchecked"> {
+  const refused: RefusedCut[] = [];
+  let unchecked: string | undefined;
+  for (const entityType of ENTITIES) {
+    const cuts = new Map(filters.filter((x) => x.entityType === entityType).flatMap((x) => disjuncts(x.filter)).map((cut) => [cutKeys(cut).sort().join(" "), cut] as const).filter(([key]) => key));
+    if (!cuts.size) continue;
+    const ask = (cut: unknown): "taken" | "refused" | "unread" => {
+      const r = holdsNow(f, client, entityType, cut);
+      if (r.count === null && !r.refused) unchecked ??= r.unread ?? "Clay gave no count";
+      return r.count !== null ? "taken" : r.refused ? "refused" : "unread";
+    };
+    const group = (cut: unknown) => ((cut as { type?: string }).type === "GroupOp" ? cut : all(cut));
+    const each = [...cuts.values()].map(group);
+    const whole = ask(each.length === 1 ? each[0] : { type: "GroupOp", combinationMode: "Or", items: each });
+    if (whole === "taken") continue;
+    for (const cut of cuts.values()) {
+      const says = whole === "unread" || each.length === 1 ? whole : ask(group(cut));
+      if (says === "refused" || (says === "unread" && refuses(prior?.refused, entityType, cut))) refused.push({ entityType, all: cutKeys(cut) });
+    }
+  }
+  return { ...(refused.length ? { refused } : {}), ...(unchecked ? { unchecked: oneLine(unchecked) } : {}) };
+}
+
 /**
  * A select asked for whoever has a value that isn't marked as fine, so a value added later counts too. Clay's help lists
  * the operator and says nothing of a blank value, so both forms are counted: only the same number says that Clay reads it
@@ -435,8 +460,6 @@ function readOptOuts(f: Factory, client: ClientConfig, facts: WorkspaceFacts, na
       else items.push(fieldItem(x, entityType, fieldRead(x.dataType, answerTo(f, client, answers, readsOf(x, entityType)), namedForIt(x.name, mapped) || Boolean(answered.get(key)?.out)), mapped));
     }
   }
-  const failed = [...lists.map((l) => `the ${l.entityType} ${l.kind}s`), ...items.filter((i) => i.failed).map((i) => quoted(i.name))];
-  if (failed.length) unread.push(`${OPT_OUTS_UNREAD}${list(failed)}: Clay couldn't be read`);
   // Records come and go all day, and a yes is to the share that was read.
   const totals = again && prior ? prior.totals : { people: facts.recordCounts.people ?? null, companies: facts.recordCounts.companies ?? null };
   // The answer says how a field it left out is asked; one that a person has yet to see, or of another type now, is tried.
@@ -446,13 +469,29 @@ function readOptOuts(f: Factory, client: ClientConfig, facts: WorkspaceFacts, na
     if (s?.out) return s.dataType !== i.dataType && askedForLater(f, client, asAgreed(s, i)).later ? { ...i, later: true } : i;
     return i.guess === "rest" ? i : askedForLater(f, client, i);
   });
-  const o: OptOuts = { items: now, unread: lists, totals, ...(prior?.settled ? { settled: prior.settled } : {}) };
-  const still = Object.fromEntries(toAskAgain(o).map((x) => [x.key, holdsNow(f, client, x.entityType, x.filter)]));
+  const seen: OptOuts = { items: now, unread: lists, totals, ...(prior?.settled ? { settled: prior.settled } : {}) };
+  const checked = refusedNow(f, client, [...filtersOf(seen), ...filtersInUse(f, client.id, savedNow(f, client.id, null, facts))], prior);
+  // A list Clay refuses to count for its filter was read all the same.
+  const listed = now.map((i): OptOutItem => {
+    if (i.kind !== "audience" || !i.filter || !refuses(checked.refused, i.entityType, i.filter)) return i;
+    const { failed: _failed, ...rest } = i;
+    return { ...rest, refused: true };
+  });
+  const failed = [...lists.map((l) => `the ${l.entityType} ${l.kind}s`), ...listed.filter((i) => i.failed).map((i) => quoted(i.name))];
+  if (failed.length) unread.push(`${OPT_OUTS_UNREAD}${list(failed)}: Clay couldn't be read`);
+  const o: OptOuts = { ...seen, items: listed, ...checked, ...(prior?.last ? { last: prior.last } : {}) };
+  const still = Object.fromEntries(toAskAgain(o).map((x) => [x.key, { count: holdsNow(f, client, x.entityType, x.filter).count }]));
   return Object.keys(still).length ? { ...o, still } : o;
 }
-/** How many are left out of each kind of record, as these entries were counted. */
-const leavesOf = (never: readonly AudienceMapEntry[]): NonNullable<OptOuts["leaves"]> => {
-  const of = (t: Entity) => never.filter((e) => e.entityType === t).map((e) => (e.cut ? e.cut.count : e.state === "gap" ? null : 0))[0] ?? null;
+/** How many are left out of each kind of record, as these entries were counted. What turned up since a person answered isn't in it, so it can't hide that somebody they named is gone. */
+const leavesOf = (f: Factory, client: ClientConfig, o: OptOuts, never: readonly AudienceMapEntry[]): NonNullable<OptOuts["leaves"]> => {
+  const { outs } = standing(o);
+  const of = (t: Entity): number | null => {
+    const mine = outs.filter((x) => x.item.entityType === t);
+    const agreed = mine.filter((x) => !x.fresh).map((x) => x.filter);
+    if (o.settled && agreed.length < mine.length) return agreed.length ? holdsNow(f, client, t, { type: "GroupOp", combinationMode: "Or", items: agreed }).count : 0;
+    return never.filter((e) => e.entityType === t).map((e) => (e.cut ? e.cut.count : e.state === "gap" ? null : 0))[0] ?? null;
+  };
   return { people: of("people"), companies: of("companies") };
 };
 /** Every read that list takes, four at a time. */
@@ -1043,7 +1082,10 @@ function merged(f: Factory, client: ClientConfig, prior: AudienceMap | null, fre
   if (optOuts) {
     const never = neverEntries(f, client, facts, names, optOuts, fresh.unread);
     entries.push(...never);
-    optOuts = { ...optOuts, leaves: leavesOf(never) };
+    const leaves = leavesOf(f, client, optOuts, never);
+    const whole = !standing(optOuts).broken.size;
+    const was = optOuts.last ?? optOuts.settled?.leaves;
+    optOuts = { ...optOuts, leaves, ...(optOuts.settled ? { last: whole ? { people: leaves.people ?? was?.people ?? null, companies: leaves.companies ?? was?.companies ?? null } : was } : {}) };
   }
   for (const p of prior?.entries ?? []) {
     if (entries.some((e) => e.key === p.key)) continue;
@@ -1064,7 +1106,7 @@ function merged(f: Factory, client: ClientConfig, prior: AudienceMap | null, fre
   const more = !facts.audiencesAvailable || (answered.length && !moved && answered.length === prior!.examples.length) ? [] : pickExamples(f, client, entries, facts);
   const examples = [...answered, ...more.filter((x) => !answered.some((y) => y.recordId === x.recordId))];
   // While Clay gives no audiences at all, what a person agreed stands as it was, with nothing in it read.
-  const agreed = !optOuts && prior?.optOuts?.settled ? { ...prior.optOuts, unread: (["people", "companies"] as const).flatMap((entityType) => (["audience", "field"] as const).map((kind) => ({ entityType, kind }))) } : optOuts;
+  const agreed = !optOuts && prior?.optOuts?.settled ? { ...prior.optOuts, unread: (["people", "companies"] as const).flatMap((entityType) => (["audience", "field"] as const).map((kind) => ({ entityType, kind }))), unchecked: oneLine(facts.audiencesUnavailable ?? "Clay gave no audiences") } : optOuts;
   return { collectedAt: at, entries, ...(agreed ? { optOuts: agreed } : {}), setAside, keep: prior?.keep ?? [], examples, unread: fresh.unread };
 }
 
@@ -1138,7 +1180,7 @@ export async function recheckAudienceMap(f: Factory, clientId: string, inputs: A
   if (read) return loadAudienceMap(f, clientId);
   const at = nowIso();
   return settle(f, clientId, (now) => {
-    const next = { ...now!, entries: now!.entries.map((e): AudienceMapEntry => (e.cut && !e.flag ? { ...e, flag: { kind: "unread", says: `it couldn't be read just now (${unread[0]})`, at } } : e)) };
+    const next = { ...now!, entries: now!.entries.map((e): AudienceMapEntry => (e.cut && !e.flag ? { ...e, flag: { kind: "unread", says: neverKey(e.key) ? `couldn't check it just now (${unread[0]}), so it stands as it was` : `it couldn't be read just now (${unread[0]})`, at } } : e)) };
     return { next, out: next };
   });
 }
@@ -1522,6 +1564,9 @@ function settledNow({ f, client, names }: Asked, map: AudienceMap, answer: strin
   };
   const next = settleOptOuts(o, answer, whole, bad, by, at, map.entries.find((e) => e.key === "never_contact")?.sameEmail?.count ?? (map.entries.some((e) => e.sameEmail) ? null : undefined));
   if (!next) return o;
+  // One that Clay refuses would take every other with it.
+  const added = next.settled!.items.filter((i) => i.out && !i.old && i.kind === "audience" && !o.settled?.items.some((s) => s.out && itemKey(s) === itemKey(i)));
+  for (const i of answer === undefined ? [] : added) if (holdsNow(f, client, i.entityType, i.filter).refused) throw bad(`${quoted(i.name)} can't be left out: Clay refuses its filter now`);
   // How each select is asked rests on the values the person marked as fine.
   const settled = next.settled!.items.map((i) => (i.out && !i.old ? askedForLater(f, client, i) : i));
   return { ...next, items: next.items.map((i) => reread.get(itemKey(i)) ?? i), settled: { ...next.settled!, items: settled } };
@@ -1603,13 +1648,14 @@ function readAgain(f: Factory, client: ClientConfig, map: AudienceMap, correctio
   const typed = Object.values(was.audiences).flat().filter((a) => said.some((v) => oneLine(v).includes(oneLine(a.name)) || v.includes(a.id))).map((a) => a.id);
   const ids = new Set([...idsIn(map), ...typed]);
   // What the page already showed as unread is no reason to refuse: no answer rests on it.
-  const shownUnread = new Set((map.optOuts?.items ?? []).filter((i) => i.kind === "audience" && i.failed).map((i) => i.id));
+  const shownUnread = new Set((map.optOuts?.items ?? []).filter((i) => i.kind === "audience" && (i.failed || i.refused)).map((i) => i.id));
   const read = rereadAudiences(f, client, was, ids, shownUnread);
   if ("unread" in read) throw stop(read.unread);
   const now = remade(f, client, map, read.facts, inputs, { said: said.map((x) => oneLine(x)).join("\n") });
   // Something that could be told when the map was shown and can't be now: a failed read, never a change in Clay.
   const unread = (m: AudienceMap) => (m.optOuts?.items ?? []).filter((i) => i.failed);
   const lost = [
+    ...(now.optOuts?.unchecked && !map.optOuts?.unchecked ? [now.optOuts.unchecked] : []),
     ...unread(now).filter((i) => !unread(map).some((x) => itemKey(x) === itemKey(i))).map((i) => `${quoted(i.name)}: ${i.failed}`),
     ...now.unread.filter((u) => !u.startsWith(OPT_OUTS_UNREAD) && !map.unread.some((x) => about(x) === about(u))),
     ...now.entries.filter((e) => e.flag?.kind === "unread" && map.entries.find((x) => x.key === e.key)?.flag?.kind !== "unread").map((e) => `${e.title}: ${e.flag!.says}`),
@@ -1637,7 +1683,7 @@ function answered(f: Factory, client: ClientConfig, map: AudienceMap, facts: Wor
   // The person read how many of the client's people that is.
   // A question that stayed open is agreed to by nobody.
   if (optOuts?.settled && optOuts !== map.optOuts) {
-    optOuts.leaves = leavesOf(never);
+    optOuts.leaves = optOuts.last = leavesOf(f, client, optOuts, never);
     optOuts.settled = { ...optOuts.settled, leaves: optOuts.leaves, most: overHalf(optOuts, never) };
   }
   const entries = map.entries.map((was): AudienceMapEntry => {

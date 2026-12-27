@@ -54,7 +54,8 @@ function assertOperators(x: Node): void {
   if (x.type === "GroupOp") return;
   const type = typeOf(ROOT[x.dataPath![0]!] ?? "", x.dataPath![2]!);
   if (x.operator === "NotEqual" && x.value === null && state.notNull === "refused") fail(2, "validation_error", "NotEqual needs a value");
-  if (type !== undefined && !OPERATORS[type]?.includes(x.operator!)) fail(2, "validation_error", `the operator ${x.operator} doesn't go with a ${type} field`);
+  if (type === undefined || state.refuses?.includes(x.dataPath![2]!)) fail(2, "validation_error", `invalid field id: ${x.dataPath![2]}`);
+  if (!OPERATORS[type!]?.includes(x.operator!)) fail(2, "validation_error", `the operator ${x.operator} doesn't go with a ${type} field`);
 }
 
 const [group, verb] = args;

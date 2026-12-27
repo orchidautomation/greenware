@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, EXIT_BUDGET } from "../src/clay/clayx.ts";
-import { planLeavesOut } from "../src/core/checks.ts";
+import { planLeavesOut } from "../src/core/leaves-out.ts";
 import { holdDrafts } from "../src/core/draft-lock.ts";
 import { acceptFindings, advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";

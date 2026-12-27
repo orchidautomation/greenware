@@ -7,7 +7,7 @@
  * What counts Clay's records comes in as a `Reader`, so everything here is rules. The second half says which of these a
  * plan applies: Research, Plan and Gate A ask the same function.
  */
-import { conjuncts, covers, disjuncts, exclusionOf, filterKey, holdsEverything, markOf, ROLE_TITLES, type Role, windowMismatch } from "./audience-roles.ts";
+import { conjuncts, covers, disjuncts, exclusionOf, filterKey, holdsEverything, markOf, refuses, ROLE_TITLES, type Role, windowMismatch } from "./audience-roles.ts";
 import { FactoryError } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { isPlaceholder, oneLine } from "./reasons.ts";
@@ -465,6 +465,8 @@ export interface Applied {
   /** The map entry its source is: lost deals bring customers with them. A source that is itself an exclusion owes a reason too: seeds for lookalikes and people to contact look the same here. */
   source?: string;
   leftIn: readonly LeftIn[];
+  /** The saved audiences it leaves people out by that are no longer in Clay. They leave nobody out. */
+  gone?: Array<{ id: string; entityType?: string; filter?: unknown }>;
 }
 
 export interface Debt {
@@ -475,6 +477,8 @@ export interface Debt {
   people: number | null;
   /** Why this play may reach them, in the plan's words. */
   why?: string;
+  /** The fields the plan leaves out by the values they have today: whoever gets one added later isn't left out. Nobody else is missed. */
+  today?: string[];
 }
 
 /** Words that only say again that they may be reached: "We may reach them", "it is fine to contact these people". */
@@ -485,16 +489,17 @@ export const isReason = (why: string): boolean => {
   return !isPlaceholder(why) && said.length >= 3 && said.some((w) => !SAID_AGAIN.has(w));
 };
 
-/** Each exclusion the client's map knows that the plan leaves somebody of in. By its filters, never by what the plan calls them. */
+/** Each exclusion the client's map knows that the plan leaves somebody of in. By its filters, never by what the plan calls them, and by none that Clay refuses. */
 export function notApplied(map: AudienceMap, applied: Applied): Debt[] {
   return map.entries.flatMap((entry): Debt[] => {
     if (!exclusionOf(entry.key) || entry.state === "gap" || !entry.cut || entry.cut.count === 0) return [];
     const parts = entry.parts ?? [{ cut: entry.cut, alone: entry.cut.count }];
-    const mine = applied.filters.filter((x) => x.entityType === entry.entityType).map((x) => x.filter);
+    const mine = applied.filters.filter((x) => x.entityType === entry.entityType && !refuses(map.optOuts?.refused, x.entityType, x.filter)).map((x) => x.filter);
     const missing = parts.filter(({ cut }) => (cut.source.kind === "lists" ? !cut.source.names.every((x) => applied.lists.includes(x)) : cut.filter === undefined || !covers(mine, cut.filter)));
     if (!missing.length) return [];
     const why = applied.leftIn.find((x) => x.entry === entry.key && isReason(x.why))?.why;
-    return [{ entry, missing, people: missing.length === parts.length ? entry.cut.count : missing.length === 1 ? missing[0]!.alone : null, ...(why ? { why: oneLine(why) } : {}) }];
+    const later = missing.every(({ cut }) => cut.today !== undefined && covers(mine, cut.today));
+    return [{ entry, missing, ...(later ? { today: missing.map(({ cut }) => cut.why) } : {}), people: missing.length === parts.length ? entry.cut.count : missing.length === 1 ? missing[0]!.alone : null, ...(why ? { why: oneLine(why) } : {}) }];
   });
 }
 
@@ -521,5 +526,6 @@ export function debtError(d: Debt, where: "research" | "plan" | "data plan"): st
   const [file, how, reason] = where === "research"
     ? ["audiences.json", `add a suppression_${entry.key} role (${entry.entityType}) with its expected count and a one-sentence reason, whose target is ${by}${saved.length === 1 ? ` and whose chosen audience is ${labelOf(saved[0]!)}` : ""}`, "audiences.json"]
     : ['plan.md "## Audiences"', names.length ? `add a suppression row for ${by}` : where === "data plan" ? `this plan's rows are no audiences, so check ${by} on each record before anything reaches it` : saved.length ? `add an existing suppression row for ${list(saved.map(labelOf))}` : `add a new suppression row, and its prereqs.json audience (role "suppression", ${entry.entityType}) with its count query and ${by}`, "prereqs.json"];
-  return `${file} doesn't leave out ${entry.key} (${titleOf(entry)}: ${howMany(d)}), which the client's audience map says every play leaves out: ${how}. If this play may reach them${where === "data plan" ? ", or which node checks them" : ""}, say ${where === "data plan" ? "so" : "why"} in ${reason}: "leftIn": [{"entry":"${entry.key}","why":"…"}]`;
+  const says = d.today ? `leaves out ${entry.key} only by the values ${list(d.today)} has today, so whoever gets one added later is contacted` : `doesn't leave out ${entry.key} (${titleOf(entry)}: ${howMany(d)}), which the client's audience map says every play leaves out`;
+  return `${file} ${says}: ${how}. If this play may reach them${where === "data plan" ? ", or which node checks them" : ""}, say ${where === "data plan" ? "so" : "why"} in ${reason}: "leftIn": [{"entry":"${entry.key}","why":"…"}]`;
 }

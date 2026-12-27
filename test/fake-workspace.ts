@@ -18,6 +18,8 @@ export interface FakeWorkspace {
   fails?: string[];
   /** Fields that give no values, whatever their type. */
   unlisted?: string[];
+  /** Fields that are listed, and that Clay refuses in every filter. */
+  refuses?: string[];
   /** How Clay takes a condition that asks whether a value "isn't null", where it isn't as "is filled in". */
   notNull?: "refused" | "nobody";
 }

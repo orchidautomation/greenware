@@ -193,7 +193,16 @@ Audience map: this plan doesn't leave out never contact: 12 people. To leave the
 Audience map: Clay was read for it on 2026-12-20 at 14:02 UTC
 ```
 
-They are warnings, so approving Gate B still publishes the play. Both gates also say when a dropdown field can be left out only by the values it has today, because somebody who gets a new value later is then contacted until the play is planned again. Publish records in `published.json` whom the version it turned on leaves out, so a play that is planned again is still judged by what is live.
+They are warnings, so approving Gate B still publishes the play. Both gates also say when a dropdown field can be left out only by the values it has today, because somebody who gets a new value later is then contacted until the play is planned again.
+
+When somebody you agreed to leave out no longer is, that comes before the other `Audience map:` lines at both gates, with the plays it concerns:
+
+```txt
+Audience map: 4 people you agreed to leave out no longer are: "Do not contact" (4 people) is refused by Clay now, because the field "Do Not Contact" it asks about is no longer in Clay, so it leaves nobody out. To keep leaving them out, save an audience in Clay that holds them and answer "also <its name>". Accept the map again only if letting them go is right (gw client audience map acme). Clay refuses a filter that these plays leave people out by, so they leave nobody out by it: acme/win-back (published).
+Audience map: Clay refuses a filter this plan leaves people out by, so it leaves nobody out by it. To plan it again without: gw reject acme/lookalikes --gate B --to plan --comment "leave out never_contact"
+```
+
+If Clay can't be read, both gates say that Greenware couldn't check it, and nothing changes. Publish records in `published.json` whom the version it turned on leaves out, so a play that is planned again is still judged by what is live.
 
 They don't block approval.
 
