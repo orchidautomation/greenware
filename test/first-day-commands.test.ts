@@ -35,6 +35,7 @@ const PROSE = [
   "gw can't",
   "gw couldn't tell",
   "gw doesn't know",
+  "gw published nothing now",
   "gw reads no size",
 ];
 

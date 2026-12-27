@@ -977,12 +977,13 @@ export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): st
 
 /**
  * Publish (a system stage, no agent): only with a Gate B approval of the current artifacts, only if the
- * workflow's latest snapshot is still the one Gate B approved, and never launching draft sequences.
+ * workflow's latest snapshot is still the one Gate B approved, and never launching draft sequences. `owed`: what the
+ * person still owes. Nothing is sent then, but a version an earlier publish put live is recorded all the same.
  */
-export function runPublish(f: Factory, play: PlayState): PublishResult {
+export function runPublish(f: Factory, play: PlayState, owed?: string): PublishResult {
   let r: PublishResult;
   try {
-    r = publishPlay(f, play);
+    r = publishPlay(f, play, owed);
   } catch (e) {
     // Clay didn't answer one of the checks: the message says how to try again.
     if (!(e instanceof DraftUnread)) throw e;
@@ -1007,7 +1008,7 @@ function recordLive(f: Factory, play: PlayState): void {
   if (approval && yes?.lists) rememberListCheck(f, play.client, { workflowId, version: live.publishedSnapshotId, lists: yes.lists }, yes.why, approval.by, approval.at);
 }
 
-function publishPlay(f: Factory, play: PlayState): PublishResult {
+function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult {
   if (play.deliverable === "one_off_search") {
     try {
       const error = runSearch(f, play);
@@ -1081,7 +1082,7 @@ function publishPlay(f: Factory, play: PlayState): PublishResult {
     return { ok: false, error: wentLiveWrong(snap.workflowId, snapshotId, back) };
   };
   const edits = goLiveEdits(f, play);
-  if (typeof edits === "string") return { ok: false, error: `${edits}; gw changed and published nothing now. gw reopen ${refString(play)} --gate B --comment "rewrite golive.md as edits", then replan` };
+  if (typeof edits === "string") return { ok: false, error: `${edits}; gw changed and published nothing now. gw reopen ${refString(play)} --gate A --comment "rewrite golive.md as edits" has Plan write it again` };
   // The go-live edits are applied to the draft just before publishing, so what goes live is a later snapshot than the one tested.
   const journal = edits.length && approval ? goLiveJournal(f, play, approval.artifactHash) : null;
   const goesLive = edits.length ? journal?.goLiveSnapshotId : snap.snapshotId;
@@ -1163,6 +1164,10 @@ function publishPlay(f: Factory, play: PlayState): PublishResult {
   const { interrupted, inFlight } = readLedger(f, play.client, undefined, lostLines(f, play));
   const unanswered = [...interrupted, ...inFlight].find((c) => c.play === refString(play) && c.stage === "publish" && c.mode === f.config.clay && c.args[0] === "workflows" && c.args[1] === "publish" && c.args[2] === snap.workflowId);
   if (unanswered) return { ok: false, final: true, error: `${CUT_OFF} ${snap.workflowId}. It isn't live, but Clay may hold that request for approval, so nothing is sent again. Look for it in Clay and approve or decline it, record what you found (${resolveCallCommand(play.client, unanswered.callId)}), then gw retry ${refString(play)}` };
+  if (owed) {
+    const live = elsewhere();
+    return { ok: false, final: true, error: `${owed}. gw published nothing now${live ? `. ${live}` : ""}` };
+  }
   // Gate B refuses this now, but a play an older gw took past it is only stopped here. Nothing was changed or sent.
   found = neverOnAtPublish(f, play);
   if ("shut" in found) return { ok: false, final: true, error: `${found.shut.why}. gw published nothing now. ${known()}. ${neverOnReopen(play)}` };

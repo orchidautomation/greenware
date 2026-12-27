@@ -40,7 +40,7 @@ Exit `3` comes from the commands that drive a play (`idea`, `run`, `answer`, `ap
 
 `--json` prints one line of JSON on stdout instead of text, on `status`, `show`, `questions`, `logs` (one event per line, JSONL, with long fields capped), `client status`, `client list`, `client sheet`, `client approve`, `client audience list`, `models`, `version`, `wait`, `stop`, and on the commands that move a play: `{command, ref, ok, created?, from, to:{stage,status,message}, ran:[{stage,attempt,outcome}], detached?:{pid,log}, next}` (`gw run` without a play: `{command, results:[…], held:[…]}`). Progress goes to stderr. An error is `{"ok":false,"error":{"code","message"}}` on stdout with the same exit code; `code` is `usage`, `not_found`, `refused`, `play_busy` (with the `lease`), `timeout` (`gw wait`) or `internal`.
 
-Every play's JSON carries a structured `next` step: `{action, command, needsHuman, reason, review?, alternatives?, results?}`. `needsHuman: true` means only a person can take it: answering questions, a gate decision, a ruling. `command` is `null` when there's nothing to run, and at Gate B when there are two ways on and the choice is a person's: open to-dos to do first or go without, or another workflow to unpublish or keep. The `approve_gate` entries in `alternatives` are then the ways, each a whole command with what it leads to in `reason`. `results` has the `gw export` commands that fetch the play's results, at Gate B and once it is done, when it keeps them in a `[GREENWARE] result` node. The text output prints the same thing as `next: <reason> → <command>`; at a gate it says plainly that the decision is yours.
+Every play's JSON carries a structured `next` step: `{action, command, needsHuman, reason, review?, alternatives?, results?}`. `needsHuman: true` means only a person can take it: answering questions, a gate decision, a ruling. `command` is `null` when there's nothing to run, and at Gate B when there are two ways on and the choice is a person's: open to-dos to do first or go without, or another workflow to unpublish or keep. The `approve_gate` entries in `alternatives` are then the ways, each a whole command with what it leads to in `reason`. `results` has the `gw export` commands that fetch the play's results, at Gate B and once it is done, when it keeps them in a `[GREENWARE] result` node. The text output prints the same thing as `next: <reason> → <command>`; at a gate it says plainly that the decision is yours. An approval always names the review it is for (`--expect`), so only `gw show --json`, which prints that review, gives the `gw approve` command. At a gate, `next` in every other command's JSON is `gw show <client>/<play>`.
 
 ## Long runs, detach and wait
 
@@ -86,6 +86,22 @@ It also warns, per client, about play-scoped entries still in the client's prece
 
 It names each play and client whose files can't be read, with the file and how to put it back ([damaged](/reference/troubleshooting#a-play-or-a-client-is-damaged)), and still checks all the others. A play that published something and whose `published.json` can't be used is named too, because nobody can tell what it runs. A factory with no plays yet has nothing signed, so a missing `.greenware/secret` isn't reported there; once there is a play, it is a failure. A damaged one is a failure either way: where nothing was signed with it, `--fix` makes a new one and keeps the damaged file ([damaged secret](/reference/troubleshooting#the-factorys-signing-secret-greenwaresecret-is-damaged)).
 
+`--fix` is one command for all of it. Whenever a check names it, `gw doctor` first lists everything it may do:
+
+```txt
+What gw doctor --fix does, all in one go, each only where it's needed:
+  · installs the pinned Clay CLI, in ~/.greenware
+  · takes the clay command an older Greenware put on your PATH away again (one you installed yourself stays)
+  · refreshes the Clay catalog and Clay's official skills
+  · trusts the factory folder in Claude Code, when stages run in Herdr (backs up ~/.claude.json)
+  · deletes stage settings files a killed run left behind
+  · takes the retired agents.mcpStages out of factory.yaml (backs it up)
+  · makes a new signing secret when the one there can't be read and signed nothing (keeps the old file)
+  · adds missing lines at the end of the factory's .gitignore
+  · takes private data out of the event logs git tracks (events.jsonl; every event stays)
+  · collects a client's workspace.json again from Clay when it can't be used
+```
+
 It also fails when the skills your agents see don't match this `gw`: links in `~/.agents/skills` that are missing, broken or from another install, or a Claude Code `greenware` plugin of another version. Not having linked the skills is a note, and so is a skill's name taken by something of your own ([`gw skills`](#gw-skills-link-gw-skills-unlink-gw-skills-status)).
 
 ### gw init
@@ -119,7 +135,7 @@ Updates this `gw` (`upgrade` is an alias): an installed copy reinstalls the newe
 gw recheck [--json]
 ```
 
-Checks every play in flight against this `gw`'s rules and lists the ones it can't take forward as they stand: a play waiting at a gate whose approval would be refused on its artifacts, or at Gate B under standards that changed since Gate A (`gw reject … --to plan` or `--to spec`), and a play past Gate A whose contract has no `pathNode`, whose `golive.md` isn't edits, or whose plan compares with a list Clay may not read as one (`gw reopen … --gate A`). Each line says where the play is, `replan needed (planned under <version>)` and the failing checks, then the command. It only reads; nothing is migrated or changed, and it exits 0 either way. A play that can't be read is listed as `damaged · couldn't be checked`, never counted as passing. `gw update` runs it for you. The version comes from the gw each stage attempt recorded (or, for attempts from before that, the stage's `stage.started` event). `--json`: `{version, plays:[{ref, where, summary, checks, command, damaged?}]}`.
+Checks every play in flight against this `gw`'s rules and lists the ones it can't take forward as they stand: a play waiting at a gate whose approval would be refused on its artifacts, or at Gate B under standards that changed since Gate A (`gw reject … --to plan` or `--to spec`), a play past Gate A whose contract has no `pathNode`, whose `golive.md` isn't edits, or whose plan compares with a list Clay may not read as one (`gw reopen … --gate A`), a play before Build whose plan never says how the workflow is switched on after Gate B ([it goes back to Plan](/reference/troubleshooting#build-goes-back-to-plan-the-plan-didnt-say-how-the-workflow-is-switched-on)), an approved play that Publish would stop on something only you can supply (`gw todo done …`), and one whose approval doesn't count any more because a signed file was edited or an approved file changed. Each line says where the play is, `replan needed (planned under <version>)` or `still needs you before it publishes`, and the failing checks, then the command. It only reads; nothing is migrated or changed, and it exits 0 either way. A play that can't be read is listed as `damaged · couldn't be checked`, never counted as passing. `gw update` runs it for you. The version comes from the gw each stage attempt recorded (or, for attempts from before that, the stage's `stage.started` event). `--json`: `{version, plays:[{ref, where, summary, checks, command, todo?, damaged?}]}`; `todo` is `true` when the play needs no replan, only you.
 
 ### gw version
 
@@ -831,7 +847,7 @@ Everything that needs a person, across every client, worst first and oldest firs
 | `overlap` | two live plays write to the same campaign, sequence, list or field | `gw check` |
 | `quiet` | a scheduled trigger hasn't run for two of its periods, or its schedule ended or starts only more than 30 days from now | `gw check` |
 | `stopped` | a play is manual or blocked, its run died partway or was interrupted and nothing is running it, [a process that no longer answers](/reference/troubleshooting#a-process-has-a-play-and-no-longer-answers) has it, it has been `ready` for a minute under Herdr with nothing running it, or it is [damaged](/reference/troubleshooting#a-play-or-a-client-is-damaged) | the play |
-| `waiting` | questions, a gate, a suppression list or which client the idea is for wait on you | the play |
+| `waiting` | questions, a gate, a suppression list, which client the idea is for, or something an approved play can't publish without wait on you | the play |
 | `stale` | a published play's role briefs predate a change to what they were written from | the briefs |
 
 `gw inbox` never calls Clay: `broken` through `quiet` come from the last `gw check`, and the lines under the list say when that ran, which workflows were never checked and which couldn't be read. `--all` also lists acknowledged and snoozed items, with who hid them and why. `--line` prints one short summary for Herdr's tab bar (`gw: 1 broken · 2 waiting`), or nothing when nothing waits. When a process has said nothing about its play for over two minutes, `gw inbox` first watches it for up to 45 seconds and says so on stderr (`--line` doesn't; it goes by what was found before). `--json`: `[{key, kind, client, play, title, next, since, facts, detail}]`; with `--all`, hidden items carry `ack: {facts, reason, by, at, until}`.
@@ -1067,7 +1083,7 @@ Rules on what Verify or Audit stopped on (a play in `manual` at either stage). W
 gw reopen <client>/<play> --gate A|B --comment '...' [--approve [--as-is]] [--expect <print>] [--looked <code>] [--not-a-secret] [--no-run | --detach] [--json]
 ```
 
-Voids a passed gate from a `blocked`, `manual` or stopped play (`gw stop` a running one first): back to the same revision stage as a rejection with your rulings as feedback. Gate A's `--approve` has the same scope, retry limits and `--as-is` as `gw reject` above, and is refused when Gate A's approval no longer covers the current artifacts. Only workflow Gate A supports `--approve`. `--json` has the same `answers` as `gw reject`, and `--expect` is the same print. `--looked` is the one of [`gw retry`](#gw-retry).
+Voids a passed gate from a `blocked`, `manual` or stopped play (`gw stop` a running one first), and from one that is `ready` where only this gets it further: `--gate B` while it waits at Publish and nothing runs it, and `--gate A` when that approval no longer counts or the plan has to be written again. The play goes back to the same revision stage as a rejection with your rulings as feedback. Gate A's `--approve` has the same scope, retry limits and `--as-is` as `gw reject` above, and is refused when Gate A's approval no longer covers the current artifacts. Only workflow Gate A supports `--approve`. `--json` has the same `answers` as `gw reject`, and `--expect` is the same print. `--looked` is the one of [`gw retry`](#gw-retry).
 
 From Publish it looks in Clay first. While a version is live, or an earlier publish may still go live, it is refused with what to do about it ("may already be published"). Otherwise it puts `golive.md`'s tested values back into the draft, and Build gets the reason Clay gave for refusing it with your comment.
 

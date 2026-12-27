@@ -141,7 +141,7 @@ function soundItem(f: Factory, state: PlayState) {
     ...(since ? { waitingSince: since } : {}),
     credits: credits(f, play),
     ...(play.status === "running" || r.state === "live" ? { run: runJson(play, r) } : {}),
-    next: nextStep(f, play, r),
+    next: showFirst(nextStep(f, play, r)), // the review isn't here, so neither is a yes to it
   };
 }
 
@@ -269,7 +269,7 @@ export function questionsJson(f: Factory, play: PlayState) {
       answer: x.answer ?? null,
       answeredBy: x.answeredBy ?? null,
     })),
-    next: soundStep(f, play),
+    next: showFirst(soundStep(f, play)),
   };
 }
 

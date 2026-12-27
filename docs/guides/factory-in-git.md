@@ -31,14 +31,15 @@ gh repo create "<you>/<agency>-factory" --private --source . --push
 | `*.tmp` | half-written files |
 | `onboarding/`, `prereqs/`, `.env*` | raw web pages, Clay facts and scratch |
 
-In a folder that already has a `.gitignore`, `gw init` keeps it and adds only the lines it lacks. A factory made by an older gw may lack some of these lines, and a later line or a `.gitignore` further down can undo one. `gw doctor` asks git what it would commit and names each line that is needed, and `gw doctor --fix` adds them at the end of the file and changes nothing else in it:
+In a folder that already has a `.gitignore`, `gw init` keeps it and adds only the lines it lacks. A factory made by an older gw may lack some of these lines, and a later line or a `.gitignore` further down can undo one. `gw doctor` asks git what it would commit and names each line that is needed, and `gw doctor --fix` adds them at the end of the file. That command also makes the other fixes the factory needs, such as installing the Clay CLI, and `gw doctor` lists all of them before you run it ([the list](/reference/cli#gw-doctor)):
 
 ```text
   · factory .gitignore         git would commit files that hold client data or logins, because 2
                                lines are missing or undone further down: clients/*/clay-login/,
                                plays/*/*/deliverables/results.json
                                → gw doctor --fix
-                                 # adds the missing lines at the end, and takes private data out of older event logs
+                                 # adds the missing lines at the end, with the other fixes gw
+                                 # doctor lists
 ```
 
 In a git repository, a login or the signing secret that git would commit is a failure (`✗`), not a note. When a line in another `.gitignore` is at fault, adding lines can't help, so `gw doctor` names that file and line for you to delete ([every case](/reference/troubleshooting#gw-doctor-says-git-would-commit-files-that-hold-client-data-or-logins)).

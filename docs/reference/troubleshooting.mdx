@@ -387,7 +387,7 @@ The first command finishes the move. The second stops both plays.
 
 `gw doctor` asks git which of the factory's logins, secrets and client data it would commit. In a git repository a login or the signing secret is a failure; everything else, or a factory that isn't in git yet, is a note.
 
-- "lines are missing or undone further down": `gw doctor --fix` adds them at the end of the factory's `.gitignore`, where they win over any earlier line. It changes nothing else but older event logs that hold private data (below).
+- "lines are missing or undone further down": `gw doctor --fix` adds them at the end of the factory's `.gitignore`, where they win over any earlier line. It makes the other fixes the factory needs too, and `gw doctor` lists all of them first ([the list](/reference/cli#gw-doctor)).
 - "delete line 2 of clients/acme/.gitignore (!.clay/)": a `.gitignore` in a folder below lets them back in, and no line in the factory's own file can undo that. Delete the line it names.
 - ".gitignore is a link": git doesn't read a `.gitignore` through a link. The command it prints puts the file itself there; `--fix` never writes through the link.
 - "keeps the client's Clay login among its other files": `clayConfigHome` in that `client.yaml` is the client's own folder. Set it to `.clay` and run `gw client login <client>`. Until then gw also refuses to show what a correction on the client sheet would save, because it works that out on a copy of the folder and never copies a login.
@@ -1087,7 +1087,7 @@ When no command is printed, Build can't change what stands in the way. A table f
 This version of Greenware checks how the workflow is switched on after Gate B, and the plan (made with 0.20.1) didn't say. Plan wrote it again; your earlier answers are kept.
 ```
 
-No Build can finish on such a plan, and an older `gw` could approve one. So the play goes back to Plan once by itself and waits at Gate A again. Nothing was published, and nothing goes on until you approve. Your answers, and what you had said at Gate A (no gold data, a to-do you had seen, a table you allowed), are kept where the new plan still asks the same, and Gate A lists them:
+No Build can finish on such a plan, and an older `gw` could approve one. So the play goes back to Plan once by itself and waits at Gate A again. When the plan's own files already show it, that happens before Build starts, and [`gw recheck`](/reference/cli#gw-recheck) lists the play right after an upgrade; otherwise Build's check of the draft finds it. Nothing was published, and nothing goes on until you approve. Your answers, and what you had said at Gate A (no gold data, a to-do you had seen, a table you allowed), are kept where the new plan still asks the same, and Gate A lists them:
 
 ```txt
 Kept from your earlier approval: no gold data (your reason: The client has no closed-won history yet)
@@ -1295,7 +1295,24 @@ Greenware reads the built workflow back from Clay and refuses one that is missin
 
 ### "Gate B: … only you can supply is still missing"
 
-A value or to-do due before go-live isn't recorded, or a value was recorded after this draft was built, so the draft still holds it empty. Nothing was approved. Record each with the `gw todo done` command shown, then run the `gw reject … --gate B --to build` command it names: Build puts the values in and Verify tests that draft. A to-do with no value (a connection, a list, an account to confirm) needs no new build: record it, or add `--ack-todo <key>` to the same approval to publish without it. Publish refuses the same way.
+A value or to-do due before go-live isn't recorded, or a value was recorded after this draft was built, so the draft still holds it empty. Nothing was approved. Record each with the `gw todo done` command shown, then run the `gw reject … --gate B --to build` command it names: Build puts the values in and Verify tests that draft. A to-do with no value (a connection, a list, an account to confirm) needs no new build: record it, or add `--ack-todo <key>` to the same approval to publish without it. 
+
+### "Publish: … only you can supply is still missing"
+
+Gate B was approved, and something the live workflow needs from you is still open, or changed since. An older `gw` didn't ask about it at Gate B. Nothing was published, and Greenware never takes that approval as a yes to publishing without it:
+
+```txt
+Publish: one thing only you can supply is still missing: slack.channel (Create the Slack channel the summary goes to): gw todo done acme/lookalikes-01 slack.channel. Then gw retry acme/lookalikes-01.
+To publish without slack.channel instead, go back to Gate B and approve there with --ack-todo slack.channel: gw reopen acme/lookalikes-01 --gate B --comment "publish without slack.channel". gw published nothing now
+```
+
+- **It's done:** record it with the `gw todo done` command, then `gw retry <client>/<play>` publishes what you approved.
+- **It has a value:** record it with `--value`, then run the `gw reopen … --gate B` command it names: the draft you approved doesn't hold the value, so Build puts it in, Verify tests that draft, and you approve it.
+- **You want to publish without it:** run the other `gw reopen … --gate B` command. The play is built and checked once more, and at Gate B you add `--ack-todo <key>`. `gw retry` doesn't take that flag.
+
+`next` in `gw show` is always one of the commands the stop names. After an upgrade the play can be `ready` and not have stopped yet: `gw show`, the board (`Publish waits for you: …`) and `gw inbox` name the same thing already then, and every command they print works from there.
+
+When an earlier publish was already sent, `gw retry` reads Clay first: a version that is live is recorded and the play finishes, with the to-do still listed under what needs you.
 
 ### "Greenware couldn't check Clay for a … connection"
 
@@ -2942,7 +2959,7 @@ The client has no standards in `standards.json` (or none apply to this plan). Ei
 
 ### `suppression list "<name>" changed after Build`
 
-A factory suppression list was re-saved after Build embedded the earlier list into the workflow's code node. Reject Gate B to Build (`gw reject <client>/<play> --gate B --to build --comment 'rebuild with updated <name> suppression list'`) so the workflow is rebuilt and re-verified with the updated list.
+A factory suppression list was re-saved after Build embedded the earlier list into the workflow's code node. Reject Gate B to Build (`gw reject <client>/<play> --gate B --to build --comment 'rebuild with updated <name> suppression list'`; once Gate B is approved, `gw reopen <client>/<play> --gate B` with the same comment) so the workflow is rebuilt and re-verified with the updated list.
 
 ### Gate A or Gate B says that nobody gets anything
 
@@ -3583,7 +3600,7 @@ Running `gw client research` again never overwrites a `CLAUDE.md` that is alread
 
 ### "reopen is for blocked, manual or stopped plays" or "hasn't passed Gate A yet"
 
-The play is running, ready or at a gate, or it hasn't reached the gate you named. Nothing changed. The message ends with the command to run instead: usually `gw stop`, then the same `gw reopen`. See [Reopen a passed gate](/guides/running-plays#reopen-a-passed-gate).
+The play is running, ready or at a gate, or it hasn't reached the gate you named. Nothing changed. The message ends with the command to run instead: usually `gw stop`, then the same `gw reopen`. A play that is `ready` at Publish takes `gw reopen --gate B` as it is; while a run holds it, wait for that to stop (`gw wait <client>/<play>`), because it may be publishing. See [Reopen a passed gate](/guides/running-plays#reopen-a-passed-gate).
 
 ### "This play is finished" or "is already published"
 
@@ -3642,6 +3659,10 @@ Greenware couldn't tell how many records two of the client's plays share, so tre
 ### "not compared: a file of one of the two plays is damaged"
 
 A play of this client is live, or may be, and its `state.json`, `prereqs.json` or `plan.md` (or this play's), or the record of the workflow it built, is damaged or missing, so nobody can tell whether both reach the same people. `gw show` names the play and the file. Restore the file from git (`gw doctor` lists damaged `state.json` files), then approve again. If you know the two may run side by side, approve with the `--ack-live` the message prints: a workflow id, or `<client>/<play>` when the damage hides which workflow that play built. If Publish says `… may be live, and the Gate B approval doesn't name it`, the file was damaged after you approved: nothing was published, and the play is back at Gate B.
+
+### "Publish: Gate B is not approved for the current artifacts"
+
+An approved file, such as `verification.md` or `audit.md`, changed after you approved Gate B, so that approval doesn't cover what is there now. Nothing was published, and `gw retry` stops at the same place. Put the file back as it was, or run the `gw reopen <client>/<play> --gate B` the message ends with: Build, Verify and Audit run again, and you approve what they find.
 
 ### "Publish: Gate B was rejected; review and approve it"
 

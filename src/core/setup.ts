@@ -22,10 +22,11 @@ import { planListsMissing } from "./suppression.ts";
 import { recipeReviewEntries } from "./audience-recipes.ts";
 import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingValueProblem } from "./open-settings.ts";
 import { ENGINE_SIGNAL_BY, forgetSignalClaim, keptForPlan, keptSignal, leftoverSignals, readSignalClaim, signalNow, stillLeft, unsettledSignal } from "./engine-signals.ts";
-import type { GateDecision } from "./gates.ts";
+import { type GateDecision, loadApproval } from "./gates.ts";
 import { CHECKED_BY, type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { pipelineFor } from "./pipeline.ts";
-import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord, type SignalPrereq, type TodoAsks } from "./schemas.ts";
+import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, type PlayState, Prereqs, SetupRecord, type SignalPrereq, type TodoAsks } from "./schemas.ts";
+import { snapshotOf } from "./snapshot.ts";
 import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
 
 /**
@@ -252,16 +253,16 @@ export function suppliedLate(f: Factory, ref: PlayRef, snapshotAt: string): Pers
  * snapshot, which the draft doesn't hold, or a connection, a list or an account the live workflow can't work without
  * (owed.ts). Gate B and Publish both refuse on it, naming all of it at once. The person may publish without the last
  * kind: `acked` holds the keys they named in --ack-todo. `after` is the way on when the draft must be built again,
- * `again` when it needn't be.
+ * `again` when it needn't be. `without` says how to publish without the last kind where --ack-todo can't be given.
  */
-export function goLiveProblem(f: Factory, ref: PlayRef, snapshotAt: string, after: string, opts: { acked?: readonly string[]; again?: string } = {}): string | null {
+export function goLiveProblem(f: Factory, ref: PlayRef, snapshotAt: string, after: string, opts: { acked?: readonly string[]; again?: string; without?: (keys: string[]) => string } = {}): string | null {
   const todos = new Map(personTodos(f, ref).map((x) => [x.key, x]));
   const open = owedTodos(f, ref).filter((x) => x.holds && (x.needsValue || !opts.acked?.includes(x.key)));
   const late = suppliedLate(f, ref, snapshotAt);
   if (!open.length && !late.length) return null;
   const line = (x: OwedTodo) => {
     const s = todos.get(x.key)?.setting;
-    return `${s?.name ?? x.key} (${x.what}${s?.where ? `; find it in ${oneLineOf(s.where)}` : ""}${x.check ? `; ${x.check}` : ""}): ${x.command}${x.needsValue ? "" : `, or publish without it: --ack-todo ${x.key}`}`;
+    return `${s?.name ?? x.key} (${x.what}${s?.where ? `; find it in ${oneLineOf(s.where)}` : ""}${x.check ? `; ${x.check}` : ""}): ${x.command}${x.needsValue || opts.without ? "" : `, or publish without it: --ack-todo ${x.key}`}`;
   };
   const rebuild = late.length > 0 || open.some((x) => x.needsValue);
   const way = rebuild ? after : opts.again ?? "approve again";
@@ -269,7 +270,40 @@ export function goLiveProblem(f: Factory, ref: PlayRef, snapshotAt: string, afte
     open.length && `${open.length === 1 ? "one thing only you can supply is" : `${open.length} things only you can supply are`} still missing: ${open.map(line).join("; ")}`,
     late.length && `${late.map((x) => x.setting?.name ?? x.key).join(", ")} ${late.length === 1 ? "was" : "were"} supplied after this draft was built, so the draft doesn't hold ${late.length === 1 ? "it" : "them"}`,
   ].filter(Boolean);
-  return `${parts.join(". Also, ")}. ${open.length ? `Then ${way}` : `${way[0]!.toUpperCase()}${way.slice(1)}`}`;
+  const free = opts.without ? open.filter((x) => !x.needsValue).map((x) => x.key) : [];
+  return `${parts.join(". Also, ")}. ${open.length ? `Then ${way}` : `${way[0]!.toUpperCase()}${way.slice(1)}`}${free.length ? `. ${opts.without!(free)}` : ""}`;
+}
+
+/** Why Publish stops on what only a person can supply, and the commands that work there. */
+export interface PublishStop {
+  problem: string;
+  /** Records the first thing still missing. Null when all of it is recorded and only the draft doesn't hold it. */
+  record: string | null;
+  /** Puts the values recorded since the draft was built into it. Null when a retry is enough. */
+  rebuild: string | null;
+  /** Goes back to Gate B, the one place where a person can say to publish without these. Null when none may stay open. */
+  without: { keys: string[]; command: string } | null;
+}
+
+/**
+ * What stops an approved workflow at Publish: something the person still owes, which they didn't say at Gate B to publish
+ * without. An approval given under an older gw, whose Gate B didn't ask, stops here too. It is never taken as that yes.
+ */
+export function publishStop(f: Factory, play: PlayState): PublishStop | null {
+  if (play.deliverable !== "workflow" || play.stage !== "publish") return null;
+  const ref = refString(play);
+  const acked = loadApproval(f, play, "B")?.acknowledgedTodos ?? [];
+  const reopen = (words: string) => `gw reopen ${ref} --gate B --comment "${words}"`;
+  const rebuild = reopen("use the values I supplied");
+  const around = (keys: string[]) => reopen(`publish without ${keys.join(" and ")}`);
+  const problem = goLiveProblem(f, play, snapshotOf(f, play)?.takenAt ?? nowIso(), `run ${rebuild}: Build puts them in, and Verify tests that draft`, {
+    acked, again: `gw retry ${ref}`,
+    without: (keys) => `To publish without ${keys.join(" and ")} instead, go back to Gate B and approve there with ${keys.map((k) => `--ack-todo ${k}`).join(" ")}: ${around(keys)}`,
+  });
+  if (!problem) return null;
+  const open = owedTodos(f, play).filter((x) => x.holds && (x.needsValue || !acked.includes(x.key)));
+  const free = open.filter((x) => !x.needsValue).map((x) => x.key);
+  return { problem, record: open[0]?.command ?? null, rebuild: problem.includes(rebuild) ? rebuild : null, without: free.length ? { keys: free, command: around(free) } : null };
 }
 
 /**
