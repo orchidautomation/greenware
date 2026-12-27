@@ -2,7 +2,7 @@ import { writeSignedRecord } from "./artifacts.ts";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { clayx, factoryAudiences, throwIfClayUnavailable } from "../clay/clayx.ts";
-import { type Factory, loadClient } from "./factory.ts";
+import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { edgesContent, nodeFingerprint } from "./graph-diff.ts";
@@ -12,7 +12,7 @@ import type { SnapshotRecord } from "./schemas.ts";
 import { loadSetup } from "./setup.ts";
 import { readSnapshot, snapshotOf } from "./snapshot.ts";
 import { suppressionListDrift } from "./suppression.ts";
-import { type StepLists, stepLists } from "./held-lists.ts";
+import { type StepLists, stepLists, unusedLists } from "./held-lists.ts";
 
 /**
  * The reviewed draft stays frozen from Gate A to Publish. Live Clay takes no snapshot for a settings-only
@@ -122,6 +122,8 @@ const recordCommand = (f: Factory, ref: PlayRef, stage: "publish" | "human") => 
 export interface DraftLists {
   /** Held in another version than the one saved now, each with the way back. */
   old: string[];
+  /** Steps whose answer nothing uses, in a draft its Build didn't check for that, each with the way back. */
+  unused?: string[];
   /** Why the steps of a draft without a full record couldn't be read. Nothing goes live on it, and it is no reason to turn anything down. */
   unread?: string;
   /** Why some aren't known: a person answers for it at Gate B. */
@@ -135,15 +137,17 @@ export interface DraftLists {
  */
 export function draftLists(f: Factory, ref: PlayRef, stage: "publish" | "human", snap: SnapshotRecord, made?: string): DraftLists {
   const unrecorded = snap.suppressionFrom !== "steps" || !snap.suppressionHashes;
+  const unused: string[] = [];
   let held: StepLists = { hashes: snap.suppressionHashes ?? {}, unknown: snap.uncheckedLists ?? [] };
   if (unrecorded) {
     const graph = reader(f, ref, stage)(["workflows", "graph", "get", made ?? snap.workflowId, "--mode", "full"]);
-    if (graph.exitCode !== 0) return { old: [], unknown: [], unread: `cannot read which opt-out lists this ${snap.functionTarget ? "function" : "workflow"} holds, which its Build didn't record (graph get exit ${graph.exitCode}); try again once Clay answers` };
+    if (graph.exitCode !== 0) return { old: [], unknown: [], unread: `cannot read which opt-out lists this ${snap.functionTarget ? "function" : "workflow"} holds, which its Build didn't record (graph get exit ${graph.exitCode})` };
+    if (!made) unused.push(...unusedLists(graph.json, snap.functionTarget?.nodeIds).map((x) => `${x}: ${rebuildCommand(f, ref, stage, "act on the opt-out list step in a later step")}`));
     const steps = stepLists(f, ref.client, [graph.json], made ? undefined : snap.functionTarget?.nodeIds);
     held = { hashes: { ...held.hashes, ...steps.hashes }, unknown: steps.unknown };
   }
   const old = suppressionListDrift(f, ref, held.hashes).map((name) => `suppression list "${name}" changed after Build (the draft still holds the earlier list)${made ? "" : `; Build puts the updated list in${unrecorded ? ", and records it from now on" : ""}: ${rebuildCommand(f, ref, stage, `rebuild with updated ${name} suppression list`)}`}`);
-  return { old, unknown: held.unknown };
+  return { old, unknown: held.unknown, ...(unused.length ? { unused } : {}) };
 }
 
 /** How a drifted Gate A cut is named, so callers can tell a person's restore from a draft change that needs Build. */
@@ -179,13 +183,35 @@ export function audienceFilterDrift(f: Factory, ref: PlayRef, stage: "publish" |
   return errors;
 }
 
-/** Everything about the reviewed draft that a snapshot id can't show: the Gate A cuts and the trigger settings recorded at Build. */
+/** Clay didn't show a part of the draft: nothing is known to have changed, and Build can't put it right. */
+export class DraftUnread extends FactoryError {}
+
+/**
+ * Everything about the reviewed draft that a snapshot id can't show: the Gate A cuts and the trigger settings recorded at
+ * Build. Throws DraftUnread when nothing differs in what was read, and something couldn't be.
+ */
 export function draftDrift(f: Factory, ref: PlayRef, stage: "publish" | "human", snap = snapshotOf(f, ref), lists = true): string[] {
+  const drift = readDrift(f, ref, stage, snap, lists);
+  if (!drift.length || !drift.every((x) => /^cannot read /i.test(x))) return drift;
+  throw notRead(ref, stage, drift.join("; "));
+}
+
+const notRead = (ref: PlayRef, stage: "publish" | "human", why: string) =>
+  new DraftUnread(`${why}. Nothing is known to have changed. Try again once Clay answers: ${stage === "publish" ? `gw retry ${refString(ref)}` : `gw approve ${refString(ref)} --gate B`}`);
+
+/** Why some of the draft's lists aren't known, for a person to answer. Throws DraftUnread when its steps couldn't be read: that is no answer. */
+export function unknownLists(f: Factory, ref: PlayRef, stage: "publish" | "human", snap: SnapshotRecord): string[] {
+  const { unknown, unread } = draftLists(f, ref, stage, snap);
+  if (unread) throw notRead(ref, stage, unread);
+  return unknown;
+}
+
+function readDrift(f: Factory, ref: PlayRef, stage: "publish" | "human", snap: SnapshotRecord | null, lists: boolean): string[] {
   if (!snap) return ["snapshot.json is missing or was not written by the engine"];
   const errors = audienceFilterDrift(f, ref, stage);
   if (lists) {
-    const { old, unread } = draftLists(f, ref, stage, snap);
-    errors.push(...old, ...(unread ? [unread] : []));
+    const held = draftLists(f, ref, stage, snap);
+    errors.push(...held.old, ...(held.unused ?? []), ...(held.unread ? [held.unread] : []));
   }
   if (!snap.triggerSettings || !snap.workflowSettings) return [...errors, `snapshot.json records no trigger or workflow settings (it predates the draft freeze); Build records them on its next run: ${recordCommand(f, ref, stage)}`];
   const live = readDraftFreeze(f, ref, snap.workflowId, stage);

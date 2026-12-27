@@ -11,6 +11,7 @@ import { canonical } from "./integrity.ts";
 import { isUnread, livePlays, pauseTarget, signedWorkflows, targetOf } from "./live-plays.ts";
 import { type LiveMap, mentions, pages, reachedFrom, readMapSync, Reads, says, startedBy, strings } from "./live-starts.ts";
 import { type StepLists, stepLists, withCode } from "./held-lists.ts";
+import { NotInClay } from "./live-state.ts";
 import { type ListCheck as Remembered, listCheckOf, rememberListCheck, savedLists, versionOf, type Vouched } from "./list-checks.ts";
 import { otherPauses, pausePath } from "./pause-record.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -50,6 +51,8 @@ export interface Unchecked {
   lists?: Record<string, string>;
   /** Set for a live workflow: the yes is remembered, so it isn't asked at every start (list-checks.ts). */
   workflowId?: string;
+  /** All of it is a list whose step is gone from a version that was read: there is no step to compare with anything. */
+  gone?: true;
 }
 
 /** A play a person paused, that would run all the same: it starts only when a person says yes to a question that names it. */
@@ -140,6 +143,8 @@ export interface HeldNow {
   unsure: string[];
   /** What a yes to those two would be about. */
   about?: Vouched;
+  /** All of `unsure` is lists whose step is gone, and every live step was read. */
+  gone?: true;
   /** The yes a person gave before, which still covers them: both are empty then. */
   settled?: Remembered;
 }
@@ -149,6 +154,8 @@ export interface LiveNow {
   versions: string[];
   /** The lists its steps hold, or null when Clay didn't show them. */
   steps: () => StepLists | null;
+  /** Clay has no such workflow any more: nothing of it runs, so nothing of it holds a list. */
+  deleted?: true;
 }
 
 /** The version Build's record of this play is of, once it is live: Publish signs it. Only a workflow without go-live edits goes live as it was tested. */
@@ -164,6 +171,7 @@ function recordedVersion(play: PlayState, snap: SnapshotRecord, workflowId: stri
  * shows them, and each live version has to hold every list the plan names or Build recorded. `now`: undefined when nobody looked at Clay, and null when it couldn't be read.
  */
 export function heldNow(f: Factory, play: PlayState, workflowId: string, now?: LiveNow | null): HeldNow {
+  if (now?.deleted) return { old: [], undated: [], unsure: [] };
   const fn = buildsFunction(play.deliverable);
   const { snap, problem } = playSnapshot(f, play, fn ? undefined : workflowId);
   const recorded = snap ? recordedVersion(play, snap, workflowId) : null;
@@ -177,30 +185,43 @@ export function heldNow(f: Factory, play: PlayState, workflowId: string, now?: L
   // Lists it went live with, or should have: each version whose steps were all read, and that doesn't hold one.
   const gone = complete ? [] : [...new Set([...planned, ...Object.keys(snap?.suppressionHashes ?? {})])].sort().flatMap((list) => {
     const lacks = known?.[list] === undefined ? each.filter((v) => v.whole && !v.lists.includes(list)) : [];
-    const which = lacks.length === each.length ? "none of its live steps holds it" : `its live version${lacks.length === 1 ? "" : "s"} ${lacks.map((v) => v.version).join(", ")} ${lacks.length === 1 ? "doesn't" : "don't"} hold it`;
-    return lacks.length ? [{ list, why: `${planned.includes(list) ? "its plan applies" : "Build put in"} the opt-out list "${list}", and ${which}, so whoever is on it can be contacted` }] : [];
+    const from = lacks.length === each.length ? "" : ` from its live version${lacks.length === 1 ? "" : "s"} ${lacks.map((v) => v.version).join(", ")}`;
+    return lacks.length ? [{ list, why: `the step for "${list}" is gone${from}, so people on it can be contacted` }] : [];
   });
   const undated = complete ? [] : planned.filter((x) => hashes[x] === undefined && !gone.some((y) => y.list === x));
   const saved = suppressionLists(f, play.client).length > 0;
+  // Steps nobody named for a list, and no list to compare them with: there is nothing to tell until one is saved.
+  const shown = held && !(held.unnamed && !saved) ? held.unknown : [];
   const unsure = [
     ...(problem ? [`${problem}, so nobody can tell which opt-out lists it holds`] : []),
     ...gone.map((x) => x.why),
-    ...(complete ? snap!.uncheckedLists ?? [] : held ? held.unknown : saved && !undated.length ? [NO_RECORD] : []),
+    ...(complete ? snap!.uncheckedLists ?? [] : held ? shown : saved && !undated.length ? [NO_RECORD] : []),
     ...(complete && now === null && saved ? ["which version of it is live couldn't be read, so nobody can tell which opt-out lists it holds"] : []),
   ];
   const old = suppressionListDrift(f, play, hashes);
   const version = now ? versionOf(now.versions) : now === undefined ? recorded : null;
   if (!version || !(undated.length || unsure.length)) return { old, undated, unsure };
-  const about = { workflowId, version, lists: savedLists(f, play.client) };
+  const all = savedLists(f, play.client);
+  // Every step was read, so only the lists that are gone are in question: saving another one asks nothing again.
+  const onlyGone = !!gone.length && unsure.length === gone.length && !undated.length;
+  const about = { workflowId, version, lists: onlyGone ? Object.fromEntries(gone.map((x) => [x.list, all[x.list] ?? "missing"])) : all };
   const settled = listCheckOf(f, play.client, about);
-  return settled ? { old, undated: [], unsure: [], settled } : { old, undated, unsure, about };
+  return settled ? { old, undated: [], unsure: [], settled } : { old, undated, unsure, about, ...(onlyGone ? { gone: true as const } : {}) };
 }
 /** Said while its live steps haven't been read. */
 export const NO_RECORD = "no record says which opt-out lists it holds, and its live steps haven't been read";
 
-/** What runs of a workflow. Null when a version of it couldn't be read, or Clay lists no such workflow: which one is live isn't known then. */
+/** What runs of a workflow. Null when a version of it couldn't be read, or Clay doesn't list it and doesn't say that it is gone: which one is live isn't known then. */
 export function liveNow(f: Factory, client: string, read: Reads["clay"]["read"], workflowId: string, map: LiveMap): LiveNow | null {
-  if (map.unread.has(workflowId) || !map.names.has(workflowId)) return null;
+  if (!map.names.has(workflowId)) {
+    try {
+      read(["workflows", "get", workflowId]);
+    } catch (e) {
+      if (e instanceof NotInClay) return { versions: [], steps: () => null, deleted: true };
+    }
+    return null;
+  }
+  if (map.unread.has(workflowId)) return null;
   const graphs = map.graphs.get(workflowId) ?? [];
   let lists: StepLists | null | undefined;
   return {
@@ -216,11 +237,11 @@ export const rebuildListsCommand = (client: string, ref: string) => `gw idea ${c
 function listAnswer(f: Factory, play: PlayState, workflowId: string, now: LiveNow | null): { block?: Block; unknown?: Omit<Unchecked, "id">; settled?: string } {
   const ref = refString(play);
   try {
-    const { old, undated, unsure, about, settled } = heldNow(f, play, workflowId, now);
+    const { old, undated, unsure, about, settled, gone } = heldNow(f, play, workflowId, now);
     if (old.length) return { block: { ref, why: `${old.length === 1 ? "an opt-out list" : "opt-out lists"} changed since it went live (${old.map((x) => `"${x}"`).join(", ")}), and it still holds the old one: starting it contacts people on the new list`, next: updateListCommand(play.client, ref, old[0]!) } };
     if (settled) return { settled: saidBefore(ref, settled) };
     const why = [...(undated.length ? [`no record says which version of ${undated.map((x) => `"${x}"`).join(", ")} it holds`] : []), ...unsure];
-    return why.length ? { unknown: { why: `${ref}: ${why.join("; ")}`, ...about } } : {};
+    return why.length ? { unknown: { why: `${ref}: ${why.join("; ")}`, ...about, ...(gone ? { gone } : {}) } } : {};
   } catch (e) {
     return { unknown: { why: `${ref}: which opt-out lists it holds couldn't be read: ${(e as Error).message}` } };
   }
@@ -514,7 +535,9 @@ function checkedReach(f: Factory, client: string, who: string, path: readonly st
 /** What a person has to know, and say yes to, before something starts. */
 type Asked = Pick<ListCheck, "unchecked" | "paused">;
 /** What it means when the answer is wrong, and what to compare. */
-export function listRisk(f: Factory, client: string, unchecked: ReadonlyArray<Pick<Unchecked, "why">>): string {
+export function listRisk(f: Factory, client: string, all: ReadonlyArray<Pick<Unchecked, "why" | "gone">>): string {
+  const unchecked = all.filter((x) => !x.gone);
+  if (!unchecked.length) return "";
   const saved = suppressionLists(f, client);
   const named = [...new Set(unchecked.flatMap((x) => namedLists(x.why, true)))].filter((x) => saved.includes(x));
   const lists = named.length ? named : saved;
@@ -522,7 +545,7 @@ export function listRisk(f: Factory, client: string, unchecked: ReadonlyArray<Pi
   return `If it holds an old list, people who opted out will be contacted.${files ? ` Compare the step with ${files}.` : ""}`;
 }
 const askedLines = (f: Factory, client: string, { unchecked, paused }: Asked) => [
-  ...(unchecked.length ? [`Opt-out lists not checked: ${unchecked.map((x) => x.why).join("; ")}.`, listRisk(f, client, unchecked)] : []),
+  ...(unchecked.length ? [`Opt-out lists not checked: ${unchecked.map((x) => x.why).join("; ")}.`, listRisk(f, client, unchecked)].filter(Boolean) : []),
   ...(paused.length ? [`Paused by a person: ${paused.map((x) => x.why).join("; ")}.`] : []),
 ];
 /** The one question about all of it. It names each paused play: that is the only yes that starts one here. */

@@ -32,7 +32,7 @@ import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
-import { draftDrift, draftLists, onlyCutDrift, rebuildCommand } from "./freeze.ts";
+import { draftDrift, DraftUnread, unknownLists, onlyCutDrift, rebuildCommand } from "./freeze.ts";
 import { approveGoingLive } from "./live-lists.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
@@ -1233,6 +1233,15 @@ const KEPT_WORDS = [
   ["waiveFieldMap", "--waive-field-map"],
 ] as const;
 
+/** A read Clay didn't answer stops the approval, and says to try again: rejecting to Build puts nothing right. */
+function atGateB<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (e) {
+    throw e instanceof DraftUnread ? new DraftUnread(`Gate B: ${e.message}`) : e;
+  }
+}
+
 export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   // A standing --approve is the person's own earlier decision, applied by the engine.
   if (!d.byRuling) refuseInStage(d.decision === "approved" ? "Approving a gate" : "Rejecting a gate");
@@ -1464,7 +1473,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (siblings.length) acknowledgedLive = siblings.map((s) => ({ id: s.id, name: s.name, reasons: s.reasons }));
   }
   if (d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
-    const drift = draftDrift(f, ref, "human");
+    const drift = atGateB(() => draftDrift(f, ref, "human"));
     if (drift.length) {
       throw new FactoryError(onlyCutDrift(drift)
         ? `Gate B: ${drift.join("; ")}. Restore it and approve again: a changed Gate A cut is a person's to restore, never by Build, so rejecting to Build would only spend another Build and Verify.`
@@ -1485,7 +1494,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const edits = state.deliverable === "workflow" ? goLiveEdits(f, ref) : [];
     const snap = snapshotOf(f, ref);
     if (!snap) throw new FactoryError("Gate B: snapshot.json is missing or was not written by the engine");
-    const open = approveGoingLive(f, ref, { workflowId: snap.workflowId, version: snap.snapshotId, edits: typeof edits === "string" ? [] : edits, unknown: draftLists(f, ref, "human", snap).unknown, back: (comment) => rebuildCommand(f, ref, "human", comment) }, d.agreed);
+    const open = approveGoingLive(f, ref, { workflowId: snap.workflowId, version: snap.snapshotId, edits: typeof edits === "string" ? [] : edits, unknown: atGateB(() => unknownLists(f, ref, "human", snap)), back: (comment) => rebuildCommand(f, ref, "human", comment) }, d.agreed);
     if (open.length) uncheckedCalls = open;
   }
   const recorded = () => Approval.parse({

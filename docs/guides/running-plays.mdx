@@ -854,13 +854,23 @@ followed by the audience's filter in a `json` code block. Publishing also needs 
 
 #### Which opt-out lists it holds
 
-Build records every opt-out list the draft's steps hold, also one you asked for at Gate B that the plan doesn't name. For a function or routine, both gates print one line about it:
+Build records every opt-out list the draft's steps hold, also one you asked for at Gate B that the plan doesn't name. For a function or routine, both gates print one line about it. For a workflow, Gate B prints it when the draft holds a list:
 
 ```text
 Opt-out lists this function applies: none (saved: customers)
 ```
 
-At Gate A that is what `spec.md` promises in a line `Opt-out list: suppression/<name>`, and at Gate B what the built steps hold. If it says `none` and people must be left out, reject with the list to apply. A list has to be saved before Build can put it in: `gw client suppression <client> <name> --csv <file>`.
+At Gate A that is what `spec.md` promises in a line `Opt-out list: suppression/<name>`, and at Gate B what the built steps hold. If it says `none` and people must be left out, reject with the list to apply.
+
+The step that holds a list only answers whether someone is on it. Build refuses one whose answer no later step reads. When a later step reads it, and Greenware can't see that anyone is left out, Gate B says "checks" instead of "applies":
+
+```text
+Opt-out lists this function checks: customers, and no step visibly stops whoever is on it
+```
+
+That is right when the function only reports `suppressed` and the workflow that calls it decides. It is wrong when the function should leave people out itself: look at the steps after the list step, and reject with what should happen to someone on the list. A workflow gets the same line when a step that can reach outside Clay runs beside the check. Greenware reads the steps' rules and code, so "applies" means it saw a step leave people out; Verify's test rows show whether it does.
+
+A list has to be saved before Build can put it in: `gw client suppression <client> <name> --csv <file>`.
 
 #### Workflows the draft calls
 

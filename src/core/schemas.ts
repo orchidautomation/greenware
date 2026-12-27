@@ -405,6 +405,8 @@ export const SnapshotRecord = z.object({
   suppressionFrom: z.literal("steps").optional(),
   /** Why Build couldn't tell which opt-out lists some steps hold (Clay didn't show their code): a person answers for it at Gate B. */
   uncheckedLists: z.array(z.string()).optional(),
+  /** Lists whose answer a later step reads, while none visibly keeps whoever is on them out (list-use.ts): Gate B says "checks", never "applies". */
+  onlyCheckedLists: z.array(z.string()).optional(),
   /**
    * A fingerprint of every node and edge in the draft, so the go-live pass can be diffed against the tested draft.
    * `nodeType` and `tools` are what the node is, as Build left it: Gate B labels each go-live edit one-way or
@@ -443,7 +445,7 @@ export const ListCheck = z.object({
   workflowId: z.string(),
   /** The versions that ran, joined when a trigger was pinned to an older one. */
   version: z.string().min(1),
-  /** Every saved list, with its hash: which one a step holds is what nobody could tell. */
+  /** The saved lists it is about, with their hashes: all of them while nobody could tell which one a step holds, and otherwise the ones whose step is gone. */
   lists: z.record(z.string(), z.string()),
   /** What the person was told. */
   why: z.string(),

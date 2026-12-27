@@ -300,21 +300,33 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
   return [{ text: `Saved suppression list${unused.length === 1 ? "" : "s"} not used by this plan: ${unused.join(", ")}${used.length ? ` (plan uses: ${used.join(", ")})` : ""}. Reject to Plan if this play should exclude them.`, tone: "warn" }];
 }
 
-/** Which opt-out lists a function or routine applies, always said: by its spec at Gate A, and by what its steps hold at Gate B. */
+/**
+ * Which opt-out lists a play applies: by its spec at Gate A, and by what its steps hold and do at Gate B. Always said of a
+ * function or routine; of a workflow, whose plan has them, at Gate B when it holds any. "Applies" only when a later step
+ * visibly keeps whoever is on the list out.
+ */
 function optOutListLine(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
-  if (!buildsFunction(play.deliverable)) return [];
+  const fn = buildsFunction(play.deliverable);
+  if (!fn && (gate === "A" || play.deliverable !== "workflow")) return [];
   const { snap } = gate === "B" ? readSnapshot(f, play) : { snap: null };
   const recorded = snap?.suppressionFrom === "steps";
   const saved = suppressionLists(f, play.client);
-  const lists = recorded ? Object.keys(snap!.suppressionHashes ?? {}).sort() : specLists(f, play);
+  const lists = recorded ? Object.keys(snap!.suppressionHashes ?? {}).sort() : fn ? specLists(f, play) : [];
   const unknown = recorded ? snap!.uncheckedLists ?? [] : [];
+  if (!fn && !lists.length) return [];
+  const loose = recorded ? lists.filter((x) => snap!.onlyCheckedLists?.includes(x)) : [];
+  const applied = lists.filter((x) => !loose.includes(x));
   const missing = lists.filter((x) => !saved.includes(x));
   const others = saved.filter((x) => !lists.includes(x));
   const note = lists.length ? (others.length ? ` (also saved: ${others.join(", ")})` : "") : ` (${saved.length ? `saved: ${saved.join(", ")}` : "none saved"})`;
-  const text = `Opt-out lists this function applies: ${lists.join(", ") || (unknown.length ? "not known" : "none")}${note}`;
+  const start = `Opt-out lists this ${fn ? "function" : "workflow"}`;
+  const said = [
+    ...(applied.length || !loose.length ? [`${start} applies: ${applied.join(", ") || (unknown.length ? "not known" : "none")}`] : []),
+    ...(loose.length ? [`${loose.length < lists.length ? "it only" : start} checks: ${loose.join(", ")}, and no step visibly stops whoever is on ${loose.length === 1 ? "it" : "them"}`] : []),
+  ].join("; ");
   return [{
-    text: [text, ...missing.map((x) => `"${x}" isn't saved yet: gw client suppression ${play.client} ${x} --csv <file>`), ...unknown, ...(gate === "B" && !recorded ? ["that is what spec.md says: an earlier gw built it, and approving reads its steps"] : [])].join("; "),
-    ...((saved.length && !lists.length) || missing.length || unknown.length || (gate === "B" && !recorded) ? { tone: "warn" as const } : {}),
+    text: [`${said}${note}`, ...missing.map((x) => `"${x}" isn't saved yet: gw client suppression ${play.client} ${x} --csv <file>`), ...unknown, ...(gate === "B" && !recorded ? ["that is what spec.md says: an earlier gw built it, and approving reads its steps"] : [])].join("; "),
+    ...((saved.length && !lists.length) || loose.length || missing.length || unknown.length || (gate === "B" && !recorded) ? { tone: "warn" as const } : {}),
   }];
 }
 

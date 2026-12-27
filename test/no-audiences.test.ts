@@ -138,6 +138,8 @@ test("a play on a twin workspace without Audiences runs idea → done: CSV sourc
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
   play = await advance(t.f, ref, { runner });
   expect(play.stage).toBe("gate_b");
+  // Its conditional leads whoever is on the list past the paid steps.
+  expect(gateReviewLines(t.f, play, "B").map((x) => x.text)).toContain("Opt-out lists this workflow applies: customers");
   decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   play = await advance(t.f, ref, { runner });
   expect(play.status).toBe("done");

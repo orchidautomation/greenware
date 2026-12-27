@@ -29,14 +29,14 @@ const sup = node("suppress", {
   outputSchema: { suppressed: "boolean", key: "string" },
   incomingEdges: [{ sourceNode: sim }],
 });
-const fit = node("fit", { nodeType: "conditional", name: "Not suppressed, hard ICP filters, fit >= 70", conditionalMode: "rules", incomingEdges: [{ sourceNode: sup }] });
-const ppl = node("people", { nodeType: "tool", name: "Find buyers by persona (max 3)", tools: tool("find-people", { company_domain: ref("{{domain}}"), job_titles: lit(["VP Product", "Head of Product", "VP Engineering"]), limit: lit(3) }), incomingEdges: [{ sourceNode: fit, ruleId: "fit" }] });
+const fit = node("fit", { nodeType: "conditional", name: "Not suppressed, hard ICP filters, fit >= 70", conditionalMode: "rules", inputSchema: { suppressed: { type: "boolean", sourceNodeId: sup, sourcePath: "$.suppressed" } }, rulesConditionalConfig: { rules: [{ id: "suppressed", name: "On the opt-out list", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["suppressed"], operator: "True" }] } }] }, incomingEdges: [{ sourceNode: sup }] });
+const ppl = node("people", { nodeType: "tool", name: "Find buyers by persona (max 3)", tools: tool("find-people", { company_domain: ref("{{domain}}"), job_titles: lit(["VP Product", "Head of Product", "VP Engineering"]), limit: lit(3) }), incomingEdges: [{ sourceNode: fit, isDefaultRoute: true }] });
 const res = node("result", {
   nodeType: "code",
   name: "[GREENWARE] result",
   code: 'def handler(context):\n    return {"domain": context.get_input("domain"), "status": context.get_input("status"), "buyers": context.get_input("buyers") or []}\n',
   outputSchema: { domain: "string", status: "string" },
-  incomingEdges: [{ sourceNode: ppl }, { sourceNode: fit, isDefaultRoute: true }],
+  incomingEdges: [{ sourceNode: ppl }, { sourceNode: fit, ruleId: "suppressed" }],
 });
 const v = gw("workflows", "graph", "validate", wf);
 if (!v.valid) throw new Error(`graph invalid: ${JSON.stringify(v.errors)}`);

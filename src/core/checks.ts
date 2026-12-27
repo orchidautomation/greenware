@@ -31,7 +31,7 @@ import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./
 import { rowlessCheck } from "./trigger-plan.ts";
 import { draftTriggerTypes, isCommand, recordRealRows, rowlessPassErrors, verifyCalls } from "./verify-evidence.ts";
 import { runSearch } from "./searches.ts";
-import { draftDrift, draftLists, onlyCutDrift, needsFreezeRecord, readDraftFreeze, rebuildCommand, recordMissingAudienceFilters } from "./freeze.ts";
+import { draftDrift, draftLists, DraftUnread, unknownLists, onlyCutDrift, needsFreezeRecord, readDraftFreeze, rebuildCommand, recordMissingAudienceFilters } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished } from "./golive-publish.ts";
@@ -334,7 +334,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       ...(planTriggers ? { planTriggers } : {}),
       workflowSettings: freeze.workflowSettings,
       // Recorded also when it holds none: every later check then knows Build looked.
-      ...(lists ? { suppressionHashes: lists.hashes, suppressionFrom: "steps" as const, ...(lists.unknown.length ? { uncheckedLists: lists.unknown } : {}) } : {}),
+      ...(lists ? { suppressionHashes: lists.hashes, suppressionFrom: "steps" as const, ...(lists.unknown.length ? { uncheckedLists: lists.unknown } : {}), ...(lists.onlyChecked.length ? { onlyCheckedLists: lists.onlyChecked } : {}) } : {}),
       draftNodes: freeze.draftNodes,
       ...(planDiff ? { planGraph: planDiff } : {}),
       takenAt,
@@ -746,9 +746,12 @@ function registerRoutine(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
   if (read.exitCode === 6) {
     const next = rebuildListsCommand(play.client, refString(play));
     const lists = draftLists(f, play, "publish", snap, published.functionId);
+    const not = `Function ${published.functionId} is published and recorded, but not registered as the routine ${id}`;
+    // Not read isn't changed: a new version would hold the same lists.
+    if (lists.unread) return { ok: false, error: `${not}: ${lists.unread}. Try again once Clay answers: gw retry ${refString(play)}` };
     const calls = publishProblem(f, play, { workflowId: published.functionId, version: snap.snapshotId, edits: [], unknown: lists.unknown, back: () => next }, loadApproval(f, play, "B")?.uncheckedCalls);
-    const old = [...lists.old, ...(lists.unread ? [lists.unread] : []), ...(calls ? [calls] : [])];
-    if (old.length) return { ok: false, error: `Function ${published.functionId} is published and recorded, but not registered as the routine ${id}: ${old.join("; ")}. A new version puts it right: ${next}` };
+    const old = [...lists.old, ...(calls ? [calls] : [])];
+    if (old.length) return { ok: false, error: `${not}: ${old.join("; ")}. A new version puts it right: ${next}` };
     const created = clayx(["routines", "create", "workflow", published.functionId, "--name", routine.name, ...(routine.description ? ["--description", routine.description] : [])], {
       factory: f, client: loadClient(f, play.client), stage: "publish", play, mode: f.config.clay, engineSubmission: true,
     });
@@ -794,7 +797,14 @@ export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): st
  * workflow's latest snapshot is still the one Gate B approved, and never launching draft sequences.
  */
 export function runPublish(f: Factory, play: PlayState): PublishResult {
-  const r = publishPlay(f, play);
+  let r: PublishResult;
+  try {
+    r = publishPlay(f, play);
+  } catch (e) {
+    // Clay didn't answer one of the checks: the message says how to try again.
+    if (!(e instanceof DraftUnread)) throw e;
+    return { ok: false, error: e.message };
+  }
   if (r.ok && (play.deliverable === "workflow" || buildsFunction(play.deliverable))) recordLive(f, play);
   return r;
 }
@@ -832,7 +842,7 @@ function publishPlay(f: Factory, play: PlayState): PublishResult {
     const submitted = functionSubmitted(f, play);
     const drift = draftDrift(f, play, "publish", snap, !submitted);
     if (drift.length) return { ok: false, error: driftError(drift) };
-    const calls = submitted ? null : publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits: [], unknown: draftLists(f, play, "publish", snap).unknown, back: (comment) => rebuildCommand(f, play, "publish", comment) }, loadApproval(f, play, "B")?.uncheckedCalls);
+    const calls = submitted ? null : publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits: [], unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, loadApproval(f, play, "B")?.uncheckedCalls);
     if (calls) return { ok: false, error: `${calls}. Nothing was published` };
     const published = publishFunction(f, play, snap);
     const result = published.ok && play.deliverable === "routine" ? registerRoutine(f, play, snap) : published;
@@ -899,7 +909,7 @@ function publishPlay(f: Factory, play: PlayState): PublishResult {
     return snaps.exitCode !== 0 || latest !== snap.snapshotId ? `the draft changed after Gate B (approved ${snap.snapshotId}, latest ${latest ?? "unknown"}); gw reopen --gate B, then re-verify and re-approve` : null;
   };
   // Before anything is sent, and after a publish that already happened was recorded.
-  const calls = publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits, unknown: draftLists(f, play, "publish", snap).unknown, back: (comment) => rebuildCommand(f, play, "publish", comment) }, approval?.uncheckedCalls);
+  const calls = publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits, unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, approval?.uncheckedCalls);
   if (calls) return { ok: false, error: `${calls}. Nothing was published` };
   let publishing = snap.snapshotId;
   if (!edits.length) {

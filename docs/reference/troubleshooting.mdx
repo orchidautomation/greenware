@@ -1621,12 +1621,12 @@ An opt-out list changed since a play that would start again went live, so starti
 
 Greenware can't tell which opt-out list something uses that would start, that you are publishing, or that your draft calls. Everything it couldn't tell is named in one question. Look at each in Clay. If they are fine, run the command at your own terminal and answer `y`. No flag answers it, so a script or an agent can't: `A person says yes to this at a terminal` means there was none.
 
-Your yes is remembered for the version that is live and the lists as they are saved now. You are asked again when somebody publishes another version, or when a list is saved again.
+Your yes is remembered for the version that is live and the lists as they are saved now. You are asked again when somebody publishes another version, or when a list is saved again. When all it said is that the step for one list is gone, only saving that list asks again.
 
 - **`wasn't made by a play here`**, or a schedule that `names no workflow Greenware knows`: open that workflow and check the list in it.
-- **`Clay doesn't show the code of its step …`**: open the step in Clay and compare its code with `clients/<client>/suppression/<name>.py`. Steps named for a list come first; Greenware doesn't go by the name alone.
+- **`Clay doesn't show the code of its step …`**: open the step in Clay and compare its code with `clients/<client>/suppression/<name>.py`. Steps named for a list come first; Greenware doesn't go by the name alone. Build records such a step also while you have no list saved, so you are told when you save one.
 - **`its code isn't the generated code`**: somebody wrote or edited that step by hand. Compare its list with the saved one.
-- **`none of its live steps holds it`**, **`its live version … doesn't hold it`** or **`no record says which version of … it holds`**: the play's plan applies a list, or Build put it in, and a live version doesn't show it. Somebody may have removed, renamed or emptied that step in Clay and published it. When two versions are live, because a trigger is pinned to an older one, each is checked by itself. A new version settles it: `gw idea <client> "change <client>/<play>: rebuild it with the current opt-out lists"`.
+- **`the step for "…" is gone`** (or `is gone from its live version …`) and **`no record says which version of … it holds`**: the play's plan applies a list, or Build put it in, and a live version doesn't show it. Somebody may have removed, renamed or emptied that step in Clay and published it, so people on that list can be contacted. When two versions are live, because a trigger is pinned to an older one, each is checked by itself. A new version settles it: `gw idea <client> "change <client>/<play>: rebuild it with the current opt-out lists"`.
 - **`which version of it is live couldn't be read`**: Clay didn't answer. Try again in a minute.
 - **`isn't as this factory signed it`**, **`not its own`**, **`is of the workflow …`** or **`is of the version …`**: the play's `snapshot.json` was edited or replaced. Restore it from git.
 - **`that may be …'s workflow, and nobody can tell`**: that play's publish record is damaged, and so is what else would say which workflow it runs. `gw doctor` names the file to restore. Then run the command again.
@@ -1658,12 +1658,20 @@ The schedule, routine, function, signal or audience filter would run a play buil
 
 Build then records the draft again, and needs no other change to pass.
 
+### "uses what the step … finds" (Build, Gate B)
+
+The step that holds an opt-out list only answers `suppressed`: true or false. The message says that no later step reads that answer, so the list would do nothing and people on it would go on like everyone else. Build is told how to act on it: a conditional with a rule on `suppressed` that leads past the steps the others go through, or a code step that returns early without their data. For a function or routine, that step has to be inside the group. If Build stops on it twice, run `gw retry <client>/<play>`, or reject with where people on the list should be left out. At Gate B you see it only for a draft an earlier Greenware built: the `gw reject` command in the message sends it back.
+
+### "Nothing is known to have changed. Try again" (Gate B, Publish)
+
+Clay didn't answer when Greenware read the draft again, so it can't tell whether the draft is still what was reviewed, or which opt-out lists it holds. Nothing was approved or published, and nothing has to be built again. Wait a minute and run the command in the message: `gw approve <client>/<play> --gate B`, or `gw retry <client>/<play>`.
+
 ### "isn't the generated code of a saved list" (Build)
 
-A step holds an opt-out list that was written by hand, for example after you typed "never contact our three resellers" at Gate B. Nothing would keep such a step up to date, so Build stops. The message says what to do:
+A step holds an opt-out list that was written by hand, or is named for one and has other code, for example after you typed "never contact our three resellers" at Gate B. Nothing would keep such a step up to date, so Build stops. The message says what to do:
 
 - **The list is saved:** Build copies `clients/<client>/suppression/<name>.py` into the step unchanged. A step that is only named for the list, and applies none, can get another name instead.
-- **It isn't saved yet:** save it yourself, then run Build again. The file is a CSV with the heading `domain` (companies) or `email` (people), and one of them on each line below it:
+- **It isn't saved yet:** save it yourself, then run Build again. A list's name is lowercase letters, digits and dashes, so a step called "Reseller Partners" gets `reseller-partners`. The file is a CSV with the heading `domain` (companies) or `email` (people), and one of them on each line below it:
 
 ```text
 domain
@@ -1692,7 +1700,7 @@ Clay holds a function for approval, and since it was submitted an opt-out list c
 
 ### "is published and recorded, but not registered as the routine"
 
-Clay had already made the function when an opt-out list it holds, or one a workflow it calls holds, changed. The function is in `published.json`; the routine that would let people and services start it isn't registered. Make a new version with the `gw idea` command in the message.
+Clay had already made the function when an opt-out list it holds, or one a workflow it calls holds, changed. The function is in `published.json`; the routine that would let people and services start it isn't registered. Make a new version with the `gw idea` command in the message. When the message says `Try again once Clay answers` instead, Clay only didn't show which lists the function holds: run `gw retry <client>/<play>`.
 
 ### "it calls a workflow that would run on an old opt-out list" (Gate B, Publish)
 

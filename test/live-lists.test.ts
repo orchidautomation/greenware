@@ -343,7 +343,7 @@ test("a live play with no snapshot.json is held to its plan's lists too", () => 
   rmSync(join(playDir(f, ref), "snapshot.json"));
   signal();
   listens(wf);
-  for (const args of [["routines", "create", "workflow", wf, "--name", "x"], ["signals", "resume", "td_a"]]) expect(() => act(...args)).toThrow(/acme\/lookalikes: its plan applies the opt-out list "customers", and none of its live steps holds it/);
+  for (const args of [["routines", "create", "workflow", wf, "--name", "x"], ["signals", "resume", "td_a"]]) expect(() => act(...args)).toThrow(/acme\/lookalikes: the step for "customers" is gone, so people on it can be contacted/);
   expect(twinState(f).routines).toEqual({});
 });
 

@@ -51,7 +51,7 @@ const sends = (snap: SnapshotRecord | null) => {
 /** What ran of a play when the last gw check looked, or undefined when none did. */
 const lastSeen = (f: Factory) => (live: LivePlay): LiveNow | undefined => {
   const x = loadCheck(f, live.play.client)?.plays.find((y) => y.play === live.ref && y.workflowId === live.workflowId);
-  return x?.versions && { versions: x.versions, steps: () => x.lists ?? null };
+  return x?.versions && { versions: x.versions, steps: () => x.lists ?? null, ...(x.deleted ? { deleted: true as const } : {}) };
 };
 
 export function oldLists(f: Factory, client?: string, seen: (live: LivePlay) => LiveNow | null | undefined = lastSeen(f)): OldList[] {

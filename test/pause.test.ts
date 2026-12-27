@@ -472,7 +472,7 @@ test("resume asks when nobody can tell which lists a play holds: a yes at a term
   signSnapshot(f, ref, (s) => void delete s.suppressionHashes);
   cpSync(join(import.meta.dir, "..", "fixtures", "scripted", "no-audiences", "plan", "plan.md"), join(playDir(f, ref), "plan.md"));
   saveList(["a@old.example"]);
-  expect(await resume("")).toMatchObject({ code: 1, out: expect.stringContaining('its plan applies the opt-out list "customers", and none of its live steps holds it, so whoever is on it can be contacted If it holds an old list, people who opted out will be contacted. Compare the step with clients/acme/suppression/customers.py.'), asked: question });
+  expect(await resume("")).toMatchObject({ code: 1, out: expect.stringContaining('the step for "customers" is gone, so people on it can be contacted'), asked: question });
   expect(status(trigger)).toBe("paused");
   expect(await resume("y")).toMatchObject({ code: 0, asked: question });
   // The same version on the same lists: said, and not asked again.

@@ -57,6 +57,8 @@ export interface PlayCheck {
   /** The versions that ran, and the opt-out lists their steps hold when Build's record doesn't answer for them. */
   versions?: string[];
   lists?: StepLists;
+  /** Clay had no such workflow. */
+  deleted?: true;
 }
 
 export interface ClientCheck {
@@ -74,7 +76,7 @@ const CacheFile = z.object({
   checkedAt: z.string(),
   found: z.record(z.string(), z.string()).optional(),
   unreadSince: z.string().optional(),
-  plays: z.array(z.object({ play: z.string(), workflowId: z.string(), items: z.array(z.looseObject({ key: z.string(), kind: z.string(), client: z.string(), title: z.string() })), error: z.string().optional(), notes: z.array(z.string()).optional(), unread: z.array(z.string()).optional(), paused: z.string().optional(), functions: z.array(z.string()).optional(), versions: z.array(z.string()).optional(), lists: z.object({ hashes: z.record(z.string(), z.string()), unknown: z.array(z.string()), each: z.array(z.object({ version: z.string().nullable(), lists: z.array(z.string()), whole: z.boolean() })).optional() }).optional() })),
+  plays: z.array(z.object({ play: z.string(), workflowId: z.string(), items: z.array(z.looseObject({ key: z.string(), kind: z.string(), client: z.string(), title: z.string() })), error: z.string().optional(), notes: z.array(z.string()).optional(), unread: z.array(z.string()).optional(), paused: z.string().optional(), functions: z.array(z.string()).optional(), versions: z.array(z.string()).optional(), lists: z.object({ hashes: z.record(z.string(), z.string()), unknown: z.array(z.string()), unnamed: z.literal(true).optional(), each: z.array(z.object({ version: z.string().nullable(), lists: z.array(z.string()), whole: z.boolean() })).optional() }).optional(), deleted: z.literal(true).optional() })),
 });
 
 /** Everything of one play that couldn't be read: the whole check, or a part of it. */
@@ -457,9 +459,10 @@ export function checkPlayFunctions(f: Factory, { play, workflowId }: LivePlay): 
 }
 
 /** The version of a play that is live, and the opt-out lists its steps hold when Build's record doesn't answer for that version: the inbox compares them with the saved lists (opt-outs.ts). */
-function heldInClay(f: Factory, live: LivePlay, { read, map }: Reads): { held: Pick<PlayCheck, "versions" | "lists">; unread: string[] } {
+function heldInClay(f: Factory, live: LivePlay, { read, map }: Reads): { held: Pick<PlayCheck, "versions" | "lists" | "deleted">; unread: string[] } {
   const now = liveNow(f, live.play.client, read, live.workflowId, map().map);
   if (!now) return { held: {}, unread: heldNow(f, live.play, live.workflowId, null).unsure.length ? ["couldn't read its live steps, so nobody can tell which opt-out lists it holds"] : [] };
+  if (now.deleted) return { held: { versions: [], deleted: true }, unread: [] };
   let lists: StepLists | null = null;
   let looked = false;
   const { undated, unsure, settled } = heldNow(f, live.play, live.workflowId, { ...now, steps: () => ((looked = true), (lists = now.steps())) });

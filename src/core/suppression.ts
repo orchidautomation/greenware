@@ -201,6 +201,13 @@ export function unsavedStandardsLists(f: Factory, clientId: string, clientFolder
   return namedLists(readFileSync(file, "utf8")).filter((n) => !saved.has(n));
 }
 
+/** The list a step's name says it holds, in the only form a list's name has: "Reseller Partners" is `reseller-partners`. */
+export function stepNamedFor(step: string): string | null {
+  const said = /^\s*\[GREENWARE\]\s*suppress(?:ion)?\s*:\s*([^(\[,;:·|"]+)/i.exec(step)?.[1] ?? "";
+  const name = said.replace(/\s[–—-]\s.*$/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40).replace(/-+$/, "");
+  return NAME.test(name) ? name : null;
+}
+
 /** The suppression lists a text names, as `[GREENWARE] suppress: <name>` or (unless `step`) `suppression/<name>`. */
 export function namedLists(text: string, step = false): string[] {
   const named = new Set<string>();

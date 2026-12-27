@@ -17,9 +17,10 @@ import { draftDrift, draftLists } from "../src/core/freeze.ts";
 import { decideGate, type GateDecision, gateApprovalProblem, loadApproval } from "../src/core/gates.ts";
 import { stepLists, stepScript, withCode } from "../src/core/held-lists.ts";
 import { listInbox } from "../src/core/inbox.ts";
+import { listUse } from "../src/core/list-use.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import type { GoLiveEdit } from "../src/core/golive.ts";
-import { approveGoingLive, draftCalls, ListGuard, PersonNeeded, publishProblem } from "../src/core/live-lists.ts";
+import { approveGoingLive, draftCalls, ListGuard, PersonNeeded, publishProblem, rememberYes } from "../src/core/live-lists.ts";
 import { readMapSync, Reads } from "../src/core/live-starts.ts";
 import { nextStep } from "../src/core/next.ts";
 import { listsNow } from "../src/core/opt-outs.ts";
@@ -30,7 +31,7 @@ import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/co
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBReport, gateReviewLines } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
-import { readSuppressionCsv, saveSuppressionList, suppressionListHash } from "../src/core/suppression.ts";
+import { readSuppressionCsv, saveSuppressionList, stepNamedFor, suppressionCode, suppressionListHash } from "../src/core/suppression.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
@@ -284,7 +285,20 @@ interface ListStep {
   /** Undefined: Clay doesn't show it. */
   code: () => string | undefined;
   inGroup: boolean;
+  name?: string;
+  /** What the step after it does with the answer; undefined: leaves the person out. Null: there is none. */
+  then?: Then | null;
 }
+/** A code step after the list step: its code, and the output of the list step it pins. */
+interface Then {
+  code: string;
+  pins?: string;
+}
+const leavesOut: Then = { code: 'def handler(context):\n    if context.get_input("suppressed"):\n        return {"domain": None}\n    return {"domain": context.get_input("domain")}\n' };
+const thenNode = (then: Then, from: string, back: string) => ({
+  id: "nd_act", name: "Leave them out", nodeType: "code", code: then.code, outputSchema: { domain: "string" }, incomingEdges: [{ sourceNode: from }],
+  inputSchema: { suppressed: { type: "boolean", sourceNodeId: from, sourcePath: then.pins ?? "$.suppressed" }, domain: { type: "string", sourceNodeId: back, sourcePath: "$.domain" } },
+});
 /** Build, and then the step it added for the list, before the engine checks the draft. */
 const building = (kind: "function" | "routine", step: ListStep | null): Runner => {
   const inner = new ScriptedRunner(kind);
@@ -292,23 +306,25 @@ const building = (kind: "function" | "routine", step: ListStep | null): Runner =
     const r = await inner.runStage(ctx);
     if (ctx.stage !== "build" || !step) return r;
     const build = json(fn, "build.json");
-    const node = { id: "nd_list", name: "[GREENWARE] suppress: customers", nodeType: "code" };
+    const node = { id: "nd_list", name: step.name ?? "[GREENWARE] suppress: customers", nodeType: "code" };
+    const then = step.then === null ? null : thenNode(step.then ?? leavesOut, node.id, build.nodes.at(-1).id);
+    const added = [node, ...(then ? [then] : [])];
     editTwin(f, (s) => {
       const w = s.workflows[build.workflowId]! as unknown as { nodes: Array<Record<string, unknown>>; groups: Array<{ id: string; nodeIds: string[] }> };
-      w.nodes = [...w.nodes.filter((n) => n.id !== node.id), { ...node, code: step.code(), inputSchema: {}, outputSchema: { suppressed: "boolean", key: "string" }, incomingEdges: [{ sourceNode: build.nodes.at(-1).id }] }];
+      w.nodes = [...w.nodes.filter((n) => !added.some((x) => x.id === n.id) && n.id !== "nd_act"), { ...node, code: step.code(), inputSchema: {}, outputSchema: { suppressed: "boolean", key: "string" }, incomingEdges: [{ sourceNode: build.nodes.at(-1).id }] }, ...(then ? [then] : [])];
       const group = w.groups.find((g) => g.id === build.functionGroupId)!;
-      if (step.inGroup) group.nodeIds = [...group.nodeIds, node.id];
+      if (step.inGroup) group.nodeIds = [...group.nodeIds, ...added.map((x) => x.id)];
     });
-    if (step.inGroup) writeFileSync(file(fn, "build.json"), JSON.stringify({ ...build, nodes: [...build.nodes, node] }));
+    if (step.inGroup) writeFileSync(file(fn, "build.json"), JSON.stringify({ ...build, nodes: [...build.nodes, ...added.map(({ id, name, nodeType }) => ({ id, name, nodeType }))] }));
     return r;
   } };
 };
 const holding: ListStep = { code, inGroup: true };
 /** A function (or routine) play up to Gate B, whose spec may name the list. */
-async function functionAtGateB(step: ListStep | null, opts: { names?: boolean; scope?: string; kind?: "function" | "routine" } = {}) {
+async function functionAtGateB(step: ListStep | null, opts: { names?: boolean; scope?: string; kind?: "function" | "routine"; unsaved?: boolean } = {}) {
   const kind = opts.kind ?? "function";
   copyOf(fnBase);
-  save("a@old.example");
+  if (!opts.unsaved) save("a@old.example");
   createPlay(f, "acme", kind === "function" ? "Normalize incoming domains as a reusable function" : "Normalize domains as a routine", { id: "fn" });
   const runner = building(kind, step);
   expect((await advance(f, fn, { runner })).stage).toBe("gate_a");
@@ -464,7 +480,7 @@ test("a live function whose step Clay doesn't show is said not to be known, neve
   await olderFunction();
   hideCode();
   const { now, said } = saving();
-  expect(now).toEqual([expect.objectContaining({ ref: "acme/fn", lists: [], unsure: [expect.stringMatching(/^Clay doesn't show the code of its steps "\[GREENWARE\] suppress: customers", "Normalize domain", "Mark presence", so nobody can tell whether they hold/)] })]);
+  expect(now).toEqual([expect.objectContaining({ ref: "acme/fn", lists: [], unsure: [expect.stringMatching(/^Clay doesn't show the code of its steps "\[GREENWARE\] suppress: customers", "Normalize domain", "Mark presence" and 1 more, so nobody can tell whether they hold/)] })]);
   expect(said).toContain('acme/fn may hold "customers" too');
   expect(said).toContain('gw idea acme "change acme/fn: rebuild it with the current opt-out lists"');
   expect(sendingNow("customers", now)).toHaveLength(1);
@@ -665,17 +681,18 @@ test("when a play on an old list is called through another live play, that one i
 /* Every list the steps hold is recorded, for every play type, and only for the version Build recorded. */
 
 /** Build, and then the opt-out step somebody asked for that no plan names, recorded in build.json as a change to the plan. */
-const addsStep = (script: () => string | undefined = code, name = "[GREENWARE] suppress: customers"): Runner => ({ name: "scripted", async runStage(ctx) {
+const addsStep = (script: () => string | undefined = code, name = "[GREENWARE] suppress: customers", then: Then | null = leavesOut): Runner => ({ name: "scripted", async runStage(ctx) {
   const r = await scripted.runStage(ctx);
   if (ctx.stage !== "build") return r;
   const build = json(mine, "build.json");
   editTwin(f, (s) => {
     const w = s.workflows[build.workflowId]!;
     const trigger = w.triggers[0]!.nodeId!;
-    w.nodes = [...w.nodes.filter((n) => n.id !== "nd_list"), { id: "nd_list", name, nodeType: "code", code: script(), inputSchema: {}, outputSchema: { suppressed: "boolean", key: "string" }, incomingEdges: [{ sourceNode: trigger }] }];
+    w.nodes = [...w.nodes.filter((n) => n.id !== "nd_list" && n.id !== "nd_act"), { id: "nd_list", name, nodeType: "code", code: script(), inputSchema: {}, outputSchema: { suppressed: "boolean", key: "string" }, incomingEdges: [{ sourceNode: trigger }] }, ...(then ? [thenNode(then, "nd_list", trigger)] : [])] as typeof w.nodes;
   });
-  const planDeltas = [...(build.planDeltas ?? []).filter((d: { node?: string; to?: string }) => d.node !== name && d.to !== name), { kind: "node-added", node: name, reason: "Asked for at Gate B" }];
-  writeFileSync(file(mine, "build.json"), JSON.stringify({ ...build, planDeltas, nodes: [...build.nodes.filter((n: { id: string }) => n.id !== "nd_list"), { id: "nd_list", name, nodeType: "code" }] }));
+  const names = [name, ...(then ? ["Leave them out"] : [])];
+  const planDeltas = [...(build.planDeltas ?? []).filter((d: { node?: string }) => !names.includes(d.node!)), ...names.map((node) => ({ kind: "node-added", node, reason: "Asked for at Gate B" }))];
+  writeFileSync(file(mine, "build.json"), JSON.stringify({ ...build, planDeltas, nodes: [...build.nodes.filter((n: { id: string }) => n.id !== "nd_list" && n.id !== "nd_act"), { id: "nd_list", name, nodeType: "code" }, ...(then ? [{ id: "nd_act", name: "Leave them out", nodeType: "code" }] : [])] }));
   return r;
 } });
 async function askedForList(script?: () => string | undefined) {
@@ -731,7 +748,16 @@ test("a draft an earlier gw built has its steps read, whatever that gw wrote dow
   // Steps nobody could read stop Gate B: that isn't a yes, and isn't an old list.
   injectFault(f.root, { command: "workflows graph get", kind: "error", exitCode: 1, code: "internal", message: "try later", times: 50 });
   expect(lists()).toEqual({ old: [], unknown: [], unread: expect.stringContaining("cannot read which opt-out lists this workflow holds") });
-  expect(draftDrift(f, mine, "human")).toContainEqual(expect.stringContaining("cannot read which opt-out lists this workflow holds"));
+  const again = "cannot read which opt-out lists this workflow holds";
+  expect(said(() => draftDrift(f, mine, "human"))).toContain(again);
+  await functionAtGateB(holding);
+  forgetLists(fn);
+  const down = () => injectFault(f.root, { command: "workflows graph get", kind: "error", exitCode: 1, code: "internal", message: "try later", times: 50 });
+  down();
+  const refusal = said(() => approveB(fn));
+  expect(refusal).toStartWith("Gate B: cannot read which opt-out lists this function holds");
+  expect(refusal).toEndWith("Nothing is known to have changed. Try again once Clay answers: gw approve acme/fn --gate B");
+  expect(refusal).not.toMatch(/no longer matches|gw reject|gw reopen/);
 });
 
 test("Build is sent back for a step that holds a list in other words than the generated code", async () => {
@@ -814,7 +840,7 @@ test("a list step removed, renamed or emptied in Clay is asked about wherever th
     const { before, now } = stepGone(wf, how, both);
     const which = [both, how, liveVersions(wf)];
     expect(which).toEqual([both, how, both ? [before, now].sort() : [now]]);
-    const why = how === "emptied" ? "isn't the generated code" : `Build put in the opt-out list "customers", and ${both ? `its live version ${now} doesn't hold it` : "none of its live steps holds it"}`;
+    const why = how === "emptied" ? "isn't the generated code" : `acme/mine: the step for "customers" is gone${both ? ` from its live version ${now}` : ""}, so people on it can be contacted`;
     const got = starting(mine, wf);
     expect([how, both, got.blocked, got.unchecked.map((x) => x.id), got.unchecked[0]!.why]).toEqual([how, both, [], [wf], expect.stringContaining(why)]);
     expect(saving().said).toContain("acme/mine");
@@ -822,7 +848,7 @@ test("a list step removed, renamed or emptied in Clay is asked about wherever th
     expect(optOut().map((x) => x.play)).toContain("acme/mine");
     if (both || how !== "removed") continue;
     await pausePlay(f, mine);
-    expect((await previewResume(f, mine)).unchecked).toEqual([expect.stringContaining("none of its live steps holds it")]);
+    expect((await previewResume(f, mine)).unchecked).toEqual([expect.stringContaining('the step for "customers" is gone, so people on it can be contacted')]);
   }
 });
 
@@ -836,9 +862,9 @@ test("a function whose list step is gone in Clay is asked about, also by a draft
     step.name = "Tidy up";
     step.code = "";
   });
-  expect(starting(fn, id).unchecked).toMatchObject([{ id, why: expect.stringContaining('Build put in the opt-out list "customers", and none of its live steps holds it') }]);
+  expect(starting(fn, id).unchecked).toMatchObject([{ id, why: expect.stringContaining('the step for "customers" is gone, so people on it can be contacted') }]);
   addWorkflow(f, "wf_caller", "Caller", { calls: id });
-  expect(draftCalls(f, fn, "a test", "wf_caller").unchecked).toMatchObject([{ id, why: expect.stringContaining("none of its live steps holds it") }]);
+  expect(draftCalls(f, fn, "a test", "wf_caller").unchecked).toMatchObject([{ id, why: expect.stringContaining('the step for "customers" is gone') }]);
 });
 
 test("a workflow Clay doesn't list has no known live version, so Build's record doesn't answer for it", async () => {
@@ -1008,4 +1034,301 @@ test("saving a list rewrites the message of a function Clay holds for approval, 
   await child.exited;
   expect(screen).toContain("acme/fn: Publish: Clay approval");
   for (const x of shown()) expect(x).toContain("don't approve it");
+});
+
+/* A list step does something only when a later step acts on it. */
+
+const list = { name: "customers", kind: "email" as const, values: ["a@old.example"], skipped: 0, source: "c.csv" };
+const passesOn: Then = { code: 'def handler(context):\n    return {"domain": context.get_input("domain"), "on_list": context.get_input("suppressed")}\n' };
+type Case = Pick<ListStep, "code" | "then">;
+const CASES: Record<string, Case> = {
+  "at the end": { code: () => suppressionCode(list), then: null },
+  "read and not acted on": { code: () => suppressionCode(list), then: passesOn },
+  "code of its own": { code: () => 'BLOCKED = ["a@old.example"]\ndef handler(context):\n    return {"suppressed": context.get_input("email") in BLOCKED, "key": ""}\n' },
+  "hidden code": { code: () => undefined },
+};
+/** The same step built into each type of play. */
+async function builtInto(kind: "function" | "routine" | "workflow", x: Case, saved: boolean) {
+  if (kind !== "workflow") return { ref: fn, ...(await functionAtGateB({ ...x, inGroup: true }, { kind, unsaved: !saved })) };
+  copyOf(live);
+  if (saved) save("a@old.example");
+  const runner = addsStep(x.code, undefined, x.then === undefined ? leavesOut : x.then);
+  decideGate(f, mine, { gate: "B", decision: "rejected", comment: "also leave out everyone on our customers opt-out list" });
+  return { ref: mine, runner, play: await advance(f, mine, { runner }) };
+}
+const listLine = (ref: PlayRef) => gateReviewLines(f, loadPlay(f, ref), "B").filter((x) => x.text.startsWith("Opt-out lists this"));
+
+for (const kind of ["function", "routine", "workflow"] as const) for (const saved of [true, false]) {
+  test(`a list step in a ${kind}, with ${saved ? "the list" : "no list"} saved: at the end, only read, with code of its own, and with hidden code`, async () => {
+    const said = async (name: string) => {
+      const { play } = await builtInto(kind, CASES[name]!, saved);
+      return { at: `${play.stage} ${play.status}`, errors: play.attempts.at(-1)!.errors.join("\n") };
+    };
+    const inside = kind === "workflow" ? "" : " of the function (inside the group)";
+    const saveIt = "a person saves it first: gw client suppression acme customers --csv <file>";
+    const end = await said("at the end");
+    expect(end.at).toBe("build manual");
+    expect(end.errors).toContain(`no later step${inside} uses what the step "[GREENWARE] suppress: customers" finds, so whoever is on the list goes on like everyone else. Act on its \`suppressed\` output`);
+    const own = await said("code of its own");
+    expect(own.at).toBe("build manual");
+    expect(own.errors).toContain('the step "[GREENWARE] suppress: customers" is named for an opt-out list, and its code isn\'t the generated code of a saved list');
+    expect(own.errors).toContain(saved ? "copy clients/acme/suppression/customers.py into it unchanged" : saveIt);
+    if (!saved) expect(end.errors).toContain(saveIt);
+
+    // Read, and nobody is left out: it goes on, and the gate never says "applies".
+    const read = await said("read and not acted on");
+    if (saved) {
+      expect([kind, read.at]).toEqual([kind, "gate_b gate"]);
+      expect(listLine(kind === "workflow" ? mine : fn)).toEqual([{ text: `Opt-out lists this ${kind === "workflow" ? "workflow" : "function"} checks: customers, and no step visibly stops whoever is on it`, tone: "warn" }]);
+    } else expect([read.at, read.errors.includes(saveIt)]).toEqual(["build manual", true]);
+
+    // Its code isn't shown: recorded as not known, asked at Gate B, and said when a list is saved later.
+    const { play, ref, runner } = await builtInto(kind, CASES["hidden code"]!, saved);
+    expect([kind, play.stage]).toEqual([kind, "gate_b"]);
+    expect(snapshotOf(f, ref)!.uncheckedLists).toEqual([expect.stringContaining('Clay doesn\'t show the code of its step "[GREENWARE] suppress: customers"')]);
+    const need = askedAt(ref)!;
+    expect(need.lines.join(" ")).toContain("Clay doesn't show the code of its step");
+    approveB(ref, { agreed: need.shown });
+    expect((await advance(f, ref, { runner })).status).toBe("done");
+    expect(saving().now.map((x) => x.ref)).not.toContain(`acme/${ref.id}`);
+    save("b@optedout.example");
+    expect(saving().now.map((x) => x.ref)).toContain(`acme/${ref.id}`);
+    expect(optOut().map((x) => x.play)).toContain(`acme/${ref.id}`);
+  });
+}
+
+test("a hidden step named for a list that nothing reads is refused too; one that acts makes the gate say applies, unless it is beside the steps everyone goes through", async () => {
+  for (const kind of ["function", "workflow"] as const) {
+    const { play } = await builtInto(kind, { code: () => undefined, then: null }, true);
+    expect([kind, play.stage, play.attempts.at(-1)!.errors[0]]).toEqual([kind, "build", expect.stringContaining("uses what the step")]);
+  }
+  const { ref } = await builtInto("function", { code }, true);
+  expect(listLine(ref)).toEqual([{ text: "Opt-out lists this function applies: customers" }]);
+  expect(snapshotOf(f, ref)!.onlyCheckedLists).toBeUndefined();
+  // In the workflow it is a branch of its own, next to the one that contacts people.
+  await builtInto("workflow", { code }, true);
+  expect(listLine(mine)).toEqual([{ text: "Opt-out lists this workflow checks: customers, and no step visibly stops whoever is on it", tone: "warn" }]);
+});
+
+test("a draft an earlier gw built, with a list step nothing uses, goes back to Build from Gate B, with the command", async () => {
+  await functionAtGateB(holding);
+  forgetLists(fn);
+  editTwin(f, (s) => {
+    const w = s.workflows[snapshotOf(f, fn)!.workflowId]!;
+    (w.nodes.find((n) => n.id === "nd_act") as unknown as { inputSchema: Record<string, unknown> }).inputSchema = {};
+  });
+  expect(said(() => approveB(fn))).toMatch(/no later step of the function \(inside the group\) uses what the step .*: gw reject acme\/fn --gate B --comment "act on the opt-out list step in a later step"/);
+});
+
+/** A graph around one list step, `list`: each step by its id, what it holds and what runs before it (`from`, or `from:route`). */
+const graphOf = (steps: Record<string, Record<string, unknown> & { after?: string[] }>) => ({
+  nodes: Object.entries({ list: { nodeType: "code", after: ["start"] }, ...steps }).map(([id, { after = [], ...n }]) => ({
+    id, name: id, nodeType: "code", ...n,
+    incomingEdges: after.map((x) => { const [sourceNode, route] = x.split(":"); return { sourceNode, ...(route === "else" ? { isDefaultRoute: true } : route ? { ruleId: route } : {}) }; }),
+  })),
+});
+const pin = (from = "list", sourcePath = "$.suppressed", name = "listed") => ({ inputSchema: { type: "object", properties: { [name]: { type: "boolean", sourceNodeId: from, sourcePath } } } });
+const rule = (...items: Array<[string[], string, unknown?]>) => ({ nodeType: "conditional", conditionalMode: "rules", rulesConditionalConfig: { rules: [{ id: "r", condition: { type: "GroupOp", combinationMode: "And", items: items.map(([dataPath, operator, value]) => ({ type: "BinOp", dataPath, operator, value })) } }] } });
+const send = { nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "pkg_x", actionKey: "send-email" }] };
+const py = (...body: string[]) => `def handler(context):\n${body.map((l) => `    ${l}`).join("\n")}\n`;
+
+test("which later steps use a list step's answer, and which visibly stop whoever is on the list", () => {
+  const out = rule([["listed"], "True"]);
+  const flow = { cond: { ...out, ...pin(), after: ["list"] }, send: { ...send, after: ["cond:else"] }, skip: { after: ["cond:r"] } };
+  const got = (name: string, graph: unknown, members?: string[]) => ({ name, ...listUse(graph, "list", members) });
+  const is = (name: string, used: boolean, stops: boolean, steps: Parameters<typeof graphOf>[0], members?: string[]) => expect(got(name, graphOf(steps), members)).toEqual({ name, used, stops });
+
+  is("a rule past the send", true, true, flow);
+  is("a rule that ends the run", true, true, { cond: flow.cond, send: flow.send });
+  is("the whole output, read by its field", true, true, { ...flow, cond: { ...rule([["all", "suppressed"], "True"]), ...pin("list", "$", "all"), after: ["list"] } });
+  is("only for the others", true, true, { cond: { ...rule([["listed"], "False"]), ...pin(), after: ["list"] }, send: { ...send, after: ["cond:r"] }, skip: { after: ["cond:else"] } });
+  is("nothing reads it", false, false, { send: { ...send, after: ["list"] } });
+  is("only the key is read", false, false, { ...flow, cond: { ...flow.cond, ...pin("list", "$.key") } });
+  is("pinned, and no rule names it", false, false, { ...flow, cond: { ...rule([["fit"], "True"]), ...pin(), after: ["list"] } });
+  is("pinned, and the code never names it", false, false, { last: { ...pin(), code: py("return {}"), after: ["list"] } });
+  is("both routes lead to the send", true, false, { ...flow, send: { ...send, after: ["cond:else", "cond:r"] }, skip: {} });
+  is("the wrong way round", true, false, { ...flow, send: { ...send, after: ["cond:r"] }, skip: { after: ["cond:else"] } });
+  is("never true", true, false, { ...flow, cond: { ...rule([["listed"], "NotEmpty"]), ...pin(), after: ["list"] } });
+  is("only when something else is so too", true, false, { ...flow, cond: { ...rule([["listed"], "True"], [["fit"], "True"]), ...pin(), after: ["list"] } });
+  is("a model decides", true, false, { ...flow, cond: { nodeType: "conditional", conditionalMode: "agentic", agentConditionalConfig: { prompt: "Skip when {{listed}}", routes: [{ id: "r" }] }, ...pin(), after: ["list"] } });
+  is("a send next to the check", true, false, { ...flow, other: { ...send, after: ["start"] } });
+  is("a send before the answer is used", true, false, { send: { ...send, after: ["list"] }, cond: { ...flow.cond, after: ["send"] }, more: { after: ["cond:else"] } });
+  is("a tool that gets it as a value", true, false, { send: { ...send, ...pin(), after: ["list"] } });
+  is("a tool that names it without a pin", true, false, { send: { ...send, note: "On the list: {{suppressed}}", after: ["list"] } });
+
+  const s = 's = context.get_input("listed")';
+  for (const [name, stops, ...body] of [
+    ["returns early", true, s, "if s:", '    return {"email": None}', 'return {"email": "x"}'],
+    ["on one line", true, 'if context.get_input("listed"): return {}', 'return {"email": "x"}'],
+    ["blanks the value", true, s, 'return {"email": None if s else context.get_input("email")}'],
+    ["blanks a variable", true, s, "if s:", "    email = None", 'return {"email": email}'],
+    ["returns another row", true, s, 'return {} if s else {"email": "x"}'],
+    ["only says so", false, s, 'return {"email": "x", "status": "skip" if s else "ok"}'],
+    ["only prints", false, s, "if s:", '    print("on the list")', 'return {"email": "x"}'],
+    ["only sets a status", false, s, "if s:", '    status = "skip"', 'return {"email": "x"}'],
+    ["only passes it on", false, 'return {"on_list": context.get_input("listed")}'],
+    ["acts on something else", false, s, 'if context.get_input("fit"):', "    return {}", 'return {"on_list": s}'],
+    ["only in a comment", false, s, 'return {"on_list": s}  # it was None if s else ""'],
+  ] as Array<[string, boolean, ...string[]]>) is(name, true, stops, { last: { ...pin(), code: py(...body), after: ["list"] } });
+
+  // Through other steps: a step's own output, and a merge.
+  const allowed = { ...pin(), code: py(s, "allowed = not s", 'return {"allowed": allowed}'), after: ["list"] };
+  const gate = { ...rule([["ok"], "True"]), ...pin("mid", "$.allowed", "ok"), after: ["mid"] };
+  is("a step passes it on to a rule", true, true, { mid: allowed, cond: gate, send: { ...send, after: ["cond:r"] } });
+  is("what the rule reads is something else", true, false, { mid: { ...allowed, code: py(s, 'return {"allowed": True, "on_list": s}') }, cond: gate, send: { ...send, after: ["cond:r"] } });
+  is("a merge passes it on", true, true, { mid: { nodeType: "merge", mergeInputMappingConfig: { allowed: { type: "coalesce", candidates: [{ type: "reference", expression: "{{x}}", sourceBindings: { x: { sourceNodeId: "list", sourcePath: "$.suppressed" } } }] } }, after: ["list"] }, cond: gate, send: { ...send, after: ["cond:r"] } });
+
+  // A function: what is outside the group stays behind, and a last step the list step's answer never reaches gives everyone back.
+  const code = py(s, "if s:", "    return {}", 'return {"email": "x"}');
+  is("in the group", true, true, { last: { ...pin(), code, after: ["list"] } }, ["list", "last"]);
+  is("outside the group", false, false, { last: { ...pin(), code, after: ["list"] } }, ["list"]);
+  is("another way out", true, false, { last: { ...pin(), code, after: ["list"] }, also: { after: ["list"] } }, ["list", "last", "also"]);
+  is("a step whose answer nothing takes", true, false, { mid: { ...pin(), code, after: ["list"] }, last: { after: ["mid"] } }, ["list", "mid", "last"]);
+});
+
+/* Asked again only about what changed. */
+
+test("a yes to a list step that is gone holds until that list is saved again; with hidden code, any list asks again", async () => {
+  const { runner } = await askedForList();
+  approveB(mine);
+  expect((await advance(f, mine, { runner })).status).toBe("done");
+  const wf = snapshotOf(f, mine)!.workflowId;
+  const clean = readFileSync(join(f.root, ".greenware/twin/state.json"), "utf8");
+  const partners = (...values: string[]) => saveSuppressionList(f, "acme", { name: "partners", kind: "domain", values, skipped: 0, source: "p.csv" });
+  const yes = () => {
+    const s = new Reads(f, mine, "a test");
+    const { unchecked } = new ListGuard(f, "acme", readMapSync(s), s.clay.read).check(guardOf(mine).reach([wf]));
+    rememberYes(f, "acme", unchecked);
+    return unchecked;
+  };
+  stepGone(wf, "removed", false);
+  expect(yes()).toMatchObject([{ gone: true, lists: { customers: suppressionListHash(f, "acme", "customers")! } }]);
+  partners("p.example");
+  expect(starting(mine, wf).unchecked).toEqual([]);
+  expect(saving().said).toBe("");
+  save("b@optedout.example");
+  expect(starting(mine, wf).unchecked).toHaveLength(1);
+  // One version without the step, and one whose code isn't shown: which list that one holds isn't known.
+  writeFileSync(join(f.root, ".greenware/twin/state.json"), clean);
+  const { before } = stepGone(wf, "removed", true);
+  editTwin(f, (s) => s.workflows[wf]!.publishedGraphs[before]!.nodes.forEach((n) => delete n.code));
+  expect(yes()).toMatchObject([{ why: expect.stringMatching(/is gone from its live version .*Clay doesn't show the code/) }]);
+  expect(starting(mine, wf).unchecked).toEqual([]);
+  partners("p.example", "r.example");
+  expect(starting(mine, wf).unchecked).toHaveLength(1);
+  // Hidden: which list the step holds is what nobody knows.
+  writeFileSync(join(f.root, ".greenware/twin/state.json"), clean);
+  republishWith(f, wf, () => {});
+  hideCode();
+  expect(yes()).toHaveLength(1);
+  expect(starting(mine, wf).unchecked).toEqual([]);
+  partners("p.example", "q.example");
+  expect(starting(mine, wf).unchecked).toHaveLength(1);
+});
+
+test("what a person is asked about a step that is gone names no step to compare", async () => {
+  const { runner } = await askedForList();
+  approveB(mine);
+  await advance(f, mine, { runner });
+  stepGone(snapshotOf(f, mine)!.workflowId, "removed", false);
+  await pausePlay(f, mine);
+  const { unchecked, risk } = await previewResume(f, mine);
+  expect(unchecked).toEqual(['acme/mine: the step for "customers" is gone, so people on it can be contacted']);
+  expect(risk ?? "").toBe("");
+});
+
+/* What Clay didn't say, and what it said is gone. */
+
+test("a routine isn't registered while its lists can't be read, and is told to try again, not to be built anew", async () => {
+  const { runner } = await functionAtGateB(holding, { kind: "routine" });
+  signSnapshot(f, fn, (s) => (delete s.suppressionHashes, delete s.suppressionFrom));
+  approveB(fn);
+  process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
+  let held: string;
+  try {
+    held = /approval (aar_[A-Za-z0-9]+) is pending/.exec((await advance(f, fn, { runner })).statusMessage!)![1]!;
+  } finally {
+    delete process.env.GW_TWIN_PUBLISH_APPROVAL;
+  }
+  expect(new ClayTwin(f.root).exec(["approvals", "approve", held], f.root)?.exitCode).toBe(0);
+  resetForRetry(f, fn);
+  // The source is read, and the function Clay made isn't.
+  injectFault(f.root, { command: "workflows graph get", match: made()[0]!.id, kind: "error", exitCode: 1, code: "internal", message: "try later", times: 50 });
+  const stopped = await advance(f, fn, { runner });
+  expect(stopped.statusMessage).toContain("not registered as the routine");
+  expect(stopped.statusMessage).toContain("Try again once Clay answers: gw retry acme/fn");
+  expect(stopped.statusMessage).not.toContain("A new version puts it right");
+});
+
+test("a workflow deleted in Clay holds nothing: saving a list says nothing of it, retired or not, while any other failure is not known", async () => {
+  await olderFunction();
+  const id = made()[0]!.id;
+  const retire = (status: "retired" | "done") => savePlay(f, { ...loadPlay(f, fn), status });
+  editTwin(f, (s) => void delete s.workflows[id]);
+  save("b@optedout.example");
+  for (const status of ["done", "retired"] as const) {
+    retire(status);
+    expect([status, saving().now]).toEqual([status, []]);
+  }
+  retire("done");
+  expect(starting(fn, id)).toEqual({ blocked: [], unchecked: [], paused: [] });
+  // Clay only failed to say.
+  injectFault(f.root, { command: "workflows get", kind: "error", exitCode: 1, code: "internal", message: "try later", times: 50 });
+  expect(saving().now.map((x) => x.ref)).toEqual(["acme/fn"]);
+});
+
+test("after gw check found the workflow deleted, the inbox says that it is gone, and nothing about its lists", async () => {
+  await olderFunction();
+  editTwin(f, (s) => void delete s.workflows[made()[0]!.id]);
+  save("b@optedout.example");
+  checkAll(f);
+  expect(optOut()).toEqual([]);
+  expect(listInbox(f).map((x) => x.title)).toContain("off in Clay: its workflow no longer exists");
+});
+
+test("a client without a saved list isn't asked about hidden steps nobody named for one, until a list is saved", async () => {
+  const { runner } = await functionAtGateB(null, { unsaved: true });
+  approveB(fn);
+  await advance(f, fn, { runner });
+  forgetLists(fn);
+  hideCode();
+  const id = made()[0]!.id;
+  expect(starting(fn, id).unchecked).toEqual([]);
+  save("b@optedout.example");
+  expect(starting(fn, id).unchecked).toMatchObject([{ why: expect.stringContaining("Clay doesn't show the code of its steps") }]);
+});
+
+/* The name that is printed. */
+
+test("a list is named as gw saves it, whatever the step calls it, and a step that names none gets the form", async () => {
+  const names: Array<[string, string | null]> = [["Reseller Partners", "reseller-partners"], ["VIP_accounts", "vip-accounts"], ["customers", "customers"], ["customers (CSV)", "customers"], ["customers · 3 domains", "customers"], ["Do not contact – EU", "do-not-contact"], ["  Kunden & Co.", "kunden-co"], ["…", null]];
+  for (const [said, name] of names) expect([said, stepNamedFor(`[GREENWARE] suppress: ${said}`)]).toEqual([said, name]);
+  expect(stepNamedFor("Drop resellers")).toBeNull();
+  const errors = async (name: string) => {
+    copyOf(live);
+    decideGate(f, mine, { gate: "B", decision: "rejected", comment: "never contact our three resellers" });
+    return (await advance(f, mine, { runner: addsStep(() => 'SUPPRESSED = frozenset(["one.example"])\n', name) })).attempts.at(-1)!.errors[0]!;
+  };
+  expect(await errors("[GREENWARE] suppress: Reseller Partners")).toContain("gw client suppression acme reseller-partners --csv <file>, where the file");
+  expect(await errors("[GREENWARE] suppress: VIP_accounts")).toContain("gw client suppression acme vip-accounts --csv <file>, where the file");
+  expect(await errors("Drop resellers")).toContain("gw client suppression acme <name> --csv <file>, where `<name>` is lowercase letters, digits and dashes, and the file is a CSV");
+});
+
+test("steps Clay didn't show when only the second read of them failed stop the approval too", async () => {
+  await functionAtGateB(holding);
+  forgetLists(fn);
+  injectFault(f.root, { command: "workflows graph get", kind: "error", exitCode: 1, code: "internal", message: "try later", skip: 2, times: 1 });
+  expect(said(() => approveB(fn))).toContain("Gate B: cannot read which opt-out lists this function holds");
+  expect(loadApproval(f, fn, "B")).toBeNull();
+  approveB(fn);
+});
+
+test("a hidden live step named for a list, older than Build's record of it, is asked about though no list is saved", async () => {
+  const { runner } = await functionAtGateB(holding);
+  approveB(fn);
+  expect((await advance(f, fn, { runner })).status).toBe("done");
+  forgetLists(fn);
+  hideCode();
+  rmSync(join(f.root, "clients/acme/suppression"), { recursive: true });
+  expect(starting(fn, made()[0]!.id).unchecked).toMatchObject([{ why: expect.stringContaining('its steps "[GREENWARE] suppress: customers"') }]);
 });

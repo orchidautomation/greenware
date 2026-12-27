@@ -57,6 +57,8 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/it calls a workflow that would run on|couldn't read what this workflow calls/, "it-calls-a-workflow-that-would-run-on-an-old-opt-out-list-gate-b-publish"],
   [/Nobody said yes to that at Gate B/, "nobody-said-yes-to-that-at-gate-b-publish"],
   [/reads like an opt-out list, and nothing reads it as one/, "reads-like-an-opt-out-list-and-nothing-reads-it-as-one-spec-gate-a"],
+  [/uses what the step .* finds, so whoever is on the list/, "uses-what-the-step--finds-build-gate-b"],
+  [/Nothing is known to have changed\. Try again/, "nothing-is-known-to-have-changed-try-again-gate-b-publish"],
   [/isn't the generated code of a saved list/, "isnt-the-generated-code-of-a-saved-list-build"],
   [/no step of it holds it|as it is saved now; copy|has no saved list by that name/, "no-step-of-it-holds-it-or-holds-other-code-than-build"],
   [/^Opt-out lists not checked|^A person says yes to this at a terminal/, "opt-out-lists-not-checked-gw-resume-gw-action-gw-approve"],
