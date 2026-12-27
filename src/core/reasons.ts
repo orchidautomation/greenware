@@ -1,3 +1,4 @@
+import { ownWords } from "./advice.ts";
 import { FactoryError } from "./factory.ts";
 
 /**
@@ -24,19 +25,25 @@ sí|si|vale|de acuerdo|aprobado|oui|d'accord|d’accord|parfait|approuvé|ja|ein
 /** A yes at Gate A only, where they mean the plan on screen. At Gate B "build it" could ask for another build. */
 const PLAN_YESES = new Set(["build it", "approve the plan"]);
 
-/** Whether `text` is one of YESES. Only case, the space around it and one closing full stop (or exclamation marks) are ignored. */
-const isOneYes = (text: string, gate?: "A" | "B") => {
+/** Yeses that say what their gate does, for a whole approval only: "build" never publishes, and "yes, publish it as it is" never builds. */
+const GATE_SENTENCES = { A: new Set(["yes, build it", "yes, build it as it is", "yes, go ahead and build it"]), B: new Set(["yes, publish it as it is"]) };
+
+/** `text` in lower case, as typed and without its closing full stop or exclamation marks. */
+const asListed = (text: string): string[] => {
   const t = text.trim().toLowerCase();
-  return [t, t.replace(/(?:(?<![.。])[.。]|[!！]+)$/, "")].some((x) => YESES.has(x) || (gate === "A" && PLAN_YESES.has(x)));
+  return [t, t.replace(/(?:(?<![.。])[.。]|[!！]+)$/, "")];
 };
+
+/** Whether `text` is one of YESES. Only case, the space around it and one closing full stop (or exclamation marks) are ignored. */
+const isOneYes = (text: string, gate?: "A" | "B") => asListed(text).some((x) => YESES.has(x) || (gate === "A" && PLAN_YESES.has(x)));
 
 /**
  * Whether the whole reply is a yes: one of YESES, or up to three of them on one line with a comma, a full stop or an
  * exclamation mark between them ("looks good, publish it"). Every part must be on the list, so nothing else gets in.
  */
 export const isYes = (text: string): boolean => wholeYes(text);
-/** The same for the words of a whole approval, which at Gate A can also name the plan. */
-export const isGateYes = (text: string, gate: "A" | "B"): boolean => wholeYes(text, gate);
+/** The same for the words of a whole approval, which at Gate A can also name the plan, and at either gate be one of its own sentences. */
+export const isGateYes = (text: string, gate: "A" | "B"): boolean => wholeYes(text, gate) || asListed(text).some((x) => GATE_SENTENCES[gate].has(x));
 
 function wholeYes(text: string, gate?: "A" | "B"): boolean {
   if (isOneYes(text, gate)) return true;
@@ -379,7 +386,9 @@ export interface RulingAnswers {
 }
 
 /** Every `Qn: …` or `Qn = …` in a comment, wherever it stands on the line. An answer ends at the next one, or at the line's end. */
-export function rulingAnswers(comment: string): RulingAnswers {
+export function rulingAnswers(said: string): RulingAnswers {
+  // An assistant's advice the person agreed to may name a question; the answer to it is still theirs to give.
+  const comment = ownWords(said);
   const found = new Map<string, string>();
   for (const line of comment.split("\n")) {
     const heads = [...line.matchAll(/(?<![\p{L}\p{N}_])Q(\d+)\s*[:=]\s*/giu)];
