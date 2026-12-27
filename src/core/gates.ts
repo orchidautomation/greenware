@@ -1,3 +1,4 @@
+import { checkAdvice, ownWords, refuseAdvice } from "./advice.ts";
 import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -20,10 +21,10 @@ import { type FieldMap, fieldMapFingerprint, fieldMapIn, loadFieldMap } from "./
 import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
-import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, questionsMayChange, refuseInStage, refuseUnseenAnswers, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
+import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, questionsMayChange, questionsPrint, type ReadFrom, refuseInStage, refuseUnseenAnswers, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
 import { bare, bareId, clarifyBasis, type DecisionAction, decisionsText, type DecisionOption, earlierAnswer, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, isPlainYes, SAYS_NO, settledInClarify, yesIsPlain } from "./gate-decisions.ts";
 import { planRisks } from "./plan-risks.ts";
-import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, setsCondition, short } from "./open-decisions.ts";
+import { askedIn, type Decision, feedbackText, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, setsCondition, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isPlaceholder, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 export { setAside } from "./reasons.ts";
 import { gateReviewLines } from "./review.ts";
@@ -431,6 +432,8 @@ export interface GateDecision {
   waiveFieldMap?: string;
   /** A rejection's destination: Gate A takes decompose, research, spec or plan (workflow; native routes decompose or spec), Gate B plan, build or verify. */
   to?: string;
+  /** Gate A rejections only: the questions its `Qn: …` lines were read from. Needed once the play's idea was read again. */
+  readFrom?: ReadFrom;
   /** Gate B workflow rejection only: test-data row ids Verify must re-run (checked against the draft's test dataset). */
   rows?: string[];
   waiveGold?: string;
@@ -765,6 +768,12 @@ function approveCommand(state: PlayState, gate: "A" | "B", d: ApprovalFlags, wor
 function sayWhatIsWrong(command: "reject" | "reopen", ref: PlayRef, gate: "A" | "B", typed: readonly TypedFlag[] = []): string {
   const comment = `--comment "<what is wrong>"`;
   return `gw ${command} ${refString(ref)} --gate ${gate}${flagWords(keptFlags(typed.filter(([flag]) => !["gate", "comment"].includes(flag)), comment))} ${comment}`;
+}
+
+/** The same `gw reject` or `gw reopen` of Gate A, with these words: for a refusal that needs one thing more. The board and the popup type no flags, so what they chose is written out. */
+function sameAgain(command: "reject" | "reopen", ref: PlayRef, d: { vouched?: Vouched; asIs?: boolean | string[] }, words: string, chose: { to?: string; approve?: boolean }): string {
+  const typed: TypedFlag[] = [...(chose.to ? [["to", chose.to] as const] : []), ...(chose.approve ? [["approve"] as const] : []), ...(d.asIs === true ? [["as-is"] as const] : [])];
+  return `gw ${command} ${refString(ref)} --gate A${flagWords(typed)}${goOnWords(d.vouched?.typed, words)} --comment ${words}`;
 }
 
 /** What a person typed, for a one-line message or command: its lines, clean, joined so the command reads them apart again. */
@@ -2049,7 +2058,15 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   rejectPlaceholder(d.waiveFieldBudget, "--waive-field-budget");
   rejectPlaceholder(d.waiveFieldMap, "--waive-field-map");
   if (d.comment) rejectPlaceholderAnswers(d.comment);
-  if (d.comment && d.gate === "A" && d.decision === "rejected") refuseUnseenAnswers(f, ref, d.comment);
+  // One already recorded was checked when it was given.
+  if (!d.byRuling && !d.recorded) {
+    for (const [key, flag] of KEPT_WORDS) if (d.decision === "approved" || d.approveReplan || key !== "comment") refuseAdvice(d[key], flag);
+    if (d.decision === "rejected") checkAdvice(d.comment);
+  }
+  if (d.comment && d.gate === "A" && d.decision === "rejected") {
+    const here = state.stage === "gate_a" && state.status === "gate";
+    refuseUnseenAnswers(f, ref, d.comment, d.readFrom, here ? (words) => sameAgain("reject", ref, d, words, { to: d.to, approve: d.approveReplan }) : undefined);
+  }
   const skew = engineSkew();
   // A gate decision is the recovery, not `gw retry`: retry refuses a play waiting at a gate.
   if (skew) throw new FactoryError(staleEngineMessage(skew, `then run the same gw ${d.decision === "rejected" ? "reject" : "approve"}`));
@@ -2469,9 +2486,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     // What the planner wrote itself stays open until the person has answered it: "watch only three accounts" says nothing of it.
     const own = d.gate === "A" && state.planAsks?.aside ? openDecisions(f, state, pending) : [];
     const item = own.find((x) => x.planners);
-    const answered = item && sortWords(state, d.comment!, pending, own, true).answers.has(item.name);
+    const answered = item && sortWords(state, ownWords(d.comment!), pending, own, true).answers.has(item.name);
     const stillOpen = item && !answered ? state.planAsks?.aside : undefined;
-    writeAtomic(feedback, `# Gate ${d.gate} feedback\n\n${d.comment!.trim()}\n${plannersText(answered ? state.planAsks?.aside : undefined, `Ruling ${item?.name} above answers this.`, standing?.came)}`);
+    writeAtomic(feedback, `# Gate ${d.gate} feedback\n\n${feedbackText(d.comment!)}\n${plannersText(answered ? state.planAsks?.aside : undefined, `Ruling ${item?.name} above answers this.`, standing?.came)}`);
     const back = (d.to as StageId | undefined) ?? (d.approveReplan ? undefined : answersStage(state, d.gate, d.comment!, pending.needsRuling)) ?? revisionStage(state.deliverable, d.gate);
     // The planner's old questions are answered by this feedback; a replan that still needs one writes it again.
     // They go once the play has moved: a rejection cut short leaves the gate with every question it had.
@@ -2561,6 +2578,8 @@ export interface ReopenDecision {
   by?: string;
   approve?: boolean;
   vouched?: Vouched;
+  /** Gate A only: as on GateDecision. */
+  readFrom?: ReadFrom;
   /** With `approve`: the words that aren't the ruling it covers go on record and change nothing. */
   asIs?: boolean;
   /** Lines the person should see: which of their answers changed and which didn't. */
@@ -2686,7 +2705,11 @@ export function voidGateB(f: Factory, play: PlayState, why: string): void {
 function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   rejectPlaceholder(d.comment, "--comment");
   rejectPlaceholderAnswers(d.comment);
-  if (d.gate === "A") refuseUnseenAnswers(f, ref, d.comment);
+  if (d.approve) refuseAdvice(d.comment, "--comment");
+  checkAdvice(d.comment);
+  // At its gate there is nothing to reopen, and the refusal for that comes below.
+  const atGate = loadPlay(f, ref).status === "gate" && loadPlay(f, ref).stage === "gate_a";
+  if (d.gate === "A") refuseUnseenAnswers(f, ref, d.comment, d.readFrom, atGate ? undefined : (words) => sameAgain("reopen", ref, d, words, { approve: d.approve }));
   if (d.approve && d.gate !== "A") throw new FactoryError("--approve applies to Gate A only; Gate B (publishing) always needs your explicit approval");
   const state = loadPlay(f, ref);
   assertNotRetired(state, "be reopened");
@@ -2746,7 +2769,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
     sentBack: { approve: d.approve || undefined, asIs: d.asIs || undefined },
   });
   writeSignedRecord(f, approvalPath(f, ref, d.gate), "approval", voided as unknown as Record<string, unknown>);
-  writeAtomic(join(playDir(f, ref), "feedback", `gate-${d.gate}-reopened-${Date.now()}.md`), `# Gate ${d.gate} reopened from ${state.stage}\n\n${d.comment.trim()}\n${plannersText(undefined, "", standing?.came)}`);
+  writeAtomic(join(playDir(f, ref), "feedback", `gate-${d.gate}-reopened-${Date.now()}.md`), `# Gate ${d.gate} reopened from ${state.stage}\n\n${feedbackText(d.comment)}\n${plannersText(undefined, "", standing?.came)}`);
   appendEvent(f, ref, "gate.reopened", { gate: d.gate, from: state.stage, comment: d.comment }, gateStage);
   const back: StageId = legacy ? "spec" : (d.approve ? undefined : answersStage(state, d.gate, d.comment, null)) ?? revisionStage(state.deliverable, d.gate);
   // With --json, console.log is stderr, so stdout stays one JSON object.
@@ -2778,6 +2801,7 @@ export class ReadingConfirmed extends FactoryError {}
 export function correctReading(f: Factory, ref: PlayRef, correction: string, vouched?: Vouched): void {
   refuseInStage("Correcting the reading");
   refuseSecrets(correction, "This correction", vouched);
+  refuseAdvice(correction, "This correction");
   withLeaseToChange(f, ref, correction.trim() || undefined, { typed: vouched?.typed }, () => {
     const play = loadPlay(f, ref);
     assertNotRetired(play, "take answers");
@@ -2801,7 +2825,7 @@ export function correctReading(f: Factory, ref: PlayRef, correction: string, vou
     // Binding like every answer in questions.json: Research, Spec and Plan obey it.
     addReadingQuestion(f, ref, text);
     if (atGateA) {
-      decideGateLocked(f, ref, { gate: "A", decision: "rejected", to: "decompose", comment: `Reading correction: ${text}` });
+      decideGateLocked(f, ref, { gate: "A", decision: "rejected", to: "decompose", comment: `Reading correction: ${text}`, readFrom: { print: questionsPrint(loadQuestions(f, ref)), named: true } });
       return;
     }
     const dir = playDir(f, ref);

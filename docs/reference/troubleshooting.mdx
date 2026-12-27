@@ -246,6 +246,12 @@ Clarify asked something else under that number since `gw` last showed you the qu
 
 "Q1 is a question you haven't been shown" and "Your comment answers Q1, which you haven't been shown yet" mean that `gw` never put that question in front of you on this computer, for example because you answered it from a script or started the play on another one. A comment at a gate is refused for that only when the idea was read again, because only then can a question have been replaced. Read `gw questions <client>/<play>` and send your answer again.
 
+"This play's idea was read again since its questions were first asked, and gw can't tell which ones you read" comes from `gw answer --defaults`, or from `Q1: …` in a comment at Gate A. Another window may have shown the new questions, so `gw` can't tell that you saw them. Nothing was saved. Read the questions in the message, then run the command it ends with: it is yours again, with `--expect` and the print of those questions. "This play's questions changed since you read them" means that the print you sent is of older ones.
+
+### "holds advice they agreed to, and that is the assistant's words, not theirs"
+
+An assistant passed on something it had advised as if it were your reason, your yes or your answer. Nothing was recorded. Give your own words. Only `gw reject` takes the note "(they agreed to this advice: …)", because it asks for a change. "The advice they agreed to must come last, in one pair of brackets" means that a rejection had words after that note, or no closing bracket.
+
 ### "Its idea is being read again, so its questions may change"
 
 You corrected the reading, or ran `gw retry --from decompose` or `--from clarify`, and Clarify hasn't asked again yet. No answer or default is taken meanwhile. Run `gw wait <client>/<play>`, read `gw questions <client>/<play>`, then answer.

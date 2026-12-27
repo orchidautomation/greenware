@@ -1,3 +1,4 @@
+import { refuseAdvice } from "./advice.ts";
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import knownClay from "../clay/commands.json" with { type: "json" };
@@ -975,6 +976,7 @@ export function acceptFindingsRuled(f: Factory, ref: PlayRef, d: { comment: stri
     throw new FactoryError("A ruling on what Verify or Audit stopped on must be made by a person outside a stage session: run gw accept from your own shell, with GW_STAGE, GW_PLAY and GW_STAGE_PROOF unset.");
   }
   refuseSecrets(d.comment, "--comment", d.vouched);
+  refuseAdvice(d.comment, "--comment");
   return withPlayLease(f, ref, () => acceptFindingsLocked(f, ref, d));
 }
 

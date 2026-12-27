@@ -1,3 +1,4 @@
+import { ownWords } from "./advice.ts";
 import { FactoryError } from "./factory.ts";
 
 /**
@@ -385,7 +386,9 @@ export interface RulingAnswers {
 }
 
 /** Every `Qn: …` or `Qn = …` in a comment, wherever it stands on the line. An answer ends at the next one, or at the line's end. */
-export function rulingAnswers(comment: string): RulingAnswers {
+export function rulingAnswers(said: string): RulingAnswers {
+  // An assistant's advice the person agreed to may name a question; the answer to it is still theirs to give.
+  const comment = ownWords(said);
   const found = new Map<string, string>();
   for (const line of comment.split("\n")) {
     const heads = [...line.matchAll(/(?<![\p{L}\p{N}_])Q(\d+)\s*[:=]\s*/giu)];

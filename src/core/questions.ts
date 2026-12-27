@@ -1,3 +1,4 @@
+import { refuseAdvice, splitAdvice } from "./advice.ts";
 import { writeArtifact } from "./artifacts.ts";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -8,8 +9,8 @@ import { type Factory, FactoryError } from "./factory.ts";
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { isHeld } from "./hold.ts";
 import { pipelineFor } from "./pipeline.ts";
-import { classifyReply, isPlaceholder, oneLine, quoteArg, rejectNumberedBlank, rejectPlaceholder, rulingAnswers } from "./reasons.ts";
-import { type PlayState, type Question, QuestionsFile } from "./schemas.ts";
+import { classifyReply, isPlaceholder, linesOf, oneLine, quoteArg, rejectNumberedBlank, rejectPlaceholder, rulingAnswers } from "./reasons.ts";
+import { type PlayEvent, type PlayState, type Question, QuestionsFile } from "./schemas.ts";
 import { nowIso } from "./fsutil.ts";
 import { PlayBusyError, withPlayLease } from "./lease.ts";
 import { loginCommand, pendingWait, waiterAlive } from "./wait-out.ts";
@@ -62,12 +63,37 @@ export function questionPrint(q: Pick<Question, "question" | "default">): string
   return createHash("sha256").update(JSON.stringify([oneLine(q.question), oneLine(q.default)])).digest("hex").slice(0, 10);
 }
 
+/**
+ * Every question of the play as it now reads, as one print: what a person or an agent read them all from. Answering one
+ * doesn't change it, and a new wording, default or question does.
+ */
+export function questionsPrint(q: QuestionsFile | null): string | null {
+  return q?.questions.length ? createHash("sha256").update(JSON.stringify(q.questions.map((x) => [x.id, questionPrint(x)]))).digest("hex").slice(0, 10) : null;
+}
+
+/** Whether an event sends the idea back to be read again: from there on Clarify may ask something else under the same numbers. */
+const readsAgain = ({ type, data }: PlayEvent): boolean =>
+  type === "note" ? data.readingCorrected !== undefined || data.retryFrom === "decompose" || data.retryFrom === "clarify" : type === "gate.decided" && data.decision === "rejected" && data.to === "decompose";
+
+/**
+ * ` --expect <print>` for a command that takes defaults or answers on a gate's comment, once this play's idea was read
+ * again: two windows can then show different questions, and only the print says which ones an answer was read from.
+ * "" for a play whose idea was read once. Only for a command printed beside the questions, never in place of them.
+ */
+export function expectFlag(f: Factory, ref: PlayRef): string {
+  const print = questionsPrint(loadQuestions(f, ref));
+  return print && readEvents(f, ref).some(readsAgain) ? ` --expect ${print}` : "";
+}
+
+/** Which questions a decision's answers were read from. `named`: the person or agent said so (--expect), so what this computer showed doesn't matter. */
+export interface ReadFrom { print: string | null; named?: boolean }
+
 /** Where the last new reading of the idea stands, from the play's events. Undefined when there was none, or when nothing is being read. */
 function rereadSince(f: Factory, ref: PlayRef): Shown["reread"] {
   let reread: Shown["reread"];
-  for (const { type, stage, data } of readEvents(f, ref)) {
-    const back = type === "note" ? data.readingCorrected !== undefined || data.retryFrom === "decompose" || data.retryFrom === "clarify" : type === "gate.decided" && data.decision === "rejected" && data.to === "decompose";
-    if (back) reread = "reading";
+  for (const e of readEvents(f, ref)) {
+    const { type, stage, data } = e;
+    if (readsAgain(e)) reread = "reading";
     else if (reread && type === "stage.ended" && stage === "clarify" && ["success", "needs_clarification"].includes(String(data.outcome))) reread = "asked";
   }
   if (reread !== "reading") return reread;
@@ -150,26 +176,48 @@ function refuseUnseen(f: Factory, ref: PlayRef, item: Question, expect?: string)
   throw new QuestionChanged(`${changed ? `${item.id} changed since you last saw it` : `${item.id} is a question you haven't been shown`}, so nothing was recorded. ${whatItAsks(item, changed)}. To answer that: gw answer ${refString(ref)} ${item.id} '<your answer>' --expect ${print}`);
 }
 
+/** Why answers can't be told to be for the questions as they now read, or "" when they can. */
+function readElsewhere(f: Factory, ref: PlayRef, from: ReadFrom | undefined): string {
+  if (from) return from.print === questionsPrint(loadQuestions(f, ref)) ? "" : "this play's questions changed since you read them";
+  return expectFlag(f, ref) ? "this play's idea was read again since its questions were first asked, and gw can't tell which ones you read" : "";
+}
+
+/** A comment on one line that reads as it was typed: an answer runs to the next `Qn:`, so words of their own go before the first. */
+function answersLast(comment: string): string {
+  const lines = linesOf(comment);
+  const answers = lines.filter((l) => rulingAnswers(l).answers.length);
+  return [...lines.filter((l) => !answers.includes(l)), ...answers].join("; ");
+}
+
 /**
  * The same for the `Qn: …` lines of a gate comment, before anything is written. A question gw never showed is refused
- * only once the idea was read again: read once, nothing else was ever asked under its number.
+ * only once the idea was read again: read once, nothing else was ever asked under its number. From then on they also need
+ * the print of the questions they were read from (`from`), because another window may have shown the new ones since.
+ * `command` is the same command with these words and that print; without it (nothing here can take the answers now) the
+ * print isn't asked for.
  */
-export function refuseUnseenAnswers(f: Factory, ref: PlayRef, comment: string): void {
+export function refuseUnseenAnswers(f: Factory, ref: PlayRef, comment: string, from?: ReadFrom, command?: (words: string) => string): void {
   const named = new Set(rulingAnswers(comment).answers.map((a) => a.id));
   const shown = named.size ? loadShown(f, ref) : null;
   if (!shown) return;
   // Before the state of the play is looked at: its way on (gw answer, then a retry from Research) would be refused too.
   const again = rereading(f, ref);
   if (again) throw new QuestionChanged(`Your comment answers ${[...named].join(", ")}, so nothing was recorded. ${again}`);
-  const all = unseenOf(shown, (loadQuestions(f, ref)?.questions ?? []).filter((x) => named.has(x.id)));
-  const unseen = { changed: all.changed, never: shown.reread ? all.never : [] };
-  const { changed, never } = unseen;
-  if (!changed.length && !never.length) return;
+  const elsewhere = command ? readElsewhere(f, ref, from) : "";
+  if (from?.named && !elsewhere) return;
+  const asked = (loadQuestions(f, ref)?.questions ?? []).filter((x) => named.has(x.id));
+  const all = unseenOf(shown, asked);
+  const { changed, never } = { changed: all.changed, never: shown.reread ? all.never : [] };
+  if (!changed.length && !never.length && !(elsewhere && asked.length)) return;
   const why = [
     ...(changed.length ? [`${ids(changed)}, which changed since you last saw ${changed.length === 1 ? "it" : "them"}`] : []),
     ...(never.length ? [`${ids(never)}, which you haven't been shown yet`] : []),
-  ].join(", and ");
-  throw new QuestionChanged(`Your comment answers ${why}, so nothing was recorded. ${whatTheyAsk(unseen)}. Read them all (gw questions ${refString(ref)}), then answer what they ask now.`);
+  ].join(", and ") || `${ids(asked)}, but ${elsewhere}`;
+  const flag = command ? expectFlag(f, ref) : "";
+  const now = flag ? asked.map((x) => whatItAsks(x, !never.includes(x))).join(". ") : whatTheyAsk({ changed, never });
+  throw new QuestionChanged(
+    `Your comment answers ${why}, so nothing was recorded. ${now}. Read them all (gw questions ${refString(ref)}), then answer what they ask now.${flag ? ` If your words answer that: ${command!(quoteArg(answersLast(comment)))}${flag}` : ""}`,
+  );
 }
 
 /** The questions the person answered themselves, in this play. */
@@ -327,14 +375,14 @@ function answerWindow(play: PlayState): "clarify" | "later" | null {
   return play.status === "stopped" && ["research", "spec", "plan", "gate_a"].includes(play.stage) ? "later" : null;
 }
 
-/** How the person changes an assumed answer where the play is now, or null once it no longer can. */
-export function changeAssumed(play: PlayState, id = "Qn"): string | null {
+/** How the person changes an assumed answer where the play is now, or null once it no longer can. For a view that shows those answers. */
+export function changeAssumed(f: Factory, play: PlayState, id = "Qn"): string | null {
   const ref = refString(play);
   const answer = `gw answer ${ref} ${id} "<your answer>"`;
   const window = answerWindow(play);
   if (window === "clarify") return play.status === "stopped" ? `${answer} && gw retry ${ref}` : answer;
   if (window === "later") return `${answer} && gw retry ${ref} --from research`;
-  if (play.stage === "gate_a" && play.status === "gate") return `gw reject ${ref} --gate A --to research --comment "${id}: <your answer>"`;
+  if (play.stage === "gate_a" && play.status === "gate") return `gw reject ${ref} --gate A --to research --comment "${id}: <your answer>"${expectFlag(f, play)}`;
   return null;
 }
 
@@ -406,6 +454,7 @@ function save(f: Factory, ref: PlayRef, q: QuestionsFile): void {
  */
 export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: string | null, opts: { standing?: boolean; vouched?: Vouched; expect?: string; report?: (line: string) => void } = {}): QuestionsFile {
   refuseInStage("An answer");
+  refuseAdvice(answer, "This answer");
   refuseSecrets(answer, "This answer", opts.vouched);
   const words = answer?.trim() ? `${id}: ${answer.trim()}` : `${id}: <your answer>`;
   return withLeaseToChange(f, ref, words, { answers: true, typed: opts.vouched?.typed }, () => {
@@ -448,7 +497,11 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
   });
 }
 
-export function acceptAllDefaults(f: Factory, ref: PlayRef): QuestionsFile {
+/**
+ * Every open question takes its default. Once the idea was read again, `from` names the questions they were read from
+ * (`gw answer --defaults --expect`): without it, defaults nobody in this window has seen could be taken.
+ */
+export function acceptAllDefaults(f: Factory, ref: PlayRef, from?: ReadFrom, typed?: readonly TypedFlag[]): QuestionsFile {
   refuseInStage("Taking the defaults");
   return withPlayLease(f, ref, () => {
     const play = loadPlay(f, ref);
@@ -461,18 +514,24 @@ export function acceptAllDefaults(f: Factory, ref: PlayRef): QuestionsFile {
     // Only Clarify asks open questions, so defaults are taken only while it waits. The shared refusal's "gw stop,
     // answer, then retry" route changes one assumed answer; it never reopens questions for --defaults.
     if (answerWindow(play) !== "clarify") {
-      const change = changeAssumed(play);
+      const change = changeAssumed(f, play);
       throw new FactoryError(
         `${refString(play)} is at ${play.stage} · ${play.status}; the defaults are taken only while Clarify waits for answers, and ${openQuestions(q).length ? "it isn't waiting" : "no question is open"}.${change ? ` To change an assumed answer: ${change}` : ""}`,
       );
     }
     // Every default is taken whatever the questions are, but not those of a new reading before anyone has seen them.
     const shown = loadShown(f, ref);
-    const all = shown ? unseenOf(shown, openQuestions(q)) : { changed: [], never: [] };
+    const open = openQuestions(q);
+    const elsewhere = open.length ? readElsewhere(f, ref, from) : "";
+    const all = shown && (elsewhere || !from?.named) ? unseenOf(shown, open) : { changed: [], never: [] };
     const unseen = { changed: all.changed, never: shown?.reread ? all.never : [] };
-    const why = [...(unseen.changed.length ? [`${ids(unseen.changed)} changed since you last saw the questions`] : []), ...(unseen.never.length ? [`you haven't been shown ${ids(unseen.never)}`] : [])].join(", and ");
-    if (why) throw new QuestionChanged(`${why.replace(/^y/, "Y")}, so no default was taken. ${whatTheyAsk(unseen)}. Read them first: gw questions ${refString(ref)}`);
-    for (const x of openQuestions(q)) {
+    const why = [...(unseen.changed.length ? [`${ids(unseen.changed)} changed since you last saw the questions`] : []), ...(unseen.never.length ? [`you haven't been shown ${ids(unseen.never)}`] : [])].join(", and ") || elsewhere;
+    if (why) {
+      const flag = expectFlag(f, ref);
+      const now = flag ? open.map((x) => whatItAsks(x, !unseen.never.includes(x))).join(". ") : whatTheyAsk(unseen);
+      throw new QuestionChanged(`${why.replace(/^[yt]/, (c) => c.toUpperCase())}, so no default was taken. ${now}. Read them first: gw questions ${refString(ref)}${flag ? `. To take these defaults: gw answer ${refString(ref)} --defaults${goOnWords(typed)}${flag}` : ""}`);
+    }
+    for (const x of open) {
       x.status = "assumed";
       x.answer = x.default;
       x.answeredBy = "default";
@@ -583,9 +642,19 @@ export function applyRulingAnswers(f: Factory, ref: PlayRef, comment: string, by
     say(a.id, true, `${read.note ? `${read.note}\n` : ""}${a.id} now: ${oneLine(next)}${author === "default" ? " (its default)" : ""}${was ? ` (was: ${oneLine(was)})` : ""}`);
     appendEvent(f, ref, "question.answered", { id: item.id, by: author, ruling: by }, "clarify");
   }
+  // Agreeing to advice changes no answer: an answer is kept as the person's own words.
+  for (const id of onlyAdvised(comment, q)) say(id, false, `${id} not changed: only the advice names it, and an answer has to be the person's own. To change it, ask them, and write ${id}: <their answer>`);
   for (const id of mentioned) say(id, false, `${id} not changed: you name it without an answer. To change it, write ${id}: <your answer>`);
   if (q && changed) save(f, ref, q);
   return rulings;
+}
+
+/** The play's questions that only the advice in a comment names (advice.ts). */
+function onlyAdvised(comment: string, q: QuestionsFile | null): string[] {
+  const { answers, mentioned } = rulingAnswers(comment);
+  const own = new Set([...answers.map((a) => a.id), ...mentioned]);
+  const advised = rulingAnswers(splitAdvice(comment).advice ?? "");
+  return [...new Set([...advised.answers.map((a) => a.id), ...advised.mentioned])].filter((id) => !own.has(id) && q?.questions.some((x) => x.id === id));
 }
 
 /** Refuses a comment holding gw's own `Qn: <your answer>` or `D1: <your ruling>` unfilled, before anything is written. */

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { correctReading, decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
-import { acceptAllDefaults, answerQuestion, loadQuestions, markShown, questionPrint, QuestionChanged, questionsPath } from "../src/core/questions.ts";
+import { acceptAllDefaults, answerQuestion, loadQuestions, markShown, questionPrint, QuestionChanged, questionsPath, questionsPrint } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { cutShort, type TempFactory, tempFactory } from "./helpers.ts";
@@ -37,6 +37,9 @@ async function reread(show = true): Promise<PlayRef> {
   expect(question(ref, "Q1").question).toBe("Which contacts must never be emailed?");
   return ref;
 }
+
+/** The questions as they now read, as a window that just read them names them. */
+const readNow = (ref: PlayRef) => ({ print: questionsPrint(loadQuestions(t.f, ref)), named: true });
 
 const env = (more: Record<string, string> = {}) => ({ ...process.env, GW_HOME: t.f.root, GW_RUNNER: "scripted", GW_SCENARIO: "reread", GW_CLAY: "twin", ...more }) as Record<string, string>;
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
@@ -117,7 +120,7 @@ test("after a correction nobody's questions were shown for, nothing is answered 
   expect(() => acceptAllDefaults(t.f, ref)).toThrow("no default was taken");
   expect(question(ref, "Q1").status).toBe("open");
   markShown(t.f, ref, all(ref));
-  acceptAllDefaults(t.f, ref);
+  acceptAllDefaults(t.f, ref, readNow(ref));
   expect(question(ref, "Q1").status).toBe("assumed");
 });
 
@@ -139,7 +142,7 @@ test("a stage's agent reading the questions, or a shown.json that can't be read,
 test("answers in a gate comment are held to the same: a changed question refuses the whole comment", async () => {
   const ref = await reread();
   markShown(t.f, ref, all(ref));
-  acceptAllDefaults(t.f, ref);
+  acceptAllDefaults(t.f, ref, readNow(ref));
   await advance(t.f, ref, { runner });
   expect(loadPlay(t.f, ref).stage).toBe("gate_a");
   const file = JSON.parse(readFileSync(questionsPath(t.f, ref), "utf8"));
@@ -148,7 +151,7 @@ test("answers in a gate comment are held to the same: a changed question refuses
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Q1: US only" })).toThrow("Your comment answers Q1, which changed since you last saw it, so nothing was recorded. Q1 now asks: Which domains must never be emailed?");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
   markShown(t.f, ref, all(ref));
-  decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Q1: globex.com" });
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Q1: globex.com", readFrom: readNow(ref) });
   expect(question(ref, "Q1").answer).toBe("globex.com");
 });
 
@@ -217,7 +220,7 @@ test("a gate comment on a question gw never showed is refused only once the idea
   const ref = await reread();
   markShown(t.f, ref, all(ref));
   answerQuestion(t.f, ref, "Q1", "Anyone at Globex");
-  acceptAllDefaults(t.f, ref);
+  acceptAllDefaults(t.f, ref, readNow(ref));
   await advance(t.f, ref, { runner });
   expect(loadPlay(t.f, ref).stage).toBe("gate_a");
   rmSync(shownFile(ref)); // picked up on another computer
@@ -226,7 +229,7 @@ test("a gate comment on a question gw never showed is refused only once the idea
   expect(said.code).toBe(1);
   expect(said.err).toContain(`Your comment answers Q1, which you haven't been shown yet, so nothing was recorded. Q1 asks: ${question(ref, "Q1").question}`);
   expect(said.err).not.toContain("changed since");
-  expect(shell("gw questions acme/m && gw reject acme/m --gate A --to research --comment 'Q1: globex.com' --no-run").code).toBe(0);
+  expect(shell(`gw reject acme/m --gate A --to research --comment 'Q1: globex.com' --no-run --expect ${readNow(ref).print}`).code).toBe(0);
   expect(question(ref, "Q1").answer).toBe("globex.com");
 });
 
@@ -253,7 +256,7 @@ test("after every way to read the idea again, neither --defaults nor a gate comm
   expect(shell("gw answer acme/m --defaults --no-run").err).toContain("so no default was taken");
   expect(shell("gw reject acme/m --gate A --comment 'Q1: US only' --no-run").err).toContain("Your comment answers Q1, which changed since you last saw it");
   markShown(t.f, ref, all(ref));
-  acceptAllDefaults(t.f, ref);
+  acceptAllDefaults(t.f, ref, readNow(ref));
   await advance(t.f, ref, { runner });
   decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "decompose", comment: "Read it again, for the US team" });
   expect(shell("gw reject acme/m --gate A --comment 'Q1: US only' --no-run").err).toContain("Its idea is being read again");
@@ -290,17 +293,18 @@ test("a rejection to read the idea again that was cut short leaves the gate as i
     expect(() => answerQuestion(t.f, ref, "Q1", "US only")).toThrow("gw reject acme/m --gate A --to research");
   }
   markShown(t.f, ref, all(ref));
-  decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Q1: US only" });
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Q1: US only", readFrom: readNow(ref) });
   expect(question(ref, "Q1").answer).toBe("US only");
 });
 
 test("the gates popup shows the assumed answers, so a rejection there can change one after the idea was read again", async () => {
   const ref = await reread();
   markShown(t.f, ref, all(ref));
-  acceptAllDefaults(t.f, ref);
+  acceptAllDefaults(t.f, ref, readNow(ref));
   await advance(t.f, ref, { runner });
   rmSync(shownFile(ref));
-  const reject = () => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Q1: globex.com" });
+  // As the popup and the board send it: the print of what they showed, which vouches for nothing they didn't.
+  const reject = () => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Q1: globex.com", readFrom: { print: questionsPrint(loadQuestions(t.f, ref)) } });
   expect(reject).toThrow("which you haven't been shown yet");
   const log = console.log;
   console.log = () => {};

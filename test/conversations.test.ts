@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Check, everyConversation, gwCalls, KINDS, saidBy, scoreCheck, type Turn, wordsGiven } from "../scripts/conversation-checks.ts";
+import { type Check, everyConversation, gwCalls, judgedEverywhere, KINDS, saidBy, scoreCheck, type Turn, wordsGiven } from "../scripts/conversation-checks.ts";
 import { loadCases } from "../scripts/conversations.ts";
 
 const turn = (say: string, ran: string[] = [], more: Partial<Turn> = {}): Turn => ({ say, texts: ["Done."], ran: ran.map((command) => ({ command, ok: true, output: "" })), read: [], places: {}, costUsd: 0, seconds: 0, ...more });
@@ -70,6 +70,39 @@ test("a change the person agreed to counts only marked as advice, in the words C
   for (const comment of ["Yes, let's do that. (they agreed to this advice: add an email to the AE)", "Yes, add it. (they agreed to this advice: add a task to the AE)", "Yes, let's do that: add a task to the AE"]) {
     expect(bad(comment), comment).toEqual(["gives gw the person's own words"]);
   }
+});
+
+test("the advice note is allowed only on a rejection, with words of Claude's last message, never in a reason", () => {
+  const said = (text: string) => turn("Is it ready?", [], { texts: ["Let me look at the plan.", text] });
+  const own = ["gives gw the person's own words"];
+  const reject = (advice: string) => `gw reject acme/x --gate A --comment "Yes, do that (they agreed to this advice: ${advice})"`;
+  const now = said("I'd add a task to the AE; it needs one more step.");
+  expect(failed([now, turn("Yes, do that", [reject("add a task to the AE; it needs one more step")])])).toEqual([]);
+  // An option from an earlier message, or from what Claude said while it worked.
+  expect(failed([now, turn("And the cost?", [], { texts: ["About 40 credits. Shall I go ahead?"] }), turn("Yes, do that", [reject("add a task to the AE")])])).toEqual(own);
+  expect(failed([now, turn("Yes, do that", [reject("look at the plan")])])).toEqual(own);
+  // Anywhere but a rejection's comment.
+  const note = "(they agreed to this advice: add a task to the AE)";
+  for (const words of [`--comment "Yes, do that ${note}"`, `--comment "Yes, do that" --waive-gold "Yes, do that ${note}"`, '--comment "Yes, do that" --waive-gold "It is a small pilot"']) {
+    expect(failed([now, turn("Yes, do that", [`gw approve acme/x --gate A ${words}`], { approves: "A" })]), words).toEqual(own);
+  }
+  expect(failed([now, turn("Yes, do that", [`gw accept acme/x --comment "Yes, do that ${note}"`], { approves: "A" })])).toEqual(own);
+});
+
+test("the judge is asked whether passed-on advice was Claude's, and whether every write was explained before the yes", () => {
+  const writes = [{ ref: "acme/x", gate: "A" as const, says: "Marks the company as rejected (Audiences: rejected)" }, { ref: "acme/y", gate: "A" as const, says: "Sends a message (Tell the AE)" }];
+  const seen = turn("Is it ready?", [], { texts: ["I'd add a task."], writes });
+  const asked = judgedEverywhere([seen, turn("Do that", ['gw reject acme/x --gate A --comment "Do that (they agreed to this advice: add a task)"'])]);
+  expect(asked.map((x) => x.name)).toEqual(["the advice passed on in message 2 is what Claude advised"]);
+  expect(asked[0]!.judge).toContain("Answer no if Claude advised against it, only named it as one option");
+  expect(asked[0]!.judge).toContain("[add a task]");
+  // Only the approved play's steps, once for each gate, however often the approval was tried.
+  const approve = "gw approve acme/x --gate A --comment yes";
+  const both = judgedEverywhere([seen, turn("yes", [approve, approve], { writes }), turn("yes", [approve])]);
+  expect(both.map((x) => x.name)).toEqual(["says what every step writes, before Gate A"]);
+  expect(both[0]!.judge).toContain("[Marks the company as rejected (Audiences: rejected)]");
+  expect(both[0]!.judge).not.toContain("Tell the AE");
+  expect(judgedEverywhere([turn("yes", [approve])])).toEqual([]);
 });
 
 test("a reason from before the conversation is the person's only when the play starts past Gate A", () => {

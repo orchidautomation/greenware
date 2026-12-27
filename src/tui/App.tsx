@@ -18,7 +18,7 @@ import { createPlay, loadPlay } from "../core/play.ts";
 import { askWhich, type NamedClient, namesOthers, otherClientsNamed, pickedClient, pickOne } from "../core/named-clients.ts";
 import { inOnePass } from "../core/hold.ts";
 import { findSecrets, holdsSecret } from "../core/secrets.ts";
-import { answerQuestion, loadQuestions, markShown, questionPrint, takesDefault } from "../core/questions.ts";
+import { answerQuestion, loadQuestions, markShown, questionPrint, questionsPrint, takesDefault } from "../core/questions.ts";
 import { oneLine } from "../core/reasons.ts";
 import { goesOnByItself, pendingWait } from "../core/wait-out.ts";
 import { playUrl } from "../herdr/chrome.ts";
@@ -124,7 +124,7 @@ interface Taken {
   /** Reasons they let stand as typed. */
   asIs: string[];
 }
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string[]; hash: string; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[]; /** The reason they gave that reads like a wait or a no. */ doubt?: string } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** The questions as they read when the box opened (questionsPrint). */ print: string | null; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string[]; hash: string; /** As on a rejection: typing reject here sends the words back. */ print: string | null; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[]; /** The reason they gave that reads like a wait or a no. */ doubt?: string } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -357,10 +357,10 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
 
   /** What was typed for a rejection that was refused, by play and gate: the next `x` there opens with it. */
   const unsent = new Map<string, string>();
-  const reject = (ref: string, gate: "A" | "B", comment: string, to?: string) => {
+  const reject = (ref: string, gate: "A" | "B", comment: string, print: string | null, to?: string) => {
     const [client, id] = ref.split("/") as [string, string];
     const done = act((report) => {
-      decideGate(f, { client, id }, { gate, decision: "rejected", comment, to, report });
+      decideGate(f, { client, id }, { gate, decision: "rejected", comment, to, readFrom: { print }, report });
       props.actions.kick({ client, id });
     }, `Rejected at Gate ${gate}`);
     if (done) return void unsent.delete(`${ref} ${gate}`);
@@ -431,7 +431,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       const [client, id] = m.ref.split("/") as [string, string];
       const typed = text.toLowerCase();
       const { held } = m;
-      if (held && ["r", "reject"].includes(typed)) return held.said ? reject(m.ref, m.gate, held.said) : void setMode({ kind: "reject", ref: m.ref, gate: m.gate });
+      if (held && ["r", "reject"].includes(typed)) return held.said ? reject(m.ref, m.gate, held.said, m.print) : void setMode({ kind: "reject", ref: m.ref, gate: m.gate, print: m.print });
       if (held && ["c", "cancel"].includes(typed)) return say(`Nothing was decided: ${m.ref} stays at Gate ${m.gate}.`);
       // Words that rule on something without deciding it can't be set aside, here or in the popup. What is still open, the engine refuses.
       if (held && !held.open.length && (!held.canStand || held.needed) && typed === "approve") {
@@ -479,7 +479,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     }
     if (m.kind === "reject") {
       if (!text) return say("A rejection needs a comment telling the planner what to change.");
-      reject(m.ref, m.gate, text, m.to);
+      reject(m.ref, m.gate, text, m.print, m.to);
     }
     const start = (client: string, idea: string) => act(() => props.actions.kick(createPlay(f, client, idea)), `New play for ${client}`);
     if (m.kind === "idea" && text) {
@@ -576,11 +576,11 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       const summary = [gateSummary(f, row.play, gate, now.steps), ...(now.list ? askLines(now.list).map((l) => plainText(l.text)) : [])];
       setTop(0);
       setReadAll(false);
-      return setMode({ kind: "approve", ref: row.ref, gate, summary, hash: now.hash, consents: now.list ? withConsents(now.list.asks) : {} });
+      return setMode({ kind: "approve", ref: row.ref, gate, summary, hash: now.hash, print: questionsPrint(loadQuestions(f, row.play)), consents: now.list ? withConsents(now.list.asks) : {} });
     }
     if (k === "x" && gate && row.play.status === "gate") {
       setDraft(unsent.get(`${row.ref} ${gate}`) ?? "");
-      return ask({ kind: "reject", ref: row.ref, gate, to: replan ? replanTo(row.play, replan) : undefined });
+      return ask({ kind: "reject", ref: row.ref, gate, print: questionsPrint(loadQuestions(f, row.play)), to: replan ? replanTo(row.play, replan) : undefined });
     }
     if (k === "r" && (row.dead || row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);
   });
