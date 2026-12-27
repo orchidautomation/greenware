@@ -14,7 +14,7 @@ import { lessonsPage, lessonsPath } from "./next-time.ts";
 import { loadPlay, type PlayRef, playDirs, refString } from "./play.ts";
 import { indexPath, writeIndexEntry } from "./play-card.ts";
 import { printable, shellArg } from "./printable.ts";
-import { blobs, check, commitFiles, commitTree, gather, type Known, type Milestone, milestoneOf, namedStaying, noteMissedMilestone, partOf, playBranch, playFiles, type PullRequest, readSent, readSentAt, recordFirst, rememberRepository, type SavedFile, savesDir, saveSettings, type SaveRecord, saveNow, type Sent, sentPath, sharedFiles, treeOf } from "./record-git.ts";
+import { blobs, check, commitFiles, commitTree, type Differs, gather, type Known, type Milestone, milestoneOf, namedStaying, noteMissedMilestone, partOf, playBranch, playFiles, type PullRequest, readSent, readSentAt, recordFirst, rememberRepository, type SavedFile, savesDir, saveSettings, type SaveRecord, saveNow, type Sent, sentPath, sharedFiles, treeOf } from "./record-git.ts";
 import { FactoryGit, gh, ghApi, NoRepository, said, SaveProblem } from "./safe-git.ts";
 import { FactoryConfig } from "./schemas.ts";
 import { deliver, fetchFrom, pullRequest, push, readRepository, recognize, recognizePlay, type Remote, type Seen, sharedMarks, treeAt } from "./send-save.ts";
@@ -149,6 +149,13 @@ function firstCommitHere(git: FactoryGit, commit: string): boolean {
   return true;
 }
 
+/** The same for a first commit GitHub has: this repository starts from it, and knows where it came from. */
+function startHere(git: FactoryGit, commit: string, to: Remote): void {
+  if (!firstCommitHere(git, commit) || git.setting("remote.origin.url")) return;
+  git.setSetting("remote.origin.url", to.url);
+  git.setSetting("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+}
+
 /** What every choice brings: the ignores that keep private files out, and the guide for agents. */
 function prepare(f: Factory, say: Say): void {
   const lacking = missingIgnores(f.root);
@@ -275,11 +282,10 @@ export async function chooseGitHub(f: Factory, repository: string, opts: { creat
       // A commit of its own, on no other: this folder's history may hold what gw never looked at, and it stays here.
       const own = git.head();
       const commit = commitTree(git, treeOf(git, files), [], "factory: the first commit");
+      // Written down before the push: GitHub may take it, and the connection drop or gw stop before it says so.
+      writeJson(firstPath(f), { repository, commit });
       push(git, to, commit, to.defaultBranch);
-      if (firstCommitHere(git, commit) && !git.setting("remote.origin.url")) {
-        git.setSetting("remote.origin.url", to.url);
-        git.setSetting("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
-      }
+      startHere(git, commit, to);
       recordSentFirst(f, git, first, commit, repository);
       say(`Sent ${count(files.length, "file")} to ${repository}`);
       if (own) say("This folder's own git history stays here: none of its commits were sent");
@@ -296,6 +302,17 @@ export async function chooseGitHub(f: Factory, repository: string, opts: { creat
   }
 }
 
+/** The first commit this computer sent to a repository, or was about to. */
+const firstPath = (f: Factory) => join(savesDir(f), "first.json");
+function firstSent(f: Factory, git: FactoryGit, to: Remote, base: string): string | null {
+  try {
+    const { repository, commit } = JSON.parse(readText(firstPath(f)) ?? "{}") as { repository?: unknown; commit?: unknown };
+    return repository === to.repository && typeof commit === "string" && /^[0-9a-f]{40,64}$/.test(commit) && git.ref(commit) && git.isAncestor(commit, base) ? commit : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Notes what the first commit put on GitHub, so later saves know a change made there from their own. */
 function recordSentFirst(f: Factory, git: FactoryGit, first: First, commit: string, repository: string): void {
   const at = treeAt(git, commit);
@@ -308,18 +325,21 @@ function recordSentFirst(f: Factory, git: FactoryGit, first: First, commit: stri
     writeJson(sentPath(f, x.ref), { play, repository, at: nowIso(), of: commit, pushed: commit, onMain: true, ...known({ ...wrote, ...sharedMarks(git, at, x.ref) }) } satisfies Sent);
   }
   const mine = factoryPaths(f);
-  writeJson(filesPath(f), { play: FILES, repository, at: nowIso(), of: commit, ...known(Object.fromEntries(own.filter(([p]) => mine.includes(p)))) } satisfies Sent);
+  writeJson(filesPath(f), { play: FILES, repository, at: nowIso(), of: commit, pushed: commit, ...known(Object.fromEntries(own.filter(([p]) => mine.includes(p)))) } satisfies Sent);
 }
 
 /** The repository has a factory already, most often this one: notes which of the files there are gw's own from here. */
 function recognizeAll(f: Factory, git: FactoryGit, to: Remote): void {
   const plays = playDirs(f);
   const { base, tips } = fetchFrom(git, to, plays.map(playBranch));
+  if (!base) throw new SaveProblem(`${to.repository} was emptied while gw was asking, so nothing was chosen`, `gw save --to github --repo ${to.owner}/${to.name}`);
+  const first = firstSent(f, git, to, base);
+  if (first) startHere(git, first, to);
   const head = git.head();
-  const main = treeAt(git, base);
-  const seen = (branch: string): Seen => ({ main, branch: tips.has(branch) ? treeAt(git, tips.get(branch)!) : main, here, behind });
-  const here = treeAt(git, head);
-  const behind = head !== null && git.isAncestor(head, base!);
+  const side = (at: string) => ({ at, tree: treeAt(git, at) });
+  const main = side(base);
+  const same = { main, here: treeAt(git, head), behind: head !== null && git.isAncestor(head, base), sent: treeAt(git, first) };
+  const seen = (branch: string): Seen => ({ ...same, branch: tips.has(branch) ? side(tips.get(branch)!) : main });
   /** The files as a save would send them, by version. Nothing is sent here, so one a save would refuse is only left out. */
   const versionsOf = (paths: string[]) => {
     const files = readyToCommit(gather(git, paths)).files;
@@ -335,7 +355,7 @@ function recognizeAll(f: Factory, git: FactoryGit, to: Remote): void {
   }
   const mine = factoryPaths(f);
   const had = readSentAt(filesPath(f), FILES, to.repository);
-  writeJson(filesPath(f), { play: FILES, of: "", ...at, ...recognize(seen(FILES_BRANCH), versionsOf(mine), (p) => mine.includes(p), had ? { wrote: had.wrote, versions: had.versions } : undefined) } satisfies Sent);
+  writeJson(filesPath(f), { play: FILES, of: "", ...at, ...recognize(git, seen(FILES_BRANCH), versionsOf(mine), (p) => mine.includes(p), had ? { wrote: had.wrote, versions: had.versions } : undefined) } satisfies Sent);
 }
 
 export interface SavedAll {
@@ -368,10 +388,11 @@ export interface FilesSaved {
   unchanged: boolean;
   /** Files someone changed on GitHub, left there as they are. */
   left: string[];
+  differs?: Record<string, Differs>;
 }
 
-/** The factory's own files (settings, client context, blueprints) as they are now, on one branch with one pull request. */
-export function saveFactoryFiles(f: Factory): FilesSaved {
+/** The factory's own files (settings, client context, blueprints) as they are now, on one branch with one pull request. `over`: see `Parcel`. */
+export function saveFactoryFiles(f: Factory, over?: Readonly<Record<string, string>>): FilesSaved {
   const s = saveSettings(f);
   if (!s.to) throw new FactoryError("Nobody has chosen where plays are saved yet, so nothing was saved.\nnext: gw save --to github --repo <owner/name>");
   if (s.to === "github" && !s.chosenHere) throw new FactoryError(`factory.yaml names ${s.repository}, and nobody chose it on this computer.\nnext: gw save --to github --repo ${s.repository}`);
@@ -391,11 +412,11 @@ export function saveFactoryFiles(f: Factory): FilesSaved {
       const only = <T,>(all: Record<string, T>) => Object.fromEntries(Object.entries(all).filter(([p]) => theirs(p)));
       const keep = (k: Known) => writeJson(filesPath(f), { play: FILES, repository: s.repository!, at: nowIso(), of: "", ...k, wrote: { ...only(had.wrote), ...k.wrote }, versions: { ...only(had.versions), ...k.versions } } satisfies Sent);
       const snapshot = treeAt(git, commitTree(git, treeOf(git, files), [], message));
-      const d = deliver(f, git, to, { branch: FILES_BRANCH, message, files: snapshot, known: { ...had, wrote: without(had.wrote), versions: without(had.versions) }, asked: true }, keep);
+      const d = deliver(f, git, to, { branch: FILES_BRANCH, message, files: snapshot, known: { ...had, wrote: without(had.wrote), versions: without(had.versions) }, asked: true, ...(over ? { over } : {}) }, keep);
       keep(d.known);
-      if (d.onMain) return { branch: FILES_BRANCH, unchanged: true, left: d.left };
+      if (d.onMain) return { branch: FILES_BRANCH, unchanged: true, left: d.left, differs: d.differs };
       const pr = pullRequest(git, to, FILES_BRANCH, { title: "Factory settings and client files", body: "The factory's own files as they are on the computer that runs it: `factory.yaml`, the guide for agents, blueprints, and each client's context, standards, decisions and answers. Plays have pull requests of their own.\n\nGreenware opened this pull request because a person ran `gw save --files`. It never merges it.\n" });
-      return { branch: FILES_BRANCH, pullRequest: pr, unchanged: false, left: d.left };
+      return { branch: FILES_BRANCH, pullRequest: pr, unchanged: false, left: d.left, differs: d.differs };
     });
   } catch (e) {
     throw asFactoryError(e);

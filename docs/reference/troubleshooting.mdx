@@ -1802,6 +1802,7 @@ The play goes on. `gw` tries again at its next milestone, and `gw save <client>/
 | `… is now … on GitHub` | The repository was renamed or given to someone. If the new one is yours, choose it with `gw save --to github --repo <owner/name>` |
 | `factory.yaml names …, and nobody chose it on this computer` | If that repository is yours, run the `next:` command. If you don't know it, someone else put it there: choose your own |
 | `… is the branch you have checked out` | `git switch main` in the factory folder |
+| `… was emptied while gw was asking` | Nothing was chosen. Run the command it prints again |
 | `… has no main branch yet` | Someone emptied the repository since you chose it. Run the `gw save --to github` it prints |
 | `… on this branch was changed by hand, and gw doesn't sign that` | Someone edited the client's `audience-recipes.json` on the play's branch on this computer. Take the edit out of that branch, then `gw save <client>/<play>` |
 | `something is staged in this repository and it has no commit yet` | Make the first commit yourself with the command it prints, then choose again |
@@ -1812,7 +1813,7 @@ The play goes on. `gw` tries again at its next milestone, and `gw save <client>/
 | `someone removed … from …` | The play was deleted on GitHub, and `gw` doesn't put it back by itself. If it should be there, `gw save <client>/<play>` |
 | `this repository keeps its branches in git's newer format (reftable)` | `gw` can't save to that format yet. The play goes on, unsaved |
 
-`Saved: … But someone changed … on GitHub, so gw left that file as it is there` isn't a failure: everything else was saved. Compare your copy with the one on GitHub and make them the same; `gw` then saves that file again. To keep the difference, hide it with the `gw inbox ack` line the inbox prints.
+`Saved: … But someone changed … on GitHub, so gw left that file as it is there` isn't a failure: everything else was saved. `gw save <client>/<play> --use-mine` shows how the two differ and, after your yes, puts this computer's version on GitHub. If GitHub's is the right one, make the same change here and save the play again. To keep the difference, hide it with the `gw inbox ack` line the inbox prints.
 
 `Not saved, because Greenware didn't write it: …` names a file you or someone else put in a play's folder. It stays on this computer and nothing is wrong. `gw` says it once.
 

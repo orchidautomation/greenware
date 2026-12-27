@@ -4,8 +4,9 @@ import { type Factory, FactoryError, loadFactory } from "../core/factory.ts";
 import { type PlayRef, playDirs, refString } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
 import { refuseInStage } from "../core/questions.ts";
-import { answeredOffer, currentSaves, leftLine, newlyStaying, offerAnswered, readSave, type SaveRecord, saveLine, saveNow, saveSettings } from "../core/record-git.ts";
+import { answeredOffer, currentSaves, leftLine, newlyStaying, offerAnswered, readSave, readSent, type SaveRecord, saveLine, saveNow, saveSettings, shownBefore } from "../core/record-git.ts";
 import { chooseComputer, chooseGitHub, githubLogin, NoSuchRepository, NotAgreed, originOf, parseRepository, saveAll, saveFactoryFiles, type Sending, sendingLines } from "../core/save-choice.ts";
+import { differences } from "../core/send-save.ts";
 import { UsageError } from "./args.ts";
 import type { Io } from "./drive.ts";
 import { dim, green, nextLine, wrap, yellow } from "./format.ts";
@@ -19,6 +20,7 @@ export interface SaveFlags {
   confirm: boolean;
   all: boolean;
   files: boolean;
+  useMine?: boolean;
 }
 
 const shown = (repository: string) => repository.replace(/^github\.com\//, "");
@@ -40,9 +42,11 @@ async function save(f: Factory, io: Io, o: SaveFlags): Promise<number> {
   refuseInStage("Saving plays");
   const asked = [o.play && "a play", o.to !== undefined && "--to", o.all && "--all", o.files && "--files"].filter(Boolean);
   if (asked.length > 1) throw new UsageError(`gw save does one thing at a time, not ${asked.join(" and ")} together`);
-  if ((o.repo !== undefined || o.create || o.confirm) && o.to !== "github") throw new UsageError(`${o.repo !== undefined ? "--repo" : o.create ? "--create" : "--confirm"} goes with --to github: gw save --to github --repo <owner/name>`);
+  if (o.useMine && !o.play && !o.files) throw new UsageError("--use-mine goes with a play or --files: gw save <client>/<play> --use-mine");
+  if ((o.repo !== undefined || o.create || (o.confirm && !o.useMine)) && o.to !== "github") throw new UsageError(`${o.repo !== undefined ? "--repo" : o.create ? "--create" : "--confirm"} goes with --to github: gw save --to github --repo <owner/name>`);
   const say = (line: string) => io.json || io.print(`${green("✓")} ${line}`);
   if (o.to !== undefined) return choose(f, io, o, say);
+  if (o.useMine) return useThisComputers(f, io, o, say);
   if (o.play) {
     const r = saveNow(f, o.play);
     if (io.json) io.emit({ command: "save", ok: !r.problem, saved: r });
@@ -55,10 +59,80 @@ async function save(f: Factory, io: Io, o: SaveFlags): Promise<number> {
     if (io.json) io.emit({ command: "save --files", ok: true, ...r });
     else if (r.unchanged) say("The factory's own files are in git as they are now");
     else say(`Saved the factory's settings and client files: ${r.pullRequest ? `pull request ${r.pullRequest.url}` : `git branch ${r.branch} on this computer`}`);
-    if (!io.json && r.left.length) io.print(yellow(`! But ${leftLine(r.left)}`));
+    if (!io.json && r.left.length) {
+      io.print(yellow(`! But ${leftLine(r.left)}`));
+      io.print(nextLine("gw save --files --use-mine"));
+    }
     return 0;
   }
   return show(f, io);
+}
+
+async function askTty(question: string): Promise<boolean> {
+  const { ttyAsker } = await import("./tty.ts");
+  const asker = ttyAsker();
+  try {
+    return yesOr(await asker.question(question), false);
+  } finally {
+    asker.close();
+  }
+}
+
+/**
+ * Puts this computer's version of files someone changed on GitHub there, once the person has seen how they differ. A yes
+ * is for what was shown: when either side changes after that, they are shown it again.
+ */
+async function useThisComputers(f: Factory, io: Io, o: SaveFlags, say: (l: string) => void): Promise<number> {
+  const what = o.play ? refString(o.play) : "--files";
+  const command = `gw save ${what} --use-mine`;
+  // Everything else is saved first, so what is left is how things are now.
+  const save = (over?: Record<string, string>) => {
+    if (!o.play) return { save: null, differs: saveFactoryFiles(f, over).differs ?? {} };
+    const r = saveNow(f, o.play, over);
+    return { save: r, differs: (!r.problem && readSent(currentSaves(f), o.play, r.repository)?.differs) || {} };
+  };
+  const now = save();
+  if (now.save?.problem) {
+    if (io.json) io.emit({ command, ok: false, saved: now.save });
+    else printSave(io, now.save);
+    return 1;
+  }
+  const files = Object.keys(now.differs);
+  if (!files.length) {
+    if (io.json) io.emit({ command, ok: true, replaced: [] });
+    else say("GitHub has nothing of it that someone changed, so there is nothing to replace");
+    return 0;
+  }
+  const shown = differences(f, now.differs);
+  const same = shownBefore(f, what, now.differs);
+  if (!io.json) for (const x of shown) {
+    io.print(`${printable(x.file)}  (- on GitHub, + on this computer)`);
+    for (const l of x.lines) io.print(`  ${l}`);
+  }
+  if (!(o.confirm && same)) {
+    if (io.json || !process.stdin.isTTY) {
+      if (io.json) io.emit({ command, ok: false, needsConfirm: true, differences: shown, next: `${command} --confirm` });
+      else {
+        io.print(`Nothing was replaced yet. When the person has read this and wants this computer's version on GitHub:`);
+        io.print(nextLine(`${command} --confirm`));
+      }
+      return 1;
+    }
+    if (!(await askTty(`Put this computer's version of ${plural(files.length, "file")} on GitHub? [y/N]`))) {
+      io.print("Nothing was replaced.");
+      return 1;
+    }
+  }
+  const after = save(Object.fromEntries(Object.entries(now.differs).map(([path, x]) => [path, x.there])));
+  const still = Object.keys(after.differs);
+  const ok = !after.save?.problem && !still.length;
+  if (io.json) io.emit({ command, ok, replaced: after.save?.problem ? [] : files.filter((x) => !still.includes(x)), ...(after.save ? { saved: after.save } : {}) });
+  else {
+    if (after.save) printSave(io, after.save);
+    if (ok) say(`GitHub has this computer's version of ${files.map((x) => printable(x)).join(", ")}. The other one stays in the history there`);
+    else if (still.length) io.print(yellow(`! ${leftLine(still)}. It changed again meanwhile: run this once more`));
+  }
+  return ok ? 0 : 1;
 }
 
 function printSave(io: Io, r: SaveRecord): void {
@@ -94,13 +168,7 @@ async function choose(f: Factory, io: Io, o: SaveFlags, say: (l: string) => void
       if (!io.json) for (const l of sendingLines(s)) io.print(l);
       if (o.confirm) return true;
       if (io.json || !process.stdin.isTTY) return false;
-      const { ttyAsker } = await import("./tty.ts");
-      const asker = ttyAsker();
-      try {
-        return yesOr(await asker.question("Send it? [y/N]"), false);
-      } finally {
-        asker.close();
-      }
+      return askTty("Send it? [y/N]");
     };
     try {
       next = await chooseGitHub(f, repository, { create: o.create, agree }, say);

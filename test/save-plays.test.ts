@@ -194,7 +194,7 @@ test("commits someone else made on the play's branch are kept, and their change 
   await advance(f, ref, { runner: new ScriptedRunner("lookalikes") });
   const save = await sent(f, ref);
   expect(save).toMatchObject({ left: ["plays/acme/p-01/spec.md"] });
-  expect(saveLine(save)).toEndWith("someone changed plays/acme/p-01/spec.md on GitHub, so gw left that file as it is there");
+  expect(saveLine(save)).toEndWith("someone changed plays/acme/p-01/spec.md on GitHub, so gw left that file as it is there. To compare them and use this computer's: gw save acme/p-01 --use-mine");
   expect(listInbox(f).filter((x) => x.kind === "unsaved")).toMatchObject([{ title: "someone changed plays/acme/p-01/spec.md on GitHub, so gw left that file as it is there" }]);
   // Theirs is under gw's newer commit, which holds the rest of the play.
   expect(hub.git(["rev-parse", `${BRANCH}^`], hub.bare)).toBe(theirs);

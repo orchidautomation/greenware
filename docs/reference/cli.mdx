@@ -824,6 +824,7 @@ gw save [<client>/<play>] [--all] [--json]
 gw save --to github --repo <owner/name> [--create] [--confirm]
 gw save --to computer
 gw save --files
+gw save <client>/<play>|--files --use-mine [--confirm]
 ```
 
 Where plays are saved in git, and saving by hand. Alone, it shows the choice and each play's last save with its pull request. `gw` asks the choice once, in `gw start`; until someone chooses, nothing is committed or sent.
@@ -833,6 +834,7 @@ Where plays are saved in git, and saving by hand. Alone, it shows the choice and
 - **`<client>/<play>`** saves that play now and waits until GitHub has it. `gw` does it by itself when the play's idea is accepted, at Gate A, at Gate B, when it is published and documented, and when it is retired. Those saves are sent in the background, so no command waits on GitHub; if one didn't go out, the next command says so once. Refused while a stage runs.
 - **`--all`** saves every play, for the ones already there when you chose. A finished play is saved only this way or by name.
 - **`--files`** saves `factory.yaml`, blueprints and each client's files (never plays) on the branch `greenware-files`, with one pull request.
+- **`--use-mine`**, with a play or `--files`, is for files `gw` left alone because [someone changed them on GitHub](/guides/factory-in-git#a-change-made-on-github-stays). It saves everything else, prints how each file differs (`-` on GitHub, `+` on this computer), asks, and puts this computer's version there. Without a terminal it stops after printing them and exits 1; `--confirm` is the yes to what was printed last (`--json`: `{ok: false, needsConfirm: true, differences: [{file, lines}], next}`, then `{ok, replaced, saved}`). If either side changed since, it prints them again instead.
 
 It exits 1 when a play wasn't saved, and says why. `--json`: `{command, ok, saved}` for one play, where `saved` is `{play, milestone, at, to, branch, commit, pushed, repository, pullRequest, waiting, stays, left, onMain, problem, next}` (`waiting`: still on its way; `stays`: files in the play's folder that Greenware didn't write, so they aren't saved; `left`: files [someone changed on GitHub](/guides/factory-in-git#a-change-made-on-github-stays), left as they are there); `{to, repository, chosenHere, plays}` alone. Commands that move a play carry the same `saved` when they saved it. See [Your factory in git](/guides/factory-in-git#let-gw-save-every-play).
 

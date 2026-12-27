@@ -65,7 +65,15 @@ The pull request is written from the play's own files: what it does, who it is f
 
 ### After you merge one
 
-`gw` never merges. Merge a play's pull request when it is published, so `main` on GitHub shows what is approved and live. There is nothing to run afterwards: `gw` works from the files in your folder, and builds the next save on what GitHub has then. Two open plays of one client can both add to that client's answers and audiences, so GitHub may show a conflict on the second after you merge the first. `gw save <client>/<play>` for the second clears it.
+`gw` never merges. Merge a play's pull request when it is published, so `main` on GitHub shows what is approved and live. There is nothing to run afterwards: `gw` works from the files in your folder, and builds the next save on what GitHub has then.
+
+**When GitHub shows a conflict on another play.** Plays of one client add to the same files (`answers.jsonl`, `audience-recipes.json` and their pages), so after you merge one, GitHub may say that the next has conflicts in `clients/<id>/`. Don't resolve it in GitHub's editor: these files are written by `gw`, and `audience-recipes.json` is signed. Save the other play again, and it keeps both plays' entries:
+
+```bash
+gw save acme/champions-02
+```
+
+Its next milestone does the same. A finished play has none, so there you run it yourself.
 
 ### A change made on GitHub stays
 
@@ -73,12 +81,30 @@ If someone changed or deleted a file on GitHub since `gw` last saved it, `gw` le
 
 ```text
 $ gw save acme/lookalikes-01
-✓ acme/lookalikes-01  Saved: pull request https://github.com/acme-gtm/factory/pull/2. But someone changed plays/acme/lookalikes-01/spec.md on GitHub, so gw left that file as it is there
+✓ acme/lookalikes-01  Saved: pull request https://github.com/acme-gtm/factory/pull/2. But someone changed plays/acme/lookalikes-01/spec.md on GitHub, so gw left that file as it is there. To compare them and use this computer's: gw save acme/lookalikes-01 --use-mine
 ```
 
-`gw` knows its own files from a person's by what it wrote down before each push, so a connection that drops halfway doesn't confuse the two. If a colleague adds commits to a play's branch, or you squash-merge it, the next save builds on that and never puts an older version back.
+`gw` knows its own files from a person's by what it wrote down before each push, so a connection that drops halfway doesn't confuse the two. If a colleague adds commits to a play's branch, or you squash-merge it, the next save builds on that and never puts an older version back. A version that was ever in this folder's own git history counts as `gw`'s too, so you can also commit and push the folder by hand.
 
-Your copy here doesn't change either. Compare the two: once both hold the same text, `gw` saves that file again. A play someone removed from GitHub whole isn't put back until you run `gw save <client>/<play>` for it.
+Your copy here doesn't change either. You have two ways on:
+
+- **GitHub's version is right:** make the same change here. The next save sees that both are the same.
+- **This computer's version is right:** `--use-mine` shows how the files differ and asks. GitHub keeps the other version in its history.
+
+```text
+$ gw save acme/lookalikes-01 --use-mine
+plays/acme/lookalikes-01/spec.md  (- on GitHub, + on this computer)
+  @@ -1 +1 @@
+  -# Lookalikes, corrected on GitHub
+  +# Lookalikes of closed-won
+Put this computer's version of 1 file on GitHub? [y/N] y
+✓ acme/lookalikes-01  Saved: pull request https://github.com/acme-gtm/factory/pull/2
+✓ GitHub has this computer's version of plays/acme/lookalikes-01/spec.md. The other one stays in the history there
+```
+
+Without a terminal it stops after showing them, and the same command with `--confirm` is the yes. That yes is only for what was shown: if either side changes in between, `gw` shows it again. For the client's own files it is `gw save --files --use-mine`.
+
+A play someone removed from GitHub whole isn't put back until you run `gw save <client>/<play>` for it.
 
 A client's own files (`CLAUDE.md`, standards, decisions), `factory.yaml` and blueprints are yours to change, so no milestone sends them. `gw save --files` puts them in one pull request of their own. Drafts you haven't taken yet (`*.proposed.*`, `blueprint.draft.md`, `scrub-report.md`) are left out.
 

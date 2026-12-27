@@ -76,6 +76,14 @@ export interface Known {
   versions: Record<string, string[]>;
   /** Written down before a push, and gone once GitHub has said yes: the connection may drop after GitHub took it. */
   pending?: { commit: string; wrote: Record<string, string> };
+  /** The last commit GitHub said yes to. */
+  pushed?: string;
+}
+
+/** A file that is left as someone changed it on GitHub, as `<mode> <id>` there and here; "" where it isn't. */
+export interface Differs {
+  there: string;
+  mine: string;
 }
 
 /** What GitHub has of it. Written only by the process that sends (send-save.ts), so neither overwrites the other. */
@@ -85,12 +93,12 @@ export interface Sent extends Known {
   at: string;
   /** The commit of `Kept` this was about. */
   of: string;
-  pushed?: string;
   pullRequest?: PullRequest;
   /** The main branch on GitHub holds all of it. */
   onMain?: true;
   /** Files someone changed on GitHub: left there as they are, and out of the save. */
   left?: string[];
+  differs?: Record<string, Differs>;
   /** Pushed, and its pull request isn't done yet. */
   sending?: true;
   problem?: string;
@@ -231,6 +239,9 @@ export function unsaved(f: Factory, client?: string): SaveRecord[] {
 const named = (paths: readonly string[], most = 3) => `${paths.slice(0, most).map((x) => printable(x)).join(", ")}${paths.length > most ? ` and ${paths.length - most} more` : ""}`;
 export const leftLine = (left: readonly string[]): string => `someone changed ${named(left)} on GitHub, so gw left ${left.length === 1 ? "that file" : "those files"} as ${left.length === 1 ? "it is" : "they are"} there`;
 
+/** The command that shows how GitHub's copy differs, and puts this computer's there after a yes. */
+export const useMine = (play: string): string => `gw save ${play} --use-mine`;
+
 /** One line for a person: where the play is saved, or why it isn't yet. */
 export function saveLine(r: SaveRecord): string {
   const pr = r.pullRequest && `pull request ${r.pullRequest.url}${r.pullRequest.state === "open" ? "" : `, ${r.pullRequest.state}`}`;
@@ -242,7 +253,7 @@ export function saveLine(r: SaveRecord): string {
   if (r.problem) return `Not saved${r.to === "github" && r.commit ? " to GitHub" : ""} yet: ${r.problem}. ${after}`;
   if (r.waiting) return r.commit ? `Saved on this computer, and on its way to GitHub: ${pr ?? `${r.repository}, branch ${r.branch}`}` : "Being saved now";
   const where = pr ?? (r.onMain ? "in the main branch" : r.to === "github" ? `branch ${r.branch} in ${r.repository}` : `git branch ${r.branch} on this computer`);
-  return `Saved: ${where}${r.left ? `. But ${leftLine(r.left)}` : ""}`;
+  return `Saved: ${where}${r.left ? `. But ${leftLine(r.left)}. To compare them and use this computer's: ${useMine(r.play)}` : ""}`;
 }
 
 /** What a person was told already, in .greenware/saves/told.json. Null when it can't be kept, so nothing is said over and over. */
@@ -284,6 +295,11 @@ export function newlyStaying(f: Factory): string[] {
     const files = all.filter(([key, p]) => p === play && news.has(key)).map(([, , x]) => x);
     return files.length ? [`${play}  ${staysLine(files)}`] : [];
   });
+}
+
+/** Whether a person has been shown exactly these differences before. Noted as shown from here on. */
+export function shownBefore(f: Factory, what: string, all: Record<string, Differs>): boolean {
+  return untold(f, Object.fromEntries(Object.entries(all).map(([path, x]) => [`differs ${what} ${path}`, `${x.there} ${x.mine}`])))?.length === 0;
 }
 
 /** Notes files of plays' folders, from the factory's root, as named to a person already: at the question, before the yes. */
@@ -623,8 +639,8 @@ export function gateApproved(f: Factory, ref: PlayRef, gate: "A" | "B"): void {
   saveMilestone(f, ref, gate === "A" ? "gate_a" : "gate_b");
 }
 
-/** Saves a play where it is because a person asked, all the way to GitHub. Throws PlayBusyError while a stage runs. */
-export function saveNow(asked: Factory, ref: PlayRef): SaveRecord {
+/** Saves a play where it is because a person asked, all the way to GitHub. `over`: files of which they take this computer's version. Throws PlayBusyError while a stage runs. */
+export function saveNow(asked: Factory, ref: PlayRef, over?: Readonly<Record<string, string>>): SaveRecord {
   const f = currentSaves(asked);
   const settings = saveSettings(f);
   if (!settings.to) throw new FactoryError("Nobody has chosen where plays are saved yet, so nothing was saved.\nnext: gw save --to github --repo <owner/name>");
@@ -633,6 +649,6 @@ export function saveNow(asked: Factory, ref: PlayRef): SaveRecord {
     if (play.status === "running") throw new FactoryError(`${refString(ref)} was in the middle of ${play.stage}, so it wasn't saved: a play is saved between stages.\nnext: gw show ${refString(ref)}`);
     saveHeld(f, ref, milestoneOf(f, play), settings);
   });
-  if (settings.to === "github" && !readKept(f, ref)?.problem) sendSave(f, ref, { asked: true });
+  if (settings.to === "github" && !readKept(f, ref)?.problem) sendSave(f, ref, { asked: true, ...(over ? { over } : {}) });
   return readSave(f, ref)!;
 }

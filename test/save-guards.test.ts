@@ -11,6 +11,7 @@ import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
 import type { Factory } from "../src/core/factory.ts";
 import { decideGate, loadApproval } from "../src/core/gates.ts";
+import { loadRecipes, saveRecipes } from "../src/core/audience-recipes.ts";
 import { onClientBranch } from "../src/core/git-branch.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { verifyRecord } from "../src/core/integrity.ts";
@@ -38,7 +39,7 @@ const everything = () => hub.git(["rev-list", "--all", "--objects"], hub.bare).t
 const approveA = (f: Factory) => decideGate(f, ref, { gate: "A", decision: "approved", by: "sam", comment: "Only companies we can invoice in euros", asIs: true });
 /** To an approved Gate B. */
 async function approved(f: Factory): Promise<void> {
-  approveA(f);
+  if (loadPlay(f, ref).status === "gate") approveA(f);
   expect((await advance(f, ref, { runner: new ScriptedRunner("lookalikes") })).stage).toBe("gate_b");
   decideGate(f, ref, { gate: "B", decision: "approved", by: "sam", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
 }
@@ -437,65 +438,306 @@ test("a person who goes back to an older version on GitHub isn't overruled", asy
   expect(versionOn(BRANCH)).toBe(1);
 });
 
-/** What GitHub's main branch would hold with the play's branch merged in, or null when the two conflict. */
-function merged(path: string): string | null {
-  const r = Bun.spawnSync(["git", "merge-tree", "--write-tree", "main", BRANCH], { cwd: hub.bare });
+/** A factory a person kept in git by hand and pushed; gw has never saved anything. */
+function byHand(): void {
+  git("init", "--quiet", "--initial-branch=main");
+  pushByHand();
+}
+/** Commits the whole folder and pushes it, taking in what GitHub's main branch has. */
+function pushByHand(): void {
+  git("add", "--all");
+  git("commit", "--quiet", "--allow-empty", "-m", "by hand");
+  if (hub.branches().includes("main")) {
+    git("fetch", "--quiet", "https://github.com/acme-gtm/factory.git", "main");
+    // What is here is the newest of gw's files, so here wins where both changed one.
+    const recipes = join(t.f.root, "clients/acme/audience-recipes.json");
+    const signed = existsSync(recipes) ? readFileSync(recipes, "utf8") : null;
+    git("merge", "--quiet", "--no-edit", "-X", "ours", "FETCH_HEAD");
+    // Line by line would mix two signed files into one that nobody signed.
+    if (signed !== null) writeFileSync(recipes, signed);
+    git("commit", "--quiet", "--allow-empty", "-am", "merged by hand");
+  }
+  git("push", "--quiet", "https://github.com/acme-gtm/factory.git", "HEAD:main");
+}
+const finish = async (f: Factory, at = ref) => {
+  if (loadPlay(f, at).status !== "done") expect((await advance(f, at, { runner: new ScriptedRunner("lookalikes") })).status).toBe("done");
+  return sent(f, at);
+};
+const statusOn = (branch: string, id = "p-01") => (JSON.parse(hub.file(branch, `plays/acme/${id}/state.json`)) as { status: string }).status;
+
+test("a factory pushed by hand, with commits that aren't pushed yet, is gw's own", async () => {
+  byHand();
+  version(1);
+  approveA(t.f);
+  git("add", "--all");
+  git("commit", "--quiet", "-m", "Gate A approved"); // and not pushed
+  const f = await onGitHub(t.f);
+  await approved(f);
+  expect((await sent(f, ref)).left).toBeUndefined();
+  const r = await finish(f);
+  expect(r.left).toBeUndefined();
+  expect(r.problem).toBeUndefined();
+  expect(statusOn(BRANCH)).toBe("done");
+  hub.squash(BRANCH);
+  expect(statusOn("main")).toBe("done");
+  put("factory.yaml", `${readFileSync(join(f.root, "factory.yaml"), "utf8")}# newer here\n`);
+  expect(saveFactoryFiles(f).left).toEqual([]);
+  expect(hub.file("greenware-files", "factory.yaml")).toEndWith("# newer here\n");
+}, 60_000);
+
+test("a folder pushed by hand after the choice is still gw's own, and a change a person made there isn't", async () => {
+  const f = await onGitHub(t.f);
+  version(1);
+  saveNow(f, ref);
+  hub.squash(BRANCH, true);
+  version(2); // never saved by gw
+  pushByHand();
+  version(3);
+  expect(saveNow(f, ref).left).toBeUndefined();
+  expect(versionOn(BRANCH)).toBe(3);
+  hub.squash(BRANCH, true);
+  onGitHubChange("main", (at) => writeFileSync(join(at, "plays/acme/p-01/ops.md"), "version 2\n")); // back to one this folder had
+  version(4);
+  expect(saveNow(f, ref).left).toEqual(["plays/acme/p-01/ops.md"]);
+}, 60_000);
+
+test("when the answer to the very first push is lost, choosing again knows what gw sent", async () => {
+  hub.dropPushes(true);
+  await expect(onGitHub(t.f)).rejects.toThrow("can't be reached");
+  hub.dropPushes(false);
+  expect(hub.branches()).toEqual(["main"]); // it arrived
+  expect(reload(t.f).config.saves).toBeUndefined();
+  onGitHubChange("main", (at) => {
+    writeFileSync(join(at, "plays/acme/p-01/plan.md"), "# Corrected on GitHub\n");
+    rmSync(join(at, "plays/acme/p-01/research.md"));
+  });
+  approveA(t.f);
+  put("plays/acme/p-01/spec.md", "# Newer here\n");
+  const f = await onGitHub(reload(t.f));
+  put("factory.yaml", `${readFileSync(join(f.root, "factory.yaml"), "utf8")}# newer here\n`);
+  expect(saveFactoryFiles(f).left).toEqual([]);
+  expect(hub.file("greenware-files", "factory.yaml")).toEndWith("# newer here\n");
+  const r = saveNow(f, ref);
+  expect(r.left).toEqual(["plays/acme/p-01/plan.md", "plays/acme/p-01/research.md"]); // what a person did there stays
+  expect(hub.file(BRANCH, "plays/acme/p-01/state.json")).toBe(readFileSync(join(playDir(f, ref), "state.json"), "utf8"));
+});
+
+test("a play finished after a lost first push says on GitHub that it is done", async () => {
+  hub.dropPushes(true);
+  await expect(onGitHub(t.f)).rejects.toThrow();
+  hub.dropPushes(false);
+  approveA(t.f);
+  const f = await onGitHub(reload(t.f));
+  expect(git("rev-parse", "main")).toBe(hub.git(["rev-parse", "main"], hub.bare).trim()); // the folder starts from it too
+  await approved(f);
+  const r = await finish(f);
+  expect(r.left).toBeUndefined();
+  expect(statusOn(BRANCH)).toBe("done");
+}, 60_000);
+
+test("two plays of one client: merging one doesn't make the other's shared files someone else's", async () => {
+  const f = await onGitHub(t.f);
+  await approved(f);
+  await sent(f, ref);
+  const second: PlayRef = { client: "acme", id: "p-02" };
+  createPlay(f, "acme", "lookalikes again", { id: "p-02" });
+  put("clients/acme/answers.jsonl", `${existsSync(join(f.root, "clients/acme/answers.jsonl")) ? readFileSync(join(f.root, "clients/acme/answers.jsonl"), "utf8") : ""}${answer("p-02", 1)}`);
+  recipe(f, "p-02", "p-02", 1);
+  expect(saveNow(f, second).left).toBeUndefined();
+  hub.merge(playBranch(second));
+  const r = await finish(f);
+  expect(r.left).toBeUndefined();
+  expect(r.problem).toBeUndefined();
+  hub.merge(BRANCH); // and it conflicts with nothing
+  expect(recipesOn(f, "main")).toEqual(recipesOn(f, null));
+}, 60_000);
+
+test("an audience a later play records again is that play's, and nobody took it from the first", async () => {
+  const f = await onGitHub(t.f);
+  const second: PlayRef = { client: "acme", id: "p-02" };
+  createPlay(f, "acme", "lookalikes again", { id: "p-02" });
+  recipe(f, "p-01", "both", 1);
+  saveNow(f, ref);
+  hub.squash(BRANCH, true);
+  recipe(f, "p-02", "both", 2);
+  expect(saveNow(f, second).left).toBeUndefined();
+  hub.squash(playBranch(second), true);
+  recipe(f, "p-01", "p-01", 3);
+  expect(saveNow(f, ref).left).toBeUndefined();
+  expect(recipesOn(f, BRANCH)).toEqual(recipesOn(f, null));
+  // Taken out by a person, it stays out.
+  hub.squash(BRANCH, true);
+  onGitHubChange("main", (at) => rmSync(join(at, "clients/acme/audience-recipes.json")));
+  recipe(f, "p-01", "p-01", 4);
+  expect(saveNow(f, ref).left).toEqual(["clients/acme/audience-recipes.json"]);
+});
+
+test("a file that goes back to what it was, in a save GitHub refused, isn't someone's change afterwards", async () => {
+  const f = await onGitHub(t.f);
+  for (const n of [2, 1, 2]) (version(n), saveNow(f, ref));
+  const hook = join(hub.bare, "hooks/pre-receive");
+  mkdirSync(dirname(hook), { recursive: true });
+  writeFileSync(hook, "#!/bin/sh\nexit 1\n");
+  chmodSync(hook, 0o755);
+  version(1);
+  expect(saveNow(f, ref).problem).toBeString();
+  rmSync(hook);
+  version(3);
+  expect(saveNow(f, ref).left).toBeUndefined();
+  expect(versionOn(BRANCH)).toBe(3);
+});
+
+test("--use-mine shows how the files differ, and puts this computer's on GitHub only after a yes to just that", async () => {
+  const f = await onGitHub(t.f);
+  await approved(f);
+  await sent(f, ref);
+  const recipes = "clients/acme/audience-recipes.json";
+  onGitHubChange(BRANCH, (at) => {
+    writeFileSync(join(at, "plays/acme/p-01/ops.md"), "Corrected on GitHub\n");
+    rmSync(join(at, "plays/acme/p-01/research.md"));
+    const r = JSON.parse(readFileSync(join(at, recipes), "utf8")) as { recipes: Record<string, unknown>[] };
+    writeFileSync(join(at, recipes), JSON.stringify({ ...r, recipes: r.recipes.map((x) => ({ ...x, name: "Everyone" })) }));
+  });
+  version(5);
+  const run = async (o: Partial<Parameters<typeof cmdSave>[2]>) => {
+    const lines: string[] = [];
+    const code = await cmdSave(reload(f), { json: false, print: (l) => lines.push(l), emit: quiet }, { create: false, confirm: false, all: false, files: false, useMine: true, play: ref, ...o });
+    return { code, text: lines.join("\n") };
+  };
+  expect(saveLine(saveNow(f, ref))).toEndWith("To compare them and use this computer's: gw save acme/p-01 --use-mine");
+  expect(listInbox(f).find((x) => x.kind === "unsaved")?.next).toBe("gw save acme/p-01 --use-mine");
+  // A yes before anything was shown is no yes.
+  const first = await run({ confirm: true });
+  expect(first.code).toBe(1);
+  expect(first.text).toContain("-Corrected on GitHub");
+  // Only the very version that was shown is replaced, whatever GitHub has by then.
+  expect(saveNow(f, ref, { "plays/acme/p-01/ops.md": "100644 0123456789012345678901234567890123456789" }).left).toContain("plays/acme/p-01/ops.md");
+  expect(first.text).toContain("+version 5");
+  expect(first.text).toContain("It isn't on GitHub any more.");
+  expect(first.text).toContain("gw save acme/p-01 --use-mine --confirm");
+  expect(hub.file(BRANCH, "plays/acme/p-01/ops.md")).toBe("Corrected on GitHub\n");
+  // It changed again since: shown again, not replaced.
+  onGitHubChange(BRANCH, (at) => writeFileSync(join(at, "plays/acme/p-01/ops.md"), "Corrected twice\n"));
+  const again = await run({ confirm: true });
+  expect(again.code).toBe(1);
+  expect(again.text).toContain("-Corrected twice");
+  const yes = await run({ confirm: true });
+  expect(yes.code).toBe(0);
+  expect(versionOn(BRANCH)).toBe(5);
+  expect(hub.files(BRANCH)).toContain("plays/acme/p-01/research.md");
+  expect(recipesOn(f, BRANCH)).toEqual(recipesOn(f, null));
+  expect(verifyRecord(f.root, JSON.parse(hub.file(BRANCH, recipes)) as Record<string, unknown>)).toBe(true);
+  expect(readSave(f, ref)!.left).toBeUndefined();
+  expect(listInbox(f).filter((x) => x.kind === "unsaved")).toEqual([]);
+  version(6);
+  expect(saveNow(f, ref).left).toBeUndefined(); // gw's own again
+  expect((await run({})).text).toContain("nothing to replace");
+  // The factory's own files the same way.
+  onGitHubChange("main", (at) => writeFileSync(join(at, "clients/acme/CLAUDE.md"), "# Changed there\n"));
+  put("clients/acme/CLAUDE.md", "# Newer here\n");
+  expect((await run({ play: undefined, files: true })).text).toContain("gw save --files --use-mine --confirm");
+  expect((await run({ play: undefined, files: true, confirm: true })).code).toBe(0);
+  expect(hub.file("greenware-files", "clients/acme/CLAUDE.md")).toBe("# Newer here\n");
+}, 60_000);
+
+/** What GitHub's main branch would hold with a branch merged in, or null when the two conflict. */
+function merged(path: string, branch = BRANCH): string | null {
+  const r = Bun.spawnSync(["git", "merge-tree", "--write-tree", "main", branch], { cwd: hub.bare });
   return r.exitCode === 0 ? hub.git(["show", `${r.stdout.toString().split("\n")[0]}:${path}`], hub.bare) : null;
 }
+
+const answer = (id: string, n: number) => `${JSON.stringify({ key: `crm.customer.${id}`, answer: `answer ${n}`, source: "standing", evidence: "asked", play: `acme/${id}`, at: "2026-12-27T00:00:00.000Z" })}\n`;
+/** Records a recipe as a play's Gate B does: one that is there under that key is this play's from then on. */
+function recipe(f: Factory, id: string, key: string, n: number): void {
+  const others = loadRecipes(f, "acme").recipes.filter((r) => r.key !== `audience.source.${key}`);
+  saveRecipes(f, "acme", [...others, { key: `audience.source.${key}`, name: `Cut ${n}`, audienceId: "audseg_twin1", entityType: "companies", filter: { n }, dsl: null, countAt: null, countOn: null, role: "source", standards: [], functions: [], why: "a test", play: `acme/${id}`, at: "2026-12-27T00:00:00.000Z", status: "active" }]);
+}
+/** Each recipe on a branch, or here, as `key name play`. */
+const recipesOn = (f: Factory, branch: string | null) => {
+  const text = branch ? hub.file(branch, "clients/acme/audience-recipes.json") : readFileSync(join(f.root, "clients/acme/audience-recipes.json"), "utf8");
+  return (JSON.parse(text) as { recipes: { key: string; name: string; play: string }[] }).recipes.map((r) => `${r.key} ${r.name} ${r.play}`).sort();
+};
 
 /** The same steps in the same order for a number, so a failure can be run again. */
 function dice(seed: number): (sides: number) => number {
   let x = seed * 2654435761 >>> 0;
   return (sides) => ((x = (Math.imul(x ^ (x >>> 15), 2246822519) + 1) >>> 0), x % sides);
 }
-for (const seed of [1, 2, 3, 4, 5, 17]) {
-  test(`whatever the order of saves, dropped connections, colleagues and squash merges, no newer version is replaced (${seed})`, async () => {
-    const f = await onGitHub(t.f);
+const STARTS = ["an empty repository", "a folder pushed by hand", "a first push whose answer was lost"] as const;
+const SEEDS = [3, 6, 20, 47, 61, 82];
+for (const seed of SEEDS) {
+  const start = STARTS[seed % 3]!;
+  test(`whatever the order of saves of two plays, dropped connections, colleagues, merges and pushes by hand, no newer version is replaced and nothing of gw's is someone's (${seed}, ${start})`, async () => {
+    const ids = ["p-01", "p-02"] as const;
+    createPlay(t.f, "acme", "another play", { id: "p-02" });
+    const [n, mine, notes] = [{ "p-01": 0, "p-02": 0 }, { "p-01": "", "p-02": "" }, { "p-01": 0, "p-02": 0 }];
+    let elsewhere = "";
+    const write = (f: Factory, id: (typeof ids)[number], roll: (n: number) => number) => {
+      put(`plays/acme/${id}/ops.md`, `version ${++n[id]}\n`);
+      const [answers, last] = [join(f.root, "clients/acme/answers.jsonl"), n[id]];
+      // Now and then something for the files both plays add to.
+      if (roll(2) === 0) put("clients/acme/answers.jsonl", `${existsSync(answers) ? readFileSync(answers, "utf8") : ""}${(mine[id] = answer(id, last))}`);
+      if (roll(2) === 0) recipe(f, id, roll(3) === 0 ? "both" : id, last);
+    };
     const roll = dice(seed);
+    write(t.f, "p-01", roll);
+    if (seed % 3 === 1) {
+      byHand();
+      write(t.f, "p-02", roll);
+      git("add", "--all");
+      git("commit", "--quiet", "-m", "not pushed");
+    } else if (seed % 3 === 2) {
+      hub.dropPushes(true);
+      await expect(onGitHub(t.f)).rejects.toThrow();
+      hub.dropPushes(false);
+    }
+    write(t.f, "p-01", roll);
+    const f = await onGitHub(reload(t.f));
+    const versionAt = (branch: string, id: string) => (hub.branches().includes(branch) && hub.files(branch).includes(`plays/acme/${id}/ops.md`) ? Number(/\d+/.exec(hub.file(branch, `plays/acme/${id}/ops.md`))?.[0]) : 0);
+    const noteOn = (branch: string, id: string) => (hub.branches().includes(branch) && hub.files(branch).includes(`review-${id}.txt`) ? Number(hub.file(branch, `review-${id}.txt`)) : 0);
     const steps: string[] = [];
-    let [n, notes, elsewhere, plan] = [0, 0, "", 0];
-    const newest = () => Math.max(versionOn("main"), versionOn(BRANCH));
-    const noteOn = (b: string) => (hub.branches().includes(b) && hub.files(b).includes("review.txt") ? Number(hub.file(b, "review.txt")) : 0);
     for (let i = 0; i < 14; i++) {
-      const [had, main, note] = [newest(), versionOn("main"), Math.max(noteOn("main"), noteOn(BRANCH))];
-      const live = hub.branches().includes(BRANCH);
-      const step = ["save", "save", "drop", "lost", "colleague", "squash", "squash and remove", "merge", "main", "colleague", "main edits the note"][roll(11)]!;
-      steps.push(step);
+      const id = ids[roll(2)]!;
+      const branch = playBranch({ client: "acme", id });
+      const now = () => ids.flatMap((x) => [versionAt("main", x), Math.max(versionAt("main", x), versionAt(playBranch({ client: "acme", id: x }), x)), Math.max(noteOn("main", x), noteOn(playBranch({ client: "acme", id: x }), x))]);
+      const before = now();
+      const live = hub.branches().includes(branch);
+      const step = ["save", "save", "save", "drop", "lost", "colleague", "squash", "squash and remove", "merge", "main", "main edits the note", "by hand"][roll(12)]!;
+      steps.push(`${step} ${id}`);
       const at = `${steps.join(", ")}: `;
       if (step === "save" || step === "drop" || step === "lost") {
-        version(++n);
-        // A file that changes now and then, so a save also carries versions GitHub has had for a while.
-        if (roll(3) === 0) put("plays/acme/p-01/golive.md", `version ${(plan = n)}\n`);
+        write(f, id, roll);
         if (step === "drop") hub.dropPushes(true);
         if (step === "lost") hub.set((s) => (s.offline = true));
-        const r = saveNow(f, ref);
+        const r = saveNow(f, { client: "acme", id });
         hub.dropPushes(false);
         hub.set((s) => (s.offline = false));
         expect(at + String(r.left)).toBe(`${at}undefined`);
+        if (step !== "lost") expect(at + versionAt(branch, id)).toBe(at + n[id]);
         if (step === "save") {
           expect(at + String(r.problem)).toBe(`${at}undefined`);
           // Merging it now conflicts with nothing and takes nothing back, whoever wrote it.
-          expect(at + merged("plays/acme/p-01/ops.md")).toBe(`${at}version ${n}\n`);
-          if (plan) expect(at + merged("plays/acme/p-01/golive.md")).toBe(`${at}version ${plan}\n`);
-          if (note) expect(at + merged("review.txt")).toBe(at + note);
-          if (elsewhere) expect(at + merged("elsewhere.txt")).toBe(at + elsewhere);
+          expect(at + merged(`plays/acme/${id}/ops.md`, branch)).toBe(`${at}version ${n[id]}\n`);
+          if (before[id === "p-01" ? 2 : 5]) expect(at + merged(`review-${id}.txt`, branch)).toBe(at + before[id === "p-01" ? 2 : 5]);
+          if (elsewhere) expect(at + merged("elsewhere.txt", branch)).toBe(at + elsewhere);
+          if (mine[id]) expect(at + merged("clients/acme/answers.jsonl", branch)).toContain(mine[id]);
         }
-        expect(at + versionOn(BRANCH)).toBe(at + (step === "lost" ? (live ? versionOn(BRANCH) : 0) : n));
-      } else if (step === "colleague" && live && noteOn(BRANCH) >= noteOn("main")) onGitHubChange(BRANCH, (c) => writeFileSync(join(c, "review.txt"), String(++notes)));
-      // Only one of the two lines gets ahead: two people changing one file is theirs to settle, and tested below.
-      else if (step === "main edits the note" && noteOn("main") >= Math.max(1, noteOn(BRANCH))) onGitHubChange("main", (c) => writeFileSync(join(c, "review.txt"), String(++notes)));
+      } else if (step === "colleague" && live && noteOn(branch, id) >= noteOn("main", id)) onGitHubChange(branch, (c) => writeFileSync(join(c, `review-${id}.txt`), String(++notes[id])));
+      // Only one of the two lines gets ahead: two people changing one file is theirs to settle, and tested above.
+      else if (step === "main edits the note" && noteOn("main", id) >= Math.max(1, noteOn(branch, id))) onGitHubChange("main", (c) => writeFileSync(join(c, `review-${id}.txt`), String(++notes[id])));
       else if (step === "main") onGitHubChange("main", (c) => writeFileSync(join(c, "elsewhere.txt"), (elsewhere = String(i))));
+      else if (step === "by hand") pushByHand();
       // GitHub offers no merge button for a branch that conflicts.
-      else if (live && /squash|merge/.test(step)) try {
-        if (step === "merge") hub.merge(BRANCH);
-        else hub.squash(BRANCH, step === "squash and remove");
+      else if (live && /^(?:squash|merge)/.test(step)) try {
+        if (step === "merge") hub.merge(branch);
+        else hub.squash(branch, step === "squash and remove");
       } catch (e) {
         expect(String(e)).toContain("git merge");
       }
-      expect(newest(), at).toBeGreaterThanOrEqual(had);
-      expect(versionOn("main"), at).toBeGreaterThanOrEqual(main);
-      expect(Math.max(noteOn("main"), noteOn(BRANCH)), at).toBeGreaterThanOrEqual(note);
+      now().forEach((x, k) => expect(x, `${at}${k}`).toBeGreaterThanOrEqual(before[k]!));
     }
+    // Every recipe on GitHub is still one this factory signed.
+    for (const b of hub.branches()) if (hub.files(b).includes("clients/acme/audience-recipes.json")) expect(verifyRecord(f.root, JSON.parse(hub.file(b, "clients/acme/audience-recipes.json")) as Record<string, unknown>)).toBe(true);
   }, 90_000);
 }
 
