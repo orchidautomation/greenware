@@ -780,6 +780,18 @@ golive.md line 3 edits a trigger of type audience_segment, but the plan declares
 
 When the plan declares more than one trigger of a type, a `golive.md` trigger edit must name the one it changes: `- trigger audience_segment "new-customers" batchProcessing: null → {"batchSize": 50}`. Build records each name's draft trigger id in `build.json` `triggers`, and Publish resolves the edit through it. An unnamed edit is still accepted when the plan declares exactly one trigger of that type.
 
+### Verify fails: "only simulated Clay completed …"
+
+```text
+verification.json: A1 can't pass on row tdr_4: only simulated Clay completed "Enrich". REAL CLAY WOULD FAIL THIS STEP: output schema mismatch: v is required. Simulated Clay lets it pass because the node declares no inputs, so its code reads only blanks. Report the step for Build to fix, or test a record that holds the value, or mark it unverified
+```
+
+The assertion passed on a run that only simulated Clay finishes. On real Clay the run stops at that step, so the step proves nothing, and neither does any step after it in that run ("an earlier step" in the message). The step can sit inside a function the play calls: the message then says `inside the function: <step>`.
+
+A pass that rests on `nodes test` is refused the same way ("can't pass on its node test, which only simulated Clay completed"). The latest test of that step on the draft counts, so a new test with the value filled in settles it. For a function play the message is "Verify can't count a function group member as tested: …".
+
+Fix what the text after `REAL CLAY WOULD FAIL THIS STEP` names, usually an input the step reads but never declares, or a trigger field the test record doesn't hold.
+
 ### Verify skips a trigger that has no test dataset
 
 Verify reads the draft's test dataset (`workflows test-data list`) for each trigger before its agent runs. Clay holds no test dataset for a `scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence` or `audience_manual` trigger and refuses the whole read for one, so Greenware skips those and keeps the rows of every trigger that holds one: `audience_segment`, `audience_scheduled`, `audience_signal`, `csv_upload`, `manual`, `webhook`, `action_source_scheduled`. A workflow with a weekly `scheduled` trigger and one `audience_segment` entry point verifies normally. A design whose only trigger holds no dataset leaves Verify with no rows to test, so Plan refuses it before Build (see [Plan fails: no trigger can hold a test dataset](#plan-fails-no-trigger-can-hold-a-test-dataset)). A trigger type Greenware doesn't know is still read, so a new Clay type shows up as an error naming the trigger and its type instead of being dropped silently.
@@ -896,6 +908,16 @@ Before Verify starts, Greenware asks Clay whether the draft is valid. A draft an
 An older `gw` kept when an agent added test rows, and not which ones, so a real row made in the same moment can't be told from a typed one. As Verify starts, Greenware compares Clay's times with its own, and that settles most of them. For a CSV trigger, Clay then draws fresh rows in place of the others. A row that stays in doubt is never saved by a test and never counts as real, and what needed it reaches Gate B as `unverified`. The play goes on either way. To have it tested, add rows you know with `gw test-data <client>/<play> add`.
 
 A step Greenware can't judge (a lookup at a web address, a Use AI step with tools, an action Clay's catalog doesn't list) never causes this. It needs no gate when it only looks something up. No test runs through it, unless it is a `GET` to an address you [vouched for](/reference/cli#gw-client-read-only), and Gate B lists it [with the steps no test proves](/guides/running-plays#steps-no-test-proves).
+
+### Build fails: "makes a record's link on Salesforce's sign-in address"
+
+```text
+"Build links" makes a record's link on Salesforce's sign-in address (login.salesforce.com or test.salesforce.com). That opens a sign-in page, never the record. Use the client's own Salesforce address, https://<company>.my.salesforce.com (Salesforce > Setup > My Domain), from a setting the person fills in. While it is empty, send the record's ID with no link, and type no address in its place
+```
+
+A step puts a record's path after `https://login.salesforce.com`, often as a fallback: `base = crm_url or "https://login.salesforce.com"`. Whoever gets that link lands on a sign-in page. When another step passes the address on, the message names it (`which "Settings" gives it`).
+
+Use the client's own address, or send the ID alone while nobody has given it. Signing in through `login.salesforce.com/services/…`, comparing a value with the address, and naming it in a sentence are all fine.
 
 ### Build fails: "would never run live"
 

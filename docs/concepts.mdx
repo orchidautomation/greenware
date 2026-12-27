@@ -308,7 +308,7 @@ Two limits. An audience trigger's test rows come from all of the workspace's com
 - **Marked to the end of the run:** every step after a simulated one says `after a simulated step` in its detail, because a held company's name and size look like any other. `runs steps` shows it as `statusDetail`, and `runs get --nodes` as `simulatorNote`, a field real Clay doesn't have. A step that calls a workflow function also says what was simulated inside it.
 - **Not done:** a write step reports what it would write and changes no record. No message is sent and no credit is spent.
 
-A step whose required output is empty fails, as it does in Clay. Where the twin lets one through that Clay would stop, the step's detail says `REAL CLAY WOULD FAIL THIS STEP`. A conditional with no rules takes every branch and says so.
+A step whose required output is empty fails, as it does in Clay. Where the twin lets one through that Clay would stop, the step's detail says `REAL CLAY WOULD FAIL THIS STEP`. So does the step that calls it, when it sits inside a function, a function in a function or a Repeat. `gw clay workflows runs get <run> --nodes` shows it as `clayWouldFail`, and [Verify can't pass on it](/reference/troubleshooting#verify-fails-only-simulated-clay-completed-). A conditional with no rules takes every branch and says so.
 
 Python steps run on your machine, only in twin mode, with the standard library, an empty environment, one second of running or sleeping per call (a busy machine doesn't use it up), and no files. The network is blocked by the system where it allows that. They need Python 3. On a live client the same code runs in Clay, never on your machine.
 

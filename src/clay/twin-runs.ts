@@ -47,6 +47,8 @@ export const Step = z.object({
   route: z.string().optional(),
   /** Its answer is simulated, or it runs after a step whose answer is. */
   simulated: z.literal(true).optional(),
+  /** Real Clay would fail this step, or one inside the function it calls, and simulated Clay let it pass: why. Verify counts no such step. */
+  clayWouldFail: z.string().optional(),
   /** A Repeat step's items. */
   entries: z.array(Entry).optional(),
 });
@@ -166,6 +168,8 @@ interface Outcome {
   route?: string;
   /** The answer stands for one that another service or a model would give. */
   simulated?: true;
+  /** Why real Clay would fail the step that simulated Clay completes. */
+  clayWouldFail?: string;
 }
 /** A node ready to run for one job (and one item of a Repeat): the inputs it resolved, and how to read more. */
 interface Call {
@@ -215,6 +219,8 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
     for (const { run, calls, items, reads } of ready) {
       const mine = outcomes.slice(at, (at += calls.length));
       const step = items ? repeated(world, n, calls, mine, items) : single(world, n, calls[0]!, mine[0]!);
+      const wouldFail = [...new Set(mine.flatMap((o) => o.clayWouldFail ?? []))];
+      if (wouldFail.length) step.clayWouldFail = wouldFail.join("; ");
       const own = mine.some((o) => o.simulated);
       if (own || [...world.edges(n).map((e) => e.sourceNode), ...reads].some((id) => run.simulated.has(id))) {
         run.simulated.add(n.id);
@@ -381,7 +387,10 @@ function code(world: World, n: Node, calls: Call[]): Outcome[] {
     // run is given. The step completes, and says that Clay would refuse this output.
     const { unsupplied } = calls[i]!;
     const cause = !declared ? "the node declares no inputs, so its code reads only blanks" : unsupplied.length ? `the trigger declares ${quote(unsupplied)} but this test row does not hold ${unsupplied.length > 1 ? "them" : "it"}` : undefined;
-    if (cause && outputProblem(n.outputSchema, r.output, true) === null) return { output: r.output, notes: [...printed(r), `REAL CLAY WOULD FAIL THIS STEP: ${why}. Simulated Clay lets it pass because ${cause}`] };
+    if (cause && outputProblem(n.outputSchema, r.output, true) === null) {
+      const clayWouldFail = `REAL CLAY WOULD FAIL THIS STEP: ${why}. Simulated Clay lets it pass because ${cause}`;
+      return { output: r.output, notes: [...printed(r), clayWouldFail], clayWouldFail };
+    }
     return { output: r.output, error: why, notes: printed(r) };
   });
 }
@@ -600,14 +609,18 @@ function workflowFunction(world: World, id: string, calls: Call[], depth: number
   if (depth >= MAX_DEPTH) return calls.map(() => ({ error: `functions call each other more than ${MAX_DEPTH} deep` }));
   const ran = runGraph(fn.world, calls.map((c) => ({ outputs: Object.fromEntries(fn.world.triggerIds.map((t) => [t, c.inputs])) })), undefined, depth + 1);
   return ran.map(({ steps, error, declined, simulated }) => {
-    // The caller's step is all a reader sees of the function, so it carries what its simulated steps say of themselves.
-    const inside = steps.flatMap((s) => (s.simulated && s.detail && !s.detail.includes(RESTS_ON) ? [`inside the function: ${s.name}: ${s.detail}`] : []));
-    if (error !== undefined) return { error: `the function failed at ${error}`, notes: inside, ...(declined ? { declined: true as const } : {}), ...(simulated ? { simulated } : {}) };
+    // The caller's step is all a reader sees of the function, so it carries what its simulated steps say of themselves,
+    // and every step real Clay would fail.
+    const said = (s: Step, what: string | undefined) => (what ? [`inside the function: ${s.name}: ${what}`] : []);
+    const inside = steps.flatMap((s) => said(s, s.simulated && !s.detail?.includes(RESTS_ON) ? s.detail : s.clayWouldFail));
+    const wouldFail = steps.flatMap((s) => said(s, s.clayWouldFail)).join("; ");
+    const carried = wouldFail ? { clayWouldFail: wouldFail } : {};
+    if (error !== undefined) return { error: `the function failed at ${error}`, notes: inside, ...carried, ...(declined ? { declined: true as const } : {}), ...(simulated ? { simulated } : {}) };
     const outputs = Object.fromEntries(steps.map((s) => [s.nodeId, s.output]));
     const returned = steps.find((s) => s.status === "completed" && /return|output/i.test(s.nodeType));
     const bound = Object.entries(fn.outputs);
     const result = bound.length ? Object.fromEntries(bound.map(([k, ref]) => [k, readPath(outputs[ref.sourceNodeId], ref.path)])) : (returned?.output ?? {});
-    return { output: { success: true, result }, notes: [...(bound.length || returned ? [] : ["the function declares no outputs"]), ...inside], ...(simulated ? { simulated } : {}) };
+    return { output: { success: true, result }, notes: [...(bound.length || returned ? [] : ["the function declares no outputs"]), ...inside], ...carried, ...(simulated ? { simulated } : {}) };
   });
 }
 

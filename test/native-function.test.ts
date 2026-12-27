@@ -390,3 +390,32 @@ test("function-verify allows workflows nodes test and workflows code test on the
   await runCurrentStage(t.f, ref, { runner: probe });
   expect(ran).toBe(true);
 }, 60_000);
+
+test("a function's Verify can't pass on a member real Clay would fail, by its rows or by its node test (ORCHID-782)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  // The first member no longer declares the input it reads, so its required output is empty.
+  const blind: Runner = { name: "blind member", async runStage(ctx) {
+    const built = await runner.runStage(ctx);
+    const b = json(ref, "build.json");
+    const o = { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin" as const, stage: "build" as const, play: ref };
+    const code = 'def handler(context):\n    return {"domain": (context.get_input("domain") or "").strip().lower() or None}';
+    expect(clayx(["workflows", "nodes", "update", b.workflowId, b.nodes[0].id, "--input", JSON.stringify({ code, inputSchema: null })], o)).toMatchObject({ exitCode: 0 });
+    expect(clayx(["workflows", "nodes", "get", b.workflowId, b.nodes[0].id], o).exitCode).toBe(0);
+    return built;
+  } };
+  expect((await runCurrentStage(t.f, ref, { runner: blind })).stage).toBe("verify");
+  const refused = await runCurrentStage(t.f, ref, { runner });
+  expect(refused.stage).toBe("verify");
+  expect(refused.attempts.at(-1)!.errors.join(" ")).toMatch(/only simulated Clay completed "Normalize domain"\. REAL CLAY WOULD FAIL THIS STEP/);
+
+  const byNodeTest: Runner = { name: "node tests", async runStage(ctx) {
+    const done = await runner.runStage(ctx);
+    const b = json(ref, "build.json");
+    for (const n of b.nodes) expect(clayx(["workflows", "nodes", "test", b.workflowId, n.id, "--inputs", "{}"], { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin", stage: "verify", play: ref }).exitCode).toBe(0);
+    return done;
+  } };
+  const again = await runCurrentStage(t.f, ref, { runner: byNodeTest });
+  expect(again.stage).toBe("verify");
+  expect(again.attempts.at(-1)!.errors.join(" ")).toContain("REAL CLAY WOULD FAIL THIS STEP");
+}, 60_000);
