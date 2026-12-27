@@ -32,7 +32,7 @@ Search this page for a few words of the message, or start from the exit code or 
 | Gate A | [decisions only you can make](#gate-a-has-decisions-only-you-can-make), [not a plain yes](#nothing-was-approved--isnt-a-plain-yes), [changed since you reviewed it](#gate-a-changed-since-you-reviewed-it), [needs gold data](#gate-a-needs-gold-data), [replan needed](#a-play-at-a-gate-says-replan-needed), [you already have a signal](#gate-a-is-refused-you-already-have-a-signal-in-clay-for) |
 | Build | [nothing holds a step off in a test](#build-fails-nothing-holds-it-off-in-a-test), [a step would never run live](#build-fails-would-never-run-live), [the draft differs from the plan](#build-fails-the-draft-differs-from-the-plans-graph), [stopped on your to-do](#a-play-is-blocked-at-build-build-stopped-on-your-to-do) |
 | Verify and Audit | [too many build loops](#a-play-stopped-with-n-build-loops-without-passing-verify), [couldn't add test events](#verify-stops-verify-couldnt-add-its-test-events), [old test rows](#verify-says-rows-were-left-by-an-older-greenware), [the same errors twice](#attempt-2-failed-with-the-same-errors-as-attempt-1) |
-| Gate B | [Clay shows something other than the review](#gate-b-nothing-was-approved-because-clay-shows-something-other-than-the-review), [a holdout without gold data](#gate-b-a2-is-a-holdout-whose-gold-data-was-missing-at-gate-a), [no client standards](#gate-b-no-client-standards-apply--approve-with---ack-no-standards), [a value only you can supply](#gate-b--only-you-can-supply-is-still-missing), [over a cost cap](#gate-b-warns-over-a-cost-cap) |
+| Gate B | [Clay shows something other than the review](#gate-b-nothing-was-approved-because-clay-shows-something-other-than-the-review), [the review changed](#gate-b-nothing-was-approved-because-it-changed-since-the-review-last-shown), [the audit changed or asks for changes](#gate-b-nothing-was-approved-because-the-audit-changed-or-asks-for-changes-nobody-ruled-on), [a holdout without gold data](#gate-b-a2-is-a-holdout-whose-gold-data-was-missing-at-gate-a), [no client standards](#gate-b-no-client-standards-apply--approve-with---ack-no-standards), [a value only you can supply](#gate-b--only-you-can-supply-is-still-missing), [over a cost cap](#gate-b-warns-over-a-cost-cap) |
 | Publish | [Clay refused the draft](#clay-refused-to-publish-the-draft), [a step would stay off after go-live](#would-stay-off-after-go-live-at-gate-b-or-publish), [gw couldn't read the draft](#publish-clay-didnt-show-the-draft-so-gw-cant-tell-which-steps-would-stay-off), [it is live but not all of it runs](#gw-show-this-workflow-is-live-but-not-all-of-it-runs), [the draft changed after Gate B](#publish-failed-the-draft-changed-after-gate-b), [unclear whether it went live](#publish-says-may-have-been-accepted-by-clay), [a go-live edit](#publish-is-blocked-on-a-go-live-edit) |
 | Waiting or cut off | [waiting until a time](#a-play-says-waiting-until-and-a-time), [stopped waiting](#stopped-waiting), [cut off twice](#was-cut-off-2-times-without-finishing), [cut off more than 24 hours ago](#is-more-than-24-hours-ago-so-it-isnt-started-again-by-itself), [a Clay call without an answer](#may-or-may-not-have-reached-clay) |
 | Herdr | ["Is this a project you trust?"](#the-stage-pane-shows-is-this-a-project-you-trust), [couldn't link the plugin](#couldnt-link-the-herdr-plugin-or-herdr-couldnt-link-the-greenware-plugin), [a play doesn't open](#a-play-doesnt-open-in-herdr), [the driver stopped](#a-plays-board-pane-shows-a-shell-prompt-or-the-driver-for--stopped) |
@@ -1381,6 +1381,36 @@ Each `-` line is one difference. Somebody changed that step, function or agent i
 
 - **`the function behind it (…) has changed since then`** alone: what the step does reads the same, but the function isn't. The address of an HTTP column may be another one, for example. Look at the function in Clay.
 - **`what is live and starts from Audiences isn't the same as before, though it has the same names`**: a workflow trigger, signal, sequence, ad sync or table was replaced by another one with the same name. Look at both in Clay.
+
+### Gate B: nothing was approved, because it changed since the review last shown
+
+Something else the review covers changed after somebody last opened it: a file, the client's standards or a decision. The refusal names each file, prints the review as it is now and gives the command that approves that one:
+
+```txt
+Gate B: nothing was approved, because it changed since the review last shown:
+- verification.md changed
+The review now:
+…
+If that is what you want live: gw approve acme/lookalikes-01 --gate B --expect 57d674e0…
+```
+
+Read it, and run that command if you want it live.
+
+### Gate B: nothing was approved, because the audit changed, or asks for changes nobody ruled on
+
+When Audit passes, Greenware records `audit.json`, `audit.md` and `build.json` in the play's signed state. Gate B is approved only on those files as they were then, and only when a person has ruled on everything `audit.json` asks for:
+
+```txt
+Gate B: nothing was approved, because audit.json changed after Audit passed, so nobody checked what it says now. To have the draft verified and audited again: gw reject acme/lookalikes-01 --gate B --to verify --comment "verify and audit this draft again: the audit on file no longer counts"
+```
+
+- **`… changed after Audit passed`** names each file. Find out what wrote to it. You can put the file back exactly as it was (from git, if your factory is in git) and approve again.
+- **`audit.json asks for changes that nobody has ruled on (F1: …)`**: the audit lists a blocker, or a finding only a person can settle, with no ruling of yours for this draft. A finding you accepted with `gw accept` doesn't count here.
+- **`Greenware has no record of audit.json, audit.md and build.json from when Audit passed`**: an older `gw` brought the play to Gate B. Nothing need be wrong.
+
+Run the command as it is printed. Verify and Audit run again on the same draft, the tests are run and paid for again, and the play comes back to Gate B. With no build loop left, the line also has a `gw retry` that starts a fresh budget. `gw show` says the same before you approve.
+
+`audit.json changed after Audit ran, so a ruling now could be on something Audit never said` is `gw accept` refusing for the same reason. Nothing was recorded. `gw retry <client>/<play>` runs Audit again.
 
 ### Gate B: nothing was approved, because you haven't been shown this review yet
 

@@ -1583,9 +1583,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const width = termWidth();
       const damaged = found.filter((x) => x.damaged).length;
-      const replans = found.length - damaged;
+      const reaudits = found.filter((x) => x.reaudit).length;
+      const replans = found.length - damaged - reaudits;
       const parts = [
         ...(replans ? [`${replans} play${replans === 1 ? "" : "s"} in flight need${replans === 1 ? "s" : ""} a replan under gw ${VERSION}`] : []),
+        ...(reaudits ? [`${reaudits} play${reaudits === 1 ? "" : "s"} at Gate B need${reaudits === 1 ? "s" : ""} Verify and Audit again`] : []),
         ...(damaged ? [`${damaged} damaged play${damaged === 1 ? "" : "s"} couldn't be checked`] : []),
       ];
       console.log(bold(`${parts.join(", ")}:`));

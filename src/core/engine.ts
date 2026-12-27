@@ -91,6 +91,7 @@ import { closePersonRows, notePersonRows } from "./person-rows.ts";
 import { guardPersonRows, inventedRows, personRowFiles, rememberedInvented, rememberInvented, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
 import { createApprovedSignals, keptSignalsPrompt, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
+import { auditedChanges, auditedFiles, auditProblem, filesSaid } from "./audited.ts";
 import { confirmGuide, datasetRows, needsSignalEvents, reportHash, verifyRows, verifySources, verifyRunEvidence } from "./verify-evidence.ts";
 import { noteDraftSteps } from "./gate-steps.ts";
 import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteEvidence, noteMadeInOps } from "./made-events.ts";
@@ -792,13 +793,14 @@ export function gateBMessage(f: Factory, play: PlayState): string {
   const edits = play.deliverable === "workflow" ? goLiveEdits(f, play) : [];
   const goLive = typeof edits === "string" ? " · golive.md can't be applied as written: reject to Plan" : edits.length ? ` · Publish then applies ${edits.length} go-live edit${edits.length === 1 ? "" : "s"} from golive.md (see "Will go live as")` : "";
   const listed = listedAfterGateA(f, play) ? " · the plan compares with a list, which Publish refuses: reject to Plan (gw show has the command)" : "";
+  const audit = auditProblem(f, play) ? " · the audit on file can't be approved (gw show says why, with the command)" : "";
   const stdNote = std && !std.requiresAck ? ` · ${std.applied.length} client standard${std.applied.length === 1 ? " applies" : "s apply"} (${std.applied.join(", ")})` : "";
   // The first thing a person reads: what was confirmed on real records, and if nothing was, why not (ORCHID-782).
   const confirmed = confirmedLines(f, play);
   // One item, not two: a view shows only the first few, and what approving requires comes after it.
   const notChecked = coverage.notChecked ? notCheckedLine(coverage.notChecked).replace(/^N/, "n") : "";
   const waived = coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} had no gold data at Gate A${notChecked && `: ${notChecked}`}` : notChecked && ` · ${notChecked}`;
-  return `Gate B: ${confirmed.map((l) => `${l} · `).join("")}approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${listed}${goLive}${unverified && !confirmed.length ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${waived}${coverage.unverifiedHoldoutIds.length ? ` · holdout ${coverage.unverifiedHoldoutIds.join(", ")} did not pass` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${stdNote}${required ? ` · ${required} required` : ""}${unchanged}`;
+  return `Gate B: ${confirmed.map((l) => `${l} · `).join("")}approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${audit}${listed}${goLive}${unverified && !confirmed.length ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${waived}${coverage.unverifiedHoldoutIds.length ? ` · holdout ${coverage.unverifiedHoldoutIds.join(", ")} did not pass` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${stdNote}${required ? ` · ${required} required` : ""}${unchanged}`;
 }
 
 const findingLine = (x: HumanFinding) => `${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`;
@@ -975,6 +977,8 @@ export function releasePlaysWaitingOnLists(f: Factory, clientId: string): ListRe
  * applied here: the draft stays as tested, and Publish applies them after Gate B approves.
  */
 function afterAuditPassed(f: Factory, play: PlayState): PlayState {
+  // One a person rules on after an older gw ran its Audit has no record yet: their ruling is on the files as they are.
+  if (!play.auditedFiles) play = savePlay(f, { ...play, auditedFiles: auditedFiles(f, play) });
   noteDraftSteps(f, play);
   return moveOn(f, play);
 }
@@ -1039,6 +1043,10 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
   }
   if (play.attempts.at(-1)?.outcome === "flawed" || (play.stage === "verify" && (!play.verifiedReportHash || play.verifiedReportHash !== reportHash(f, play)))) {
     throw new FactoryError(`${title} did not produce a valid unchanged report; retry the stage before ruling on findings`);
+  }
+  const changed = play.stage === "audit" ? auditedChanges(f, play) : null;
+  if (changed?.length) {
+    throw new FactoryError(`${filesSaid(changed)} changed after Audit ran, so a ruling now could be on something Audit never said. Run Audit again: gw retry ${refString(play)}`);
   }
   if (!d.comment.trim()) {
     throw new FactoryError(d.fix ? "Sending findings back to Build needs a comment: your ruling, which Build follows." : "Accepting findings needs a comment: what you accept and why.");
@@ -1149,7 +1157,7 @@ function leaveOldGoLivePass(f: Factory, play: PlayState): PlayState {
     "# Restore the tested draft\n\nAn older Greenware applied golive.md to the draft before Gate B. Go-live edits now apply at Publish, after Gate B approves, and the draft must hold the tested values. Set every value golive.md changes back to its tested value (the left side of each edit), read each node back, and change nothing else.\n",
   );
   appendEvent(f, play, "note", { goLive: "left the pre-Gate B go-live pass; Build restores the tested values" }, play.stage);
-  return savePlay(f, { ...play, stage: "build", goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined });
+  return savePlay(f, { ...play, stage: "build", goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, auditedFiles: undefined });
 }
 
 /** A deterministic engine stage (no agent). */
@@ -1520,6 +1528,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       { stage: play.stage, attempt, startedAt: attemptStartedAt, ...(recheck ? { wroteFrom: recheck.startedAt } : {}), ledger: from, errors: [], runner: runner.name, engine: VERSION, stamp: attemptStamp, runId: run.runId, owner: { pid: process.pid, host: hostName(), bootId: bootId(), ...(selfStart ? { start: selfStart } : {}) } },
     ],
     attemptSeq: totalAttempt,
+    // What an earlier Audit passed says nothing once one of the stages it rests on runs again.
+    ...(["build", "verify", "audit"].includes(play.stage) ? { auditedFiles: undefined } : {}),
     ...(play.stage === "build" && play.spend.buildTestPending ? { spend: { ...play.spend, buildTestPending: undefined } } : {}),
   });
   const round = play.stage === "clarify" ? ` round ${play.clarifyRounds + 1} of ${f.config.maxClarifyRounds}` : "";
@@ -1715,6 +1725,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     wroteItself = found && !told && !lastTry;
   }
   // Judged on what the agent left, before the engine writes anything: its own write must never make a stale file look fresh.
+  // Taken before the result is checked, and saved with its success: whatever writes to one of these files later is seen.
+  const audited = play.stage === "audit" ? { auditedFiles: auditedFiles(f, play) } : {};
   const unrewritten = unrewrittenOutputs(ctx.dir, stamped);
   // Research's agent writes its judgment; the engine writes what it can compute from it (ORCHID-731). What only the
   // agent can put right comes back as errors, in place of the ones the validator would find in the uncompleted file.
@@ -1869,7 +1881,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (priorAnswers) carryAnswersForward(f, play, priorAnswers);
   const outcome: Outcome = play.stage === "clarify" && openQuestions(loadQuestions(f, play)).length ? "needs_clarification" : "success";
   // A round counts from the write that records what it asked, so one killed right after it isn't asked again.
-  play = finishAttempt(f, ref, run, key, outcome, [], result.sessionId, play.stage === "clarify" ? { clarifyRounds: play.clarifyRounds + 1 } : {});
+  play = finishAttempt(f, ref, run, key, outcome, [], result.sessionId, play.stage === "clarify" ? { clarifyRounds: play.clarifyRounds + 1 } : audited);
   return afterSuccess(f, play);
 }
 

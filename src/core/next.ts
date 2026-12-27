@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { auditProblem } from "./audited.ts";
 import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { confirmedOpening } from "./confirmed.ts";
@@ -451,6 +452,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           reason: "the verified report is missing, changed, or predates the engine's evidence checks, so Gate B can't be approved: the user sends it back to Verify for a fresh run",
           review: gateReviewFiles(f, play, "B"),
         };
+      }
+      const audit = auditProblem(f, play);
+      if (audit) {
+        return { action: "reject_gate", command: audit.command, needsHuman: true, reason: `Gate B can't be approved: ${audit.why}. The user sends it back to Verify, and Audit runs again after it`, review: gateReviewFiles(f, play, "B") };
       }
       const coverage = existsSync(join(playDir(f, play), "verification.json")) ? gateBCoverage(f, play) : null;
       const opening = confirmedOpening(f, play).join(" ");

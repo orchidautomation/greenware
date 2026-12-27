@@ -214,6 +214,8 @@ export const PlayState = z.object({
     aside: z.string().min(1).optional(),
   }).optional(),
   verifiedReportHash: z.string().optional(),
+  /** Each file Gate B rests on Audit for (audit.json, audit.md, build.json), hashed as it was when Audit's result passed its checks (audited.ts). */
+  auditedFiles: z.record(z.string(), z.string()).optional(),
   /**
    * Legacy (before ORCHID-298): an older Greenware applied golive.md in a go-live pass before Gate B. No play enters
    * it now: Publish applies golive.md after Gate B (src/core/golive.ts), and a play found "applying" is sent back to

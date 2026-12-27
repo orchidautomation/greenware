@@ -21,6 +21,7 @@ import { constraintDecisionsIn, constraintFingerprint, type HoldoutsDecision, HO
 import { type FieldMap, fieldMapFingerprint, fieldMapIn, loadFieldMap } from "./fields.ts";
 import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
+import { auditProblem, auditProblemLine } from "./audited.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, advisedAnswers, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, questionsMayChange, questionsPrint, type ReadFrom, refuseInStage, refuseUnseenAnswers, rejectPlaceholderAnswers, withLeaseToChange, wordsAgain } from "./questions.ts";
 import { bare, bareId, clarifyBasis, type DecisionAction, decisionsText, type DecisionOption, earlierAnswer, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, isPlainYes, SAYS_NO, settledInClarify, yesIsPlain } from "./gate-decisions.ts";
@@ -115,7 +116,8 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
     const p = join(dir, file);
     if (!existsSync(p)) {
       if (optional) return [];
-      if (rejecting && deliverable !== "workflow") {
+      // Gate B is also sent back because one of its files is gone.
+      if (rejecting && (deliverable !== "workflow" || gate === "B")) {
         files[file] = "missing";
         return ["missing: " + file];
       }
@@ -2208,6 +2210,12 @@ function refuseDamaged(f: Factory, play: PlayState, gate: "A" | "B"): void {
   if (damage) throw new FactoryError(`Gate ${gate}: nothing was approved, because ${refString(play)} is damaged (${damage.problem}). next: gw doctor`);
 }
 
+/** Gate B rests on Audit's result: one that changed since, or that asks for changes nobody ruled on, is never approved. */
+function refuseUnaudited(f: Factory, play: PlayState): void {
+  const problem = auditProblem(f, play);
+  if (problem) throw new FactoryError(`Gate B: nothing was approved, because ${auditProblemLine(problem)}`);
+}
+
 /** Puts a signed decision in the play's history, once: gw may have been stopped between recording it and saying so. */
 export function tellDecision(f: Factory, ref: PlayRef, a: Approval, said: { ledger?: string[]; asIs?: boolean; to?: string; rows?: string[] } = {}): void {
   if (readEvents(f, ref).some((e) => e.type === "gate.decided" && e.ts >= a.at && e.data.gate === a.gate && e.data.decision === a.decision)) return;
@@ -2254,6 +2262,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   let ledger: string[] = [];
   if (d.decision === "approved") {
     refuseDamaged(f, state, d.gate);
+    if (d.gate === "B") refuseUnaudited(f, state);
     ledger = ledgerNotes(f, state);
     for (const note of ledger) d.report?.(note); // for one approved without looking at the gate
     keepSpent(f, ref);
@@ -2529,7 +2538,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (compared && "covers" in compared) covers = compared.covers;
     else if (compared) {
       const refused = compared;
+      const last = d.expectedArtifactHash === undefined ? previews(f, ref, "B")[0] : undefined;
       const files = readGate(f, ref, "B");
+      const moved = refused.first || !last ? [] : [...new Set([...Object.keys(last.files), ...Object.keys(files.files)])].filter((x) => last.files[x] !== files.files[x]).map((x) => `${x} changed`);
       const preview: GatePreview = { hash: refused.hash, files: files.files, at: nowIso(), decided: files.decided, numbers: numbersShown(f, state, "B"), bound: files.hash };
       onceRefused(() => {
         refused.printed();
@@ -2537,11 +2548,12 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       });
       throw new FactoryError(
         [
-          refused.first ? `${UNSEEN}${refused.changed.length ? " Since the play reached Gate B:" : ""}` : `Gate B: nothing was approved, because Clay shows something other than the review ${d.expectedArtifactHash ? "you read" : "last shown"}:`,
-          ...refused.changed.map((x) => `- ${x}`),
+          refused.first ? `${UNSEEN}${refused.changed.length ? " Since the play reached Gate B:" : ""}` : refused.changed.length ? `Gate B: nothing was approved, because Clay shows something other than the review ${d.expectedArtifactHash ? "you read" : "last shown"}:` : "Gate B: nothing was approved, because it changed since the review last shown:",
+          ...[...refused.changed, ...moved].map((x) => `- ${x}`),
+          ...(refused.changed.length || moved.length || refused.first ? [] : ["- the client's standards, decisions or settings changed"]),
           ...standards.also,
           "The review now:",
-          ...(refused.first ? gateReviewLines(f, state, "B", { steps: refused.list }) : [...staysOffLines(refused.list), ...draftStepLines(refused.list)]).map((l) => l.text),
+          ...(refused.first || !refused.changed.length ? gateReviewLines(f, state, "B", { steps: refused.list }) : [...staysOffLines(refused.list), ...draftStepLines(refused.list)]).map((l) => l.text),
           `If that is what you want live: ${approveCommand(state, "B", { ...d, ...standards.flags, expectedArtifactHash: refused.hash }, d.comment, !!d.asIs)}`,
         ].join("\n"),
       );
@@ -2608,7 +2620,10 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   tellVoided(f, ref, loadApproval(f, ref, d.gate)); // the new decision takes its place
   let approval: Approval;
   try {
-    if (d.decision === "approved") refuseDamaged(f, state, d.gate); // again: what is above can take minutes in Clay
+    if (d.decision === "approved") {
+      refuseDamaged(f, state, d.gate); // again: what is above can take minutes in Clay
+      if (d.gate === "B") refuseUnaudited(f, state);
+    }
     // Before the approval, so Build never starts on a list without them, and so the approval says what the gate shows with them. If it then fails, what the person said about their reps still holds.
     repsSaid?.save().forEach((line) => d.report?.(line));
     approval = recorded();
@@ -2722,6 +2737,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       goLive: undefined,
       testedDraft: undefined,
       verifiedReportHash: undefined,
+      auditedFiles: undefined,
       ...(d.gate === "A" || replans ? { planAsks: stillOpen ? { wrote: [], aside: stillOpen } : undefined } : {}),
       gateFeedback: feedbackCheckpoint(state, approval, rows),
       buildLoops: loops,
@@ -2840,7 +2856,7 @@ export function replanByItself(f: Factory, ref: PlayRef, why: string, errors: st
   // The failed Builds were of a plan that no Build could finish on, so the next one starts with all its tries.
   const attempts = state.attempts.filter((a) => (a.stage !== "plan" && a.stage !== "build") || a.outcome === "success");
   for (const name of [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
-  return setStatus(f, { ...state, stage: "plan", attempts, autoApprove: undefined, planAsks: undefined, replanned, gateFeedback: feedbackCheckpoint(state, reopened), testedDraft: undefined, verifiedReportHash: undefined }, "ready", `Back to Plan by itself: ${why}`);
+  return setStatus(f, { ...state, stage: "plan", attempts, autoApprove: undefined, planAsks: undefined, replanned, gateFeedback: feedbackCheckpoint(state, reopened), testedDraft: undefined, verifiedReportHash: undefined, auditedFiles: undefined }, "ready", `Back to Plan by itself: ${why}`);
 }
 
 const FunctionJournal = z.object({ receipt: z.unknown().optional(), requestId: z.string().optional(), refused: z.boolean().optional() });
@@ -2993,7 +3009,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   const refused = waits && snapshotOf(f, state);
   if (refused) clayList(f, state, "publish", "a person reopened a gate", waits.reasons);
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing, decided: decidedAsShown(f, state) } : undefined;
-  setStatus(f, { ...state, ...decidedSince(state), stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
+  setStatus(f, { ...state, ...decidedSince(state), stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, auditedFiles: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
 }
 
 /** Thrown when what was typed as a correction confirms the reading ("yes", "looks right"): nothing was wrong, so nothing changed. */

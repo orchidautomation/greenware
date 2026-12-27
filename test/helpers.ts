@@ -1,5 +1,5 @@
 import { PersonNeeded } from "../src/core/live-lists.ts";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
@@ -7,10 +7,20 @@ import { advance } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory, loadFactory } from "../src/core/factory.ts";
 import { decideGate, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { buildTestSpend, costOf, creditsSpent, readMeter, SETTLED_RUN } from "../src/core/meter.ts";
-import { createPlay, loadPlay, type PlayRef, savePlay } from "../src/core/play.ts";
+import { auditedFiles } from "../src/core/audited.ts";
+import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
+import type { PlayState } from "../src/core/schemas.ts";
 import { refusalPrinted } from "../src/core/printed.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
+
+/** A play a test puts at Gate B without running Audit: with a clean audit, and the record of it that Audit's pass leaves. */
+export function auditedPlay(f: Factory, play: PlayState): PlayState {
+  const dir = playDir(f, play);
+  if (!existsSync(join(dir, "audit.json"))) writeFileSync(join(dir, "audit.json"), JSON.stringify({ verdict: "pass", findings: [] }));
+  if (!existsSync(join(dir, "audit.md"))) writeFileSync(join(dir, "audit.md"), "# Audit\n");
+  return { ...play, auditedFiles: auditedFiles(f, play) };
+}
 
 /** First line of a fake clay: answers `--version` like the pinned CLI, which clayx requires before any non-read call. */
 export const CLAY_VERSION_LINE = `[ "$1" = "--version" ] && { echo ${known.version}; exit 0; }`;

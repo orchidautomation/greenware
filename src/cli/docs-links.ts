@@ -35,6 +35,8 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/^Not saved: a play couldn't run this profile/, "gw-client-icp-not-saved-a-play-couldnt-run-this-profile"],
   [/has no standards\.proposed\.json/, "has-no-standardsproposedjson"],
   [/^Nothing was saved: (?:the sheet has no line|a correction names|(?:fields|rules)\.\S+: |.*(?:is a field of .*; say which|has no correction after|is corrected twice|is on the sheet twice|is somebody's contact detail))/, "nothing-was-saved-the-sheet-has-no-line--or--holds-no-value"],
+  [/^Gate B: nothing was approved, because it changed since the review last shown/, "gate-b-nothing-was-approved-because-it-changed-since-the-review-last-shown"],
+  [/^Gate B: nothing was approved, because (?:.*changed after Audit passed|audit\.json asks for changes|Greenware has no record of audit\.json)|changed after Audit ran, so a ruling now/, "gate-b-nothing-was-approved-because-the-audit-changed-or-asks-for-changes-nobody-ruled-on"],
   [/is not waiting at Gate [AB]/, "is-not-waiting-at-gate-a"],
   [/--from .* would undo an approved gate/, "from--would-undo-an-approved-gate"],
   [/^--from takes a play that waits for you/, "from-takes-a-play-that-waits-for-you-to-say-which-client-it-is-for"],

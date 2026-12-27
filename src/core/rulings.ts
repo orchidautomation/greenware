@@ -1,3 +1,4 @@
+import { auditedChanges } from "./audited.ts";
 import { type HumanFinding, humanFindings } from "./checks.ts";
 import type { Factory } from "./factory.ts";
 import { appendEvent, savePlay } from "./play.ts";
@@ -57,6 +58,7 @@ export function awaitingRuling(f: Factory, play: PlayState): HumanFinding[] {
   if (play.status !== "manual" || play.attempts.at(-1)?.outcome === "flawed" || (play.stage !== "verify" && play.stage !== "audit")) return [];
   try {
     if (play.stage === "verify" && (!play.verifiedReportHash || play.verifiedReportHash !== reportHash(f, play))) return [];
+    if (play.stage === "audit" && auditedChanges(f, play)?.length) return [];
     return humanFindings(f, play);
   } catch {
     return [];

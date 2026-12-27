@@ -28,6 +28,7 @@ import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings, ruledOnFailure } from "./rulings.ts";
 import { profileLine } from "./icp.ts";
+import { auditProblem, auditProblemLine } from "./audited.ts";
 import { underRuling } from "./blocked-build.ts";
 import { type DraftSteps, draftStepLines, draftSteps, staysOffLines } from "./gate-steps.ts";
 import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
@@ -788,6 +789,8 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   const madeText = play && madeRows.length ? madeEventsText(f, play, madeRows) : null;
   const madeNote = play?.deliverable === "workflow" ? madeEventsNote(f, play) : null;
   const auditValue = audit.value;
+  const unaudited = play?.stage === "gate_b" ? auditProblem(f, play) : null;
+  if (unaudited) problems.push(`can't be approved: ${auditProblemLine(unaudited)}`);
   if (auditValue?.verdict === "pass" && auditValue.findings.some((x) => x.severity === "blocker")) problems.push("audit.json says pass but lists a blocker: do not treat the audit as clean");
   return {
     verifiedSnapshotId: verification.value?.snapshotId ?? null,
