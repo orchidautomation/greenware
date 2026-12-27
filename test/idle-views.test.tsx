@@ -173,8 +173,28 @@ test("a window that only watches says when the process running the play died, th
   await die();
   expect(screens).toHaveLength(2);
   expect(screens[0]).not.toContain("gw retry");
+  expect(screens[0]).toContain("is running. Nothing needed from you.");
   expect(screens[1]).toContain("gw retry");
+  expect(screens[1]).toContain("stopped partway: nothing is running it.");
+  expect(screens[1]).toContain("interrupted · ");
+  expect(screens[1]).not.toMatch(/Nothing needed from you|· running ·/);
 });
+
+for (const [name, client] of [["the board", undefined], ["the client board", "acme"]] as const) {
+  test(`${name} says on its next look that a play's process died, though no file moved, whichever play is selected`, async () => {
+    t = await factoryAtGateA();
+    createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p-02" }); // the newer one, so the detail panel shows it
+    const die = runElsewhere();
+    const s = await board(20, client);
+    const list = () => (s.renderer.requestRender(), s.renderOnce().then(() => s.captureCharFrame()));
+    expect(await list()).toContain("running · Gate A");
+    await die();
+    await Bun.sleep(200);
+    const after = await list();
+    expect(after).toContain("interrupted · Gate A stopped partway");
+    expect(after).not.toContain("running · Gate A");
+  });
+}
 
 /** No /proc to see when a process started, as on a Mac: only ps says. */
 const hideProc = () =>

@@ -2,7 +2,7 @@ import { STATUS_GLYPH, STRIP_LEGEND, stageCells, stageWords } from "../cli/board
 import { terminalGone } from "../cli/terminal-gone.ts";
 import { Changes, seePlay } from "../core/changes.ts";
 import { headline, termWidth, truncate, wrap, wrapHanging } from "../cli/format.ts";
-import { humanNext, statusCell } from "../cli/views.ts";
+import { cutShortLine, humanNext, statusCell } from "../cli/views.ts";
 import { gateReplan } from "../core/gate-replan.ts";
 import { isHeld } from "../core/hold.ts";
 import { nextStep } from "../core/next.ts";
@@ -147,7 +147,7 @@ function localTime(ts: string): string {
 /** What the person should know right now, in one or two sentences. `died`: why nobody runs a play that says it runs. */
 function nowLines(play: PlayState, open: number, maestro: boolean, died?: string): string[] {
   const title = stageDef(play.stage).title;
-  if (died) return [`${title} stopped partway: ${died}.`];
+  if (died) return [cutShortLine(play), `Why: ${died}.`];
   switch (play.status) {
     case "running":
       return [`${title} is running. Nothing needed from you.`];
