@@ -874,7 +874,7 @@ For anything else, Gate B says "checks", names the step to look at, and gives th
 Opt-out lists this function checks: customers. Greenware can't see that "Leave them out" stops whoever is on it. Look at it: gw clay --client acme workflows nodes get wf_7f2 nd_41
 ```
 
-You get this line when a code step leaves people out, since Greenware doesn't judge what code does. You also get it when the two routes meet again before a send, or when such a step runs before or beside the check; the line then says which step `can still run for them`. It is a warning, not a refusal. Look at the step, and test it with someone who is on the list. To get "applies", reject with "stop people on the list with a rule step".
+You get this line when a code step leaves people out, since Greenware doesn't judge what code does. You also get it when the two routes meet again before a send, or when such a step runs before or beside the check; the line then says which step `can still run for them`. It is a warning, not a refusal. Look at the step. To get "applies", reject with "stop people on the list with a rule step".
 
 Some functions only answer whether somebody is on the list, and leave the rest to the workflow that calls them. Their spec says so in the same line: `Opt-out list: suppression/customers (the caller decides)`. Both gates then print:
 
@@ -884,7 +884,7 @@ Opt-out lists this function checks: customers. The caller must stop people on it
 
 Build refuses a list step that would do nothing: one with no email or domain pinned to it, and one whose answer no later step reads.
 
-Greenware reads the steps, not what happens when they run. A test row with somebody on the list is the only proof that they stop there.
+Greenware reads how the steps are built, not what happens when they run.
 
 A list has to be saved before Build can put it in: `gw client suppression <client> <name> --csv <file>`.
 

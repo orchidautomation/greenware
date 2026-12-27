@@ -1328,7 +1328,7 @@ test("without a saved list nobody is asked about hidden steps that no one named 
   const { runner } = await functionAtGateB(null, { unsaved: true });
   // As Build records it when Clay shows no step's code.
   signSnapshot(f, fn, (s) => void Object.assign(s, { uncheckedLists: ["Clay doesn't show the code of its steps"], uncheckedUnnamed: true }));
-  expect(gateBReport(f, loadPlay(f, fn)).problems.join()).not.toContain("opt-out lists not checked");
+  expect(gateBReport(f, fn).problems.join()).not.toContain("opt-out lists not checked");
   approveB(fn);
   expect(loadApproval(f, fn, "B")!.uncheckedCalls).toBeUndefined();
   // Saved since: that is a question nobody was asked.
