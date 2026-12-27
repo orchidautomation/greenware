@@ -2,12 +2,12 @@
  * `gw skills` writes in the user's home folder, so most of this is what it must leave alone (ORCHID-707). Every
  * test uses its own temporary home; nothing here reads or writes the real one.
  */
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseCommand, UsageError } from "../src/cli/args.ts";
-import { doctorGroup, runDoctor } from "../src/cli/doctor.ts";
+import { doctorGroup, printDoctor, runDoctor } from "../src/cli/doctor.ts";
 import { claudePluginCheck, claudePlugins, linkSkills, type SkillFolders, skillFolders, skillLinks, skillLinksCheck, skillsCommand, unlinkSkills } from "../src/cli/skills.ts";
 import { FactoryError, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { VERSION } from "../src/version.ts";
@@ -162,7 +162,7 @@ test("missing, broken, other-install and retired links are reported with the fix
   expect(skillLinksCheck(o).ok).toBe(true);
 });
 
-test("a name the user took is a problem once the rest is linked, with what to do about it", () => {
+test("a name the user took is a problem for gw skills status once the rest is linked, with what to do about it", () => {
   mkdirSync(join(o.target, "greenware-idea"), { recursive: true });
   // Never linked at all: still optional.
   expect(gwSkills(["status"])).toMatchObject({ code: 0 });
@@ -245,6 +245,21 @@ test("gw doctor reports both, without a factory", () => {
     expect(doctor()[0]!.ok).toBe(true);
     rmSync(join(o.target, "greenware-idea"));
     expect(doctor()[0]).toMatchObject({ ok: false, fix: "gw skills link" });
+    // The user's own skill under one of the names is a note with the way to fix it, and never the reason to fail.
+    mkdirSync(join(o.target, "greenware-idea"));
+    const kept = doctor()[0]!;
+    expect(kept).toMatchObject({ ok: null, fix: "gw skills link   # after you move or rename what is there" });
+    expect(kept.detail).toContain("greenware-idea");
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(printDoctor([kept])).toBe(0);
+      expect(log.mock.calls.join("\n")).toContain("→ gw skills link");
+    } finally {
+      log.mockRestore();
+    }
+    // Next to a link that is missing, that one still fails.
+    rmSync(join(skillFolders().target, "greenware-inbox"), { force: true });
+    expect(doctor()[0]).toMatchObject({ ok: false, detail: expect.stringContaining("1 missing (greenware-inbox)") });
   } finally {
     process.chdir(cwd);
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k];
