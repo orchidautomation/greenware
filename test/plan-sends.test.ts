@@ -52,6 +52,7 @@ test("a step that sends is never passed over for its type, and is marked by itse
     ["Fork: one branch texts each buyer, one waits.", "fork"],
     ["Conditional (rules): fit → email the buyer through Gmail; default route → end.", "conditional"],
     ["Conditional: high intent → Slack alert to the owner; default → end.", "conditional"],
+    ["Conditional: fit, after writing the owner to HubSpot → end; default → end.", "conditional"],
     ["Delay: 3 days, then email the buyer.", "delay"],
     ["Merge: HTTP call to Salesforce.", "merge"],
     ["For every buyer, text them on WhatsApp.", "tool"],
@@ -75,7 +76,7 @@ test("a loop, a map or a condition is declared only when everything inside it is
   const inside = ["Loop: steps 2 to 3.", "Map over steps 2 and 3.", "Conditional (rules): a → Fit score; default → Save it.", "Delay: 3 days.", "Conditional: b → continue; default route → skip."];
   for (const says of inside) expect([says, six(says, "One more", says.split(/\W/)[0]!.toLowerCase())]).toEqual([says, { at: "inside", loud: null, nothing: true, disagree: [] }]);
   // Something in it that nobody declared: open, on the shared line. Itself, or a step that isn't there, is never declared.
-  for (const says of ["Loop: for each company, do the rest.", "Loop: steps 2 to 6.", "Loop: steps 2 and 9.", "Repeat: `person_resolve` → `resolve_company`.", "Conditional: fit → tidy up; default → end.", "Map: the review cards.", "Loop: steps 2 to 3, and one more thing."]) {
+  for (const says of ["Loop: for each company, do the rest.", "Loop: steps 2 to 6.", "Loop: steps 2 and 9.", "Repeat: `person_resolve` → `resolve_company`.", "Conditional: fit → tidy up; default → end.", "Conditional: fit, after updating the owner → end; default → end.", "Map: the review cards.", "Loop: steps 2 to 3, and one more thing."]) {
     expect([says, six(says, "One more", says.split(/\W/)[0]!.toLowerCase())]).toMatchObject([says, { at: "unknown", loud: false, nothing: false }]);
   }
   // One it runs may send, so it may too.

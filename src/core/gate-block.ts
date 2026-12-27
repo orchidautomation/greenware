@@ -289,7 +289,7 @@ function costAtA(c: GateAFacts["cost"], live: BlockLine[]): BlockLine[] {
 
 /** Without the file nothing says what changes, and Publish applies nothing: that is not the same as a plan that says so. */
 const noGoLive = (missing: "gone" | "none"): BlockLine => missing === "gone"
-  ? line(`${GOLIVE_FILE} is gone: an earlier review of this play had it. So this can't show what was to change at go-live, and Publish would change nothing`, "warn")
+  ? line(`${GOLIVE_FILE} is gone: an earlier review of this play had it. Unless the plan was written again without it, this can't show what was to change at go-live, and Publish would change nothing`, "warn")
   : line(`There is no ${GOLIVE_FILE}, the file that says what changes at go-live, so Publish changes nothing. A plan that changes nothing may leave it out. If this plan had one, it is gone`);
 
 /**

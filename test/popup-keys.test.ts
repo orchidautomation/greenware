@@ -28,7 +28,7 @@ afterEach(() => {
 const env = () => {
   const home = mkdtempSync(join(tmpdir(), "gw-popup-"));
   ends.push(() => rmSync(home, { recursive: true, force: true }));
-  return { PATH: `${join(process.execPath, "..")}:/usr/bin:/bin`, HOME: home, TERM: "xterm-256color", GW_HOME: t.f.root, GREENWARE_STATE_DIR: join(home, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" };
+  return { PATH: `${join(process.execPath, "..")}:/usr/bin:/bin`, HOME: home, TERM: "xterm-256color", GW_HOME: t.f.root, GREENWARE_STATE_DIR: join(home, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", GW_TWIN_WORKSPACE: "seeded", GW_NO_UPDATE_CHECK: "1" };
 };
 
 /** `gw herdr <popup>` on a terminal of its own. `says` waits for text that comes after what was read before. */

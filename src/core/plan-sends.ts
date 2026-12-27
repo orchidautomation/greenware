@@ -65,6 +65,8 @@ export interface PlanSendsInput {
 /** Verbs that send or write, as a plan's sentence uses them. */
 const VERBS = "add|adds|append|appends|assign|assigns|create|creates|delete|deletes|enrol|enrols|enroll|enrolls|insert|inserts|invite|invites|log|logs|message|messages|notify|notifies|overwrite|overwrites|post|posts|publish|publishes|push|pushes|remove|removes|reply|replies|save|saves|send|sends|submit|submits|sync|syncs|tell|tells|update|updates|upload|uploads|upsert|upserts|write|writes";
 const WRITES = new RegExp(`\\b(?:${VERBS})\\b|\\bemails? (?:each|every|all|the|them|it)\\b`, "i");
+/** The same in the middle of a sentence: "after writing the owner to HubSpot". */
+const DOING = new RegExp(`${WRITES.source}|\\b(?:adding|appending|assigning|calling|creating|deleting|inserting|logging|overwriting|publishing|pushing|removing|saving|setting|submitting|syncing|updating|uploading|upserting|writing|written)\\b`, "i");
 /** Words for reaching somebody. They only move a step up. */
 const SENDS = /\b(?:sends?|sending|sent|e-?mail(?:s|ed|ing)?|messag(?:es?|ed|ing)|notif(?:y|ies|ied|ying|ication|ications)|invit(?:es?|ed|ing)|texted|posted|posting|repl(?:y|ies)|enrol(?:l|s|ls|ling|ment)?|posts? (?:to|in|on|it|them|each|every|the|a)|dms?|sms|texts? (?:to|each|every|the|them)|calls? (?:each|every|them|the (?:buyer|lead|contact|person))|pings?|whatsapp|telegram|discord|twilio|mailchimp|sendgrid|rep task|webhook out)\b/i;
 /** The same said as an order, for a step whose own name or condition may be about an email: "Work email?" sends nothing. */
@@ -127,13 +129,16 @@ const HOLDS = /^\W*(conditional|delay|merge|map|reduce|collect|fork|join|repeat|
 const PATHS = /\b(?:optional )?(?:inputs?|outputs?)\s*:\s*(?:(?:`[^`]*`|\((?:`[^`]*`|[\s,|]|or\b)*\)|[\s,]|and\b)+)(?=[.;]|$)|\bno inputs\b/gi;
 const fold = (x: string) => x.replace(/≥/g, ">=").replace(/≤/g, "<=").replace(/^\W*write to\s+/i, "").toLowerCase().replace(/[^a-z0-9<>=?]+/g, "");
 const GOES_ON = /^(?:continue|end|end of run|stop|skip)$/i;
+/** Where one branch or one thing a step says ends, and the next begins. */
+const CLAUSES = /[;.](?=\s|$)|,\s*(?=[^,→]*→)/;
 const STEPS = /^(?:over\s+)?steps?\s+\d+(?:\s*(?:,|and|to|through|-|–)\s*\d+)*$/i;
 
 /** Whether the words of a step that routes, waits or holds others say that it reaches somebody: in where a branch goes, or as an order. */
 function tellsOf(text: string, rows: readonly PlanGraphNode[]): boolean {
   const line = oneLine(text).replace(PATHS, "").replace(/\$\.[\w.]+/g, "");
   const goes = [...line.matchAll(/(?:→|->|\bthen\b)\s*([^→;.]*)/g)].map((m) => m[1]!).filter((x) => !rows.some((n) => fold(n.name) === fold(x)));
-  return TELLS.test(line) || (/→|->/.test(line) ? goes : [line]).some((x) => (HOLDS.exec(text)?.[1]?.toLowerCase() === "conditional" && !goes.length ? TELLS : SENDS).test(x) || PLACES.test(x));
+  const when = line.replace(HOLDS, "").split(CLAUSES).map((x) => x.split(/→|->/)[0]!.trim()).filter((x) => !rows.some((n) => fold(n.name) === fold(x)));
+  return TELLS.test(line) || when.some((x) => DOING.test(x) && PLACES.test(x)) || (/→|->/.test(line) ? goes : [line]).some((x) => (HOLDS.exec(text)?.[1]?.toLowerCase() === "conditional" && !goes.length ? TELLS : SENDS).test(x) || PLACES.test(x));
 }
 
 /** The numbers `steps 3 to 5 and 7` names. */
@@ -155,10 +160,10 @@ function accounted(text: string, rows: readonly PlanGraphNode[]): { holds: strin
   const named = (x: string, only?: string) => rows.some((n) => fold(n.name) === fold(x) && (!only || rowKind(n.type) === only));
   const rest = line.replace(HOLDS, "").replace(PATHS, "");
   const holds: string[] = [];
-  for (const clause of rest.split(/[;.](?=\s|$)|,\s*(?=[^,→]*→)/).map((x) => x.trim()).filter((x) => /[a-z0-9]/i.test(x))) {
+  for (const clause of rest.split(CLAUSES).map((x) => x.trim()).filter((x) => /[a-z0-9]/i.test(x))) {
     const [from, ...to] = clause.split(/→|->/).map((x) => x.trim());
     if (to.length) {
-      if (type !== "conditional" || !from || !to.every((x) => GOES_ON.test(x) || named(x))) return null;
+      if (type !== "conditional" || !from || DOING.test(from) || !to.every((x) => GOES_ON.test(x) || named(x))) return null;
     } else if (STEPS.test(clause)) holds.push(...numbersIn(clause));
     else if (!(type === "delay" && /^\d+\s*(?:minutes?|hours?|days?|weeks?)$/i.test(clause)) && !named(clause, type === "loop" ? "repeat" : type)) return null;
   }

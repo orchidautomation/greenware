@@ -195,7 +195,7 @@ test("Gate A shows every go-live edit, what can't be undone first and marked", (
     });
     // No file is not the same as a plan that says nothing changes, and one that was there is a warning.
     for (const b of [without("gone"), without("none")]) expect(blockLines(b).map((l) => l.text).join("\n")).not.toContain("Nothing changes at go-live");
-    expect(heavy(without("gone")).join("\n")).toContain("golive.md is gone: an earlier review of this play had it. So this can't show what was to change at go-live");
+    expect(heavy(without("gone")).join("\n")).toContain("golive.md is gone: an earlier review of this play had it. Unless the plan was written again without it, this can't show what was to change at go-live");
     expect(inSection(without("none"), "acts").join("\n")).toContain("There is no golive.md, the file that says what changes at go-live");
   }
   expect(heavy(block("small.A", (f) => void (f.goLive = { changes: [], problem: "line 3 isn't an edit" }))).join("\n")).toContain("line 3 isn't an edit");
