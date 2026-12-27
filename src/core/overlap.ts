@@ -348,7 +348,7 @@ function besides(f: Factory, play: PlayState): { mine: Reach; others: Beside[] }
       const kept = [own.counts[p.id], countsOf(f, p).counts[play.id]].filter((c) => c !== undefined);
       const count = kept.filter((c) => c.of === of).sort((a, b) => b.at.localeCompare(a.at))[0];
       const uncounted = mine.unknown?.replace(/^its/, "this play's").replace(/^it /, "this play ") ?? reach.unknown ?? count?.why
-        ?? (kept.length ? "one of the two plans changed since they were counted" : own.left?.includes(p.id) ? `gw makes at most ${MAX_READS} Clay reads for this at one gate, and starts with this play next time` : "they haven't been counted yet");
+        ?? (kept.length ? "one of the two plans changed since they were counted" : own.left?.includes(p.id) ? `a gate makes at most ${MAX_READS} Clay reads for this, and starts with this play next time` : "they haven't been counted yet");
       return [{ play: p, reach, of, sources: sameSource(mine, reach), destinations: mine.destinations.filter((d) => reach.destinations.some((x) => x.key === d.key)).map((d) => d.label), ...(live ? { live } : {}), ...(count?.shared !== undefined ? { count } : { uncounted }) }];
     })
     // A play a person stopped may stay that way for good: it gets no line only once it is known to share nothing.

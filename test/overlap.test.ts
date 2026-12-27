@@ -216,7 +216,7 @@ test("with thirty plays, the one that shares people is found in a few reads and 
   rmSync(join(f.root, ".greenware", "overlap", "acme", "p-01.json"));
   overlapNote(f, loadPlay(f, one));
   const some = overlapLines(f, loadPlay(f, one)).map((l) => l.text).join("\n");
-  expect(some).toMatch(/not compared, which may overlap: acme\/q-\d\d, |gw makes at most 30 Clay reads for this at one gate, and starts with this play next time/);
+  expect(some).toMatch(/not compared, which may overlap: acme\/q-\d\d, |a gate makes at most 30 Clay reads for this, and starts with this play next time/);
   for (let again = 0; again < 3; again++) overlapNote(f, loadPlay(f, one));
   expect(overlapLines(f, loadPlay(f, one)).map((l) => l.text).join("\n")).not.toMatch(/not known|not compared/);
 }, 60_000);

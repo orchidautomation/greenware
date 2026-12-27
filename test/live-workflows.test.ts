@@ -44,7 +44,7 @@ test("a change play does not leave v1 live unnoticed: Gate B lists it and refuse
 
   const v2 = await toGateB("lookalikes-02", "change Closed-won lookalikes to the last 30 days");
   const gate = loadPlay(t.f, v2);
-  expect(gate.statusMessage).toContain(`still live next to this one: ${v1Workflow} "Closed-won lookalikes" (same name)`);
+  expect(gate.statusMessage).toContain(`still live next to this one: ${v1Workflow} "Closed-won lookalikes" (same name and audience)`);
   expect(gate.statusMessage).toContain(`--ack-live ${v1Workflow}`);
 
   const next = nextStep(t.f, gate);
@@ -58,11 +58,11 @@ test("a change play does not leave v1 live unnoticed: Gate B lists it and refuse
   expect(() => decideGate(t.f, v2, { gate: "B", decision: "rejected", comment: "redo", ackLive: [v1Workflow] })).toThrow("--ack-live applies only");
 
   decideGate(t.f, v2, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackLive: [v1Workflow], ackNoStandards: true });
-  expect(loadApproval(t.f, v2, "B")?.acknowledgedLive).toEqual([{ id: v1Workflow, name: "Closed-won lookalikes", reasons: ["name"] }]);
+  expect(loadApproval(t.f, v2, "B")?.acknowledgedLive).toEqual([{ id: v1Workflow, name: "Closed-won lookalikes", reasons: ["name", "audience"] }]);
   await advance(t.f, v2, { runner });
   const ops = readFileSync(join(playDir(t.f, v2), "ops.md"), "utf8");
   expect(ops).toContain("## Still live; unpublish in Clay");
-  expect(ops).toContain(`- ${v1Workflow} "Closed-won lookalikes" (same name): still live; unpublish in Clay`);
+  expect(ops).toContain(`- ${v1Workflow} "Closed-won lookalikes" (same name and audience): still live; unpublish in Clay`);
   expect(readFileSync(join(playDir(t.f, v1), "ops.md"), "utf8")).not.toContain("Still live");
 }, 90_000);
 
