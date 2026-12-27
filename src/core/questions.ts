@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync } from "nod
 import { join } from "node:path";
 import { readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
+import { asksAfresh, keepAnswers, keptChanges, loadKept, settledAsKept } from "./kept.ts";
 import { type Factory, FactoryError } from "./factory.ts";
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { isHeld } from "./hold.ts";
@@ -20,9 +21,15 @@ export function questionsPath(f: Factory, ref: PlayRef): string {
   return join(playDir(f, ref), "questions.json");
 }
 
+/**
+ * The play's questions, with every settled one as gw saved it (kept.ts), whatever a run that was cut short left in the
+ * file: what a person reads, what an answer goes to and what the prints are made of is one and the same.
+ */
 export function loadQuestions(f: Factory, ref: PlayRef): QuestionsFile | null {
   const p = questionsPath(f, ref);
-  return existsSync(p) ? readJson(p, QuestionsFile) : null;
+  const q = existsSync(p) ? readJson(p, QuestionsFile) : null;
+  const kept = q && loadKept(playDir(f, ref));
+  return q && kept && !asksAfresh(loadPlay(f, ref)) ? { ...q, questions: settledAsKept(playDir(f, ref), kept) } : q;
 }
 
 const askingPath = (f: Factory, ref: PlayRef) => join(playDir(f, ref), ".greenware", "asking.json");
@@ -488,11 +495,13 @@ export function restoreFollowUpRound(f: Factory, play: PlayState): void {
   const dir = playDir(f, play);
   const snapshot = join(dir, `questions-round-${play.clarifyRounds}.json`);
   if (play.clarifyRounds > 0 && existsSync(snapshot)) copyFileSync(snapshot, questionsPath(f, play));
+  putSettledBack(f, play);
 }
 
 /** Keep the answered round before Clarify follows up on it; the next round must carry every answer in it forward. */
 export function startFollowUpRound(f: Factory, play: PlayState): void {
   const dir = playDir(f, play);
+  putSettledBack(f, play);
   copyFileSync(questionsPath(f, play), join(dir, `questions-round-${play.clarifyRounds}.json`));
   appendEvent(f, play, "note", { clarifyRound: play.clarifyRounds + 1, of: f.config.maxClarifyRounds, reason: "following up on your answers" }, "clarify");
 }
@@ -510,9 +519,18 @@ export function renderQuestionsMd(q: QuestionsFile): string {
   return lines.join("\n");
 }
 
-function save(f: Factory, ref: PlayRef, q: QuestionsFile): void {
+/** `answered`: the questions the person has just settled, which from here on nobody but them changes (kept.ts). */
+function save(f: Factory, ref: PlayRef, q: QuestionsFile, answered: readonly string[] = []): void {
   writeArtifact(playDir(f, ref), "questions.json", q);
   writeAtomic(join(playDir(f, ref), "questions.md"), renderQuestionsMd(q));
+  if (answered.length) keepAnswers(f, ref, q, answered);
+}
+
+/** Every settled question as the person settled it: a run that was cut short may have left something else. */
+function putSettledBack(f: Factory, ref: PlayRef): void {
+  const dir = playDir(f, ref);
+  const kept = loadKept(dir);
+  if (kept) keptChanges(dir, loadPlay(f, ref), kept, true);
 }
 
 /**
@@ -569,7 +587,7 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
       item.answer = typed;
       item.answeredBy = "human";
     }
-    save(f, ref, q);
+    save(f, ref, q, [id]);
     appendEvent(f, ref, "question.answered", { id, by: item.answeredBy, standing: item.standing, replaced: item.history?.at(-1)?.answer }, "clarify");
     resumeIfAnswered(f, ref, q);
     // With --json, console.log is stderr, so stdout stays one JSON object.
@@ -635,7 +653,7 @@ function takeDefaults(f: Factory, ref: PlayRef, stale: (q: QuestionsFile) => voi
     x.answeredBy = "default";
     appendEvent(f, ref, "question.answered", { id: x.id, by: "default" }, "clarify");
   }
-  save(f, ref, q);
+  save(f, ref, q, open.map((x) => x.id));
   resumeIfAnswered(f, ref, q);
   return q;
 }
@@ -684,7 +702,7 @@ export function addReadingQuestion(f: Factory, ref: PlayRef, correction: string)
     answer: correction,
     answeredBy: "human",
   });
-  save(f, ref, q);
+  save(f, ref, q, [`Q${next}`]);
   appendEvent(f, ref, "question.answered", { id: `Q${next}`, by: "human", reading: true }, "clarify");
 }
 
@@ -708,7 +726,7 @@ export function applyRulingAnswers(f: Factory, ref: PlayRef, comment: string, by
   const q = loadQuestions(f, ref);
   const rulings: AnswerRuling[] = [];
   const say = (id: string, applied: boolean, message: string) => void rulings.push({ id, applied, message });
-  let changed = false;
+  const changed: string[] = [];
   for (const a of answers) {
     const item = q?.questions.find((x) => x.id === a.id);
     if (!q || !item) {
@@ -735,13 +753,13 @@ export function applyRulingAnswers(f: Factory, ref: PlayRef, comment: string, by
     item.answer = next;
     item.answeredBy = author;
     item.standing = undefined;
-    changed = true;
+    changed.push(item.id);
     say(a.id, true, `${read.note ? `${read.note}\n` : ""}${a.id} now: ${oneLine(next)}${author === "default" ? " (its default)" : ""}${was ? ` (was: ${oneLine(was)})` : ""}`);
     appendEvent(f, ref, "question.answered", { id: item.id, by: author, ruling: by }, "clarify");
   }
   rulings.push(...advisedAnswers(f, ref, comment));
   for (const id of mentioned) say(id, false, `${id} not changed: you name it without an answer. To change it, write ${id}: <your answer>`);
-  if (q && changed) save(f, ref, q);
+  if (q && changed.length) save(f, ref, q, changed);
   return rulings;
 }
 
@@ -776,14 +794,11 @@ export function carryAnswersForward(f: Factory, ref: PlayRef, prior: QuestionsFi
     if (old.answeredBy !== "human" || old.status !== "answered") continue;
     const same = q.questions.find((x) => x.question === old.question);
     if (same?.answeredBy === "human") continue;
-    if (same) {
-      same.status = "answered";
-      same.answer = old.answer;
-      same.answeredBy = "human";
-      same.standing = old.standing;
-    } else {
+    // Their answer belongs to the question as they read it, so all of that comes along: only its number is the new round's.
+    if (same) q.questions[q.questions.indexOf(same)] = { ...old, id: same.id, unknowns: same.unknowns };
+    else {
       const next = Math.max(0, ...q.questions.map((x) => Number(x.id.slice(1)))) + 1;
-      q.questions.push({ ...old, id: `Q${next}`, unknowns: undefined });
+      q.questions.push({ ...old, id: q.questions.some((x) => x.id === old.id) ? `Q${next}` : old.id, unknowns: undefined });
     }
     carried++;
   }

@@ -333,6 +333,7 @@ describe("what a statement may say", () => {
     writeFileSync(join(dir, "questions.json"), JSON.stringify({ round: 1, questions: [{ id: "Q1", question: "Which accounts?", why: "x", default: "all", source: "human", priority: "P0", status: "answered", answer: "US only. Never “customers”, please", answeredBy: "human" }] }));
     writeFileSync(join(dir, "plan.md"), `## Graph\n| Node | Type | Goes to |\n|---|---|---|\n| Weekly run | trigger | Suppression check |\n| Suppression check | code | — |\n\n${plan}`);
     writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ triggers: [{ name: "weekly", type: "schedule" }], audiences: [{ name: "[GREENWARE] p: won" }], agreed }));
+    for (const file of ["requirements.json", "contract.json"]) writeFileSync(join(dir, file), JSON.stringify({ agreed: [] }));
     return dir;
   }
   const errors = (agreed: unknown, plan?: string) => agreedErrors(planned(agreed, plan), "plan", "Find lookalikes").join("\n");
@@ -374,9 +375,12 @@ describe("what a statement may say", () => {
     expect(under("## Not in this version", "## Not in this version\n- Q3: weekly\n- Q1: the EU comes later,\n  with its own list\n")).toBe("Q1: the EU comes later, with its own list");
     expect(under("## Out of Scope", "## Out of Scope\nQ1 and Q2.\n")).toBe("Q1 and Q2.");
     // What the line hangs on says more than the line.
-    expect(under("## Approach", "## Approach\nWe do Q3.\n\n### Later\nNot built now:\n\n- Accounts\n  - Q1\n")).toBe("### Later Not built now: Accounts Q1");
+    expect(under("## Approach", "## Approach\nWe do Q3.\n\n### Later\nNot built now:\n\n- Accounts\n  - Q1\n")).toBe("We do Q3. ### Later Not built now: Accounts Q1");
     expect(under("## Approach", "## Approach\n### Q1\nNot done.\n### Q3\nDone.\n")).toBe("### Q1 Not done.");
     expect(under("## Answers", "## Answers\n| Not built | Why |\n|---|---|\n| Q3 | x |\n| Q1 | y |\n")).toBe("| Not built | Why | | Q1 | y |");
+    expect(under("## Notes", "## Notes\n**Built.**\n\n- Q3\n\n**Not built in this version.**\n\nThere was no time.\n\n- Q2\n- Q1\n\n**Later.**\n- Q4\n")).toBe("**Not built in this version.** There was no time. Q1");
+    expect(under("## Notes", "## Notes\nNot built in this version.\n\nNow:\n- Q3\n\nThe rest:\n1. Q1\n\nAsk again in May.\n")).toBe("Not built in this version. The rest: Q1 Ask again in May.");
+    expect(under("### Filters", "## Not in this version\n### Reps\n- Q3\n### Filters\n- Q1\n")).toBe("## Not in this version Q1");
     // Every line about it, also beside a real place, and nothing about another item.
     const both = agreedAtGate(planned([idea, { items: ["Q1"], where: ["weekly", "## Notes"] }], "## Notes\n- Q1 is the filter\n- Q12 no\n- not Q1's second half\n"), "Find lookalikes");
     expect(both).toMatchObject({ state: "some", placed: 2, underHeading: [{ text: "Q1 is the filter" }, { text: "not Q1's second half" }] });

@@ -3,11 +3,13 @@ import { join } from "node:path";
 import { z } from "zod";
 import { writeAtomic } from "./fsutil.ts";
 import { plannerText } from "./gate-decisions.ts";
+import { canonical } from "./integrity.ts";
+import { type Kept, type KeptChange, keptChanges, loadKept, settledAsKept } from "./kept.ts";
 import { asList, foldName, saysNothing } from "./lenient.ts";
 import { type PathTrigger, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import { oneLine } from "./reasons.ts";
 import { clarifyAnswers, loadRequirements } from "./requirements.ts";
-import { Breakdown, QuestionsFile, type StageId } from "./schemas.ts";
+import { Breakdown, type StageId } from "./schemas.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, section } from "./validate.ts";
 
 /**
@@ -71,11 +73,20 @@ const readOr = <T>(dir: string, file: string, parse: (raw: unknown) => T): T | n
   }
 };
 
-/** The list of what the person asked for or agreed to, as it stands now. Defaults count when the person took them, not when an agent assumed them. */
-export function agreedItems(dir: string, idea: string): AgreedItem[] {
-  const reading = readOr(dir, "breakdown.json", (raw) => Breakdown.parse(raw));
-  const questions = readOr(dir, "questions.json", (raw) => QuestionsFile.parse(raw))?.questions ?? [];
-  const settled = clarifyAnswers(dir);
+function readingOf(dir: string, kept: Kept | null): Breakdown | null {
+  if (kept?.reading === undefined) return readOr(dir, "breakdown.json", (raw) => Breakdown.parse(raw));
+  try {
+    return Breakdown.parse(JSON.parse(kept.reading));
+  } catch {
+    return null;
+  }
+}
+
+/** The list of what the person asked for or agreed to, as gw saved it at the time (kept.ts), whatever the files say now. Defaults count when the person took them, not when an agent assumed them. */
+export function agreedItems(dir: string, idea: string, kept: Kept | null = loadKept(dir)): AgreedItem[] {
+  const reading = readingOf(dir, kept);
+  const questions = settledAsKept(dir, kept);
+  const settled = clarifyAnswers(dir, questions);
   return [
     ...ideaItems(idea).map((said, i): AgreedItem => ({ id: `idea-${i + 1}`, from: "idea", said })),
     ...(reading
@@ -154,51 +165,68 @@ export const inQuotes = (text: string) => `"${text.replace(/"/g, "'")}"`;
 
 const LIST_ITEM = /^(\s*)(?:[-*+]|\d{1,3}[.)])\s+/;
 const TABLE_RULE = /^\s*\|?[\s:|-]+\|?\s*$/;
+const HEADING = /^(#{1,6})\s/;
+/** A line of its own in bold is a heading to whoever reads it: the lowest one. */
+const BOLD_LINE = /^\s*(\*\*|__)(?:(?!\1).)+\1:?\s*$/;
+
+/** The headings a heading stands under. */
+function headingsAbove(text: string, heading: string): string[] {
+  const above: string[] = [];
+  for (const line of text.split("\n")) {
+    const level = HEADING.exec(line)?.[1]!.length;
+    if (!level) continue;
+    while (above.length && HEADING.exec(above.at(-1)!)![1]!.length >= level) above.pop();
+    if (line.trim() === heading.trim()) return above.map(oneLine);
+    above.push(line);
+  }
+  return [];
+}
 
 /**
- * Everything under a heading that names an item by its id, each whole and with what it hangs on, on one line: "Not in
- * this version:" above a list says more about the item than its own line does.
+ * Everything under a heading that names an item by its id, each whole and with all it hangs on, on one line: "Not built
+ * in this version." above a list says more about the item than its own line does. That is every heading it stands under,
+ * bold lines included, the text under those, the list items and the table head above it, and the text right after it.
+ * Only a line that ends in ":" and leads into another list is about that list alone.
  */
-function aboutItem(text: string, id: string): string[] {
-  interface Block { kind: "heading" | "item" | "row" | "prose"; indent: number; lines: string[]; first: boolean }
+function aboutItem(text: string, id: string, above: readonly string[] = []): string[] {
+  interface Block { kind: "heading" | "item" | "row" | "prose"; level: number; indent: number; lines: string[]; first: boolean }
   const blocks: Block[] = [];
   let open = false;
   for (const line of text.split("\n")) {
-    const kind = /^#{1,6}\s/.test(line) ? "heading" : LIST_ITEM.test(line) ? "item" : /^\s*\|/.test(line) ? "row" : "prose";
+    const level = HEADING.exec(line)?.[1]!.length ?? (BOLD_LINE.test(line) && !open ? 7 : 0);
+    const kind = level ? "heading" : LIST_ITEM.test(line) ? "item" : /^\s*\|/.test(line) ? "row" : "prose";
     if (!line.trim()) open = false;
     else if (kind === "prose" && open && blocks.at(-1)!.kind !== "heading" && blocks.at(-1)!.kind !== "row") blocks.at(-1)!.lines.push(line);
     else {
-      blocks.push({ kind, indent: LIST_ITEM.exec(line)?.[1]!.length ?? 0, lines: [line], first: !open || blocks.at(-1)?.kind !== kind });
+      blocks.push({ kind, level, indent: LIST_ITEM.exec(line)?.[1]!.length ?? 0, lines: [line], first: !open || blocks.at(-1)?.kind !== kind });
       open = true;
     }
   }
   const words = (b: Block) => oneLine(b.lines.join(" ").replace(LIST_ITEM, ""));
+  const listed = (b: Block | undefined) => b?.kind === "item" || b?.kind === "row";
   return blocks.flatMap((b, at) => {
     if (!cites(b.lines.join("\n"), id)) return [];
-    const lead: Block[] = [];
-    let indent = b.indent;
-    let row = b;
-    let list = b.kind === "item";
-    for (let i = at - 1; i >= 0; i--) {
-      const x = blocks[i]!;
+    // What it stands under, outermost first: each heading with its text, then the items or the table head above it.
+    let lead: Block[] = [];
+    for (const [i, x] of blocks.slice(0, at + 1).entries()) {
       if (x.kind === "heading") {
-        lead.unshift(x);
-        break;
-      }
-      if (b.kind === "row" && row.kind === "row" && !row.first) {
-        row = x;
-        if (x.first) lead.unshift(x);
-      } else if (list && x.kind === "item") {
-        if (x.indent < indent) lead.unshift(x);
-        indent = Math.min(indent, x.indent);
-      } else if (x.kind === "prose" && /:\W*$/.test(words(x)) && (list || b.kind === "row") && !lead.some((y) => y.kind === "prose")) {
-        lead.unshift(x);
-        list = false;
-      } else list = false;
+        const from = lead.findIndex((y) => y.kind === "heading" && y.level >= x.level);
+        lead = lead.slice(0, from >>> 0).filter((y) => !listed(y));
+      } else if (x.kind === "prose") {
+        lead = lead.filter((y) => !listed(y));
+        const next = blocks.slice(i + 1).findIndex((y) => !listed(y)) >>> 0;
+        if (x !== b && listed(blocks[i + 1]) && /:\W*$/.test(words(x)) && at > i + next) continue;
+      } else if (x.kind === "item") lead = lead.filter((y) => y.kind !== "row" && (y.kind !== "item" || y.indent < x.indent));
+      else if (x.first) lead = lead.filter((y) => !listed(y));
+      else if (x !== b) continue;
+      if (x !== b) lead.push(x);
     }
-    // A heading that names it is about what follows.
-    const under = b.kind === "heading" ? blocks.slice(at + 1, blocks.findIndex((x, i) => i > at && x.kind === "heading") >>> 0) : [];
-    return [[...lead, b, ...under].filter((x) => !TABLE_RULE.test(x.lines[0]!)).map(words).join(" ")];
+    const rest = blocks.slice(at + 1);
+    // A heading that names it is about all that follows.
+    const under = b.kind === "heading" ? rest.slice(0, rest.findIndex((x) => x.kind === "heading" && x.level <= b.level) >>> 0) : [];
+    const after = listed(b) ? rest.findIndex((x) => !listed(x)) : 0;
+    const then = b.kind !== "heading" && rest[after]?.kind === "prose" && !listed(rest[after + 1]) ? [rest[after]!] : [];
+    return [[...above, ...[...lead, b, ...under, ...then].filter((x) => !TABLE_RULE.test(x.lines[0]!)).map(words)].join(" ")];
   });
 }
 
@@ -222,9 +250,10 @@ export interface Statement {
 const flat = (s: string) => oneLine(s).toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
 
 /** What a stage states about each item, checked. Null when its file has no `agreed` at all, as every older play's, or can't be read. */
-export function statement(dir: string, stage: StatingStage, items: readonly AgreedItem[]): Statement | null {
+export function statement(dir: string, stage: StatingStage, items: readonly AgreedItem[], kept: Kept | null = loadKept(dir)): Statement | null {
   const { file, prose } = STATED[stage];
-  const raw = readOr(dir, file, (x) => (x && typeof x === "object" ? (x as { agreed?: unknown }).agreed : undefined));
+  // An earlier stage's, as it was when gw accepted it: a later stage can break the file it is in.
+  const raw = (stage !== "plan" && kept?.stated[stage]) || readOr(dir, file, (x) => (x && typeof x === "object" ? (x as { agreed?: unknown }).agreed : undefined));
   if (raw === undefined || raw === null) return null;
   const errors: string[] = [];
   const said: Said[] = [];
@@ -369,6 +398,26 @@ export interface AgreedAtGate {
   disputed: Disputed[];
   /** Items the plan doesn't account for: agreed to since, or the statement was changed by hand. */
   unsaid: AgreedItem[];
+  /** Earlier stages whose statement gw no longer has, so nobody can say whether they left something out. */
+  unstated: ("research" | "spec")[];
+  /** What the play's files say differently from what gw saved when the person agreed to it. Everything above is what gw saved. */
+  changedSince: KeptChange[];
+}
+
+/**
+ * What Gate A shows as agreed to, for the approval's hash: the reading, and each question the person settled with its text
+ * and its answer. Null when the plan has no statement, as an older one's. The idea isn't here: nothing changes it.
+ */
+export function agreedBasis(dir: string): Record<"breakdown.json" | "questions.json", string> | null {
+  const stated = readOr(dir, STATED.plan.file, (x) => (x as { agreed?: unknown } | null)?.agreed);
+  if (stated === undefined || stated === null) return null;
+  const kept = loadKept(dir);
+  const reading = readingOf(dir, kept);
+  return {
+    "breakdown.json": canonical(reading && [reading.job, reading.trigger, reading.destinations]),
+    // Not by the play's events, which say who took a default: they aren't on every computer the approval is checked on.
+    "questions.json": canonical(settledAsKept(dir, kept).filter((x) => x.source === "human" && x.status !== "open").map((x) => [x.id, x.question, x.answer ?? null, x.answeredBy ?? null])),
+  };
 }
 
 const isHeading = (name: string) => name.startsWith("#");
@@ -377,17 +426,21 @@ const notIn = (s: Said, key: "leftOut" | "outOfReach"): NotIn[] =>
 
 /** What became of each item, for Gate A. */
 export function agreedAtGate(dir: string, idea: string): AgreedAtGate {
-  const items = agreedItems(dir, idea);
-  const none = { total: items.length, placed: 0, leftOut: [], outOfReach: [], underHeading: [], disputed: [], unsaid: [] };
+  const kept = loadKept(dir);
+  const items = agreedItems(dir, idea, kept);
+  const changedSince = kept ? keptChanges(dir, { stage: "gate_a", clarifyRounds: 1 }, kept) : [];
+  const none = { total: items.length, placed: 0, leftOut: [], outOfReach: [], underHeading: [], disputed: [], unsaid: [], unstated: [], changedSince };
   const plan = statement(dir, "plan", items);
   if (!plan) return { state: "unchecked", ...none };
   const outs = plan.said.filter((s) => !("where" in s.state));
   const placesOf = (item: AgreedItem) => [...new Set(plan.said.flatMap((s) => ("where" in s.state && s.items.includes(item) ? s.state.where : [])))];
-  const underHeading = items.flatMap((item) => placesOf(item).filter(isHeading).flatMap((heading) => aboutItem(section(plan.text(), heading), item.id).map((text) => ({ item, heading, text }))));
+  const underHeading = items.flatMap((item) => placesOf(item).filter(isHeading).flatMap((heading) => aboutItem(section(plan.text(), heading), item.id, headingsAbove(plan.text(), heading)).map((text) => ({ item, heading, text }))));
   // The plan says the same of it, or of all of it: then its own words are shown, and nobody disagrees.
   const agrees = (item: AgreedItem, words?: string) => outs.some((o) => o.items.includes(item) && (!o.words || (words !== undefined && flat(o.words).includes(flat(words)))));
-  const disputed = (["research", "spec"] as const).flatMap((stage) =>
-    (statement(dir, stage, items)?.said ?? []).flatMap((s) =>
+  const earlier = (["research", "spec"] as const).map((stage) => ({ stage, stated: statement(dir, stage, items, kept) }));
+  const unstated = earlier.flatMap(({ stage, stated }) => (stated || kept?.stated[stage] === null ? [] : [stage]));
+  const disputed = earlier.flatMap(({ stage, stated }) =>
+    (stated?.said ?? []).flatMap((s) =>
       (["leftOut", "outOfReach"] as const).flatMap((says) =>
         notIn(s, says).flatMap(({ words, reason }) =>
           s.items.filter((item) => placesOf(item).length && !agrees(item, words)).map((item): Disputed => ({ item, ...(words ? { words } : {}), stage, says, reason, places: placesOf(item) })),
@@ -398,28 +451,13 @@ export function agreedAtGate(dir: string, idea: string): AgreedAtGate {
   const placed = items.filter((x) => placesOf(x).some((name) => !isHeading(name)) && !plan.missing.includes(x) && !outs.some((o) => o.items.includes(x)) && !disputed.some((d) => d.item === x)).length;
   return {
     ...none,
-    state: placed === items.length && !underHeading.length ? "all" : "some",
+    state: placed === items.length && !underHeading.length && !unstated.length && !changedSince.length ? "all" : "some",
     placed,
     leftOut: plan.said.flatMap((s) => notIn(s, "leftOut")),
     outOfReach: plan.said.flatMap((s) => notIn(s, "outOfReach")),
     underHeading,
     disputed,
     unsaid: plan.missing,
+    unstated,
   };
-}
-
-/** What Research and Spec state, as Plan found it: Gate A shows it beside the plan's, so no later stage may change it. */
-export const statedBefore = (dir: string, stage: StageId): Map<string, string> =>
-  new Map((stage === "plan" ? (["research", "spec"] as const) : stage === "spec" ? (["research"] as const) : []).flatMap((s) => {
-    const { file } = STATED[s];
-    const agreed = readOr(dir, file, (x) => (x as { agreed?: unknown } | null)?.agreed);
-    return agreed === null || agreed === undefined ? [] : [[file, JSON.stringify(agreed)] as const];
-  }));
-
-/** Puts back what a stage changed in or dropped from an earlier stage's statement. The rest of the file is the stage's to update. */
-export function keepStated(dir: string, before: ReadonlyMap<string, string>): void {
-  for (const [file, agreed] of before) {
-    const now = readOr(dir, file, (x) => (x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : null));
-    if (now && JSON.stringify(now.agreed) !== agreed) writeAtomic(join(dir, file), `${JSON.stringify({ ...now, agreed: JSON.parse(agreed) }, null, 2)}\n`);
-  }
 }

@@ -38,6 +38,8 @@ export function agreedSays(a: AgreedAtGate): AgreedSays {
         return `${who} ${says === "leftOut" ? "leaves this out" : "says this client has no data for this"}, and the plan names a place for it: ${itemSaid(item)}${partOf(words, [item])}. ${whose} reason: ${stop(reason)}. The plan's place: ${places.map(inQuotes).join(", ")}`;
       }),
       ...a.underHeading.map(({ item, heading, text }) => `Named under a heading, which gw doesn't count as a place: ${itemSaid(item)}. Under ${inQuotes(heading)} the plan says: ${inQuotes(stop(text))}`),
+      ...a.changedSince.map(({ what, how }) => `${what === "breakdown.json" ? "How your idea was read" : what} was changed in the play's files after you agreed to it (${stop(how)}). What you read here is what you agreed to, and gw puts it back before the next stage`),
+      ...a.unstated.map((stage) => `gw no longer has what ${stage === "spec" ? "the spec" : "Research"} said about the things you asked for or agreed to, so it can't show you whether ${stage === "spec" ? "the spec" : "Research"} left one out`),
       ...a.unsaid.map((x) => `The plan doesn't say where this is, or that it is left out: ${itemSaid(x)}`),
     ],
     facts: a.outOfReach.map((x) => `This client has no data for this: ${notIn(x)}. ${stop(x.reason)}`),

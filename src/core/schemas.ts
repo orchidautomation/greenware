@@ -388,6 +388,17 @@ export const QuestionsFile = z.object({
 });
 export type QuestionsFile = z.infer<typeof QuestionsFile>;
 
+/** What gw saved of everything the play's person agreed to (kept.ts, `.greenware/agreed.json`). */
+export const KeptAgreed = z.object({
+  /** breakdown.json, as Decompose left it. */
+  reading: z.string().optional(),
+  /** Every settled question, whole. */
+  questions: z.array(Question),
+  /** The `agreed` list of requirements.json and contract.json, as the stage that wrote it left it. */
+  stated: z.object({ research: z.unknown().optional(), spec: z.unknown().optional() }),
+  mac: z.string(),
+});
+
 export const Assertion = z.object({
   pathNode: z.string().trim().min(1).optional(),
   id: z.string().regex(/^A\d+$/),

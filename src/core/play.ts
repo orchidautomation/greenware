@@ -1,3 +1,4 @@
+import { loadKept } from "./kept.ts";
 import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -376,9 +377,11 @@ export interface Reading {
 
 export function loadReading(f: Factory, ref: PlayRef): Reading | null {
   const p = join(playDir(f, ref), "breakdown.json");
-  if (!existsSync(p)) return null;
+  // As gw saved it when Decompose ended, whatever is in the file now (kept.ts).
+  const kept = loadKept(playDir(f, ref))?.reading;
+  if (kept === undefined && !existsSync(p)) return null;
   try {
-    const b = readJson(p, Breakdown);
+    const b = kept === undefined ? readJson(p, Breakdown) : Breakdown.parse(JSON.parse(kept));
     return { kind: b.requestType, blueprint: b.blueprint, job: b.job, trigger: b.trigger, destinations: b.destinations };
   } catch {
     return null; // an invalid breakdown is reported by Decompose's validation

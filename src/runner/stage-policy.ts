@@ -2,6 +2,7 @@ import { dirname } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { privateClayLauncher } from "../clay/bin.ts";
 import { anyCase, BUN_PATH_CONFIGS } from "../core/factory.ts";
+import { KEPT_FILE } from "../core/kept.ts";
 import type { StageContext } from "./types.ts";
 
 /**
@@ -94,6 +95,8 @@ export function stagePolicy(ctx: StageContext): StagePolicy {
     // The context snapshot is what this stage is validated against (standards, workspace facts, decisions);
     // only the engine writes it. Other plays' snapshots are outside the working directory and already blocked.
     write(inPlay(".greenware/context/**")),
+    // What the person agreed to, as gw saved it (kept.ts): the files the stages read are compared with it.
+    write(inPlay(KEPT_FILE)),
     write(`${CLAY_SKILLS}/**`),
     // Greenware's own Clay CLI (ORCHID 591): its launcher runs every Clay call, so no stage may rewrite it.
     write(`${dirname(dirname(privateClayLauncher()))}/**`),

@@ -24,7 +24,7 @@ import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, advisedAnswers, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, questionsMayChange, questionsPrint, type ReadFrom, refuseInStage, refuseUnseenAnswers, rejectPlaceholderAnswers, withLeaseToChange, wordsAgain } from "./questions.ts";
 import { bare, bareId, clarifyBasis, type DecisionAction, decisionsText, type DecisionOption, earlierAnswer, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, isPlainYes, SAYS_NO, settledInClarify, yesIsPlain } from "./gate-decisions.ts";
-import { agreedAtGate } from "./agreed.ts";
+import { agreedAtGate, agreedBasis } from "./agreed.ts";
 import { agreedSays, notInPlan } from "./agreed-words.ts";
 import { planRisks } from "./plan-risks.ts";
 import { askedIn, type Decision, feedbackText, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, setsCondition, short } from "./open-decisions.ts";
@@ -149,6 +149,13 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
   if (basis) {
     files["questions.json"] = sha256([basis]);
     parts.push(`clarify\n${basis}`);
+  }
+  // And how the idea was read, with every question the person settled: Gate A says what became of each. A plan from before
+  // it did has no such list, and keeps the hash it had.
+  const agreed = gate === "A" && deliverable === "workflow" ? agreedBasis(dir) : null;
+  for (const [file, part] of Object.entries(agreed ?? {})) {
+    files[file] = sha256([...(files[file] ? [files[file]] : []), part]);
+    parts.push(`agreed ${file}\n${part}`);
   }
   // An approval is bound to the Clay mode, the pinned workspace, the client's standards and its machine-checked
   // decisions it was made under. Only `constraint.` decisions enter, so a casual decision never voids a gate.

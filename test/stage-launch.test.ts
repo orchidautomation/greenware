@@ -94,6 +94,7 @@ const denyFor = (stage: string) => [
   ...(stage === "decompose" ? [] : ["Edit(//T/factory/plays/acme/p1/breakdown.json)"]),
   ...(stage === "verify" ? [] : ["Read(//T/factory/plays/**/.greenware/context/client/gold/**)", "Read(//T/factory/plays/acme/p1/.greenware/context/client/gold/**)"]),
   "Edit(//T/factory/plays/acme/p1/.greenware/context/**)",
+  "Edit(//T/factory/plays/acme/p1/.greenware/agreed.json)",
   "Edit(//CLAY_SKILLS/**)",
   "Edit(//T/state/clay-cli/**)",
 ];
