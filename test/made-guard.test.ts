@@ -133,7 +133,7 @@ describe("what a signal event may be made from", () => {
 
   test("a table function counts as a write until a person says it only reads", () => {
     const table = draft({ table: { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_1", inputMappingConfig: {} }] } });
-    expect(rule(table, [], hidden)).toEqual({ use: "none", why: 'The step "table" calls the table function t_1, whose columns Greenware couldn\'t read in Clay, so it counts as a write. If it only reads, say so with gw client read-only acme t_1 --play p' });
+    expect(rule(table, [], hidden)).toEqual({ use: "none", say: "gw client read-only acme t_1 --play p", why: 'The step "table" calls the table function t_1, whose columns Greenware couldn\'t read in Clay, so it counts as a write. If it only reads, say so with gw client read-only acme t_1 --play p' });
     expect(eventRule(table, ["trg_1", "tn"], factsOf([], hidden, ["t_1"]))).toEqual({ use: "records" });
     expect(eventRule(table, ["trg_1", "tn"], factsOf([], hidden, ["t_12"])).use).toBe("none");
   });

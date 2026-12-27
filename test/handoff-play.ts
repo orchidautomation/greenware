@@ -13,9 +13,9 @@ export interface Extra { name: string; gets: string; spec: string; type?: string
  * and Build, with them in. `extra` adds steps behind the live-run gate, `big` a check in front of it that stops every
  * row, `between` puts
  * something between that gate and the message, or into the gate itself. `slack: false` leaves the two Slack steps out, and `noRep` those and the steps that say who the rep is.
- * `task: false` leaves the sample's own Clay rep task out, and `swaps` changes the text of the scenario's files.
+ * `task: false` leaves the sample's own Clay rep task out, `leak` keeps the files that name a rep in build/, and `swaps` changes the text of the scenario's files.
  */
-export function handoffPlay({ extra = [], big = false, noRep = false, slack = !noRep, between, task = true, swaps = [] }: { extra?: Extra[]; big?: boolean; noRep?: boolean; slack?: boolean; between?: "code" | "check" | "row" | "someone"; task?: boolean; swaps?: readonly (readonly [file: string, from: string, to: string])[] } = {}): string {
+export function handoffPlay({ extra = [], big = false, noRep = false, slack = !noRep, between, task = true, leak = false, swaps = [] }: { extra?: Extra[]; big?: boolean; noRep?: boolean; slack?: boolean; between?: "code" | "check" | "row" | "someone"; task?: boolean; leak?: boolean; swaps?: readonly (readonly [file: string, from: string, to: string])[] } = {}): string {
   const dir = mkdtempSync(join(tmpdir(), "gw-reps-"));
   const from = join(PACKAGE_ROOT, "fixtures", "scripted", "lookalikes");
   const edit = (path: string, ...swaps: [string, string][]) => {
@@ -62,6 +62,7 @@ const digest = node("digest", { nodeType: "tool", name: "Tell the team", inputSc
 `;
   edit("build/script.ts",
     ["const node = (n: string, spec: Record<string, unknown>) => gw(", "const made: { id: string; name: string; nodeType: string }[] = [];\nconst node = (n: string, spec: Record<string, unknown>): string => { const id = make(n, spec); made.push({ id, name: String(spec.name), nodeType: String(spec.nodeType) }); return id; };\nconst make = (n: string, spec: Record<string, unknown>) => gw("],
+    ["const file = (name: string, v: unknown) => (writeFileSync(`build/${name}.json`, JSON.stringify(v)), `build/${name}.json`);", `const file = (name: string, v: unknown) => { const at = ["find", "who"].includes(name) ? ${JSON.stringify(leak ? "build" : ".greenware/reps")} : "build"; mkdirSync(at, { recursive: true }); writeFileSync(\`\${at}/\${name}.json\`, JSON.stringify(v)); return \`\${at}/\${name}.json\`; };`],
     ["const terminals:", `const before = new Set(made.map((x) => x.name));
 const pin = (node: string, path: string) => ({ type: "string", sourceNodeId: node, sourcePath: path });
 const who_py = readFileSync(".greenware/context/client/reps/who.py", "utf8");

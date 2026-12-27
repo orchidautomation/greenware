@@ -278,7 +278,7 @@ function addOnce(f: Factory, play: PlayState, workflowId: string, floor: EventRu
   const people = digestOf([audience.watched, golden]);
   const key = digestOf({ use: rule.use, cases, signals, need: need - theirs, paths: triggers.map((id) => [id, [...paths.get(id)!].sort()]), people });
   if (rule.use === "none") {
-    save(f, play, { at: nowIso(), workflowId, key, source: "none", why: rule.why!, events: [], earlier });
+    save(f, play, { at: nowIso(), workflowId, key, source: "none", why: rule.why!, ...(rule.say ? { say: rule.say } : {}), events: [], earlier });
     appendEvent(f, play, "note", { madeEvents: { count: 0, source: "none", why: rule.why } }, "verify");
     return null;
   }
@@ -566,12 +566,9 @@ export function noteMadeInOps(f: Factory, play: PlayState): void {
   writeAtomic(file, `${rest}\n${block("Not yet seen on a real event", body)}\n`);
 }
 
-/** Without what stands in quotes: a step's or a column's own name. The address in Greenware's own command stays. */
-const unquoted = (why: string) => why.replace(/(gw client read-only [\w-]+ )?"[^"]*"/g, (whole, command?: string) => (command ? whole : '""'));
-/** The command that declares what stood in the way. A step's or a column's own name is never read as one. */
-const declareCommand = (why: string) => /gw client read-only [\w-]+ (?:[\w-]+|"https:\/\/[^"]+")(?: --play [\w-]+)?/.exec(unquoted(why))?.[0];
-/** How to have Greenware test what it couldn't, for the person at Gate B. */
-export const testableCommand = (ref: string, why = "") => declareCommand(why) ? `only if it changes nothing: ${declareCommand(why)} && gw reject ${ref} --gate B --to verify --comment "test it now"` : unquoted(why).includes(NO_ANSWER) ? `gw reject ${ref} --gate B --to verify --comment "test it now"` : why.includes(FULL) ? `gw test-data ${ref} delete --rows <ids> --confirm && gw reject ${ref} --gate B --to verify --comment "test on new events"` : `gw reject ${ref} --gate B --to build --comment "In the tested draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step"`;
+const unquoted = (why: string) => why.replace(/"[^"]*"/g, '""');
+/** How to have Greenware test what it couldn't, for the person at Gate B. `why` only picks which: the commands are built from data (`say`), never cut out of it. A record of an earlier gw has no `say`, and its `why` names the command. */
+export const testableCommand = (ref: string, why = "", say?: string) => say || unquoted(why).includes("say so with gw client read-only ") ? `only if it changes nothing: ${say ? `${say} && ` : "say so with the command above, then "}gw reject ${ref} --gate B --to verify --comment "test it now"` : unquoted(why).includes(NO_ANSWER) ? `gw reject ${ref} --gate B --to verify --comment "test it now"` : why.includes(FULL) ? `gw test-data ${ref} delete --rows <ids> --confirm && gw reject ${ref} --gate B --to verify --comment "test on new events"` : `gw reject ${ref} --gate B --to build --comment "In the tested draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step"`;
 
 /** What Verify is told about the events: which row is on which branch, and what they may and may not prove. */
 export function madeEventsPrompt(f: Factory, play: PlayState): string {

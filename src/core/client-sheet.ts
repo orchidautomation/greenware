@@ -362,8 +362,8 @@ const boundToGates = (f: Factory, clientId: string) => {
 };
 
 export type SheetOutcome =
-  /** Saved. `moved`: lines nobody corrected that a correction changed (a stage that is won now is no open deal). `same`: corrected lines that say what they said before. `asksAgain`: running plays whose Gate A a changed rule or mapped field reopens. `plays`: the plays a changed rep list means something for, each told in its own log. */
-  | { kind: "approved"; sheet: ClientSheet; corrected: SheetChange[]; moved: SheetChange[]; same: string[]; asksAgain: string[]; plays: AffectedPlay[] }
+  /** Saved. `moved`: lines nobody corrected that a correction changed (a stage that is won now is no open deal). `same`: corrected lines that say what they said before. `asksAgain`: running plays whose Gate A a changed rule or mapped field reopens. `plays`: the plays a changed rep list means something for, each told in its own log. `settled`: lines that say what Clay has otherwise and this yes settled. */
+  | { kind: "approved"; sheet: ClientSheet; corrected: SheetChange[]; moved: SheetChange[]; same: string[]; asksAgain: string[]; plays: AffectedPlay[]; settled: string[] }
   /** Something changed since the page the person read: nothing was saved. `changes` is null when that page isn't known here. */
   | { kind: "changed"; sheet: ClientSheet; changes: SheetChange[] | null }
   /**
@@ -512,13 +512,14 @@ function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetO
     const reopened = () => (bound === boundToGates(f, clientId) ? [] : listPlays(f, clientId).filter((p) => ["gate_a", "build", "verify", "audit", "gate_b", "publish"].includes(p.stage) && !["done", "stopped", "retired"].includes(p.status)).map(refString));
     const said = [...corrections.values()];
     const plays: AffectedPlay[] = [];
+    const settled: string[] = [];
     // Each part gets its own section back as the page showed it, and saves nothing that isn't in it.
     const yes = (part: ClientPart, own: Array<{ key: string; text: string }>) => {
       const shown = sheet.sections.find((s) => s.id === part.id)!;
       // One that saves from its files, not from the page, gets the yes only while they still say what the page did.
       if (shown[MADE_FROM] === undefined && part.section(f, clientId)?.hash !== shown.hash) throw new FactoryError(`${PART_NAMES[part.id]} changed while this was being approved. Read the page again: gw client sheet ${clientId}`);
       const saved = part.accept(f, clientId, { ...Object.fromEntries(own.map((c) => [c.key, c.text])), ...(part.expects ? { expect: read.expects.get(part.id) ?? shown.hash } : {}) }, by, shown, preview);
-      if (saved) plays.push(...saved.plays);
+      if (saved) { plays.push(...saved.plays); settled.push(...(saved.settled ?? [])); }
     };
     const asked = new Set(sheet.sections.flatMap((s) => s.facts.flatMap((x) => (x.ask ? [`${s.id}.${x.key}`] : []))));
     const answered = corrections.size && [...asked].some((key) => !corrections.has(key)) ? plainYes(f, clientId, { ...a, expect: sheet.hash }) : null;
@@ -567,7 +568,7 @@ function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetO
       const corrected = changed.filter((c) => corrections.has(c.key));
       // A line with a question reads differently because the yes answered it. It moved when it doesn't read as that answer alone leaves it.
       const moved = corrections.size ? changed.filter((c) => !corrections.has(c.key) && c.before !== c.after && !(asked.has(c.key) && answered?.get(c.key) === c.after)) : [];
-      return { kind: "approved", sheet: buildSheet(f, clientId, parts), corrected, moved, same: [...corrections.keys()].filter((key) => !corrected.some((c) => c.key === key)), asksAgain: reopened(), plays };
+      return { kind: "approved", sheet: buildSheet(f, clientId, parts), corrected, moved, same: [...corrections.keys()].filter((key) => !corrected.some((c) => c.key === key)), asksAgain: reopened(), plays, settled };
     } catch (e) {
       // One yes, one change: a part that refused its correction undoes the parts before it.
       for (const [name, text] of filesOf(dir)) if (!before.has(name)) removeFile(join(dir, name));

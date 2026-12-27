@@ -2427,7 +2427,7 @@ Clay names 2 people for owner 005SIM000000001AAA: Riley Novak, riley@acme.exampl
 
 The client's deals, or the deals and Clay's own users, don't agree on who has that owner ID. Often one deal kept the name of an earlier owner. Greenware picks nobody. Look the ID up in the CRM, then use `gw client reps <client> --rep '<owner ID> = <name>, <work email>, active'`. `Clay has who owns … as not active` asks the same about one person.
 
-`Changed: the list says …, and Clay now says …` is about a rep you confirmed earlier. That person keeps getting the work until you choose. Write who it is, or the same rep again to keep them.
+`Changed: the list says …, and Clay now says …` is about a rep you confirmed earlier. That person keeps getting the work until you choose. Write who it is, or the same rep again to keep them. The save prints what it settled (`Kept as you said: …`). It asks again only when more in Clay says so, such as Clay's own user list or most of the deals.
 
 ### "The rep list changed since you approved the plan"
 
@@ -2437,9 +2437,21 @@ The rep list changed since you approved the plan: what owner 005SIM000000001AAA 
 
 Someone changed the list after you approved Gate A. When `reps.json` was deleted in between, the line says that the approved list isn't on record: check every rep with `gw client reps <client>`. If the line ends with "This play was built with the new list", check that the change is right and go on. Otherwise the draft still holds the earlier list, and the line has the command that builds it again.
 
-### "This factory has no rep list for …"
+### "This computer has no rep list for …"
 
-The plan hands work to the client's reps, and the list isn't on this machine. Git ignores it, so a fresh clone doesn't have it. Copy `clients/<client>/reps/` from the machine that does, or confirm the reps again with `gw client reps <client>`. Then `gw retry <client>/<play>`.
+```txt
+This computer has no rep list for acme (git ignores clients/acme/reps/), so Greenware can't tell who gets what this play hands over. Copy that folder from the computer that has it, or read the deal owners again with gw client reps acme --refresh and confirm them. Then: gw retry acme/p-01
+```
+
+The plan hands work to the client's reps, and a fresh clone doesn't have the list. Copied from another computer, it also needs that factory's secret (`.greenware/secret`). `Nobody on acme's rep list on this computer is confirmed` means that the deal owners were read again here and nobody has said who they are yet: every row would be held, so the play stops first.
+
+### "… holds the work email of owner …", or "… holds the name of owner …"
+
+```txt
+build/who.json holds the work email of owner 005SIM000000001AAA. Git takes that file, and whoever clones the factory would read it. Move it to .greenware/reps/, which git ignores, or name reps by owner ID in it
+```
+
+Build, Verify, Audit and Document each look through the play's files for the client's reps: a work email, or a name next to that person's owner ID. The stage tries once more with this message. If it stops again, move the file named into the play's `.greenware/reps/` yourself, then `gw retry <client>/<play>`. Your own words are left alone: the idea, your answers and your comments. So is a file that names a rep without their owner ID.
 
 ### "reps.json was edited by hand or isn't this factory's"
 
@@ -2469,7 +2481,8 @@ Both gates list each step that sends or writes outside Clay. Gate A shows what t
 | `Not checked against your rep list` | The step uses the record's owner, who may have left. That is fine for a field that only records something. If somebody gets work from it, reject to Plan and ask for `rep` |
 | `Greenware can't see who it writes to` | A table function or an agent decides by itself. Open it in Clay and look |
 | `Greenware can't tell which field says who gets it` | Greenware knows that field only for Slack, Salesforce, HubSpot, Outreach and Smartlead. For any other tool the plan names it (`rep, in to`), and this one didn't. Check that the right field holds the right person, or reject to Plan and ask for the field |
-| `It also holds …: check whether they get it too` | Another field of the step holds an address or the record's owner, such as a `cc` or a sender. If they shouldn't get it, reject to Build |
+| `It also holds …: check whether they get it too` | Another field of the step holds an address or the record's owner, or is named for a recipient, such as a `cc` or a sender. If they shouldn't get it, reject to Build |
+| `Also changes by row: …` | Not a warning. The plan named the field that says who gets it, and these are the step's other fields that change by row. If one of them is where it really goes, the plan named the wrong field: reject to Plan. When the named field doesn't look like one for a recipient and another does, the line warns too, and no tested row counts for the rep |
 | `a fixed value, not shown` | It may be a password or key, so neither the gate nor the play's files repeat it. Greenware shows only email addresses, channel and user ids, and a web address up to its host. Open the step in Clay to read it |
 | `a Clay user, not checked against your rep list` | A Clay rep task goes to a Clay user, and the rep list holds CRM owners. Check who that is in Clay |
 | `Greenware can't tell whether that is the person the plan names` | The plan names a person, and Clay knows them by an ID. Look the ID up in Clay |
@@ -2477,6 +2490,8 @@ Both gates list each step that sends or writes outside Clay. Gate A shows what t
 | `The plan doesn't say who gets it` | The play was planned before plans said so, or it is a function. Nothing is blocked. Read each line, or reject to Plan for a plan that says it |
 | `owner: whoever connected Salesforce` | The new record belongs to that person until somebody changes it |
 | `nobody, says the plan, … Greenware can't tell whether it only reads` | The step holds somebody's address or the record's owner, and Clay doesn't show what it does with it. Check that it sends nothing |
+| `nobody, says the plan, and the plan's own words for it say that it may send` | Gate A: the step's name or type talks of sending, or two rows have its name. Open the plan and check what it does, or reject and ask for who gets it |
+| `nobody itself, says the plan` | Nothing to do. A loop, map or fork sends nothing by itself, and the steps in it have lines of their own |
 | `nobody: the plan says these only read or save in Clay` | Nothing to do. Build refuses a step it can see sending. At Gate B, `unchecked` marks one whose inside Clay doesn't show, such as a table function |
 
 ### Plan is `flawed`: "doesn't say who gets what this step sends or writes outside Clay"
@@ -2486,7 +2501,7 @@ plan.md "## Graph" doesn't say who gets what this step sends or writes outside C
 | Create the task | tool | — | <who gets it> |
 ```
 
-Every tool, agent and called workflow in a new plan has to say it. So does a loop, map, repeat or fork, for everything in it, and any step whose type says more than its kind, such as `conditional: email the big ones`. So does a step that others lead to but that has no row or no type of its own. Plan retries once with the rows to add. `goes to a rep with no "[GREENWARE] who gets this" step before it` means that the plan marks a `rep` and lacks [the steps that decide who the rep is](/cookbook/route-to-reps#where-the-list-goes-in).
+Every tool, agent and called workflow in a new plan has to say it. So does a loop, map, repeat or fork, for everything in it, and any step whose type says more than its kind, such as `conditional: email the big ones`. So does a step that others lead to but that has no row or no type of its own. Plan retries once with the rows to add. `has two rows for "…"` means that two steps share a name, so nobody can tell whose answer is whose. `sends or writes outside Clay, and its row says nobody` means that the step's name or type names an action that sends, such as `tool: send-email`. `goes to a rep with no "[GREENWARE] who gets this" step before it` means that the plan marks a `rep` and lacks [the steps that decide who the rep is](/cookbook/route-to-reps#where-the-list-goes-in).
 
 ### Build is `flawed`: "takes … from …. Pin … to $.send_to"
 
@@ -2526,7 +2541,7 @@ The rep list changed after Build, and the draft would still send to that person.
 - "still sends owner …'s work under an earlier name or address": you corrected only the name or the email.
 - "was built with a rep list that … has no record of": the list was deleted.
 
-Use the `gw reject … --to build` command shown: Build takes the current list, and Verify tests that draft.
+Use the command shown, `gw reject … --to build` at Gate B or `gw reopen … --gate B` when Publish stopped: Build takes the current list, and Verify tests that draft.
 
 ### Gate B: "audience changed since Plan" (or "which the plan doesn't name")
 

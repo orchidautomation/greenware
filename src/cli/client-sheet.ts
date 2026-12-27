@@ -259,6 +259,7 @@ function approvedLines(f: Factory, o: Extract<SheetOutcome, { kind: "approved" }
     ...(o.corrected.length ? ["", "Corrected:", ...changeLines(o.corrected, width)] : []),
     ...(o.moved.length ? ["", "Changed with it:", ...changeLines(o.moved, width)] : []),
     ...(o.same.length ? ["", ...o.same.flatMap((key) => wrap(sameSays(o.sheet, key), width))] : []),
+    ...(o.settled.length ? ["", ...o.settled.flatMap((x) => wrap(`${x}.`, width))] : []),
     ...playsLines(o.plays, width),
     ...(sheet.gaps.length ? ["", "Still not known:", ...gapLines(sheet.gaps, width)] : []),
     ...(openLine(sheet).length ? ["", ...openLine(sheet, [], width)] : []),

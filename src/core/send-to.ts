@@ -1,4 +1,5 @@
 import { type DraftFacts, draftRoutes, fixedField, isKnown, leavesClay, stepWrites } from "./draft-reach.ts";
+import { namesSend } from "../clay/action-reach.ts";
 import type { Factory } from "./factory.ts";
 import { nodeFacts, nodeReach } from "./golive.ts";
 import { type BuiltNode, builtNodes, SETTINGS_NODE } from "./open-settings.ts";
@@ -77,15 +78,41 @@ export function planned(dir: string): Map<string, Gets | null> | null {
   return nodes.some((n) => n.gets !== undefined) ? new Map(nodes.map((n) => [norm(n.name), readGets(n.gets ?? "")])) : null;
 }
 
+/** Words that say a step sends. "Ready to send?" and "save to the send queue" don't, and Clay's own Audiences is no send. */
+const SENDS = /(?<!\bto (?:the )?)\bsend(?:s|ing)?\b(?!\?| to (?:clay )?audiences)|\bnotif(?:y|ies)\b|\benroll?s?\b|\bposts? (?:\S+ ){0,3}(?:to|in)\b|\be-?mails? (?:the|each|every|them)\b|\bdms?\b/i;
+const WRITES = /\b(?:create|update|upsert|write|add|push|sync|assign|log)s?\b/i;
+const CRM = /\b(?:hubspot|salesforce|outreach|smartlead|crm)\b/i;
+/** Words that say code calls the web. */
+const WEB = /\b(?:https?|apis?|fetch(?:es)?|curl|webhooks?|endpoints?)\b/i;
+
+/**
+ * What a row's own words say of it, whatever its cell says. `sends`: it names an action, a method or a type that sends
+ * or writes outside Clay. `may`: only the step's name talks of sending. Words add doubt, and never take any away. A
+ * function known only by its id says nothing here: Build reads it in Clay.
+ */
+function tells(n: PlanGraphNode, edges: readonly GraphEdge[]): "sends" | "may" | null {
+  const type = n.type ?? "";
+  if (isWho(n.name)) return null;
+  if (REACHES.test(type) || SENDS.test(type) || (WRITES.test(type) && CRM.test(type)) || namesSend(type) || namesSend(n.name)) return "sends";
+  if (/webhook/i.test(type) && mayAct(n, edges)) return "sends";
+  return SENDS.test(n.name) && (mayAct(n, edges) || nodeKind(type) === "code") ? "may" : null;
+}
+
 /** What a plan declares of one of its steps (ORCHID-772). */
 export interface DeclaredSend {
   step: string;
   /**
-   * `nobody` is the only answer that says it stays inside Clay. The plan has to write it, for the step and, when the
-   * step is a loop, a map, a fork or a check, for every step after it: the table doesn't say where such a step ends.
-   * Null is "not declared", and the step may send. A type never answers for a step.
+   * - `recipient`, `system`: the plan says who or what gets something from it.
+   * - `nobody`: the plan says that nobody does, for the step and, when the step is a loop, a map or a fork, for every
+   *   step after it: the table doesn't say where such a step ends.
+   * - `flow`: a trigger, a check or plain code. It only decides or computes, and the steps after it answer for themselves.
+   * - `sends`: the plan says `nobody`, and the step names an action, a method or a type that sends. Plan refuses it.
+   * - null: not declared, and the step may send.
+   *
+   * These are the plan's words, and nothing here was checked. When every step is `nobody` or `flow`, a gate may say
+   * "The plan says nothing leaves Clay", and never that nothing does.
    */
-  declares: "recipient" | "system" | "nobody" | null;
+  declares: "recipient" | "system" | "nobody" | "flow" | "sends" | null;
   /** The step's own cell as read: which recipient or system, and the field that holds it. Null when it says none of them. */
   gets: Gets | null;
 }
@@ -93,20 +120,28 @@ export interface DeclaredSend {
 /** Types whose rows stand for themselves alone. Any other may hold the steps it leads to. */
 const ALONE = new Set(["trigger", "tool", "agent", "subworkflow", "waterfall", "code", "merge", "delay"]);
 
-/** What the plan declares of each of its steps: who gets what it sends, a system it writes to, nobody, or nothing. Empty when the plan has no graph. */
-export function declaredSends(dir: string): DeclaredSend[] {
-  const { nodes = [], edges = [] } = planGraph(dir)?.graph ?? {};
-  // A step named only under "Goes to" is a node too, with nothing said of it.
-  const nobody = (name: string) => nodes.every((n) => norm(n.name) !== name || readGets(n.gets ?? "")?.kind === "nobody");
+/** What the plan declares of each of its steps: who gets what it sends, a system it writes to, nobody, or nothing. `unknown` when the plan has no graph to read. */
+export function declaredSends(dir: string): DeclaredSend[] | "unknown" {
+  const graph = planGraph(dir)?.graph;
+  if (!graph) return "unknown";
+  const { nodes, edges } = graph;
+  // Only the first of two rows with one name is read, so neither says anything of the step.
+  const twice = new Set((graph.repeated ?? []).map(norm));
+  const flows = (n: PlanGraphNode) => !twice.has(norm(n.name)) && !mayAct(n, edges) && !tells(n, edges) && !(nodeKind(n.type) === "code" && WEB.test(n.name));
+  const quiet = (n: PlanGraphNode) => { const gets = readGets(n.gets ?? ""); return !twice.has(norm(n.name)) && (gets ? gets.kind === "nobody" && !tells(n, edges) : flows(n)); };
   const inside = (n: PlanGraphNode): boolean => {
     const names = new Set([norm(n.name)]);
     if (!ALONE.has(nodeKind(n.type) ?? "")) for (const name of names) for (const e of edges) if (norm(e.from) === name) names.add(norm(e.to));
-    return [...names].every(nobody);
+    return nodes.every((x) => !names.has(norm(x.name)) || quiet(x));
   };
-  return nodes.map((n) => {
-    const gets = readGets(n.gets ?? "");
-    return { step: n.name, declares: !gets ? null : gets.kind === "system" ? "system" : gets.kind !== "nobody" ? "recipient" : inside(n) ? "nobody" : null, gets };
-  });
+  const declares = (n: PlanGraphNode, gets: Gets | null): DeclaredSend["declares"] => {
+    if (twice.has(norm(n.name))) return null;
+    if (gets && gets.kind !== "nobody") return gets.kind === "system" ? "system" : "recipient";
+    if (gets && tells(n, edges) === "sends") return "sends";
+    return gets && inside(n) ? "nobody" : flows(n) ? "flow" : null;
+  };
+  // A step named only under "Goes to" is a node too, with nothing said of it.
+  return nodes.map((n) => { const gets = twice.has(norm(n.name)) ? null : readGets(n.gets ?? ""); return { step: n.name, declares: declares(n, gets), gets }; });
 }
 
 /** What a new plan must get right about who gets what. Run when Plan finishes, never on a plan already approved. */
@@ -117,9 +152,10 @@ export function planSendErrors(dir: string): string[] {
   const row = (n: PlanGraphNode) => `| ${n.name} | ${n.type ?? "<type>"} | ${graph.edges.filter((e) => e.from === n.name).map((e) => e.to).join(", ") || "—"} | <who gets it> |`;
   const missing = graph.nodes.filter((n) => mayAct(n, graph.edges) && !says(n));
   const errors = missing.length ? [`plan.md "## Graph" doesn't say who gets what ${missing.length === 1 ? "this step sends or writes" : "these steps send or write"} outside Clay. The table's header is \`${GETS_HEADER}\`. Write in the last cell ${FORMS}. Every step another step leads to needs a row; where nothing follows, "Goes to" is \`End\` or \`—\`:\n${missing.map(row).join("\n")}`] : [];
+  for (const name of graph.repeated ?? []) errors.push(`plan.md "## Graph" has two rows for "${name}", and only the first is read. Give each step one row, with every step it leads to in "Goes to", or a name of its own`);
   for (const n of graph.nodes) {
     const kind = says(n)?.kind;
-    if (kind === "nobody" && REACHES.test(n.type ?? "")) errors.push(`plan.md "## Graph": "${n.name}" is a ${n.type}, which always reaches somebody. Say who`);
+    if (kind === "nobody" && tells(n, graph.edges) === "sends") errors.push(`plan.md "## Graph": "${n.name}" (${n.type}) sends or writes outside Clay, and its row says \`nobody\`. Say who gets it, or name the step and its type for what it does`);
     else if (kind && kind !== "user" && kind !== "fixed" && isTask(n.type, null)) errors.push(`plan.md "## Graph": ${REP_TASK(n.name)}`);
     if (kind === "rep" && !mayAct(n, graph.edges)) errors.push(`plan.md "## Graph": "${n.name}" is a ${n.type} step, which sends nothing. Write \`rep\` on the step that sends`);
   }
@@ -169,8 +205,11 @@ export interface SendsOf {
 const REPLAN = "To change the plan, a person runs: ";
 /** How an error says that the plan may be what is wrong, with the whole command: a step's name is the agent's text, so it is quoted for a shell. */
 const replan = (d: SendsOf, step: string, words: string) => (d.ref ? `${REPLAN}gw reopen ${d.ref} --gate A --comment ${quoteArg(oneLine(`"${step}": ${words}`))}` : "Have the plan changed");
-/** The command that gets a play on when Build can't do what the plan says of a send, or null. */
-export const sendReplan = (ref: string, errors: readonly string[]): string | null => errors.flatMap((e) => { const at = e.lastIndexOf(`${REPLAN}gw reopen ${ref} --gate A `); return at < 0 ? [] : [e.slice(at + REPLAN.length)]; })[0] ?? null;
+/**
+ * The command that gets a play on when Build can't do what the plan says of a send, or null. The errors only say
+ * whether there is one: they hold the agent's own text, and no command is ever cut out of that.
+ */
+export const sendReplan = (ref: string, errors: readonly string[]): string | null => (errors.some((e) => e.includes(REPLAN)) ? `gw reopen ${ref} --gate A --comment "say who gets what each step sends"` : null);
 
 /** Every step of a draft that may act outside Clay, with who gets it and what it uses, and what is wrong with it. */
 export function draftSends(d: SendsOf): { sends: DraftSend[]; errors: string[] } {
@@ -308,6 +347,7 @@ function usesOf(d: SendsOf, nodes: readonly BuiltNode[], who: ReadonlySet<string
   const { calls, seen } = callsOf(n);
   const uses: string[] = [];
   const also: string[] = [];
+  const varies: string[] = [];
   let owner = false;
   let noOwner = false;
   let blind: DraftSend["blind"];
@@ -321,7 +361,12 @@ function usesOf(d: SendsOf, nodes: readonly BuiltNode[], who: ReadonlySet<string
     // Where neither Greenware nor the plan knows which field says who gets it, each of them may be it: all are shown. Of a step that reaches nobody, those that hold somebody.
     const shown = gets?.kind === "nobody" ? values.filter((v) => v.holds && v.holds !== "maybe") : named ? [named] : (to || task) && own.length ? own : values;
     uses.push(...shown.map(({ x, text }) => `${title(x)} = ${text}`));
-    if (named) also.push(...values.filter((v) => v !== named && v.holds && v.text !== named.text).map(({ x, text }) => `${title(x)} = ${text}`));
+    // The plan may name the wrong field, so nothing else that may say who gets it goes unsaid, nor anything that changes by row.
+    const rest = named ? values.filter((v) => v !== named && v.text !== named.text && fixedField(d.graph, n.raw, v.x.key) !== "") : [];
+    const other = rest.filter((v) => v.holds || SAYS_WHO.test(wordsOf(v.x.key)));
+    also.push(...other.map(({ x, text }) => `${title(x)} = ${text}`));
+    varies.push(...rest.filter((v) => !other.includes(v) && (v.x.pins.length || v.text === UNREADABLE)).map(({ x, text }) => `${title(x)} = ${text}`));
+    if (named && !SAYS_WHO.test(wordsOf(named.x.key)) && gets?.kind !== "system" && rest.some((v) => SAYS_WHO.test(wordsOf(v.x.key)))) blind ??= "field";
     owner ||= named ? named.owner : values.some((x) => x.owner);
     noOwner ||= !!to && !field && MAKES.test(c.action);
     if (task) continue;
@@ -331,8 +376,12 @@ function usesOf(d: SendsOf, nodes: readonly BuiltNode[], who: ReadonlySet<string
   const user = userOf(n);
   if (user) uses.push(`the Clay user ${user}`);
   if (task && user ? gets?.kind === "fixed" && !gets.says.split(/[\s,;()]+/).includes(user) : task && !uses.length) blind = user ? "user" : "who";
-  return { uses: [...new Set(uses)], ...(also.length ? { also: [...new Set(also)] } : {}), ...(owner ? { owner: true as const } : {}), ...(noOwner ? { noOwner: true as const } : {}), ...(task ? { task: true as const } : {}), ...(blind ? { blind } : {}) };
+  return { uses: [...new Set(uses)], ...(also.length ? { also: [...new Set(also)] } : {}), ...(varies.length ? { varies: [...new Set(varies)] } : {}), ...(owner ? { owner: true as const } : {}), ...(noOwner ? { noOwner: true as const } : {}), ...(task ? { task: true as const } : {}), ...(blind ? { blind } : {}) };
 }
+const UNREADABLE = "a value Greenware can't read";
+const wordsOf = (key: string) => key.split("|").at(-1)!.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join(" ");
+/** Fields whose name says who gets it: `to`, `cc`, `owner_id`, `channel`. Used only to warn; a sender or a reply address isn't one. */
+const SAYS_WHO = /^(?!(?:reply|from|sender)\b)(?:.* )?(?:to|cc|bcc|recipients?|e?mails?|owners?|assignees?|assigned|channels?|users?|members?|phones?|persons?|contacts?)(?: (?:ids?|e?mails?|address(?:es)?|numbers?|list|key))*$/;
 const title = (x: Field) => `\`${x.key.split("|").at(-1)}\``;
 
 /** Every text in a value. */
@@ -367,6 +416,7 @@ const NOT_SHOWN = "a fixed value, not shown";
 function fixedText(key: string, value: unknown, whole: boolean | "short"): string {
   const all = texts(value);
   const line = (typeof value === "string" ? value : typeof value === "object" ? JSON.stringify(value) : String(value)).replace(/\s+/g, " ").trim();
+  if (/^method$/i.test(key) && /^(?:get|head|post|put|patch|delete)$/i.test(line)) return line;
   if (forSecret(key) || holdsSecret([`${key.split("|").at(-1)}: ${line}`])) return NOT_SHOWN;
   if (whole === true || (whole && line.length <= 200)) return line;
   const addresses = all.flatMap(addressesIn);
@@ -402,7 +452,7 @@ function valueOf(d: SendsOf, nodes: readonly BuiltNode[], who: ReadonlySet<strin
     return { text: inIt.length ? `${text} with ${inIt.length > 1 ? `${inIt.slice(0, -1).join(", ")} and ${inIt.at(-1)}` : inIt[0]} in it` : text, owner, ...(people ?? (addresses.length ? "address" : null) ? { holds: people ?? ("address" as const) } : {}) };
   }
   const fixed = typeof x.value === "string" ? x.value : fixedField(d.graph, n.raw, x.key);
-  if (fixed === undefined || fixed === "") return { text: "a value Greenware can't read", owner };
+  if (fixed === undefined || fixed === "") return { text: UNREADABLE, owner };
   return { text: fixedText(x.key, fixed, whole), owner, ...(!forSecret(x.key) && texts(fixed).some((y) => addressesIn(y).length) ? { holds: "address" as const } : {}) };
 }
 
@@ -499,7 +549,7 @@ function opensForSomeone(gate: BuiltNode, e: { rule?: string; isDefault: boolean
 export interface SendLine { text: string; tone?: "warn" | "heading" }
 
 /** What is known of a step that acts outside Clay: what the plan says of it, and once it is built what it uses. */
-type Known = Pick<DraftSend, "step" | "says" | "task"> & { /** The field the plan names, at Gate A. */ field?: string; built?: DraftSend };
+type Known = Pick<DraftSend, "step" | "says" | "task"> & { /** The field the plan names, at Gate A. */ field?: string; /** Why "nobody" doesn't settle it: the step's own words, or a step after it. */ but?: "sends" | "after"; built?: DraftSend };
 
 /** Each step that acts outside Clay once the play is live, with who gets it: as planned at Gate A, and as built at Gate B. */
 export function sendLines(f: Factory, play: PlayRef, gate: "A" | "B"): SendLine[] {
@@ -510,10 +560,13 @@ export function sendLines(f: Factory, play: PlayRef, gate: "A" | "B"): SendLine[
 
 function plannedSends(dir: string): Known[] {
   const graph = planGraph(dir)?.graph;
+  const all = declaredSends(dir);
+  const settled = new Set(all === "unknown" ? [] : all.filter((x) => x.declares === "nobody" || x.declares === "flow").map((x) => x.step));
+  const but = (n: PlanGraphNode) => (settled.has(n.name) ? {} : { but: tells(n, graph!.edges) || graph!.repeated?.length ? ("sends" as const) : ("after" as const) });
   // Whatever a row is typed, it is shown when it names somebody.
   return (graph?.nodes ?? []).flatMap((n) => {
     const says = readGets(n.gets ?? "");
-    return (says && says.kind !== "nobody") || mayAct(n, graph!.edges) ? [{ step: n.name, says: says?.says ?? null, ...(says?.field ? { field: says.field } : {}), ...(says && isTask(n.type, says.says) ? { task: true as const } : {}) }] : [];
+    return (says && says.kind !== "nobody") || mayAct(n, graph!.edges) ? [{ step: n.name, says: says?.says ?? null, ...(says?.field ? { field: says.field } : {}), ...(says?.kind === "nobody" ? but(n) : {}), ...(says && isTask(n.type, says.says) ? { task: true as const } : {}) }] : [];
   });
 }
 
@@ -525,7 +578,7 @@ function builtSends(snap: ReturnType<typeof snapshotOf>): Known[] {
 
 /** The one place that says who gets what, for both gates. Steps nobody gets anything from, as far as anyone can tell, share a line. */
 export function linesOf(known: readonly Known[]): SendLine[] {
-  const silent = known.filter((x) => x.says && readGets(x.says)?.kind === "nobody" && !x.built?.uses.length);
+  const silent = known.filter((x) => x.says && readGets(x.says)?.kind === "nobody" && !x.but && !x.built?.uses.length);
   const [these, only] = silent.length === 1 ? ["this", "reads or saves"] : ["these", "read or save"];
   return [
     ...known.filter((x) => !silent.includes(x)).map(lineOf),
@@ -539,7 +592,9 @@ const BLIND = {
   user: "Greenware can't tell whether that is the person the plan names.",
 };
 
-function lineOf({ step, says, field, task, built }: Known): SendLine {
+function lineOf({ step, says, field, task, but, built }: Known): SendLine {
+  if (but === "after") return { text: `${step} → nobody itself, says the plan. The steps after it are listed on their own.` };
+  if (but) return { text: `${step} → nobody, says the plan, and the plan's own words for it say that it may send. Check what it does.`, tone: "warn" };
   const gets = says ? readGets(says) : null;
   const changes = task && gets && gets.kind !== "fixed";
   const to = !says ? (built ? "" : "may send or write") : changes ? "a Clay user, not checked against your rep list" : gets?.kind === "nobody" ? "nobody, says the plan" : `${says}${field ? ` (in \`${field}\`)` : ""}${gets?.kind === "rep" && !built ? ", as the client's rep list says, or nobody" : ""}`;
@@ -551,7 +606,9 @@ function lineOf({ step, says, field, task, built }: Known): SendLine {
     ...(built?.owner && says && !changes ? ["Not checked against your rep list."] : []),
     ...(built?.also ? [`It also holds ${built.also.join(", ")}: check whether they get it too.`] : []),
   ];
+  // Said without a warning: a subject or a body that changes by row is what most messages have.
+  const varies = built?.varies ? [`Also changes by row: ${built.varies.join(", ")}.`] : [];
   const uses = [...(built?.uses ?? []), ...(built?.noOwner && !gets?.byDefault ? ["no owner, so it goes to whoever connected Salesforce"] : [])];
   const text = `${step} → ${[to, ...uses].filter(Boolean).join(", ")}`;
-  return { text: warnings.length || uses.length ? [`${text}.`, ...warnings].join(" ") : text, ...(warnings.length || changes || gets?.byDefault || built?.noOwner ? { tone: "warn" as const } : {}) };
+  return { text: warnings.length || uses.length ? [`${text}.`, ...warnings, ...varies].join(" ") : text, ...(warnings.length || changes || gets?.byDefault || built?.noOwner ? { tone: "warn" as const } : {}) };
 }

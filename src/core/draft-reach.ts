@@ -63,6 +63,8 @@ export interface WriteStep {
   kind: WriteKind;
   /** The function, agent or web address a person may declare read-only, when that would settle it. */
   declare?: string;
+  /** The command that says so. */
+  say?: string;
   /** It counts only because a read in Clay failed just now, so the same question may have another answer in a moment. */
   failed?: true;
   /** What does it, in a few words, for a line with more on it than anyone would read in full: its own name, then where it is. */
@@ -282,7 +284,8 @@ function unproven(calls: string, hides: string, id: string, facts: DraftFacts, s
   const said = { bare: `${calls}${hides}`, kind: "unproven" as const, what: id };
   if (!settles) return [{ ...said, why: `${calls}${hides}, so it counts as a write` }];
   const ended = whyEnded(facts.readOnly, id, facts.play);
-  return [{ ...said, why: `${calls}${hides}, so it counts as a write. ${ended ? `${ended}. ` : ""}If it only reads, say so with ${readOnlyCommand(facts.client, id, shown.whole ? undefined : facts.play)}`, declare: id }];
+  const say = readOnlyCommand(facts.client, id, shown.whole ? undefined : facts.play);
+  return [{ ...said, why: `${calls}${hides}, so it counts as a write. ${ended ? `${ended}. ` : ""}If it only reads, say so with ${say}`, declare: id, say }];
 }
 const cantTell = (many: number) => `Greenware can't tell what ${many === 1 ? "that does" : "those do"}`;
 

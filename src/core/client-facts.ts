@@ -103,9 +103,10 @@ export interface ClientPart {
    * exactly as it was on the page the person approved: a part saves nothing that isn't in it, and saves it from the data
    * the section was made from (`MADE_FROM`). A part whose section has none is handed the yes only while its section still
    * has the hash that was shown. `preview`: nothing of the client's is saved, this is the copy a person is shown first, and
-   * it has no Clay login. What Clay says now is then what the page read (`shown`); only the yes itself asks Clay again. Returns the plays it means something for, to tell once it is saved.
+   * it has no Clay login. What Clay says now is then what the page read (`shown`); only the yes itself asks Clay again. Returns the plays it means
+   * something for, and what Clay says otherwise that it settled, to tell once it is saved.
    */
-  accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string, shown?: SheetSection, preview?: boolean): { plays: readonly AffectedPlay[] } | void;
+  accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string, shown?: SheetSection, preview?: boolean): { plays: readonly AffectedPlay[]; settled?: readonly string[] } | void;
   /**
    * What these corrections would save, when the words alone don't say it (a count Clay has to make, a name that was
    * guessed at). Null when they do. The sheet shows it and takes the yes afterwards. It saves nothing a play reads, may

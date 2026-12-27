@@ -584,7 +584,7 @@ The client's sales reps: CRM owner ID, name, work email, whether they left and w
 
 The first run reads who owns the client's won and open deals, and who they are: from the deals' own owner name and email fields, and from Clay's users who are linked to the CRM's. A field that may be about somebody else, such as `Previous Owner Name` or `Account Owner Email`, isn't read. The reads are free and change nothing. `--refresh` reads them again.
 
-- `--accept` saves every name and email Clay gave, as active. A `*` marks someone Clay doesn't show as an active user, so check that they still work there. `--expect` takes the hash printed with the names, so a yes counts only for what you saw: without it, or when Clay has said something else since, nothing is saved and the names are shown. Someone Clay has no name for, or whose name there says they left, stays unconfirmed.
+- `--accept` saves every name and email Clay gave, as active. `held *` under `NOW` marks someone Clay doesn't show as an active user, and a line below the table names each of them. Check that they still work there: `--accept` would give them the work. `--expect` takes the hash printed with the names, so a yes counts only for what you saw: without it, or when Clay has said something else since, nothing is saved and the names are shown. Someone Clay has no name for, or whose name there says they left, stays unconfirmed.
 - `--rep` adds or corrects one, and can be repeated: `005… = Riley Novak, riley@acme.example, active`, or `005… = left, Riley Novak takes over`, or `005… = left, nobody takes over` when nobody does yet. Whoever takes over must be on the list and active. If any entry can't be used, or holds a password, key or login, nothing is saved.
 
 Words that don't say all of it save nothing. The command shows what saving them would mean, with the command that saves exactly that:
@@ -613,17 +613,17 @@ When the deals, or the deals and Clay's users, name different people for one own
 ! Clay names 2 people for owner 005SIM000000001AAA: Riley Novak, riley@acme.example (9 won deals); Pat Osei, pat@acme.example (1 open deal). What they own is held until you say who it is.
 ```
 
-A rep you confirmed earlier whom Clay now calls someone else is shown as `Changed`. The person on your list keeps getting the work until you choose. Write the same rep again to keep them, and that difference isn't shown again.
+A rep you confirmed earlier whom Clay now calls someone else is shown as `Changed`. The person on your list keeps getting the work until you choose. Write the same rep again to keep them. The save prints each difference it settles, and asks again only when more in Clay says so: Clay's own users as well as the deals, or most of the deals instead of a few. It settles only what the command had already shown you: with `--refresh`, a difference that first turns up in the same run is shown and still asked.
 
 After a save, the command lists every play the new list means something for:
 
 ```text
 Plays that hand work to these reps:
-- acme/lookalikes is published, and still sends to the earlier rep until it's updated. On the new list, what owner 005SIM000000001AAA has goes to Pat Osei instead of Riley Novak: gw idea acme "change acme/lookalikes: use the current rep list"
+- acme/lookalikes is published, and still sends to the earlier rep. On the new list, what owner 005SIM000000001AAA has goes to Pat Osei instead of Riley Novak. acme/lookalikes keeps sending until you unpublish it in Clay. To use the new list, this starts a new play, which builds a second workflow, uses credits and needs both approvals: gw idea acme "change acme/lookalikes: use the current rep list"
 - acme/winbacks will be built with the new one
 ```
 
-The list is `clients/<id>/reps/`, signed and kept out of git. `--json`: `{command, client, saved, problems, plays, reps, changed, unconfirmed, dealsReadAt, dealsWithoutOwner}`. Each entry of `reps` has `receives` (the owner ID that gets their work, or null) and `held` (why nobody does, or null). Each entry of `plays` has `play`, `state` (`published`, `built`, `building` or `waiting`), `sendsToEarlier`, `says` and `command`. `changed` lists the confirmed reps Clay now calls someone else, and `says` on an entry of `unconfirmed` is everything Clay says of that owner.
+The list is `clients/<id>/reps/`, signed and kept out of git. `--json`: `{command, client, saved, problems, settled, plays, reps, changed, unconfirmed, dealsReadAt, dealsWithoutOwner}`. Each entry of `reps` has `receives` (the owner ID that gets their work, or null) and `held` (why nobody does, or null). Each entry of `plays` has `play`, `state` (`published`, `unknown` when Publish hasn't shown whether it went through, `built`, `building` or `waiting`), `sendsToEarlier`, `says` and `command`. `changed` lists the confirmed reps Clay now calls someone else, and `says` on an entry of `unconfirmed` is everything Clay says of that owner.
 
 ### gw client resolve-call
 
@@ -929,7 +929,7 @@ Gate A checks every holdout's named file under the client's `gold/` before creat
 
 Gate B for a workflow also prints how many client standards apply to the plan. When zero client standards apply (either `standards.json` is empty or none apply), publishing requires `--ack-no-standards` from a person at the terminal, recorded in the signed decision.
 
-Gate B for a workflow also checks the client's other published workflows. Any that share this play's name, trigger source or source audience would stay live next to it (a new play never replaces one, and Greenware cannot unpublish), so approval is refused until you unpublish them in Clay or name each one with `--ack-live <wf_ID>`. A live workflow whose play can't be compared, because its `state.json`, `prereqs.json` or `plan.md` is damaged or missing, needs the same; where the damage hides which workflow it is, name the play (`--ack-live <client>/<play>`). The acknowledgement is recorded in the signed decision and `ops.md` lists it as "still live; unpublish in Clay". Publish checks again just before it publishes: a workflow that went live after the approval sends the play back to Gate B with nothing published. One client's workflows publish one at a time.
+Gate B for a workflow also checks the client's other published workflows. Any that share this play's name, trigger source or source audience, or that its idea says it changes (`change <client>/<play>: …`), would stay live next to it (a new play never replaces one, and Greenware cannot unpublish), so approval is refused until you unpublish them in Clay or name each one with `--ack-live <wf_ID>`. A live workflow whose play can't be compared, because its `state.json`, `prereqs.json` or `plan.md` is damaged or missing, needs the same; where the damage hides which workflow it is, name the play (`--ack-live <client>/<play>`). The acknowledgement is recorded in the signed decision and `ops.md` lists it as "still live; unpublish in Clay". Publish checks again just before it publishes: a workflow that went live after the approval sends the play back to Gate B with nothing published. One client's workflows publish one at a time.
 
 Both gates also list the client's [other plays](/guides/running-plays#other-plays-that-could-reach-the-same-people), unfinished, paused or live, with the source audience, destination or records they share. That list refuses nothing.
 
