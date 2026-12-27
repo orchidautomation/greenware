@@ -7,7 +7,9 @@ import * as fs from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { loadApproval } from "../src/core/gates.ts";
+import { signRecord } from "../src/core/integrity.ts";
 import { damagedPlays, listInbox } from "../src/core/inbox.ts";
+import { loadSetup } from "../src/core/setup.ts";
 import type { Machine } from "../src/core/notice-channels.ts";
 import { notifyWaiting } from "../src/core/notices.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
@@ -168,6 +170,76 @@ describe("the way out: what gw doctor says to do about the ledger works, and the
       expect(fs.readFileSync(ledger(), "utf8")).toStartWith(SPENT);
     });
   }
+});
+
+test("a setup.json that is cut short, edited, another play's, or holds a to-do of the wrong type: every list shows the other plays and names this play and file (ORCHID-787)", async () => {
+  t = await factoryAtGateA();
+  decideGate(t.f, P, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
+  // Waiting for a person, so that the inbox lists it.
+  savePlay(t.f, { ...createPlay(t.f, "acme", "the healthy play", { id: "fine" }), status: "blocked", statusMessage: "stopped" });
+  const file = join(playDir(t.f, P), "setup.json");
+  const whole = fs.readFileSync(file, "utf8");
+  const { mac: _, ...record } = JSON.parse(whole);
+  const external = [{ key: "signal.x", what: "a signal", neededBy: "launch", status: "done", value: 7 }];
+  const damages = [
+    { text: whole.slice(0, 200), says: "setup.json isn't valid JSON" },
+    { text: JSON.stringify(signRecord(t.f.root, { ...record, external })), says: "setup.json isn't a setup record this version of gw reads (external.0.value: " },
+    { text: JSON.stringify(signRecord(t.f.root, { ...record, play: "acme/other" })), says: "setup.json is another play's record (acme/other)" },
+    { text: JSON.stringify({ ...JSON.parse(whole), appliedAt: "2026-01-01" }), says: "setup.json failed signature verification (edited by hand?)" },
+  ];
+  const flat = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "").replace(/\s+/g, " ");
+  for (const { text, says } of damages) {
+    fs.writeFileSync(file, text);
+    // Still in flight, then retired: `gw show` reads the file of a play no list calls damaged any more.
+    savePlay(t.f, { ...loadPlay(t.f, P), stage: "build", status: "blocked", statusMessage: "stopped" });
+    for (const command of ["status", "inbox", "recheck"]) {
+      const { all } = gw(command);
+      expect({ command, all: flat(all) }).toEqual({ command, all: expect.stringContaining(`plays/acme/p-01/${says.slice(0, 30)}`) });
+      expect(all).not.toMatch(/internal error|"code":|invalid external/);
+      if (command !== "recheck") expect(all).toContain("acme/fine");
+    }
+    expect(damagedPlays(t.f)).toMatchObject([{ client: "acme", id: "p-01", file: "plays/acme/p-01/setup.json" }]);
+    expect(flat(gw("doctor").all)).toContain(`restore plays/acme/p-01/setup.json from git${says.includes("signature") ? " or undo the edit" : ""}, then run gw doctor again`);
+    const status = JSON.parse(gw("status", "--json").out);
+    expect(JSON.stringify(status)).toContain("fine");
+    const board = JSON.stringify(loadBoard(t.f));
+    expect(board).toContain("fine");
+    expect(board).toContain("plays/acme/p-01/setup.json");
+    // The engine reads an edited one as none, so once retired nothing about it stands in the way of the play's page.
+    for (const status of says.includes("signature") ? (["blocked"] as const) : (["blocked", "retired"] as const)) {
+      savePlay(t.f, { ...loadPlay(t.f, P), status });
+      const show = gw("show", "acme/p-01");
+      expect({ status, code: show.code, out: flat(show.out) }).toEqual({ status, code: 0, out: expect.stringContaining(`plays/acme/p-01/${says}`) });
+      expect(show.out).toContain("next: gw doctor");
+    }
+    if (!says.includes("signature")) continue;
+    // Finished, no run stops on it: its page is whole, and one line says the file isn't counted.
+    savePlay(t.f, { ...loadPlay(t.f, P), stage: "document", status: "done", statusMessage: undefined });
+    const show = gw("show", "acme/p-01");
+    expect({ code: show.code, out: flat(show.out) }).toEqual({ code: 0, out: expect.stringContaining(`${says}, so gw ignores it and the to-dos recorded in it: restore it from git or undo the edit.`) });
+    expect(show.out).toContain("credits");
+  }
+});
+
+test("setup.json says which play Gate A wrote it for: another play's never opens a gate, and a record from before that still reads (ORCHID-787)", async () => {
+  t = await factoryAtGateA();
+  const file = join(playDir(t.f, P), "setup.json");
+  decideGate(t.f, P, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
+  const { mac: _, play, ...older } = JSON.parse(fs.readFileSync(file, "utf8"));
+  expect(play).toBe("acme/p-01");
+  const put = (record: object) => fs.writeFileSync(file, JSON.stringify(signRecord(t.f.root, record as Record<string, unknown>)));
+  put(older);
+  expect(damagedPlays(t.f)).toEqual([]);
+  expect(loadSetup(t.f, P)).toMatchObject({ fields: older.fields, audiences: older.audiences });
+  put({ ...older, play: "acme/other" });
+  const says = "plays/acme/p-01/setup.json is another play's record (acme/other), so gw can't know any more which signals acme/p-01 already has in Clay";
+  expect(() => loadSetup(t.f, P)).toThrow(says);
+  // Build doesn't start on it, and says which file.
+  const stopped = await advance(t.f, P, { runner: new ScriptedRunner("lookalikes") });
+  expect(stopped).toMatchObject({ stage: "build", status: "blocked", statusMessage: expect.stringContaining("setup.json is another play's record (acme/other)") });
+  // Back at Gate A, where approving would write it anew from the other play's.
+  savePlay(t.f, { ...loadPlay(t.f, P), stage: "gate_a", status: "gate" });
+  expect(() => decideGate(t.f, P, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" })).toThrow(says);
 });
 
 test("Herdr's gates popup reviews no damaged play, and in that play's own tab says why", async () => {
