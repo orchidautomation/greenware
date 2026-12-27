@@ -15,7 +15,7 @@ import { FIX_DOES, printDoctor } from "../src/cli/doctor.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { inFlightReplans, planNeverLive } from "../src/core/gate-replan.ts";
-import { decideGate, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { loadApproval, reopenGate } from "../src/core/gates.ts";
 import { nextStep, waysNamed } from "../src/core/next.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -24,7 +24,9 @@ import { publishStop, recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { StageContext } from "../src/runner/types.ts";
 import { loadBoard } from "../src/tui/model.ts";
-import { approveShown, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import type { PlayWait } from "../src/core/schemas.ts";
+import { holdWait } from "../src/core/wait-out.ts";
+import { approveShown, decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 import { olderPlan } from "./settings-play.ts";
 
 setDefaultTimeout(60_000);
@@ -174,6 +176,33 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", noValue: true });
     expect(nowLines(t.f, now())[0]!.text).toBe("Publish is next. Nothing needed from you.");
     expect(listInbox(t.f)).toEqual([]);
+  });
+
+  test("while it waits out a Clay failure at Publish, the open to-do is the next step, and what goes on by itself is beside it", async () => {
+    await approvedWith(channel);
+    const wait = (over: Partial<PlayWait>) => savePlay(t.f, { ...now(), status: over.kind === "login" ? "blocked" : "ready", statusMessage: "Clay didn't answer; Publish tries again at 10:00", wait: { kind: "network", source: "clay", stage: "publish", since: new Date().toISOString(), until: new Date(Date.now() + 3_600_000).toISOString(), tries: 1, waitedMs: 60_000, runs: 0, checks: 0, paid: 0, ...over } });
+    for (const [held, goesOn] of [[false, "gw run acme/old --detach"], [true, "gw wait acme/old"]] as const) {
+      wait({});
+      if (held) holdWait(t.f, now());
+      const next = nextStep(t.f, now());
+      expect(next).toMatchObject({ action: "record_todo", command: "gw todo done acme/old slack.channel", needsHuman: true });
+      expect(next.reason).toContain("slack.channel (Create the Slack channel the summary goes to");
+      expect(next.reason).toContain("The play also waits by itself: Clay didn't answer; Publish tries again at 10:00");
+      expect(next.alternatives!.map((a) => a.command)).toEqual([goesOn, WITHOUT]);
+      expect(nowLines(t.f, now()).map((l) => l.text).join("\n")).toContain("next: gw todo done acme/old slack.channel");
+      expect(listInbox(t.f)).toMatchObject([{ kind: "waiting", next: "gw todo done acme/old slack.channel" }]);
+    }
+    // A login comes first, with the to-do named beside it.
+    wait({ kind: "login" });
+    const login = nextStep(t.f, now());
+    expect([login.command, login.alternatives!.map((a) => a.command)]).toEqual(["gw client login acme", ["gw todo done acme/old slack.channel", "gw retry acme/old"]]);
+    expect(login.reason).toContain("slack.channel (Create the Slack channel the summary goes to");
+    // Recorded during the wait, nothing more is asked, and what goes on publishes.
+    wait({});
+    recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", noValue: true });
+    expect(nextStep(t.f, now()).command).toBe("gw run acme/old --detach");
+    await go();
+    expect([now().status, published()]).toEqual(["done", 1]);
   });
 
   test("a play that waits at Publish goes back to Gate B before it has run, and never under a run that has begun", async () => {

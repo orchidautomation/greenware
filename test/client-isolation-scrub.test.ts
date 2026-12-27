@@ -4,13 +4,12 @@ import { join } from "node:path";
 import { factoryBlueprintsDir, PACKAGE_BLUEPRINTS_DIR, resolveBlueprints, snapshotBlueprints } from "../src/core/blueprints.ts";
 import { advance } from "../src/core/engine.ts";
 import { addClient, loadClient, saveClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
 import { answerValues, describeChoices, describeLeak, draftBlueprint, draftLeaks, draftRules, EXAMPLES_LINE, leakLines, leftoverNames, saveDraft, Scrubber, type ScrubTerms, scrubTerms, shortBrands } from "../src/core/promote.ts";
 import { answerChoices, isPlace } from "../src/core/promote-choices.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-767: what one client's play may never carry into a blueprint every client's plays read. Every name, number
 // and token here is made up; tokens are joined from parts so secret scanners don't take them for real ones.

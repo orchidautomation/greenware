@@ -210,21 +210,21 @@ test("a text value put into a query is said at Gate A until a code step escapes 
   };
   const by = (name: string) => `SELECT Id FROM Account WHERE Website LIKE '%{{${name}}}%' LIMIT 50`;
   const escapes = (name: string) => `Code: Escape for the query; inputs: \`$.x\`; escapes a backslash and an apostrophe; outputs: \`$.${name}\``;
-  for (const name of ["company", "domain", "x", "customer_id"]) expect(values(by(name), "skipped when empty")).toContain(`nothing says {{${name}}} (Find accounts) is escaped`);
-  for (const placeholder of ["${x}", "{x}", "<x>", "$.fields.x", "%(x)s"]) expect([placeholder, values(by("x").replace("{{x}}", placeholder))]).toEqual([placeholder, expect.stringContaining("nothing says {{x}} (Find accounts) is escaped")]);
+  for (const name of ["company", "domain", "x", "customer_id"]) expect(values(by(name), "skipped when empty")).toContain(`the steps under "## Primitives" in plan.md, the only place Greenware looks, don't say in words it recognises that {{${name}}} (Find accounts) is escaped`);
+  for (const placeholder of ["${x}", "{x}", "<x>", "$.fields.x", "%(x)s"]) expect([placeholder, values(by("x").replace("{{x}}", placeholder))]).toEqual([placeholder, expect.stringContaining("don't say in words it recognises that {{x}} (Find accounts) is escaped")]);
   expect(values(by("company_soql"), "skipped when empty", escapes("company_soql"))).toBe("");
   // A name proves nothing alone, nor does a step that escapes another value or says it doesn't.
   for (const other of ["Code: Rank; outputs: `$.y`", escapes("site_soql"), escapes("company_soql").replace("escapes", "does not escape")]) expect(values(by("company_soql"), "skipped when empty", other)).toContain("{{company_soql}}");
   // One value used by two steps is named once, with both.
   const twice = values(by("company"), "", lookup(by("company"), "", "Find leads"));
-  expect(twice).toContain("nothing says {{company}} (Find accounts, Find leads) is escaped");
+  expect(twice).toContain("don't say in words it recognises that {{company}} (Find accounts, Find leads) is escaped");
   expect(twice).toContain("what happens when {{company}} (Find accounts, Find leads) is empty");
   // An ID is no text, and a value inside a subquery is one too.
   expect(values("SELECT Id FROM Task WHERE WhatId = '{{account}}'", "skipped when empty")).toBe("");
   expect(values("SELECT Id, (SELECT Id FROM Contacts WHERE LastName = '{{who}}') FROM Account WHERE Id IN (SELECT AccountId FROM Contact WHERE Email = '{{mail}}')", "skipped when empty")).toMatch(/\{\{who\}\}.*\{\{mail\}\}/);
   // What an empty value does is a line as well, never an error.
   const blank = (more: string, ...others: string[]) => values(by("domain_soql"), more, escapes("domain_soql"), ...others);
-  expect(blank("")).toContain("nothing says what happens when {{domain_soql}} (Find accounts) is empty");
+  expect(blank("")).toContain('the steps under "## Primitives" in plan.md, the only place Greenware looks, don\'t say in words it recognises what happens when {{domain_soql}} (Find accounts) is empty. The plan may say it elsewhere or in other words');
   for (const more of ["runs only when it has a value", "runs only after Pick the account finds exactly one", "skipped if there is none"]) expect([more, blank(more)]).toEqual([more, ""]);
   expect(blank("", "Code: Clean the domain; outputs: `$.domain`; a blank domain is held; its `$.domain_soql` goes on")).toBe("");
   expect(blank("", "Code: Read `$.domain_soql`; the score starts as null")).toContain("is empty");

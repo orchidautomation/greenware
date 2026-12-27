@@ -63,7 +63,8 @@ import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, re
 import { personsWords } from "./open-decisions.ts";
 import { previewAudienceChanges } from "./gate-asks.ts";
 import { riskErrors } from "./plan-risks.ts";
-import { isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, listedAfterGateA, notCheckedLine, loadApproval, ENGINE, replanByItself, voidGateB } from "./gates.ts";
+import { readyFlag } from "./ready-reason.ts";
+import { acceptanceIds, isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, listedAfterGateA, notCheckedLine, loadApproval, ENGINE, replanByItself, voidGateB } from "./gates.ts";
 import { clayList, LOOP_FROM, writeList } from "./fix-list.ts";
 import { capReasons, changedSinceRefused, type DraftRefusal, earlierPublishes, GO_LIVE_REFUSED, refusedDraft, reopenForDraft, SAME_REFUSAL, sameReason } from "./publish-refusal.ts";
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
@@ -786,8 +787,8 @@ export function gateBMessage(f: Factory, play: PlayState): string {
   ].filter(Boolean).join("");
   const std = play.deliverable === "workflow" ? gateBStandards(f, play) : null;
   const required = [
-    coverage.requiresAcceptance && '--accept-unverified "<reason>"',
-    coverage.requiresFailedAcceptance && '--accept-failed "<reason>"',
+    coverage.requiresAcceptance && readyFlag("--accept-unverified", acceptanceIds(coverage)).trim(),
+    coverage.requiresFailedAcceptance && readyFlag("--accept-failed", coverage.failedIds).trim(),
     std?.requiresAck && "--ack-no-standards (no client standards apply)",
   ].filter(Boolean).join(" and ");
   const target = buildsFunction(play.deliverable) ? `group ${snap?.functionTarget?.groupId ?? "?"} of ${snap?.workflowId ?? "the draft"} as a function${play.deliverable === "routine" ? " and registering it as a routine" : ""}` : (snap?.workflowId ?? "the workflow");

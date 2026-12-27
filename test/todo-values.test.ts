@@ -11,7 +11,7 @@ import { checkClient } from "../src/core/check.ts";
 import { noteDraftValues, seenInDraft } from "../src/core/draft-values.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { inFlightReplans } from "../src/core/gate-replan.ts";
-import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { reopenGate } from "../src/core/gates.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { nextStep } from "../src/core/next.ts";
 import { gateBNeeds, owedLines, owedTodos } from "../src/core/owed.ts";
@@ -20,7 +20,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { draftLacks, loadSetup, recordPersonTodoDone } from "../src/core/setup.ts";
 import { bringsOf } from "../src/core/todo-values.ts";
 import type { StageContext } from "../src/runner/types.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 import { buildValues, json, olderPlan, runner, save, scripted, type Stage } from "./settings-play.ts";
 
 setDefaultTimeout(90_000);

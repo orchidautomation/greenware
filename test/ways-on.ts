@@ -12,7 +12,7 @@ import { clayx } from "../src/clay/clayx.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { advance } from "../src/core/engine.ts";
 import { type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
-import { decideGate, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { inFlightReplans } from "../src/core/gate-replan.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { acquireLease } from "../src/core/lease.ts";
@@ -22,7 +22,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { loadSetup, missingValues, recordPersonTodoDone } from "../src/core/setup.ts";
 import { nowLines } from "../src/tui/now.ts";
-import { decideShown, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, tempFactory } from "./helpers.ts";
 import { EXTRA, json, type Kind, olderPlan, OWNER, runner, save, stages, TODO } from "./settings-play.ts";
 
 export const ref: PlayRef = { client: "acme", id: "p" };
