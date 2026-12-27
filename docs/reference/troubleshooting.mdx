@@ -1753,13 +1753,13 @@ At Gate A, every row would be held or dropped until the thing named is done. For
 
 When the owners couldn't be read, run `gw client reps <client> --refresh`. It shows owners nobody has confirmed.
 
-At Gate B, every check can pass while every row was held. So Gate B always says who the tested rows go to, and why the others are held:
+At Gate B, every check can pass while every row was held. So Gate B always says who the tested rows go to, and what happened to the others:
 
 ```txt
-Who gets the 3 real rows tested: 1 to Riley Novak (owner 005SIM000000001AAA). Held: 1: the record has no owner; 1: the CRM says the rep isn't active. The rep list is in gw client reps acme
+Who gets the 3 real rows tested: 1 to Riley Novak (owner 005SIM000000001AAA). The others: 1: the record has no owner; 1: stopped by a later step, "Big enough?". The rep list is in gw client reps acme
 ```
 
-It is what the step `[GREENWARE] who gets this` decided for each row. The sends themselves only run live. When nobody gets anything, fix the reason, then use the `gw reject … --to verify` command shown.
+A row counts for a rep when it got as far as the step that sends, or the check that keeps tests from sending, right in front of it. The sends themselves only run live. `stopped by a later step` names the step that kept the row from the rep. When nobody gets anything, fix the reason, then use the `gw reject … --to verify` command shown.
 
 When Greenware "can't tell", Clay didn't answer when it read the test runs. Use the command shown to test and read them again.
 
@@ -1775,28 +1775,57 @@ Deleting `reps.json` is the last resort, because it costs more than the file. Ev
 
 Only plays that hand work to reps stop for this. Once it is right, use `gw retry <client>/<play>`. A list copied between machines needs the same factory secret (`.greenware/secret`).
 
+### "Once live, this acts outside Clay" says "Greenware didn't check it"
+
+```txt
+Once live, this acts outside Clay:
+  Handoff → rep, `recipient` = `send_to_email`.
+  Set coverage → a system: Salesforce, `Coverage__c` = the record's owner (`$.owner_id` of "Account owner"). Not checked against your rep list.
+  Notify by table → a system: the notify table, `domain` = `$.domain` of "the trigger", Greenware can't see who it writes to.
+  Create the task → `OwnerId` = the record's owner (`$.owner_id` of "Account owner"). The plan doesn't say who gets it, and Greenware didn't check it.
+```
+
+Both gates list each step that sends or writes outside Clay. Gate A shows what the plan says, and Gate B adds what the built step uses. Only a step marked `rep` is checked against [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list). A warning means:
+
+| Line | What to do |
+|---|---|
+| `Not checked against your rep list` | The step uses the record's owner, who may have left. That is fine for a field that only records something. If somebody gets work from it, reject to Plan and ask for `rep` |
+| `Greenware can't see who it writes to` | A table function or an agent decides by itself. Open it in Clay and look |
+| `The plan doesn't say who gets it` | The play was planned before plans said so, or it is a function. Nothing is blocked. Read each line, or reject to Plan for a plan that says it |
+| `owner: whoever connected Salesforce` | The new record belongs to that person until somebody changes it |
+| `nobody, says the plan. Greenware can't tell whether it only reads` | Clay doesn't show what the step does. Check that it sends nothing |
+
+### Plan is `flawed`: "doesn't say who gets what this step sends or writes outside Clay"
+
+```txt
+plan.md "## Graph" doesn't say who gets what this step sends or writes outside Clay. The table's header is `| Node | Type | Goes to | Who gets it |`. Write in the last cell `rep`, `the prospect`, `a system: <name>`, `fixed: <channel or person>`, or `nobody` when it only reads or saves in Clay:
+| Create the task | tool | — | <who gets it> |
+```
+
+Every tool, agent and called workflow in a new plan has to say it. Plan retries once with the rows to add. `goes to a rep with no "[GREENWARE] who gets this" step before it` means that the plan marks a `rep` and lacks [the steps that decide who the rep is](/cookbook/route-to-reps#where-the-list-goes-in).
+
 ### Build is `flawed`: "takes … from …. Pin … to $.send_to"
 
 ```txt
-"Create the task" takes object_fields|OwnerId from $.owner_id of "Find the account". Pin object_fields|OwnerId to $.send_to of "[GREENWARE] who gets this", with nothing in between, or use a fixed value the plan names
+"Create the task" takes object_fields|OwnerId from the record's owner (`$.owner_id` of "Find the account"). Pin object_fields|OwnerId to $.send_to of "[GREENWARE] who gets this", with nothing in between
 ```
 
-In a play that hands work to reps, only Greenware's own step may say who gets it. It knows who left and who takes over, and it has asked the CRM. Every step that sends or writes outside Clay takes its recipient, owner or assignee straight from that step's `send_to` or `send_to_email`, or from a fixed value the plan names. Build retries once with this message. The other forms:
+The plan says that a rep gets this step's work, and only Greenware's own step may say which rep. It knows who left and who takes over, and it has asked the CRM. Build retries once with this message. The other forms:
 
 | Message | What to change |
 |---|---|
-| `can run with an empty …, and then the work goes to a default` | A CRM gives a record with no owner to whoever connected it. Put a conditional on `send_to` not empty on the step's only way in |
-| `makes a task with no owner` | The same, with no owner field at all. Bind it to `send_to` |
+| `doesn't take who gets it from "[GREENWARE] who gets this"` | The same, for a tool whose recipient field Greenware doesn't know |
+| `can run with nobody in …` | Put a conditional on `send_to` not empty on the step's only way in. A CRM gives a record with no owner to whoever connected it, and nobody has seen what Clay does with an empty Slack recipient |
+| `makes a record with no owner` | Bind the owner field. If nobody in particular should own it, reject to Plan so the plan says `owner: whoever connected Salesforce` |
 | `gives … the wrong one of the two` | Slack and email take `send_to_email`, a CRM owner field takes `send_to` |
 | `calls the function …, which gets this wrong` | The function finds or picks the person itself. Let it take `send_to` as an input |
-| `may send by itself` | An agent with a tool that sends can pick anyone. Give the send to a tool step |
-| `gives its rep task to a value that changes` | A Clay rep task goes to a Clay user, whom the list doesn't hold. Name a fixed user, or hand it over in Slack or the CRM |
+| `needs Outreach's own number` | The list holds no Outreach numbers. Hand it over in Slack or the CRM, or have the plan name one Outreach user |
+| `is a Clay rep task` | A Clay rep task goes to a Clay user, whom the list doesn't hold. Name a fixed user, or hand it over in Slack or the CRM |
+| `sends to …, and the plan says fixed: …` | The step has to send to exactly the value the plan names |
+| `the plan's "Who gets it" column doesn't say who gets it` | Build added a step that sends. Take it out, or reopen Gate A so the plan names it |
+| `the plan says nobody gets anything from it` | The step sends or writes outside Clay after all. Same as above |
 | `doesn't hold the code Greenware wrote` | The step was changed. Only a person changes who gets what, with `gw client reps` |
 | `doesn't get the CRM's own answer` | Pin its input `crm` to the whole output (`$`) of the CRM lookup |
-
-If a function only reads and still gets the owner, say so with the `gw client read-only …` command in the message.
-
-A function play follows the same rule: it takes `send_to` or `send_to_email` as an input and sends to that alone.
 
 ### "the draft still hands work to a rep who left after it was built"
 

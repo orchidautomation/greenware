@@ -6,7 +6,15 @@ It also leaves out who may get the work. Wherever the graph below hands somethin
 
 ## The steps every handoff goes through
 
-`<name>` stands for the id of the step with that name, and `<who.py>` for the text of that file, unchanged. A test builds exactly this and Build accepts it.
+`<name>` stands for the id of the step with that name, and `<who.py>` for the text of that file, unchanged. A test builds exactly this and Build accepts it. In the plan's `## Graph` table, the last column says who gets what each step sends:
+
+```md
+| Node | Type | Goes to | Who gets it |
+|---|---|---|---|
+| Look them up | tool | [GREENWARE] who gets this | nobody |
+| [GREENWARE] who gets this | code | Anyone to get it? | — |
+| Create the task | tool | — | rep |
+```
 
 ```json
 [
@@ -62,16 +70,18 @@ It also leaves out who may get the work. Wherever the graph below hands somethin
 |---|---|---|---|
 | Salesforce record | `object_fields\|OwnerId` | `$.send_to` | the record goes to whoever connected Salesforce [CRM] |
 | HubSpot task | `fields\|hubspot_owner_id` | `$.send_to` | a task that belongs to nobody [CRM] |
-| Slack message | `recipient`, with `recipientType` fixed at `email` | `$.send_to_email` | Clay stops the step: a required input is empty [assumed] |
+| Slack message | `recipient`, with `recipientType` fixed at `email` | `$.send_to_email` | not known: nobody has seen what live Clay does |
 | Email, with whatever action the client has | the address field | `$.send_to_email` | not known: no email action is recorded |
 
-So **Anyone to get it?** always stands on the only way in. Build refuses a CRM or email step without it.
+So **Anyone to get it?** always stands on the only way in, for Slack as for a CRM. Build refuses a `rep` step without it.
 
 - **HubSpot**: the lookup is `hubspot-find-owner` with `ownerId` bound to `{{look_up}}`.
 - **No CRM in the workflow**: leave out the first two steps, put `<who-no-crm.py>` in **who gets this**, and give it no `crm`.
 - **Two answers from one step**: `send_to` and `send_to_email` are the same person, filled or empty together.
 - **A conditional in code mode** works too, with exactly this code and `"transitionId": "someone"` on the way out: `if context.get_input("send_to"):` then `context.transition_to("Live run?", "someone")`.
-- **Refused**: the owner on the record, a whole record, `took_over_from`, an ID that a code step, merge or lookup passes on, and a function that is given the record. Naming the rep in a message's text is fine, and so is a digest to a fixed channel.
+- **Refused in a `rep` step**: the owner on the record, a whole record, `took_over_from`, and an ID that a code step, merge or lookup passes on. Naming the rep in a message's text is fine.
+- **Every other step** keeps its own recipient: a digest is `fixed: <channel>`, an email to the prospect is `the prospect`, a webhook or a CRM field is `a system: <name>`. The gates show what it really uses, and say so when that is the record's owner and nobody checked it.
+- **Outreach**: `owner_id` of `outreach-create-task` takes Outreach's own number for a user, which the list doesn't hold. Hand it to the rep in Slack or the CRM, or name one user: `fixed: <number>`.
 - **A called function** that sends takes `send_to` or `send_to_email` as an input and sends to that alone. It never looks the owner up again.
 
 Copy the shared code as it is. Change the subject, the queries' extra filters and the client's country endings. For HubSpot, keep the shape: clean the domain, look up, compare, check the owner, look for people before a new record, look for the open task, write, check the send. The section below is also in the cookbook page `route-to-reps`, and the two must stay the same. It leaves out the steps above: in a play that hands work to the client's reps, the owners it finds go into **who to look up** and **who gets this**, and its tasks and leads bind `{{send_to}}` where it says `{{owner}}` or `{{new_owner}}`.

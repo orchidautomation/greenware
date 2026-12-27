@@ -624,6 +624,12 @@ function checksOf(way: Way, e: Route): Check[] {
   });
 }
 
+/** The conditionals right in front of a step that the draft's fixed values alone keep shut: its live-run gate, by id. A rule that also looks at the row isn't one. */
+export function shutBefore(graph: unknown, id: string): string[] {
+  const way = wayThrough(graph, null, NOTHING_FIXED);
+  return (way?.routes ?? []).filter((e) => e.to === id && way!.blocked(e) && checksOf(way!, e).every((c) => c.held !== undefined)).map((e) => e.from);
+}
+
 /** The checks every way to a step goes through, which hold nothing off as the draft stands. */
 export function checksBefore(graph: unknown, id: string): Check[] {
   const way = wayThrough(graph, null, NOTHING_FIXED);

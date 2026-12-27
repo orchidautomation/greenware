@@ -46,8 +46,10 @@ The client's own routing rule comes first (`routing.owner`), then the account's 
 **One step decides who receives it.** Send the chosen owner's ID through `[GREENWARE] who gets this`, whose code Greenware writes from the client's rep list. It takes the owner and the CRM's answer about whoever should get the row. It gives `send_to` (their CRM ID) and `send_to_email`, both empty unless that person is on the list, and the CRM says they are active. For someone who left, that is the person who takes over. `reason` says why a row is held: no owner, an owner nobody identified, nobody to take over, or an inactive or unclear answer. Copy the steps from `07-handoffs-graph.md`, "The steps every handoff goes through". So:
 
 - Let an inactive owner through to the step. Only the list knows who takes over.
-- Every recipient, owner or assignee is pinned straight to `$.send_to` or `$.send_to_email`, or is a fixed value the plan names. Build refuses anything else, whatever stands in front of it.
-- Put a conditional on `send_to` not empty on the only way into each send, and end the other route held with `reason`.
+- The plan's `## Graph` table says for each step who gets what it sends or writes outside Clay, under `Who gets it`: `rep`, `the prospect`, `a system: <name>`, `fixed: <channel or person>`, or `nobody` for a step that only reads or saves in Clay.
+- A `rep` step's recipient, owner or assignee is pinned straight to `$.send_to` or `$.send_to_email`. Build refuses anything else, whatever stands in front of it.
+- A message to the prospect stays the prospect's: `the prospect`, with their own address. The rep gets a step of their own.
+- Put a conditional on `send_to` not empty on the only way into each `rep` step, Slack included, and end the other route held with `reason`. The live-run check comes right in front of the send, after every other check, because Gate B counts a row for a rep only when it got that far.
 
 ## Salesforce
 There is no "create task" action. Tasks, leads and accounts are all objects.
@@ -65,7 +67,7 @@ There is no "create task" action. Tasks, leads and accounts are all objects.
 - **Open lead** [CRM]: the same on `Lead`, with `Company` for `Name` and `AND IsConverted = false`.
 - **People there** [CRM], before a new lead: `SELECT Id, Email, AccountId, Account.Name FROM Contact WHERE Email LIKE '%@{{domain}}' LIMIT 50`, and `SELECT Id, Company, Email FROM Lead WHERE Email LIKE '%@{{domain}}' AND IsConverted = false LIMIT 50`. Any row means hold. Only the client's own rule can send a single open lead to its owner. Say in the spec what this still misses: an account with neither a website nor contacts, and contacts on a sub-domain address.
 - **New lead** [CRM]: `Company`, `LastName` (required: the buyer found, else "Unknown"), `Website` (the next run finds it by this), `OwnerId`. Create an Account only when the client allows it.
-- **Task** [CRM]: `OwnerId`, `Subject`, and `WhatId` for an account or `WhoId` for a lead, never both for a lead. With no `OwnerId` it goes to whoever connected Salesforce. An inactive owner is refused.
+- **Task** [CRM]: `OwnerId`, `Subject`, and `WhatId` for an account or `WhoId` for a lead, never both for a lead. With no `OwnerId` it goes to whoever connected Salesforce, and so does any other new record. Build refuses that, unless the plan says `owner: whoever connected Salesforce` for the step. An inactive owner is refused.
 - **Open task**: a stable subject, then `WhatId = … AND Subject = … AND IsClosed = false`; for a lead, `WhoId = …`.
 
 ## HubSpot

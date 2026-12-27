@@ -384,6 +384,16 @@ export const BuildBlocked = z.object({
 });
 export type BuildBlocked = z.infer<typeof BuildBlocked>;
 
+export const DraftSend = z.object({
+  step: z.string(),
+  /** The plan's "Who gets it", or null when it doesn't say. */
+  says: z.string().nullable(),
+  uses: z.array(z.string()),
+  /** One of the values is the record's own owner. */
+  owner: z.literal(true).optional(),
+});
+export type DraftSend = z.infer<typeof DraftSend>;
+
 /** Engine-written after Build: the exact draft that Verify, Audit and Gate B review. */
 export const SnapshotRecord = z.object({
   play: z.string().optional(),
@@ -416,6 +426,8 @@ export const SnapshotRecord = z.object({
   repsHash: z.string().optional(),
   /** The draft hands work to a rep without asking a CRM whether they still work there: it uses none. */
   repsUnchecked: z.literal(true).optional(),
+  /** Each step that may act outside Clay, who the plan says gets it, and what it really uses (send-to.ts). Absent for a draft an earlier gw built. */
+  sends: z.array(DraftSend).optional(),
   /**
    * A fingerprint of every node and edge in the draft, so the go-live pass can be diffed against the tested draft.
    * `nodeType` and `tools` are what the node is, as Build left it: Gate B labels each go-live edit one-way or

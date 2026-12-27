@@ -28,6 +28,7 @@ import { normalizeSuppressionEmail } from "./suppression.ts";
 /** The workflow step that decides who gets a row. A draft may have several, each named so and then ": <what for>". */
 export const WHO_NODE = "[GREENWARE] who gets this";
 /** The same code before the CRM lookup, for whom to look up: the owner, or who takes over. */
+export const isWho = (name: string): boolean => name === WHO_NODE || name.startsWith(`${WHO_NODE}: `);
 export const FIND_NODE = "[GREENWARE] who to look up";
 export const REPS_DIR = "reps";
 const REPS_FILE = "reps.json";
@@ -169,8 +170,10 @@ def _get(context, name):
 def handler(context):
     key = _key(_get(context, "owner_id"))
     to, email, name, before, reason = REPS.get(key) or ("", "", "", "", "held: owner " + key + " isn't on the client's rep list" if key else "held: this record has no owner")
-    if to and CRM:
-        answer = _get(context, "crm")
+    answer = _get(context, "crm")
+    if to and CRM and answer is None:
+        reason = "not decided yet: ask the CRM about owner " + to
+    elif to and CRM:
         failed = isinstance(answer, dict) and answer.get("success") is False
         active = None if failed else _active(answer, _key(to))
         if active is not True:

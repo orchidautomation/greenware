@@ -144,7 +144,8 @@ test("nobody gets a row unless the CRM's own answer says that this very person i
   for (const yes of [user(RILEY), user(RILEY.slice(0, 15), "true"), { Id: RILEY, IsActive: true }]) expect(gets(RILEY, yes)).toEqual(riley);
   expect(gets(RILEY, user(RILEY, false))).toEqual(["", "", `held: the CRM says owner ${RILEY} isn't active`]);
   // No answer, somebody else, a failed lookup, no word on it, another word, and two answers that disagree.
-  for (const unclear of [undefined, null, "", {}, { success: true, result: null }, user(SAM), { ...user(RILEY), success: false }, { Id: RILEY }, user(RILEY, null), user(RILEY, "yes")]) expect([unclear, gets(RILEY, unclear)]).toEqual([unclear, ["", "", `held: the CRM didn't say whether owner ${RILEY} is active`]]);
+  for (const none of [undefined, null]) expect(gets(RILEY, none)).toEqual(["", "", `not decided yet: ask the CRM about owner ${RILEY}`]);
+  for (const unclear of ["", {}, { success: true, result: null }, user(SAM), { ...user(RILEY), success: false }, { Id: RILEY }, user(RILEY, null), user(RILEY, "yes")]) expect([unclear, gets(RILEY, unclear)]).toEqual([unclear, ["", "", `held: the CRM didn't say whether owner ${RILEY} is active`]]);
   expect(gets(RILEY, [user(RILEY), user(RILEY, false)])[0]).toBe("");
   // HubSpot counts in numbers, and says archived.
   for (const owner of ["9001", 9001, 9001.0]) expect(gets(owner, { success: true, result: { id: 9001, archived: false } })).toEqual(["9001", "pat@acme.example", ""]);

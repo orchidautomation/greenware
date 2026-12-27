@@ -15,8 +15,8 @@ import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
-import { repsGraphErrors } from "./play-reps.ts";
-import { sendToErrors } from "./send-to.ts";
+import { onRepList, repsGraphErrors } from "./play-reps.ts";
+import { draftSends, planned } from "./send-to.ts";
 import { draftFacts } from "./draft-reach.ts";
 import { planSuppressionHashes } from "./suppression.ts";
 import { type LedgerCall, readLedger } from "./ledger.ts";
@@ -35,7 +35,7 @@ import { type RowSource, rowSources } from "./row-source.ts";
 import { runSearch } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
-import { loadPrereqs, loadSetup } from "./setup.ts";
+import { loadPrereqs, loadSetup, playSettings } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished } from "./golive-publish.ts";
 import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from "./credits.ts";
 import { keptSignals } from "./engine-signals.ts";
@@ -207,6 +207,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   // Function plays have no plan graph; their contract assertions carry no pathNode, so this is a workflow check.
   let repsHash: string | undefined;
   let repsUnchecked: boolean | undefined;
+  let steps: unknown;
   let planDiff: { source: "table"; differences: string[] } | undefined;
   /** Assertions whose pathNode is a trigger, checked against the draft's triggers once their types are read. */
   const triggerPaths: Array<{ id: string; pathNode: string; trigger: PathTrigger }> = [];
@@ -216,6 +217,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     const graphRead = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
     const built = graphRead.exitCode === 0 ? builtGraph(graphRead.json) : null;
     if (!built) return [`could not read the built graph to compare it with the plan: ${errorMessage(graphRead.stderr)}`];
+    steps = graphRead.json;
     const differences = graphDifferences(plan.graph, built);
     const unrecordedGraph = uncoveredDifferences(differences, build.planDeltas);
     if (unrecordedGraph.length) return unrecordedGraph.map((d) => `${describeDifference(d)}; build it as planned, or record the change in build.json planDeltas as ${deltaExample(d)}`);
@@ -271,16 +273,23 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
         if (supErrors.length) return supErrors;
       }
     }
-    const reps = repsGraphErrors(f, play, graphRead.json, attemptStartedAt, (args) => answerOf(checkRead(f, play, "build", args)));
+    const reps = repsGraphErrors(f, play, graphRead.json, attemptStartedAt);
     if (reps.errors.length) return reps.errors;
     repsHash = reps.hash;
     repsUnchecked = reps.trustsList;
-  } else if (members) {
-    const graph = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
-    if (graph.exitCode !== 0) return [`could not read the function's steps to check who its sends go to: ${errorMessage(graph.stderr)}`];
-    const sends = sendToErrors({ graph: graph.json, facts: draftFacts(f, play, (args) => answerOf(checkRead(f, play, "build", args))), who: new Set(), isFunction: "play", body: new Set(members) });
-    if (sends.length) return sends;
   }
+  // Who gets what it sends or writes outside Clay (ORCHID-772): checked against the plan, and kept for Gate B to show.
+  if (!steps) {
+    const read = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
+    if (read.exitCode !== 0) return [`could not read the draft's steps to check who gets what: ${errorMessage(read.stderr)}`];
+    steps = read.json;
+  }
+  const { sends, errors: sendErrors } = draftSends({
+    graph: steps, facts: draftFacts(f, play, (args) => answerOf(checkRead(f, play, "build", args))), says: play.deliverable === "workflow" ? planned(dir) : null,
+    settings: play.deliverable === "workflow" ? playSettings(f, play).map((x) => x.name) : [],
+    onList: onRepList(f, play.client),
+  });
+  if (sendErrors.length) return sendErrors;
 
   const snaps = checkRead(f, play, "build", ["workflows", "snapshots", "list", wf]);
   const latest = (snaps.json as { data?: Array<{ id: string; hash?: string }> } | undefined)?.data?.[0];
@@ -345,6 +354,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       ...(Object.keys(supHashes).length ? { suppressionHashes: supHashes } : {}),
       ...(repsHash ? { repsHash } : {}),
       ...(repsUnchecked ? { repsUnchecked: true as const } : {}),
+      sends,
       draftNodes: freeze.draftNodes,
       ...(planDiff ? { planGraph: planDiff } : {}),
       takenAt: nowIso(),

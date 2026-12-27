@@ -20,6 +20,8 @@ export interface PlanGraphNode {
   name: string;
   /** The table's type word, or null when the row gives none. */
   type: string | null;
+  /** The "Who gets it" cell (send-to.ts), when the table has that column. */
+  gets?: string;
 }
 
 export interface GraphEdge {
@@ -89,6 +91,7 @@ export function parsePlanNodeTable(text: string): StructuralGraph | null {
   const nodeCol = column("node", "name");
   const typeCol = column("type");
   const edgeCol = column("goes to", "edges", "to");
+  const getsCol = column("who gets it");
   if (nodeCol < 0 || edgeCol < 0) return null;
   const nodes: PlanGraphNode[] = [];
   const edges: GraphEdge[] = [];
@@ -102,7 +105,7 @@ export function parsePlanNodeTable(text: string): StructuralGraph | null {
     const name = plain(cells[nodeCol] ?? "");
     if (!name || seen.has(norm(name))) continue;
     seen.add(norm(name));
-    nodes.push({ name, type: typeCol >= 0 ? plain(cells[typeCol] ?? "") || null : null });
+    nodes.push({ name, type: typeCol >= 0 ? plain(cells[typeCol] ?? "") || null : null, ...(getsCol >= 0 ? { gets: (cells[getsCol] ?? "").trim() } : {}) });
     for (const to of edgeTargets(cells[edgeCol] ?? "", listed)) edges.push({ from: name, to });
   }
   // An edge to a name the table doesn't list still plans a node: make it visible to the diff instead of dropping it.

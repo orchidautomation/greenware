@@ -128,7 +128,24 @@ The graph below is the part that finds each record's owner. In a play that hands
 3. **`[GREENWARE] who gets this`** holds the client's list and reads the CRM's answer. It gives `send_to` (their CRM owner ID) and `send_to_email`, or leaves both empty and gives the reason.
 4. **A check** lets a row through only when `send_to` isn't empty. The others end held, with the reason.
 
-Every task, message or email then takes its recipient straight from step 3. Build refuses anything else: the owner on the record, a value a step in between passes on, or a function that is given the whole record. A fixed channel or queue that the plan names is fine, and so is the rep's name in a message's text.
+The plan says for every step who gets what it sends or writes outside Clay, and Gate A shows it:
+
+```txt
+Once live, this acts outside Clay:
+  Handoff → rep, as the client's rep list says, or nobody
+  Tell the team → fixed: C0SALES
+  Set coverage → a system: Salesforce
+```
+
+A step marked `rep` takes its recipient straight from step 3, and runs only behind the check in step 4. Build refuses anything else there: the owner on the record, a value a step in between passes on, or a function that picks the person itself.
+
+The other steps are shown, not judged. After Build, Gate B adds what each one really uses, and a warning when that is the record's owner:
+
+```txt
+  Set coverage → a system: Salesforce, `Coverage__c` = the record's owner (`$.owner_id` of "Account owner"). Not checked against your rep list.
+```
+
+That is fine for a field that only records something. If the step hands somebody work, reject it to Plan and ask for `rep`.
 
 So "its owner has left" below ends held only when nobody takes over. The graph and results on this page leave these steps out.
 
@@ -416,6 +433,7 @@ Clay doesn't publish what the Salesforce steps return. Where simulated Clay had 
 ## Check at Gate A
 
 - **Nothing leads the gate with "Without this, nothing will be handed off".** If something does, do that first: the play would hold or drop every row.
+- **Every step that hands work to a rep says `rep`** under "Once live, this acts outside Clay". A new lead or task says whose it is, not "whoever connected Salesforce".
 - **The graph has `[GREENWARE] who gets this`** between the owner lookup and the handoff, with a held route behind it.
 - **The search result is compared, not trusted.** The query selects `Website`, a code step compares whole hosts, and two matches go to a person.
 - **Nobody becomes a new lead while the CRM knows people there.** Contacts and leads are searched by email domain first.

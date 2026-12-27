@@ -1,4 +1,4 @@
-/** Who a draft's sends go to (ORCHID-772): only Greenware's own step may say so, on hand-written drafts and on simulated Clay. */
+/** Who a draft's sends go to (ORCHID-772), against what the plan says of each step: on hand-written drafts and on simulated Clay. */
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,8 +6,8 @@ import { ClayTwin } from "../src/clay/twin.ts";
 import { PACKAGE_ROOT } from "../src/core/factory.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
 import { draftFacts } from "../src/core/draft-reach.ts";
-import { sendToErrors } from "../src/core/send-to.ts";
-import { repsGraphErrors } from "../src/core/play-reps.ts";
+import { draftSends, readGets } from "../src/core/send-to.ts";
+import { onRepList, repsGraphErrors } from "../src/core/play-reps.ts";
 import { FIND_NODE, loadReps, readRep, saveReps, WHO_NODE, WHO_OUTPUTS, whoCode } from "../src/core/reps.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -25,7 +25,7 @@ beforeEach(() => {
   t = tempFactory();
   createPlay(t.f, "acme", "hand our wins to the AEs", { id: "p-01" });
   mkdirSync(playDir(t.f, REF), { recursive: true });
-  writeFileSync(join(playDir(t.f, REF), "plan.md"), `# Plan\n\nLeads with no owner go to the queue 00GSIM000000001AAA.\n\n## Graph\n\n| Node | Type | Goes to |\n|---|---|---|\n| ${WHO_NODE} | code | Send |\n| Send | tool | — |\n`);
+  writeFileSync(join(playDir(t.f, REF), "plan.md"), `# Plan\n\n## Graph\n\n| Node | Type | Goes to |\n|---|---|---|\n| ${WHO_NODE} | code | Send |\n| Send | tool | — |\n`);
   saveReps(t.f, "acme", [readRep(RILEY, `Riley Novak, ${EMAIL}, active`)], "dana");
   saveReps(t.f, "acme", [readRep(SAM, "left, Riley Novak takes over")], "dana");
 });
@@ -52,80 +52,141 @@ const base = (): Json[] => [
 ];
 const dm = (from: Json, ...edges: object[]) => node("send", "tool", "Send", edges.length ? edges : [into("live", "live")], { to: from }, act("slack-send-message-to-dm", { recipientType: lit("email"), recipient: ref("{{to}}"), summary: lit("An account to review") }));
 const task = (from: Json, ...edges: object[]) => node("send", "tool", "Send", edges.length ? edges : [into("live", "live")], { to: from }, act("create-object", { object_type: lit("Task"), "object_fields|OwnerId": ref("{{to}}"), "object_fields|Subject": lit("Review") }));
-const check = (nodes: Json[], read: (args: string[]) => unknown = () => undefined) => repsGraphErrors(t.f, REF, { summary: { edges: [] }, nodes }, new Date().toISOString(), read).errors.join("\n");
+type Says = Record<string, string>;
+/** What Build makes of a draft, with what the plan says of its steps: "Send" goes to a rep, and nobody gets anything from the others, unless `says` does. */
+function sent(nodes: Json[], says: Says = {}, read: (args: string[]) => unknown = () => undefined, over: { graph?: Json; old?: true } = {}) {
+  const graph = over.graph ?? { summary: { edges: [] }, nodes };
+  const all: Says = { ...Object.fromEntries(nodes.map((n) => [n.name, "nobody"])), Send: "rep", ...says };
+  return draftSends({
+    graph, facts: draftFacts(t.f, REF, read), settings: ["alerts_channel"], onList: onRepList(t.f, "acme"),
+    says: over.old ? null : new Map(Object.entries(all).filter(([, x]) => x).map(([name, x]) => [name.toLowerCase(), readGets(x)])),
+  });
+}
+const steps = (nodes: Json[]) => repsGraphErrors(t.f, REF, { summary: { edges: [] }, nodes }, new Date().toISOString());
+const check = (nodes: Json[], says: Says = {}, read?: (args: string[]) => unknown) => [...steps(nodes).errors, ...sent(nodes, says, read).errors].join("\n");
 const withSend = (...sends: Json[]) => check([...base(), ...sends]);
 const good = () => dm(pin("who", "$.send_to_email"));
 /** Beside a send that is right, so only this one is wrong. */
-const second = (n: Json, ...before: Json[]) => withSend(good(), ...before, { ...n, id: "second", name: "Second send" });
+const second = (n: Json, gets = "rep", ...before: Json[]) => check([...base(), good(), ...before, { ...n, id: "second", name: "Second send" }], { "Second send": gets });
+/** What Gate B would show of a step that isn't a rep's. */
+const shown = (n: Json, gets: string, read?: (args: string[]) => unknown) => {
+  const { sends, errors } = sent([...base(), good(), { ...n, id: "x", name: "x" }], { x: gets }, read);
+  expect(errors).toEqual([]);
+  return sends.find((x) => x.step === "x")!;
+};
+const step = (properties: object, extra: object) => node("x", "tool", "x", [into("live", "live")], properties, extra);
 
 test("each tool's own field for who gets it takes the step's answer, straight", () => {
   expect(withSend(good())).toBe("");
   expect(withSend(task(pin("who", "$.send_to")))).toBe("");
   const send = (action: string, config: object, path: string, pkg?: string) => node("send", "tool", "Send", [into("live", "live")], { to: pin("who", path) }, act(action, config, pkg));
   expect(withSend(send("hubspot-create-object", { objectTypeId: lit("0-27"), "fields|hs_task_subject": lit("Review"), "fields|hubspot_owner_id": ref("{{to}}") }, "$.send_to"))).toBe("");
-  // No email action is recorded, so every field that isn't the message itself counts.
-  const mail = (config: object) => send("send-email", { to: ref("{{to}}"), subject: lit("Review"), body: ref("For {{to}}"), ...config }, "$.send_to_email", "someone-elses");
-  expect(withSend(mail({}))).toBe("");
-  expect(withSend(mail({ cc: ref("{{owner_email}}") }))).toContain('"Send" takes cc from a value worked out in the step');
+  // No email action is recorded, so any field may take it, but it takes it as it is.
+  const mail = (to: string) => send("send-email", { to: ref(to), subject: lit("Review") }, "$.send_to_email", "someone-elses");
+  expect(withSend(mail("{{to}}"))).toBe("");
+  expect(withSend(mail("{{to}}, boss@demo.example"))).toContain(`"Send" doesn't take who gets it from "${WHO_NODE}"`);
   // An ID where an address belongs reaches nobody.
   expect(withSend(dm(pin("who", "$.send_to")))).toContain("gives recipient the wrong one of the two: pin it to $.send_to_email");
 });
 
-test("whatever else a person's field holds is refused, wherever the step stands", () => {
+test("a step that goes to a rep takes nobody but the one the step names, wherever it stands", () => {
   const places = [[into("live", "live")], [into("any", "yes")], [into("any", "default")], [into("held")], [into("own")], [into("find")]];
   for (const edges of places) {
     // The record's owner by any name, the whole record, and what the step says besides send_to.
     for (const [from, path] of [["own", "$.owner_id"], ["own", "$.Owner.Email"], ["own", "$.ae_email"], ["own", "$.account_manager"], ["own", "$"], ["who", "$.took_over_from"], ["who", "$.look_up"], ["who", "$"], ["look", "$.result.records[0].Id"], ["find", "$.look_up"]] as const) {
-      expect(second(dm(pin(from, path), ...edges))).toContain(`"Second send" takes recipient from ${path === "$" ? "the whole of" : path}`);
-      expect(second(task(pin(from, path), ...edges))).toContain('"Second send" takes object_fields|OwnerId from');
+      expect(second(dm(pin(from, path), ...edges))).toContain('"Second send" takes recipient from ');
+      expect(second(task(pin(from, path), ...edges))).toContain('"Second send" takes object_fields|OwnerId from ');
     }
     // A code step that was given the whole record, or even the right value, stands in between.
     for (const given of [pin("own", "$"), pin("who", "$.send_to_email")]) {
-      const step = node("msg", "code", "Write the message", edges, { account: given }, { code: 'def handler(context):\n    return {"to": context.get_input("account")["owner_id"]}' });
-      for (const out of ["to", "message", "send_to_email"]) expect(second(dm(pin("msg", `$.${out}`), into("msg")), step)).toContain(`"Second send" takes recipient from $.${out} of "Write the message". Pin recipient to $.send_to_email of "${WHO_NODE}", with nothing in between`);
+      const between = node("msg", "code", "Write the message", edges, { account: given }, { code: 'def handler(context):\n    return {"to": context.get_input("account")["owner_id"]}' });
+      for (const out of ["to", "message", "send_to_email"]) expect(second(dm(pin("msg", `$.${out}`), into("msg")), "rep", between)).toContain(`"Second send" takes recipient from \`$.${out}\` of "Write the message". Pin recipient to $.send_to_email of "${WHO_NODE}", with nothing in between`);
     }
   }
   // Worked out in the field itself.
-  expect(second({ ...dm(pin("who", "$.send_to_email")), ...act("slack-send-message-to-dm", { recipientType: lit("email"), recipient: ref("{{to}}, boss@demo.example"), summary: lit("x") }) })).toContain("a value worked out in the step");
-  // A person's field the CRM names itself, one bound where Salesforce drops it, and an AI step or a rep task that picks somebody.
-  const custom = (key: string) => second(node("x", "tool", "x", [into("live", "live")], { to: pin("own", "$.owner_id") }, act("update-object", { object_type: lit("Account"), recordId: lit("001"), [key]: ref("{{to}}") })));
-  for (const key of ["object_fields|Account_Executive__c", "object_fields|Sales_Rep__c", "object_fields|ownerId"]) expect(custom(key)).toContain(`takes ${key} from`);
-  expect(second(node("x", "tool", "x", [into("live", "live")], { to: pin("who", "$.send_to") }, act("create-object", { object_type: lit("Task"), OwnerId: ref("{{to}}"), "object_fields|Subject": lit("x") })))).toContain("makes a task with no owner");
-  expect(second(node("x", "agent", "x", [into("live", "live")], {}, { agentPrompt: "Tell the owner", ...act("slack-send-message-to-dm", {}) }))).toContain("may send by itself");
-  expect(second(node("x", "tool", "x", [into("live", "live")], {}, { repTask: { taskType: "call", assignee: { type: "input" } } }))).toContain("gives its rep task to a value that changes");
-  expect(second(node("x", "tool", "x", [into("live", "live")], { o: pin("own", "$.owner_id") }, act("http-api-v2", { method: lit("POST"), url: lit("https://hooks.example"), body: ref("{{o}}") })))).toContain("takes body from $.owner_id");
+  expect(second({ ...dm(pin("who", "$.send_to_email")), ...act("slack-send-message-to-dm", { recipientType: lit("email"), recipient: ref("{{to}}, boss@demo.example"), summary: lit("x") }) })).toContain("takes recipient from a text with `send_to_email`");
+  // An owner bound where Salesforce drops it, a Clay rep task, an agent that chooses by itself, and Outreach's own numbers.
+  expect(second(step({ to: pin("who", "$.send_to") }, act("create-object", { object_type: lit("Task"), OwnerId: ref("{{to}}") })))).toContain(`makes a record with no owner, so it goes to whoever connected Salesforce. Bind object_fields|OwnerId to $.send_to of "${WHO_NODE}"`);
+  expect(second(step({}, { repTask: { taskType: "call", assignee: { type: "input" } } }))).toContain("is a Clay rep task, which goes to a Clay user, whom the client's rep list doesn't hold");
+  expect(second(node("x", "agent", "x", [into("live", "live")], {}, { agentPrompt: "Tell the owner", ...act("slack-send-message-to-dm", {}) }))).toContain("doesn't take who gets it from");
+  expect(second(step({ to: pin("who", "$.send_to") }, act("outreach-create-task", { action: lit("email"), subject_type: lit("account"), subject_id: lit("1"), owner_id: ref("{{to}}") })))).toContain("needs Outreach's own number for the user in owner_id");
 });
 
-test("a fixed value counts when the plan names it, and nobody on the rep list is one", () => {
-  const to = (value: string) => second(node("x", "tool", "x", [into("live", "live")], {}, act("create-object", { object_type: lit("Task"), "object_fields|OwnerId": lit(value), "object_fields|Subject": lit("x") })));
-  expect(to("00GSIM000000001AAA")).toBe("");
-  expect(to("00GSIM000000009AAA")).toContain("isn't in the plan");
-  writeFileSync(join(playDir(t.f, REF), "plan.md"), `${readFileSync(join(playDir(t.f, REF), "plan.md"), "utf8")}\n${RILEY}\n`);
-  expect(to(RILEY)).toContain("which is on the rep list");
+test("any other step is shown with what it uses, and the record's owner in it is never called checked", () => {
+  const owner = { o: pin("own", "$.owner_id") };
+  const set = (field: string, props: object = owner) => shown(step(props, act("update-object", { object_type: lit("Account"), recordId: lit("001"), [`object_fields|${field}`]: ref("{{o}}") })), "a system: Salesforce");
+  // By any name: the field says nothing about whose value it is.
+  for (const field of ["Coverage__c", "Coverage_Lead__c", "CSM_Name__c", "Territory_Manager__c", "Account_Lead__c", "Previous_Owner__c", "OwnerId", "X__c"]) {
+    expect(set(field)).toEqual({ step: "x", says: "a system: Salesforce", uses: [`\`${field}\` = the record's owner (\`$.owner_id\` of "Find the account")`], owner: true });
+  }
+  // A path under an owner, the whole record it came in, and one that says nothing of an owner.
+  expect(set("X__c", { o: pin("own", "$.Owner.Email") }).owner).toBe(true);
+  expect(set("X__c", { o: pin("own", "$") }).owner).toBe(true);
+  expect(set("X__c", { o: pin("own", "$.domain") })).toEqual({ step: "x", says: "a system: Salesforce", uses: ['`X__c` = `$.domain` of "Find the account"'] });
+  const http = (config: object, props: object) => shown(step(props, act("http-api-v2", config, "4299091f-3cd3-4d68-b198-0143575f471d")), "a system: hooks.example");
+  expect(http({ method: lit("GET"), url: ref("https://hooks.example/n?to={{o}}") }, { o: pin("own", "$.Owner.Email") })).toEqual({ step: "x", says: "a system: hooks.example", uses: ['`url` = a text with the record\'s owner (`$.Owner.Email` of "Find the account")'], owner: true });
+  expect(http({ method: lit("POST"), url: lit("https://hooks.example"), body: ref('{"domain":"{{d}}"}') }, { d: pin("own", "$.domain") }).owner).toBeUndefined();
+  // The prospect's own message keeps its recipient.
+  expect(shown(step({ e: pin("own", "$.lead_email") }, act("gmail-send-email", { to: ref("{{e}}"), subject: lit("hi") }, "mail")), "the prospect")).toEqual({ step: "x", says: "the prospect", uses: ['`to` = `$.lead_email` of "Find the account"'] });
+  expect(shown(step({ e: pin("own", "$.lead_email") }, act("add-lead-to-campaign", { campaign_id: lit("7"), email: ref("{{e}}") })), "the prospect").owner).toBeUndefined();
+  // Who a table function or an agent writes to isn't in the step.
+  const blind = "Greenware can't see who it writes to";
+  expect(shown(step({ d: pin("own", "$.domain") }, { tools: [{ toolType: "clay_function", tableId: "t_notify", inputMappingConfig: { domain: ref("{{d}}") } }] }), "a system: the notify table").uses).toEqual(['`domain` = `$.domain` of "Find the account"', blind]);
+  expect(shown(node("x", "agent", "x", [into("live", "live")], { d: pin("own", "$.domain") }, { agentPrompt: "Research {{d}}" }), "nobody").uses).toContain(blind);
+  expect(shown(step({}, { repTask: { taskType: "call", assignee: { type: "user", userId: "42" } } }), "a system: Clay rep tasks").uses).toEqual(["the Clay user 42"]);
 });
 
-test("a message may name the rep in its text, a digest goes to its channel, and a record may say who had it before", () => {
-  const digest = (channel: object) => node("digest", "tool", "Digest", [into("live", "live")], { rep_name: pin("who", "$.rep_name"), old: pin("own", "$.owner_id"), ch: pin("own", "$.channel") }, act("send-message-to-channel-botname", { targetSlackChannel: channel, summary: ref("{{rep_name}} gets it, {{old}} had it") }));
-  expect(withSend(good(), digest(lit("C0SALES")))).toBe("");
-  expect(withSend(good(), digest(ref("{{ch}}")))).toContain('"Digest" takes targetSlackChannel from $.channel of "Find the account". Use a fixed channel');
-  const said = task(pin("who", "$.send_to"));
-  said.inputSchema.properties.old = pin("own", "$.owner_id");
-  said.tools[0].inputMappingConfig["object_fields|Description"] = ref("Was {{old}}'s");
-  expect(withSend(said)).toBe("");
-  // Saving that a row was held, by the record's own ID, and enrolling the lead itself.
-  const log = node("log", "tool", "Log", [into("held")], { id: pin("own", "$.Id"), why: pin("who", "$.reason") }, act("update-object", { object_type: lit("Account"), recordId: ref("{{id}}"), "object_fields|Handoff_Status__c": ref("{{why}}") }));
-  const enrol = node("enrol", "tool", "Enrol", [into("live", "live")], { email: pin("own", "$.lead_email") }, act("add-lead-to-campaign", { campaign_id: lit("7"), email: ref("{{email}}") }));
-  expect(withSend(good(), log, enrol)).toBe("");
+test("a new Salesforce record has an owner, whatever its type, or the plan says whose it becomes", () => {
+  const type = { t: pin("own", "$.type") };
+  for (const action of ["create-object", "upsert-object"]) {
+    for (const kind of [...["Lead", "Opportunity", "Event", "Case", "Contact", "Task"].map(lit), ref("{{t}}")]) {
+      const make = (more: object = {}) => step({ ...type, q: pin("own", "$.queue") }, act(action, { object_type: kind, "object_fields|Subject": lit("x"), ...more }));
+      expect(second(make(), "a system: Salesforce")).toContain('"Second send" makes a record with no owner, so it goes to whoever connected Salesforce. Bind object_fields|OwnerId, or have the plan say "owner: whoever connected Salesforce" for it');
+      expect(second(make({ "object_fields|OwnerId": lit("") }), "a system: Salesforce")).toContain("with no owner");
+      expect(second(make({ "object_fields|OwnerId": ref("{{q}}") }), "a system: Salesforce")).toBe("");
+      for (const says of ["a system: Salesforce, owner: whoever connected Salesforce", "owner: whoever connected Salesforce"]) expect(second(make(), says)).toBe("");
+      expect(shown(make(), "owner: whoever connected Salesforce").uses).toContain("no owner, so it goes to whoever connected Salesforce");
+    }
+  }
+  // One that exists has an owner already.
+  expect(second(step({}, act("update-object", { object_type: lit("Lead"), recordId: lit("1"), "object_fields|Status": lit("x") })), "a system: Salesforce")).toBe("");
 });
 
-test("an empty send_to can't reach a tool that would fall back to somebody", () => {
+test("a fixed recipient is the very one the plan names, and nobody on the rep list", () => {
+  const to = (value: object, gets: string) => second(step({ ch: pin("set", "$.alerts_channel"), other: pin("own", "$.channel") }, act("send-message-to-channel-botname", { targetSlackChannel: value, summary: lit("x") })), gets, node("set", "code", "[GREENWARE] settings", [into("own")], {}, { code: "x" }));
+  expect(to(lit("C0SALES"), "fixed: C0SALES")).toBe("");
+  expect(to(lit("C0SALES"), "fixed: #sales (C0SALES)")).toBe("");
+  // A piece of what the plan says isn't it.
+  for (const part of ["C0", "a", "C0SALE", "fix"]) expect(to(lit(part), "fixed: C0SALES")).toContain(`sends to ${part}, and the plan says fixed: C0SALES`);
+  expect(to(lit("C0STRANGER"), "fixed: C0SALES")).toContain("sends to C0STRANGER, and the plan says fixed: C0SALES");
+  expect(to(ref("{{other}}"), "fixed: C0SALES")).toContain('sends to `$.channel` of "Find the account"');
+  // A setting a person fills in is as fixed as the plan can be.
+  expect(to(ref("{{ch}}"), "fixed: the alerts channel")).toBe("");
+  const own = (value: string) => second(step({}, act("create-object", { object_type: lit("Task"), "object_fields|OwnerId": lit(value) })), `fixed: ${value}`);
+  expect(own("00GSIM000000001AAA")).toBe("");
+  expect(own(RILEY)).toContain("who is on the client's rep list and may leave. The plan has to say `rep`");
+});
+
+test("a step the plan doesn't list, or says sends nothing, stops Build; a plan from before the column stops nothing", () => {
+  const nodes = [...base(), { ...task(pin("own", "$.owner_id")), name: "Create the task" }];
+  expect(sent(nodes, { "Create the task": "" }).errors.join()).toMatch(/^"Create the task" acts outside Clay \(it .+\), and the plan's "Who gets it" column doesn't say who gets it\. Take the step out, or have the plan say who gets it: its approval has to be reopened \(gw reopen <client>\/<play> --gate A\)$/);
+  expect(sent(nodes, { "Create the task": "nobody" }).errors.join()).toContain("and the plan says nobody gets anything from it");
+  expect(sent([...base(), { ...node("c", "code", "Send", [into("live", "live")], {}, { code: "x" }) }]).errors.join()).toContain('"Send" sends nothing outside Clay, and the plan says a rep gets it');
+  const old = sent(nodes, {}, undefined, { old: true });
+  expect(old.errors).toEqual([]);
+  expect(old.sends).toContainEqual({ step: "Create the task", says: null, uses: ['`OwnerId` = the record\'s owner (`$.owner_id` of "Find the account")'], owner: true });
+  // What a cell may say.
+  expect(["rep", "`rep`", "the prospect", "a system: HubSpot", "fixed: C0SALES", "nobody", "", "Riley", "system", "fixed:"].map((x) => readGets(x)?.kind)).toEqual(["rep", "rep", "prospect", "system", "fixed", "nobody", undefined, undefined, undefined, undefined]);
+});
+
+test("a rep's step never runs with nobody, and Slack is no exception", () => {
   const to = pin("who", "$.send_to");
-  const refused = 'can run with an empty object_fields|OwnerId, and then the work goes to a default, such as whoever connected the CRM. Let its only way in be a conditional on "[GREENWARE] who gets this" whose rule is: send_to NotEqual ""';
-  // Slack stops with no recipient; a CRM gives the record to whoever connected it.
-  expect(withSend(dm(pin("who", "$.send_to_email"), into("who")))).toBe("");
-  expect(withSend(task(to, into("who")))).toContain(refused);
-  expect(withSend(task(to, into("live", "live"), into("own")))).toContain(refused);
-  expect(withSend(task(to, into("any", "default")))).toContain(refused);
+  const refused = (field: string) => `can run with nobody in ${field}, and nobody knows what the tool does then: a CRM gives the work to whoever connected it. Let its only way in be a conditional on "${WHO_NODE}" whose rule is: send_to NotEqual ""`;
+  expect(withSend(dm(pin("who", "$.send_to_email"), into("who")))).toContain(refused("recipient"));
+  const owner = refused("object_fields|OwnerId");
+  expect(withSend(task(to, into("who")))).toContain(owner);
+  expect(withSend(task(to, into("live", "live"), into("own")))).toContain(owner);
+  expect(withSend(task(to, into("any", "default")))).toContain(owner);
   const by = (gate: object, edge: object, props: object = { send_to: to }) => check([...base().filter((n) => n.id !== "any" && n.id !== "live"), node("any", "conditional", "Anyone?", [into("who")], props, gate), task(to, edge)]);
   for (const [gate, edge] of [
     [rules("send_to", "NotEmpty", undefined), into("any", "yes")],
@@ -139,7 +200,7 @@ test("an empty send_to can't reach a tool that would fall back to somebody", () 
     [rules("send_to", "NotEqual", ""), into("any", "yes"), { send_to: pin("own", "$.owner_id") }],
     [{ conditionalMode: "code", code: 'def handler(context):\n    if True or context.get_input("send_to"):\n        context.transition_to("Send", "someone")\n' }, { sourceNode: "any", transitionId: "someone" }],
     [{ conditionalMode: "rules", rulesConditionalConfig: { rules: [{ id: "yes", condition: { type: "GroupOp", combinationMode: "Or", items: [{ type: "BinOp", dataPath: ["run_mode"], operator: "Equal", value: "live" }, { type: "BinOp", dataPath: ["send_to"], operator: "NotEqual", value: "" }] } }] } }, into("any", "yes")],
-  ] as const) expect(by(gate, edge, props)).toContain("can run with an empty");
+  ] as const) expect(by(gate, edge, props)).toContain("can run with nobody in");
 });
 
 test("more routes after the check change nothing, whoever adds them, and the held side may tell the team", () => {
@@ -150,19 +211,9 @@ test("more routes after the check change nothing, whoever adds them, and the hel
   // A HubSpot task with nobody on it belongs to nobody, and nobody sees it.
   const hubspot = (edge: object) => ({ ...node("send", "tool", "Send", [edge], { to: pin("who", "$.send_to") }, act("hubspot-create-object", { objectTypeId: lit("0-27"), "fields|hs_task_subject": lit("Review"), "fields|hubspot_owner_id": ref("{{to}}") })) });
   expect(withSend(more, hubspot(into("which", "default")))).toBe("");
-  expect(withSend(hubspot(into("who")))).toContain("can run with an empty fields|hubspot_owner_id");
+  expect(withSend(hubspot(into("who")))).toContain("can run with nobody in fields|hubspot_owner_id");
   const team = node("team", "tool", "Tell the team", [into("held")], { why: pin("who", "$.reason"), old: pin("own", "$.owner_id") }, act("send-message-to-channel-botname", { targetSlackChannel: lit("C0OPS"), summary: ref("{{why}}: {{old}}") }));
-  expect(withSend(good(), team)).toBe("");
-});
-
-test("a table function Clay can't show may be asked about the company, and not about the owner", () => {
-  const fn = (inputs: object, over: object = {}) => check([...base(), good(), node("fn", "tool", "Score it", [into("own")], inputs, { tools: [{ toolType: "clay_function", tableId: "t_score", ...over }] })], () => null);
-  expect(fn({ domain: pin("own", "$.domain") })).toBe("");
-  expect(fn({ d: pin("own", "$.domain") }, { inputMappingConfig: { domain: ref("{{d}}") } })).toBe("");
-  for (const errors of [fn({ owner_id: pin("own", "$.owner_id") }), fn({ x: pin("own", "$.owner_id") }, { inputMappingConfig: { rep: ref("{{x}}") } }), fn({ row: pin("own", "$") })]) {
-    expect(errors).toContain('"Score it" takes ');
-    expect(errors).toContain("If it only reads, say so with gw client read-only acme t_score");
-  }
+  expect(check([...base(), good(), team], { "Tell the team": "fixed: C0OPS" })).toBe("");
 });
 
 test("the step holds Greenware's own code, and the CRM's own answer", () => {
@@ -173,10 +224,9 @@ test("the step holds Greenware's own code, and the CRM's own answer", () => {
   expect(changed("who", (n) => ({ ...n, code: whoCode(loadReps(t.f, "acme").reps, false) }))).toContain("doesn't hold the code Greenware wrote");
   for (const crm of [undefined, pin("look", "$.result"), pin("own2", "$")]) expect(changed("who", (n) => ({ ...n, inputSchema: { properties: { ...n.inputSchema.properties, crm } } }))).toContain("doesn't get the CRM's own answer");
   expect(check([...base().filter((n) => n.id !== "look"), node("look", "code", "Look them up", [into("find")], {}, { code: 'return {"Id": "x", "IsActive": True}' }), good()])).toContain("doesn't get the CRM's own answer");
-  expect(withSend()).toContain(`no step takes send_to from "${WHO_NODE}"`);
   // No CRM in the draft: the list decides, and Gate B says so.
   const plain = [node("own", "code", "Owner", []), node("who", "code", WHO_NODE, [into("own")], { owner_id: pin("own", "$.owner_id") }, { code: whoCode(loadReps(t.f, "acme").reps, false) }), dm(pin("who", "$.send_to_email"), into("who"))];
-  expect(repsGraphErrors(t.f, REF, { nodes: plain }, new Date().toISOString())).toEqual({ errors: [], hash: loadReps(t.f, "acme").versions.at(-1)!.hash, trustsList: true });
+  expect(steps(plain)).toEqual({ errors: [], hash: loadReps(t.f, "acme").versions.at(-1)!.hash, trustsList: true });
 });
 
 test("a function is handed send_to, never the record, and sends to that alone", () => {
@@ -186,24 +236,12 @@ test("a function is handed send_to, never the record, and sends to that alone", 
     if (args[1] === "snapshots") return { data: [{ id: "s1" }] };
     return args[1] === "graph" ? { summary: { workflowId: "wf_notify", edges: [], triggers: [{ id: "in" }] }, nodes } : undefined;
   };
-  const call = (properties: object, nodes: Json[]) => check([...base(), good(), node("fn", "subworkflow", "Notify", [into("live", "live")], properties, { subworkflowId: "wf_notify" })], reads(nodes));
+  const call = (properties: object, nodes: Json[]) => check([...base(), good(), node("fn", "subworkflow", "Notify", [into("live", "live")], properties, { subworkflowId: "wf_notify" })], { Notify: "rep" }, reads(nodes));
   expect(call({ send_to_email: pin("who", "$.send_to_email") }, inner("$.send_to_email"))).toBe("");
-  expect(call({ send_to_email: pin("who", "$.send_to_email") }, inner("$.owner_email"))).toContain("which gets this wrong: \"Notify\" takes recipient from $.owner_email");
-  expect(call({ owner_id: pin("own", "$.owner_id") }, inner("$.owner_id"))).toContain('"Notify" takes owner_id from $.owner_id of "Find the account"');
-  expect(call({ record: pin("own", "$") }, inner("$.send_to_email"))).toContain('takes record from the whole of "Find the account"');
+  expect(call({ send_to_email: pin("who", "$.send_to_email") }, inner("$.owner_email"))).toContain("which gets this wrong: \"Notify\" takes recipient from ");
   // Told only which account it is about, it would look the owner up itself.
-  expect(call({ account_id: pin("own", "$.Id") }, inner("$.send_to_email"))).toContain("which gets this wrong");
-
-  // The same for a play that is a function, whose inputs may come from a step that only tests it.
-  const play = (nodes: Json[], body?: string[]) => sendToErrors({ graph: { summary: { edges: [] }, nodes }, facts: draftFacts(t.f, REF, () => undefined), who: new Set(), isFunction: "play", ...(body ? { body: new Set(body) } : {}) }).join();
-  expect(play(inner("$.send_to_email"))).toBe("");
-  expect(play(inner("$.owner_email"))).toContain("takes recipient from $.owner_email of \"Input\". Pin recipient to $.send_to_email of the function's own inputs");
-  const harness = [node("in", "code", "Test row", []), inner("$.send_to_email")[1]!];
-  expect(play(harness, ["send"])).toBe("");
-  expect(play(harness, ["in", "send"])).toContain("takes recipient from $.send_to_email");
-  const made = { ...task(pin("in", "$.send_to"), into("in")), name: "Make it" };
-  expect(play([inner("")[0]!, made])).toContain('conditional on "Input" whose rule is: send_to NotEqual ""');
-  expect(play([inner("")[0]!, node("any", "conditional", "Anyone?", [into("in")], { send_to: pin("in", "$.send_to") }, rules("send_to", "NotEqual", "")), task(pin("in", "$.send_to"), into("any", "yes"))])).toBe("");
+  expect(call({ send_to_email: pin("who", "$.send_to_email") }, [inner("")[0]!, { ...task(lit("x")), name: "Make it", inputSchema: {}, ...act("create-object", { object_type: lit("Task") }) }])).toContain("no step in it takes the function's input send_to");
+  for (const given of [{ owner_id: pin("own", "$.owner_id") }, { record: pin("own", "$") }, { account_id: pin("own", "$.Id") }]) expect(call(given, inner("$.send_to_email"))).toContain('"Notify" doesn\'t take who gets it from');
 });
 
 test("the steps printed in the knowledge file pass Build as they stand, and only an active rep comes out of them", () => {
@@ -225,7 +263,9 @@ test("the steps printed in the knowledge file pass Build as they stand, and only
   make({ name: "Owner", nodeType: "code", code: "def handler(context):\n    return {k: context.get_input(k) for k in ('owner_id', 'account', 'domain')}\n", inputSchema: { type: "object", properties: Object.fromEntries(["owner_id", "account", "domain"].map((x) => [x, pin(trigger, `$.${x}`)])) }, incomingEdges: [{ sourceNode: trigger }] });
   ids["Run mode"] = trigger;
   for (const spec of printed) make(JSON.parse(JSON.stringify(spec).replace(/"<([^"]+)>"/g, (_, name: string) => JSON.stringify(name === "who.py" ? code() : ids[name] ?? `no step ${name}`))) as Json);
-  expect(repsGraphErrors(t.f, REF, clay("workflows", "graph", "get", wf, "--mode", "full"), new Date().toISOString()).errors).toEqual([]);
+  const graph = clay("workflows", "graph", "get", wf, "--mode", "full");
+  expect(repsGraphErrors(t.f, REF, graph, new Date().toISOString()).errors).toEqual([]);
+  expect(sent(printed, { "Create the task": "rep" }, undefined, { graph }).errors).toEqual([]);
 
   const run = (owner_id: string, run_mode: string) => {
     const row = clay("workflows", "test-data", "add", wf, "--rows", JSON.stringify([{ inputs: { owner_id, account: "001SIM000000001AAA", domain: "northwind.example", run_mode } }])).data[0].id as string;

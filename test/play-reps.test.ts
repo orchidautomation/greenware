@@ -19,6 +19,7 @@ import { FIND_NODE, loadReps, readRep, repsPart, type RepsRecord, repOf, saveRep
 import { gateReviewLines, gateSummary } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
+import { handoffPlay } from "./handoff-play.ts";
 import { tempFactory, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(110_000);
@@ -27,42 +28,6 @@ const RILEY = "005SIM000000001AAA";
 const SAM = "005SIM000000002AAA";
 const PAT = "005SIM000000003AAA";
 const EMAIL = "riley.novak@acme.example";
-
-/** The sample play with its review handed to the account's rep, in the steps knowledge 07 prints: the scenario's own Plan and Build, with them in. */
-function overlay(): string {
-  const dir = mkdtempSync(join(tmpdir(), "gw-reps-"));
-  const from = join(PACKAGE_ROOT, "fixtures", "scripted", "lookalikes");
-  const edit = (path: string, ...swaps: [string, string][]) => {
-    let text = readFileSync(join(dir, path), "utf8").replaceAll('"../../../../src/', `"${PACKAGE_ROOT}/src/`).replaceAll('"../../', `"${PACKAGE_ROOT}/fixtures/scripted/`);
-    for (const [a, b] of swaps) {
-      if (!text.includes(a)) throw new Error(`${path} has no ${a}`);
-      text = text.replace(a, () => b);
-    }
-    writeFileSync(join(dir, path), text);
-  };
-  for (const stage of ["plan", "build"]) cpSync(join(from, stage), join(dir, stage), { recursive: true });
-  edit("plan/script.ts");
-  edit("plan/plan.md", ["| Code: review card | code | Audiences: pending_ae_review |", `| Code: review card | code | Account owner |\n| Account owner | code | ${FIND_NODE} |\n| ${FIND_NODE} | code | Look them up |\n| Look them up | tool | ${WHO_NODE} |\n| ${WHO_NODE} | code | Anyone to get it? |\n| Anyone to get it? | conditional | Live handoff?, Held: nobody to get it |\n| Live handoff? | conditional | Handoff, Tell the team, Audiences: pending_ae_review |\n| Held: nobody to get it | code | — |\n| Handoff | tool | Audiences: pending_ae_review |\n| Tell the team | tool | Audiences: pending_ae_review |`]);
-  edit("build/script.ts",
-    ["const terminals:", `const pin = (node: string, path: string) => ({ type: "string", sourceNodeId: node, sourcePath: path });
-const who_py = readFileSync(".greenware/context/client/reps/who.py", "utf8");
-const outputs = { send_to: "string", send_to_email: "string", rep_name: "string", took_over_from: "string", look_up: "string", reason: "string" };
-const code = (key: string, name: string, properties: object, body: string, outputSchema: object, incomingEdges: object[]): string => node(key, { nodeType: "code", name, code: body, inputSchema: { type: "object", properties }, outputSchema, incomingEdges });
-const owner = code("owner", "Account owner", { domain: pin(trig.workflowNodeId, "$.domain") }, \`def handler(context):\\n    return {"owner_id": \${process.env.TEST_OWNERS ?? "{}"}.get(context.get_input("domain"), \${JSON.stringify(process.env.TEST_OWNER ?? "")})}\\n\`, { owner_id: "string" }, [{ sourceNode: ppl }]);
-const find = code("find", "${FIND_NODE}", { owner_id: pin(owner, "$.owner_id") }, who_py, outputs, [{ sourceNode: owner }]);
-const look = node("look", { nodeType: "tool", name: "Look them up", inputSchema: { type: "object", properties: { look_up: pin(find, "$.look_up") } }, tools: [{ toolType: "clay_action", actionKey: "salesforce-lookup-via-soql", actionPackageId: "d0c0a70d-7c1e-40de-b214-9d8d82672770", inputMappingConfig: { soql_query: ref("SELECT Id, IsActive FROM User WHERE Id = '{{look_up}}'") } }], incomingEdges: [{ sourceNode: find }] });
-const who = code("who", "${WHO_NODE}", { owner_id: pin(owner, "$.owner_id"), crm: { type: "object", sourceNodeId: look, sourcePath: "$" } }, who_py, outputs, [{ sourceNode: look }]);
-const any = node("any", { nodeType: "conditional", name: "Anyone to get it?", inputSchema: { type: "object", properties: { send_to: pin(who, "$.send_to") } }, conditionalMode: "code", code: 'def handler(context):\\n    if context.get_input("send_to"):\\n        context.transition_to("Live handoff?", "someone")\\n', incomingEdges: [{ sourceNode: who }] });
-const live = node("live-handoff", { nodeType: "conditional", name: "Live handoff?", conditionalMode: "rules", inputSchema: { type: "object", properties: { run_mode: pin(settings, "$.run_mode") } }, rulesConditionalConfig: { rules: [{ id: "live", name: "Live run", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["run_mode"], operator: "Equal", value: "live" }] } }] }, incomingEdges: [{ sourceNode: any, transitionId: "someone" }] });
-const handoff = node("handoff", { nodeType: "tool", name: "Handoff", inputSchema: { type: "object", properties: { send_to_email: pin(who, "$.send_to_email"), before: pin(who, "$.took_over_from") } }, tools: [{ toolType: "clay_action", actionKey: "slack-send-message-to-dm", actionPackageId: "ad402586-6ea0-418c-8f42-3eae964728e9", inputMappingConfig: { recipientType: lit("email"), recipient: ref("{{send_to_email}}"), summary: ref("An account to review {{before}}") } }], incomingEdges: [{ sourceNode: live, ruleId: "live" }] });
-const digest = node("digest", { nodeType: "tool", name: "Tell the team", inputSchema: { type: "object", properties: { rep_name: pin(who, "$.rep_name") } }, tools: [{ toolType: "clay_action", actionKey: "send-message-to-channel-botname", actionPackageId: "ad402586-6ea0-418c-8f42-3eae964728e9", inputMappingConfig: { targetSlackChannel: lit("C0SALES"), summary: ref("{{rep_name}} gets an account") } }], incomingEdges: [{ sourceNode: live, ruleId: "live" }] });
-const held = code("held", "Held: nobody to get it", { reason: pin(who, "$.reason") }, 'def handler(context):\\n    return {"status": context.get_input("reason")}\\n', { status: "string" }, [{ sourceNode: any, isDefaultRoute: true }]);
-const terminals:`],
-    ['"held:pending_ae_review", { sourceNode: ppl }]', '"held:pending_ae_review", { sourceNode: live, isDefaultRoute: true }]'],
-    ["...terminals,", `${[["owner", "Account owner", "code"], ["find", FIND_NODE, "code"], ["look", "Look them up", "tool"], ["who", WHO_NODE, "code"], ["any", "Anyone to get it?", "conditional"], ["live", "Live handoff?", "conditional"], ["handoff", "Handoff", "tool"], ["digest", "Tell the team", "tool"], ["held", "Held: nobody to get it", "code"]].map(([id, name, type]) => `{ id: ${id}, name: "${name}", nodeType: "${type}" }`).join(", ")}, ...terminals,`],
-    ["planDeltas: [", `planDeltas: [\n{ kind: "edge-added", from: "Find buyers by persona (max 3)", to: "Account owner", reason: "the review card is left out, so the buyers go straight to the owner" },`]);
-  return dir;
-}
 
 let fixture: string;
 let atGate: Factory;
@@ -76,7 +41,7 @@ async function toGateA(f: Factory, id: string) {
   return advance(f, ref, { runner: runner() });
 }
 beforeAll(async () => {
-  fixture = overlay();
+  fixture = handoffPlay();
   const made = tempFactory({ gold: true });
   roots.push(made.f.root, fixture);
   const play = await toGateA(made.f, "p-01");
@@ -287,7 +252,7 @@ test("a list that can't be read stops a play that hands work to reps, and no oth
   writeFileSync(path, readFileSync(path, "utf8").replace("Riley Novak", "Mallory Reed"));
   expect(repsUnread(t.f, loadPlay(t.f, REF))).toContain("Deleting it instead loses every confirmed rep");
   expect(repsMissing(t.f, loadPlay(t.f, REF))).toContain("edited by hand");
-  edit("plan.md", (s) => s.replaceAll(WHO_NODE, "Pick a queue"));
+  edit("plan.md", (s) => s.replaceAll(WHO_NODE, "Pick a queue").replaceAll("| rep |", "| the prospect |"));
   expect(repsUnread(t.f, loadPlay(t.f, REF))).toBeNull();
   expect(repsPrompt(t.f, { ...loadPlay(t.f, REF), stage: "plan" })).toContain("the list can't be read");
   expect(repsPlanErrors(t.f, REF)).toEqual([]);
@@ -333,6 +298,15 @@ test("Plan is told the list by owner ID, and refused when it asks for reps itsel
   writeFileSync(join(dir(), "contract.json"), contract);
   edit("plan.md", (s) => s.replace(`| ${WHO_NODE} | code |`, `| ${WHO_NODE} | tool |`));
   expect(repsPlanErrors(t.f, REF).join()).toContain(`is a code node named "${WHO_NODE}"`);
+  // Nobody named as a rep's, a step with nobody named at all, and a send that says it sends nothing.
+  writeFileSync(join(dir(), "plan.md"), plan.replace("| rep |", "| the prospect |"));
+  expect(repsPlanErrors(t.f, REF).join()).toContain(`no step after "${WHO_NODE}" is marked \`rep\` under "Who gets it"`);
+  writeFileSync(join(dir(), "plan.md"), plan.replace("| rep |", "| |"));
+  expect(repsPlanErrors(t.f, REF).join()).toContain("| Handoff | tool | Audiences: pending_ae_review | <who gets it> |");
+  writeFileSync(join(dir(), "plan.md"), plan.replace("a system: Clay rep tasks", "nobody"));
+  expect(repsPlanErrors(t.f, REF).join()).toContain('"Rep task: seed AE" is a rep task, which always reaches somebody. Say who');
+  writeFileSync(join(dir(), "plan.md"), plan.replace("a system: Clay rep tasks", "rep"));
+  expect(repsPlanErrors(t.f, REF).join()).toContain("is a Clay rep task, which goes to a Clay user");
   writeFileSync(join(dir(), "plan.md"), `${plan}\nSend to ${EMAIL}.\n`);
   expect(repsPlanErrors(t.f, REF).join()).toContain(`plan.md holds the work email of the rep with owner ID ${RILEY}`);
   writeFileSync(join(dir(), "plan.md"), plan);
@@ -416,7 +390,7 @@ test("Gate B says how many rows go to whom, and why the others are held", async 
   confirm([PAT, "left, Riley Novak takes over"]);
   approve("1: as recommended");
   const built = await toGateB();
-  expect(gateB(built)).toContain(`Who gets the 3 real rows tested: 1 to Riley Novak (owner ${RILEY}). Held: 1: the record has no owner; 1: the CRM says the rep isn't active. The rep list is in gw client reps acme`);
+  expect(gateB(built)).toContain(`Who gets the 3 real rows tested: 1 to Riley Novak (owner ${RILEY}). The others: 1: the record has no owner; 1: the CRM says the rep isn't active. The rep list is in gw client reps acme`);
 });
 
 test("when nobody gets anything, Gate B leads with it; and it never claims what Clay didn't show", async () => {

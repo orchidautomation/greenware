@@ -234,6 +234,19 @@ $ gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
 gw: Gate A changed since you reviewed it: expected 4bdb7d13…, now 3e40f8e0…. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints.
 ```
 
+### Who gets what the play sends
+
+Both gates list each step that sends or writes outside Clay once the play is live, and who gets it:
+
+```txt
+Once live, this acts outside Clay:
+  Handoff → rep, as the client's rep list says, or nobody
+  Tell the team → fixed: C0SALES
+  Create the lead → a system: Salesforce, owner: whoever connected Salesforce
+```
+
+The plan says it, and Build holds the workflow to it. A step marked `rep` can only send to whom [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list) names, a `fixed` one only to that value, and a step the plan doesn't list can't send at all. For the rest, Gate B shows what the built step really uses and warns about what Greenware [didn't check](/reference/troubleshooting#once-live-this-acts-outside-clay-says-greenware-didnt-check-it). A play planned by an older Greenware isn't blocked: each of its steps gets that warning.
+
 ### What only you can supply
 
 Some things only a person has: the Salesforce user who gets unowned leads, a Slack channel id, a sending domain. None of them stops the play. They are due **before go-live**, and `gw show` lists each at Gate A with where to find it:
