@@ -398,7 +398,9 @@ Clay
         -- <clay command and arguments>
       run a gated Clay action as a person
       a supported action, in the play's pinned workspace, on resources that play
-      owns (--acknowledge-unowned <id> for an id no play owns); new signals
+      owns (--acknowledge-unowned <id> for an id no play owns). One that could
+      start a play is checked against its opt-out lists, and what can't be
+      checked is asked at the terminal: no flag answers it. New signals
       start paused and new schedules are paused right after creation. The action
       is recorded in your name
   gw retire <client>/<play> [--confirm]

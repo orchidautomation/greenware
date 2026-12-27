@@ -176,7 +176,7 @@ It starts only what `gw pause` stopped, and leaves the rest alone, with the reas
 
 What changed since the pause is listed first: the steps, the triggers, the filters, and what each schedule tells its agent and when. If anything changes while you decide, nothing starts and you're asked to look again. Paused runs and sequences stay paused: start those in Clay.
 
-**It refuses while an opt-out list is out of date.** That covers every play that would run again: this one, one that calls it, one it calls, and every play a schedule's instructions name now. There is no way around it, `--yes` included, and `gw action` refuses to start a schedule, a routine, a function or a signal that would run one:
+**It refuses while an opt-out list is out of date.** That covers every play that would run again: this one, one that calls it, one it calls, and every play a schedule's instructions name now. There is no way around it, `--yes` included, and [`gw action`](/reference/cli#gw-action) refuses anything that would run one, or let it reach more people, such as a signal without its filter:
 
 ```txt
 ✗ Nothing was started: acme/lookalikes-01 can't be resumed yet.
