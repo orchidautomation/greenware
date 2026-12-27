@@ -12,6 +12,7 @@ import { appendJsonl } from "../src/core/fsutil.ts";
 import { decideGate, loadApproval } from "../src/core/gates.ts";
 import { damagedPlays } from "../src/core/inbox.ts";
 import { readLedger } from "../src/core/ledger.ts";
+import { ledgerSince, markLedger } from "../src/core/ledger-mark.ts";
 import { loadPlay, type PlayRef } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import * as setup from "../src/core/setup.ts";
@@ -102,6 +103,15 @@ describe("a ledger that is a link whose file is gone", () => {
     expect(approve().code).toBe(1);
     expect(words(gw("doctor").all)).toContain("clients/acme/ledger.jsonl is a link to ledger.jsonl: put that file back");
   });
+});
+
+test("where a run's calls begin is never told from a ledger whose file is gone", () => {
+  spend(12);
+  const mark = markLedger(t.f, "acme");
+  fs.rmSync(ledger());
+  fs.symlinkSync("gone.jsonl", ledger());
+  expect(() => markLedger(t.f, "acme")).toThrow("is a link to a file that isn't there");
+  expect(ledgerSince(t.f, "acme", mark)).toBeNull();
 });
 
 test("a link whose file is there is written through and read like any ledger", () => {

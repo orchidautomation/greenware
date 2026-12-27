@@ -36,7 +36,7 @@ Managed (policy) settings always apply: `/etc/claude-code/managed-settings.json`
 
 | Path | Why |
 | --- | --- |
-| Any path outside the play folder | The working-directory blocks above refuse it; stages used to be able to read another client's context or edit another play's `feedback/`, which later stages obey as the person's rulings |
+| Any path outside the play folder | The working-directory blocks above refuse it, so a stage can't read another client's context or edit another play's `feedback/`, which later stages obey as the person's rulings |
 | `clients/**` | Clay logins, holdouts, ledgers, suppression lists. Stages get a filtered copy of the client context in `.greenware/context/` inside their play folder, never holdouts or logins |
 | `.greenware/**` (factory root) | The engine's signing secret, the per-stage settings files that hold these rules, the `gw` shim |
 | `factory.yaml` | So no agent can raise its own budget or widen its own tools |

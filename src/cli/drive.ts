@@ -17,7 +17,7 @@ import { goesOn } from "../core/pick-up.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { engineSkew } from "../core/engine-version.ts";
 import { withPlayLease } from "../core/lease.ts";
-import { type Clock, goesOnByItself, heldByAnother, holdWait, pendingWait, readSettingsAgain, stillGoesOn, stopWaiting, systemClock, takeTurn, waiterAlive } from "../core/wait-out.ts";
+import { type Clock, goesOnByItself, heldByAnother, holdWait, pendingWait, readSettingsAgain, sameWait, stillGoesOn, stopWaiting, systemClock, takeTurn, timeIsUp, waiterAlive } from "../core/wait-out.ts";
 import { loadPlay, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
@@ -106,9 +106,6 @@ export interface RunHereOptions {
   say?: (line: string) => void;
 }
 
-/** Whether the play is still in the wait it was in: nobody stopped it, tried it or moved it on meanwhile. */
-const sameWait = (a: PlayState, b: PlayState): boolean => pendingWait(b) !== undefined && b.wait?.until === a.wait?.until && b.wait?.tries === a.wait?.tries;
-
 /** Change the play under its lease, or null when another process holds it for longer than a moment. */
 async function changePlay(f: Factory, ref: PlayRef, change: (now: PlayState) => PlayState): Promise<PlayState | null> {
   for (const until = Date.now() + 2_000; ; await Bun.sleep(50)) {
@@ -160,8 +157,12 @@ async function driveOn(f: Factory, ref: PlayRef, signal: AbortSignal, o: RunHere
     play = taken;
     if (pendingWait(play)?.until !== wait.until || heldByAnother(play.wait!)) return play;
     (o.say ?? console.error)(`${refString(ref)}: ${play.statusMessage}`);
-    await clock.sleep(Date.parse(wait.until!), signal);
-    let now = loadPlay(f, ref);
+    let now: PlayState;
+    // It wakes early when the clock was set back: the time left is then another one, or over (timeIsUp).
+    do {
+      await clock.sleep(Date.parse(wait.until!), signal);
+      now = loadPlay(f, ref);
+    } while (!signal.aborted && sameWait(play, now) && !timeIsUp(wait, clock.now()));
     if (wait.kind === "usage_limit") {
       // The other plays waited for the same reset: one goes on at a time.
       for (let turn = 0; !signal.aborted && sameWait(play, now) && (turn = takeTurn(f, clock.now())) > clock.now(); now = loadPlay(f, ref)) await clock.sleep(turn, signal);

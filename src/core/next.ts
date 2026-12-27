@@ -6,6 +6,7 @@ import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
 import { type GateAList, gateAList } from "./gate-asks.ts";
 import { oneLine } from "./reasons.ts";
 import { isNumberName } from "./open-decisions.ts";
+import { runModeReopen } from "./gate-steps.ts";
 import { gateAArtifactProblem, gateApprovalProblem, gateBCoverage, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, loadApproval, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
@@ -29,7 +30,7 @@ import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { WENT_LIVE } from "./live-version.ts";
-import { ALREADY_DECIDED, GO_LIVE_REFUSED, MAY_LAND, NO_ACCESS, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
+import { ALREADY_DECIDED, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
 import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
 
 /**
@@ -162,6 +163,17 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
 function waitStep(f: Factory, play: PlayState): Next | null {
   const w = pendingWait(play);
   const ref = refString(play);
+  // gw was killed while it asked Clay to publish: a retry alone stops here again until a person has said what Clay shows.
+  if (play.status === "blocked" && play.stage === "publish" && play.statusMessage?.includes(CUT_OFF)) {
+    const call = /gw client resolve-call \S+ \S+/.exec(play.statusMessage)?.[0];
+    return {
+      action: "resolve_call",
+      command: call ? `${call} did-not-happen` : null,
+      needsHuman: true,
+      reason: `${cut(play.statusMessage.replace(/^Publish: /, "").split(". Look for it in Clay")[0]!, 400)}. The user looks in Clay and declines the request if it waits there; only they record that nothing went live, and then gw retry publishes`,
+      alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "when they approved it in Clay and a version is live, or once it is recorded: it reads Clay first" }],
+    };
+  }
   if (gaveUp(play)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: cut(play.statusMessage ?? "", 400), alternatives: [{ action: "logs", command: `gw logs ${ref}`, needsHuman: false, reason: "what it was doing" }] };
   if (!w) return null;
   const reason = play.statusMessage ?? "";
@@ -200,6 +212,11 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       reason: "golive.md isn't a list of edits Publish can apply (a play planned before v0.15.0 wrote it as notes), so no stage runs: the user reopens Gate A so Plan rewrites golive.md as edits, then approves again",
       review: existing(f, play, ["golive.md"]),
     };
+  }
+
+  // Publish refused a run mode that never opens the live-run check: a retry would only be refused again.
+  if (play.status === "blocked" && play.stage === "publish" && play.statusMessage?.endsWith(`. ${runModeReopen(play)}`)) {
+    return { action: "reopen", command: runModeReopen(play).replace(/^.*?: /, ""), needsHuman: true, reason: "golive.md sets a run mode the live-run check doesn't open for, so nothing was published: the user reopens Gate A so Plan sets it to live, then approves again", review: existing(f, play, ["golive.md", "plan.md"]) };
   }
 
   // No Build can finish on this plan, and going back by itself was already tried: the one command that settles it.

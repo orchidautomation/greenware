@@ -72,7 +72,7 @@ Good rulings are short, numbered to match the questions, and testable: "1: seed 
 
 ## 2. Fixes at Gate B
 
-Gate B approves publishing one exact snapshot. Reject to Build for a workflow edit, to Plan for a changed contract, or to Verify for fresh tests on a test-mode draft. Include row IDs in the comment. Each rejection counts toward the loop budget:
+Gate B approves publishing one exact snapshot. Reject to Build for a workflow edit, to Plan for a changed contract, or to Verify for fresh tests on a test-mode draft. To have exact rows tested again, name them with `--rows` (`gw reject acme/rule-03 --gate B --to verify --rows wfts_21,wfts_22 --comment "…"`); a row id in the comment is only words. Each rejection counts toward the loop budget:
 
 ```bash
 gw reject acme/rule-03 --gate B --comment "Rep task due next business day, not same day"
@@ -165,7 +165,7 @@ gw show acme/rule-01                              # read the new Gate B review
 gw approve acme/rule-01 --gate B --accept-unverified "practice run" --ack-no-standards
 ```
 
-The three extra flags are there because the practice factory has no holdout and no client standards ([why](index.md#what-a-practice-run-shows)).
+The two extra flags are there because the practice factory has no holdout and no client standards ([why](index.md#what-a-practice-run-shows)).
 
 ## Where rulings live
 

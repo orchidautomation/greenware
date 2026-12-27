@@ -33,7 +33,7 @@ Without the installer (skills only):
 
 `allowed-tools` lists the gw commands a skill runs without asking; anything else prompts you (unless your settings already allow it). No skill pre-approves a gate command, `gw retry`, `gw client login` or `gw client suppression`, so Claude Code asks you before each one. If Clay signs in to a workspace that doesn't look like the client's, Claude stops and gives you the `gw client login <id>` command to run in your own terminal and answer yourself: `--yes` is refused without a terminal, so it can't confirm for you.
 
-With the headless runner, a play-moving command (`gw idea`, the last `gw answer`, a gate decision, `gw retry`) runs stages for minutes, longer than a Bash call can wait. The skills add `--detach`, then run `gw wait <client>/<play>` until the play stops moving, and report where it landed. If a run was interrupted, `gw retry <client>/<play>` recovers it. See [the CLI reference](/reference/cli#long-runs-detach-and-wait). To run plays with nobody at the keyboard (cron, CI), see [Headless in cron and CI](/cookbook/headless-cron-and-ci).
+With the headless runner, a play-moving command (`gw idea`, the last `gw answer`, a gate decision, `gw retry`) runs stages for minutes, longer than a Bash call can wait. The skills add `--detach`, then run `gw wait <client>/<play>` until the play stops moving, and report where it landed. If a run was interrupted, the next `gw run` goes on with it ([once, within 24 hours](/guides/running-plays#when-the-run-itself-died)); `gw retry <client>/<play>` does it at once. See [the CLI reference](/reference/cli#long-runs-detach-and-wait). To run plays with nobody at the keyboard (cron, CI), see [Headless in cron and CI](/cookbook/headless-cron-and-ci).
 
 To try the skills without a Clay account, ask for the demo ("show me Greenware without Clay"). Or point Claude Code at a twin factory: the scripted twin runs one fixed sample play, on a bare client added with `--workspace-id ws_demo` or on one you onboard there first (research proposes the five core standards, and the sample plan maps them once you approve its sheet). The `greenware-guide` skill has the exact commands.
 
@@ -86,9 +86,5 @@ Greenware: 2 plays are waiting for you, the longest for 3 days. To see them: gw 
 It reads the factory the session is in, or the one `gw` remembers. It says nothing when no play waits, inside stage agent sessions, or when `gw` can't read the factory. It makes no request, and a session never fails on it. See also [notices](/guides/running-plays#notices-when-a-play-needs-you), which reach you without a session.
 
 ## Update notices
-
-:::note[New in v0.8.0]
-The update hook arrived in v0.8.0.
-:::
 
 The plugin also checks for updates at session start. When a newer Greenware release is out, Claude learns about it at the start of a session and offers to run `gw upgrade` for you. It stays silent when you're up to date, inside stage agent sessions, and with `GW_NO_UPDATE_CHECK=1`.

@@ -17,6 +17,7 @@ It assumes one factory with clients already added ([One factory, many clients](/
 | Always-on rules (who's a customer, who never to reach, default persona, ICP) | `clients/<id>/standards.*` | one client | approving the client sheet (`gw client sheet <id>`), `gw client standard <id> <key> --rule "…"` |
 | What the client's own fields mean (which stage is closed-won) | `clients/<id>/field-meanings.json`, `fields.yaml` | one client | approving the client sheet |
 | Choices made once (sequencer, Slack connection, monthly budget) | `clients/<id>/decisions.*` | one client | `gw client decide <id> <key> "<value>"` |
+| Sales reps (CRM owner ID, work email, who left and who takes over) | `clients/<id>/reps/` (kept out of git) | one client | [`gw client reps <id>`](/cookbook/route-to-reps) |
 | What earlier plays established (verified facts, answers marked standing) | `clients/<id>/answers.*` | one client | recorded when a play's Gate B is approved; `gw client precedent <id>` lists it |
 | Company context, existing work, naming | `clients/<id>/CLAUDE.md` | one client | `gw client research <id>`, then your edits |
 | Models, effort, budgets, Herdr | `factory.yaml` | every client in the factory | you edit it |
@@ -261,7 +262,7 @@ gw show kestrel/lookalikes-01      # the Gate B review
 gw approve kestrel/lookalikes-01 --gate B --accept-unverified "practice run" --ack-no-standards
 ```
 
-`--runner scripted --clay twin` is saved in the practice factory's `factory.yaml`, so commands you run in that folder stay simulated, in a new terminal too. The gate flags stand in for what a practice client doesn't have. `--waive-gold` and `--accept-unverified` cover the missing test data. `--ack-no-standards` says you know this client has no standing rules yet (who counts as a customer, who never to contact), so nothing checked the workflow against any; Gate B refuses without it until you set some.
+`--runner scripted --clay twin` is saved in the practice factory's `factory.yaml`, so commands you run in that folder stay simulated, in a new terminal too. The gate flags stand in for what a practice client doesn't have. `--accept-unverified` covers the missing test data. `--ack-no-standards` says you know this client has no standing rules yet (who counts as a customer, who never to contact), so nothing checked the workflow against any; Gate B refuses without it until you set some.
 
 Now follow steps 1 to 5 above, with three differences:
 

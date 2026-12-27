@@ -17,7 +17,7 @@ import { AGENT_WAITS_MS, type Clock, goesOnByItself, unknownWrite, pendingWait }
 import { HeadlessRunner } from "../src/runner/headless.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { decideShown, factoryAtGateA, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, factoryAtGateA, fakeClayBin, LEDGER_START, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-761: a failure that passes with time makes the play wait and try again by itself.
 setDefaultTimeout(60_000);
@@ -429,12 +429,11 @@ describe("a call whose result nobody knows is never repeated", () => {
     const start = (args: string[], cls: string, callId: string) =>
       appendFileSync(ledgerPath(t.f, "acme"), `${JSON.stringify({ phase: "started", callId, ts: new Date().toISOString(), play: "acme/p1", stage: "build", mode: "twin", args, class: cls, pid: 1, host: hostName(), start: "0", deadline: new Date(Date.now() - 1000).toISOString() })}\n`);
     mkdirSync(join(t.f.root, "clients", "acme"), { recursive: true });
-    const since = new Date(Date.now() - 1000).toISOString();
     start(["workflows", "test-data", "run", "wf", "--rows", "r1"], "spend", "c1");
-    expect(unknownWrite(t.f, loadPlay(t.f, ref), since)).toMatchObject({ callId: "c1" });
-    expect(unknownWrite(t.f, loadPlay(t.f, ref), since, false)).toBeNull(); // only gw's own checks run again
+    expect(unknownWrite(t.f, loadPlay(t.f, ref), LEDGER_START)).toMatchObject({ callId: "c1" });
+    expect(unknownWrite(t.f, loadPlay(t.f, ref), LEDGER_START, false)).toBeNull(); // only gw's own checks run again
     start(["workflows", "create", "--name", "draft"], "build", "c2");
-    expect(unknownWrite(t.f, loadPlay(t.f, ref), since, false)).toMatchObject({ callId: "c2" });
+    expect(unknownWrite(t.f, loadPlay(t.f, ref), LEDGER_START, false)).toMatchObject({ callId: "c2" });
   });
 });
 

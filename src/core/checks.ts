@@ -19,7 +19,7 @@ import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
 import { repsGraphErrors } from "./play-reps.ts";
 import { planSuppressionHashes } from "./suppression.ts";
-import { type LedgerCall, readLedger } from "./ledger.ts";
+import { type LedgerCall, readLedger, resolveCallCommand } from "./ledger.ts";
 import { canonical } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
@@ -40,11 +40,11 @@ import { describeSibling } from "./live-workflows.ts";
 import { liveBesides } from "./overlap.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished, revertGoLive } from "./golive-publish.ts";
 import { clayPassing, type Passing } from "./passing.ts";
-import { ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, NO_ACCESS, type Refused, reopenForDraft, settleSeenLive, UNCLEAR } from "./publish-refusal.ts";
+import { CUT_OFF, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, NO_ACCESS, type Refused, reopenForDraft, settleSeenLive, UNCLEAR } from "./publish-refusal.ts";
 import { approvalDecision, HeldRequest, liveWaysOn, type MayLand, stillOut, WENT_LIVE } from "./live-version.ts";
 import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from "./credits.ts";
 import { keptSignals } from "./engine-signals.ts";
-import { firstLiveCheck } from "./gate-steps.ts";
+import { firstLiveCheck, runModeAtPublish, runModeReopen } from "./gate-steps.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { recordFunctionContracts } from "./function-records.ts";
 
@@ -972,8 +972,18 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   // again would only be held or refused again, unless an account or the plan was in the way and is fixed by now.
   const waits = play.refusalWaits;
   if (waits && waits.about !== "access" && waits.snapshotId === snap.snapshotId && waits.approvedAt === approval?.at) return notPublished(waits.failure, waits);
+  // It isn't live. A publish gw was killed in may still wait in Clay for approval, and no Clay command lists those.
+  const { interrupted, inFlight } = readLedger(f, play.client);
+  const unanswered = [...interrupted, ...inFlight].find((c) => c.play === refString(play) && c.stage === "publish" && c.mode === f.config.clay && c.args[0] === "workflows" && c.args[1] === "publish" && c.args[2] === snap.workflowId);
+  if (unanswered) return { ok: false, final: true, error: `${CUT_OFF} ${snap.workflowId}. It isn't live, but Clay may hold that request for approval, so nothing is sent again. Look for it in Clay and approve or decline it, record what you found (${resolveCallCommand(play.client, unanswered.callId)}), then gw retry ${refString(play)}` };
   const beside = liveBesides(f, play, snap.workflowId, approval);
   if (beside) return { ok: false, ...beside, ...(journal ? { error: `${beside.error}. Its go-live edits are already in the draft, so unpublish it in Clay and gw retry ${refString(play)}, or gw reopen ${refString(play)} --gate B to decide again`, backToGateB: undefined } : {}) };
+  // Gate B refuses this now, but a play an older gw took past it is only stopped here. Nothing was changed or sent.
+  const runMode = runModeAtPublish(f, play);
+  if (runMode) {
+    if ("shut" in runMode) return { ok: false, final: true, error: `nothing was published. ${runMode.shut}. ${runModeReopen(play)}` };
+    return { ok: false, error: `nothing was published. ${runMode.unread}. Clay didn't show the draft, so gw can't tell which steps those are. gw retry ${refString(play)} reads it again. If that keeps failing: ${runModeReopen(play).replace(/^H/, "h")}` };
+  }
   // Exactly the tested draft: no drift, and its latest snapshot is the one Gate B approved.
   const tested = (): string | null => {
     const drift = draftDrift(f, play, "publish", snap);

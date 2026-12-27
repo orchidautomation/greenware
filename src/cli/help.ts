@@ -146,6 +146,10 @@ export function helpOverview(help: string, width = termWidth()): string {
     if (!seen.has(name)) {
       seen.add(name);
       rows.push([`gw ${commandUsage(entryWords)}`, summary(entryText)]);
+    } else {
+      // Usage lines that share one description have it under the last of them.
+      const row = rows.find(([, what], i) => !what && i === rows.length - 1);
+      if (row) row[1] = summary(entryText);
     }
     entryWords = null;
   };
