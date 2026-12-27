@@ -14,7 +14,10 @@ import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression
 import { planDescribesData, validateStage } from "../src/core/validate.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { fakeClayBin, type TempFactory, tempFactory, wsFacts, callRecord } from "./helpers.ts";
+import type { Runner } from "../src/runner/types.ts";
+import { snapshotOf } from "../src/core/snapshot.ts";
+import { editTwin } from "./twin-post-publish.ts";
+import { agreeing, fakeClayBin, type TempFactory, tempFactory, wsFacts, callRecord } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => {
@@ -147,6 +150,35 @@ test("a play on a twin workspace without Audiences runs idea → done: CSV sourc
   expect(ledger.filter((e) => e.play).length).toBeGreaterThan(10); // the stages did talk to Clay
   expect(ledger.filter((e) => e.play && e.args?.[0] === "audiences")).toEqual([]);
   expect(loadPlay(t.f, ref).status).toBe("done");
+}, 60_000);
+
+test("Build records an opt-out step whose code Clay doesn't show as not known, and Gate B asks about it at a terminal", async () => {
+  t = tempFactory();
+  process.env.GW_SCENARIO = "no-audiences";
+  await refreshWorkspace(t.f, "acme");
+  writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
+  const scripted = new ScriptedRunner("no-audiences");
+  const runner: Runner = { name: "scripted", async runStage(ctx) {
+    const r = await scripted.runStage(ctx);
+    if (ctx.stage === "build") editTwin(t.f, (s) => {
+      for (const w of Object.values(s.workflows)) for (const n of w.nodes) if (n.name === "[GREENWARE] suppress: customers") delete n.code;
+    });
+    return r;
+  } };
+  const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "lookalikes-csv" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
+  expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
+  const why = `Clay doesn't show the code of its step "[GREENWARE] suppress: customers", so nobody can tell which version of "customers" it holds`;
+  const snap = snapshotOf(t.f, ref)!;
+  expect([snap.uncheckedLists, snap.suppressionHashes]).toEqual([[why], undefined]);
+  const approve = (agreed?: string) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true, agreed });
+  expect(() => approve()).toThrow(why);
+  expect(agreeing(approve).uncheckedCalls).toEqual([{ id: "lists:acme/lookalikes-csv", why: `acme/lookalikes-csv: ${why}` }]);
+  expect((await advance(t.f, ref, { runner })).status).toBe("done");
 }, 60_000);
 
 test("gw export writes the result node's runs to deliverables/results.csv through Clay's run export", async () => {

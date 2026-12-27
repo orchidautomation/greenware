@@ -8,6 +8,7 @@ import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, playDir, type PlayRef } from "../src/core/play.ts";
+import { saveSuppressionList, suppressionListHash } from "../src/core/suppression.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
@@ -228,6 +229,33 @@ test("held bounded tests require the exact approved rows, completed member steps
   expect((await advance(t.f, ref, { runner })).statusMessage).toContain("immediately followed source snapshot");
   expect(existsSync(file(ref, "published.json"))).toBe(false);
   expect(ledger().filter((e) => e.args.includes("publish-as-function"))).toHaveLength(1);
+}, 60_000);
+
+test("a denied conversion says that its opt-out list changed, and which command makes a new version", async () => {
+  t = tempFactory({ gold: true });
+  const respond = fakeClay();
+  respond({});
+  const ref = await atBuild();
+  const save = (value: string) => saveSuppressionList(t.f, "acme", { name: "customers", kind: "email", values: [value], skipped: 0, source: "c.csv" });
+  save("a@old.example");
+  expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
+  const { mac: _mac, ...snap } = json(ref, "snapshot.json");
+  writeFileSync(file(ref, "snapshot.json"), JSON.stringify(signRecord(t.f.root, { ...snap, suppressionHashes: { customers: suppressionListHash(t.f, "acme", "customers") } })));
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
+  process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
+  const id = /approval (aar_[a-zA-Z0-9]+) is pending/.exec((await advance(t.f, ref, { runner })).statusMessage!)![1]!;
+  const pending = JSON.parse(new ClayTwin(t.f.root).exec(["approvals", "get", id], t.f.root)!.stdout);
+  respond({ ["approvals get " + id]: { out: { ...pending, decision: "denied" } } });
+  const retry = async () => {
+    resetForRetry(t.f, ref);
+    return (await advance(t.f, ref, { runner })).statusMessage!;
+  };
+  expect(await retry()).not.toContain("customers");
+  save("b@optedout.example");
+  const said = await retry();
+  expect(said).toContain(`Clay approval ${id} was denied`);
+  expect(said).toContain('suppression list "customers" changed after Build');
+  expect(said).toContain("rebuild it with the current opt-out lists");
 }, 60_000);
 
 /** Re-sign Build's snapshot as a routine started by hand: no trigger of it can supply a real row. */

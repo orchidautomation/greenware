@@ -857,15 +857,19 @@ followed by the audience's filter in a `json` code block. Publishing also needs 
 A draft can call other workflows, and those contact people with the opt-out lists they were built with. So approving Gate B reads what the draft calls, and what those call, and checks each one's lists like this play's own:
 
 - **A play that holds the lists as they are saved now** passes without a question.
-- **A play on an old list** refuses the approval. The message names it, with the command that updates it. There is no override.
-- **A workflow Greenware can't check**, such as one somebody made in Clay, is named, and you decide:
+- **A play on an old list** refuses the approval. The message names it, with the command that updates it, and every live play between the two, since those need a new version as well. There is no override.
+- **Anything Greenware can't check** is named, and you decide: a workflow somebody made in Clay, or a step whose code Clay doesn't show, in the draft too.
+- **A play you stopped with `gw pause`** would run again through this draft, so it is named as well.
+
+It is one question, whatever is in it:
 
 ```text
 Opt-out lists not checked: "Their enrichment" (wf_9k2) wasn't made by a play here.
-Did you check those opt-out lists yourself, and publish a workflow that calls them? [y/N] ›
+Paused by a person: acme/champions-02 is paused (gw pause, 2026-12-14) and would run again.
+Did you check those opt-out lists yourself, and publish a workflow that calls acme/champions-02 though it is paused? [y/N] ›
 ```
 
-Enter approves nothing. The question is asked only at a terminal (or in the gates popup), so an agent or a script can't answer it: run `gw approve` yourself. Your yes is part of the signed approval. Publish checks again just before it sends anything, and stops if a list changed in between or Clay can't be read.
+Enter approves nothing. The question is asked only at a terminal (or in the gates popup), so an agent or a script can't answer it: run `gw approve` yourself. Your yes is part of the signed approval. Publish checks again just before it sends anything, and stops if a list changed or a called play was paused in between, or if Clay can't be read. When it needs a yes you haven't given, its command sends the play through Build and Verify again before Gate B asks you.
 
 Clay table functions (`t_…`) aren't plays, so Greenware doesn't ask about them: if one contacts people, check its table in Clay.
 

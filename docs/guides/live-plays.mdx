@@ -76,7 +76,9 @@ Pause it now, until updated? [y/N] › y
 
 Greenware reads Clay at that moment to say which plays can still start. One it couldn't read counts as contacting people, with the reason. One that nothing can start says `stopped`, whoever stopped it.
 
-The question covers only the plays that can reach someone outside Clay, and Enter pauses none. Each play stays at the top of `gw inbox` as `opt-out` until the updated play is live and this one is retired. For a paused play the item says so and when Clay was last read, because the inbox itself never calls Clay. A play that sends nothing outside Clay is listed too, in those words, and so is one whose list version no record holds.
+The question covers only the plays that can reach someone outside Clay, and Enter pauses none. Each play stays at the top of `gw inbox` as `opt-out` until the updated play is live and this one is retired. For a paused play the item says so and when Clay was last read, because the inbox itself never calls Clay. A play that sends nothing outside Clay is listed too, in those words. A function counts as contacting people, through what calls it.
+
+A play an older Greenware built may have no record of its lists. Greenware then reads its live steps when you save a list and in `gw check`. If Clay doesn't show a step's code, the play is listed as one that may hold the old list, with the reason and the command that rebuilds it.
 
 With Audiences, the lists live in Clay and Greenware can't see one change, so this doesn't cover them.
 
@@ -185,9 +187,9 @@ What changed since the pause is listed first: the steps, the triggers, the filte
     fix it: gw idea acme "change acme/lookalikes-01: use the updated customers suppression list"
 ```
 
-It refuses the same way when nobody can tell which list a play holds. Pausing always works.
+Pausing always works.
 
-**What it can't check, it asks about.** A workflow no play here made may hold a list too, and a schedule's instructions are free text. Those are named under `Opt-out lists not checked:`, and you're asked even with `--yes`:
+**What it can't check, it asks about.** A workflow no play here made may hold a list too, a schedule's instructions are free text, and Clay may not show the code of a step that holds a list. Those are named under `Opt-out lists not checked:`, and you're asked even with `--yes`:
 
 ```txt
 Opt-out lists not checked:

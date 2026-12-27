@@ -453,7 +453,7 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
   for (const x of wanted.filter((y) => y.kind === "schedule" && schedules.has(y.id))) changes.push(...scheduleChanges(record.schedules.find((y) => y.id === x.id), savedSchedule(schedules.get(x.id)!)));
 
   const map = await readMap(s);
-  const guard = new ListGuard(f, ref.client, map);
+  const guard = new ListGuard(f, ref.client, map, s.clay.read);
   const retired = loadPlay(f, ref).status === "retired" && map.whole && !map.live.some((w) => w.id === record.workflowId);
   // A pause whose record can't be used still holds what leads to its workflow; it says nothing about any other start.
   const others = otherPauses(f, ref).map((o) => {

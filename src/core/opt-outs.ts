@@ -2,21 +2,22 @@ import { checkedItems, loadCheck } from "./check.ts";
 import type { Factory } from "./factory.ts";
 import { nodeReach } from "./golive.ts";
 import type { InboxItem } from "./inbox.ts";
-import { updateListCommand } from "./live-lists.ts";
+import { heldNow, liveSteps, rebuildListsCommand, updateListCommand } from "./live-lists.ts";
 import { type LivePlay, livePlays, targetOf } from "./live-plays.ts";
 import { sharedMap, startsNow } from "./live-starts.ts";
 import { provenPause } from "./pause-record.ts";
 import type { SnapshotRecord } from "./schemas.ts";
-import { specLists } from "./held-lists.ts";
-import { buildsFunction } from "./pipeline.ts";
+import type { StepLists } from "./held-lists.ts";
+import { liveReader } from "./live-state.ts";
 import { playSnapshot } from "./snapshot.ts";
-import { planSuppressionHashes, suppressionListDrift, suppressionListHash, suppressionListSince } from "./suppression.ts";
+import { suppressionListHash, suppressionListSince, suppressionLists } from "./suppression.ts";
 
 /**
  * Live plays that hold an old opt-out list (ORCHID-762). Build writes each list into the workflow, so saving a new one
  * changes nothing in Clay: until the play is updated, or stopped, people who just opted out are still contacted. Which
- * list a play holds is read from the signed snapshot. Whether anything can start it is read from Clay when a list is
- * saved (listsNow); the inbox makes no Clay call, so it only repeats what the last read found, and says when that was.
+ * list a play holds is read from the signed snapshot, or from its live steps when Build didn't record it. Those steps,
+ * and whether anything can start it, are read from Clay when a list is saved (listsNow) and by gw check; the inbox makes
+ * no Clay call, so it only repeats what the last read found, and says when that was.
  */
 export interface OldList {
   live: LivePlay;
@@ -25,7 +26,11 @@ export interface OldList {
   lists: string[];
   /** Lists it uses, but no record says which version. */
   unknown: string[];
-  /** A step of it can reach outside Clay. Anything Greenware can't prove inside counts. */
+  /** Why nobody can tell whether it holds any other list. */
+  unsure: string[];
+  /** Its live steps were read, and still don't settle it: only a new version does. */
+  read: boolean;
+  /** A step of it can reach outside Clay. Anything Greenware can't prove inside counts, and what calls a function may send. */
   sends: boolean;
 }
 
@@ -44,23 +49,37 @@ const sends = (snap: SnapshotRecord | null) => {
   return !steps.length || steps.some(([, n]) => !n.nodeType || !nodeReach(n.nodeType, n.tools).inside);
 };
 
-export function oldLists(f: Factory, client?: string): OldList[] {
+/** The live steps of a play as the last gw check read them. */
+const lastSteps = (f: Factory) => (live: LivePlay): StepLists | null => loadCheck(f, live.play.client)?.plays.find((x) => x.play === live.ref)?.lists ?? null;
+
+export function oldLists(f: Factory, client?: string, steps = lastSteps(f)): OldList[] {
   return livePlays(f, client).flatMap((entry) => {
     const live = targetOf(entry);
     if (!live) return []; // gw check names a play whose publish record can't be read
+    let read = true;
+    const { old: lists, undated: unknown, unsure } = heldNow(f, live.play, live.workflowId, () => {
+      const held = steps(live);
+      read = held !== null;
+      return held;
+    });
     const { snap } = playSnapshot(f, live.play, live.kind === "workflow" ? live.workflowId : undefined);
-    const lists = suppressionListDrift(f, live.play, snap?.suppressionHashes);
-    const unknown = snap?.suppressionHashes ? [] : buildsFunction(live.play.deliverable) ? specLists(f, live.play) : Object.keys(planSuppressionHashes(f, live.play));
-    return lists.length || unknown.length ? [{ live, ref: live.ref, lists, unknown, sends: sends(snap) }] : [];
+    return lists.length || unknown.length || unsure.length ? [{ live, ref: live.ref, lists, unknown, unsure, read, sends: live.kind === "function" || sends(snap) }] : [];
   });
 }
 
 /** Which of them can still start, read from Clay now. A pause record or an earlier check is never taken as the answer. */
 export function listsNow(f: Factory, client: string, who = "gw client suppression"): ListNow[] {
-  const old = oldLists(f, client);
-  if (!old.length) return [];
-  const map = sharedMap(f, old[0]!.live.play, who);
-  return old.flatMap((x): ListNow[] => {
+  const maybe = oldLists(f, client, () => null);
+  if (!maybe.length) return [];
+  const map = sharedMap(f, maybe[0]!.live.play, who);
+  const steps = (live: LivePlay) => {
+    try {
+      return liveSteps(f, client, liveReader(f, client, who).read, live.workflowId, map().map.graphs.get(live.workflowId));
+    } catch {
+      return null; // not read, so not known: said of the play, like everything else here
+    }
+  };
+  return oldLists(f, client, steps).flatMap((x): ListNow[] => {
     try {
       const now = startsNow(f, x.live, map, who);
       const stopped = !now.live.length && !now.problems.length;
@@ -93,17 +112,20 @@ export function optOutItems(f: Factory, client: string | undefined, checked: rea
   return oldLists(f, client).filter((x) => x.live.play.status !== "retired" || about(x.ref).some((y) => !y.stopped)).map((x) => {
     const client = x.live.play.client;
     const known = x.lists.length > 0;
-    const lists = known ? x.lists : x.unknown;
+    const undated = !known && x.unknown.length > 0;
+    // What it may hold: any of them.
+    const lists = known ? x.lists : undated ? x.unknown : suppressionLists(f, client);
     const seen = lastSeenStopped(f, x.live, checked);
     const since = lists.flatMap((name) => suppressionListSince(f, client, name) ?? []).sort().at(-1);
-    const maybe = !known || about(x.ref).some((y) => y.kind === "off" && !y.stopped);
-    const holds = known ? `it still holds the old ${named(lists)} list${lists.length === 1 ? "" : "s"}` : `no record says which version of ${named(lists)} it holds`;
+    const maybe = !known || x.live.kind === "function" || about(x.ref).some((y) => y.kind === "off" && !y.stopped);
+    const holds = known ? `it still holds the old ${named(lists)} list${lists.length === 1 ? "" : "s"}` : undated ? `no record says which version of ${named(lists)} it holds` : x.unsure.join("; ");
+    const through = x.live.kind === "function" ? ", through what calls it" : "";
     return {
       key: `opt-out:${x.ref}`, kind: "opt-out" as const, client, play: x.ref,
-      title: seen ? `${holds.replace(/^it /, "")}; ${seen}` : !x.sends ? `${holds.replace(/^it /, "")}; it sends nothing outside Clay` : `${maybe ? "may be contacting" : "contacting"} people on the new list: ${holds}`,
+      title: seen ? `${holds.replace(/^it /, "")}; ${seen}` : !x.sends ? `${holds.replace(/^it /, "")}; it sends nothing outside Clay` : `${maybe ? "may be contacting" : "contacting"} people on the new list${through}: ${holds}`,
       ...(since ? { since } : {}),
-      facts: lists.map((name) => `${known ? "" : "unknown:"}${name}:${suppressionListHash(f, client, name) ?? "missing"}`).join(","),
-      next: x.live.play.status === "retired" ? `gw pause ${x.ref}` : updateListCommand(client, x.ref, lists[0]!),
+      facts: lists.map((name) => `${known ? "" : undated ? "unknown:" : "unsure:"}${name}:${suppressionListHash(f, client, name) ?? "missing"}`).join(","),
+      next: x.live.play.status === "retired" ? `gw pause ${x.ref}` : !known && !x.read ? `gw check ${client}` : known || undated ? updateListCommand(client, x.ref, lists[0]!) : rebuildListsCommand(client, x.ref),
       detail: `${known ? "Its live workflow was built with the earlier list." : "Treat it as holding an earlier list."} gw pause ${x.ref} stops it now; the updated play replaces it once it is published and this one is turned off.`,
       ...(seen ? { stopped: true as const } : {}),
     };

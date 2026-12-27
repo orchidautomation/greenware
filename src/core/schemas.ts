@@ -399,6 +399,8 @@ export const SnapshotRecord = z.object({
   workflowSettings: z.record(z.string(), z.unknown()).optional(),
   /** SHA-256 of each planned factory suppression list's generated code when Build recorded this snapshot (ORCHID-248). */
   suppressionHashes: z.record(z.string(), z.string()).optional(),
+  /** Why Build couldn't tell which opt-out lists some steps hold (Clay didn't show their code): a person answers for it at Gate B. */
+  uncheckedLists: z.array(z.string()).optional(),
   /**
    * A fingerprint of every node and edge in the draft, so the go-live pass can be diffed against the tested draft.
    * `nodeType` and `tools` are what the node is, as Build left it: Gate B labels each go-live edit one-way or
@@ -826,9 +828,9 @@ export const Approval = z.object({
   acceptFailed: z.string().min(1).optional(),
   /** Gate A: the person-owned to-dos Build needs that were still pending when the person approved, each named in --ack-todo. Gate B: the ones they published without. Not a claim they're done. */
   acknowledgedTodos: z.array(z.string()).optional(),
-  /** Other published workflows of the client that stayed live when this was approved at Gate B. */
-  /** Gate B: workflows the draft calls whose opt-out lists Greenware can't check, which the person said yes to at a terminal. */
+  /** Gate B: what a person said yes to at a terminal: opt-out lists Greenware can't check, of the draft or of what it calls, and paused plays it calls. */
   uncheckedCalls: z.array(z.object({ id: z.string(), why: z.string() })).optional(),
+  /** Other published workflows of the client that stayed live when this was approved at Gate B. */
   acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger"])) })).optional(),
   /** Gate B: the person explicitly acknowledged publishing a workflow with zero applied client standards (--ack-no-standards, ORCHID-439). */
   acknowledgedNoStandards: z.boolean().optional(),

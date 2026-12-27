@@ -32,8 +32,8 @@ import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
-import { draftDrift, onlyCutDrift, rebuildCommand } from "./freeze.ts";
-import { approveCalls } from "./live-lists.ts";
+import { draftDrift, draftLists, onlyCutDrift, rebuildCommand } from "./freeze.ts";
+import { approveGoingLive } from "./live-lists.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 import { CUT_COUNTS, type CutCount, cutLine, emptyCuts, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
@@ -1476,7 +1476,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const edits = state.deliverable === "workflow" ? goLiveEdits(f, ref) : [];
     const snap = snapshotOf(f, ref);
     if (!snap) throw new FactoryError("Gate B: snapshot.json is missing or was not written by the engine");
-    const open = approveCalls(f, ref, snap.workflowId, typeof edits === "string" ? [] : edits, rebuildCommand(f, ref, "human", "call the updated workflow"), d.agreed);
+    const open = approveGoingLive(f, ref, { workflowId: snap.workflowId, edits: typeof edits === "string" ? [] : edits, unknown: draftLists(f, ref, "human", snap).unknown, back: rebuildCommand(f, ref, "human", "call the updated workflow") }, d.agreed);
     if (open.length) uncheckedCalls = open;
   }
   const recorded = () => Approval.parse({

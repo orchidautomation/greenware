@@ -7,7 +7,7 @@ import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { type PlayState, SnapshotRecord } from "./schemas.ts";
 
 /** The signed record as it stands, or null when it is missing or isn't as the engine wrote it. The signature doesn't say whose it is. */
-function signedSnapshot(f: Factory, ref: PlayRef): SnapshotRecord | null {
+export function signedSnapshot(f: Factory, ref: PlayRef): SnapshotRecord | null {
   try {
     const raw = JSON.parse(readFileSync(join(playDir(f, ref), "snapshot.json"), "utf8"));
     return raw && typeof raw === "object" && verifyRecord(f.root, raw) ? SnapshotRecord.safeParse(raw).data ?? null : null;
