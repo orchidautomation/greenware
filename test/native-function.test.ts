@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, resetForRetry, runCurrentStage } from "../src/core/engine.ts";
@@ -488,5 +489,15 @@ test("a function member whose latest node test failed isn't tested, though an ea
   } };
   expect((await runCurrentStage(t.f, ref, { runner: crowded })).attempts.at(-1)!.errors.join(" ")).toContain("its latest node test on this draft failed");
   resetForRetry(t.f, ref);
+  // A run that can't be read may hold the failed test, so it is never taken for one that reached nothing.
+  const unreadable: Runner = { name: "unreadable run", async runStage(ctx) {
+    const done = await tests(5, "acme.com").runStage(ctx);
+    injectFault(t.f.root, { command: "workflows runs get", kind: "error", exitCode: 6, code: "not_found", message: "No run", times: 99 });
+    return done;
+  } };
+  const unread = await runCurrentStage(t.f, ref, { runner: unreadable });
+  expect(unread.stage).toBe("verify");
+  expect(unread.attempts.at(-1)!.errors.join(" ")).toMatch(/Cannot read run wfr_\w+: gw clay workflows runs get wfr_\w+ --nodes \(exit 6\)/);
+  clearFaults(t.f.root);
   expect((await runCurrentStage(t.f, ref, { runner: tests(5, "acme.com") })).stage).toBe("gate_b");
 }, 60_000);

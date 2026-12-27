@@ -30,7 +30,7 @@ import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, Rout
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { rowlessCheck } from "./trigger-plan.ts";
-import { draftTriggerTypes, isCommand, nodeTestError, provenNodes, recordRealRows, rowlessPassErrors, type RunNode, runsOnSnapshot, toldRows, unprovenNodeTest, unprovenRowErrors, verifyCalls } from "./verify-evidence.ts";
+import { draftTriggerTypes, isCommand, nodeTestError, provenNodes, recordRealRows, rowlessPassErrors, runNodes, runsOnSnapshot, toldRows, unprovenNodeTest, unprovenRowErrors, verifyCalls } from "./verify-evidence.ts";
 import { type RowSource, rowSources } from "./row-source.ts";
 import { runSearch, searchGoesOn } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters, sameDraft } from "./freeze.ts";
@@ -417,22 +417,21 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const completed = z.object({ data: z.array(z.object({ runId: z.string(), status: z.string(), workflow: z.object({ id: z.string() }), workflowSnapshot: z.object({ id: z.string() }) })) }).safeParse(list.json);
   if (list.exitCode || !completed.success) return ["Could not read completed Clay runs with their workflow and snapshot IDs"];
   const validRuns = new Set(completed.data.data.filter((r) => r.status === "completed" && r.workflow.id === wf && r.workflowSnapshot.id === snap.snapshotId).map((r) => r.runId));
-  const nodesOf = (runId: string) => (clay(f, play, "verify", ["workflows", "runs", "get", runId, "--nodes"]).json as { nodes?: RunNode[] } | undefined)?.nodes ?? [];
   // A node test that failed counts too, against its member. Only the simulator's tests are read back (unprovenNodeTest).
-  let ended: string[] = [];
+  /** The members whose latest node test proves nothing, and why. */
+  const badTests = new Map<string, string>();
   if (nodeTests.length && f.config.clay === "twin") {
     try {
-      ended = [...runsOnSnapshot(f, play, wf, snap.snapshotId)];
+      const ended = [...runsOnSnapshot(f, play, wf, snap.snapshotId)];
+      for (const id of target.nodeIds.filter((x) => nodeTests.some((e) => e.args.includes(x)))) {
+        const why = unprovenNodeTest(f, id, ended, (runId) => runNodes(f, play, runId));
+        if (why !== undefined) badTests.set(id, why);
+      }
     } catch (e) {
       if (e instanceof ClayUnavailableError || !(e instanceof FactoryError)) throw e;
       return [e.message];
     }
   }
-  /** The members whose latest node test proves nothing, and why. */
-  const badTests = new Map(target.nodeIds.filter((id) => nodeTests.some((e) => e.args.includes(id))).flatMap((id) => {
-    const why = unprovenNodeTest(f, id, ended, nodesOf);
-    return why === undefined ? [] : [[id, why] as const];
-  }));
   const exercised = new Set(target.nodeIds.filter((id) => !badTests.has(id) && nodeTests.some((e) => e.args.includes(id))));
   const byNode = new Map<string, Set<string>>();
   /** For each row, the nodes it reached only past a step real Clay would fail, and why. */

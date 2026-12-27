@@ -8,7 +8,7 @@ import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir, refString } from "../src/core/play.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { holdsTestDataset, TEST_DATASET_TRIGGERS } from "../src/core/trigger-plan.ts";
-import { readTriggerType, verifyRows, verifyRunEvidence } from "../src/core/verify-evidence.ts";
+import { everyPage, readTriggerType, verifyRows, verifyRunEvidence } from "../src/core/verify-evidence.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /** ORCHID-410: Verify reads test rows only from the triggers Clay gives a test dataset, and skips the rest. */
@@ -268,3 +268,15 @@ test("a node test that failed last is no proof, whatever an earlier one said (OR
   expect(await stepPass("Enrich", divides, "node test", (test) => { test(...good!); test(...crash!); })).toMatch(/A1 can't pass: its latest node test on this draft failed \(gw clay workflows runs get wfr_\w+ --nodes says why\)/);
   expect(await stepPass("Enrich", divides, "node test", (test) => { test(...crash!); test(...good!); })).toBe("");
 }, 60_000);
+
+test("a list whose cursors go round is read once and ends (ORCHID-782)", () => {
+  const read = (next: Record<string, string>) => {
+    const asked: string[] = [];
+    const pages = [...everyPage(([, cursor = "first"]) => { asked.push(cursor); if (asked.length > 9) throw new Error("it never ends"); return { cursor: next[cursor] }; })];
+    expect(pages.length).toBe(asked.length);
+    return asked;
+  };
+  expect(read({ first: "a", a: "b", b: "a" })).toEqual(["first", "a", "b"]);
+  expect(read({ first: "a", a: "a" })).toEqual(["first", "a"]);
+  expect(read({ first: "a", a: "b" })).toEqual(["first", "a", "b"]);
+});

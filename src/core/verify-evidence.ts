@@ -177,18 +177,38 @@ export function needsSignalEvents(f: Factory, play: PlayState): boolean {
   return readJson(join(playDir(f, play), "contract.json"), Contract).assertions.some((a) => !costCap(a.statement) && !NODE_TEST_TOOL.test(a.tool));
 }
 
-/** Every run of the workflow on one snapshot, from `runs list --snapshot-id`: live `runs get` names no snapshot, so this is the only proof a cited run tested that draft. */
-/** Every run on a snapshot, however it ended, newest first. */
-export function runsOnSnapshot(f: Factory, play: PlayState, workflowId: string, snapshotId: string): Set<string> {
-  const ids = new Set<string>();
+/** The nodes of one run. Throws when Clay doesn't show them: a run that can't be read must never pass for one that reached nothing. */
+export function runNodes(f: Factory, play: PlayState, runId: string): RunNode[] {
+  const nodes = (readClay(f, play, ["workflows", "runs", "get", runId, "--nodes"], `run ${runId}`) as { nodes?: RunNode[] } | undefined)?.nodes;
+  if (!Array.isArray(nodes)) throw new FactoryError(`Cannot read the steps of run ${runId}`);
+  return nodes;
+}
+
+/** Every page of a Clay list. A cursor seen before ends it, also one that comes back after others (a, b, a, b). */
+export function* everyPage<P extends { cursor?: string }>(read: (cursor: string[]) => P): Generator<P> {
+  const seen = new Set<string>();
   let cursor: string | undefined;
   do {
-    const page = readClay(f, play, ["workflows", "runs", "list", workflowId, "--snapshot-id", snapshotId, "--limit", "100", ...(cursor ? ["--cursor", cursor] : [])]) as
+    const page = read(cursor ? ["--cursor", cursor] : []);
+    yield page;
+    cursor = page.cursor && !seen.has(page.cursor) ? page.cursor : undefined;
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+}
+
+/**
+ * Every run of the workflow on one snapshot, however it ended, newest first, from `runs list --snapshot-id`: live
+ * `runs get` names no snapshot, so this is the only proof a cited run tested that draft.
+ */
+export function runsOnSnapshot(f: Factory, play: PlayState, workflowId: string, snapshotId: string): Set<string> {
+  const ids = new Set<string>();
+  const pages = everyPage((cursor) => {
+    const page = readClay(f, play, ["workflows", "runs", "list", workflowId, "--snapshot-id", snapshotId, "--limit", "100", ...cursor]) as
       { data?: { runId?: string; workflowSnapshot?: { id?: string } }[]; cursor?: string } | undefined;
     if (!Array.isArray(page?.data)) throw new FactoryError(`Cannot read the runs on snapshot ${snapshotId}`);
-    for (const r of page.data) if (r.runId && r.workflowSnapshot?.id === snapshotId) ids.add(r.runId);
-    cursor = page.cursor && page.cursor !== cursor ? page.cursor : undefined;
-  } while (cursor);
+    return { data: page.data, cursor: page.cursor };
+  });
+  for (const { data } of pages) for (const r of data) if (r.runId && r.workflowSnapshot?.id === snapshotId) ids.add(r.runId);
   return ids;
 }
 
@@ -309,7 +329,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       errors.push(...byRows());
       continue;
     }
-    const badTest = check === "node-test" ? unprovenNodeTest(f, verdict.nodeId ?? "", onTested, (id) => (readClay(f, play, ["workflows", "runs", "get", id, "--nodes"]) as { nodes?: RunNode[] } | undefined)?.nodes ?? []) : undefined;
+    const badTest = check === "node-test" ? unprovenNodeTest(f, verdict.nodeId ?? "", onTested, (id) => runNodes(f, play, id)) : undefined;
     const graphErrors = [
       ...(badTest ? [nodeTestError(assertion.id, badTest)] : []),
       ...(onPath ? [] : [`${assertion.id}: the verdict's nodeId must be the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`]),

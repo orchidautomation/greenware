@@ -317,9 +317,7 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
     };
     const variables: Variables = (name) => (given && Object.hasOwn(given, name) ? given[name] : Object.hasOwn(pinned, name) ? pinned[name] : nearest(name));
 
-    const tool = Array.isArray(n.tools) && n.tools.length === 1 && isObject(n.tools[0]) ? n.tools[0] : undefined;
-    const config = n.nodeType === "merge" ? n.mergeInputMappingConfig : (tool?.inputMappingConfig ?? n.inputMappingConfig);
-    const mapping = isObject(config) ? config : {};
+    const mapping = mappingOf(n);
     const referred = [...Object.values(mapping).flatMap(namesOf), ...(typeof n.agentPrompt === "string" ? namesIn(n.agentPrompt) : [])];
     const unpinned = [...new Set(referred)].filter((name) => !Object.hasOwn(pinned, name) && !(given && Object.hasOwn(given, name)));
     const missing = unpinned.filter((name) => nearest(name) === undefined);
@@ -351,15 +349,27 @@ function single(world: World, n: Node, call: Call, o: Outcome): Step {
   };
 }
 
+/** What a tool or merge step's inputs are set to. */
+function mappingOf(n: Node): Record<string, unknown> {
+  const tool = Array.isArray(n.tools) && n.tools.length === 1 && isObject(n.tools[0]) ? n.tools[0] : undefined;
+  const config = n.nodeType === "merge" ? n.mergeInputMappingConfig : (tool?.inputMappingConfig ?? n.inputMappingConfig);
+  return isObject(config) ? config : {};
+}
+
+/** Whether a mapping gives the same value in every run: it names no step, field or item. */
+const isFixed = (mapping: unknown): boolean => isObject(mapping) && mapping.type === "static";
+
 /**
  * Whether a node test takes any input as the source run recorded it, not as `--inputs` typed it. That run can be a test
- * of the node alone, with none of the steps its values came from.
+ * of the node alone, with none of the steps its values came from. A setting the step itself fixes (`limit: 3`) comes from
+ * the draft, not from that run.
  */
 function reuses(n: Node, recorded: Step | undefined, typed: Record<string, unknown> = {}): boolean {
   if (!recorded) return false;
   // An empty input isn't in the record. A tool records its fields, not its pins.
   const pinned = ["tool", "merge"].includes(n.nodeType) ? [] : Object.entries(schemaOf(n.inputSchema).properties).flatMap(([name, field]) => (typeof field.sourceNodeId === "string" ? [name] : []));
-  return [...Object.keys(isObject(recorded.inputs) ? recorded.inputs : {}), ...pinned].some((name) => !Object.hasOwn(typed, name));
+  const mapping = mappingOf(n);
+  return [...Object.keys(isObject(recorded.inputs) ? recorded.inputs : {}), ...pinned].some((name) => !Object.hasOwn(typed, name) && !(Object.hasOwn(mapping, name) && isFixed(mapping[name])));
 }
 
 /** Whether a Repeat goes on without the items that fail, on real Clay too: it ignores errors, and at least one item is sound. */

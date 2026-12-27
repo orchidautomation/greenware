@@ -435,3 +435,17 @@ test("a machine without Python answers not modelled, with a hint, and starts no 
   }
   expect(clay("workflows", "runs", "list", d.wf).data).toEqual([]);
 });
+
+test("a retest of a tool needs only the values that come from the bad run typed, not a setting the step fixes (ORCHID-782)", () => {
+  const d = draft({ triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) });
+  const blind = d.node({ nodeType: "code", name: "Blind", code: 'def handler(context):\n    return {"v": context.get_input("v")}\n', outputSchema: { v: "string" }, incomingEdges: [{ sourceNode: d.start }] });
+  const search = d.node({ nodeType: "tool", name: "Search", inputSchema: inputs({ v: pin(blind, "$.v") }), tools: action("find-similar-companies", { domain: ref("{{v}}"), limit: lit(3) }), incomingEdges: [{ sourceNode: blind }] });
+  const [source] = run(d.wf, [{ inputs: { domain: "acme.com" } }]) as [string];
+  const test = (from: string, ...typed: string[]) => clay("workflows", "nodes", "test", d.wf, search, "--source-run", from, ...typed).runId as string;
+  const marked = (id: string) => clay("workflows", "runs", "get", id, "--nodes").nodes[0].clayWouldFail !== undefined;
+  const alone = test(source); // its own run holds the tool alone, with both values
+  expect(marked(alone)).toBe(true);
+  for (const [given, bad] of [[{ limit: 5 }, true], [{ v: "x.example", limit: 5 }, true], [{ v: "x.example", domain: "x.example" }, false]] as const) {
+    expect({ given, bad: marked(test(alone, "--inputs", JSON.stringify(given))) }).toEqual({ given, bad });
+  }
+});
