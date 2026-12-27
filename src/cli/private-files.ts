@@ -11,7 +11,7 @@ import { sha256 } from "../core/fsutil.ts";
 import type { PlayRef } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
 import { hideFilter, hideQuery } from "../core/kept-filter.ts";
-import { GENERATED_VALUE, HIDDEN_MARK, holdsMarker, hideClay, hideCredentials, hideEvent, hideKeys, hidePeople, hidePrivate } from "../core/private-data.ts";
+import { GENERATED_VALUE, hexBesideService, HIDDEN_MARK, holdsMarker, hideClay, hideCredentials, hideEvent, hideKeys, hidePeople, hidePrivate } from "../core/private-data.ts";
 import { decided, git } from "./git-asked.ts";
 
 export interface PrivateFile {
@@ -158,7 +158,8 @@ function holdsKey(path: string, text: string): "a key" | "generated" | null {
   // In JSON a key with no shape of its own is known by the setting it stands in.
   const hidden = value !== undefined ? JSON.stringify(hideClay(value)) : OURS.test(path) ? hideKeys(read) : read;
   const before = value !== undefined ? JSON.stringify(value) : read;
-  return hidden === before ? null : knownKey(before, hidden) ? "a key" : OURS.test(path) ? "generated" : null;
+  if (hidden === before) return value === undefined && OURS.test(path) && hexBesideService(read) ? "generated" : null;
+  return knownKey(before, hidden) ? "a key" : OURS.test(path) ? "generated" : null;
 }
 
 /** What gw saves in git and is about a play or a client: `OURS`, and the pages of the index. */

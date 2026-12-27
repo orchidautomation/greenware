@@ -3,6 +3,7 @@
  * nothing about what follows from it, with one exception: a plain list of conditions that all have to hold. There,
  * `email is not a` leaves a out whatever the others say, and a list that is only `email is a` is a.
  */
+import { listConditions } from "./filter-lists.ts";
 import { hidePeople, holdsMarker } from "./private-data.ts";
 
 type Node = Record<string, unknown>;
@@ -68,10 +69,6 @@ const isPerson = (v: string) => hidePeople(v) !== v;
 const RECORD = /^(?:id|(?:record|entity|person|people|contact|company|account|owner|user)[ _]?(?:record[ _]?)?ids?)$/i;
 
 const plainName = (field: string) => field.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\s]+/g, " ").toLowerCase();
-const textsOf = (value: unknown): string[] | null => {
-  const list = Array.isArray(value) ? value : [value];
-  return list.length && list.every((v) => typeof v === "string" && v.length > 0) ? (list as string[]) : null;
-};
 
 /** Every line `gw show` prints about one audience: who it surely reaches or leaves out, then its conditions, whole. */
 export function audienceLines(who: string, role: string | undefined, filter: unknown, name: FieldName = () => undefined): string[] {
@@ -79,29 +76,34 @@ export function audienceLines(who: string, role: string | undefined, filter: unk
   let rest: unknown = filter;
   if (isGroup(filter) && ONLY(filter, "combinationMode", "items") && /^and$/i.test(filter.combinationMode as string) && filter.items.every((x) => isNode(x) && x.type === "BinOp" && ONLY(x, "key", "dataPath", "operator", "value"))) {
     const items = filter.items as Node[];
-    const sure = (n: Node, operator: "Equal" | "NotEqual" | "NotContain") => {
+    // One value only: what Clay does with a list isn't known, so nobody is said to be reached or left out by one.
+    const sure = (n: Node, operator: "Equal" | "NotEqual" | "NotContain"): string | null => {
       const field = fieldOf(n);
-      const values = textsOf(n.value);
-      if (n.operator !== operator || !field || !values || holdsMarker(JSON.stringify(values)) || field.includes(".") || !WHO_IT_IS.test(plainName(name(field) ?? field))) return null;
+      const value = n.value;
+      if (n.operator !== operator || !field || typeof value !== "string" || !value || holdsMarker(value) || field.includes(".") || !WHO_IT_IS.test(plainName(name(field) ?? field))) return null;
       // `domain does not contain "acme"` leaves out more than acme.
-      return operator !== "NotContain" || values.every((v) => isPerson(v) || ADDRESS.test(v)) ? values : null;
+      return operator !== "NotContain" || isPerson(value) || ADDRESS.test(value) ? value : null;
     };
     if (role === "source") {
-      const left = [...new Set(items.flatMap((n) => sure(n, "NotEqual") ?? []))];
+      const out = (operator: "NotEqual" | "NotContain") => items.flatMap((n) => {
+        const value = sure(n, operator);
+        return value === null ? [] : [{ field: calledOf(fieldOf(n)!, name), value }];
+      });
+      const left = [...new Set(out("NotEqual").map((x) => x.value))];
       if (left.length) lines.push(`${who}, left out: ${left.join(", ")}`);
       // `globex.example` leaves mail.globex.example out too, so the line says how each is compared.
-      for (const n of items) {
-        const parts = sure(n, "NotContain");
-        if (parts) lines.push(`${who}, left out where ${calledOf(fieldOf(n)!, name)} contains: ${parts.join(", ")}`);
-      }
-      rest = { ...filter, items: items.filter((n) => !sure(n, "NotEqual") && !sure(n, "NotContain")) };
+      const parts = out("NotContain");
+      for (const field of new Set(parts.map((x) => x.field))) lines.push(`${who}, left out where ${field} contains: ${[...new Set(parts.filter((x) => x.field === field).map((x) => x.value))].join(", ")}`);
+      rest = { ...filter, items: items.filter((n) => sure(n, "NotEqual") === null && sure(n, "NotContain") === null) };
     }
     const only = items.length === 1 && (role === "source" || role === "suppression") ? sure(items[0]!, "Equal") : null;
-    if (only) return [`${who}, ${role === "source" ? "reached" : "left out"}: ${only.join(", ")}`];
-    if (lines.length && !(rest as { items: unknown[] }).items.length) return [...lines, `${who}: every other record`];
+    if (only !== null) return [`${who}, ${role === "source" ? "reached" : "left out"}: ${only}`];
+    // Nothing is said of the others: whether Clay keeps a record whose email or domain is blank isn't known.
+    if (lines.length && !(rest as { items: unknown[] }).items.length) return lines;
   }
   const words = filterWords(rest, name);
   lines.push(`${who}: ${words}`);
+  if (listConditions(rest).length) lines.push(`${who}: gw can't say whom this reaches or leaves out, because Clay's help doesn't say what a list of values does there`);
   if (holdsMarker(words)) lines.push(`${who}: gw can't name the values shown as [hidden-by-greenware: …], because they aren't on this machine`);
   const numbers = recordNumbers(rest, name);
   if (numbers.length) lines.push(`${who}: gw can't say who ${numbers.length === 1 ? "record" : "records"} ${numbers.join(", ")} ${numbers.length === 1 ? "is" : "are"}; look in Clay`);

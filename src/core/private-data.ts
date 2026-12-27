@@ -400,7 +400,7 @@ function namesOne(name: string): boolean {
 
 /** `api` and `apiId`, as MillionVerifier and Datagma call their keys: one only when the value was generated. */
 const isApiName = (name: string) => /^api(?: ?id)?$/.test(wordsOf(name.split("|").at(-1)!).join(" "));
-/** A name that is a service and nothing more, where a plain UUID is that service's key: `Lusha`, `Exa`. */
+/** A name that is a service and nothing more, where a plain UUID may be that service's key: `Lusha`, `Exa`. Smartlead's has a short ending. */
 const JUST_A_SERVICE = new RegExp(`^${SERVICE}$`);
 const isService = (name: string) => name.length <= 40 && JUST_A_SERVICE.test(wordsOf(name).join(" "));
 /** `LinkedIn session` is a login, where `session` alone is a call's id. */
@@ -487,12 +487,18 @@ function paramKind(name: string, value: string): string | null {
   return value.replace(KNOWN_ID, " ").split(/[^A-Za-z0-9]+/).some(isRandom) ? GENERATED_VALUE : null;
 }
 
-/** `?api_key=…&q=acme`. A LinkedIn picture's signature is in its address, and opens the picture only. */
+/** Which view, table or shared file an app's own page shows. */
+const PAGE_PARAM = /^(?:v|view|table|list|resourcekey)$/i;
+/** The start of an address whose parameters say where on a page somebody is: those apps' pages, and a LinkedIn picture, whose signature opens the picture only. */
+const PAGE = /https?:\/\/(?:[\w-]{1,63}\.){0,4}(?:notion\.(?:so|site|com)|airtable\.com|apollo\.io|google\.com)(?::\d{1,5})?(?:[/?#][^\s"'`<>\\]{0,2000})?$/i;
+const PICTURE = /https?:\/\/media\.licdn\.com\/[^\s"'`<>\\]{0,2000}$/i;
+
+/** `?api_key=…&q=acme`. */
 const hideParams = (text: string, mark: Mark, at: (name: string) => string) =>
   text.replace(PARAM, (all, sep: string, name: string, value: string, start: number) => {
     if (onlyRefers(value) || value.startsWith("{{") || value.startsWith("$") || value.startsWith(`[${HIDDEN_MARK}:`)) return all;
     const kind = paramKind(name, value);
-    if (kind === null || (kind === GENERATED_VALUE && /https?:\/\/media\.licdn\.com\/[^\s"'`<>\\]{0,2000}$/i.test(text.slice(Math.max(0, start - 2_050), start)))) return all;
+    if (kind === null || (kind === GENERATED_VALUE && (PAGE_PARAM.test(name) ? PAGE : PICTURE).test(text.slice(Math.max(0, start - 2_050), start)))) return all;
     return `${sep}${name}=${mark(kind, at(`query ${name}`))}`;
   });
 
@@ -512,6 +518,19 @@ function hideGenerated(text: string, place: string, mark: Mark, hashes = false):
     if (/^\.[a-z][a-z0-9]{1,4}(?![A-Za-z0-9])|^@/.test(text.slice(at + run.length)) && !/^\.[a-z]\w*\(/.test(text.slice(at + run.length))) return run;
     if (run.includes("/") && !/[+=]/.test(run) && run.split("/").some((x) => /^[a-z][a-z_-]{1,30}$/.test(x))) return run;
     return mark(GENERATED_VALUE, place);
+  });
+}
+
+/** A capital or a mark of its own tells the service `Clearbit` from the word `clear`; Clay's own hashes are beside its name. */
+const NAMED_SERVICE = new RegExp(`(?<![a-z])(?!clay(?![a-z]))(?:${SERVICE.slice(3)}(?![a-z])`, "gi");
+const HEX = /(?<![\w-])(?:[0-9a-f]{40}|[0-9a-f]{64})(?![\w-])/gi;
+/** Whether a text says a service or an API right beside a value as long as a hash, which may then be a key. */
+export function hexBesideService(text: string): boolean {
+  return [...text.matchAll(HEX)].some((m) => {
+    const before = text.slice(Math.max(0, m.index - 60), m.index).split("\n").at(-1)!;
+    const beside = `${before} ${text.slice(m.index + m[0].length, m.index + m[0].length + 60).split("\n")[0]}`;
+    if (/\b(?:commit|sha-?\d*|hash(?:es)?|digest|checksum|md5|snapshot|revision|mac)\b/i.test(beside)) return false;
+    return /\bapi\b/i.test(beside) || [...beside.matchAll(NAMED_SERVICE)].some((s) => /^[A-Z]/.test(s[0]));
   });
 }
 
@@ -640,7 +659,7 @@ function readJsonText(text: string): { value: unknown; twice: boolean } | null {
 
 /** Credentials out of a string from Clay: a formula, code, a URL, a prompt, a body. Nothing else in it changes. */
 function hideInString(text: string, place: string, within?: Within): string {
-  if (within === "service") return hideInString(text.replace(new RegExp(`(?<![\\w-])${UUID.source.slice(1)}(?![\\w-])`, "gi"), () => marker("an API key", place)), place);
+  if (within === "service") return hideInString(text.replace(new RegExp(`(?<![\\w-])${UUID.source.slice(1)}(?:[_-][a-z0-9]{1,16})?(?![\\w-])`, "gi"), () => marker(GENERATED_VALUE, place)), place);
   if (text.length < 8 && within !== "headers" && within !== "query") return text;
   const trimmed = text.trimStart();
   if (trimmed[0] === "{" || trimmed[0] === "[") {

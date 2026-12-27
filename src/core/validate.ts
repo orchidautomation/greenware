@@ -26,6 +26,7 @@ import type { z } from "zod";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { AUDIENCES_FILE, validateAudienceResolution } from "./audience-resolution.ts";
 import { holdsMarker } from "./private-data.ts";
+import { listValueErrors } from "./filter-lists.ts";
 import { recipeCitationErrors } from "./audience-recipes.ts";
 import { Assertion, AudienceResolutionSchema, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 
@@ -995,6 +996,18 @@ export function markedPlanErrors(dir: string): string[] {
     `${name} holds "[hidden-by-greenware: …]", which stands where Greenware left a value out of a file and is no value itself. Write what it stands for: who an audience leaves out is in .greenware/context/research/${AUDIENCES_FILE} or the client's workspace.json; for a key, say which setting in Clay has it`);
 }
 
+/** What to say when a plan with a list is sent back: the planner reads it, with the errors. */
+const ONE_VALUE = "write one condition per value, or use ContainAny";
+
+/** How to plan again without a list: `replan` is the person's command for where the play stands. Empty when the plan has none. */
+export const listedPlanAgain = (dir: string, replan: string): string => (listedPlanErrors(dir).length ? `. To plan it again: ${replan} --comment "${ONE_VALUE}"` : "");
+
+/** The plan's conditions that compare with a list Clay may not read as one, then `replan`. `own`: with the values in the list, for what is shown and not saved. */
+export function listedPlanErrors(dir: string, replan?: string, own = false): string[] {
+  const errors = listValueErrors(readOptionalJson(join(dir, "prereqs.json")), own);
+  return replan && errors.length ? [...errors.slice(0, -1), `${errors.at(-1)}${listedPlanAgain(dir, replan)}`] : errors;
+}
+
 export function validateStage(stage: StageId, dir: string, config: FactoryConfig, play?: string, kind: Deliverable = "workflow", atGate = false): string[] {
   const errors: string[] = [];
   switch (stage) {
@@ -1217,6 +1230,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       errors.push(`no validator for stage ${stage}`);
   }
   if (stage === "spec" || stage === "plan") errors.push(...markedPlanErrors(dir));
+  if (stage === "plan") errors.push(...listedPlanErrors(dir, undefined, atGate));
   return errors;
 }
 

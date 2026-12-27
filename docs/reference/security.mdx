@@ -115,7 +115,9 @@ People type API keys straight into HTTP columns, formulas and URLs, and any stag
 - **The limit:** a key is recognized by its shape, its name or its place. A key can still show when nothing says what it is:
   - a short key (under 16 characters) or one made of plain words, under a name that doesn't say it is one, such as `Acme key` for a service Greenware doesn't know;
   - a key in a field, or a URL parameter, whose name is an id's, a cursor's, a hash's or a tracking tag's;
-  - a UUID, unless its name is a credential's or a known service's;
+  - a UUID, with or without a short ending, unless its name is a credential's or nothing but a known service's;
+  - a long key in lowercase letters with few digits or none, when nothing beside it names it;
+  - a key in `v`, `view`, `table`, `list` or `resourcekey` in a Notion, Airtable, Apollo or Google address, where those name a page;
   - a key that code or a formula puts together from pieces, or that is written in an encoding Greenware doesn't read;
   - a private address on a host Greenware doesn't know, when neither its name nor its path says it is one.
 

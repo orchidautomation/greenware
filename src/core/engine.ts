@@ -24,7 +24,7 @@ import { z } from "zod";
 import { BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
 import { planListsMissing } from "./suppression.ts";
-import { audienceResolutionInputs, markedPlanErrors, validateStage } from "./validate.ts";
+import { audienceResolutionInputs, listedPlanErrors, markedPlanErrors, validateStage } from "./validate.ts";
 import { lostRecipes } from "./audience-recipes.ts";
 import { AUDIENCES_FILE, completeAudienceResolution, TARGETS_FILE, takeBackAudienceResolution, validateAudienceResolution, wholeTargets } from "./audience-resolution.ts";
 import {
@@ -54,7 +54,7 @@ export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
-import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval } from "./gates.ts";
+import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval, publishSent } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { saveMilestone } from "./record-git.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
@@ -1193,6 +1193,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const pin = clayPinProblem();
     if (pin) return setStatus(f, play, "blocked", `${def.title} blocked (environment): ${pin}`);
   }
+  // Approved by a gw that let a list through: whom the audience leaves out isn't known, so nothing is built, tested or
+  // published with it. A play whose publish was already sent to Clay finishes, since its plan can't be reopened.
+  const listed = play.deliverable === "workflow" && ["build", "verify", "audit", "publish"].includes(play.stage) && !publishSent(f, play) ? listedPlanErrors(playDir(f, play), `gw reopen ${refString(play)} --gate A`) : [];
+  if (listed.length) return setStatus(f, play, "blocked", listed.join("; "));
   // The signals Gate A approved are created paused by the engine before Build's agent runs (and only then): a signal
   // that isn't confirmed paused and recorded stops the play here, with what the person does, and Build doesn't run.
   if (play.stage === "build" && play.deliverable === "workflow") {
