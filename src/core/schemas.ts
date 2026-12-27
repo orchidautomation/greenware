@@ -1098,6 +1098,17 @@ export const Covered = z.object({
 });
 export type Covered = z.infer<typeof Covered>;
 
+const CostNow = z.object({ low: z.number(), high: z.number(), atLeast: z.array(z.string()) });
+const CostOverTime = z.union([z.object({ runs: z.number(), by: z.enum(["plan", "expects", "today", "batch"]), atLeast: z.array(z.string()), how: z.string(), cost: CostNow }), z.object({ why: z.string(), then: z.string().optional() })]);
+/** What a play costs once live, as Gate B showed it: the figures, and the same in words. */
+export const ApprovedCosts = z.object({
+  record: CostNow.extend({ notes: z.array(z.string()) }).nullable(),
+  pass: CostOverTime.nullable(),
+  month: CostOverTime,
+  lines: z.array(z.object({ text: z.string(), short: z.string() })),
+});
+export type ApprovedCosts = z.infer<typeof ApprovedCosts>;
+
 export const Approval = z.object({
   gate: z.enum(["A", "B"]),
   decision: z.enum(["approved", "rejected"]),
@@ -1135,6 +1146,8 @@ export const Approval = z.object({
   review: z.object({ hash: z.string().optional(), at: z.string().optional() }).optional(),
   /** Gate B: the steps shown as staying off after publishing, [] when there were none. Missing in an approval made before Gate B showed them. */
   staysOff: z.array(z.object({ id: z.string(), name: z.string(), why: z.string() })).optional(),
+  /** Gate B: what it said this costs once live. The counts behind it are taken again later, so what is written after the approval keeps to these. Missing in an approval made before gw kept them. */
+  costs: ApprovedCosts.optional(),
   /** Gate A: the hash the person approved with (--expect), which also holds what the gate's list said a yes covers. Finishing this approval again takes this one. */
   reviewHash: z.string().optional(),
   /** Gate A: the saved audiences whose filter the person let this approval change (--update-audience). */

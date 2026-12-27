@@ -595,7 +595,7 @@ test("each reason Gate B needs is printed with the words that work as they stand
 
 test("a default the person accepted is theirs, and one that was only assumed is not", () => {
   const says = (accepted: boolean) => inSection(block("small.A", (f) => { (f as GateAFacts).assumed = [{ id: "Q1", question: "Who reviews?", answer: "The owner", ...(accepted ? { by: "you accepted the default", accepted: true as const } : { by: "the default" }) }]; }), "answer").join("\n");
-  expect(says(true)).toContain("Approving keeps this answer, defaults and the agent's own:");
+  expect(says(true)).toMatch(/^Approving keeps this answer:$/m);
   expect(says(true)).toContain("(you accepted the default)");
   expect(says(false)).toContain("which you didn't type:");
 });
