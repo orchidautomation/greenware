@@ -180,7 +180,7 @@ const loginFolders = (f: Factory) => [...new Set(samples(f).filter((s) => s.key 
 export function ignoreLinesCheck(f: Factory): Check | null {
   let x: Exposed;
   let had: string[] = [];
-  let holds: ReturnType<typeof privateFiles> = { files: [], waiting: [], logs: [], key: false };
+  let holds: ReturnType<typeof privateFiles> = { files: [], waiting: [], logs: [], keys: [], generated: [], people: [] };
   try {
     x = exposed(f);
     if (x.inGit) holds = privateFiles(f, loginFolders(f));
@@ -197,25 +197,29 @@ export function ignoreLinesCheck(f: Factory): Check | null {
   }
   const { missing, byHand, keepsOut } = x;
   const { logs } = holds;
-  const others = holds.files.filter((t) => t.why !== "login");
-  const { waiting } = holds;
-  if (!missing.length && !byHand.length && !holds.files.length && !waiting.length && !logs.length && !keepsOut) return null;
+  // A key comes first and whole: it works for whoever reads it, until it is revoked.
+  const { keys, generated, people } = holds;
+  const others = holds.files.filter((t) => t.why !== "login" && t.why !== "a key");
+  const waiting = holds.waiting.filter((t) => t.why !== "a key");
+  if (!missing.length && !byHand.length && !holds.files.length && !holds.waiting.length && !logs.length && !generated.length && !people.length && !keepsOut) return null;
   const detail = [
+    ...(keys.length ? [`${keys.length === 1 ? "a file holds a key" : `${keys.length} files hold a key`} git has or would commit: ${keys.map(printable).join(", ")}. Whoever can read the repository, or its history, has it: revoke it where it was made, then use a new one`] : []),
     ...(missing.length ? [`git would commit files that hold client data or logins, because ${missing.length === 1 ? "a line is" : `${missing.length} lines are`} missing or undone further down: ${missing.map(printable).join(", ")}`] : []),
     ...(byHand.length ? [`${missing.length ? "and by hand: " : "git would commit files that hold client data or logins: "}${byHand.join("; ")}`] : []),
     ...(had.length ? [`git already has ${had.length === 1 ? "a file" : `${had.length} files`} of a login or secret, which ignoring doesn't take out: ${printable(had[0]!)}${had.length > 1 ? ", …" : ""} (if it was ever pushed, sign in again too)`] : []),
     ...(others.length ? [`git already has ${others.length === 1 ? "a file" : `${others.length} files`} with private data in: ${others.slice(0, 5).map((t) => `${printable(t.path)} (${t.why})`).join(", ")}${others.length > 5 ? `, and ${others.length - 5} more` : ""}`] : []),
     ...(waiting.length ? [`git would commit ${waiting.length === 1 ? "a file" : `${waiting.length} files`} with private data in: ${waiting.slice(0, 5).map((t) => `${printable(t.path)} (${t.why})`).join(", ")}${waiting.length > 5 ? `, and ${waiting.length - 5} more` : ""}`] : []),
     ...(logs.length ? [`${logs.length === 1 ? "an event log" : `${logs.length} event logs`} in git ${logs.length === 1 ? "was" : "were"} written before gw left private data out: ${logs.slice(0, 5).map(printable).join(", ")}${logs.length > 5 ? ", …" : ""}`] : []),
-    ...(holds.key ? ["whoever can read the repository, or its history, has the key: revoke it where it was made, then use a new one"] : []),
+    ...(generated.length ? [`${generated.length === 1 ? "a file has" : `${generated.length} files have`} a value that looks generated: check whether it's a key: ${generated.slice(0, 5).map(printable).join(", ")}${generated.length > 5 ? `, and ${generated.length - 5} more` : ""}`] : []),
+    ...(people.length ? [`${people.length === 1 ? "a file" : `${people.length} files`} can name people or companies a play reaches or leaves out, so this repository has to be private: ${people.slice(0, 5).map(printable).join(", ")}${people.length > 5 ? `, and ${people.length - 5} more` : ""}`] : []),
     ...(keepsOut ? [`${keepsOut} keeps each play's build/graph.json, gw's record of what was built, out of git; it holds no private data`] : []),
   ].join("; ");
   // The files stay where they are; git only stops following them. What it recorded before stays in its history.
-  const untrack = [...new Set([...had.map(dirname), ...others.filter((t) => t.why !== "a key").map((t) => t.path)])];
+  const untrack = [...new Set([...had.map(dirname), ...others.map((t) => t.path)])];
   // A file no line of the factory's matches needs one of its own, or the next `git add -A` takes it again.
   const own = [...others, ...waiting].filter((t) => t.why === "people's contacts" || t.why === "a list of companies").map((t) => t.path).slice(0, 5);
   const ownLines = own.length ? `printf '%s\\n' ${own.map((p) => shellArg(`/${p.replace(/[\\*?[\]!# ]/g, "\\$&")}`)).join(" ")} >> ${shellArg(join(f.root, ".gitignore"))}` : "";
-  const keyed = [...others, ...waiting].find((t) => t.why === "a key")?.path;
+  const keyed = keys.find((path) => !logs.includes(path));
   const fix = isLink(f.root)
     ? copyInPlace(f.root)
     : missing.length
@@ -230,9 +234,16 @@ export function ignoreLinesCheck(f: Factory): Check | null {
               ? ownLines
               : keyed
                 ? keyAdvice(keyed)
-                : `take ${keepsOut} out, or make it name the folder you mean, such as /build/`;
-  return { name: NAME, ok: x.inGit && (x.key || had.length > 0 || holds.key || waiting.some((t) => t.why === "a key")) ? false : null, detail, fix };
+                : generated.length
+                  ? CHECK_GENERATED
+                  : !keepsOut
+                    ? PRIVATE_REPOSITORY
+                    : `take ${keepsOut} out, or make it name the folder you mean, such as /build/`;
+  return { name: NAME, ok: x.inGit && (x.key || had.length > 0 || keys.length > 0) ? false : null, detail, fix };
 }
+
+const CHECK_GENERATED = "open the file and look at its long mixed values: an id, such as a sheet's, a base's or a list's, can stay. If one is a key, change it where it was made";
+const PRIVATE_REPOSITORY = "nothing to change in the files: keep the repository private, and give access only to people who may see who the client contacts";
 
 /**
  * What to do about a key in a file git has. gw signs its own records and an approval covers a play's files, so changing

@@ -50,9 +50,16 @@ export function recordTrigger(root: string, id: string, raw: Settings): Required
   return { settings, hashes: Object.fromEntries([...hiddenPaths(raw, settings).filter(([path]) => !isKey(path)).map(([path, value]) => at(path, value)), ...Object.entries(raw).map(([key, value]) => at(step(key), value))]) };
 }
 
-function short(value: unknown): string {
-  const text = value === undefined ? "(unset)" : canonical(value);
-  return text.length > 80 ? `${text.slice(0, 77)}...` : text;
+const SHOWN = 80;
+/** Two values as one line, each cut to where they differ: a long setting's start reads the same before and after. */
+function fromTo(before: unknown, after: unknown): string {
+  const [a, b] = [before, after].map((v) => (v === undefined ? "(unset)" : canonical(v))) as [string, string];
+  let same = 0;
+  while (same < a.length && a[same] === b[same]) same++;
+  // From the start of the word that differs, with a little before it to say where that is.
+  const from = Math.max(a.length, b.length) <= SHOWN || same < SHOWN / 2 ? 0 : a.slice(0, same).search(/[^",:{[]*[",:{[]*[^",:{[]*$/);
+  const cut = (text: string) => `${from ? "..." : ""}${text.length - from > SHOWN ? `${text.slice(from, from + SHOWN - 3)}...` : text.slice(from)}`;
+  return `${cut(a)} → ${cut(b)}`;
 }
 
 /** Each top-level setting that isn't what was recorded, with what a person may read about the change. */
@@ -70,6 +77,6 @@ export function changedSettings(root: string, id: string, was: TriggerRecord, no
       const seen = !isDeepStrictEqual(before[key], live.settings[key]);
       // The markers can read alike while the values behind them don't.
       if (!seen) return { key, text: hidden.join(", ") || `a hidden value in \`${key}\` changed` };
-      return { key, text: [`${key} ${short(before[key])} → ${short(live.settings[key])}`, ...hidden].join(", ") };
+      return { key, text: [`${key} ${fromTo(before[key], live.settings[key])}`, ...hidden].join(", ") };
     });
 }
