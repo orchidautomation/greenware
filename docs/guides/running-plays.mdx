@@ -450,7 +450,7 @@ Once live, this acts outside Clay:
   Tell the team → fixed: C0SALES
   Email the rep → rep (in `to`), as the client's rep list says, or nobody
   Create the lead → a system: Salesforce, owner: whoever connected Salesforce
-  Call them → a Clay user, not checked against your rep list
+  Call them → a Clay user, not checked against your rep list. Check in Clay who that is: the confirmed list holds CRM owners.
   Suppression check, Find buyers → nobody: the plan says these only read or save in Clay; Build refuses any it can see sending.
 ```
 
@@ -1438,7 +1438,7 @@ A step may already have run, in a test an older `gw` started. The line then says
 
 Two steps with the same name are told apart by Clay's id for each. A play that an older `gw` brought to Gate B gets the same list when you open its review; until then the panes say that Greenware hasn't read it yet.
 
-After Publish, `ops.md` has a **First live check** with the same steps, read from Clay again after publishing: pick two or three records you know, pause the trigger if you want the check to come first, run the workflow on them in Clay, and look at what arrived. Only a person starts it.
+After Publish, `ops.md` has a **First live check** with the same steps, read from Clay again after publishing: pick two or three records you know, run `gw pause <client>/<play>` if you want the check to come first, run the workflow on them in Clay, and look at what arrived. Only a person starts it.
 
 The approval's last screen and `gw show` print it whole, under the link to the workflow in Clay:
 
@@ -2089,13 +2089,13 @@ At Gate A, in a 100 × 30 pane. The details scroll; the last lines, with the nex
 │                                        ││together cost more than any run before them)           █│
 │                                        ││Once live, this acts outside Clay:                     █│
 │                                        ││  Rep task: seed AE → a Clay user, not checked against █│
-│                                        ││your rep list                                          █│
+│                                        ││your rep list. Check in Clay who that is: the confirmed█│
+│                                        ││list holds CRM owners.                                 █│
 │                                        ││  Find similar companies, Suppression check, Find       │
 │                                        ││buyers by persona (max 3), Audiences:                   │
 │                                        ││pending_ae_review, Audiences: rejected → nobody: the    │
 │                                        ││plan says these only read or save in Clay; Build        │
 │                                        ││refuses any it can see sending.                         │
-│                                        ││Approving Gate A creates, in the client's Clay          │
 │                                        ││Press a to approve (you type approve to confirm), x to  │
 │                                        ││reject with a comment.                                  │
 │                                        ││next: gw approve acme/la-01 --gate A                    │

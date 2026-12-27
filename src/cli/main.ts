@@ -13,7 +13,7 @@ import { cutLine, loadCounts, utc } from "../core/cuts.ts";
 import { type ApprovalComment, decideGate, gateACommand, isGateApproved, pendingRulings, tryReview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
-import { printable } from "../core/printable.ts";
+import { printable, quoted } from "../core/printable.ts";
 import { readinessWarning } from "../core/readiness.ts";
 import { takeOffNeeded } from "../core/play-reps.ts";
 import { gateReviewLines, laterLines, repsChangedLines } from "../core/review.ts";
@@ -2632,12 +2632,18 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       );
     const golden = (key: string) => `gw client standard ${cid} ${key} --rule "…" --golden "companies:<record id>=<expected>"`;
     if (p.bool("accept")) {
+      const { openSizes } = await import("../core/client-rules.ts");
+      const sizes = openSizes(f, cid);
       const adopted = acceptProposedStandards(f, cid, undefined, vouchedWords(p, argv.slice(2), { subject: cid, others: [] }));
       const { approvedProfile, ICP_STANDARD } = await import("../core/icp.ts");
       const kept = !adopted.some((x) => x.key === ICP_STANDARD) && approvedProfile(f, cid) !== null;
       console.log(`${green("✓")} Adopted ${adopted.length} ${adopted.length === 1 ? "standard" : "standards"} for ${cid}.`);
       if (kept) console.log(`  ${ICP_STANDARD} stays the customer profile you approved. To change it: gw client icp ${cid}`);
       if (adopted.length) console.log(`\n${standardsTable(adopted)}\n`);
+      if (sizes) {
+        for (const l of wrap(`Two company sizes: ${sizes.says} This took research's. To take the one in Clay instead:`, termWidth())) console.log(yellow(l));
+        console.log(`  gw client standard ${cid} ${ICP_STANDARD} --rule ${quoted(sizes.clay)}${adopted.find((x) => x.key === ICP_STANDARD)?.implementation ? ' --impl "<how to apply it>"' : ""}\n`);
+      }
       console.log(nextCommand(golden(adopted.find((x) => !x.golden.length)?.key ?? "<key>")));
       return 0;
     }

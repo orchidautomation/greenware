@@ -328,6 +328,7 @@ test("twin gw run: Clarify asks all six P0s past the per-round limit, and Gate A
     change: `gw reject ${ref} --gate A --to research --comment "Q10: <your answer>"`,
   });
   expect(shown.next.reason).toContain("and the 10 answers Clarify assumed");
+  expect(shown.next.reason).toContain(`to change one: gw reject ${ref} --gate A --to research --comment "Qn: `);
   const contract = () => readFileSync(join(root, "plays", "acme", "p-01", "contract.json"), "utf8");
   expect(contract()).toContain("every lookalike scores 0.7 or higher");
 

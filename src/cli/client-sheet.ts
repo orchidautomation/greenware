@@ -1,14 +1,17 @@
 import { CopyError } from "../core/client-copy.ts";
+import { emailsIn } from "../core/contact-details.ts";
 import { type ClientSheet, collectSheet, approveSheet, type AskedPage, buildSheet, inWords, openQuestions, pageShown, parseCorrections, previewSheet, questionsLeft, readCorrections, recordShown, saidStillThere, type SheetChange, type SheetRead, type SheetGap, type SheetOutcome, stillAnswers, UnansweredError, withoutNumbers } from "../core/client-sheet.ts";
 import type { ClientPart, SheetFact } from "../core/client-facts.ts";
 import { type Factory, FactoryError } from "../core/factory.ts";
 import { gateBStandardsProblem } from "../core/gates.ts";
 import { loadPlay } from "../core/play.ts";
 import { nextStep, showFirst } from "../core/next.ts";
+import { numberIn, plainAnswer } from "../core/plain-answer.ts";
 import { quoted } from "../core/printable.ts";
 import { oneLine } from "../core/reasons.ts";
 import type { AffectedPlay } from "../core/reps.ts";
 import { SecretError, shownBack, type Vouched } from "../core/secrets.ts";
+import { isSizeQuestion, SIZE_LINE } from "../core/size-question.ts";
 import { bold, dim, green, nextCommand, termWidth, wrap, yellow } from "./format.ts";
 import { type Screen, showToEnd } from "./read-to-end.ts";
 
@@ -109,20 +112,22 @@ function answerHint(full: string, ask: NonNullable<SheetFact["ask"]>, prompt: "o
   return ask.options.some((o) => o !== ask.recommended) ? `${number}. In your own words, for example: ${words}` : `To answer, ${prompt ? "type " : ""}for example: ${words}`;
 }
 
+type Asked = { key: string; ask: NonNullable<SheetFact["ask"]>; evidence?: string };
+/** Questions with their answers and how to give one. `only`: typed at a prompt, where no other question is open. Null: in a command. */
+function askedLines(asks: readonly Asked[], width: number, only: boolean | null): string[] {
+  return asks.flatMap(({ key, ask, evidence }) => [
+    ...wrap(oneLine(ask.question), width, "    ").map((l, i) => (i ? l : yellow(`  ? ${l.trimStart()}`))),
+    ...ask.options.flatMap((o, n) => wrap(`${n + 1}. ${oneLine(o)}${o === ask.recommended ? " (recommended)" : ""}`, width, "       ").map((l, i) => (i ? l : `    ${l.trimStart()}`))),
+    ...wrap(oneLine(`${evidence ? `${evidence.replace(/\.$/, "")}. ` : ""}${answerHint(key, ask, only === null ? null : only ? "only" : "one of several")}`), width, "    ").map(dim),
+  ]);
+}
+
 function questionLines(sheet: ClientSheet, width: number, all: boolean, prompt: boolean): string[] {
-  const asks = sheet.sections.flatMap((s) => s.facts.flatMap((x) => (x.ask ? [{ full: `${s.id}.${x.key}`, ask: x.ask, evidence: [x.evidence, x.rest ?? ""].filter(Boolean).join("; ") }] : [])));
+  const asks = sheet.sections.flatMap((s) => s.facts.flatMap((x): Asked[] => (x.ask ? [{ key: `${s.id}.${x.key}`, ask: x.ask, ...(all ? { evidence: [x.evidence, x.rest ?? ""].filter(Boolean).join("; ") } : {}) }] : [])));
   if (!asks.length) return [];
   const open = asks.filter((x) => x.ask.recommended === undefined).length;
   const how = !open ? "approving takes the recommended answer" : open === asks.length ? `nothing is approved until you answer ${open === 1 ? "it" : "them"}` : "approving takes a recommended answer; the others need yours";
-  return [
-    "",
-    bold(`${count(asks.length, "question")} first`) + dim(` (${how})`),
-    ...asks.flatMap(({ full, ask, evidence }) => [
-      ...wrap(oneLine(ask.question), width, "    ").map((l, i) => (i ? l : yellow(`  ? ${l.trimStart()}`))),
-      ...ask.options.flatMap((o, n) => wrap(`${n + 1}. ${oneLine(o)}${o === ask.recommended ? " (recommended)" : ""}`, width, "       ").map((l, i) => (i ? l : `    ${l.trimStart()}`))),
-      ...wrap(oneLine(`${all ? `${evidence.replace(/\.$/, "")}. ` : ""}${answerHint(full, ask, !prompt ? null : asks.length === 1 ? "only" : "one of several")}`), width, "    ").map(dim),
-    ]),
-  ];
+  return ["", bold(`${count(asks.length, "question")} first`) + dim(` (${how})`), ...askedLines(asks, width, prompt ? asks.length === 1 : null)];
 }
 
 function sectionLines(g: ReturnType<typeof groups>[number], sheet: ClientSheet, width: number, read: string, all: boolean): string[] {
@@ -262,13 +267,16 @@ function notSetLines(sheet: ClientSheet, width: number): string[] {
   ];
 }
 
+const factAt = (sheet: ClientSheet, line: string): SheetFact | undefined => sheet.sections.flatMap((s) => s.facts.filter((x) => `${s.id}.${x.key}` === line))[0];
+/** Whether this page asks which of two sizes is right: an answer that leaves the line as it reads picked research's. */
+const sizeAsked = (sheet: ClientSheet, line: string): boolean => isSizeQuestion(line, factAt(sheet, line)?.ask);
+
 /** A correction that left its line as it was: what the line says, so words that settled nothing aren't taken as settled. */
-function sameSays(sheet: ClientSheet, key: string): string {
-  const fact = sheet.sections.flatMap((s) => s.facts.map((x) => [`${s.id}.${x.key}`, x] as const)).find(([k]) => k === key)?.[1];
-  return `No change: ${key} still says: ${fact?.says ?? "nothing"}`;
+function sameSays(sheet: ClientSheet, key: string, asked: ClientSheet): string {
+  return `${sizeAsked(asked, key) ? `Research's size kept: ${key} says` : `No change: ${key} still says`}: ${factAt(sheet, key)?.says ?? "nothing"}`;
 }
 
-function approvedLines(f: Factory, o: Extract<SheetOutcome, { kind: "approved" }>, width: number): string[] {
+function approvedLines(f: Factory, o: Extract<SheetOutcome, { kind: "approved" }>, width: number, asked: ClientSheet): string[] {
   const { sheet } = o;
   if (o.already) return [...wrap(`${o.already.by} approved ${sheet.client}'s sheet on ${day(o.already.at)}, and nothing changed since: there was nothing to approve again.`, width), ...openLine(sheet, [], width)];
   const said = o.stillThere.length;
@@ -279,7 +287,7 @@ function approvedLines(f: Factory, o: Extract<SheetOutcome, { kind: "approved" }
     ...(o.moved.length ? ["", "Changed with it:", ...changeLines(o.moved, width)] : []),
     ...(o.confirmed.length ? ["", `Newly confirmed ${o.confirmed.length === 1 ? "rep" : "reps"}:`, ...o.confirmed.flatMap((x) => wrap(oneLine(x), width, "    ").map((l, i) => (i ? l : `  ${l.trimStart()}`)))] : []),
     ...(said ? wrap(oneLine(`This yes says ${said === 1 ? "this rep still works" : `these ${said} reps still work`} there: ${o.stillThere.join(", ")}. If one left: gw client reps ${sheet.client} --rep '<owner ID> = left, <who> takes over'`), width).map((l) => yellow(l)) : []),
-    ...(o.same.length ? ["", ...o.same.flatMap((key) => wrap(sameSays(o.sheet, key), width))] : []),
+    ...(o.same.length ? ["", ...o.same.flatMap((key) => wrap(sameSays(o.sheet, key, asked), width))] : []),
     ...(o.settled.length ? ["", ...o.settled.flatMap((x) => wrap(`${x}.`, width))] : []),
     ...playsLines(o.plays, width),
     ...(sheet.gaps.length ? ["", "Still not known:", ...gapLines(sheet.gaps, width)] : []),
@@ -287,6 +295,18 @@ function approvedLines(f: Factory, o: Extract<SheetOutcome, { kind: "approved" }
     ...notSetLines(sheet, width),
     ...asksAgainLines(f, o.asksAgain, width),
   ];
+}
+
+/** Whether a correction is for this line, under its whole name or its short one. */
+const isLine = (words: string, line: string): boolean => [line, line.slice(line.indexOf(".") + 1)].includes(words.split(/[=:]/)[0]!.trim().toLowerCase());
+/** Whether gw takes this correction as it stands, beside the `others`. Nothing is printed for a person to type that it wouldn't. */
+function takes(f: Factory, sheet: ClientSheet, words: string, o: { parts?: readonly ClientPart[]; vouched?: Vouched; others?: readonly string[] }): boolean {
+  try {
+    return previewSheet(f, sheet.client, { expect: sheet.hash, corrections: [...(o.others ?? []), words], parts: o.parts, vouched: o.vouched }).kind !== "changed";
+  } catch (e) {
+    if (!(e instanceof FactoryError)) throw e;
+    return false;
+  }
 }
 
 export interface Approval {
@@ -308,7 +328,7 @@ export async function approve(f: Factory, client: string, a: { expect: string; c
   a = { ...a, corrections: page ? inWords(page, a.corrections) : a.corrections };
   const again = (sheet: ClientSheet, words: readonly string[], hash = sheet.hash) => yesCommand(sheet, words, a.vouched?.notASecret && words.length > 0, a.branch, hash);
   /** Words that were refused, to fix: a number that is no answer of its question is a blank again. */
-  const toFix = () => a.corrections.map((x) => { const { dropped } = stillAnswers(before.sections, before, [x]); return dropped.length ? withoutNumbers([x])[0]! : x; });
+  const toFix = () => a.corrections.filter((x) => !sizeAsked(before, SIZE_LINE) || !isLine(x, SIZE_LINE) || takes(f, before, x, a)).map((x) => { const { dropped } = stillAnswers(before.sections, before, [x]); return dropped.length ? withoutNumbers([x])[0]! : x; });
   const beside = () => { const lines = stillThereLines(saidStillThere(f, before, a.corrections, a), width); return lines.length ? `${lines.join("\n")}\n` : ""; };
   let outcome: SheetOutcome;
   try {
@@ -318,7 +338,7 @@ export async function approve(f: Factory, client: string, a: { expect: string; c
     if (!(e instanceof FactoryError) || e instanceof SecretError || !a.corrections.length) throw e;
     throw new FactoryError(`Nothing was saved: ${e.message.replace(/\.?$/, ".")}\n${beside()}Your words, to fix and send again:\nnext: ${again(before, toFix(), a.expect)}`);
   }
-  if (outcome.kind === "approved") return { outcome, lines: approvedLines(f, outcome, width), next: `gw idea ${client} "<the ask, in the client's words>"` };
+  if (outcome.kind === "approved") return { outcome, lines: approvedLines(f, outcome, width, before), next: `gw idea ${client} "<the ask, in the client's words>"` };
   if (outcome.kind === "reread") {
     await collectSheet(f, client, { parts: outcome.parts });
     const sheet = buildSheet(f, client, a.parts);
@@ -428,21 +448,32 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
     } });
   };
   const left = () => questionsLeft(sheet, [...corrections, ...waiting, ...early]);
-  /** What was typed as a correction: a line's name with what is right, or the answer alone while one question is open. Null when it is neither. */
+  /** The questions on the page with an answer of this number, answered already or not. */
+  const numbered = (n: string) => questionsLeft(sheet).filter((x) => x.ask.options[Number(n) - 1] !== undefined);
+  /** What was typed as a correction: a line's name with what is right, or the answer alone where it can be for one question only. Null when it is neither. */
   const asLine = (words: string): string | null => {
     if (/^[^\s=:]+\s*[=:]/.test(words)) return words;
-    const [only, ...more] = left();
-    return only && !more.length && !/=/.test(words) && !/^(?:y|yes|ok|drop)$/i.test(words) ? `${only.key}=${words}` : null;
+    const n = numberIn(words);
+    const open = n ? numbered(n) : left();
+    if (open.length !== 1 || /=/.test(words) || /^(?:y|yes|ok|drop)$/i.test(words)) return null;
+    const [{ key, ask }] = open as [(typeof open)[number]];
+    const said = n ?? plainAnswer(key, ask, words);
+    return said === null ? null : `${key}=${said}`;
   };
-  /** The words again with the name of a line before them, which is how this prompt takes them. */
-  const nameTheLine = (words: string): string[] => {
+  /** Why words without a line's name weren't taken: the lines that would take these very words, or else the questions again. */
+  const notTaken = (words: string): string[] => {
+    const n = numberIn(words);
     const open = left();
-    const named = (open.length ? open.slice(0, 3).map((x) => x.key) : sheet.sections.flatMap((s) => s.facts.filter((x) => standing(x) === "guess").map((x) => `${s.id}.${x.key}`)).slice(0, 1));
-    return [
-      ...wrap(`Not taken: gw can't tell which line that is for. Type the line's name before it${named.length ? `, ${open.length > 1 ? "one of these" : "for example"}:` : "."}`, width).map((l) => yellow(l)),
-      ...named.map((key) => `  ${key}=${words.includes("=") ? "<what is right>" : shownBack(words, 200)}`),
-      ...(open.length > named.length ? [`  and ${open.length - named.length} more, each with its name on the page`] : []),
-    ];
+    const warn = (text: string) => wrap(`Not taken: ${text}`, width).map((l) => yellow(l));
+    const lines: string[] = [];
+    for (const { key, ask } of n ? numbered(n) : open) {
+      const said = n ?? (!words.includes("=") && shownBack(words, 200) === words ? plainAnswer(key, ask, words) : null);
+      const line = `${key}=${said}`;
+      if (said !== null && lines.length < 3 && takes(f, sheet, line, { parts, others: corrections.filter((c) => lineOf(c) !== lineOf(line)) })) lines.push(line);
+    }
+    if (lines.length) return [...warn(`gw can't tell which line that is for. Type it with the line's name${lines.length > 1 ? ", one of these" : ""}:`), ...lines.map((l) => `  ${l}`)];
+    if (!open.length) return warn("no question is open. To fix a line, start with its name: <line>=<what is right>");
+    return [...warn(`that answers no open question. ${open.length === 1 ? "It asks" : "They ask"}:`), ...askedLines(open.slice(0, 3), width, open.length === 1), ...(open.length > 3 ? [`  and ${open.length - 3} more, on the page above`] : [])];
   };
   /** What was typed makes gw read the client again, so a question on this page needn't be answered first. */
   let rereads = false;
@@ -487,7 +518,8 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
     const lines: string[] = [];
     if (read.reads.length) lines.push("Your words would save this:", ...readLines(read.reads, width), "");
     const o = previewSheet(f, client, { expect: sheet.hash, corrections, parts });
-    if (o.kind === "approved") lines.push(`On Enter this will be saved${o.same.length ? ` (no change to ${o.same.join(", ")})` : ""}:`, ...changeLines([...o.corrected, ...o.moved], width), ...o.same.flatMap((key) => wrap(sameSays(o.sheet, key), width)));
+    const same = o.kind === "approved" ? o.same.filter((key) => !sizeAsked(sheet, key)) : [];
+    if (o.kind === "approved") lines.push(`On Enter this will be saved${same.length ? ` (no change to ${same.join(", ")})` : ""}:`, ...changeLines([...o.corrected, ...o.moved], width), ...o.same.flatMap((key) => wrap(sameSays(o.sheet, key, sheet), width)));
     staying = o.kind === "approved" ? o.stillThere : [];
     if (o.kind === "reread") lines.push(...wrap(`On Enter ${o.saved.join(", ")} will be saved and ${client} read again with it, before anything else is approved.${o.changed.length ? " It then says:" : ""}`, width), ...changeLines(o.changed, width), ...(o.kept.length ? wrap(`Waiting for that: ${o.kept.join(", ")}`, width) : []));
     else if (staying.length) lines.push("", ...stillThereLines(staying, width));
@@ -518,7 +550,8 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
       const answers = left();
       const line = "fix a line (<line>=<what is right>)";
       const answer = !answers.length ? "" : answers.length === 1 ? "type your answer, " : `answer a question (${answers[0]!.key}=<your answer>), `;
-      const typed = (await ask(open ? `${open.key}: answer ${open.numbers}, or ${line} › ` : waiting.length ? `Press Enter to try ${waiting.length === 1 ? "it" : "them"} again, type drop to leave ${waiting.length === 1 ? "it" : "them"} out, or fix a line › ` : `Press Enter to approve${corrections.length ? ` with ${count(corrections.length, "correction")}` : ""}${staying.length ? `, saying ${count(staying.length, "rep")} still work${staying.length === 1 ? "s" : ""} there` : ""}, ${answer}or ${line} › `))?.trim();
+      const words = (await ask(open ? `${open.key}: answer ${open.numbers}, or ${line} › ` : waiting.length ? `Press Enter to try ${waiting.length === 1 ? "it" : "them"} again, type drop to leave ${waiting.length === 1 ? "it" : "them"} out, or fix a line › ` : `Press Enter to approve${corrections.length ? ` with ${count(corrections.length, "correction")}` : ""}${staying.length ? `, saying ${count(staying.length, "rep")} still work${staying.length === 1 ? "s" : ""} there` : ""}, ${answer}or ${line} › `))?.trim();
+      const typed = words === undefined ? undefined : numberIn(words) ?? words;
       // "Does yes or no mean …?": those two words don't say which of the options, nor that the person is done.
       if (open && typed !== undefined && (/^(?:y|yes|ok|no)?$/i.test(typed) || (/^\d+$/.test(typed) && !open.ask.options[Number(typed) - 1]))) {
         say([...wrap(`Nothing is approved yet. Answer ${open.numbers} (n stops): ${open.ask.question}`, width).map((l) => yellow(l)), ...open.ask.options.map((o, i) => `  ${i + 1}. ${oneLine(o)}`)]);
@@ -540,13 +573,15 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
         continue;
       }
       if (typed && !/^(?:y|yes|ok)$/i.test(typed)) {
-        const words = asLine(typed);
-        if (!words) {
+        const said = asLine(typed);
+        if (!said) {
           refused = true;
-          say(nameTheLine(typed));
+          say(notTaken(typed));
           continue;
         }
-        keepGood([...corrections, ...waiting, ...inWords(sheet.sections, [words])]);
+        keepGood([...corrections, ...waiting, ...inWords(sheet.sections, [said])]);
+        // Refused for the address in it, before the question had its say: a rep's answer where only another question is open.
+        if (refused && said !== typed && emailsIn(typed).length) say(askedLines(left(), width, true));
         await showSaved();
         continue;
       }

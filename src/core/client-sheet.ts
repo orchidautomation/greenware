@@ -6,7 +6,7 @@ import { type ClientPart, factsHash, MADE_FROM, reworded, type SheetFact, type S
 import { clientParts } from "./client-parts.ts";
 import { dropProposed, loadProposed } from "./client-rules.ts";
 import { clayText } from "./client-text.ts";
-import { contactDetails } from "./contact-details.ts";
+import { contactDetails, emailsIn } from "./contact-details.ts";
 import { constraintFingerprint } from "./decisions.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { conceptInForce, type InForce, isMeaning, meaningsInForce } from "./field-meanings.ts";
@@ -21,7 +21,8 @@ import { type AffectedPlay, ownerKey, REPS_DIR, repsInForce } from "./reps.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
 import { APPROVALS_FILE, type SheetApproval, sheetApprovals } from "./sheet-approvals.ts";
 import { movedBy, pageOf } from "./sheet-lines.ts";
-import { confirmSaved, loadStandards, withClientLock } from "./standards.ts";
+import { isSizeQuestion } from "./size-question.ts";
+import { confirmSaved, loadStandards, noEmail, withClientLock } from "./standards.ts";
 
 /**
  * The client sheet (ORCHID-763): one page with everything onboarding knows about a client, built by the engine from the
@@ -526,16 +527,20 @@ function refuseContacts(f: Factory, clientId: string, sheet: ClientSheet, typed:
   const { domain } = loadClient(f, clientId);
   const mine = new Set(sheet.sections.filter((s) => parts.some((p) => p.id === s.id && p.private)).flatMap((s) => s.facts.flatMap((x) => [`${s.id}.${x.key}`.toLowerCase(), x.key.toLowerCase()])));
   for (const text of typed) {
-    if (mine.has((/^\s*([^\s=:]+)/.exec(text)?.[1] ?? "").toLowerCase())) continue;
+    const line = (/^\s*([^\s=:]+)/.exec(text)?.[1] ?? "").toLowerCase();
+    if (mine.has(line)) continue;
+    // A rule holds no address at all; a decision or a value may be about the client's own domain.
+    const [email] = /^(?:rules\.)?decision\.|^fields\./.test(line) ? [] : emailsIn(text);
+    if (email) throw new CorrectionError(noEmail(clientId, email));
     const [contact] = contactDetails(text, domain ? [domain] : []);
     if (contact) throw new CorrectionError(`"${contact}" is somebody's contact detail, and the sheet's files are committed to git. To keep people out of every play, put them on a list: gw client suppression ${clientId} <list> --csv <file>`);
   }
 }
 
-/** How every line would read after a yes without corrections, or null when that yes wouldn't go through. */
-function plainYes(f: Factory, clientId: string, a: Yes): ReturnType<typeof pageOf> | null {
+/** How every line would read after a yes with only `answers`, or null when that yes wouldn't go through. */
+function plainYes(f: Factory, clientId: string, a: Yes, answers: readonly string[]): ReturnType<typeof pageOf> | null {
   try {
-    const o = previewSheet(f, clientId, { ...a, corrections: [] });
+    const o = previewSheet(f, clientId, { ...a, corrections: answers });
     return o.kind === "approved" ? pageOf(o.sheet.sections) : null;
   } catch {
     return null; // then every line that reads differently is reported
@@ -612,7 +617,10 @@ function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetO
     };
     const firsts = rereads(parts, sheet, corrections);
     const again = parts.filter((p) => [...firsts].some((c) => c.section === p.id));
-    const plain = corrections.size && !again.length ? plainYes(f, clientId, { ...a, expect: sheet.hash }) : null;
+    // Every yes has to say which size is right, so what that moves (the profile's counts are of another rule now) is no news of a correction.
+    const size = [...corrections].filter(([key, c]) => isSizeQuestion(key, sheet.sections.find((s) => s.id === c.section)!.facts.find((x) => x.key === c.key)!.ask)).map(([key, c]) => `${key}=${c.text}`);
+    const onlySize = size.length > 0 && size.length === corrections.size;
+    const plain = corrections.size && !onlySize && !again.length ? plainYes(f, clientId, { ...a, expect: sheet.hash }, size) : null;
     // Reading again approves nothing, and may answer the question or ask another. A preview goes on, and saves nothing for it.
     const [open] = again.length || preview ? [] : openQuestions(sheet, [...corrections.keys()].map((k) => `${k}=`));
     if (open) throw new UnansweredError(`${open.key} needs your answer: ${open.numbers}. ${open.ask.question} ${open.ask.options.map((o, i) => `${i + 1}. ${o}`).join(". ")}.`);
@@ -657,7 +665,7 @@ function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetO
       done = true;
       const changed = changesSince(sheet.sections, after.sections);
       const corrected = changed.filter((c) => corrections.has(c.key));
-      const moved = corrections.size ? movedBy(changed.filter((c) => !corrections.has(c.key) && c.before !== c.after), pageOf(sheet.sections), pageOf(after.sections), plain) : [];
+      const moved = corrections.size && !onlySize ? movedBy(changed.filter((c) => !corrections.has(c.key) && c.before !== c.after), pageOf(sheet.sections), pageOf(after.sections), plain) : [];
       const lines = (all: SheetApproval["sections"]) => canonical(all.map((s) => [s.id, s.facts]));
       const saves = !last || lines(last.sections) !== lines(approval.sections) || filesChanged(before, filesOf(dir));
       return { kind: "approved", sheet: buildSheet(f, clientId, parts), corrected, moved, saves, same: [...corrections.keys()].filter((key) => !corrected.some((c) => c.key === key)), asksAgain: reopened(), plays, settled, ...repsConfirmed(sheet, after, corrections) };

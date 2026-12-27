@@ -2,14 +2,15 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { z } from "zod";
 import { type ClientPart, factsHash, MADE_FROM, madeFrom, type SheetFact, type SheetSection } from "./client-facts.ts";
+import { emailsIn } from "./contact-details.ts";
 import { clayText, namesSomebody, ruleShown } from "./client-text.ts";
 import { currentDecisions, decide, isConstraintKey, parseConstraintValue } from "./decisions.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { readFile, removeFile, sha256, writeJson } from "./fsutil.ts";
 import { ICP_STANDARD, readInClay } from "./icp.ts";
-import { findSecrets } from "./secrets.ts";
+import { findSecrets, shownBack } from "./secrets.ts";
 import { approvedFacts } from "./sheet-approvals.ts";
-import { answeredSize, sizeQuestion } from "./size-question.ts";
+import { answeredSize, sizeQuestion, sizeTakes, WHICH } from "./size-question.ts";
 import { impliedUses, loadStandards, parseClientJson, ProposedStandards, setStandard, shownRule, type Standard, switchLine, withClientLock } from "./standards.ts";
 
 /**
@@ -56,6 +57,9 @@ const STAND_IN = /\((?:email|phone number) left out\)|\(not shown: [^)]*\)/;
  * a yes to the page never saves it, and it waits in its file for a person who has read it there.
  */
 const secretIn = (s: Pick<Proposed, "rule" | "implementation">) => findSecrets(`${s.rule}\n${s.implementation}`);
+
+/** Whether a yes to the page leaves a proposal in its file: it holds a secret, or an email address, which no standard does. */
+const staysBehind = (s: Pick<Proposed, "rule" | "implementation">) => secretIn(s).length > 0 || emailsIn(`${s.rule}\n${s.implementation}`).length > 0;
 
 function functionNames(f: Factory, clientId: string): Map<string, string> {
   try {
@@ -151,8 +155,10 @@ function rulesSection(f: Factory, clientId: string): SheetSection {
     if (!now && !next) return { key, says: `Not set: ${CORE_RULES[key]}.`, evidence: "nobody has said, and research proposed nothing", state: "gap", asOf: read };
     const held = next ? secretIn(next) : [];
     // Its text is neither shown nor saved by a yes to this page (ORCHID-757): a person reads it in its file.
-    const keptBack = held.length ? `Research's ${now ? "newer wording" : "proposal"} looks like it holds ${[...new Set(held.map((x) => x.kind))].join(" and ")}, so it isn't shown, and approving doesn't save it.` : "";
-    const wayOn = held.length ? `take that out of clients/${clientId}/${PROPOSED_FILE}${held.some((x) => x.certain) ? "" : `, or, if you have read it there and it is no secret: gw client standards ${clientId} --accept --not-a-secret`}` : "";
+    const keptBack = held.length ? `Research's ${now ? "newer wording" : "proposal"} looks like it holds ${[...new Set(held.map((x) => x.kind))].join(" and ")}, so it isn't shown, and approving doesn't save it.`
+      : next && staysBehind(next) ? `Research's ${now ? "newer wording" : "proposal"} holds an email address, so approving doesn't save it.` : "";
+    const wayOn = held.length ? `take that out of clients/${clientId}/${PROPOSED_FILE}${held.some((x) => x.certain) ? "" : `, or, if you have read it there and it is no secret: gw client standards ${clientId} --accept --not-a-secret`}`
+      : keptBack ? `correct this line to the rule without it, or take it out of clients/${clientId}/${PROPOSED_FILE}. Reps go on the rep list: gw client reps ${clientId}` : "";
     if (!now && keptBack) return { key, says: `Not set: ${CORE_RULES[key] ?? key}. ${keptBack}`, evidence: wayOn, state: "gap", asOf: read };
     if (!now) {
       const ask = key === ICP_STANDARD && source.inClay !== null ? sizeQuestion(source.inClay, withoutGuessMark(next!.rule), shown) : null;
@@ -243,13 +249,15 @@ function acceptRules(f: Factory, clientId: string, corrections: Record<string, s
       }
       const now = inForce.find((s) => s.key === key);
       const found = proposed.find((s) => s.key === key);
-      const next = found && !secretIn(found).length ? found : undefined;
+      const next = found && !staysBehind(found) ? found : undefined;
       if (fact.ask && fact.ask.recommended === undefined && next && inClay !== null) {
         // Two sources, two sizes. A preview may come here without the answer: it saves neither.
         if (typed === undefined) continue;
-        const said = answeredSize(typed.trim(), fact.ask.options, inClay, withoutGuessMark(next.rule));
-        if ("alone" in said) throw new FactoryError(`rules.${key}: "${typed.trim()}" says only a size, and this rule says who the client sells to. Answer 1 or 2, or write all of it, for example: ${shown(said.alone)}`);
-        refuseStandIn(key, said.rule);
+        const said = answeredSize(typed, fact.ask.options, inClay, withoutGuessMark(next.rule));
+        if (!said) throw new FactoryError(`rules.${key}: "${shownBack(typed)}" doesn't answer this. ${fact.ask.question} ${sizeTakes(inClay)}`);
+        if ("alone" in said) throw new FactoryError(`rules.${key}: "${shownBack(typed)}" says only a size, and this rule says who the client sells to. Answer 1 or 2, or write all of it, for example: ${shown(said.alone)}`);
+        // The client's own text may hold a stand-in: its address was left out when it was read. A person's may not.
+        if (said.rule === typed.trim()) refuseStandIn(key, said.rule);
         setStandard(f, clientId, { key, rule: said.rule, implementation: said.clays ? "" : withoutGuessMark(next.implementation), uses: said.clays ? [] : uses.get(key) ?? [], by, vouched: { notASecret: true } });
         settled.push(key);
         continue;
@@ -264,6 +272,12 @@ function acceptRules(f: Factory, clientId: string, corrections: Record<string, s
     }
     dropProposed(f, clientId, settled, proposed);
   });
+}
+
+/** What the two sources of a company size say while that question is open, with Clay's text, for a yes that settles it without showing the page (`gw client standards --accept`). */
+export function openSizes(f: Factory, clientId: string): { says: string; clay: string } | null {
+  const fact = rulesSection(f, clientId).facts.find((x) => x.key === ICP_STANDARD);
+  return fact?.ask && fact.ask.recommended === undefined ? { says: fact.ask.question.slice(WHICH.length), clay: readInClay(f, clientId)! } : null;
 }
 
 /** Nothing to read in Clay: research writes what is proposed, and people record the rest. */

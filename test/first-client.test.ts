@@ -4,10 +4,10 @@
  * published play says where it runs.
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pageLines, reviewSheet } from "../src/cli/client-sheet.ts";
+import { approve, pageLines, reviewSheet } from "../src/cli/client-sheet.ts";
 import { liveNowLines } from "../src/cli/live-now.ts";
 import { runStart } from "../src/cli/start.ts";
 import { type ClientPart, factsHash, type SheetFact } from "../src/core/client-facts.ts";
@@ -15,10 +15,11 @@ import { buildSheet, previewSheet } from "../src/core/client-sheet.ts";
 import { type Factory, loadFactory, stateDir } from "../src/core/factory.ts";
 import { listPlays, loadPlay, playDir, refString } from "../src/core/play.ts";
 import { savePause } from "../src/core/pause-record.ts";
-import { loadReps } from "../src/core/reps.ts";
+import { loadReps, readRep, saveReps } from "../src/core/reps.ts";
 import { movedBy } from "../src/core/sheet-lines.ts";
+import { numberIn, plainAnswer } from "../src/core/plain-answer.ts";
 import { answeredSize, sizeQuestion } from "../src/core/size-question.ts";
-import { loadStandards } from "../src/core/standards.ts";
+import { acceptProposedStandards, loadStandards, setStandard } from "../src/core/standards.ts";
 import { tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(180_000);
@@ -63,10 +64,11 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
     rmSync(home, { recursive: true, force: true });
     rmSync(join(stateDir(), "factory"), { force: true });
   });
-  const gw = (...args: string[]) => {
-    const r = Bun.spawnSync(["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), ...args], { env: { ...process.env, GW_HOME: f.root, COLUMNS: "80", NO_COLOR: "1" } });
+  const gwIn = (root: string, ...args: string[]) => {
+    const r = Bun.spawnSync(["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), ...args], { env: { ...process.env, GW_HOME: root, COLUMNS: "80", NO_COLOR: "1" } });
     return { code: r.exitCode, lines: r.stdout.toString().trimEnd().split("\n"), err: r.stderr.toString() };
   };
+  const gw = (...args: string[]) => gwIn(f.root, ...args);
 
   test("the steps count up without a gap, and the last line names the command for the questions that wait", () => {
     expect(said.filter((l) => /^\d+\. /.test(l))).toEqual(["1. Tools", "2. See it work", "3. Your factory", "4. Your first client", "5. Your first play"]);
@@ -115,6 +117,126 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
     expect(checks.join(" ")).not.toContain("gw client");
   });
 
+  const SIZE = "rules.icp.company.default";
+  /** Its own factory: simulated Clay holds a business context for a factory's first client only. */
+  let g: Factory;
+  /** A client nobody has answered anything for, each time from the same files, with these of its questions open. */
+  const fresh = (() => {
+    let kept = "";
+    return (open: { size?: boolean; rep?: boolean; rule?: boolean }): string => {
+      const root = join(home, "second");
+      const dir = join(root, "clients", "initech");
+      if (!kept) {
+        expect(gwIn(home, "init", root, "--runner", "scripted", "--clay", "twin").code).toBe(0);
+        g = loadFactory(root);
+        for (const args of [["add", "initech", "--domain", "initech.example"], ["login", "initech"], ["research", "initech"]]) expect([args, gwIn(g.root, "client", ...args).code]).toEqual([args, 0]);
+        cpSync(dir, (kept = join(home, "initech")), { recursive: true });
+      }
+      rmSync(dir, { recursive: true, force: true });
+      cpSync(kept, dir, { recursive: true });
+      const path = join(dir, "standards.proposed.json");
+      const { standards } = JSON.parse(readFileSync(path, "utf8")) as { standards: Array<{ key: string; rule: string }> };
+      if (!open.size) writeFileSync(path, JSON.stringify({ standards: standards.map((x) => (x.key === "icp.company.default" ? { ...x, rule: "Mid-market field service businesses" } : x)) }));
+      if (open.rule) setStandard(g, "initech", { key: "customer.definition", rule: "Whoever pays us", by: "dana" });
+      if (!open.rep) saveReps(g, "initech", [readRep(REP.slice(5), RILEY)], "dana");
+      return dir;
+    };
+  })();
+  const prompt = async (answers: Array<string | null>) => {
+    const log: string[] = [];
+    const asks: string[] = [];
+    const done = await reviewSheet(g, "initech", async (q) => { asks.push(q); return answers.shift() ?? null; }, (l) => log.push(Bun.stripANSI(l)), undefined, () => ({ columns: 80, rows: null }));
+    const from = log.findIndex((l) => l.includes("Not taken: "));
+    return { done, asks, log, said: flat(log), refused: from >= 0, lines: from < 0 ? [] : log.slice(from).flatMap((l) => /^ {4}((?:rules|reps|fields|icp)\.\S+=.*)$/.exec(l)?.[1] ?? []) };
+  };
+
+  test("every line gw suggests is taken when it is typed as printed, and stray words are never a rule, whatever is open", async () => {
+    const typed = ["help", "research", "1", "option 2", "9", RILEY, "300-900", "HVAC companies with 300-900 employees", "no idea"];
+    const suggested = new Set<string>();
+    for (const [size, rep, rule] of [[1, 1, 1], [1, 1, 0], [1, 0, 1], [1, 0, 0], [0, 1, 1], [0, 1, 0], [0, 0, 1], [0, 0, 0]].map((x) => x.map(Boolean))) {
+      fresh({ size, rep, rule });
+      for (const words of typed) {
+        const at = `${[size, rep, rule]} ${words}`;
+        const first = await prompt([words, null]);
+        for (const line of first.lines) {
+          suggested.add(line);
+          const again = await prompt([line, null]);
+          expect([at, line, again.refused, again.said.includes("On Enter this will be saved")]).toEqual([at, line, false, true]);
+        }
+        const all = first.said + first.lines.join(" ");
+        expect([at, /(?:now|says): (?:help|no idea|research|1|9|300-900|Riley)/.test(all)]).toEqual([at, false]);
+        if (words === "help" || words === "no idea") expect([at, first.refused, first.lines]).toEqual([at, true, []]);
+        // Refused words come with the question again, or with how its answer is written.
+        if (first.refused && !first.lines.length && (size || rep || rule)) expect([at, /Which company size|Who is owner|The rule in force and|Write "Riley Novak/.test(first.said.slice(first.said.indexOf("Not taken")))]).toEqual([at, true]);
+      }
+    }
+    expect([...suggested].sort()).toEqual([
+      `${REP}=1`, `${REP}=${RILEY}`, `${SIZE}=1`, `${SIZE}=2`, `${SIZE}=HVAC companies with 300-900 employees`, `${SIZE}=research`,
+      "rules.customer.definition=1", "rules.customer.definition=2", expect.stringMatching(/^rules\.customer\.definition=Research: /),
+    ].sort());
+  });
+
+  test("a bare number changes an answer given before when only one question has it, and else gw asks which", async () => {
+    fresh({ size: true, rep: true });
+    const r = await prompt(["1", "2", "1", null]);
+    expect(r.said).toContain("Research's size kept: rules.icp.company.default says: Field service businesses");
+    expect(r.said).not.toContain("no change to");
+    expect(r.said).not.toMatch(/icp\.check_\d was:/);
+    expect(r.lines).toEqual([`${SIZE}=1`, `${REP}=1`]);
+    fresh({ size: true });
+    const back = await prompt(["2", "1.", ""]);
+    expect([back.done, back.refused]).toEqual([true, false]);
+    expect(loadStandards(g, "initech").find((x) => x.key === "icp.company.default")!.rule).toStartWith(CLAY);
+  });
+
+  test("the size question takes a source's name and a whole rule, and a line about the reading isn't shown for either", async () => {
+    for (const [words, rule] of [["Clay", CLAY], ["research", "Field service businesses in North America"], ["HVAC companies with 300-900 employees", "HVAC companies with 300-900 employees"]] as const) {
+      fresh({ size: true });
+      const r = await prompt([words, ""]);
+      expect([words, r.done, /icp\.check_\d was:/.test(r.said), r.said.includes("Changed with it")]).toEqual([words, true, false, false]);
+      expect(loadStandards(g, "initech").find((x) => x.key === "icp.company.default")!.rule).toStartWith(rule);
+    }
+    // In a command, refused words are a blank again, not a command that is refused the same way.
+    fresh({ size: true });
+    const { hash } = buildSheet(g, "initech");
+    for (const words of ["help", RILEY, "300-900"]) expect(approve(g, "initech", { expect: hash, corrections: [`${SIZE}=${words}`] })).rejects.toThrow(`next: gw client approve initech --expect ${hash} --correct "${SIZE}=<1 or 2>"`);
+  });
+
+  test("no email address reaches a client's standards: not typed, not from Clay, not proposed", async () => {
+    const dir = fresh({ size: true });
+    const held = () => readdirSync(dir).filter((x) => x.startsWith("standards") && x !== "standards.proposed.json").map((x) => readFileSync(join(dir, x), "utf8")).join("\n");
+    const { hash } = buildSheet(g, "initech");
+    for (const email of ["riley@initech.example", "pat@buyer.example"]) {
+      for (const line of [SIZE, "rules.customer.definition", "icp.also"]) expect(() => previewSheet(g, "initech", { expect: hash, corrections: [`${line}=Companies with 50-500 employees, ask ${email}`] })).toThrow("Reps go on the rep list: gw client reps initech");
+      expect(gwIn(g.root, "client", "standard", "initech", "persona.default", "--rule", `VPs, ask ${email}`).err).toContain("Reps go on the rep list");
+      expect(() => setStandard(g, "initech", { key: "persona.default", rule: "VPs", implementation: `ask ${email}` })).toThrow("Reps go on the rep list");
+    }
+    const path = join(dir, "standards.proposed.json");
+    const { standards } = JSON.parse(readFileSync(path, "utf8")) as { standards: Array<{ key: string; rule: string }> };
+    writeFileSync(path, JSON.stringify({ standards: standards.map((x) => (x.key === "persona.default" ? { ...x, rule: "VPs, as riley@initech.example said" } : x)) }));
+    expect(() => acceptProposedStandards(g, "initech")).toThrow("take it out of clients/initech/standards.proposed.json");
+    expect(existsSync(join(dir, "standards.json"))).toBe(false);
+    const reading = join(dir, "icp.proposed.json");
+    writeFileSync(reading, readFileSync(reading, "utf8").replaceAll(CLAY, `${CLAY}, ask riley@initech.example`));
+    const page = buildSheet(g, "initech");
+    expect(page.sections.flatMap((s) => s.facts).find((x) => x.key === "persona.default")).toMatchObject({ state: "gap", says: expect.stringContaining("holds an email address, so approving doesn't save it") });
+    expect((await prompt(["1", ""])).done).toBe(true);
+    expect(held()).toContain("200–2,000");
+    expect(held()).not.toMatch(/@(?:initech|buyer)/);
+  });
+
+  test("taking all of research's standards at once names both sizes, says which it takes, and its command takes the other", () => {
+    fresh({ size: true });
+    const { lines } = gwIn(g.root, "client", "standards", "initech", "--accept");
+    expect(flat(lines)).toContain("Two company sizes: Clay's business context says 200–2,000 employees, and research proposes 50–1,000 employees. This took research's.");
+    const command = lines.find((l) => l.includes(" --rule ") && l.includes("icp.company.default"))!;
+    const args = Bun.spawnSync(["/bin/bash", "-c", `gw() { printf '%s\\0' "$@"; }; ${command}`]).stdout.toString().split("\0").slice(0, -1);
+    expect(gwIn(g.root, ...args).code).toBe(0);
+    expect(loadStandards(g, "initech").find((x) => x.key === "icp.company.default")).toMatchObject({ rule: expect.stringContaining("200–2,000"), version: 2 });
+    fresh({});
+    expect(flat(gwIn(g.root, "client", "standards", "initech", "--accept").lines)).not.toContain("Two company sizes");
+  });
+
   test("once published, the last screen and gw show have the link, the first live check and a next step that isn't gw show again", () => {
     const ref = refString(listPlays(f, "northwind")[0]!);
     expect(gw("answer", ref, "--defaults").code).toBe(0);
@@ -129,6 +251,8 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
       expect(lines[at + 1]).toBe(`  ${url}`);
       expect(lines).toContain("First live check");
       expect(flat(lines)).toContain("1. Pick records where a wrong message or record does no harm");
+      expect(flat(lines)).toContain(`stop it first: gw pause ${ref}.`);
+      expect(flat(lines)).not.toMatch(/pause (?:it|the trigger) in Clay/i);
       expect(lines.filter((l) => l.startsWith("next: "))).toEqual(["next: gw check northwind   # reads in Clay what runs now"]);
       expect(lines.at(-1)).toStartWith("next: ");
     }
@@ -197,7 +321,7 @@ describe("the prompt under a client's page", () => {
 
   test("words that hold a line's name or an = go to no other line", async () => {
     const r = await setup([who("a"), fact("closed_won")], ["closed won = Closed Won", "closed_won=Closed Won", "", ""]);
-    expect(r.said).toContain("Not taken: gw can't tell which line that is for.");
+    expect(r.said).toContain("Not taken: that answers no open question. It asks: ? Who is a?");
     expect([r.done, r.got]).toEqual([true, { closed_won: "Closed Won" }]);
   });
 
@@ -208,7 +332,8 @@ describe("the prompt under a client's page", () => {
     expect(two.said).toContain("To answer, type for example: fields.a=Riley Novak, active");
     expect(two.got).toEqual({ a: "Lou Ray, active", b: "Pat Osei, active" });
     const none = await setup([fact("b")], ["nonsense", "", ""]);
-    expect(none.said).toContain("Type the line's name before it, for example: fields.b=nonsense");
+    expect(none.said).toContain("Not taken: no question is open. To fix a line, start with its name: <line>=<what is right>");
+    expect(none.said).not.toContain("=nonsense");
     // Enter right after a refusal may be meant for a page that has the words, so it takes a second one.
     expect([none.done, none.asks]).toEqual([true, Array(3).fill("Press Enter to approve, or fix a line (<line>=<what is right>) › ")]);
     expect(none.said + two.said).not.toContain("--correct");
@@ -249,6 +374,13 @@ describe("what a correction moved", () => {
   });
 });
 
+test("words typed without a line's name: a number in any form, and for a rule only an option", () => {
+  for (const [typed, n] of [["2", "2"], ["2.", "2"], ["option 12", "12"], ["#1", "1"], ["0", null], ["200", null], ["1 of them", null]] as const) expect([typed, numberIn(typed)]).toEqual([typed, n]);
+  const ask = { question: "?", options: ["Keep: whoever pays", "Research: whoever signed"], recommended: "Keep: whoever pays" };
+  expect(["keep", "Research", "help", "whoever"].map((x) => plainAnswer("rules.customer.definition", ask, x))).toEqual([...ask.options, null, null]);
+  expect(plainAnswer("fields.closed_won", ask, "Won")).toBe("Won");
+});
+
 describe("two sources for one size", () => {
   const same = (s: string) => s;
   const RESEARCH = "Field service businesses, mid-market (about 50 to 1,000 employees)";
@@ -263,6 +395,10 @@ describe("two sources for one size", () => {
     for (const typed of [options[0]!, "200-2,000", "200 to 2000 employees"]) expect(answer(typed)).toEqual({ rule: CLAY, clays: true });
     for (const typed of [options[1]!, "50-1000"]) expect(answer(typed)).toEqual({ rule: RESEARCH, clays: false });
     expect(answer("300-900")).toEqual({ alone: "Field service businesses, mid-market (about 300–900 employees)" });
+    for (const typed of ["1", "1.", "Option 1", "Clay", "clay's business context", "I think Clay's 200-2,000 employees is right"]) expect([typed, answer(typed)]).toEqual([typed, { rule: CLAY, clays: true }]);
+    for (const typed of ["2", "2)", "research", "the research", "use research's size"]) expect([typed, answer(typed)]).toEqual([typed, { rule: RESEARCH, clays: false }]);
+    for (const typed of ["help", "3", "yes", "both", RILEY, "Riley Novak", "not Clay", "Clay or research", "research's 200-2,000", "Clay 50-1,000", "mid-market", "I don't know", "HVAC", "HVAC 7", "not 200-2,000 employees", "?"]) expect([typed, answer(typed)]).toEqual([typed, null]);
+    for (const typed of ["Market research firms with 50-200 employees", "Companies in Canada with 200-2,000 employees"]) expect([typed, answer(typed)]).toEqual([typed, { rule: typed, clays: false }]);
     expect(answer("HVAC companies with 300-900 employees")).toEqual({ rule: "HVAC companies with 300-900 employees", clays: false });
   });
 });
