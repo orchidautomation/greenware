@@ -460,13 +460,15 @@ describe("a step longer than the screen (ORCHID-781)", () => {
     t.cleanup();
     reconnect();
     const long = await twelve();
-    const c = await board({ width: 80, height: 24 });
+    const c = await board({ width: 80, height: 16 });
     await c.key("a");
     const first = await c.say("approve");
     expect(first).toContain("todo.n1:");
     shown = await burst(c, "", "", "", "", "", "seen");
     expect(loadApproval(t.f, long, "A")).toBeNull();
+    // Only the first of them turned a page: the next one hadn't been drawn yet.
     expect(shown).toContain("enter for the rest (");
+    expect(shown).not.toContain("todo.n12:");
   });
 
   test("a window too small to draw a step takes nothing for it, and says so", async () => {

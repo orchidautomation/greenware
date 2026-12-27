@@ -362,7 +362,9 @@ export function ensurePlayTab(f: Factory, h: Herdr, ref: PlayRef, waitMs = LOOK_
   // After a restart a shell needs a moment to reach its prompt. Looked at before the lock, so nobody waits for it.
   for (let i = 1; i < LOOKS; i++) {
     const play = loadPlay(f, ref);
-    if (state(play) !== "dead" || justTyped(play.herdr.viewerTypedAt) || unused(play)) break;
+    const viewer = state(play);
+    if (viewer === "live" || viewer === "busy") return play; // a stage's start asks too: a running window needs no lock
+    if (viewer !== "dead" || justTyped(play.herdr.viewerTypedAt) || unused(play)) break;
     Atomics.wait(sleeper, 0, 0, waitMs);
   }
   return onlyOne(

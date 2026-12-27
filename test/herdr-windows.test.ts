@@ -389,6 +389,14 @@ restoreBoard(f, new Herdr({ bin: ${JSON.stringify(FAKE)} }), "acme");`;
     expect(play.herdr.workspaceId).toBe(ws);
     expect(of("pane", "run").map((c) => c[2])).toEqual([expect.any(String), play.herdr.viewerPaneId!]); // no second board
     held.release();
+    // A window that runs isn't held up by its own lock either.
+    const own = acquireLease(t.f, { client: "", id: "tab.acme.p-01" }, "run-1");
+    if (!("info" in own)) throw new Error("expected the lock");
+    script({});
+    const again = Date.now();
+    expect(ensurePlayTab(t.f, h, ref).herdr).toEqual(play.herdr);
+    expect(Date.now() - again).toBeLessThan(5000);
+    own.release();
   });
 
   /** A play's window whose viewer ended, leaving `pid`'s shell with `text` on its screen, some time after gw typed there. */
@@ -458,6 +466,11 @@ ensurePlayTab(f, new Herdr({ bin: ${JSON.stringify(FAKE)} }), { client: "acme", 
     h.paneRun = (...a) => ((runs = [readdirSync(join(t.f.root, ".greenware", "locks")), liveRuns(t.f)]), type(...a));
     ensurePlayTab(t.f, h, ref, 1);
     expect(runs).toEqual([["--tab.acme.p-01.lock"], []]);
+    // Nor for a client whose name holds the "--" that a play's own lock has.
+    const odd = acquireLease(t.f, { client: "", id: "tab.a--b.p-01" }, "run-1");
+    if (!("info" in odd)) throw new Error("expected the lock");
+    expect(liveRuns(t.f)).toEqual([]);
+    odd.release();
   });
 
   test("a tab the person added a pane to stays, with that pane, when its play is opened again", () => {
