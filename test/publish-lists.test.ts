@@ -3,7 +3,7 @@ import { copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
-import { injectFault } from "../src/clay/twin-faults.ts";
+import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { asPerson } from "../src/cli/person.ts";
 import { quietLines } from "../src/cli/check-quiet.ts";
 import { runDoctor } from "../src/cli/doctor.ts";
@@ -699,6 +699,16 @@ test("Gate B names a paused play the draft calls, in one question with the rest,
   expect(need.questions).toEqual(["Did you check those opt-out lists yourself, and publish a workflow that calls acme/second though it is paused?"]);
   expect(approveB(mine, { agreed: need.shown }).uncheckedCalls!.map((x) => x.id)).toEqual(["wf_theirs", "paused:acme/second"]);
   expect((await advance(f, mine, { runner: scripted })).status).toBe("done");
+});
+
+test("Gate B says so when a pause of a play the draft calls didn't finish, instead of that it is paused", async () => {
+  injectFault(f.root, { command: "workflows triggers update", kind: "error", exitCode: 1, code: "internal", message: "try later", times: 9 });
+  expect((await pausePlay(f, second.ref)).proven).toBe(false);
+  clearFaults(f.root);
+  calls(second.workflowId);
+  const half = askedAt(mine)!;
+  expect(half.lines).toEqual([expect.stringMatching(/^Paused by a person: a pause or resume of acme\/second didn't finish \(gw pause, .*\), so part of it may be running, and the rest would run again\.$/)]);
+  expect(half.questions).toEqual(["Publish a workflow that calls acme/second though a pause or resume didn't finish?"]);
 });
 
 test("a play paused after Gate B stops Publish, which says that a yes takes Build and Verify again", async () => {
