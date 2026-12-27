@@ -78,7 +78,7 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   const waiting = (map?.examples ?? []).filter((x) => x.correction && !x.correction.filed);
   for (const key of new Set(waiting.map((x) => x.correction!.standard))) notes.push(`${waiting.filter((x) => x.correction!.standard === key).map((x) => x.name).join(", ")}: kept here until ${clientId} has the standard ${key}, whose golden records it belongs to.`);
   if (a.json) {
-    emit({ client: clientId, ...(section ?? { id: part.id, facts: [] }), setAside: map?.setAside ?? [], other: map?.other ?? 0, unread });
+    emit({ client: clientId, ...(section ?? { id: part.id, facts: [] }), setAside: map?.setAside ?? [], unread });
     return section ? 0 : 1;
   }
   const say = (text: string, paint: (s: string) => string = (s) => s) => wrapHanging(text, width).forEach((l) => console.log(paint(l)));
@@ -97,7 +97,6 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   const short = [...section.facts.filter((x) => !x.key.startsWith("example.") && !isAside(x)), ...companies(map?.examples ?? []), ...section.facts.filter(isAside)];
   for (const x of a.details ? section.facts : short) for (const l of factLines(x, width, a.details)) console.log(l);
   console.log("");
-  if (a.details && map?.other) say(`The client's other ${map.other === 1 ? "saved audience is" : `${map.other} saved audiences are`} none of these, by ${map.other === 1 ? "its filter" : "their filters"}.`, dim);
   for (const u of unread) say(u.startsWith("Clay can't be reached") ? `! ${u}: this is the map as it was last read.` : `! Couldn't tell ${u}`, yellow);
   for (const x of notes) say(x);
   const other = asked.flatMap((x) => x.ask!.options.filter((o) => o !== x.ask!.recommended && o !== NONE).map((o) => ({ [x.key]: o.replace(/ \(lets [\d,]+ back in\)$/, "") })))[0];
@@ -109,10 +108,15 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   if (!a.details) say("--details adds ids, dates and what was compared.", dim);
   const gap = section.facts.find((x) => x.state === "gap" && !x.ask && /^(?:customers|never_contact(?:_companies)?)$/.test(x.key));
   const others = map?.choices?.audiences ?? [];
-  if (others.length) say(`Saved audiences to choose from: ${others.map((x) => `${x.id} (${x.name})`).join(", ")}`);
+  const opted = gap?.key === "never_contact" && map?.optOuts;
+  if (others.length && !opted) say(`Saved audiences to choose from: ${others.map((x) => `${x.id} (${x.name})`).join(", ")}`);
   if (open) console.log(nextCommand(acceptCommand(clientId, section.hash)));
-  else if (gap && others.length) console.log(nextCommand(`gw client audience map ${clientId} --accept --expect ${section.hash} --set "${gap.key}=<audience id>"`));
-  else if (gap) {
+  else if (gap && others.length && !opted) console.log(nextCommand(`gw client audience map ${clientId} --accept --expect ${section.hash} --set "${gap.key}=<audience id>"`));
+  else if (opted) {
+    say("Name each one that means it, or say that none does:");
+    console.log(dim(`  gw client audience map ${clientId} --accept --expect ${section.hash} --set "never_contact=none: <why nobody opted out>"`));
+    console.log(nextCommand(`gw client audience map ${clientId} --accept --expect ${section.hash} --set "never_contact=also <name>"`));
+  } else if (gap) {
     say(`If something in Clay says it, name the field, or save an audience and read the map again. Only if there really are none:`);
     console.log(dim(`  gw client audience map ${clientId} --accept --expect ${section.hash} --set "${gap.key}=none: <why they have none>"`));
     console.log(nextCommand(`gw client audience map ${clientId} --refresh`));

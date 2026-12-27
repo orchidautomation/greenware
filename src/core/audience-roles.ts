@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { normalizeRelativeDates } from "./audience-filter.ts";
 import { conceptAliases } from "./fields.ts";
 import { canonical } from "./integrity.ts";
-import { saysOptOut, spaced, valueSays } from "./opt-out-words.ts";
+import { saysOptOut, spaced } from "./opt-out-words.ts";
 import { oneLine } from "./reasons.ts";
 import { type AudienceMap, type AudienceMapEntry, AudienceMapSchema, type WorkspaceAudience } from "./schemas.ts";
 import { normalizeFilterForComparison } from "./workspace.ts";
@@ -152,14 +152,11 @@ export const stageField = (name: string): boolean => {
 };
 const STAGE = /\b(?:account|company|customer|client|relationship|record) (?:type|status|stage)\b/;
 
-/** Whether a condition on an opt-out field picks people it says something of. Only a clear no is a no. */
-function holdsOptedOut(op: string, n: Node, type: string | null | undefined): boolean {
-  const values = [n.values ?? n.value].flat().filter((v) => v !== undefined);
-  if (["Equal", "Contain", "ContainAny", "StartsWith", "EndsWith"].includes(op)) return values.some((v) => valueSays(v) !== "no");
-  // On a yes/no field, "isn't empty" holds everybody who said no to opting out as well.
-  if (op === "NotEmpty") return !/^(?:boolean|checkbox)$/i.test(type ?? "");
-  return ["True", "WithinLast", "After", "Before", "GreaterThan", "GreaterThanOrEqual"].includes(op);
-}
+/** A yes/no field's no, and the few other ways to write one. */
+export const PLAIN_NO = /^(?:no|n|false|0)$/i;
+const DENIES = new Set(["False", "Empty", "NotEqual", "NotContain", "NotWithinLast"]);
+/** Whether a condition asks for what a field says, not for what it doesn't. */
+export const picks = (n: Node): boolean => !DENIES.has(String(n.operator)) && !(n.operator === "Equal" && every(valuesOf(n), PLAIN_NO));
 
 function dealLeaf(name: string, op: string, values: string[]): Tag[] {
   const yes = op === "True" || (op === "Equal" && every(values, /^true$/));
@@ -198,7 +195,7 @@ function read(n: Node, entity: string, names: FieldNames): Leaf {
   const is = (key: string) => concept === key || (concept === null && conceptAliases(key).some((a) => holds(name, a)));
   const said = POSITIVE.has(op) && (op === "True" || (values.length > 0 && !values.some((v) => NOT_NOW.test(v))));
   const mapped = concept !== null;
-  if (concept === "do_not_contact" || (concept === null && optOutField(names.name(owner, id) ?? id))) return holdsOptedOut(op, n, names.type?.(owner, id)) ? { tags: ["never"], mapped } : NOTHING;
+  if (concept === "do_not_contact" || (concept === null && optOutField(names.name(owner, id) ?? id))) return picks(n) && !(op === "NotEmpty" && /^(?:boolean|checkbox)$/i.test(names.type?.(owner, id) ?? "")) ? { tags: ["never"], mapped } : NOTHING;
   if (is("lifecycle_stage") || (concept === null && STAGE.test(name) && !plainCustomer(name))) return said && every(values, new RegExp(`\\b(?:${CUSTOMER})\\b`)) ? { tags: ["customer"], mapped } : NOTHING;
   if (concept === "customer" || (concept === null && plainCustomer(name))) {
     return said && (op === "True" || every(values, YES) || every(values, new RegExp(`\\b(?:${CUSTOMER})\\b`))) ? { tags: ["customer"], mapped } : NOTHING;
@@ -270,38 +267,16 @@ export function readFilter(filter: unknown, entity: string, names: FieldNames): 
   return { role, extras: leaves.filter((l) => !own.includes(l)).map((l) => oneLine(inWords(l.n, entity, names))), says, basis: basis === "field" && own.every((l) => l.mapped) ? "mapped" : basis };
 }
 
-/** Any condition of a filter, however deep, that a test holds for. */
-const anyNode = (n: unknown, is: (x: Node) => boolean): boolean => isNode(n) && (is(n) || [n.items, n.condition].flat().some((x) => anyNode(x, is)));
-
-/** Whether an audience of this name and filter says who must never be contacted, however it says it: surely, or likely. */
-export function saysNever(name: string, filter: unknown, entity: string, names: FieldNames): "yes" | "likely" | null {
-  if (!conjuncts(filter).length) return null;
-  const denied = deniesOptOut(filter, entity, names);
-  if (!denied && anyNode(filter, (n) => !isGroup(n) && read(n, entity, names).tags.includes("never"))) return optOutFieldOf(filter, entity, names);
-  if (denied) return null;
-  const says = optOutName(name);
-  // "No email", of people whose email is empty, is what's missing, not what they said. It is still named to a person.
-  return says === "likely" && conjuncts(filter).every((n) => n.operator === "Empty") ? null : says;
+/** Every condition of a filter on a field, however deep, with the field it asks about. */
+export function asksOf(filter: unknown, entity: string, names: FieldNames): Array<{ node: Node; owner: string; id: string; name: string }> {
+  if (!isNode(filter)) return [];
+  const inside = [filter.items, filter.condition].flat().flatMap((x) => asksOf(x, entity, names));
+  const at = path(filter);
+  const owner = at[0] === "contact_entity_field_values" ? "people" : at[0] === "account_entity_field_values" ? "companies" : at[0] === "opportunity" ? "deals" : entity;
+  const id = at.at(-1);
+  return isGroup(filter) || id === undefined ? inside : [{ node: filter, owner, id, name: names.name(owner, id) ?? id }, ...inside];
 }
-/** How sure the name of the opt-out field a filter asks about is. */
-const optOutFieldOf = (filter: unknown, entity: string, names: FieldNames): "yes" | "likely" =>
-  anyNode(filter, (n) => !isGroup(n) && read(n, entity, names).tags.includes("never") && (read(n, entity, names).mapped || optOutField(fieldOf(n, entity, names).name) === "yes")) ? "yes" : "likely";
-const fieldOf = (n: Node, entity: string, names: FieldNames) => {
-  const at = path(n);
-  const owner = at[0] === "contact_entity_field_values" ? "people" : at[0] === "account_entity_field_values" ? "companies" : entity;
-  const id = at.at(-1) ?? "";
-  return { owner, id, name: names.name(owner, id) ?? id };
-};
-/** Whether a filter picks the people who did not opt out: then nobody on it said no, whatever it is called. */
-export const deniesOptOut = (filter: unknown, entity: string, names: FieldNames): boolean =>
-  anyNode(filter, (n) => {
-    if (isGroup(n)) return false;
-    const { owner, id, name } = fieldOf(n, entity, names);
-    if (names.concept(owner, id) !== "do_not_contact" && !optOutField(name)) return false;
-    const values = [n.values ?? n.value].flat().filter((v) => v !== undefined);
-    const op = String(n.operator);
-    return op === "False" || op === "Empty" || (op === "Equal" && values.length > 0 && values.every((v) => valueSays(v) === "no")) || (["NotEqual", "NotContain"].includes(op) && values.some((v) => valueSays(v) !== "no"));
-  });
+export const saidIn = (n: Node): string[] => [n.values ?? n.value].flat().flatMap((v) => (v === undefined || v === null ? [] : [String(v)]));
 
 const DAYS: Record<string, number> = { day: 1, week: 7, month: 30, quarter: 91, year: 365 };
 

@@ -151,7 +151,7 @@ A correction runs Decompose again with your words, so the deliverable, blueprint
 
 Research starts from the client's [audience map](/guides/onboarding#agree-what-each-audience-is) when it has one. Just before Research runs, Greenware reads Clay again and flags a filter that changed, a count that moved more than 20%, an audience that is gone, and a new list of people to leave out. It compares counts, not who is on a list, so an equal number of people joining and leaving isn't flagged. Research then uses the entry that fits and looks further only when none does, saying why. Its rows in `research.md` end with `- from the client's audience map: customers`, or `- not from the client's audience map: <why>`. A cut an approved play ran on is in the map too, so a repeat play uses it.
 
-**Who the play leaves out.** Every group a person confirmed on the map (never contact, customers, open deals, contacted recently) has to be left out by a suppression role in `audiences.json` and a suppression row in the plan. Greenware compares the filters, so calling an audience a suppression isn't enough. When the play may reach them, the agent gives the reason instead, in `audiences.json` or `prereqs.json`:
+**Who the play leaves out.** What looks like an opt-out on the map, even before anybody has settled it, and every other group a person confirmed there (customers, open deals, contacted recently) has to be left out by a suppression role in `audiences.json` and a suppression row in the plan. Greenware compares the filters, so calling an audience a suppression isn't enough. When the play may reach them, the agent gives the reason instead, in `audiences.json` or `prereqs.json`:
 
 ```json
 "leftIn": [{ "entry": "customers", "why": "This play is an upsell to customers." }]

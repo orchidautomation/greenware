@@ -122,7 +122,7 @@ describe("proposing it from what exists", () => {
 
   test("lists of customers that disagree: everyone on any of them, and dropping one is a named choice", () => {
     const { f } = messy();
-    expect(facts(f).filter((x) => x.ask).map((x) => x.key)).toEqual(["customers", "recent_wins"]);
+    expect(facts(f).filter((x) => x.ask).map((x) => x.key)).toEqual(["never_contact", "customers", "recent_wins"]);
     expect(fact(f, "customers").says).toBe('Customers: Greenware would leave out the 10 companies on any of these: "Customers" (8, where "Active Customer" is true); "All customers" (10, where a deal\'s "Is Won" is true).');
     expect(fact(f, "customers").ask).toEqual({
       question: "The lists don't agree: only All customers has Example 9 and Example 10. Leave out everyone on any of them?",
@@ -132,27 +132,22 @@ describe("proposing it from what exists", () => {
     expect(entry(f, "customers").notes).toEqual(expect.arrayContaining(['"Current clients" (audseg_custdup) adds nobody: its conditions are already in the others', '"Customers EU" (audseg_custeu) adds nobody: its conditions are already in the others']));
   });
 
-  test("what one filter says plainly is settled: no question, and the questions come first", () => {
+  test("what one filter says plainly is settled: no question; who opted out comes first, then the questions", () => {
     const { f } = messy();
-    expect(facts(f).slice(0, 4).map((x) => [x.key, Boolean(x.ask), x.state])).toEqual([["customers", true, "proposed"], ["recent_wins", true, "proposed"], ["never_contact_companies", false, "gap"], ["open_deals", false, "proposed"]]);
+    expect(facts(f).slice(0, 4).map((x) => [x.key, Boolean(x.ask), x.state])).toEqual([["never_contact", true, "proposed"], ["never_contact.rest", false, "proposed"], ["customers", true, "proposed"], ["recent_wins", true, "proposed"]]);
     expect(fact(f, "open_deals").says).toBe("Open deals: Greenware will leave out the 3 companies where a deal's \"Is Closed\" is false.");
     accept(f); // one yes covers both kinds, and never what isn't known
-    expect(facts(f).filter((x) => x.state !== "confirmed" || x.ask).map((x) => x.key)).toEqual(["never_contact_companies"]);
+    expect(facts(f).filter((x) => x.state !== "confirmed" || x.ask).map((x) => x.key)).toEqual([]);
     expect(fact(f, "open_deals").says).toStartWith("Open deals: Greenware leaves out the 3 companies");
   });
 
   test("weak evidence is a question even when nothing disagrees with it", async () => {
     const w = messyWorkspace();
     w.fields.companies = w.fields.companies!.filter((x) => x.id !== "audf_cust");
-    w.audiences = [aud("custwon", "All customers", and(deal("is_won", "True"))), aud("dnceu", "Never mail", and(person("do_not_contact", "True"), person("audf_region", "Equal", "EU")), "people")];
-    w.fields.people = [{ id: "audf_region", name: "Region", dataType: "text" }];
-    for (const r of w.records.people) Object.assign(r.fields, { audf_region: "EU", do_not_contact: r.id < 5 });
+    w.audiences = [aud("custwon", "All customers", and(deal("is_won", "True")))];
     const { f } = fresh(w);
     await audiencesPart.collect(f, loadClient(f, "acme"));
-    expect(facts(f).filter((x) => x.ask).map((x) => [x.key, x.ask!.question])).toEqual([
-      ["customers", "Is everyone who ever bought still a customer? Greenware found no field it can read that says who is one now."],
-      ["never_contact", 'Is that all of them? It also asks that "Region" is "EU", and nothing wider was found.'],
-    ]);
+    expect(fact(f, "customers").ask!.question).toBe("Is everyone who ever bought still a customer? Greenware found no field it can read that says who is one now.");
   });
 
   test("recent wins say how many are new business, and offer only those when renewals are mixed in", async () => {
@@ -244,7 +239,7 @@ describe("proposing it from what exists", () => {
 describe("a person's yes", () => {
   test("yes takes what was recommended; a correction names a list to drop, an audience or none", () => {
     const { f } = messy();
-    accept(f, { customers: "without All customers (lets 2 back in)", contacted_recently: "none: nothing was ever sent", recent_wins: "audseg_winsyear", never_contact_companies: "none: we only ever opt people out" });
+    accept(f, { customers: "without All customers (lets 2 back in)", contacted_recently: "none: nothing was ever sent", recent_wins: "audseg_winsyear" });
     expect(entry(f, "customers")).toMatchObject({ state: "confirmed", by: "dana", cut: { source: { id: "audseg_cust" }, count: 8 }, dropped: [{ id: "audseg_custwon", count: 2 }] });
     expect(fact(f, "customers").says).toBe('Customers: Greenware leaves out the 8 companies in "Customers", where "Active Customer" is true. Not left out, because a person said so: "All customers" (audseg_custwon) (2).');
     expect(fact(f, "contacted_recently")).toMatchObject({ state: "confirmed", says: "Contacted recently: the client has none (nothing was ever sent). Not left out, because a person said so: \"Last Contacted\" is in the last 30 days (10)." });
@@ -259,10 +254,10 @@ describe("a person's yes", () => {
   test("what it can't take is refused by name, and nothing is saved", () => {
     const { f, clay } = messy();
     clay.edit((w) => w.audiences.push(aud("yes", "Yes", and(company("audf_region", "Equal", "EU"))), aud("noneeu", "None-EU customers", and(company("audf_region", "Equal", "US")))));
-    refused(f); // two audiences appeared, which changes nothing that was read but the number of others
+    refused(f); // two audiences appeared, which nobody had read
     const was = file(f);
     for (const [said, why] of [
-      [{ customer: "yes" }, 'has no "customer"; it has customers, open_deals'],
+      [{ customer: "yes" }, 'has no "customer"; it has never_contact, customers, open_deals'],
       [{ customers: "audseg_nope" }, '"audseg_nope" isn\'t one of its options, a saved audience or a field'],
       [{ customers: "also audseg_wins" }, '"Closed-won last 45d" has an empty filter, so it holds every record'],
       [{ customers: "none" }, '"none" needs its reason'],
@@ -342,7 +337,7 @@ describe("a yes counts only for the map that was read", () => {
     ["renamed", (w) => { w.audiences.find((a) => a.id === "audseg_dnc")!.name = "Opted out"; }, /You read: Never contact: .*"Do not contact"[\s\S]*Now: Never contact: .*"Opted out"/],
     ["emptied", (w) => { w.audiences.find((a) => a.id === "audseg_custwon")!.filter = and(); }, /Now: Customers: .*a deal's "Is Won" is true \(10\)/],
     ["deleted", (w) => { w.audiences = w.audiences.filter((a) => a.id !== "audseg_wins30"); }, /You read: Recent wins: .*"Fresh logos"[\s\S]*Now: Recent wins: /],
-    ["counted differently", (w) => { w.records.people[20]!.fields.audf_dnc = true; }, /Now: Never contact: Greenware will leave out the 5 people/],
+    ["counted differently", (w) => { w.records.people[20]!.fields.audf_dnc = true; }, /Now: Never contact: until you answer, Greenware leaves out the 5 people/],
   ];
   for (const [how, change, says] of edits) {
     test(`an audience ${how} between the reading and the yes: nothing is saved, and it says what changed`, () => {
@@ -432,7 +427,7 @@ describe("keeping it true", () => {
     // Both what it held and what it holds now; the eight people who opted out since need no question.
     expect(entry(f, "customers").parts!.map((p) => [p.cut.says, Boolean(p.new)])).toEqual([['"Active Customer" is true', false], ['"Region" is "EU"', true], ["a deal's \"Is Won\" is true", false]]);
     expect(fact(f, "customers").says).toContain('Changed: "Customers" (audseg_cust) is new here (its filter changed: it was "Active Customer" is true). Left out until you answer.');
-    expect(entry(f, "never_contact")).toMatchObject({ state: "confirmed", cut: { count: 12, why: 'who "Do not contact" held when it was agreed; it is no longer in Clay' } });
+    expect(entry(f, "never_contact")).toMatchObject({ state: "confirmed", cut: { count: 12, why: 'who "Do not contact" held when it was agreed' } });
     expect(fact(f, "recent_wins").state).toBe("gap");
     expect(usableEntries(m).map((e) => e.key)).toEqual(["customers", "open_deals", "lost_deals", "fits_profile", "never_contact", "contacted_recently"]);
     accept(f, { customers: 'without Customers' });
@@ -444,8 +439,9 @@ describe("keeping it true", () => {
     accept(f);
     clay.edit((w) => { for (const id of ["audseg_dnc", "audseg_wins30"]) w.audiences.find((a) => a.id === id)!.name += " - DO NOT USE"; });
     const m = (await recheckAudienceMap(f, "acme", { profile: () => PROFILE }))!;
-    expect(m.entries.filter((e) => e.flag).map((e) => [e.key, e.flag!.kind])).toEqual([["never_contact", "new"], ["recent_wins", "name"]].sort((a, b) => m.entries.findIndex((e) => e.key === a[0]) - m.entries.findIndex((e) => e.key === b[0])) as never);
-    expect(fact(f, "never_contact").ask!.question).toBe("Leave out these too?");
+    expect(m.entries.filter((e) => e.flag).map((e) => [e.key, e.flag!.kind])).toEqual([["recent_wins", "name"]]);
+    expect(fact(f, "never_contact").says).toContain('"Do not contact": it is called "Do not contact - DO NOT USE" now; left out.');
+    expect(fact(f, "never_contact").ask!.question).toBe("Is it still right?");
     expect(fact(f, "recent_wins").says).toContain('Changed: it was called "Fresh logos" when it was agreed, and is "Fresh logos - DO NOT USE" now.');
     expect(usableEntries(m).map((e) => e.key)).toContain("never_contact");
     expect(usableEntries(m).map((e) => e.key)).not.toContain("recent_wins");
@@ -455,12 +451,14 @@ describe("keeping it true", () => {
 
   test("a list that empties out is a gap again before the next play", async () => {
     const { f, clay } = messy();
-    accept(f, { never_contact_companies: "none: only people opt out" });
-    expect(audienceMapWarnings(map(f))).toEqual([]);
-    clay.edit((w) => { for (const p of w.records.people) p.fields.audf_dnc = false; });
-    expect(audienceMapWarnings((await recheckAudienceMap(f, "acme", { profile: () => PROFILE }))!)).toEqual(["Which people must never be contacted isn't known: nobody is on any of its lists now"]);
     accept(f);
-    expect(fact(f, "never_contact")).toMatchObject({ state: "gap", says: "Never contact: can't be used now. Nobody is on any of its lists now." });
+    expect(audienceMapWarnings(map(f))).toEqual([]);
+    clay.edit((w) => { for (const p of w.records.people) p.fields.audf_dnc = false; for (const c of w.records.companies) Object.assign(c, { fields: { ...c.fields, audf_cust: false }, deals: [] }); });
+    const says = audienceMapWarnings((await recheckAudienceMap(f, "acme", { profile: () => PROFILE }))!);
+    expect(says).toContain("Who is already a customer isn't known: nobody is on any of its lists now");
+    expect(says[0]).toContain('"Do not contact": it fell from 4 to 0; left out.');
+    accept(f);
+    expect(fact(f, "customers")).toMatchObject({ state: "gap", says: "Customers: can't be used now. Nobody is on any of its lists now." });
   });
 
   test("Clay being down never blocks or unsettles the map, and it is said in one plain sentence", async () => {
@@ -469,6 +467,7 @@ describe("keeping it true", () => {
     clay.edit((w) => { w.down = true; });
     await recheckAudienceMap(f, "acme");
     expect(entry(f, "customers")).toMatchObject({ state: "confirmed", flag: { kind: "unread", says: "it couldn't be read just now (Clay can't be reached just now)" } });
+    expect(audienceMapWarnings(map(f))).toContain("Never contact: it couldn't be read just now (Clay can't be reached just now)");
     expect(await part.collect(f, loadClient(f, "acme"))).toEqual(["Clay can't be reached just now"]);
     clay.edit((w) => { w.down = false; });
     await part.collect(f, loadClient(f, "acme"));
@@ -499,18 +498,18 @@ describe("what isn't known", () => {
     const { f } = fresh(w);
     await audiencesPart.collect(f, loadClient(f, "acme"));
     expect(fact(f, "customers")).toMatchObject({ state: "gap", says: "Customers: not known. No saved audience, field or won deal says who is a customer: nobody is on the list where \"Active Customer\" is true." });
-    expect(fact(f, "never_contact")).toMatchObject({ state: "gap", says: 'Never contact: not known. No saved audience or field says which people must never be contacted: nobody is on "Do not contact".' });
-    accept(f); // a yes can't settle it
-    expect([entry(f, "customers").state, entry(f, "never_contact").state]).toEqual(["gap", "gap"]);
+    expect(entry(f, "never_contact")).toMatchObject({ state: "proposed", cut: { count: 0 } });
     expect(() => accept(f, { customers: "yes" })).toThrow("there is nothing to say yes to");
 
     const play = createPlay(f, "acme", "x", { id: "p-01" });
     const shown = () => gateReviewLines(f, { ...loadPlay(f, play), deliverable: "workflow" }, "A").filter((l) => l.text.startsWith("Audience map:"));
     expect(shown()).toEqual([
+      { text: "Audience map: Opt-outs aren't settled: nobody has said yet which of the client's 1 saved audience and 4 fields say that somebody must not be contacted. Until then Greenware leaves out whoever is (nobody today) on the 2 that look like it (gw client audience map acme)", tone: "warn" },
       { text: "Audience map: Who is already a customer isn't known: no saved audience, field or won deal says who is a customer: nobody is on the list where \"Active Customer\" is true (gw client audience map acme)", tone: "warn" },
-      { text: 'Audience map: Which people must never be contacted isn\'t known: no saved audience or field says which people must never be contacted: nobody is on "Do not contact" (gw client audience map acme)', tone: "warn" },
     ] as never);
-    accept(f, { customers: "none: they launch in March", never_contact: "none: nobody has opted out", never_contact_companies: "none: only people opt out" });
+    accept(f); // a yes settles the list of who opted out, and can't settle who is a customer
+    expect(shown()).toEqual([{ text: expect.stringContaining("Who is already a customer isn't known"), tone: "warn" }] as never);
+    accept(f, { customers: "none: they launch in March" });
     expect(shown()).toEqual([]);
     rmSync(join(f.root, "clients/acme/audience-map.json"));
     expect(shown().map((l) => l.text)).toEqual([expect.stringContaining("this client has no audience map")]);
@@ -549,31 +548,37 @@ test("a play's Research reads the map again first, and can't choose what it sets
   expect(play.stage).toBe("research");
   expect(play.attempts.filter((a) => a.stage === "research").at(-1)!.errors.join()).toContain('audseg_closedwon45d ("Closed-won last 45d") is set aside in the client\'s audience map: its filter is empty');
   expect(entry(f, "recent_wins").cut!.countedAt! > read).toBe(true);
-  expect(readEvents(f, ref).filter((e) => e.type === "note" && e.data.audienceMap).map((e) => e.data.audienceMap)[0]).toEqual([expect.stringContaining("Which people must never be contacted isn't known")]);
+  expect(readEvents(f, ref).filter((e) => e.type === "note" && e.data.audienceMap).map((e) => e.data.audienceMap)[0]).toEqual([expect.stringContaining("Opt-outs aren't settled")]);
 });
 
 test("what isn't known ends in a command with the real ids to choose from, and a blank pasted back is refused", async () => {
   const w = messyWorkspace();
-  for (const r of w.records.people) r.fields.audf_dnc = r.id <= 2;
-  w.audiences = w.audiences.filter((a) => a.id === "audseg_cust").concat(aud("left", "Asked to be left alone", and(person("email", "NotEmpty")), "people"));
+  w.audiences = [aud("key", "Key accounts", and(company("audf_region", "Equal", "EU"))), aud("left", "Asked to be left alone", and(person("email", "NotEmpty")), "people")];
   w.fields.people = [{ id: "email", name: "Email", dataType: "text" }];
+  w.fields.companies = w.fields.companies!.filter((x) => x.id !== "audf_cust");
+  w.fields.deals = [];
   const { f } = fresh(w);
   await audiencesPart.collect(f, loadClient(f, "acme"));
   accept(f);
-  const out: string[] = [];
-  const log = console.log;
-  console.log = (s: string) => void out.push(s);
-  try {
-    await audienceMapCommand(f, "acme", { accept: false, refresh: false, details: false, json: false, set: [] }, () => {});
-  } finally {
-    console.log = log;
-  }
-  const shown = hash(f);
-  expect(out.join(" ")).toContain("Saved audiences to choose from: audseg_left (Asked to be left alone)");
-  // For companies nothing is offered: the only other audiences there are its customers.
+  const screen = async () => {
+    const out: string[] = [];
+    const log = console.log;
+    console.log = (s: string) => void out.push(s);
+    try {
+      await audienceMapCommand(f, "acme", { accept: false, refresh: false, details: false, json: false, set: [] }, () => {});
+    } finally {
+      console.log = log;
+    }
+    return out;
+  };
+  // Nothing looked like an opt-out list, so the yes didn't settle it and it comes first.
+  expect((await screen()).at(-1)).toBe(`next: gw client audience map acme --accept --expect ${hash(f)} --set "never_contact=also <name>"`);
   accept(f, { never_contact: "also Asked to be left alone" });
+  const out = await screen();
+  expect(out.join(" ")).toContain("Saved audiences to choose from: audseg_key (Key accounts)");
+  expect(out.at(-1)).toBe(`next: gw client audience map acme --accept --expect ${hash(f)} --set "customers=<audience id>"`);
+  accept(f, { customers: "audseg_key" });
   expect(map(f).choices).toBeUndefined();
-  expect(out.at(-1)).toBe(`next: gw client audience map acme --accept --expect ${shown} --set "never_contact=<audience id>"`);
   expect(() => parseCommand("client", ["audience", "map", "acme", "--accept", "--set", "never_contact=<audience id>"], () => new UsageError("no")).refuseBlanks()).toThrow("must be real text");
 });
 
@@ -587,10 +592,10 @@ test("gw client audience map: short, the questions first, and the plays that nee
   const run = (a: Partial<Parameters<typeof audienceMapCommand>[2]>) => ((out.length = 0), audienceMapCommand(f, "acme", { accept: false, refresh: false, details: false, json: false, set: [], ...a }, (v) => out.push(JSON.stringify(v))));
   try {
     expect(await run({})).toBe(0);
-    expect(out[0]).toBe("acme's audience map: 2 questions, 1 not known");
+    expect(out[0]).toBe("acme's audience map: 3 questions");
     expect(out.at(-1)).toBe(`next: gw client audience map acme --accept --expect ${hash(f)}`);
     expect(out.filter((l) => l.length > 80 && !l.includes("--expect"))).toEqual([]); // a wrapped command doesn't paste
-    expect(out[2]).toStartWith("? Customers: ");
+    expect(out[2]).toStartWith("? Never contact: ");
     const text = out.join(" ").replace(/\s+/g, " ");
     expect(text).toContain("customers: everyone on any of these (recommended) · without All customers (lets 2 back in) · none of these");
     expect(out).toContain(`  gw client audience map acme --accept --expect ${hash(f)} --set "customers=without All customers"`);
@@ -602,10 +607,10 @@ test("gw client audience map: short, the questions first, and the plays that nee
     const long = out.join(" ").replace(/\s+/g, " ");
     expect(long).toMatch(/customers: "Customers" \(audseg_cust\), 8 and "All customers" \(audseg_custwon\), 10, 2 only there; counted \d{4}/);
     expect(long).toContain("example.14: companies record 14");
-    expect(long).toContain("The client's other saved audience is none of these, by its filter."); // "Europe"
+    expect(long).toContain('"Do not contact" [audseg_dnc] (4 people, where "Do Not Contact" is true)');
     expect(out.length).toBeGreaterThan(short * 2);
     await run({ json: true });
-    expect(JSON.parse(out[0]!)).toMatchObject({ client: "acme", id: "audiences", unread: [], other: 1, setAside: { length: 6 } });
+    expect(JSON.parse(out[0]!)).toMatchObject({ client: "acme", id: "audiences", unread: [], setAside: { length: 6 } });
 
     setStandard(f, "acme", { key: "icp.company.default", rule: "Tier A companies" });
     const waiting = createPlay(f, "acme", "x", { id: "p-01" });
@@ -615,7 +620,7 @@ test("gw client audience map: short, the questions first, and the plays that nee
     savePlay(f, { ...loadPlay(f, later), stage: "research", deliverable: "workflow" });
     expect(accept(f)).toEqual([]); // nothing it was planned under changed
     await run({ accept: true, expect: hash(f), set: ["example.14=leave out: they closed down"] });
-    expect(out[0]).toBe("✓ Saved acme's audience map: 1 not known");
+    expect(out[0]).toBe("✓ Saved acme's audience map: all confirmed");
     const saved = out.join(" ").replace(/\s+/g, " ");
     expect(saved).toContain("Added to the golden records of icp.company.default");
     expect(saved).toContain("acme/p-01 waits at Gate A with a plan written under older standards, so it needs planning again: gw reject acme/p-01 --gate A --to plan --comment \"the client's standards changed\"");

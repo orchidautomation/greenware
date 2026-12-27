@@ -1128,6 +1128,8 @@ export const AudienceMapEntry = z
     rejected: z.array(refusedCut).optional(),
     /** Fields and lists that might mean the same, and gw can't tell: a person hears of each by name. */
     unsure: z.array(AudienceMapUnsure).optional(),
+    /** Those of them a person was shown when they answered: a play's gate names only the others. */
+    seen: z.array(z.string()).optional(),
     /** A fingerprint of the records its cut holds, so as many other ones don't pass for the same. Missing when there are too many to read. */
     who: z.string().optional(),
     /** A person said there were none, and there are some now. */
@@ -1165,14 +1167,56 @@ export const AudienceMapExample = z
   .strict();
 export type AudienceMapExample = z.infer<typeof AudienceMapExample>;
 
+export const OptOutValue = z.object({ value: z.union([z.string(), z.number(), z.boolean()]), count: z.number().int().nonnegative() }).strict();
+export type OptOutValue = z.infer<typeof OptOutValue>;
+/** A saved audience, or a field, that could say somebody must not be contacted, as Clay has it. */
+export const OptOutItem = z
+  .object({
+    id: z.string().min(1),
+    kind: z.enum(["audience", "field"]),
+    entityType: z.enum(["companies", "people"]),
+    name: z.string(),
+    /** An audience's filter, and the same in words. Missing when Clay gave none. */
+    filter: z.unknown().optional(),
+    says: z.string().optional(),
+    /** The fields that filter asks about, by id: renaming one changes what the audience says. */
+    uses: z.record(z.string(), z.string()).optional(),
+    dataType: z.string().optional(),
+    /** Who is on it, or who the field says something of. Null when it couldn't be counted. */
+    count: z.number().int().nonnegative().nullable(),
+    /** Every value a field holds; a yes/no field's yes. */
+    values: z.array(OptOutValue).optional(),
+    /** Why its filter or values couldn't be read. */
+    failed: z.string().optional(),
+    /** What its name and values suggest. It decides the order and what is preselected, never whether a person sees it. */
+    guess: z.enum(["out", "check", "rest"]),
+    /** The values that don't mean it: the suggested ones, then the ones a person marked. */
+    fine: z.array(OptOutValue.shape.value).optional(),
+  })
+  .strict();
+export type OptOutItem = z.infer<typeof OptOutItem>;
+/** The same as a person answered it. `old`: who a list held before it changed or was deleted, still left out. */
+export const OptOutAnswer = OptOutItem.extend({ out: z.boolean(), old: z.boolean().optional() }).strict();
+export type OptOutAnswer = z.infer<typeof OptOutAnswer>;
+/** Who opted out: everything that could say it, and the one answer that settled the whole list. */
+export const OptOuts = z
+  .object({
+    items: z.array(OptOutItem),
+    /** What isn't on the list, and why: a field with too many values to read, or none, and what Greenware made itself. */
+    passed: z.array(z.object({ id: z.string(), entityType: z.enum(["companies", "people"]), name: z.string(), why: z.enum(["many", "empty", "date", "own"]) }).strict()),
+    settled: z.object({ by: z.string(), at: z.string(), none: z.string().optional(), items: z.array(OptOutAnswer), sameEmail: z.number().int().nonnegative().nullable().optional() }).strict().optional(),
+  })
+  .strict();
+export type OptOuts = z.infer<typeof OptOuts>;
+
 /** clients/<id>/audience-map.json (ORCHID-746): what each audience a play needs is, for this client. gw is the only writer. */
 export const AudienceMapSchema = z
   .object({
     collectedAt: z.string().min(1),
     entries: z.array(AudienceMapEntry),
+    /** What `never_contact` and `never_contact_companies` are made from, where the client has Audiences. */
+    optOuts: OptOuts.optional(),
     setAside: z.array(z.object({ id: z.string(), name: z.string(), entityType: z.string(), count: z.number().nullable(), kind: z.string(), why: z.string(), confirmed: z.boolean().default(false) }).strict()),
-    /** How many saved audiences are neither set aside nor any of these: segments of something else. */
-    other: z.number().int().nonnegative().default(0),
     /** Audiences a person brought back after gw set them aside. */
     keep: z.array(z.string()).default([]),
     examples: z.array(AudienceMapExample).default([]),

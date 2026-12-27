@@ -1,4 +1,4 @@
-/** Nobody is contactable without a word: what might say "leave them alone" is left out in doubt, and what can't be read is named (ORCHID-746). */
+/** Who is a customer when Clay only hints at it, and what a yes and a plan are held to (ORCHID-746). Opting out is in opt-outs.test.ts. */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,10 +7,9 @@ import { type Applied, debtError, isReason, owedExclusions } from "../src/core/a
 import { audienceMapMarkdown, audienceMapPart, audienceMapWarnings, audiencesPart, loadAudienceMap, recheckAudienceMap } from "../src/core/audience-map.ts";
 import { MADE_FROM } from "../src/core/client-facts.ts";
 import { type Factory, loadClient } from "../src/core/factory.ts";
-import { saysOptOut, valueSays } from "../src/core/opt-out-words.ts";
 import { planApplies } from "../src/core/validate.ts";
 import type { AudienceMap, Prereqs } from "../src/core/schemas.ts";
-import { and, aud, company, deal, fakeWorkspace, type FakeWorkspace, messyWorkspace, person } from "./fake-workspace.ts";
+import { and, aud, company, deal, fakeWorkspace, type FakeWorkspace, messyWorkspace } from "./fake-workspace.ts";
 import { tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(180_000);
@@ -73,95 +72,6 @@ async function screen(f: Factory, details = false): Promise<string> {
   }
   return out.join("\n");
 }
-const SRC = (id: number, value: string) => aud(`s${id}`, value, and(person("audf_src", "Equal", `s${id}`)), "people");
-
-describe("the words for opting out", () => {
-  test("plurals, joined words, digits, other widths, look-alike letters, cut-short names and other languages", () => {
-    for (const name of ["Email opt-outs", "Optout list", "Unsubscribes", "Don't contact", "Don’t contact", "Nicht kontaktieren", "Dо nоt соntасt", "DNCs", "DNC2024", "DNCList", "D.N.C.", "ＤＮＣ", "Unsubs", "Suppressions", "Blocklists", "Never email", "Do not mail", "Désinscrits", "Ne pas contacter", "No contactar", "hs_email_optout", "Legal: do not contact", "Отписались", "配信停止"]) expect([name, saysOptOut(name)]).toEqual([name, "yes"]);
-    // Left out as well, and said to be doubtful. "Excluded" and "removed" don't turn the words round.
-    for (const name of ["Do not cont…", "Blocked contacts", "No contact", "Exclude - Unsubscribed", "Removed or unsubscribed", "Excluded: DNC", "Exclusions"]) expect([name, saysOptOut(name)]).toEqual([name, "likely"]);
-    for (const name of ["Not opted out", "No opt-outs", "Customers minus DNC"]) expect([name, saysOptOut(name)]).toEqual([name, "turned"]);
-    for (const name of ["VPs of Sales", "Customers - DO NOT USE", "Optical outfitters", "Don Taylor accounts", "No contact in 90 days", "Blockchain"]) expect([name, saysOptOut(name)]).toEqual([name, null]);
-  });
-
-  test("a value is a no only when it clearly is one", () => {
-    for (const v of ["No", "false", 0, "0", "Subscribed", "Opted in", "n/a", "-", "Not opted out"]) expect([v, valueSays(v)]).toEqual([v, "no"]);
-    for (const v of ["true", 1, "Opted out", "Unsubscribed"]) expect([v, valueSays(v)]).toEqual([v, "yes"]);
-    for (const v of ["Legal request", "Competitor", "Global", "active", 3]) expect([v, valueSays(v)]).toEqual([v, "doubtful"]);
-  });
-});
-
-describe("nobody is contactable without a word", () => {
-  const src = (names: number): Field => ["audf_src", "Source", "text", (id) => (id <= names ? `s${id}` : "web")];
-
-  test("every list named like an opt-out is left out, a doubtful one says so, and the rest are named with their size", async () => {
-    const names = ["Email opt-outs", "Unsubscribes", "ＤＮＣ", "Désinscrits", "Blocked contacts", "Do not cont…", "Excluded: DNC", "Removed or unsubscribed"];
-    const { f } = await read(people([...names.map((x, i) => SRC(i + 1, x)), aud("vps", "VPs of Sales", and(person("audf_src", "Equal", "web")), "people"), aud("bad", "Spring", null, "people")], [src(8), ["audf_quiet", "Quiet period", "boolean", (id) => id > 37], ["audf_vip", "Speaker", "boolean", () => false]]));
-    expect(entry(f, "never_contact").cut!.count).toBe(8);
-    const says = fact(f, "never_contact").says;
-    for (const name of names) expect(says).toContain(`"${name === "ＤＮＣ" ? "ＤＮＣ" : name}" (1`);
-    const doubt = /In doubt, and left out until you say otherwise: ([^.]*…?[^.]*)\./.exec(says)![0];
-    for (const name of names.slice(4)) expect(doubt).toContain(`"${name}" (audseg_`);
-    for (const name of names.slice(0, 4)) expect(doubt).not.toContain(`"${name}"`);
-    const unread = 'Greenware can\'t tell whether these mean it too, so nobody is left out for them: "VPs of Sales" (32), "Spring" (40), whose filter couldn\'t be read, the field "Quiet period" (yes for 3) and the field "Speaker" (yes for 0).';
-    expect(says).toContain(unread);
-    // Before the yes, on the first screen; and at Gate A for as long as nobody has said.
-    expect((await screen(f)).replace(/\s+/g, " ")).toContain(unread);
-    accept(f);
-    expect(audienceMapWarnings(map(f))).toContain(`Never contact: ${unread}`);
-    expect(fact(f, "never_contact").says).not.toContain("In doubt");
-    // A person's word settles each: one is added, the others aren't it.
-    accept(f, { never_contact: "also Quiet period; without VPs of Sales; without Speaker; without audseg_bad" });
-    expect(entry(f, "never_contact").cut!.count).toBe(11);
-    expect(audienceMapWarnings(map(f)).join()).not.toContain("can't tell");
-    await again(f);
-    expect(audienceMapWarnings(map(f)).join()).not.toContain("can't tell");
-  });
-
-  test("what isn't known still names each list, and saying what one isn't settles only that", async () => {
-    const { f } = await read(people([aud("vps", "VPs of Sales", and(person("audf_src", "Equal", "web")), "people")], [src(0), ["audf_quiet", "Quiet period", "boolean", (id) => id > 37]]));
-    expect(fact(f, "never_contact")).toMatchObject({ state: "gap", says: expect.stringContaining('"VPs of Sales" (40) and the field "Quiet period" (yes for 3)') });
-    accept(f, { never_contact: "without VPs of Sales" });
-    expect(fact(f, "never_contact")).toMatchObject({ state: "gap", says: expect.stringContaining('this means it too, so nobody is left out for it: the field "Quiet period" (yes for 3).') });
-  });
-
-  test("an audience that picks a reason in an opt-out field is an opt-out list", async () => {
-    const { f } = await read(people([aud("legal", "Legal", and(person("audf_why", "Equal", "Legal request")), "people"), aud("fine", "Fine to mail", and(person("audf_dnc", "False")), "people")], [["audf_why", "Do Not Contact Reason", "text", (id) => (id < 4 ? "Legal request" : null)], ["audf_dnc", "DNC", "boolean", (id) => id === 9]]));
-    expect(entry(f, "never_contact").cut!.count).toBe(4);
-    // One that picks who did not opt out is read, so it is no worry to name.
-    expect(fact(f, "never_contact").says).not.toContain("Fine to mail");
-    expect(fact(f, "never_contact").says).not.toContain("can't tell");
-  });
-
-  test("a likely name on people who only lack something is named, not left out", async () => {
-    const { f } = await read(people([aud("no", "No email", and(person("audf_mail", "Empty")), "people")], [["audf_dnc", "Do Not Contact", "boolean", (id) => id < 4], ["audf_mail", "Work Email", "text", (id) => (id > 30 ? null : "x")]]));
-    expect(entry(f, "never_contact").cut!.count).toBe(3);
-    expect(fact(f, "never_contact").says).toContain('nobody is left out for it: "No email" (10).');
-  });
-
-  test("an opt-out field counts whatever value it holds but a clear no, in text, numbers and selects, with the doubtful ones named", async () => {
-    const why = (id: number) => (id <= 2 ? "Opted out" : id <= 9 ? "Legal request" : id <= 14 ? "Competitor" : id === 15 ? "No" : null);
-    const { f, clay } = await read(people([], [
-      ["audf_why", "Do Not Contact Reason", "text", why],
-      ["audf_status", "Unsubscribe Status", "text", (id) => (id >= 20 && id < 27 ? "Global" : id === 27 ? "Subscribed" : null)],
-      ["audf_hs", "hs_email_optout", "text", (id) => (id >= 30 ? "true" : "false")],
-      ["audf_n", "Opt Out Count", "number", (id) => (id === 28 ? 2 : 0)],
-      ["audf_link", "Unsubscribe link", "text", (id) => `https://example.com/${id}`],
-    ]));
-    // 14 + 7 + 11 + 1, and nobody for the link everyone has.
-    expect(entry(f, "never_contact").cut!.count).toBe(33);
-    const says = fact(f, "never_contact").says;
-    expect(says).toContain('because it says "Legal request" (7) and "Competitor" (5), which may not mean it');
-    expect(says).toContain('because it says "Global" (7), which may not mean it');
-    expect(says).toContain('the field "Unsubscribe link" (filled in for 40)');
-    // A value nobody had used yet is left out without a new question.
-    accept(f);
-    clay.edit((w) => { w.records.people[15]!.fields.audf_why = "Moved to a rival"; });
-    await again(f);
-    expect(entry(f, "never_contact")).toMatchObject({ state: "confirmed", cut: { count: 34 } });
-    expect(entry(f, "never_contact").flag).toBeUndefined();
-  });
-});
 
 describe("who is a customer now", () => {
   test("a lifecycle stage and a client field nobody mapped say it, beside won deals", async () => {
@@ -173,6 +83,20 @@ describe("who is a customer now", () => {
     expect(says).toContain('"Is Client" is true (13), because only its name suggests it');
     expect(says).toContain('the field "Partner" (yes for 1)');
     expect(says).not.toContain("says who is one now");
+  });
+
+  test("a field a person was shown with the map isn't named again at Gate A; a new one is", async () => {
+    // Nobody knows who the customers are, and that alone stays a line.
+    const { f, clay } = await read(companies([["audf_partner", "Partner", "boolean", (id) => id === 12]], false));
+    const told = () => audienceMapWarnings(map(f)).filter((x) => x.includes("can't tell"));
+    expect(told()).toEqual([expect.stringContaining('the field "Partner" (yes for 1)')]);
+    accept(f);
+    await again(f);
+    expect(told()).toEqual([]);
+    clay.edit((w) => { w.fields.companies!.push({ id: "audf_bought", name: "Bought before", dataType: "boolean" }); });
+    await again(f);
+    expect(told()).toEqual([expect.stringMatching(/the field "Bought before" \(yes for 0\)\.$/)]);
+    expect(told()[0]).not.toContain("Partner");
   });
 
   test("a stage in words gw doesn't know is named, and the question doesn't claim there is no field", async () => {
@@ -206,29 +130,26 @@ describe("a yes, and what happens after it", () => {
     expect(entry(f, "open_deals")).toMatchObject({ state: "confirmed", cut: { count: 1 } });
   });
 
-  test("a list let back in is asked about again once it would let in more people than was said", async () => {
-    const { f, clay } = await read(people([aud("dnc", "Do not contact", and(person("audf_dnc", "True")), "people"), aud("uns", "Unsubscribed", and(person("audf_src", "Equal", "form")), "people"), aud("vps", "VPs", and(person("audf_src", "Equal", "vp")), "people")], [["audf_dnc", "Do Not Contact", "boolean", (id) => id <= 4], ["audf_src", "Source", "text", (id) => (id === 40 ? "form" : id === 39 ? "vp" : "web")]]));
-    accept(f, { never_contact: "without Unsubscribed; without VPs" });
-    expect(fact(f, "never_contact").says).toContain('Not left out, because a person said so: "Unsubscribed" (audseg_uns) (1) and "VPs" (audseg_vps) (1).');
-    // More on it that are left out anyway let nobody else in.
-    clay.edit((w) => { for (const r of w.records.people) if (r.id <= 2) r.fields.audf_src = "form"; });
+  test("a list of customers let back in is asked about again once it would let in more than was said", async () => {
+    const w = people([], [["audf_dnc", "Do Not Contact", "boolean", (id) => id < 3]]);
+    w.audiences.push(aud("won", "All customers", and(deal("is_won", "True"))));
+    const { f, clay } = await read(w);
+    accept(f, { customers: "without All customers" });
+    expect(fact(f, "customers").says).toContain('Not left out, because a person said so: "All customers" (audseg_won) (2).');
+    // Another win by a company that is left out anyway lets nobody else in.
+    clay.edit((x) => { x.records.companies[1]!.deals!.push({ is_closed: true, is_won: true }); });
     await again(f);
-    expect(entry(f, "never_contact").flag).toBeUndefined();
-    clay.edit((w) => { for (const r of w.records.people) if (r.id >= 10 && r.id < 34) r.fields.audf_src = "form"; else if (r.id === 35) r.fields.audf_src = "vp"; });
+    expect(entry(f, "customers").flag).toBeUndefined();
+    clay.edit((x) => { for (const r of x.records.companies) if (r.id > 20) r.deals = [{ is_closed: true, is_won: true }]; });
     for (let check = 0; check < 2; check++) {
       await again(f);
-      expect(entry(f, "never_contact")).toMatchObject({ cut: { count: 29 }, flag: { kind: "new" } });
-      expect(fact(f, "never_contact").ask!.options).toEqual(["everyone on any of these", "without Unsubscribed (lets 25 back in)"]);
+      expect(entry(f, "customers")).toMatchObject({ cut: { count: 20 }, flag: { kind: "new" } });
+      expect(fact(f, "customers").ask!.options).toEqual(["everyone on any of these", "without All customers (lets 12 back in)"]);
     }
-    const says = fact(f, "never_contact").says;
-    expect(says).toContain("it was 1 when a person let these back in, and is 25 now");
-    expect(says).not.toContain('"Unsubscribed" (audseg_uns) (1)');
-    expect(says).toContain('so nobody is left out for it: "VPs" (2)');
+    expect(fact(f, "customers").says).toContain("it was 2 when a person let these back in, and is 12 now");
   });
 
   test("a name that can't be typed back is given as its id", async () => {
-    const { f } = await read(people([aud("semi", "Opted out; EU", and(person("audf_src", "Equal", "eu")), "people"), aud("dnc", "Do not contact", and(person("audf_src", "Equal", "dnc")), "people")], [["audf_src", "Source", "text", (id) => (id < 4 ? "eu" : id < 6 ? "dnc" : "web")]]));
-    accept(f, { never_contact: "none of these" });
     const w = people([], []);
     w.audiences.push(aud("won", "Bought; once", and(deal("is_won", "True"))));
     const two = await read(w);
@@ -256,7 +177,7 @@ describe("a yes counts only for what was shown", () => {
       w.fields.people!.push({ id: "audf_gdpr", name: "GDPR Opt Out", dataType: "boolean" });
       for (const r of w.records.people) r.fields.audf_gdpr = r.id === 40;
     });
-    expect(refused(f)).toMatch(/^Not saved: [\s\S]*Now: Never contact: .*"GDPR Opt Out" is true \(1\)/);
+    expect(refused(f)).toMatch(/^Not saved: [\s\S]*Now: Never contact: .*"GDPR Opt Out" \(yes for 1 person\)/);
     expect(entry(f, "never_contact")).toMatchObject({ state: "proposed", cut: { count: 5 } });
   });
 
@@ -280,7 +201,7 @@ describe("a yes counts only for what was shown", () => {
     expect(readFileSync(join(f.root, "clients/acme/audience-map.json"), "utf8")).toBe(was);
     const now = audiencesPart.section(f, "acme")!;
     audiencesPart.accept(f, "acme", {}, "dana", now);
-    expect(entry(f, "never_contact")).toMatchObject({ state: "confirmed", cut: (now[MADE_FROM] as AudienceMap).entries.find((e) => e.key === "never_contact")!.cut });
+    expect(entry(f, "never_contact")).toMatchObject({ state: "confirmed", cut: { filter: (now[MADE_FROM] as AudienceMap).entries.find((e) => e.key === "never_contact")!.cut!.filter, count: 5 } });
   });
 
   test("each line carries a code for the filter and the records its words leave out", async () => {
@@ -296,7 +217,7 @@ describe("a yes counts only for what was shown", () => {
 describe("what a plan and a person are held to", () => {
   const CUST = and(company("audf_cust", "True"));
   const cut = { source: { kind: "filter" as const }, entityType: "companies" as const, filter: CUST, says: "x", count: 40, countedAt: null, why: "x" };
-  const MAP: AudienceMap = { collectedAt: "2026-12-20T00:00:00.000Z", entries: [{ key: "customers", title: "Customers", entityType: "companies", state: "confirmed", by: "dana", cut, parts: [{ cut, alone: 40 }], notes: [] }], setAside: [], other: 0, keep: [], examples: [], unread: [] };
+  const MAP: AudienceMap = { collectedAt: "2026-12-20T00:00:00.000Z", entries: [{ key: "customers", title: "Customers", entityType: "companies", state: "confirmed", by: "dana", cut, parts: [{ cut, alone: 40 }], notes: [] }], setAside: [], keep: [], examples: [], unread: [] };
 
   test("an audience that is only in prereqs.json leaves nobody out: plan.md has to use it", () => {
     const { f, cleanup } = tempFactory();
@@ -326,15 +247,5 @@ describe("what a plan and a person are held to", () => {
       expect(md).toContain(`"${name}"`);
       expect(md.replaceAll(`"${name}"`, "")).not.toMatch(new RegExp(`${name}(?!\\d)`));
     }
-  });
-
-  test("companies nobody could opt out are said once in the map, and not at every Gate A", async () => {
-    const { f } = await read(people([], [["audf_dnc", "Do Not Contact", "boolean", (id) => id < 3]]));
-    expect(fact(f, "never_contact_companies").state).toBe("gap");
-    expect(audienceMapWarnings(map(f))).toEqual([]);
-    const w = people([], [["audf_dnc", "Do Not Contact", "boolean", (id) => id < 3]]);
-    w.fields.companies!.push({ id: "audf_block", name: "Do Not Contact", dataType: "boolean" });
-    const some = await read(w);
-    expect(audienceMapWarnings(map(some.f))).toEqual([expect.stringContaining("Which companies must never be contacted isn't known")]);
   });
 });

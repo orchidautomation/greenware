@@ -7,7 +7,7 @@
  * What counts Clay's records comes in as a `Reader`, so everything here is rules. The second half says which of these a
  * plan applies: Research, Plan and Gate A ask the same function.
  */
-import { conjuncts, covers, disjuncts, type Exclusion, exclusionOf, filterKey, holdsEverything, markOf, ROLE_TITLES, type Role, windowMismatch } from "./audience-roles.ts";
+import { conjuncts, covers, disjuncts, exclusionOf, filterKey, holdsEverything, markOf, ROLE_TITLES, type Role, windowMismatch } from "./audience-roles.ts";
 import { FactoryError } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { isPlaceholder, oneLine } from "./reasons.ts";
@@ -45,7 +45,7 @@ const anyOf = (filters: unknown[]) => {
 };
 
 /** Lists that add nothing by their own conditions: every condition of theirs is already one of the others'. */
-function apart(cuts: AudienceMapCut[]): { kept: AudienceMapCut[]; inside: AudienceMapCut[] } {
+export function apart(cuts: AudienceMapCut[]): { kept: AudienceMapCut[]; inside: AudienceMapCut[] } {
   const kept = [...cuts];
   const inside: AudienceMapCut[] = [];
   // One that holds several others goes first, then the narrowest, and a filter of Greenware's own before a saved audience that says the same.
@@ -120,7 +120,7 @@ export function proposeExclusion(reader: Reader, base: Base, found: Found, saved
   const notes = [...inside.map((c) => `${labelOf(c)} adds nobody: its conditions are already in the others`), ...found.notes];
   const common = { ...base, notes, ...(found.unsure.length ? { unsure: found.unsure } : {}) };
   if (!kept.length) return { ...common, state: "gap", cut: null, gap: nothing };
-  const { cut, parts } = together(reader, base.entityType, kept.map((c): Held => ({ cut: c, ...(found.doubts[cutId(c)] ? { doubt: found.doubts[cutId(c)] } : {}) })), saved, exclusionOf(base.key) !== "never_contact");
+  const { cut, parts } = together(reader, base.entityType, kept.map((c): Held => ({ cut: c, ...(found.doubts[cutId(c)] ? { doubt: found.doubts[cutId(c)] } : {}) })), saved, true);
   if (required && !cut.count) return { ...common, state: "gap", cut, parts, gap: cut.count === null ? "it couldn't be counted" : `${nothing}: ${nobodyOn(parts)}` };
   return { ...common, state: "proposed", cut, parts, base: { filter: cut.filter, count: cut.count, at: nowIso() } };
 }
@@ -314,6 +314,8 @@ export const sameEmailSays = (e: AudienceMapEntry): string =>
 
 /** The lists and fields a person has yet to say something of: one they added is told. */
 export const unreadOf = (e: AudienceMapEntry): AudienceMapUnsure[] => (e.unsure ?? []).filter((u) => !e.parts?.some((p) => cutId(p.cut) === u.id));
+/** One of them as a person saw it, so the same one under another name is told again. */
+export const seenAs = (u: AudienceMapUnsure): string => `${u.id} ${u.name}`;
 /** Each by its name and size: what nobody read must never be silent. */
 export const unreadSays = (unsure: AudienceMapUnsure[]): string => `Greenware can't tell whether ${unsure.length === 1 ? "this means" : "these mean"} it too, so nobody is left out for ${unsure.length === 1 ? "it" : "them"}: ${list(unsure.map((u) => u.says))}.`;
 /** What gw can't tell, whatever the entry's state. */
@@ -496,12 +498,13 @@ export function notApplied(map: AudienceMap, applied: Applied): Debt[] {
   });
 }
 
-/** What Research or Plan owes: every exclusion a person confirmed, and customers whenever the play starts from lost deals. */
+/** What Research or Plan owes: opt-outs, every other exclusion a person confirmed, and customers whenever the play starts from lost deals. */
 export function owedExclusions(map: AudienceMap | null, applied: Applied): Debt[] {
   if (!map) return [];
   const always = new Set(map.entries.find((e) => e.key === applied.source)?.leaveOut?.map((x) => x.entry));
   // A table has no filter a plan could apply: Gate A says it, and nobody is sent back for it.
-  return notApplied(map, applied).filter((d) => !d.why && (d.entry.state === "confirmed" || always.has(d.entry.key)) && d.missing.some((p) => p.cut.source.kind !== "table"));
+  // Who may have opted out is left out before anybody confirms it; the other exclusions once somebody has.
+  return notApplied(map, applied).filter((d) => !d.why && (d.entry.state === "confirmed" || exclusionOf(d.entry.key) === "never_contact" || always.has(d.entry.key)) && d.missing.some((p) => p.cut.source.kind !== "table"));
 }
 
 export const howMany = (d: Debt): string => (d.people === null ? list(d.missing.map((p) => `${p.cut.count === null ? "the people" : records(p.cut.count, d.entry.entityType)} on ${labelOf(p.cut)}`)) : records(d.people, d.entry.entityType));
