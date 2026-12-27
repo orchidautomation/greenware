@@ -1,6 +1,6 @@
 import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { quoteArg } from "../core/reasons.ts";
-import { type AffectedPlay, candidatesLine, changedReps, dealsOf, doubtOf, handsTo, heldReps, loadReps, ownerKey, playLine, proposalsHash, proposedReps, readRep, readsAs, repLine, type RepSaid, type RepsRecord, repsPart, repWords, saveReps, saysInFull, unknownOwners, untilChosen } from "../core/reps.ts";
+import { type AffectedPlay, candidatesLine, changedReps, dealsOf, doubtOf, handsTo, heldReps, loadReps, namelessLine, ownerKey, partlySaid, playLine, proposalsHash, proposedReps, readRep, readsAs, repLine, type RepSaid, type RepsRecord, repsPart, repWords, saveReps, saysInFull, unknownOwners, untilChosen } from "../core/reps.ts";
 import { refuseSecrets } from "../core/secrets.ts";
 import { nextCommand, table } from "./format.ts";
 
@@ -74,7 +74,7 @@ export function renderReps(clientId: string, v: RepsView): string {
     lines.push(table(["OWNER ID", "NAME", "WORK EMAIL", "NOW", "DEALS", "CONFIRMED"], [
       ...reps.map((r) => [r.ownerId, r.name ?? "", r.email ?? "", gets(r.ownerId), deals(r.ownerId), `${r.by}, ${r.at.slice(0, 10)}`]),
       // The mark is in a column that is never cut: --accept below would save them as active.
-      ...unknown.map((o) => [o.ownerId, o.name ?? "?", o.email ?? "?", o.name && o.email && !o.active ? "held *" : "held", dealsOf(o), o.name && o.email ? `no: from ${o.from}` : "no"]),
+      ...unknown.map((o) => [o.ownerId, o.name ?? partlySaid(o)?.name ?? "?", o.email ?? partlySaid(o)?.email ?? "?", o.name && o.email && !o.active ? "held *" : "held", dealsOf(o), o.name && o.email ? `no: from ${o.from}` : partlySaid(o) ? "no: from Clay" : "no"]),
     ]));
   } else lines.push(found ? `No won or open deal of ${clientId} has an owner.` : `${clientId} has no rep list yet.`);
   if (found) lines.push("", `Deals read ${found.at.slice(0, 10)}${found.partial ? "; there are more, so the counts are partial" : ""}${found.noOwner ? `. ${found.noOwner} have no owner: a play holds those, with that reason` : ""}.`);
@@ -87,6 +87,8 @@ export function renderReps(clientId: string, v: RepsView): string {
   const unsure = unknown.filter((o) => o.name && o.email && !o.active).map((o) => `${o.name} (${o.ownerId})`);
   if (unsure.length) lines.push("", `* Not known whether they still work there: ${unsure.join(", ")}. If one left, say so with --rep instead of --accept.`);
   if (proposedReps(v.record).length) lines.push("", "Nothing uses the names Clay gave until you say they are right. This says that each of them still works there and gets the work:", nextCommand(`gw client reps ${clientId} --accept --expect ${proposalsHash(v.record)}`, "save the names Clay gave, as active"));
+  const nameless = namelessLine(v.record);
+  if (nameless) lines.push(`${nameless}.`);
   const blank = unknown.find((o) => !o.name || !o.email);
   if (blank) lines.push("", 'For someone who left, write "left, " and who takes over.', nextCommand(`gw client reps ${clientId} --rep '${blank.ownerId} = <name, work email, active>'`));
   return lines.join("\n");

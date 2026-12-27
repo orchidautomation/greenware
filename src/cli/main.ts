@@ -27,6 +27,7 @@ import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { goesOn, goesOnInTime } from "../core/pick-up.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
+import { followReps } from "../core/reps-question.ts";
 import { BUILT_GRAPH } from "../core/built-graph.ts";
 import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
@@ -666,10 +667,11 @@ const cleanFields = (pairs: Array<[string, string | null | undefined]>, width: n
 const readingPairs = (r: NonNullable<ReturnType<typeof currentReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
 
 function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
-  const play = loadPlay(f, ref);
   // What it needs can't be told, and its gate can't be approved.
-  const damage = playDamage(f, play);
+  const damage = playDamage(f, loadPlay(f, ref));
   if (damage) throw new FactoryError(`${refString(ref)} is damaged: ${damage.problem}. next: gw doctor`);
+  followReps(f, ref);
+  const play = loadPlay(f, ref);
   takeOffNeeded(f, play);
   if (io.json) {
     const assumed = assumedAnswers(loadQuestions(f, play));

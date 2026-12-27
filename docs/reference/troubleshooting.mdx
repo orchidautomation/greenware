@@ -2270,6 +2270,8 @@ gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with
 
 `The client's decisions changed: contacts.do_not_contact is new: …` means somebody recorded, changed or removed a decision (`gw client decide`) after you read the review, at Gate A or Gate B. The message ends with a new approval command. Approving again does **not** put the decision in a play that is already planned or built. To make it count, run the `gw reject` command the message prints: it goes back to Spec, or to Plan when only the plan lacks the decision. See [A client decision made after you read the review](/guides/running-plays#a-client-decision-made-after-you-read-the-review).
 
+`acme's rep list changed, and with it what Gate A asks about their reps or who gets the work.` means somebody saved a change with `gw client reps` after you read the review. Nothing in the plan's files is wrong. The message shows the gate as it is now and ends with a new approval command. What you typed before is repeated in it. See [the client's rep list](/cookbook/route-to-reps#if-you-skip-it-gate-a-asks).
+
 `The plan's audiences hold another number of records: …` appears at Gate B: they were counted again after the review you read. The message shows both numbers, then the review as it is now and the command that approves it. See [What approving Gate B checks](/guides/running-plays#what-approving-gate-b-checks).
 
 ### "NOT IN THIS PLAY: the client's decision …"
@@ -2482,15 +2484,30 @@ A factory suppression list was re-saved after Build embedded the earlier list in
 ### Gate A or Gate B says that nobody gets anything
 
 ```txt
-Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme
+Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme. To approve a play that hands nothing to anyone, answer "1: hold-their-accounts"
 Nobody gets any of the 3 real rows tested (2: the record has no owner; 1: the CRM says the rep isn't active), so no check shows that a rep gets anything.
 Greenware can't tell who gets the 3 real rows tested (3: Clay didn't show what the step decided).
 Greenware couldn't read who owns acme's deals while planning (…), so an owner who isn't on the rep list wasn't asked about, and what they own would be held.
 ```
 
-At Gate A, every row would be held or dropped until the thing named is done. For reps, answer the question or fill in [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list). For a to-do, do it before go-live.
+At Gate A, every row would be held or dropped until the thing named is done. For reps, answer the question or fill in [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list): the question follows it, so look at the gate again with `gw show`. `all as recommended` doesn't approve a play that hands nothing to anyone. If that is what you want, say it: `1: hold-their-accounts`. For a to-do, do it before go-live.
 
 When the owners couldn't be read, run `gw client reps <client> --refresh`. It shows owners nobody has confirmed.
+
+An answer that the question doesn't offer any more, because the list changed, approves nothing:
+
+```txt
+Nothing was approved: acme's rep list hands work to nobody yet. Fill it in with gw client reps acme, or answer question 1 with who they are. To approve a play that hands nothing to anyone: "1: hold-their-accounts".
+Nothing was approved: question 1 doesn't offer "hold-their-accounts" now, because acme's rep list changed. gw show acme/reps-01 shows what it offers.
+```
+
+### "Clay gave no name for … deal owners"
+
+```txt
+Clay gave no name for 6 deal owners: the deals it holds have only the owner's ID, and it couldn't say whether one of its users is linked to those IDs. The CRM has the names, but Clay reads them only in a workflow step, and running one isn't free, so Greenware asks you.
+```
+
+Greenware asked Clay's own users too, and none could be matched to these owner IDs. Simulated Clay has no users to ask, so it always says this about deals that hold only the ID. Look the IDs up in the CRM, or ask someone who knows the team, and give each a name with `gw client reps <client> --rep '<owner ID> = <name>, <work email>, active'`.
 
 At Gate B, every check can pass while every row was held. So Gate B always says who the tested rows go to, and what happened to the others:
 

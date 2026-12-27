@@ -185,6 +185,20 @@ const inDoubt = (all: readonly Candidate[]): boolean => all.length > 1 || all.so
 /** Everybody Clay names for an owner nobody has confirmed, when it names more than one or somebody who isn't active there; else none. */
 export const doubtOf = (o: Pick<FoundOwner, "says">): Candidate[] => { const all = candidatesOf(o); return inDoubt(all) ? all : []; };
 
+/** The one person Clay names for an owner with only a name or only an address, as it can be shown: whoever confirms them gives the rest. Null when it names nobody, several, or all of it. */
+export function partlySaid(o: FoundOwner): { name: string | null; email: string | null; says: string } | null {
+  const all = candidatesOf(o);
+  return all.length === 1 && !inDoubt(all) && !(o.name && o.email) ? { name: all[0]!.name && nameSaid(all[0]!.name), email: all[0]!.email, says: candidatesLine(all) } : null;
+}
+
+/** Why Clay names nobody for some owners who aren't on the list, for the person who is asked who they are; null when it names somebody for each. */
+export function namelessLine(r: RepsRecord): string | null {
+  const n = unknownOwners(r).filter((o) => !candidatesOf(o).length);
+  if (!n.length) return null;
+  const them = n.length === 1 ? "that ID" : "those IDs";
+  return `Clay gave no name for ${n.length === 1 ? `owner ${n[0]!.ownerId}` : `${n.length} deal owners`}: the deals it holds have only the owner's ID, and ${r.found!.users ? `none of its users is linked to ${them}` : `it couldn't say whether one of its users is linked to ${them}`}. The CRM has the names, but Clay reads them only in a workflow step, and running one isn't free, so Greenware asks you`;
+}
+
 const whoKey = (c: Candidate): string => `${flat(c.name)}|${c.email ?? ""}`;
 /** What stands behind a person Clay names: deals, most of the deals that name anybody, a Clay user, one it has as not active, or a user that is gone. */
 type Behind = "deals" | "most deals" | "user" | "not active" | "no user";

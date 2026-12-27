@@ -245,6 +245,15 @@ export function noteAudienceChanges(f: Factory, play: PlayState, changes: readon
   writeSignedRecord(f, audienceChangesPath(f, play), AUDIENCE_CHANGES, { hash: gateHash(f, play, "A"), changes: changes.map(({ id, lines, saved, reviewed }) => ({ id, lines, saved: filterMark(saved), reviewed: filterMark(reviewed) })) });
 }
 
+/** The same changes, for a gate whose own words changed and nothing the filters are in. */
+export function moveAudienceChanges(f: Factory, play: PlayState, before: string, after: string): void {
+  const p = audienceChangesPath(f, play);
+  if (!existsSync(p) || before === after) return;
+  const raw = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
+  const parsed = AudienceChanges.safeParse(raw);
+  if (parsed.success && verifyRecord(f.root, raw) && parsed.data.hash === before) writeSignedRecord(f, p, AUDIENCE_CHANGES, { hash: after, changes: parsed.data.changes });
+}
+
 /** Signed, because the person says yes to what it says. The approval reads Clay again before it changes anything. */
 function loadAudienceChanges(f: Factory, play: PlayState): z.infer<typeof AudienceChanges>["changes"] {
   const p = audienceChangesPath(f, play);

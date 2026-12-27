@@ -243,7 +243,7 @@ next: Gate A is your decision: review spec.md, contract.json, plan.md, …
   or gw reject acme/lookalikes-01 --gate A --comment "<your words>"
 ```
 
-Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming the changed files and, at the end, both hashes; the board and the Herdr popup pass the hash of what they showed you. At Gate A the hash also covers the list below: a missing file, a risk or a saved audience can change while the plan stays the same. Approving Gate A without `--expect` works when that list has nothing for you to accept. At Gate B the hash also covers what Clay shows of the draft's steps, and [approving reads them again](#what-approving-gate-b-checks).
+Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming the changed files and, at the end, both hashes; the board and the Herdr popup pass the hash of what they showed you. At Gate A the hash also covers the list below: a missing file, a risk or a saved audience can change while the plan stays the same. For a play that hands work to reps it covers [the client's rep list](/cookbook/route-to-reps#if-you-skip-it-gate-a-asks) too, and the question about it follows the list while the play waits. Approving Gate A without `--expect` works when that list has nothing for you to accept. At Gate B the hash also covers what Clay shows of the draft's steps, and [approving reads them again](#what-approving-gate-b-checks).
 
 ```txt
 $ gw show acme/lookalikes-01

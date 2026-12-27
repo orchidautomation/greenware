@@ -5,7 +5,8 @@ import { ENGINE_OWNED_PLAY_FILES } from "../runner/stage-policy.ts";
 import { codeReads, draftRoutes, fixedInputOf, routeTests, rulesInOrder } from "./draft-reach.ts";
 import { loadClient, type Factory, FactoryError } from "./factory.ts";
 import { writeArtifact } from "./artifacts.ts";
-import { writeAtomic } from "./fsutil.ts";
+import { sha256, writeAtomic } from "./fsutil.ts";
+import { bareId, gateDecisions, REPS_DECISION } from "./gate-decisions.ts";
 import { canonical } from "./integrity.ts";
 import { type Before, gitSays, keepOutOfGit, keptOutOfGit, neverInGit, SCREEN_WAIT, takeOff, writtenSince } from "./kept-out.ts";
 import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, SETTINGS_NODE } from "./open-settings.ts";
@@ -16,11 +17,12 @@ import { neededFiles } from "./needed-files.ts";
 import { withGoLive } from "./made-guard.ts";
 import { isSetAside, linesOf, oneLine, quoteArg, setAsideWithout } from "./reasons.ts";
 import {
-  type AffectedPlay, candidatesLine, changedReps, checkReps, codeHash, currentRepsHash, dealsOf, doubtOf, handsTo, heldReps, loadReps, ownerKey, proposalLine, proposalsHash, proposedReps, readRep, readsAs, REP_FORM, repLine, repOf, type RepSaid, repWords, type RepsRecord, type RepsSaved, REPS_DIR,
+  type AffectedPlay, candidatesLine, changedReps, checkReps, codeHash, currentRepsHash, dealsOf, doubtOf, handsTo, heldReps, loadReps, namelessLine, ownerKey, partlySaid, proposalLine, proposalsHash, proposedReps, readRep, readsAs, REP_FORM, repLine, repName, repOf, type RepSaid, repWords, type RepsRecord, type RepsSaved, REPS_DIR,
   FIND_NODE, isWho, repsPart, ensureReps, saveReps, saysInFull, trustsList, unknownOwners, untilChosen, WHO_CODE, WHO_CODE_NO_CRM, WHO_NODE, WHO_OUTPUTS,
 } from "./reps.ts";
 import { type PlayState, STAGES } from "./schemas.ts";
 import { asksForSomeone, handsOver, planSendErrors, repSteps, shutForSomeone } from "./send-to.ts";
+import { followReps } from "./reps-question.ts";
 import { loadPrereqs, personTodos } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
 
@@ -223,48 +225,110 @@ export function repsUnread(f: Factory, play: PlayState): string | null {
   return typeof list === "string" ? list : null;
 }
 
-/** The decision the engine adds at Gate A. Its id is Greenware's: one a plan wrote under it is replaced. */
-export const REPS_DECISION = "client-reps";
-const HOLD = "hold-their-accounts";
+export { REPS_DECISION };
+/** Approves a play that hands nothing to anyone. Never recommended. */
+export const HOLD_ALL = "hold-their-accounts";
 const USE_LIST = "use-the-list";
 const MATCHES = "accept-the-matches";
-/** Owners named in the question; the rest are counted and stay held until the list has them. */
-const ASKED = 5;
+const FILL_IN = "fill-in-the-list";
 
-/** The one question about owners nobody has identified, or null when there is none to ask. */
-export function repsDecision(clientId: string, r: RepsRecord): Record<string, unknown> | null {
-  const open = unknownOwners(r);
-  const nobody = !r.reps.some((rep) => "to" in handsTo(r.reps, rep));
-  if (!open.length && !nobody) return null;
+/** Whether the list hands work to anybody: one of the owners of the client's deals or, where none is known, anyone on it. */
+function handsOut(r: RepsRecord): boolean {
+  const gets = (id: string) => { const rep = repOf(r.reps, id); return !!rep && "to" in handsTo(r.reps, rep); };
+  return (r.found?.owners.length ? r.found.owners : r.reps).some((o) => gets(o.ownerId));
+}
+
+/**
+ * The one question about the client's reps, worked out from the list as it is, or null when every owner is on it and
+ * somebody gets work. `before`: the owners it named last, for a list that no longer says who owns the deals. It names
+ * every owner it is about. While the list hands work to nobody, and Clay names nobody either, it recommends nothing:
+ * only a person approves a play that hands nothing to anyone, by saying so.
+ */
+export function repsDecision(clientId: string, r: RepsRecord, before: readonly string[] = []): Record<string, unknown> | null {
+  interface Asked { ownerId: string; won: number; open: number; left?: true }
+  const usable = handsOut(r);
+  const owners: Asked[] = r.found ? unknownOwners(r) : before.filter((id) => !repOf(r.reps, id)).map((ownerId) => ({ ownerId, won: 0, open: 0 }));
+  // With nobody to hand work to, those who left and whom nobody replaced are what is missing.
+  const left = usable ? [] : heldReps(r.reps).flatMap(({ rep }): Asked[] => {
+    const o = r.found?.owners.find((x) => ownerKey(x.ownerId) === ownerKey(rep.ownerId));
+    return o || !r.found?.owners.length ? [{ ownerId: rep.ownerId, won: o?.won ?? 0, open: o?.open ?? 0, left: true }] : [];
+  });
+  const asked = [...owners, ...left];
+  if (!asked.length && usable) return null;
   const matched = proposedReps(r).length;
-  const asked = open.slice(0, ASKED);
-  const deals = (o: { won: number; open: number }) => [o.won ? `${o.won} won` : "", o.open ? `${o.open} open` : ""].filter(Boolean).join(", ");
-  const more = open.length - asked.length;
-  const form = 'Write a name, a work email and "active", or "left" and who takes over';
-  const question = asked.length
-    ? `Who ${asked.length === 1 ? "is this deal owner" : "are these deal owners"}? ${form}${asked.length > 1 ? ', in this order with " | " between them' : ""}. ${asked.map((o) => `${o.ownerId} (${deals(o)})`).join(", ")}${more ? `, and ${more} more, who stay held until the rep list has them` : ""}`
-    : `Who are ${clientId}'s reps? Greenware found no deal owner to ask about. Write each as an owner ID = a name, a work email, active, with " | " between them`;
+  const about = (o: Asked) => { const has = [o.won ? `${o.won} won` : "", o.open ? `${o.open} open` : "", o.left && owners.length ? "left, and nobody takes over" : ""].filter(Boolean); return `${o.ownerId}${has.length ? ` (${has.join(", ")})` : ""}`; };
+  const one = asked.length === 1;
+  const inOrder = one ? "" : ', in this order with " | " between them';
+  const question = owners.length
+    ? `Who ${one ? "is this deal owner" : "are these deal owners"}? Write a name, a work email and "active", or "left" and who takes over${inOrder}. ${asked.map(about).join(", ")}`
+    : left.length
+    ? `Who takes over from ${one ? "this deal owner" : "these deal owners"}, who left? Write "left, " and who takes over${inOrder}. ${asked.map(about).join(", ")}`
+    : `Who are ${clientId}'s reps? ${r.found ? "Greenware found no deal owner to ask about" : "Their list is empty here, and doesn't say who owns the deals"}. Write each as an owner ID = a name, a work email, active, with " | " between them`;
+  const held = `what ${one ? "this owner has" : `these ${asked.length} owners have`} is held for review, with the reason on each row`;
+  const gets = r.found ? r.found.owners.length - asked.length : r.reps.length;
   return {
-    id: REPS_DECISION, question, recommended: matched ? MATCHES : HOLD,
+    id: REPS_DECISION, question,
+    ...(matched || usable ? { recommended: matched ? MATCHES : USE_LIST } : {}),
     options: [
-      ...(matched ? [{ id: MATCHES, action: "approve", what: `Use the names and emails Clay has for ${matched === open.length ? "them" : `${matched} of them, and hold what the others own for review`}` }] : []),
-      { id: HOLD, action: "approve", what: "Hold what they own for review, with the reason on each row" },
-      { id: USE_LIST, action: "approve", what: "Use the client's rep list as it stands at approval" },
+      ...(matched ? [{ id: MATCHES, action: "approve", what: `Use the names and emails Clay has for ${matched === asked.length ? "them" : `${matched} of them, and hold what the others own for review`}` }] : []),
+      usable
+        ? { id: USE_LIST, action: "approve", what: `Use the client's rep list as it is: ${listed(gets, "deal owner")} on it, and ${held}` }
+        : { id: HOLD_ALL, action: "approve", what: "Hand nothing to anyone: every account is held for review, with the reason on each row" },
+      ...(usable ? [] : [{ id: FILL_IN, action: "wait", what: "Fill in the client's rep list, and the play uses it" }]),
     ],
     owners: asked.map((o) => o.ownerId),
     ...(matched ? { matches: proposalsHash(r) } : {}),
   };
 }
 
+/** A plan's decisions with this one about the reps, or without any: in the place it had, else last, so every other question keeps its number. */
+export function withRepsDecision(decisions: unknown, decision: Record<string, unknown> | null): unknown[] {
+  const all: unknown[] = Array.isArray(decisions) ? decisions : [];
+  const ours = (d: unknown) => (d as { id?: unknown } | null)?.id === REPS_DECISION;
+  const at = all.findIndex(ours);
+  const others = all.filter((d) => !ours(d));
+  return decision ? others.toSpliced(at < 0 ? others.length : all.slice(0, at).filter((d) => !ours(d)).length, 0, decision) : others;
+}
+
+/** The question as it stands in the play, and as the client's list has it now; `now` is undefined when the list can't be read. */
+export function repsQuestion(f: Factory, play: PlayState): { was: Record<string, unknown> | null; now?: Record<string, unknown> | null } | null {
+  if (!usesReps(f, play)) return null;
+  const all = rawPrereqs(playDir(f, play))?.decisions;
+  const was = (Array.isArray(all) ? all : []).find((d) => (d as { id?: unknown } | null)?.id === REPS_DECISION) as Record<string, unknown> | undefined ?? null;
+  const list = readable(f, play.client);
+  return typeof list === "string" ? { was } : { was, now: repsDecision(play.client, list, Array.isArray(was?.owners) ? was.owners.map(String) : []) };
+}
+
+/** What an approval of this play's Gate A rests on in the client's list: who gets whose work, and the question about the rest. Null for a play that hands nothing to a rep. */
+export function repsBasis(f: Factory, play: PlayState): string | null {
+  const q = repsQuestion(f, play);
+  if (!q) return null;
+  const list = readable(f, play.client);
+  return sha256([canonical([typeof list === "string" ? list : currentRepsHash(list), q.was])]);
+}
+
+/** A bound file without what the engine wrote in it about the reps, to tell whether anything else in it changed. */
+export function withoutReps(file: string, text: string): string {
+  if (file === "plan.md") return text.replace(SECTION, "");
+  if (file !== "prereqs.json") return text;
+  try {
+    const raw = JSON.parse(text) as { decisions?: unknown };
+    const others = withRepsDecision(raw.decisions, null);
+    return Array.isArray(raw.decisions) && others.length < raw.decisions.length ? canonical({ ...raw, decisions: others.length ? others : undefined }) : canonical(raw.decisions && !others.length ? { ...raw, decisions: undefined } : raw);
+  } catch {
+    return text;
+  }
+}
+
 /**
  * Once Plan has passed: read who owns the client's deals (free), and put the owners nobody has identified to the person,
- * as one decision in prereqs.json. A play that hands nothing to a rep, or meets only listed owners, gets none.
+ * as one decision in prereqs.json. A play that hands nothing to a rep, or meets only listed owners, gets none. While
+ * the play waits at Gate A the question follows the list (reps-question.ts).
  */
 export async function askForReps(f: Factory, play: PlayState): Promise<void> {
   const dir = playDir(f, play);
   const raw = rawPrereqs(dir);
   if (!raw) return;
-  const others = (Array.isArray(raw.decisions) ? raw.decisions : []).filter((d) => (d as { id?: unknown } | null)?.id !== REPS_DECISION);
   let decision: Record<string, unknown> | null = null;
   if (usesReps(f, play)) {
     const was = loadReps(f, play.client).found;
@@ -276,8 +340,7 @@ export async function askForReps(f: Factory, play: PlayState): Promise<void> {
     if (problems.length) appendEvent(f, play, "note", { message: problems.join("; ") }, play.stage);
     decision = repsDecision(play.client, loadReps(f, play.client));
   }
-  // First, because without an answer nothing may be handed off.
-  const decisions = decision ? [decision, ...others] : others;
+  const decisions = withRepsDecision(withRepsDecision(raw.decisions, null), decision);
   if (canonical(decisions) !== canonical(raw.decisions ?? [])) writeArtifact(dir, "prereqs.json", { ...raw, decisions });
 }
 
@@ -293,10 +356,10 @@ interface Asked { name: string; owners: string[]; matches?: string }
 /** The rep question as the person is asked it: its number at the gate, and the owners it names, in order. */
 function askedAbout(dir: string): Asked | null {
   const all = rawPrereqs(dir)?.decisions;
-  const at = Array.isArray(all) ? all.findIndex((d) => (d as { id?: unknown } | null)?.id === REPS_DECISION) : -1;
-  if (at < 0) return null;
-  const d = (all as { owners?: unknown; matches?: unknown }[])[at]!;
-  return { name: String(at + 1), owners: Array.isArray(d.owners) ? d.owners.map(String) : [], ...(typeof d.matches === "string" ? { matches: d.matches } : {}) };
+  const d = (Array.isArray(all) ? all : []).find((x) => (x as { id?: unknown } | null)?.id === REPS_DECISION) as { owners?: unknown; matches?: unknown } | undefined;
+  const name = d && gateDecisions(dir, "workflow").find((x) => x.id === REPS_DECISION)?.name;
+  if (!d || !name) return null;
+  return { name, owners: Array.isArray(d.owners) ? d.owners.map(String) : [], ...(typeof d.matches === "string" ? { matches: d.matches } : {}) };
 }
 
 /** A person's answer as reps: one per owner, in the order asked or each starting with its owner ID. */
@@ -317,6 +380,13 @@ export function readRepAnswer(owners: readonly string[], answer: string): RepSai
   return said.map((x, i) => readRep(x.id ?? owners[i]!, x.text));
 }
 
+/** An answer Greenware offers when the list is another way than now: it is said to be that, and never read as somebody's name. */
+function notOffered({ client: clientId, id }: PlayRef, asked: Asked, answer: string): void {
+  const said = bareId(answer);
+  if (said === bareId(USE_LIST)) throw new FactoryError(`Nothing was approved: ${clientId}'s rep list hands work to nobody yet. Fill it in with gw client reps ${clientId}, or answer question ${asked.name} with who they are. To approve a play that hands nothing to anyone: "${asked.name}: ${HOLD_ALL}".`);
+  if ([HOLD_ALL, MATCHES, FILL_IN].some((x) => bareId(x) === said)) throw new FactoryError(`Nothing was approved: question ${asked.name} doesn't offer "${oneLine(answer)}" now, because ${clientId}'s rep list changed. gw show ${clientId}/${id} shows what it offers.`);
+}
+
 /** The answer that saves these reps as they are read, for a question about these owners. */
 const inFull = (owners: readonly string[], said: readonly RepSaid[]): string => said.map((x) => (owners.length === 1 ? "" : `${x.ownerId} = `) + repWords(x)).join(" | ");
 
@@ -331,6 +401,7 @@ export function repsReadBack(f: Factory, ref: PlayRef, read: { answers: Readonly
   const asked = askedAbout(playDir(f, ref));
   const answer = asked && !read.picked.has(asked.name) ? read.answers.get(asked.name) : undefined;
   if (!asked || answer === undefined) return null;
+  notOffered(ref, asked, answer);
   const said = readRepAnswer(asked.owners, answer);
   return { name: asked.name, answer, reads: readsAs(said), inFull: inFull(asked.owners, said) };
 }
@@ -361,6 +432,7 @@ export function repsRuling(f: Factory, ref: PlayState, read: { answers: Readonly
   const known = typeof list === "string" ? [] : [...list.reps, ...proposedReps(list)];
   const answer = asked ? read.answers.get(asked.name) : undefined;
   const pick = asked ? read.picked.get(asked.name) : undefined;
+  if (asked && answer !== undefined && !pick) notOffered(ref, asked, answer);
   const own = asked && answer !== undefined && !pick ? readRepAnswer(asked.owners, answer) : [];
   const personal = (text: string) => (asked && /\S@\S/.test(text)) || [...own, ...known].some((x) => (x.name && namesPerson(text, x.name)) || (x.email && holdsAddress(text, x.email)));
 
@@ -434,13 +506,9 @@ export function nothingHandedOff(f: Factory, play: PlayState): { key: string; te
   const out: { key: string; text: string }[] = [];
   const r = routesToReps(dir) ? readable(f, play.client) : null;
   if (typeof r === "string") out.push({ key: NO_REPS, text: `${NOTHING_HANDED_OFF}: ${r}` });
-  else if (r) {
-    const gets = (id: string) => { const rep = repOf(r.reps, id); return !!rep && "to" in handsTo(r.reps, rep); };
-    const owners = r.found?.owners.length ? r.found.owners.map((o) => o.ownerId) : r.reps.map((x) => x.ownerId);
-    if (!owners.some(gets)) {
-      const asked = askedAbout(dir);
-      out.push({ key: NO_REPS, text: `${NOTHING_HANDED_OFF}: no deal owner of ${play.client} has a confirmed rep. ${asked ? `Answer question ${asked.name}, or fill` : "Fill"} in the list: gw client reps ${play.client}` });
-    }
+  else if (r && !handsOut(r)) {
+    const asked = askedAbout(dir);
+    out.push({ key: NO_REPS, text: `${NOTHING_HANDED_OFF}: no deal owner of ${play.client} has a confirmed rep. ${asked ? `Answer question ${asked.name}, or fill` : "Fill"} in the list: gw client reps ${play.client}${asked ? `. To approve a play that hands nothing to anyone, answer "${asked.name}: ${HOLD_ALL}"` : ""}` });
   }
   const open = new Set(personTodos(f, play).filter((x) => !x.done && !x.engine).map((x) => x.key));
   for (const x of openTodos(rawPrereqs(dir))) {
@@ -451,6 +519,12 @@ export function nothingHandedOff(f: Factory, play: PlayState): { key: string; te
   }
   return out;
 }
+
+/** Everyone who left with somebody active to take over, and what Clay's deals say they own. */
+const leftTo = (r: RepsRecord) => r.reps.flatMap((rep) => {
+  const h = handsTo(r.reps, rep);
+  return "to" in h && h.to !== rep ? [{ rep, to: h.to, has: dealsOf(r.found?.owners.find((o) => ownerKey(o.ownerId) === ownerKey(rep.ownerId))) }] : [];
+});
 
 /** What Gate A says about the client's reps under that: who Clay thinks the unknown owners are, and whose accounts nobody gets. Shown, never written to the play. */
 export function repsGateLines(f: Factory, play: PlayState): string[] {
@@ -463,8 +537,11 @@ export function repsGateLines(f: Factory, play: PlayState): string[] {
   return [
     ...(unread === null ? [] : [`Greenware couldn't read who owns ${play.client}'s deals while planning (${unread || "Clay gave no answer"}), so an owner who isn't on the rep list wasn't asked about, and what they own would be held. Read them again: gw client reps ${play.client} --refresh`]),
     ...unknown.filter((o) => o.name && o.email).map((o) => `Clay says owner ${proposalLine(o)} (${dealsOf(o)}); nobody has confirmed it. A yes saves them as active`),
+    ...[namelessLine(r)].filter((x) => x !== null),
+    ...unknown.flatMap((o) => { const c = partlySaid(o); return c ? [`Clay says owner ${o.ownerId} is ${c.says}, and gives no ${c.name ? "work email" : "name"}; nobody has confirmed it`] : []; }),
     ...doubts.map(({ o, all }) => `Clay ${all.length > 1 ? `names ${all.length} people for owner ${o.ownerId}` : `has who owns ${o.ownerId} as not active`}: ${candidatesLine(all)}. What they own is held until you say who it is`),
     ...changedReps(r).map(({ rep, now }) => `The rep list says ${rep.ownerId} is ${repLine(r.reps, rep)}, and Clay now says ${candidatesLine(now)}. ${untilChosen(r.reps, rep)}: gw client reps ${play.client}`),
+    ...leftTo(r).map(({ rep, to, has }) => `${repName(rep)} left, so every account they own goes to ${repName(to)} (${has} there), before any split or other rule of the plan. To change it: gw client reps ${play.client}`),
     ...heldReps(r.reps).map((x) => `Held: ${x.why}. Say who takes over: gw client reps ${play.client}`),
   ];
 }
@@ -786,6 +863,12 @@ export function announceReps(f: Factory, clientId: string, from?: string): Affec
         return [{ play: ref, state: "building", sendsToEarlier: false, says: `${ref} is being built now, and may already hold the earlier list. Gate B says which one it has`, command: null }];
       }
       note(". This play will be built with the new one");
+      if (play.stage === "gate_a" && play.status === "gate") {
+        const asks = followReps(f, play);
+        const left = askedAbout(playDir(f, play));
+        const now = !left ? "It asks nothing more about the reps" : asks ? `Question ${left.name} now asks about ${left.owners.length ? listed(left.owners.length, "deal owner") : "the reps"}` : `Question ${left.name} is still open`;
+        return [{ play: ref, state: "waiting", sendsToEarlier: false, says: `${ref} waits at Gate A and will be built with the new one. ${now}. To see it and approve`, command: `gw show ${ref}` }];
+      }
       return [{ play: ref, state: "waiting", sendsToEarlier: false, says: `${ref} ${play.status === "stopped" ? "is stopped. If it goes on, it will" : "will"} be built with the new one`, command: null }];
     }
     const built = snapshotOf(f, play)?.repsHash;

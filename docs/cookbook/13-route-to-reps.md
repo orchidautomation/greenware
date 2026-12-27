@@ -32,6 +32,7 @@ OWNER ID            NAME  WORK EMAIL  NOW   DEALS                     CONFIRMED
 
 Deals read 2026-12-25. 41 have no owner: a play holds those, with that reason.
 ! Clay's users couldn't be read, so no name or email is proposed.
+Clay gave no name for 2 deal owners: the deals it holds have only the owner's ID, and it couldn't say whether one of its users is linked to those IDs. The CRM has the names, but Clay reads them only in a workflow step, and running one isn't free, so Greenware asks you.
 
 For someone who left, write "left, " and who takes over.
 next: gw client reps acme --rep '005SIM000000106AAA = <name, work email, active>'
@@ -45,7 +46,7 @@ gw client reps acme --rep '005SIM000000106AAA = Riley Novak, riley@acme.example,
 
 Write it in full like this and it is saved. Anything shorter or less clear is shown back as what it would mean (`Riley Novak still works there and gets the work, at riley@acme.example (owner 005SIM000000106AAA)`), with the command that saves exactly that. So a note such as "Sam Idris (left)" never becomes an active rep.
 
-Where the deals hold their owner's name and email, or Clay's own users are linked to the CRM's, it also fills in names and emails for you to check, and prints the command that saves them. If they name different people for one owner, it shows each with the deals that say so and picks nobody. Nobody receives anything until a person has confirmed them.
+Where the deals hold their owner's name and email, or Clay's own users are linked to the CRM's, it also fills in names and emails for you to check, and prints the command that saves them. If they name different people for one owner, it shows each with the deals that say so and picks nobody. A name without an email, or the other way round, is shown as `no: from Clay`: it helps you to say who it is, and is never taken as confirmed. Nobody receives anything until a person has confirmed them.
 
 | The record's owner | What happens |
 |---|---|
@@ -61,23 +62,56 @@ A workflow that uses no CRM, such as one that only posts to Slack, can't ask. It
 
 ### If you skip it, Gate A asks
 
-A play that meets an owner who isn't on the list asks once at Gate A, before anything else:
+A play that hands work to reps asks at Gate A about every owner who isn't on the list, each with their won and open deals:
 
 ```text
-Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme
+1. Who are these deal owners? Write a name, a work email and "active", or "left" and who takes over, in this order with " | " between them. 005SIM000000106AAA (26 won, 15 open), 005SIM000000103AAA (17 won, 8 open)
 ```
 
-Answer in the approval. It is saved for this play and the next ones:
+When the list hands work to nobody yet, the gate starts with that, and with the two ways forward:
+
+```text
+Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme. To approve a play that hands nothing to anyone, answer "1: hold-their-accounts"
+```
+
+There is no recommendation then, so `all as recommended` doesn't approve it. The command `gw show` prints has `<your ruling>` where your answer goes, and is refused as it stands. Greenware never picks a person, and holds everything only when you say so.
+
+To say who they are, answer in the approval. It is saved for this play and the next ones:
 
 ```bash
-gw approve acme/reps-01 --gate A --comment '1: Riley Novak, riley@acme.example, active'
+gw approve acme/reps-01 --gate A --comment '1: Riley Novak, riley@acme.example, active | left, Riley Novak takes over'
 ```
 
 The answer is shown back to you first, as Greenware reads it, with the command to run if it is right. The names and addresses go on the client's list only: the approval records that the list is used.
 
 Change a rep after a play is built, and the play tells you. If someone in the draft has left, or their name or address was corrected, it has to go back to Build before it can be published.
 
-With several owners, answer in the order asked with ` | ` between them, or start each with its ID: `005SIM000000103AAA = left, Riley Novak takes over`. It asks about five owners at a time, those with the most deals first. The rest stay held until the list has them. Answer `as recommended` to hold what they own for now; the next play asks again.
+With several owners, answer in the order asked with ` | ` between them, or start each with its ID: `005SIM000000103AAA = left, Riley Novak takes over`.
+
+The question follows the list while the play waits. Fill in the list with `gw client reps acme`, and look at the gate again:
+
+| The list now | What Gate A asks |
+|---|---|
+| Every owner is on it, and somebody gets work | Nothing. The play uses the list |
+| Some owners are on it | Only about the others. `as recommended` uses the list, and holds what the others own |
+| Clay names somebody who isn't confirmed | About them. `as recommended` puts the names it shows on the list: check them first |
+| It hands work to nobody | About everyone, without a recommendation |
+
+A command you copied before the list changed is refused once. The refusal shows what the gate asks now, with a new command:
+
+```text
+gw: Gate A changed since you reviewed it. acme's rep list changed, and with it what Gate A asks about their reps or who gets the work. Review it again with gw show acme/reps-01, then approve with the hash it prints (…). Nothing was approved.
+```
+
+What you typed with it is repeated there, so you don't lose an answer to another question. The other questions keep their numbers.
+
+When the list sends the accounts of someone who left to one person, Gate A says that too, because it goes ahead of a split or any other rule in the plan:
+
+```text
+owner 005SIM000000103AAA left, so every account they own goes to Riley Novak (17 won and 8 open deals there), before any split or other rule of the plan. To change it: gw client reps acme
+```
+
+To have those accounts split like the ones nobody owns, change the list or the plan before you approve.
 
 The names and emails go to the client's list and nowhere else. The approval on record says only `1: use-the-list`.
 

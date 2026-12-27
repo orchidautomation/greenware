@@ -7,6 +7,7 @@ import { currentReading } from "../core/reading.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { saysNoPastResults } from "../core/no-data.ts";
+import { followReps } from "../core/reps-question.ts";
 import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, pendingRulings, ReadingConfirmed, type HeldWords, holdRulings, holdWords, joinWords, openDecisions, tryReview, WordsRefused } from "../core/gates.ts";
 import { classifyReply, isBareAcknowledgement, linesOf, oneLine, rejectNumberedBlank, rejectPlaceholder, WHAT_IS_WRONG, WordsError } from "../core/reasons.ts";
 import { approvalSteps, takeStep } from "../core/approval-steps.ts";
@@ -492,7 +493,9 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
   // A refusal must be readable: the pane closes when this returns.
   let refused = false;
   try {
-    for (const play of plays) {
+    for (const waiting of plays) {
+      // Before anything of it is read: the question about the client's reps follows their list.
+      const play = followReps(f, waiting) ? loadPlay(f, waiting) : waiting;
       const gate = stageDef(play.stage).gate!;
       const leave = (why = "") => say(`${why}Nothing was decided: ${refString(play)} stays at Gate ${gate}.`, dim);
       const dir = playDir(f, play);
@@ -555,6 +558,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         }
         if (files === null || reviewedHash(f, play, gate) !== files) {
           say(`${refString(play)} changed while this popup was open, so nothing was decided. Open the gates popup again to review what is there now.`, red);
+          if (d.comment) say(`Your words: "${oneLine(d.comment)}"`, dim);
           refused = true;
           return;
         }

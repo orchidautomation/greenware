@@ -579,7 +579,7 @@ You vouch that nothing in it sends or changes anything, as it is set up now. Cla
 gw client reps <id> [--refresh] [--accept --expect <hash>] [--rep "<owner-id> = ..."]... [--json]
 ```
 
-The client's sales reps: CRM owner ID, name, work email, whether they left and who takes over. Every play that hands work to a rep uses this one list, and [Gate A asks](/cookbook/route-to-reps#if-you-skip-it-gate-a-asks) about an owner who isn't on it.
+The client's sales reps: CRM owner ID, name, work email, whether they left and who takes over. Every play that hands work to a rep uses this one list, and [Gate A asks](/cookbook/route-to-reps#if-you-skip-it-gate-a-asks) about every owner who isn't on it. The question follows the list: save a change while a play waits at Gate A, and it asks only about those still missing.
 
 The first run reads who owns the client's won and open deals, and who they are: from the deals' own owner name and email fields, and from Clay's users who are linked to the CRM's. A field that may be about somebody else, such as `Previous Owner Name` or `Account Owner Email`, isn't read. The reads are free and change nothing. `--refresh` reads them again.
 
@@ -604,7 +604,7 @@ OWNER ID            NAME         WORK EMAIL          NOW                 DEALS  
 005SIM000000103AAA                                   left → Riley Novak  17 won and 8 open deals   pat, 2026-12-25
 ```
 
-`NOW` is `active`, `left → <who takes over>`, or `held`: nobody receives what that owner has. An owner nobody has confirmed is always held. A stage agent can't save to the list.
+`NOW` is `active`, `left → <who takes over>`, or `held`: nobody receives what that owner has. An owner nobody has confirmed is always held. `no: from Clay` marks one for whom Clay has only a name or only an email. When it has neither, a line below the table says why. A stage agent can't save to the list.
 
 When the deals, or the deals and Clay's users, name different people for one owner, Greenware proposes nobody. It shows each one with the deals that say so, and what that owner has stays held until you choose with `--rep`:
 
@@ -620,6 +620,7 @@ After a save, the command lists every play the new list means something for:
 Plays that hand work to these reps:
 - acme/lookalikes is published, and still sends to the earlier rep. On the new list, what owner 005SIM000000001AAA has goes to Pat Osei instead of Riley Novak. acme/lookalikes keeps sending until you unpublish it in Clay. To use the new list, this starts a new play, which builds a second workflow, uses credits and needs both approvals: gw idea acme "change acme/lookalikes: use the current rep list"
 - acme/winbacks will be built with the new one
+- acme/reps-01 waits at Gate A and will be built with the new one. It asks nothing more about the reps. To see it and approve: gw show acme/reps-01
 ```
 
 The list is `clients/<id>/reps/`, signed and kept out of git. `--json`: `{command, client, saved, problems, settled, plays, reps, changed, unconfirmed, dealsReadAt, dealsWithoutOwner}`. Each entry of `reps` has `receives` (the owner ID that gets their work, or null) and `held` (why nobody does, or null). Each entry of `plays` has `play`, `state` (`published`, `unknown` when Publish hasn't shown whether it went through, `built`, `building` or `waiting`), `sendsToEarlier`, `says` and `command`. `changed` lists the confirmed reps Clay now calls someone else, and `says` on an entry of `unconfirmed` is everything Clay says of that owner.

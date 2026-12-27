@@ -78,6 +78,7 @@ import { hasFactorySecret, secretHelp, signRecord, verifyRecord } from "./integr
 import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
+import { NEEDS_RULING_SAYS, REVIEW_SAYS } from "./reps-question.ts";
 import { asidePrompt, decisionErrors, decisionsFile, gateDecisions, PLANNER_FILE, plannerWrote, putAside, putBackDecisions, renderDecisions } from "./gate-decisions.ts";
 import { beforeRun } from "./kept-out.ts";
 import { askForReps, keepRepsOut, leadPlan, repsMissing, repsPlanErrors, repsPrompt, repsUnread, takeOffNeeded } from "./play-reps.ts";
@@ -629,8 +630,8 @@ function openGate(f: Factory, moved: PlayState): PlayState {
       : blocked.length
       ? `Gate A: ${blocked.length} blocked requirement${blocked.length === 1 ? "" : "s"} (${blocked.map((r) => r.key).join(", ")}): approve with --comment "<rulings>" or reject${summary}`
       : ruling
-        ? `Gate A: the planner needs a ruling (needs-ruling.md): approve with --comment "<rulings>" or reject${summary}`
-        : `Gate A: review spec, contract and plan, then approve or reject${summary}`;
+        ? `Gate A: ${NEEDS_RULING_SAYS}${summary}`
+        : `Gate A: ${REVIEW_SAYS}${summary}`;
     const gold = keptReason ? [] : missingGold(f, moved);
     const warning = gateCreditWarning(f, moved, "A");
     const prereqs = loadPrereqs(dir);
