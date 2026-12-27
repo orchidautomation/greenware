@@ -1119,7 +1119,14 @@ It stopped at "Rank": all 3 real records that were run failed there (no owner). 
 has not passed since.
 ```
 
-A record that has not passed since is the one to look at. `All 3 of them passed in a later run` means none is left.
+`Passed in a later run` means that a run which finished later completed the step the record had failed at. When the later run took another way, the line says so instead, because that shows nothing of the step:
+
+```txt
+It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner). In a later run it didn't
+reach "Rank".
+```
+
+A record that has not passed since, or didn't reach the step, is still an open problem: look at it before you publish.
 
 An error that looks like it holds a key or a password is neither saved nor shown, and control characters in an error are taken out.
 

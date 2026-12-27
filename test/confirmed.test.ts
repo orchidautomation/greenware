@@ -23,7 +23,7 @@ import { gateBReport, gateInShort, gateReviewLines, gateSummary } from "../src/c
 import type { PlayState, Verification } from "../src/core/schemas.ts";
 import { personRowFiles } from "../src/core/test-rows.ts";
 import { stepTestRefusal } from "../src/core/trigger-plan.ts";
-import { confirmGuide, reportHash, restsOn, testRunsOf, verifyRunEvidence, verifySources, whereStopped } from "../src/core/verify-evidence.ts";
+import { confirmGuide, endOf, reportHash, restsOn, testRunsOf, verifyRunEvidence, verifySources, whereStopped } from "../src/core/verify-evidence.ts";
 import { maestroMessage } from "../src/herdr/maestro.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
@@ -68,9 +68,10 @@ async function answering<T>(change: (args: readonly string[], r: Answer) => Answ
  * `csv`: the rows are three invented companies in a file the agent uploads. `copied`: Clay lists the rows as copies of a run.
  * `failed`: the runs that end failed at "Rank", with this error, by place; `extra` adds a first run of row 1 that the
  * report leaves out, and `unreadable` makes that one's read fail. `again`: every row is run a second time, and the report
- * cites that run alone; `failedAgain` are the rows that fail then too.
+ * cites that run alone; `failedAgain` are the rows that fail then too. `rank`: what that second run, which finishes, says
+ * of "Rank" for each row: it was skipped, it failed all the same, or (`unlisted`) Clay lists no step at all.
  */
-async function verified(o: { first?: string; ranked?: boolean; checks: Check[]; citeRuns?: boolean; made?: boolean; csv?: boolean; copied?: boolean; failed?: number[]; error?: string; extra?: boolean; unreadable?: boolean; again?: boolean; failedAgain?: number[]; then?: (dir: string, f: TempFactory["f"], ref: PlayRef) => void }) {
+async function verified(o: { first?: string; ranked?: boolean; checks: Check[]; citeRuns?: boolean; made?: boolean; csv?: boolean; copied?: boolean; failed?: number[]; error?: string; extra?: boolean; unreadable?: boolean; again?: boolean; failedAgain?: number[]; rank?: readonly ("skipped" | "failed" | "unlisted" | undefined)[]; then?: (dir: string, f: TempFactory["f"], ref: PlayRef) => void }) {
   const t = tempFactory();
   temps.push(t);
   const { f } = t;
@@ -107,9 +108,11 @@ async function verified(o: { first?: string; ranked?: boolean; checks: Check[]; 
     ran(row));
   // Clay's answers, changed on the way: the simulator fails a step for every row or none, and copies no row of a run.
   const failing = new Set((o.failed ?? []).map((i) => runs[i]!.runId));
+  const ranked = new Map<string, "skipped" | "failed" | "unlisted">();
   if (o.again) {
     const second = real.flatMap(ran);
     for (const i of o.failedAgain ?? []) failing.add(second[i]!.runId);
+    for (const [i, how] of (o.rank ?? []).entries()) if (how) ranked.set(second[i]!.runId, how);
     runs.splice(0, runs.length, ...second);
   }
   const [skipped] = o.extra ? runs.splice(0, 1, ...ran(real[0]!)) : [];
@@ -120,6 +123,13 @@ async function verified(o: { first?: string; ranked?: boolean; checks: Check[]; 
       const json = JSON.parse(r.stdout);
       Object.assign(json, { status: "failed", error: o.error ?? "no owner" });
       for (const n of json.nodes ?? []) if (n.nodeId === rank) Object.assign(n, { status: "failed", errors: [o.error ?? "no owner"] });
+      return { ...r, stdout: JSON.stringify(json) };
+    }
+    const how = command === "workflows runs get" ? ranked.get(args[3]!) : undefined;
+    if (how) {
+      const json = JSON.parse(r.stdout);
+      if (how === "unlisted") json.nodes = [];
+      for (const n of json.nodes ?? []) if (n.nodeId === rank) n.status = how;
       return { ...r, stdout: JSON.stringify(json) };
     }
     if (command === "workflows test-data list" && o.copied) {
@@ -363,10 +373,32 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
     expect(gateInShort(part.f, atGateB(part), "B").warnings).toContain("3 of 3 real records failed in testing, and 1 has not passed since");
   }, 60_000);
 
+  test("a later run that finished without completing the step the record failed at is no pass", async () => {
+    const STOPPED = 'It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner).';
+    const now = async (rank: "skipped" | "failed" | "unlisted") => {
+      const v = await verified({ failed: [0], again: true, rank: [rank], checks: [{ status: "unverified" }] });
+      expect(v.errors).toBe("");
+      // Still open: no short form says it passed, and publishing asks for the person's reason.
+      expect(gateInShort(v.f, atGateB(v), "B").warnings).toContain("1 of 3 real records failed in testing");
+      expect(gateBCoverage(v.f, v.play).requiresAcceptance).toBe(true);
+      return confirmedOpening(v.f, v.play)[1];
+    };
+    expect(await now("skipped")).toBe(`${STOPPED} In a later run it didn't reach "Rank".`);
+    expect(await now("failed")).toBe(STOPPED);
+    expect(await now("unlisted")).toBe(STOPPED);
+
+    const all = await verified({ failed: [0, 1, 2], again: true, rank: ["skipped", "skipped", "skipped"], checks: reached });
+    expect(confirmedOpening(all.f, all.play)[1]).toEndWith('(no owner). In a later run they didn\'t reach "Rank".');
+    const some = await verified({ failed: [0, 1, 2], again: true, rank: ["skipped", "failed"], checks: reached });
+    expect(some.report.stopped).toMatchObject({ rows: 3, passedLater: 1, notReached: 1 });
+    expect(confirmedOpening(some.f, some.play)[1]).toEndWith('(no owner). 1 of them passed in a later run; 2 have not passed since: in a later run 1 of those didn\'t reach "Rank".');
+  }, 90_000);
+
   test("the popup's short warnings name failed records, unread runs, and checks nobody can vouch for", async () => {
     const short = (v: Awaited<ReturnType<typeof verified>>) => gateInShort(v.f, atGateB(v), "B").warnings;
     const v = await verified({ failed: [0], checks: reached });
     expect(short(v)).toContain("1 of 3 real records failed in testing");
+    expect(short(v)).not.toContain("nothing was confirmed on real records");
     expect(short(v).join()).not.toContain("confirmed only");
     edit(v, "verification.json", (r) => { r.runsUnread = 2; r.stopped.others = { rows: 1, of: 2 }; });
     expect(short(v)).toContain("1 of 2 other test rows failed in testing");
@@ -378,6 +410,8 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
     edit(v, "verification.json", (r) => { r.verdicts[0] = { ...r.verdicts[0], status: "passed", unread: "x" }; delete r.stopped; delete r.runsUnread; });
     expect(short(v)).toContain("1 check passed on something Greenware couldn't read");
     expect(short(v).join()).not.toContain("in testing");
+    // Three of three rest on something else than a real record, and the first of the short warnings says so.
+    expect(short(v)).toContain("nothing was confirmed on real records");
   }, 60_000);
 
   test("a quote in Clay's error stays part of the line to say word for word", async () => {
@@ -496,20 +530,48 @@ describe("a real record whose first step failed was not tested (ORCHID-782)", ()
     expect(whereStopped([end("r1", null)], 1)).toBeUndefined();
   });
 
-  test("a record passed later only when its newest run did, and a step with one that never passed is named first", () => {
-    const end = (rowId: string, step: string | null, at?: number, over: object = {}) => ({ rowId, supply: "real" as const, stop: step === null ? null : { step, first: false }, passed: step === null, ...(at === undefined ? {} : { at }), ...over });
-    expect(whereStopped([end("r1", null, 2), end("r1", "Rank", 1)], 1)).toEqual({ step: "Rank", rows: 1, of: 1, first: false, passedLater: 1 });
-    expect(whereStopped([end("r1", "Rank", 1), end("r1", null, 2), end("r1", "Rank", 3)], 1)).not.toHaveProperty("passedLater");
-    // The pass came first, at the same time or at a time nobody knows, or real Clay would have failed it.
-    expect(whereStopped([end("r1", "Rank", 2), end("r1", null, 1)], 1)).not.toHaveProperty("passedLater");
-    expect(whereStopped([end("r1", "Rank", 2), end("r1", null, 2)], 1)).not.toHaveProperty("passedLater");
-    expect(whereStopped([end("r1", "Rank"), end("r1", null, 2)], 1)).not.toHaveProperty("passedLater");
-    expect(whereStopped([end("r1", "Rank", 1), end("r1", null, 2, { passed: false })], 1)).not.toHaveProperty("passedLater");
+  /** A run that failed at the step with this id, or, with `done`, one that finished: the steps it completed, skipped and failed. */
+  const fails = (rowId: string, id: string, at?: number, over: { step?: string; first?: boolean; supply?: "real" | "file" } = {}) => ({ rowId, supply: over.supply ?? "real" as const, ...endOf({ status: "failed", nodes: [...(over.first ? [] : [{ nodeId: "start", status: "completed" }]), { nodeId: id, nodeName: over.step ?? id, status: "failed" }] }, new Set(), at) });
+  const ends = (rowId: string, at: number | undefined, steps: Record<string, string>, supply: "real" | "file" = "real", more: object = {}) => ({ rowId, supply, ...endOf({ status: "completed", nodes: Object.entries(steps).map(([nodeId, status]) => ({ nodeId, nodeName: nodeId, status, ...more })) }, new Set(), at) });
+  const ok = { Rank: "completed" };
+
+  test("a record passed later only when a finished run after its last failure completed the step, and a step with one that never did is named first", () => {
+    expect(whereStopped([ends("r1", 2, ok), fails("r1", "Rank", 1)], 1)).toEqual({ step: "Rank", rows: 1, of: 1, first: false, passedLater: 1 });
+    // It failed again, the pass came first, at the same time or at a time nobody knows, or real Clay would have failed it.
+    for (const runs of [
+      [fails("r1", "Rank", 1), ends("r1", 2, ok), fails("r1", "Rank", 3)],
+      [fails("r1", "Rank", 1), ends("r1", 2, ok), ends("r1", 3, { Rank: "failed" })],
+      [fails("r1", "Rank", 2), ends("r1", 1, ok)],
+      [fails("r1", "Rank", 2), ends("r1", 2, ok)],
+      [fails("r1", "Rank"), ends("r1", 2, ok)],
+      [fails("r1", "Rank", 1), ends("r1", undefined, ok)],
+      [fails("r1", "Rank", 1), ends("r1", 2, ok, "real", { clayWouldFail: "x" })],
+      [fails("r1", "Rank", 1), ends("r1", 2, {})],
+    ]) expect(whereStopped(runs, 1)).toEqual({ step: "Rank", rows: 1, of: 1, first: false });
     // "Rank" stopped more of them, and every one got past it since.
-    expect(whereStopped([end("r1", "Rank", 1), end("r2", "Rank", 1), end("r1", null, 2), end("r2", null, 2), end("r3", "Send", 1)], 3)).toEqual({ step: "Send", rows: 1, of: 3, first: false, failed: 3, morePassedLater: 2 });
-    expect(whereStopped([end("r1", "Rank", 1), end("m1", "Rank", 1, { supply: "file" }), end("m1", null, 2, { supply: "file" })], 1)).toMatchObject({ others: { rows: 1, of: 1, passedLater: 1 } });
-    // A first step a record got past since is no reason to send the draft back to Build.
-    expect(whereStopped([end("r1", "Find wins", 1, { stop: { step: "Find wins", first: true } }), end("r1", null, 2)], 0)).toMatchObject({ first: false, passedLater: 1 });
+    expect(whereStopped([fails("r1", "Rank", 1), fails("r2", "Rank", 1), ends("r1", 2, ok), ends("r2", 2, ok), fails("r3", "Send", 1)], 3)).toEqual({ step: "Send", rows: 1, of: 3, first: false, failed: 3, morePassedLater: 2 });
+    expect(whereStopped([fails("r1", "Rank", 1), fails("m1", "Rank", 1, { supply: "file" }), ends("m1", 2, ok, "file")], 1)).toMatchObject({ others: { rows: 1, of: 1, passedLater: 1 } });
+  });
+
+  test("a step is known by its id: another one of the same name, or another step the record failed at, stands for nothing", () => {
+    const skipped = { step: "Rank", rows: 1, of: 1, first: false, notReached: 1 };
+    expect(whereStopped([fails("r1", "Rank", 1), ends("r1", 2, { Rank: "skipped", Dropped: "completed" })], 1)).toEqual(skipped);
+    expect(whereStopped([fails("r1", "Rank", 1), ends("r1", 2, { Dropped: "completed" })], 1)).toEqual(skipped);
+    // One later run got there, another didn't.
+    expect(whereStopped([fails("r1", "Rank", 1), ends("r1", 2, ok), ends("r1", 3, { Rank: "skipped" })], 1)).toMatchObject({ passedLater: 1 });
+    expect(whereStopped([fails("r1", "n1", 1, { step: "Rank" }), ends("r1", 2, { n1: "skipped", n2: "completed" })], 1)).toEqual(skipped);
+    expect(whereStopped([fails("r1", "n1", 1, { step: "Rank" }), ends("r1", 2, { n1: "completed" }), fails("r2", "n2", 1, { step: "Rank" })], 2)).toEqual({ step: "Rank", rows: 1, of: 2, first: false, failed: 2, morePassedLater: 1 });
+    // It failed at "Rank", then at "Send", and only "Rank" completed since: "Send" is what is open.
+    expect(whereStopped([fails("r1", "Rank", 1), fails("r1", "Send", 2), ends("r1", 3, { Rank: "completed", Send: "skipped" })], 1)).toEqual({ ...skipped, step: "Send" });
+    expect(whereStopped([fails("r1", "Rank", 1), fails("r1", "Send", 2), ends("r1", 3, { Rank: "completed", Send: "completed" })], 1)).toMatchObject({ rows: 1, passedLater: 1 });
+  });
+
+  test("the draft goes back to Build for its first step unless a record completed that step since", () => {
+    const first = fails("r1", "Find wins", 1, { first: true });
+    expect(whereStopped([first, ends("r1", 2, { "Find wins": "completed" })], 0)).toMatchObject({ first: false, passedLater: 1 });
+    expect(whereStopped([first, ends("r1", 2, { "Find wins": "skipped" })], 0)).toMatchObject({ first: true, notReached: 1 });
+    // A record that ever got past it is no reason, whichever failure is named.
+    expect(whereStopped([first, fails("r1", "Rank", 2)], 0)).toMatchObject({ step: "Rank", first: false });
   });
 });
 

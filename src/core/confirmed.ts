@@ -164,14 +164,17 @@ const cut = (s: string, max: number) => {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 
-/** What became of rows that failed, once some of them passed after it; nothing to add when none did. */
-const sinceThen = (failed: number, later = 0): string[] => {
-  if (!later) return [];
+/** What later runs did for rows that failed: passed the step, or finished without reaching it. Nothing to add when they did neither. */
+const sinceThen = (failed: number, later = 0, notReached = 0, step = "that step"): string[] => {
+  if (!later && !notReached) return [];
+  if (!later) return [`In a later run ${notReached < failed ? `${notReached} of them` : failed === 1 ? "it" : "they"} didn't reach ${step}.`];
   if (later === failed) return [failed === 1 ? "It passed in a later run." : `All ${failed} of them passed in a later run.`];
-  return [`${later} of them passed in a later run; ${failed - later} ${failed - later === 1 ? "has" : "have"} not passed since.`];
+  const open = failed - later;
+  const missed = notReached ? `: in a later run ${notReached < open ? `${notReached} of those` : open === 1 ? "it" : "they"} didn't reach ${step}` : "";
+  return [`${later} of them passed in a later run; ${open} ${open === 1 ? "has" : "have"} not passed since${missed}.`];
 };
 
-/** Every row that failed passed in a later run, so none is an open problem. */
+/** Every row that failed got through the step it failed at in a later run. */
 const allPassedLater = (s: NonNullable<Confirmed["stopped"]>): boolean => (s.passedLater ?? 0) + (s.morePassedLater ?? 0) === (s.failed ?? s.rows) && (s.others?.passedLater ?? 0) === (s.others?.rows ?? 0);
 
 /** Where test rows stopped, cited by Verify or not, and how many runs nobody could read; null when every run on this draft went through. */
@@ -182,9 +185,10 @@ function stoppedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
   const rows = (n: number) => (s.kind ? `test row${n === 1 ? "" : "s"}` : `real record${n === 1 ? "" : "s"}`);
   const which = s.rows === s.of ? (s.of === 1 ? `the 1 ${rows(1)} that was run` : `all ${s.of} ${rows(s.of)} that were run`) : `${s.rows} of the ${s.of} ${rows(s.of)} that were run`;
   const more = (s.failed ?? s.rows) - s.rows;
+  const step = s.step ? `"${oneLine(s.step)}"` : undefined;
   const parts = [
-    `It stopped at ${s.step ? `"${oneLine(s.step)}"` : "a step Clay didn't name"}${s.first ? ", the first step" : ""}: ${which} failed there${s.error ? ` (${cut(errorShown(s.error), 200)})` : ""}.`,
-    ...sinceThen(s.rows, s.passedLater),
+    `It stopped at ${step ?? "a step Clay didn't name"}${s.first ? ", the first step" : ""}: ${which} failed there${s.error ? ` (${cut(errorShown(s.error), 200)})` : ""}.`,
+    ...sinceThen(s.rows, s.passedLater, s.notReached, step),
     ...(more ? [`${more} more failed at other steps.`, ...sinceThen(more, s.morePassedLater)] : []),
     ...(s.others ? [`${s.others.rows} of the ${s.others.of} other test rows that were run failed too.`, ...sinceThen(s.others.rows, s.others.passedLater)] : []),
   ];
@@ -206,7 +210,7 @@ export function confirmedOpening(f: Factory, play: PlayState): string[] {
   return [confirmedLine(c), ...(warning ? [warning] : [])];
 }
 
-/** The same warning, and the checks nobody can vouch for, in the few words the popup has room for beside its prompt. */
+/** The same warning, that nothing was confirmed on real records, and the checks nobody can vouch for, in the few words the popup has room for beside its prompt. */
 export function confirmedInShort(c: Confirmed): string[] {
   const s = c.stopped;
   const failed = (n: number, of: number, what: string, later = 0) => {
@@ -215,6 +219,7 @@ export function confirmedInShort(c: Confirmed): string[] {
   };
   const weak = (proof: Weakest, words: string) => (c.by[proof].length ? [`${checks(c.by[proof].length)} ${words}`] : []);
   return [
+    ...(c.by.records.length ? [] : ["nothing was confirmed on real records"]),
     ...(s ? [failed(s.failed ?? s.rows, s.of, s.kind ? "test row" : "real record", (s.passedLater ?? 0) + (s.morePassedLater ?? 0))] : []),
     ...(s?.others ? [failed(s.others.rows, s.others.of, "other test row", s.others.passedLater)] : []),
     ...(c.runsUnread ? [`${c.runsUnread} test run${c.runsUnread === 1 ? "" : "s"} couldn't be read`] : []),
