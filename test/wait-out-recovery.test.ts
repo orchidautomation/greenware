@@ -290,7 +290,8 @@ test("a play listed as ready or as cut off that another gw ran into a wait meanw
 test.each(["run", "resume"])("gw %s goes through its list one by one, and leaves a play that came to wait since the list was made", (command) => {
   t = tempFactory();
   const refs = [newPlay("p1"), newPlay("p2")];
-  for (const ref of refs) dead(ref);
+  // gw run lists what is ready, gw resume what was cut off.
+  if (command === "resume") for (const ref of refs) dead(ref);
   // While the first one's stage runs, another gw has the other play fail on something that passes with time.
   const meanwhile = join(t.f.root, "meanwhile.ts");
   writeFileSync(meanwhile, `import { loadFactory } from "${SRC}/core/factory.ts";
