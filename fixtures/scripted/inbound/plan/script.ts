@@ -1,4 +1,4 @@
-// The sample's plan, with what a person still owes as today's rules ask: due before go-live, and the two ids as settings.
+// The sample's plan, with what a person still owes as today's rules ask: due before go-live, the two ids as settings, and nothing to give back for the rest.
 import { writeFileSync } from "node:fs";
 import { citeAnswersInPlan } from "../../cite-answers.ts";
 import { change, fromSample, sampleText } from "../sample.ts";
@@ -43,7 +43,7 @@ const row = (id: string, asserts: string[], email: string, expect: string, holds
 writeFileSync("prereqs.json", JSON.stringify({
   ...prereqs,
   // Test rows are Greenware's to write.
-  external: prereqs.external.filter((x) => x.key !== "test.submissions").map((x) => ({ ...x, ...(x.neededBy === "build" ? { neededBy: "launch" } : {}), ...settings[x.key] })),
+  external: prereqs.external.filter((x) => x.key !== "test.submissions").map((x) => ({ ...x, ...(x.neededBy === "build" ? { neededBy: "launch" } : {}), ...(settings[x.key] ?? { brings: "nothing" }) })),
   testCases: [
     row("no-email", ["A3"], "", "goes to the fallback owner"),
     row("unknown-domain", ["A2", "A3", "A6"], "dana@unknown.example", "goes to the fallback owner"),

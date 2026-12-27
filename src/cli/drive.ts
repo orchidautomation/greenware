@@ -88,7 +88,7 @@ export function landing(f: Factory, l: Landing): Result {
   return {
     code: damage ? 3 : playExitCode(f, play, run),
     text: l.text ? l.text(play, next) : [playLine(play), ...(play.status === "running" ? runLines(play, run) : []), ...nextLines(f, play, next)],
-    json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, ...l.extra, ...(damage ? { damaged: damage.problem } : {}), next },
+    json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, ...l.extra, ...(damage ? { damaged: damage.problem } : {}), next: showFirst(next) },
   };
 }
 

@@ -38,7 +38,7 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/^Gate B: nothing was approved, because it changed since the review last shown/, "gate-b-nothing-was-approved-because-it-changed-since-the-review-last-shown"],
   [/^Gate B: nothing was approved, because (?:.*changed after Audit passed|audit\.json asks for changes|Greenware has no record of audit\.json|[a-z., ]+ (?:(?:is|are) missing|can't be read)\b)|changed after Audit ran, so a ruling now/, "gate-b-nothing-was-approved-because-the-audit-changed-or-asks-for-changes-nobody-ruled-on"],
   [/build\.json (?:is missing|can't be read), and only Build writes it/, "buildjson-is-missing-and-only-build-writes-it"],
-  [/changed while Audit ran, so this audit may not be about/, "-changed-while-audit-ran-so-this-audit-may-not-be-about-what-it-says-now"],
+  [/changed while Audit ran, so this audit may not be about|verification\.json changed after Verify's checks passed/, "-changed-while-audit-ran-so-this-audit-may-not-be-about-what-it-says-now"],
   [/^(?:Publish: )?Gate B's approval no longer counts/, "gate-bs-approval-no-longer-counts"],
   [/is not waiting at Gate [AB]/, "is-not-waiting-at-gate-a"],
   [/--from .* would undo an approved gate/, "from--would-undo-an-approved-gate"],

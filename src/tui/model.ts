@@ -3,7 +3,7 @@ import { boardOrder, stageCells } from "../cli/board.ts";
 import type { Factory } from "../core/factory.ts";
 import { inspectRun, unrun } from "../core/lease.ts";
 import { readable, readJson } from "../core/fsutil.ts";
-import { damageFrom, type PlayDamage } from "../core/gate-replan.ts";
+import { damageFrom, type GateReplan, gateReplan, type PlayDamage } from "../core/gate-replan.ts";
 import { inOnePass, isHeld } from "../core/hold.ts";
 import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -24,6 +24,8 @@ export interface BoardRow {
   ref: string;
   play: PlayState;
   cells: string[];
+  /** Set when approving its gate would be refused until it is planned again. */
+  replan: GateReplan | null;
   /** Its state says running, but the process that ran it is gone (its tab was closed, Herdr was stopped): it stopped. */
   dead: boolean;
   /** Minutes the play has been waiting on a human (questions, gate, manual, blocked, a run that died), else null. */
@@ -66,6 +68,7 @@ function boardRow(f: Factory, play: PlayState, now = Date.now()): BoardRow {
     play,
     dead,
     cells: stageCells(play, dead),
+    replan: gateReplan(f, play),
     waitingMin: since ? Math.max(0, Math.round((now - Date.parse(since)) / 60000)) : null,
     credits: { perRun: estimate?.total ?? 0, atLeast: Boolean(estimate?.atLeast), spent: spentCredits(f, play).total },
   };

@@ -492,7 +492,9 @@ $ gw todo done acme/owed owner.fallback --value 005XX000001Sv6AAA
 $ gw reject acme/owed --gate B --to build --comment 'use the values I supplied'
 ```
 
-The draft you tested held an empty value, so Build puts yours in and Verify tests that draft before you approve it. Record a to-do that has no value (a page you published) without `--value`. Never edit `setup.json` by hand, or let an assistant do it: the engine signs it, ignores an edited copy, and the play stops with `setup.json failed signature verification (edited by hand?)` until the edit is undone ([Troubleshooting](/reference/troubleshooting)). The Claude Code plugin refuses such an edit and names `gw todo done` instead.
+The draft you tested held an empty value, so Build puts yours in and Verify tests that draft before you approve it. Greenware finds each value you gave in the draft's own steps. One it can't find there, or that you recorded after Build, stops at Gate B, which says so ([what to do](/reference/troubleshooting#gate-b-or-publish-the-draft-doesnt-show-a-value-you-gave)).
+
+The plan says for each to-do whether you give something back: a value, nothing, or a password, key or token. Greenware keeps none of the last kind, so that goes into a connection in Clay. Plans from older releases don't say it. For those, `gw todo done` asks once, with the to-do's words, and `--value '<your answer>'` or `--no-value` answers it. Never edit `setup.json` by hand, or let an assistant do it: the engine signs it, ignores an edited copy, and the play stops with `setup.json failed signature verification (edited by hand?)` until the edit is undone ([Troubleshooting](/reference/troubleshooting)). The Claude Code plugin refuses such an edit and names `gw todo done` instead.
 
 ### What still needs you at Gate B
 
@@ -524,7 +526,7 @@ next: two ways, and which one is your choice
     gw approve acme/p --gate B --accept-unverified "Accepted without confirmation on real records: A2" --ack-todo slack.connect --ack-todo slack.channel --expect f3a4d924…
 ```
 
-An approval that has neither is refused, and publishes nothing. A to-do that needs a value from you isn't offered this way: nothing publishes until you supply it and Build has put it in.
+An approval that has neither is refused, and publishes nothing. A to-do that needs a value from you isn't offered this way: nothing publishes until you supply it and Build has put it in. While a value is missing, or the draft doesn't show one you gave, nothing can be approved yet. `gw status` then says `needs review_channel from you first` or `needs one more build first` instead of `review and decide`, `gw recheck` lists the play, and `next` is the command that comes first.
 
 When Clay didn't answer, the line says so: `Greenware couldn't check Clay for a hubspot connection (app-accounts list failed, exit 1)`.
 
@@ -1172,7 +1174,7 @@ gw reject acme/lookalikes-01 --gate A --comment 'Plan limit: cap 25 -> 10' --app
 - **Build** edits a draft workflow through `gw clay` with build permissions only. After Build, the engine validates the graph, enforces read-back after every node edit, compares the draft with the graph Gate A approved (plan.md's `## Graph` table), fails on an unrecorded structural difference or a contract `pathNode` the draft lacks, and records the exact snapshot under review (`snapshot.json`). A difference Build means to keep goes in `build.json` `planDeltas` with a reason, and Gate B shows it beside the graph.
 - **Verify** is an independent agent. It never sees the builder's reasoning; it reads the spec, the built graph and real run outputs, tests one row first, then as many as the measured cost says fit under the play's one credit limit (a held run waits for you to approve it), and scores holdouts only it can read. Each contract assertion gets a verdict: passed, step-tested, failed or unverified ([what each check was confirmed by](#what-each-check-was-confirmed-by)). Real records run first, and the rows Greenware invents run last. When the first step fails on every real record, none of them counts as tested, and Build is sent the error once.
   It tests [a sample of the source](#a-sample-of-the-source), never all of it by default.
-- **Audit** reviews credits, simplicity, prompts, style and safety. If `build.json` or Verify's report changes while it runs, that audit doesn't count and Audit runs again.
+- **Audit** reviews credits, simplicity, prompts, style and safety. If `build.json` or Verify's report changes while it runs, that audit doesn't count and Audit runs again, after Verify when it was `verification.json`.
 
 A failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3) fix rounds: with 3, the failure after the third round stops the play (`manual`, "3 build loops without passing verify"). Each list is a file in `feedback/` named by time (`verify-<timestamp>.md`, `audit-<timestamp>.md`), and Build acts on the newest. Audit sends findings back only when a finding's severity is `blocker`, whatever the verdict says. After Audit passes, Clay validates the draft itself before you are asked anything: a draft it fails goes back to Build with Clay's reasons, as one of the same fix rounds. When Clay can't be read, the play stops `blocked` ("Clay unavailable: couldn't check the draft before Gate B"), and `gw retry` asks Clay again without running Audit again. A draft that passes goes to Gate B. The draft Verify and Audit saw keeps its test values: if the plan has a `golive.md`, Build builds every value it names with the tested value, and the engine fails a Build that already holds a go-live value. Go-live edits are Publish's to apply, after you approve Gate B. A function behind a client write switch (see [Functions that write to a system of record](/guides/onboarding#functions-that-write-to-a-system-of-record)) is tested in dry run only; turning its writes on is one of those `golive.md` edits, and its first bounded live run, a few named records after Publish, is yours.
 
@@ -1964,7 +1966,7 @@ Each `--fix` round counts against `maxBuildLoops`; once none is left it is refus
 
 ### Reopen a passed gate
 
-When a later stage shows the approved plan or contract was wrong, or you or your client changed your mind, reopen the gate. The play must be `blocked`, `manual` or `stopped`; stop a running one first (`--force` if a stage is mid-run). The approval is voided and the play goes back to Plan (Gate A) or Build (Gate B) with your rulings:
+When a later stage shows the approved plan or contract was wrong, or you or your client changed your mind, reopen the gate. The play must be `blocked`, `manual` or `stopped`; stop a running one first (`--force` if a stage is mid-run). An approved play that is `ready` at Publish goes back to Gate B the same way, without a stop: that is how a value you supplied late gets into the draft (`gw reopen acme/lookalikes-01 --gate B --comment 'use the values I supplied'`). The approval is voided and the play goes back to Plan (Gate A) or Build (Gate B) with your rulings:
 
 ```bash
 gw reopen acme/lookalikes-01 --gate A --comment 'Holdout must be closed_won_12m, not 45 days'
@@ -2133,6 +2135,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 | Questions waiting | each open question, a blank line apart, with what happens `if you skip:` it, and how many were answered or assumed; `2` then `enter` answers, `d` accepts the default; `next: gw answer <ref> --defaults`, then `or one at a time: gw questions <ref>`. Beside the inbox (`2`), where the questions are already at left: `N questions waiting, answer at left`, then each assumed answer with who assumed it and how to change one, then the same two commands | amber |
 | Gate A | the Clay target, the one limit on test spend, what approving creates, how many answers it builds on; `a` approves (you type `approve`), `x` rejects; `next: gw approve <ref> --gate A … --expect <hash>` | amber |
 | Running a stage | "Nothing needed from you", the stage and how long it has run, the last 3 things it did under `Recent activity (EST)`, on the Log tab's clock (the date too, for anything before today); in Build, Verify and Audit the assertion checklist filling in and the credits spent against the cap | blue |
+| Approved, but Publish waits for you (often right after an upgrade) | `Publish waits for you: …` with what is missing, and the command for it | amber |
 | Gate B | how many checks were confirmed on real records and what the others rest on, the verdicts, what publishing does; `next: gw show <ref> (prints the approve command with its hash)`, because this pane reads nothing from Clay | amber |
 | Stopped partway (its tab or terminal was closed mid-stage) | `Research stopped partway: …`, that it no longer runs, `r` runs the stage again (opening its tab again does too). The header counts it as stopped and the inbox lists it | red |
 | Stopped (`manual`, `blocked`) | one sentence on why, `full reason: gw show <ref>`, `r` retries; the fix command | red |

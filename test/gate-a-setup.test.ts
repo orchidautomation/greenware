@@ -1,11 +1,16 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
 import { addResource, loadResources } from "../src/clay/resources.ts";
+import { personActionDenial } from "../src/clay/actions.ts";
+import { answersInTheWay } from "../src/clay/answers.ts";
 import { acceptFindings, advance, PlayBusyError } from "../src/core/engine.ts";
 import { addClient, clientDir, loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { nextStep } from "../src/core/next.ts";
+import { readLedger } from "../src/core/ledger.ts";
+import { recordAnswer, settleSaid } from "../src/core/said-done.ts";
 import { acquireLease, hostName, leasePath, readLease, withPlayLease } from "../src/core/lease.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -90,7 +95,10 @@ if (args[0] === "audiences" && args[1] === "get") result = audiences.find((a) =>
 if (args[0] === "audiences" && args[1] === "create") {
   if (existsSync(dir + "/fail-audience-create")) { console.error(JSON.stringify({ error: { message: "audience service unavailable" } })); process.exit(1); }
   result = { id: "audseg_" + audiences.length, name: flag("name"), entityType, filter: JSON.parse(flag("filter")) };
+  const lost = existsSync(dir + "/lose-the-answer");
+  if (lost) result.createdAt = new Date().toISOString();
   audiences.push(result); writeFileSync(dir + "/audiences.json", JSON.stringify(audiences));
+  if (lost) { console.error(JSON.stringify({ error: { code: "network_error", message: "the connection dropped" } })); process.exit(5); }
 }
 if (args[0] === "audiences" && args[1] === "records") result = { count: 0 };
 console.log(JSON.stringify({ workspace: { id: "ws_demo" }, ...result }));
@@ -336,4 +344,103 @@ test("Gate A with a shared workspace refuses before reading back a pending field
   expect(loadResources(t.f, loadClient(t.f, "acme"))).toMatchObject([{ pending: true, name: fld.name }]);
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
   expect(loadSetup(t.f, ref)).toBeNull();
+});
+
+test("Gate A doesn't use a field or an audience by its name after a person said that it isn't the play's (ORCHID-787)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atGate("theirs");
+  const calls = fakeWorkspace();
+  const client = loadClient(t.f, "acme");
+  const prereqs = readPrereqs(ref);
+  const fld = prereqs.fields[0];
+  const plan = (audiences: unknown[] = []) => writePrereqs(ref, { ...prereqs, fields: audiences.length ? prereqs.fields : [fld], audiences, records: [], existingTables: [], signals: [] });
+  const said = (kind: "field" | "audience", name: string, entityType: string, more: object) => {
+    const args = kind === "field" ? ["audiences", "fields", "create", "--entity-type", entityType, "--name", name, "--data-type", fld.dataType] : ["audiences", "create", "--entity-type", entityType, "--name", name];
+    appendFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), `${JSON.stringify({ ts: "2026-12-01T12:00:00.000Z", play: refString(ref), stage: "gate_a", mode: "live", args, class: "schema", exitCode: 81, callId: `c-${kind}`, unanswered: true })}\n${JSON.stringify({ phase: "resolved", callId: `c-${kind}`, ts: "2026-12-01T12:10:00.000Z", outcome: "did-not-happen", by: "pat", ...more })}\n`);
+  };
+  const theirs = (createdAt?: string) => writeFileSync(join(t.f.root, "fields.json"), JSON.stringify([{ id: "audf_theirs", name: fld.name, entityType: fld.entityType, dataType: fld.dataType, ...(createdAt ? { createdAt } : {}) }]));
+  const writes = () => calls().filter((c) => c.includes("create") || c.includes("update"));
+  plan();
+  theirs("2026-12-01T12:00:01.000Z");
+  said("field", fld.name, fld.entityType, { not: ["audf_theirs"] });
+  const way = `gw reject ${refString(ref)} --gate A --to plan --comment "give the field another name"`;
+  expect(() => applySetup(t.f, ref, "hash")).toThrow(`Clay's field ${JSON.stringify(fld.name)} (audf_theirs) isn't this play's, as a person recorded with gw client resolve-call. So Gate A doesn't use it for the field of that name in the plan. No prerequisites were created. Have Plan use another name: ${way}`);
+  expect([writes(), loadSetup(t.f, ref), isGateApproved(t.f, ref, "A")]).toEqual([[], null, false]);
+
+  // An answer an earlier gw took says nothing of what Clay showed: what was there from the create until the answer isn't used either.
+  const lines = readFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), "utf8");
+  writeFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), lines.replace(',"not":["audf_theirs"]', ""));
+  expect(() => applySetup(t.f, ref, "hash")).toThrow("so it may not be this play's");
+  // The client's own field from long before, and one Greenware made since, are used as ever.
+  theirs("2025-01-01T00:00:00.000Z");
+  applySetup(t.f, ref, "hash");
+  expect(loadSetup(t.f, ref)!.fields).toEqual({ [fld.name]: "audf_theirs" });
+  expect(answersInTheWay(t.f, ref)).toBeNull();
+  writeFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), lines);
+  // Said after Gate A had put it into the setup: Build doesn't start with it.
+  expect(answersInTheWay(t.f, ref)).toContain(`The approved setup uses it, and the play could change it or write into it. Have Plan use another name: gw reopen ${refString(ref)} --gate A --comment "give the field another name"`);
+  addResource(t.f, client, { kind: "field", id: "audf_theirs", name: fld.name, entityType: fld.entityType, play: "acme/other", stage: "gate_a", createdAt: "2026-12-05", mode: "live" });
+  applySetup(t.f, ref, "hash");
+  expect(answersInTheWay(t.f, ref)).toBeNull();
+
+  const a = prereqs.audiences[0];
+  plan([a]);
+  writeFileSync(join(t.f.root, "audiences.json"), JSON.stringify([{ id: "audseg_theirs", name: a.name, entityType: a.entityType, filter: a.filter, createdAt: "2026-12-01T12:00:01.000Z" }]));
+  said("audience", a.name, a.entityType, { not: ["audseg_theirs"] });
+  expect(() => applySetup(t.f, ref, "hash")).toThrow(`(audseg_theirs) isn't this play's, as a person recorded with gw client resolve-call. So Gate A doesn't use it for the audience of that name`);
+  expect(writes()).toEqual([]);
+});
+
+test("an audience Gate A took by its name, then said not to be the play's: Build doesn't start with it, and the next step is Gate A (ORCHID-787)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atGate("late");
+  fakeWorkspace();
+  const prereqs = readPrereqs(ref);
+  const a = prereqs.audiences[0];
+  writePrereqs(ref, { ...prereqs, audiences: [a], records: [], existingTables: [], signals: [] });
+  writeFileSync(join(t.f.root, "lose-the-answer"), "");
+  expect(() => applySetup(t.f, ref, "hash")).toThrow("the connection dropped");
+  rmSync(join(t.f.root, "lose-the-answer"));
+  applySetup(t.f, ref, "hash");
+  const id = loadSetup(t.f, ref)!.audiences[a.name]!;
+  expect(answersInTheWay(t.f, ref)).toBeNull();
+  const call = readLedger(t.f, "acme").calls.find((c) => c.args.slice(0, 2).join(" ") === "audiences create")!.callId!;
+  recordAnswer(t.f, "acme", call, "did-not-happen", { by: "pat" });
+
+  const way = `gw reopen ${refString(ref)} --gate A --comment "give the audience another name"`;
+  const why = `Clay's audience ${JSON.stringify(a.name)} (${id}) isn't this play's, as a person recorded with gw client resolve-call`;
+  for (const stage of ["build", "verify"] as const) {
+    const held = settleSaid(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage, status: "ready" }));
+    expect(held.status).toBe("blocked");
+    expect(held.statusMessage).toContain(`${why}. The approved setup uses it, and the play could change it or write into it. Have Plan use another name: ${way}`);
+    expect(nextStep(t.f, held)).toMatchObject({ action: "reopen", command: way, needsHuman: true, reason: expect.stringContaining(why) });
+  }
+
+  const env = { ...process.env, GW_HOME: t.f.root, GW_CLAY: "live", GW_RUNNER: "scripted", GW_NO_UPDATE_CHECK: "1", GW_NO_NOTICES: "1" };
+  const retry = Bun.spawnSync(["bun", join(PACKAGE_ROOT, "src", "cli", "main.ts"), "retry", refString(ref)], { env });
+  const printed = `${retry.stdout}${retry.stderr}`.replace(/\s+/g, " ");
+  expect(printed).toContain(`→ ${way}`);
+  expect(printed).not.toContain("→ gw retry");
+
+  // One the plan names by its id was chosen for what it is: by a reviewed filter, or as an existing one.
+  writePrereqs(ref, { ...prereqs, audiences: [{ ...a, id }], records: [], existingTables: [], signals: [] });
+  expect(answersInTheWay(t.f, ref)).toBeNull();
+  writePrereqs(ref, { ...prereqs, audiences: [a], records: [], existingTables: [], signals: [] });
+  expect(answersInTheWay(t.f, ref)).toContain(why);
+
+  // Nor is a way around the answer offered to a signal that would watch it.
+  const setup = readFileSync(join(playDir(t.f, ref), "setup.json"), "utf8");
+  rmSync(join(playDir(t.f, ref), "setup.json"));
+  const watch = ["signals", "create", "--type", "News", "--input", JSON.stringify({ audienceId: id })];
+  expect(personActionDenial(t.f, ref, ["signals", "create"], watch)).toBe(`Refusing signals create: its --input watches audience ${id}, and a person recorded that it isn't ${refString(ref)}'s. If you checked in Clay that it's the client's and you mean to watch it, see --acknowledge-unowned in gw help action.`);
+  expect(personActionDenial(t.f, ref, ["signals", "create"], watch, [id])).toBeNull();
+
+  // A damaged setup.json is named, with what to do.
+  writeFileSync(join(playDir(t.f, ref), "setup.json"), setup.slice(0, 40));
+  const damaged = settleSaid(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage: "build", status: "ready" }));
+  expect([damaged.status, damaged.statusMessage]).toEqual(["blocked", expect.stringContaining("setup.json isn't valid JSON (cut short, or edited by hand?), so Greenware can't tell what the play uses in Clay. Restore it from git")]);
+
+  // Without a copy the file goes, as the written steps have it. The answer is in the ledger, so Gate A still goes by it.
+  rmSync(join(playDir(t.f, ref), "setup.json"));
+  expect(() => applySetup(t.f, ref, "hash")).toThrow(`${why}. So Gate A doesn't use it for the audience of that name in the plan.`);
 });

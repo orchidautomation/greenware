@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { killedAt } from "./kill.ts";
 import { auditedHashes, auditProblem } from "../src/core/audited.ts";
@@ -292,6 +292,47 @@ describe("Audit stands on the files it was given", () => {
       expect(approve().decision).toBe("approved");
       t.cleanup();
     }
+  });
+
+  test("verification.json written to while Audit runs: Verify runs again before another Audit is paid for, and Gate B can be approved", async () => {
+    t = await factoryAt("audit");
+    const { ran, runner } = during("audit", () => change("verification.json", { note: "written by somebody else" }));
+    const play = await advance(t.f, REF, { runner });
+    expect(ran).toEqual(["audit", "verify", "audit"]);
+    expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
+    show();
+    expect(approve().decision).toBe("approved");
+  });
+
+  test("the new report is written to as well: the play stops before a third round of tests, and the command it names goes on", async () => {
+    t = await factoryAt("audit");
+    const ran: string[] = [];
+    const runner: Runner = { name: "scripted+", runStage: async (ctx) => {
+      ran.push(ctx.stage);
+      const r = await scripted.runStage(ctx);
+      if (ctx.stage === "audit" && ran.length < 4) change("verification.json", { note: `write ${ran.length}` });
+      return r;
+    } };
+    const play = await advance(t.f, REF, { runner });
+    expect(ran).toEqual(["audit", "verify", "audit"]);
+    expect(play).toMatchObject({ stage: "verify", status: "blocked" });
+    expect(play.statusMessage).toEndWith(`: gw retry ${NAME}`);
+    expect(nextStep(t.f, play)).toMatchObject({ command: `gw retry ${NAME}` });
+    resetForRetry(t.f, REF);
+    expect(await advance(t.f, REF, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
+    expect(ran).toEqual(["audit", "verify", "audit", "verify", "audit"]);
+  });
+
+  test("a folder where Build's snapshot.json goes is moved aside, not deleted, and Build finishes", async () => {
+    t = await factoryAt("gate_b");
+    rmSync(file("snapshot.json"));
+    mkdirSync(file("snapshot.json"));
+    put(join("snapshot.json", "kept.txt"), "mine");
+    decideConfirmed(t.f, REF, { gate: "B", decision: "rejected", to: "build", comment: "write snapshot.json again for the draft as it is" });
+    expect(await advance(t.f, REF, { runner: scripted })).toMatchObject({ stage: "gate_b", status: "gate" });
+    const aside = readdirSync(playDir(t.f, REF)).filter((x) => x.startsWith("snapshot.json.aside-"));
+    expect(aside).toHaveLength(1);
+    expect(readFileSync(file(join(aside[0]!, "kept.txt")), "utf8")).toBe("mine");
   });
 
   test("build.json gone or unreadable when Audit ends: Audit doesn't pass, and the play names the way through Build", async () => {

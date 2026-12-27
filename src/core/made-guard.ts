@@ -109,7 +109,7 @@ const names = (all: readonly string[]) => `${all.slice(0, 5).join(", ")}${all.le
 
 /** What golive.md gives Build to hold a step off with: the value it changes, in a gate's own rule or in a step before one. */
 interface Switch { edit: GoLiveEdit; step: string; input?: string }
-const switchesOf = (edits: readonly GoLiveEdit[]): Switch[] => edits.flatMap((edit): Switch[] => {
+export const switchesOf = (edits: readonly GoLiveEdit[]): Switch[] => edits.flatMap((edit): Switch[] => {
   if (edit.target.kind !== "node") return [];
   const step = edit.target.name;
   if (edit.path[0] === "rulesConditionalConfig") return [{ edit, step }];

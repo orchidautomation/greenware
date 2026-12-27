@@ -29,7 +29,7 @@ import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { goesOn, goesOnInTime } from "../core/pick-up.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { resultsLine } from "../core/gate-b-ways.ts";
-import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
+import { gateBNeeds, notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { BUILT_GRAPH } from "../core/built-graph.ts";
 import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
@@ -43,7 +43,8 @@ import { herdrCommand, openPlay, REPORT_IN_MS, usingHerdr } from "../herdr/comma
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { diskProblem } from "../core/disk.ts";
-import { damageFrom, gateReplan, inFlightReplans, uncheckedReplan } from "../core/gate-replan.ts";
+import { damageFrom, gateReplan, inFlightReplans, type PlayDamage, uncheckedReplan } from "../core/gate-replan.ts";
+import { SETUP_WITHOUT_COPY } from "../core/setup.ts";
 import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { commandOf, type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageError, withoutOwnComment } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
@@ -276,12 +277,14 @@ Decide
       --clear-rows drops the test rows a Gate B rejection required.
       --looked says you looked in Clay for what the play's message names, where
       nothing can be recorded: the code is in that message
-  gw todo done <client>/<play> <key> [--value '<value>'] [--not-a-secret]
-        [--json]
+  gw todo done <client>/<play> <key> [--value '<value>' | --no-value]
+        [--not-a-secret] [--json]
       record a to-do of yours as done
       (prereqs.json external, after Gate A): its value (a sig_ id, a channel
       name), who and when go into the engine-signed setup.json, where Build
-      reads them. A person's word: refused inside a play stage. Then gw retry
+      reads them. A person's word: refused inside a play stage. Then gw retry.
+      --no-value: there is none to give (you did it in Clay yourself), or no
+      step has to hold the one on record
   gw todo recreate <client>/<play> <key> [--detach] [--json]
       have a signal you deleted in Clay created again, paused
       (one the plan describes): refused unless Clay says it is gone. A Build
@@ -534,6 +537,8 @@ Maintenance
   gw doctor [--fix]
       check Bun, Claude Code, Clay, Herdr and the factory
       (the pinned Clay CLI and the clients' Clay logins too)
+      --fix: make every fix gw can make, all at once; gw doctor
+      lists them first
   gw skills link
       link Greenware's skills for Codex and OpenCode
       one link per skill in ~/.agents/skills, into the folder this gw runs from,
@@ -701,11 +706,33 @@ const cleanFields = (pairs: Array<[string, string | null | undefined]>, width: n
 /** "does: finds lookalikes" as a label and its value. */
 const readingPairs = (r: NonNullable<ReturnType<typeof currentReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
 
+/** `gw show` for a play whose setup.json can't be read: what its other files still say, what is damaged, and the way on. */
+function showWithoutSetup(f: Factory, io: Io, play: PlayState, damage: PlayDamage): number {
+  if (io.json) {
+    io.emit({ ...damagedStatusItem(damage, play), idea: play.idea, dir: playDir(f, play) });
+    return 0;
+  }
+  const width = termWidth();
+  io.print(bold(`${refString(play)} is at ${stageDef(play.stage, play.deliverable).title}, and its setup.json is damaged`));
+  io.print("");
+  io.print(cleanFields([
+    ["stage", `${stageDef(play.stage, play.deliverable).title} · ${play.status}`],
+    ["idea", play.idea],
+    ["blueprint", play.blueprint ?? "(none yet)"],
+    ["folder", playDir(f, play)],
+    ["artifacts", ARTIFACTS.filter((x) => existsSync(join(playDir(f, play), x))).join(", ") || "(none)"],
+  ], width));
+  for (const l of [`${damage.problem}. Restore it from git.`, `${SETUP_WITHOUT_COPY}.`]) io.print(`\n${yellow(wrap(oneLine(l), width).join("\n"))}`);
+  io.print(`\n${nextLine("gw doctor")}`);
+  return 0;
+}
+
 function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const saved = loadPlay(f, ref);
   const play = saved.statusMessage ? { ...saved, statusMessage: withOtherClients(f, ref.client, saved.statusMessage) } : saved;
   // What it needs can't be told, and its gate can't be approved.
   const damage = playDamage(f, play);
+  if (damage?.file?.endsWith("/setup.json")) return showWithoutSetup(f, io, play, damage);
   if (damage) throw new FactoryError(`${refString(ref)} is damaged: ${damage.problem}. next: gw doctor`);
   takeOffNeeded(f, play);
   if (io.json) {
@@ -729,7 +756,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const gateB = play.stage === "gate_b" ? tryReview(f, ref, "B") : null;
   const found = boundTo(forReader(nextStep(f, play, run)), (gateA ?? gateB)?.hash);
   const next = !replan && gateA?.list && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(f, play, gateA.list.asks, gateA.hash) } : found;
-  say(bold(oneLine(showHeadline(play, width, replan, run))));
+  say(bold(oneLine(showHeadline(play, width, replan, run, gateBNeeds(f, play)?.short))));
   // What was confirmed on real records, before anything else about a play at Gate B (ORCHID-782).
   const confirmed = play.stage === "gate_b" ? confirmedOpening(f, play) : [];
   if (confirmed.length) say(yellow(block(confirmed.join(" "), "")));
@@ -1641,17 +1668,21 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const width = termWidth();
       const damaged = found.filter((x) => x.damaged).length;
+      const live = found.filter((x) => x.todo && x.where === "published").length;
+      const todos = found.filter((x) => x.todo).length - live;
       const reaudits = found.filter((x) => x.reaudit).length;
-      const replans = found.length - damaged - reaudits;
+      const replans = found.length - damaged - reaudits - todos - live;
       const parts = [
         ...(replans ? [`${replans} play${replans === 1 ? "" : "s"} in flight need${replans === 1 ? "s" : ""} a replan under gw ${VERSION}`] : []),
         ...(reaudits ? [`${reaudits} play${reaudits === 1 ? "" : "s"} at Gate B need${reaudits === 1 ? "s" : ""} Verify and Audit again`] : []),
+        ...(todos ? [`${todos} play${todos === 1 ? "" : "s"} can't go on without something from you`] : []),
+        ...(live ? [`${live} published play${live === 1 ? " doesn't" : "s don't"} show a value you gave`] : []),
         ...(damaged ? [`${damaged} damaged play${damaged === 1 ? "" : "s"} couldn't be checked`] : []),
       ];
       console.log(bold(`${parts.join(", ")}:`));
       for (const x of found) {
         console.log(`\n${x.ref}  ${x.where} · ${yellow(x.summary)}`);
-        for (const c of x.checks.slice(0, 3)) console.log(dim(wrap(c.length > 300 ? `${c.slice(0, 299)}…` : c, width, "    ").join("\n")));
+        for (const c of x.checks.slice(0, 3)) console.log(dim(wrap(c.length > 300 && !x.todo ? `${c.slice(0, 299)}…` : c, width, "    ").join("\n")));
         if (x.checks.length > 3) console.log(dim(`    and ${x.checks.length - 3} more: gw show ${x.ref}`));
         console.log(nextLine(forPerson(x.command)));
       }
@@ -2007,10 +2038,10 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (p.command !== "todo done") throw unknownSubcommand("todo", p.command.split(" ")[1]);
       const ref = refArg(need(p.positional[0], "<client>/<play>"), f);
       const key = need(p.positional[1], "<key> (a to-do from prereqs.json external, e.g. signal.news)");
-      const { recordPersonTodoDone } = await import("../core/setup.ts");
+      const { draftLacks, recordPersonTodoDone } = await import("../core/setup.ts");
       let rec: ReturnType<typeof recordPersonTodoDone>;
       try {
-        rec = recordPersonTodoDone(f, ref, key, { value: p.str("value") ?? null, vouched: vouched(ref) });
+        rec = recordPersonTodoDone(f, ref, key, { value: p.str("value") ?? null, noValue: p.bool("no-value"), vouched: vouched(ref) });
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
@@ -2021,10 +2052,13 @@ async function main(argv: string[], io: Io): Promise<number> {
         io.emit({ command: "todo done", ref: refString(ref), todo: rec, ...wordsJson(rec.value === null ? {} : { value: rec.value }), play: playState(play), next: n });
         return 0;
       }
-      const was = rec.previous !== undefined ? ` (was ${rec.previous ?? "no value"})` : "";
+      const same = rec.previous !== undefined && rec.previous === rec.value;
+      const was = rec.previous !== undefined && !same ? ` (was ${rec.previous ?? "no value"})` : "";
+      const kept = rec.noValue && rec.value !== null;
       io.print(done(`Recorded ${rec.key} done for ${refString(ref)}${rec.value !== null ? `: ${rec.value}` : ""}${was}`));
       const late = notLiveYet(f, ref).has(rec.key);
-      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC; ${late ? "the workflow is already live without it" : "Build reads it from there"}`));
+      if (kept) io.print(`  No step has to hold ${rec.value}, on your word. It stays on record, and a later Build gets it.`);
+      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC${rec.value === null ? "" : `; ${late ? "the workflow is already live without it" : draftLacks(f, play).some((x) => x.key === rec.key) ? "this draft was built without it" : "Build reads it from there"}`}`));
       if (late) io.print(`  The live workflow doesn't have it. To put it in: ${owedTodos(f, ref).find((x) => x.key === rec.key)!.command}`);
       for (const line of nextLines(f, play, n)) io.print(line);
       return 0;
