@@ -107,9 +107,12 @@ test("ops.md of a play whose pause wasn't proven says that part of it may be run
 
 test("ops.md of a function says that Greenware didn't publish its source workflow, not that nobody did", async () => {
   const w = new World(await approved("function"), "function");
-  // Somebody publishes the source themselves before gw converts it.
-  w.publish();
-  await w.run();
+  // Somebody publishes the source themselves, right after gw converted the group.
+  await publishing(w, (_n, call, run) => {
+    const answer = run();
+    if (call.startsWith(CONVERT)) w.publish();
+    return answer;
+  });
   expect(w.play.status).toBe("done");
   expect(w.state((s) => s.workflows[w.wf].publishedSnapshotId)).toBeTruthy();
   const ops = readFileSync(join(playDir(w.f, w.ref), "ops.md"), "utf8");

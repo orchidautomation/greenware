@@ -267,16 +267,19 @@ describe("a pause or a resume that didn't get through: no view says that nothing
     expect(listInbox(f)).toContainEqual(expect.objectContaining({ kind: "drift", play: "acme/lookalikes", title: `published, and ${HALF}` }));
     for (const out of views()) {
       expect(out).toContain("part of it may be running");
-      expect(out).not.toMatch(/nothing starts it|still paused/);
+      expect(out).not.toMatch(/nothing starts it|still paused(:| by)/);
     }
   }, 60_000);
 
-  test("one that did get through says that nothing starts it", async () => {
+  test("one that did get through: every view says that it is still paused", async () => {
     expect((await pausePlay(f, ref)).proven).toBe(true);
     expect(both()).toEqual(["paused", "paused"]);
     published(new Date(Date.now() + 60_000).toISOString());
     expect(pausedStep(f, loadPlay(f, ref))).toMatchObject({ action: "resume", reason: expect.stringContaining("nothing starts it") });
-    for (const out of views()) expect(out).toContain("nothing starts it");
+    for (const out of views()) {
+      expect(out).toMatch(/nothing starts it|still paused(:| by)/);
+      expect(out).not.toContain("part of it may be running");
+    }
   }, 60_000);
 });
 
