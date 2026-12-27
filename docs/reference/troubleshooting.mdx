@@ -1262,7 +1262,10 @@ Each `-` line is one difference. Somebody changed that step, function or agent i
 
 - **`the function behind it (…) has changed since then`** alone: what the step does reads the same, but the function isn't. The address of an HTTP column may be another one, for example. Look at the function in Clay.
 - **`what is live and starts from Audiences isn't the same as before, though it has the same names`**: a workflow trigger, signal, sequence, ad sync or table was replaced by another one with the same name. Look at both in Clay.
-- **`nobody has been shown these steps yet`**: an older `gw` brought the play here, or the record of the reviews is gone. Read the list and approve with the command it prints.
+
+### Gate B: nothing was approved, because you haven't been shown these steps yet
+
+Nobody has opened this review: an older `gw` brought the play to Gate B, the record of the reviews is gone, or a function or agent changed after it was tested. Nothing need be wrong. Read the list under "The review now" and approve with the command it prints.
 
 ### "Greenware got no answer from Clay about …, also when it asked again"
 
@@ -2500,6 +2503,17 @@ Its workflow is live, so it can't be answered, rejected, retried or reopened. A 
 ### "can't be reopened yet: golive.md's go-live values are still in the draft"
 
 Publish had put `golive.md`'s values into the draft, and `gw reopen` puts the tested ones back before Build or Plan gets it. Clay didn't take that change or couldn't be read, so nothing moved. Run the same `gw reopen` again, or set the values back in Clay yourself first.
+
+When `golive.md` or another file a gate approved was changed or deleted since, Greenware can't tell which edits Publish made. It then lists every value of those steps that isn't the tested one:
+
+```text
+gw: acme/p-01 can't be reopened yet: golive.md's go-live values are still in the draft, and golive.md or another file
+you approved has changed since, so Greenware can't tell which edits were its own. Nothing was changed on the play. Set these back
+in Clay, then run this again:
+- "Play settings" (node_1): mergeInputMappingConfig.run_mode.candidates.0.value is "live", set it back to "test"
+Or put golive.md and the other approved files back as they were and run this again: Greenware then sets the values back
+itself.
+```
 
 ### "That row is gone" or "was answered meanwhile" (the board)
 
