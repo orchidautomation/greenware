@@ -1,5 +1,5 @@
 /**
- * Part C: live Clay, on two throwaway workflows and one throwaway audience in a test workspace. Every change goes to
+ * Part C: live Clay, on three throwaway workflows and one throwaway audience in a test workspace. Every change goes to
  * something this script made, by its exact id (clay.ts refuses anything else), and is written down before it is sent.
  */
 import { randomBytes } from "node:crypto";
@@ -8,11 +8,12 @@ import { type Answer, type Clay, data, heldId, list, type MadeThing, need, type 
 import { leaf } from "./part-b.ts";
 import { type Check, NotRun, type Outcome, type Ran, type Recorder, StopPart, yes } from "./record.ts";
 
-/** Runs Part C may start: a held row test, a step test Clay didn't hold, and four posts to the webhook. */
-export const MOST_RUNS = 6;
-/** What one run may cost by Clay's own estimate before anything runs. Its two steps should cost nothing. */
+/** The most Part C may cost, whatever Clay's prices turn out to be: a run that could take it past this isn't started. */
+export const MOST_CREDITS = 6;
+/** Runs Part C may start: a row test, a step test, four posts to the webhook, and one row through a Repeat. */
+export const MOST_RUNS = 7;
+/** What one run of the main workflow may cost by Clay's own estimate. Its steps are code, which should cost nothing. */
 export const MOST_PER_RUN = 1;
-export const MOST_CREDITS = MOST_RUNS * MOST_PER_RUN;
 
 export const CHECKS_C = {
   held: {
@@ -46,6 +47,18 @@ export const CHECKS_C = {
   milliseconds: {
     id: "C8", title: "An audience's date keeps its milliseconds", settles: "#350: a list saved with 23:59:59.999Z reads back the same, so a later update doesn't fail its own check",
     otherwise: "Hold #350, or have it compare dates to the second: a later approval would see a changed filter.",
+  },
+  snapshot: {
+    id: "C10", title: "Whether a snapshot shows a code step's code", settles: "#392 and #361: gw resume and gw action can read which opt-out list a live function holds, when it was built before its lists were recorded",
+    otherwise: "gw resume and gw action refuse such a function. If the code is there under another name, read it from there in src/core/held-lists.ts (#392). If it isn't there at all, tell people to build those functions again.",
+  },
+  failing: {
+    id: "C11", title: "What Clay returns for a step test that fails", settles: "#387: a failed step test has a run of its own, is failed in it, and is the newest run on the list, so gw can tell that the latest test failed",
+    otherwise: "Keep the rule that a failed latest test is no proof on simulated Clay only (unprovenNodeTest in src/core/verify-evidence.ts, #387), and find such a test the way this result says.",
+  },
+  repeat: {
+    id: "C12", title: "A Repeat that ignores errors, with one failing item", settles: "#387: the item is left out of what the next step gets, as simulated Clay does it",
+    otherwise: "Make simulated Clay hand the item on the same way (repeated in src/clay/twin-runs.ts), and have plans filter failed items out in the step after the Repeat.",
   },
   cleanup: {
     id: "C9", title: "Everything this script made is gone", settles: "Nothing of Part C is left in the workspace",
@@ -99,11 +112,58 @@ const runId = (v: unknown): string | undefined => {
   return undefined;
 };
 
+/** The items the throwaway Repeat gets. Its code fails on the second. */
+const ITEMS = ["one", "bad", "three"];
+/**
+ * What became of the failing item in what a Repeat handed on: the list may sit anywhere in it, under any name. Null when
+ * no list with both good items is there.
+ */
+export function handedOn(v: unknown): "left out" | "empty" | "as it came in" | "with something in its place" | null {
+  const lists: unknown[][] = [];
+  const look = (x: unknown): void => {
+    if (Array.isArray(x)) lists.push(x);
+    else if (x && typeof x === "object" && Object.keys(x).length && Object.keys(x).every((k) => /^\d+$/.test(k))) lists.push(Object.values(x));
+    if (x && typeof x === "object") Object.values(x).forEach(look);
+  };
+  look(v);
+  const has = (x: unknown, item: string) => (JSON.stringify(x) ?? "").includes(`"${item}"`);
+  const blank = (x: unknown): boolean => x === null || x === undefined || x === "" || (typeof x === "object" && Object.values(x).every(blank));
+  for (const l of lists) {
+    const [one, three] = [ITEMS[0]!, ITEMS[2]!].map((item) => l.findIndex((x) => has(x, item)));
+    if (one! < 0 || three! < 0 || one === three) continue;
+    const rest = l.filter((_, i) => i !== one && i !== three);
+    return !rest.length ? "left out" : rest.every(blank) ? "empty" : rest.some((x) => has(x, ITEMS[1]!)) ? "as it came in" : "with something in its place";
+  }
+  return null;
+}
+
+/** Where, inside a step, a text holding `mark` sits: "code", "currentScriptVersion.code". Null when it is nowhere. */
+export function whereIs(step: unknown, mark: string, at = ""): string | null {
+  if (typeof step === "string") return step.includes(mark) ? at : null;
+  if (!step || typeof step !== "object") return null;
+  for (const [k, v] of Object.entries(step)) {
+    const found = whereIs(v, mark, at ? `${at}.${k}` : k);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/** The main workflow's one step. It fails only when it is asked to, so one run can show a failure and the others work. */
+const MARK = "made to fail by the release checks";
+const STEP_CODE = `def handler(context):\n    if context.get_input("check") == "fail":\n        raise ValueError("${MARK}")\n    return {"answer": "one"}\n`;
+const ENDED = new Set(["completed", "failed", "cancelled", "paused"]);
+
 export class PartC {
   private readonly token = randomBytes(3).toString("hex");
   private started = 0;
-  /** Clay's own estimate for one run, once it is known to be small enough. */
-  private priced = false;
+  /** What the runs started so far may have cost, at the price each was expected to have. */
+  private reserved = 0;
+  /** What one run of a throwaway workflow may cost, by Clay's own estimate, once it is known to be small enough. */
+  private readonly price = new Map<string, number>();
+  /** Runs this part started and knows by id: one Clay lists late is never taken for a run something else started. */
+  private readonly known = new Set<string>();
+  /** The step test that is made to fail: its run, or the request Clay holds it for. */
+  private failing?: { run?: string; held?: string };
   private main?: { wf: string; trigger: string; step: string; url: string };
   private other?: string;
   private budget: string[] = [];
@@ -130,10 +190,16 @@ export class PartC {
     throw new NotRun(`The throwaway ${kind} couldn't be made (${said(a)}).`);
   }
 
-  /** Counts a run before it can start, so the most this part can cost is a fact and not a hope. */
-  private spend(): void {
-    if (!this.priced) throw new NotRun("Not run: Clay didn't confirm that one run of the throwaway workflow costs next to nothing.");
+  /** Counts a run before it can start, at its estimate or at what Clay charged for one before, whichever is more. */
+  private spend(wf: string): void {
+    const estimate = this.price.get(wf);
+    if (estimate === undefined) throw new NotRun("Not run: Clay didn't confirm that one run of this throwaway workflow costs next to nothing.");
     if (this.started >= MOST_RUNS) throw new NotRun(`Not run: ${MOST_RUNS} runs were started already.`);
+    const charged = this.spent();
+    if (charged === null) throw new NotRun("Not run: Clay didn't say what the runs so far cost.");
+    const each = Math.max(estimate, charged.most);
+    if (Math.max(this.reserved, charged.sum) + each > MOST_CREDITS) throw new NotRun(`Not run: by Clay's prices it could take Part C past ${MOST_CREDITS} credits.`);
+    this.reserved += each;
     this.started++;
   }
 
@@ -165,8 +231,17 @@ export class PartC {
     return { ...read, ...(a.exitCode === 0 ? obj(a.json) : {}), ...(read.result ? { result: read.result } : {}) };
   }
 
-  private runs(): Obj[] {
-    return data(need(this.clay.run([], ["workflows", "runs", "list", this.main!.wf, "--limit", "50"], { quiet: true }), "list the runs"));
+  private runs(wf = this.main!.wf): Obj[] {
+    return data(need(this.clay.run([], ["workflows", "runs", "list", wf, "--limit", "50"], { quiet: true }), "list the runs"));
+  }
+  /** A run once it has ended, with its steps. Null when it is still going after the time a run may take. */
+  private async ended(ran: Ran[], run: string): Promise<Obj | null> {
+    const args = ["workflows", "runs", "get", run, "--nodes"];
+    for (const began = Date.now(); ; await pause(this.wait.every)) {
+      const a = this.clay.run([], args, { quiet: true });
+      if (a.exitCode === 0 && ENDED.has(text(obj(a.json).status))) return obj(this.clay.run(ran, args).json);
+      if (Date.now() - began >= this.wait.appear) return null;
+    }
   }
   /** Waits for a run that wasn't there before; its seconds, or null when none came. */
   private async newRun(before: ReadonlySet<string>, limit: number): Promise<number | null> {
@@ -178,7 +253,7 @@ export class PartC {
     }
   }
   private have(): Set<string> {
-    return new Set(this.runs().map((r) => text(r.runId)));
+    return new Set([...this.known, ...this.runs().map((r) => text(r.runId))]);
   }
   private status(): string {
     const all = data(need(this.clay.run([], ["workflows", "triggers", "list", "--workflow-id", this.main!.wf], { quiet: true }), "list the triggers"));
@@ -201,22 +276,41 @@ export class PartC {
     need(this.clay.run(ran, ["workflows", "nodes", "create", this.other, "--input", JSON.stringify({ nodeType: "code", name: "Nothing starts this", outputSchema: { answer: "string" }, code: 'def handler(context):\n    return {"answer": "none"}\n' })]), "add a step");
 
     const wf = workflow("main");
-    const input = { triggerType: "webhook", inputSchema: { type: "object", properties: { check: { type: "string" } } } };
+    const { trigger, node: triggerNode, url } = this.webhook(ran, wf, { check: { type: "string" } });
+    const step = text(obj(need(this.clay.run(ran, ["workflows", "nodes", "create", wf, "--input", JSON.stringify({
+      nodeType: "code", name: "Answer", inputSchema: { type: "object", properties: { check: { type: "string", sourceNodeId: triggerNode, sourcePath: "$.check" } } },
+      outputSchema: { answer: "string" }, code: STEP_CODE, incomingEdges: [{ sourceNode: triggerNode }],
+    })]), "add a step").json).nodeId);
+    this.main = { wf, trigger, step, url };
+
+    const cost = this.estimate(ran, wf);
+    if (cost !== null && cost <= MOST_PER_RUN) this.price.set(wf, cost);
+    this.clay.io.say(this.price.has(wf) ? `  Clay's estimate for one run: ${cost} credits. At most ${MOST_RUNS} runs follow, and none that could take this past ${MOST_CREDITS} credits.` : "  Clay didn't price a run at 1 credit or less, so this workflow won't be run.");
+  }
+
+  /** A webhook trigger on a throwaway workflow: its id, its step on the canvas, and its address. */
+  private webhook(ran: Ran[], wf: string, properties: Obj): { trigger: string; node: string; url: string } {
+    const input = { triggerType: "webhook", inputSchema: { type: "object", properties } };
     const t = obj(need(this.clay.run(ran, ["workflows", "triggers", "create", wf, "--input", JSON.stringify(input)]), "add a webhook").json);
     const trigger = text(t.resourceId);
     this.clay.made.add({ kind: "trigger", id: trigger, name: "webhook", workspace: this.clay.workspace });
     const read = obj(need(this.clay.run(ran, ["workflows", "triggers", "get", trigger]), "show the webhook").json);
-    const triggerNode = text(t.workflowNodeId) || text(read.workflowNodeId);
-    const step = text(obj(need(this.clay.run(ran, ["workflows", "nodes", "create", wf, "--input", JSON.stringify({
-      nodeType: "code", name: "Answer", inputSchema: { type: "object", properties: { check: { type: "string", sourceNodeId: triggerNode, sourcePath: "$.check" } } },
-      outputSchema: { answer: "string" }, code: 'def handler(context):\n    return {"answer": "one"}\n', incomingEdges: [{ sourceNode: triggerNode }],
-    })]), "add a step").json).nodeId);
-    this.main = { wf, trigger, step, url: text(read.webhookUrl) };
+    return { trigger, node: text(t.workflowNodeId) || text(read.workflowNodeId), url: text(read.webhookUrl) };
+  }
 
-    const e = obj(obj(this.clay.run(ran, ["workflows", "estimate-credits", wf]).json).estimatedCredits);
-    const cost = typeof e.data === "number" ? e.data + (typeof e.action === "number" ? e.action : 0) : NaN;
-    this.priced = cost <= MOST_PER_RUN && e.hasFanOut !== true;
-    this.clay.io.say(this.priced ? `  Clay's estimate for one run: ${cost} credits. At most ${MOST_RUNS} runs follow.` : "  Clay didn't price a run at 1 credit or less, so nothing will be run.");
+  /** Data and action credits of one run, or of one step of it. Null when Clay can't price it. */
+  private estimate(ran: Ran[], wf: string, step?: string): number | null {
+    const e = obj(obj(this.clay.run(ran, ["workflows", "estimate-credits", wf, ...(step ? ["--node", step] : [])]).json).estimatedCredits);
+    return typeof e.data === "number" ? e.data + (typeof e.action === "number" ? e.action : 0) : null;
+  }
+
+  /** Adds one made-up row to a webhook's test data; its id. */
+  private async addRow(ran: Ran[], wf: string, trigger: string, rows: string): Promise<string> {
+    const add = await this.change(ran, ["workflows", "test-data", "add", wf, "--trigger", trigger, "--rows", rows], "adding the row");
+    if (!add.done) throw new NotRun(`The row couldn't be added (${said(add.first)}).`);
+    const row = text(data(need(this.clay.run(ran, ["workflows", "test-data", "list", wf, "--trigger", trigger]), "list the rows"))[0]?.id);
+    if (!row) throw new NotRun("Clay took the row, but doesn't list it.");
+    return row;
   }
 
   private ready(): NonNullable<PartC["main"]> {
@@ -239,7 +333,7 @@ export class PartC {
         throw e;
       }
       this.clay.io.say(`  ${e.message}`);
-      for (const c of [CHECKS_C.held, CHECKS_C.source, CHECKS_C.refused, CHECKS_C.unpublished, CHECKS_C.late, CHECKS_C.pause, CHECKS_C.schedule, CHECKS_C.milliseconds]) {
+      for (const c of [CHECKS_C.held, CHECKS_C.source, CHECKS_C.failing, CHECKS_C.refused, CHECKS_C.unpublished, CHECKS_C.late, CHECKS_C.pause, CHECKS_C.snapshot, CHECKS_C.schedule, CHECKS_C.milliseconds, CHECKS_C.repeat]) {
         this.rec.keep(c, { verdict: "couldn't tell", why: `The throwaway workflows weren't made. ${e.message}`, ran: setup, seconds: Math.round((Date.now() - began) / 1000) });
       }
       await this.cleanUp();
@@ -249,12 +343,16 @@ export class PartC {
       const C = CHECKS_C;
       await this.rec.run(C.held, (ran) => this.held(ran));
       await this.rec.run(C.source, (ran) => this.source(ran));
+      await this.rec.run(C.failing, (ran) => this.failed(ran));
       await this.rec.run(C.refused, (ran) => this.refused(ran));
       await this.rec.run(C.unpublished, (ran) => this.unpublished(ran));
       await this.rec.run(C.late, (ran) => this.late(ran));
       await this.rec.run(C.pause, (ran) => this.pausing(ran));
+      await this.rec.run(C.snapshot, (ran) => this.snapshot(ran));
       await this.rec.run(C.schedule, (ran) => this.schedule(ran));
       await this.rec.run(C.milliseconds, (ran) => this.milliseconds(ran));
+      // Last, because it is the one whose price depends most on how Clay counts steps.
+      await this.rec.run(C.repeat, (ran) => this.repeated(ran));
     } finally {
       await this.cleanUp();
     }
@@ -266,35 +364,32 @@ export class PartC {
       ["workflows", "test-data", "add", m.wf, "--trigger", m.trigger, "--rows", '[{"inputs":{"check":"row one"},"label":"check"}]'],
       `clay workflows test-data run ${m.wf} --trigger ${m.trigger} --rows <the row just added>`,
     ], "One made-up row, and one test run of it. Clay should hold the run and ask.");
-    const add = await this.change(ran, ["workflows", "test-data", "add", m.wf, "--trigger", m.trigger, "--rows", '[{"inputs":{"check":"row one"},"label":"check"}]'], "adding the row");
-    if (!add.done) throw new NotRun(`The row couldn't be added (${said(add.first)}).`);
-    const row = text(data(need(this.clay.run(ran, ["workflows", "test-data", "list", m.wf, "--trigger", m.trigger]), "list the rows"))[0]?.id);
-    if (!row) throw new NotRun("Clay took the row, but doesn't list it.");
-    this.spend();
+    const row = await this.addRow(ran, m.wf, m.trigger, '[{"inputs":{"check":"row one"},"label":"check"}]');
+    this.spend(m.wf);
     const run = this.clay.run(ran, ["workflows", "test-data", "run", m.wf, "--trigger", m.trigger, "--rows", row]);
     const id = this.request(run, "the test run");
+    const at = runId(run.json);
+    if (at) this.known.add(at);
     if (!id) return { verdict: "couldn't tell", why: run.exitCode === 0 ? "Clay ran the test without asking, so there was no request to read. Your approval tier allows it; tier_2 asks." : `Clay didn't take the test (${said(run)}).` };
     const seen = readRequest(obj(need(this.clay.run(ran, ["approvals", "get", id]), "show the request").json), m.wf, row);
     const shows = `The request is ${seen.action || "without an action"}; it shows ${seen.ours ? "the workflow" : "NOT the workflow"}, ${seen.rows ? "its rows" : "NOT its rows"}, ${seen.caller.length ? `the caller (${seen.caller.join(", ")})` : "no caller"}, and sourceRunId is ${seen.source}`;
     const approved = await this.approve(ran, id, "Approving starts this one run:");
     const back = runId(approved.result);
+    if (back) this.known.add(back);
     const good = TEST_RUN_ACTIONS.has(seen.action) && seen.ours && !!back;
     return { verdict: good ? "pass" : "fail", why: `${shows}. Approving it ${back ? "answered with the run's id" : "did NOT answer with a run's id"}.` };
   }
 
   private async source(ran: Ran[]): Promise<Outcome> {
     const m = this.ready();
-    const args = ["workflows", "nodes", "test", m.wf, m.step, "--inputs", '{"check":"step"}'];
-    await this.clay.agree([args], "A test of one step. When Clay holds it, it is read and then denied, so it never runs.");
-    this.spend();
+    const args = ["workflows", "nodes", "test", m.wf, m.step, "--inputs", '{"check":"fail"}'];
+    await this.clay.agree([args], "A test of one step, with an input its code fails on. When Clay holds it, only the request is read here; C11 asks before it runs.");
+    this.spend(m.wf);
     const a = this.clay.run(ran, args);
     const id = this.request(a, "the step test");
+    this.failing = { run: runId(a.json), held: id };
     if (!id) return { verdict: "couldn't tell", why: `Clay didn't hold the step test (${said(a)}), so there was no request to read.` };
     const request = obj(need(this.clay.run(ran, ["approvals", "get", id]), "show the request").json);
-    if (this.clay.run(ran, ["approvals", "deny", id]).exitCode === 0) {
-      this.decided(id);
-      this.started--;
-    }
     const seen = readRequest(request, m.wf);
     const keys = Object.keys(obj(obj(request.input).input));
     const known = new Set(["nodeId", "inputs", "sourceRunId", "startingNodeId", "preserveSuppliedInputs", "seedSourceContext"]);
@@ -302,6 +397,31 @@ export class PartC {
     if (seen.source === "null") return { verdict: "fail", why: "sourceRunId is there and null when a test has no source run." };
     if (strange.length || !seen.ours) return { verdict: "fail", why: `The request ${strange.length ? `holds keys gw doesn't know (${strange.join(", ")}), so gw refuses it` : "doesn't name its workflow"}.` };
     return { verdict: "pass", why: `sourceRunId is ${seen.source} for a test without a source run, and gw knows every key of the request.` };
+  }
+
+  private async failed(ran: Ran[]): Promise<Outcome> {
+    const m = this.ready();
+    if (!this.failing) throw new NotRun("Not run: the step test of C2 wasn't started.");
+    let run = this.failing.run;
+    if (this.failing.held) {
+      const approved = await this.approve(ran, this.failing.held, "Approving runs that one step, which then fails:");
+      run = runId(approved.result);
+      if (!run) return { verdict: approved.decision === "approved" ? "fail" : "couldn't tell", why: `The approved step test answered without a run id${refusedAfterApproval(approved) ? ` (${refusedAfterApproval(approved)})` : ""}.` };
+    }
+    if (!run) return { verdict: "couldn't tell", why: "Clay didn't start the step test, so there is no run to look at." };
+    this.known.add(run);
+    const done = await this.ended(ran, run);
+    if (!done) return { verdict: "couldn't tell", why: `The run of the step test hadn't ended after ${this.wait.appear / 1000} seconds.` };
+    // Clay can list a run a few seconds late.
+    let at = -1;
+    for (const began = Date.now(); ; await pause(this.wait.every)) {
+      at = this.runs().findIndex((r) => r.runId === run);
+      if (at >= 0 || Date.now() - began >= this.wait.absent) break;
+    }
+    this.clay.run(ran, ["workflows", "runs", "list", m.wf, "--limit", "50"]);
+    const step = list(done.nodes).find((n) => n.nodeId === m.step);
+    const facts = `The run is ${text(done.status)}, its step is ${step ? text(step.status) || "without a status" : "not in it"}${step ? `, ${Array.isArray(step.errors) && step.errors.length ? "with" : "without"} its error` : ""}, and it is ${at < 0 ? "NOT in the run list" : at === 0 ? "the newest in the run list" : `number ${at + 1} in the run list, not the newest`}.`;
+    return { verdict: done.status === "failed" && step?.status === "failed" && at === 0 ? "pass" : "fail", why: facts };
   }
 
   private async refused(ran: Ran[]): Promise<Outcome> {
@@ -329,7 +449,7 @@ export class PartC {
     if (!m.url) throw new NotRun("Clay gave the draft's webhook no address yet, so nothing can be posted to it.");
     await this.clay.agree([`curl -X POST <the throwaway webhook> -d '{"check":"unpublished"}'`, ["workflows", "runs", "list", m.wf]], `One post to a webhook that was never published, then ${this.wait.absent / 1000} seconds of watching for a run.`);
     const before = this.have();
-    this.spend();
+    this.spend(m.wf);
     const status = await post(m.url, "unpublished");
     ran.push({ command: "POST to the unpublished webhook", exitCode: 0, answer: `HTTP ${status}` });
     const came = await this.newRun(before, this.wait.absent);
@@ -373,7 +493,7 @@ export class PartC {
     await this.clay.agree([`curl -X POST <the throwaway webhook> -d '{"check":"live"}'`, set("paused"), `curl -X POST <the same> -d '{"check":"paused"}'`, set("live"), `curl -X POST <the same> -d '{"check":"resumed"}'`], "Three posts: while live, while paused, and after resuming. At most three runs.");
     const send = async (row: string, limit: number) => {
       const before = this.have();
-      this.spend();
+      this.spend(m.wf);
       const http = await post(m.url, row);
       const came = await this.newRun(before, limit);
       ran.push({ command: `POST to the webhook (${row})`, exitCode: 0, answer: `HTTP ${http}, ${came === null ? "no run" : `a run after ${came.toFixed(1)} s`}` });
@@ -399,6 +519,71 @@ export class PartC {
       during.came === null && extra > 1 && "resuming also ran what was posted while paused",
     ].filter(Boolean);
     return problems.length ? { verdict: "fail", why: `${problems.join("; ")}.` } : { verdict: "pass", why: `Live, a post starts a run in ${live.came.toFixed(0)} s. Paused, it got HTTP ${during.http} and started none. Resumed, it runs again, and nothing posted meanwhile was run.${resumed.held ? " Clay asked before resuming." : ""}` };
+  }
+
+  private async snapshot(ran: Ran[]): Promise<Outcome> {
+    const m = this.ready();
+    await this.clay.agree([["workflows", "get", m.wf], ["workflows", "snapshots", "list", m.wf], `clay workflows snapshots get ${m.wf} <the published one, else the newest>`], "Three reads of the throwaway workflow. They cost nothing.");
+    const published = obj(need(this.clay.run(ran, ["workflows", "get", m.wf]), "show the workflow").json).publishedSnapshotId;
+    const newest = data(need(this.clay.run(ran, ["workflows", "snapshots", "list", m.wf]), "list the snapshots"))[0]?.id;
+    const id = text(published) || text(newest);
+    if (!id) return { verdict: "couldn't tell", why: "Clay lists no snapshot of the workflow." };
+    const step = list(obj(need(this.clay.run(ran, ["workflows", "snapshots", "get", m.wf, id]), "show the snapshot").json).nodes).find((n) => n.id === m.step || text(n.name).startsWith("Answer"));
+    if (!step) return { verdict: "couldn't tell", why: "The snapshot doesn't hold the code step." };
+    if (text(step.code).trim() === STEP_CODE.trim()) return { verdict: "pass", why: "The snapshot shows the code step's code, whole, at code, where gw reads it." };
+    const at = whereIs(step, MARK);
+    return { verdict: "fail", why: at === null ? "The snapshot shows the code step, but not its code anywhere." : at === "code" ? "The snapshot shows the code at code, but not as it was written." : `The code is in the snapshot at ${at}, not at code, where gw reads it.` };
+  }
+
+  /** One row of three items through a Repeat that ignores errors, on a workflow of its own that is never published. */
+  private async repeated(ran: Ran[]): Promise<Outcome> {
+    const name = this.name("repeat");
+    const rows = JSON.stringify([{ inputs: { items: ITEMS }, label: "check" }]);
+    const each = (trigger: string) => ({
+      nodeType: "code", name: "Each item", listMode: true, listEntriesRef: { sourceNodeId: trigger, path: "$.items" }, listFailureMode: "ignore_errors",
+      outputSchema: { got: "string" }, code: `def handler(context):\n    if context.item == "bad":\n        raise ValueError("${MARK}")\n    return {"got": context.item}\n`, incomingEdges: [{ sourceNode: trigger }],
+    });
+    const after = (repeat: string) => ({
+      nodeType: "code", name: "What comes after", inputSchema: { type: "object", properties: { all: { type: "object", sourceNodeId: repeat, sourcePath: "$" } } },
+      outputSchema: { seen: "string" }, code: 'import json\n\ndef handler(context):\n    return {"seen": json.dumps(context.get_input("all"))}\n', incomingEdges: [{ sourceNode: repeat }],
+    });
+    await this.clay.agree([
+      ["workflows", "create", "--name", name, ...this.budget], "clay workflows triggers create, estimate-credits and test-data add on it: a webhook, its price, and one made-up row",
+      `clay workflows nodes create <it> --input '${JSON.stringify(each("<the webhook>"))}'`, `clay workflows nodes create <it> --input '${JSON.stringify(after("<Each item>"))}'`,
+      "clay workflows test-data run <it> --trigger <the webhook> --rows <the row>",
+    ], "A third throwaway workflow: one row of three items, the second of which fails. It is never published.");
+    const wf = this.make(ran, "workflow", name, ["workflows", "create", "--name", name, ...this.budget], (j) => j.id);
+    const { trigger, node } = this.webhook(ran, wf, { items: { type: "array", items: { type: "string" } } });
+    const step = (input: Obj, what: string) => text(obj(need(this.clay.run(ran, ["workflows", "nodes", "create", wf, "--input", JSON.stringify(input)]), what).json).nodeId);
+    const repeat = step(each(node), "add a Repeat");
+    const next = step(after(repeat), "add the step after it");
+    // Clay prices a Repeat for one item, so the other two are added here.
+    const [whole, one] = [this.estimate(ran, wf), this.estimate(ran, wf, repeat)];
+    if (whole !== null && one !== null) this.price.set(wf, whole + (ITEMS.length - 1) * one);
+    const row = await this.addRow(ran, wf, trigger, rows);
+    this.spend(wf);
+    const run = await this.change(ran, ["workflows", "test-data", "run", wf, "--trigger", trigger, "--rows", row], "the test run");
+    const id = runId(run.request?.result ?? run.first.json);
+    if (!id) throw new NotRun(`Clay didn't start the test run, or gave no id for it (${said(run.first)}).`);
+    const done = await this.ended(ran, id);
+    if (!done) return { verdict: "couldn't tell", why: `The run hadn't ended after ${this.wait.appear / 1000} seconds.` };
+    const steps = data(need(this.clay.run(ran, ["workflows", "runs", "steps", wf, id]), "show the run's steps"));
+    const parent = steps.find((s) => s.nodeId === repeat && s.stepType !== "entry");
+    if (parent?.status === "failed") return { verdict: "fail", why: "One failing item failed the whole Repeat, though it is set to ignore errors." };
+    const seen = [...within(steps.find((s) => s.nodeId === next)?.stepOutputs)].map((o) => o.seen).find((x) => typeof x === "string") as string | undefined;
+    let got: unknown = parent?.stepOutputs;
+    if (seen) {
+      try {
+        got = JSON.parse(seen);
+      } catch {
+        /* cut or in another form: the Repeat's own output is read instead */
+      }
+    }
+    const became = handedOn(got);
+    const by = seen ? "what the next step got" : "the Repeat's own output (the next step got nothing readable)";
+    if (became === null) return { verdict: "couldn't tell", why: `The run is ${text(done.status)}, but the list of results isn't readable in ${by}.` };
+    if (became === "as it came in") return { verdict: "couldn't tell", why: "The failing item came out as it went in, so it may not have failed." };
+    return { verdict: became === "left out" ? "pass" : "fail", why: `In ${by}, the failing item is ${became === "left out" ? "left out: two results for three items" : became === "empty" ? "handed on empty: three results for three items" : "handed on with something in its place"}. The run is ${text(done.status)}.` };
   }
 
   private async schedule(ran: Ran[]): Promise<Outcome> {
@@ -429,25 +614,28 @@ export class PartC {
     return { verdict: "fail", why: same ? "The date reads back without its milliseconds, or in another form." : "The date reads back as another moment, or not at all." };
   }
 
-  /** What the runs of the throwaway workflow cost, from Clay. Null when Clay wouldn't say for one of them. */
-  private spent(): number | null {
-    if (!this.main) return 0;
-    let sum = 0;
+  /** What the runs of the throwaway workflows cost, from Clay: all of them, and the dearest. Null when Clay wouldn't say for one. */
+  private spent(): { sum: number; most: number } | null {
+    let [sum, most] = [0, 0];
     try {
-      for (const r of this.runs()) {
-        const a = obj(this.clay.run([], ["workflows", "runs", "get", text(r.runId)], { quiet: true }).json);
-        if (typeof a.dataCreditsUsed !== "number") return null;
-        sum += a.dataCreditsUsed + (typeof a.actionCreditsUsed === "number" ? a.actionCreditsUsed : 0);
+      for (const wf of [this.main?.wf, ...this.price.keys()].filter((w, i, all): w is string => !!w && all.indexOf(w) === i)) {
+        for (const r of this.runs(wf)) {
+          const a = obj(this.clay.run([], ["workflows", "runs", "get", text(r.runId)], { quiet: true }).json);
+          if (typeof a.dataCreditsUsed !== "number") return null;
+          const cost = a.dataCreditsUsed + (typeof a.actionCreditsUsed === "number" ? a.actionCreditsUsed : 0);
+          sum += cost;
+          most = Math.max(most, cost);
+        }
       }
     } catch (e) {
       if (e instanceof NotRun) return null;
       throw e;
     }
-    return sum;
+    return { sum, most };
   }
 
   private async cleanUp(): Promise<void> {
-    const cost = this.spent();
+    const cost = this.spent()?.sum ?? null;
     this.rec.credits(cost, MOST_CREDITS);
     this.clay.io.say(`\nPart C used ${cost === null ? "an unknown number of" : cost} credits (at most ${MOST_CREDITS}).`);
     await this.rec.run(CHECKS_C.cleanup, (ran) => removeMade(this.clay, ran));

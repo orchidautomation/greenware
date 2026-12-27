@@ -11,7 +11,7 @@ import { main, parseArgs } from "../scripts/release-checks.ts";
 import { Made, refusal, shown } from "../scripts/release-checks/clay.ts";
 import { CHECKS_A, CRON_MARK, cronLines, sleepMeter, withoutOurs } from "../scripts/release-checks/part-a.ts";
 import { CHECKS_B, price } from "../scripts/release-checks/part-b.ts";
-import { CHECKS_C, MOST_CREDITS } from "../scripts/release-checks/part-c.ts";
+import { CHECKS_C, handedOn, MOST_CREDITS, whereIs } from "../scripts/release-checks/part-c.ts";
 import { exitCode, type Io, type Report, scrub, shape } from "../scripts/release-checks/record.ts";
 
 setDefaultTimeout(60_000);
@@ -106,11 +106,12 @@ test("nothing is sent until a person types the client's name, and never to anoth
 test("Part B on a Clay that behaves: every check settles, only reads are sent, and no name or record is kept", async () => {
   clay({ others: 1 });
   const { code, io } = await go("b");
-  expect(verdicts()).toEqual({ B1: "pass", B2: "pass", B3: "pass", B4: "pass", B5: "pass", B6: "pass", B7: "pass", B8: "pass", B9: verdicts().B9!, B10: "pass" });
+  expect(verdicts()).toEqual({ B1: "pass", B2: "pass", B3: "pass", B4: "pass", B5: "pass", B6: "pass", B7: "pass", B8: "pass", B9: verdicts().B9!, B10: "pass", B11: "pass" });
+  expect(why("B11")).toBe("Blanks match not in: all 10 companies counted, 3 of them with the field blank.");
   expect(code).toBe(verdicts().B9 === "pass" ? 0 : 3);
   for (const word of ["create", "update", "publish", "delete", "approve"]) expect(sent(word)).toEqual([]);
   const file = readFileSync(join(out, "results.json"), "utf8");
-  for (const secret of ["Robin", "Quill", "robin@", "Ptarmigan", "Kestrel", "kestrel", "005SIM", "006SIM", "8801", "aa_9z8y7", WS, "Freight_New"]) expect([secret, file.includes(secret)]).toEqual([secret, false]);
+  for (const secret of ["Robin", "Quill", "robin@", "Ptarmigan", "Kestrel", "kestrel", "005SIM", "006SIM", "8801", "aa_9z8y7", "tier", WS, "Freight_New"]) expect([secret, file.includes(secret)]).toEqual([secret, false]);
   expect(statSync(join(out, "results.json")).mode & 0o777).toBe(0o600);
   // Each command is on screen, whole, before the question that sends it.
   for (const call of read().calls as string[][]) expect(io.screen).toContain(`$ ${shown(call)}`);
@@ -126,11 +127,22 @@ test("Part B says what a different Clay means: blank IDs empty the answer, and q
   expect([verdicts().B4, why("B4")]).toEqual(["couldn't tell", "Not run: you didn't say yes."]);
 });
 
+test("Part B says so when not in loses the records with a blank field", async () => {
+  clay({ blanksLeftOut: true });
+  await go("b", person([[/soql_query|app-accounts|users|claygents|functions/, "no"]]));
+  expect([verdicts().B11, why("B11")]).toEqual(["fail", "Blanks do NOT match not in: 7 of 10 companies counted, without the 3 whose field is blank."]);
+});
+
 test("Part C on a Clay that behaves and asks: every check passes, and everything it made is gone", async () => {
   clay({ hold: true });
   const { code, io } = await go("c");
-  expect(verdicts()).toEqual({ C1: "pass", C2: "pass", C3: "pass", C4: "pass", C5: "pass", C6: "pass", C7: "pass", C8: "pass", C9: "pass" });
+  expect(verdicts()).toEqual({ C1: "pass", C2: "pass", C3: "pass", C4: "pass", C5: "pass", C6: "pass", C7: "pass", C8: "pass", C9: "pass", C10: "pass", C11: "pass", C12: "pass" });
   expect(code).toBe(0);
+  expect(why("C11")).toBe("The run is failed, its step is failed, with its error, and it is the newest in the run list.");
+  expect(why("C12")).toBe("In what the next step got, the failing item is left out: two results for three items. The run is completed.");
+  // One plain line a check, and none that names the client.
+  for (const r of saved().results) expect(io.screen).toContain(`${r.id} ${r.verdict}: ${r.why}\n`);
+  expect(saved().results.map((r) => r.why).join("\n")).not.toMatch(/kestrel/i);
   expect(why("C1")).toContain("it shows the workflow, its rows, the caller (scopeType), and sourceRunId is not there. Approving it answered with the run's id");
   expect(why("C3")).toContain("status 400, validation_error, with a message");
   expect(saved().creditsUsed).toEqual({ partC: 0, most: MOST_CREDITS });
@@ -140,9 +152,12 @@ test("Part C on a Clay that behaves and asks: every check passes, and everything
 });
 
 test("Part C names each way live Clay may differ, goes on after a failure, and still cleans up", async () => {
-  clay({ hold: true, nullSource: true, lateGoesLive: true, dropMs: true, runsDrafts: true, runsPaused: true, acceptsBroken: true });
+  clay({ hold: true, nullSource: true, lateGoesLive: true, dropMs: true, runsDrafts: true, runsPaused: true, acceptsBroken: true, codeAt: "currentScriptVersion", hidesTests: true, repeatGives: "empty" });
   expect((await go("c")).code).toBe(1);
-  expect(verdicts()).toEqual({ C1: "pass", C2: "fail", C3: "fail", C4: "fail", C5: "fail", C6: "fail", C7: "pass", C8: "fail", C9: "pass" });
+  expect(verdicts()).toEqual({ C1: "pass", C2: "fail", C3: "fail", C4: "fail", C5: "fail", C6: "fail", C7: "pass", C8: "fail", C9: "pass", C10: "fail", C11: "fail", C12: "fail" });
+  expect(why("C10")).toBe("The code is in the snapshot at currentScriptVersion.code, not at code, where gw reads it.");
+  expect(why("C11")).toContain("NOT in the run list");
+  expect(why("C12")).toContain("handed on empty: three results for three items");
   expect(why("C2")).toBe("sourceRunId is there and null when a test has no source run.");
   expect(why("C5")).toContain("The later edit went live");
   expect(why("C6")).toContain("a post while paused (HTTP 200) started a run");
@@ -184,9 +199,34 @@ test("what a run leaves behind is named, and the next run removes it by id befor
 test("nothing runs when Clay can't price a run, and a delete Clay refuses is a failure that names what is left", async () => {
   clay({ priceless: true, notAdmin: true });
   const { code, io } = await go("c");
-  expect(verdicts()).toMatchObject({ C1: "couldn't tell", C4: "couldn't tell", C6: "couldn't tell", C9: "fail" });
+  expect(verdicts()).toMatchObject({ C1: "couldn't tell", C4: "couldn't tell", C6: "couldn't tell", C11: "couldn't tell", C12: "couldn't tell", C9: "fail" });
   expect([sent("test-data run"), sent("nodes test")]).toEqual([[], []]);
-  expect([code, io.screen.match(/STILL THERE: workflow/g)?.length]).toEqual([1, 2]);
+  expect([code, io.screen.match(/STILL THERE: workflow/g)?.length]).toEqual([1, 3]);
+});
+
+/** What every run of the throwaway workflows charged: the workflows are gone by then, so it is what Clay said at the end. */
+const used = () => saved().creditsUsed!.partC!;
+
+test("Part C never starts a run that could take it past 6 credits, by Clay's prices or by what Clay charged", async () => {
+  // Each code step costs 1: six runs of the main workflow use it up, and the Repeat, at 4, isn't started.
+  clay({ hold: true, codeCost: 1 });
+  await go("c");
+  expect(verdicts()).toMatchObject({ C1: "pass", C4: "pass", C6: "pass", C11: "pass", C12: "couldn't tell", C9: "pass" });
+  expect([why("C12").includes("past 6 credits"), used() <= MOST_CREDITS]).toEqual([true, true]);
+
+  // Clay said free and charged 3 a run: two runs, and no more.
+  clay({ chargesMore: 3 });
+  rmSync(out, { recursive: true });
+  await go("c");
+  expect([used(), verdicts().C4, verdicts().C6, verdicts().C12]).toEqual([6, "couldn't tell", "couldn't tell", "couldn't tell"]);
+});
+
+test("a Repeat that fails as a whole, and a snapshot without code, are failures that say so", async () => {
+  clay({ repeatGives: "failed", codeAt: "nowhere" });
+  await go("c", person([[/unpublished|"live"|audiences create|"scheduled"/, "no"]]));
+  expect([verdicts().C12, why("C12"), why("C10")]).toEqual(["fail", "One failing item failed the whole Repeat, though it is set to ignore errors.", "The snapshot shows the code step, but not its code anywhere."]);
+  // Clay didn't hold the step test, so it ran at once: C11 reads that run without asking to approve anything.
+  expect([verdicts().C11, sent("approvals")]).toEqual(["pass", []]);
 });
 
 test("a login that moves to another workspace stops the part, and nothing it made is taken for gone", async () => {
@@ -246,6 +286,15 @@ test("arguments, exit codes, prices, sleep and the crontab line", () => {
   expect(withoutOurs(`5 * * * * mine\n* * * * * /bin/sh 'x' ${CRON_MARK}\n# note\n`)).toBe("5 * * * * mine\n# note\n");
   expect([cronLines({ status: 0, stdout: "5 * * * * mine\n" }), cronLines({ status: 1, stderr: "crontab: no crontab for jo" })]).toEqual(["5 * * * * mine", ""]);
   expect(() => cronLines({ status: 1, stderr: "crontab: Operation not permitted" })).toThrow("nothing was added");
+});
+
+test("what a Repeat handed on is read wherever the list sits", () => {
+  const [a, b] = [{ got: "one" }, { got: "three" }];
+  expect([handedOn({ results: [a, b] }), handedOn([a, b]), handedOn({ result: { 0: a, 1: b } })]).toEqual(["left out", "left out", "left out"]);
+  expect([handedOn([a, null, b]), handedOn({ results: [a, {}, b] }), handedOn([a, { got: null }, b])]).toEqual(["empty", "empty", "empty"]);
+  expect([handedOn([a, { error: "ValueError" }, b]), handedOn([a, { got: "bad" }, b])]).toEqual(["with something in its place", "as it came in"]);
+  expect([handedOn({ results: [a] }), handedOn(null), handedOn("one three"), handedOn([[a, b]])]).toEqual([null, null, null, "left out"]);
+  expect([whereIs({ name: "x", code: "abc" }, "bc"), whereIs({ v: [{ code: "abc" }] }, "bc"), whereIs({ code: null }, "bc")]).toEqual(["code", "v.0.code", null]);
 });
 
 test("the one-page checklist lists every check there is, by id and title", () => {

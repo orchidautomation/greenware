@@ -20,8 +20,8 @@ import { exitCode, type Io, mark, onlyOne, type Ran, readReport, Recorder, StopP
 export const USAGE = `usage: bun scripts/release-checks.ts <a|b|c|show> [options]
 
   a     on your Mac: no Clay login, no credits, about 12 minutes
-  b     live Clay, read only: about 8 minutes, no credits expected
-  c     live Clay, on a throwaway workflow in a TEST workspace: about 8 minutes, at most ${MOST_CREDITS} credits
+  b     live Clay, read only: about 9 minutes, no credits expected
+  c     live Clay, on throwaway workflows in a TEST workspace: about 11 minutes, at most ${MOST_CREDITS} credits
   show  what is settled so far
 
   --client <id>     the client whose Clay login b or c uses
@@ -98,7 +98,7 @@ async function openClient(part: "b" | "c", f: Factory, clientId: string, made: M
   if (who.id !== client.clayWorkspaceId) throw new StopPart(`${client.id}'s login opens "${who.name}" (${who.id}), but the client is pinned to ${client.clayWorkspaceId}. Nothing more was sent.`);
   clay.workspace = who.id;
   io.say(`\n  Client:     ${client.name} (${client.id})\n  Workspace:  ${who.name} (${who.id})\n  Your role:  ${who.role}`);
-  if (part === "c") io.say(`\n  Part C makes two workflows and one saved audience here, starts at most ${MOST_RUNS} runs, and removes all of it again.\n  THE MOST IT CAN COST: ${MOST_CREDITS} credits. Expected: no data credits, since code steps are free. No run starts unless Clay prices it at 1 credit or less.`);
+  if (part === "c") io.say(`\n  Part C makes three workflows and one saved audience here, starts at most ${MOST_RUNS} runs, and removes all of it again.\n  THE MOST IT CAN COST: ${MOST_CREDITS} credits. Expected: 0, since code steps are free. A run that could take it past ${MOST_CREDITS} by Clay's own prices isn't started.`);
   const typed = ((await io.ask(`\n  To go on, type the client's name (${client.name}): `)) ?? "").trim().toLowerCase();
   if (typed !== client.name.toLowerCase()) throw new StopPart("Stopped: that isn't the client's name. Nothing more was sent.");
   const ran: Ran[] = [];

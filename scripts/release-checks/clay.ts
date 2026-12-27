@@ -104,6 +104,7 @@ export const shown = (args: readonly string[]) => `clay ${args.map(quote).join("
 function saved(args: readonly string[]): string {
   return shown(args.map((a, i) => {
     if (args[i - 1] === "--filter" && a.startsWith("{")) return JSON.stringify(shape(JSON.parse(a)));
+    if (args[i - 1] === "--query") return a.replace(/\bwhere \w+ (is_null|not in)\b/, "where <field> $1");
     return /^\d+(,\d+)*$/.test(a) && args[i - 1] !== "--limit" ? "<ids>" : a;
   }));
 }

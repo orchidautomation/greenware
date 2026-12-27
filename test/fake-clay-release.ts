@@ -6,6 +6,10 @@
 //   blanksEmpty: NOT IN over blank IDs answers nothing                    acceptsBroken: a draft nothing starts can be published
 //   notAdmin: nobody may delete a workflow                                 loseCreate: the first create works, but its answer is lost
 //   others: how many workflows of somebody else are there                  priceless: an estimate can't be given
+//   codeCost: what each code step is priced at and charges                 chargesMore: what a run charges on top of its price
+//   codeAt: where a snapshot keeps a step's code ("nowhere": it doesn't)   hidesTests: step tests aren't on the run list
+//   repeatGives: "empty" hands a failed item on as null, "failed" fails the whole Repeat; without it the item is left out
+//   blanksLeftOut: `not in` doesn't count a record whose field is blank
 //   moveAfter: after this many calls the login opens another workspace     queryCost: what one Salesforce query takes off the balance
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -30,7 +34,27 @@ const hold = (action: string, workflowId: string, inner: object, then: string[],
   s.requests.push(r);
   return fail(1, "approval_required", "Approval required for this action.", { mode: "auto", actionApprovalRequestId: r.id });
 };
-const startRun = (w: any) => (w.runs.unshift({ runId: id("wfr"), status: "completed", createdAt: new Date().toISOString() }), { id: w.runs[0].runId });
+const priceOf = (nodes: any[]) => (s.is.codeCost ?? 0) * nodes.length;
+/** Runs the few code steps the release checks write, by name: `job` is one step with its inputs, or a row for the whole draft. */
+const startRun = (w: any, job: { node?: string; inputs: any }) => {
+  const steps: any[] = [];
+  const step = (n: any, inputs: any, out: any, error?: string) => steps.push({ stepId: id("wfrs"), nodeId: n.id, nodeName: n.name, stepType: "base", status: error ? "failed" : "completed", stepInputs: inputs, stepOutputs: error ? null : out, ...(error ? { errors: [error] } : {}) });
+  const nodes = job.node ? w.nodes.filter((n: any) => n.id === job.node) : w.nodes;
+  let list: any;
+  for (const n of nodes) {
+    if (steps.some((x) => x.status === "failed")) break;
+    if (n.listMode) {
+      const bad = 'ValueError: made to fail';
+      list = { results: job.inputs.items.flatMap((i: string) => (i === "bad" ? (s.is.repeatGives === "empty" ? [null] : []) : [{ got: i }])) };
+      step(n, { entries: job.inputs.items }, list, s.is.repeatGives === "failed" ? bad : undefined);
+    } else if (list) step(n, { all: list }, { seen: JSON.stringify(list) });
+    else step(n, job.inputs, { answer: "one" }, job.inputs.check === "fail" ? "ValueError: made to fail" : undefined);
+  }
+  w.snapshots[id("snap")] = copy(w.nodes);
+  const run = { runId: id("wfr"), status: steps.some((x) => x.status === "failed") ? "failed" : "completed", createdAt: new Date().toISOString(), steps, hidden: !!job.node && !!s.is.hidesTests, actionCreditsUsed: priceOf(nodes) + (s.is.chargesMore ?? 0) };
+  w.runs.unshift(run);
+  return { id: run.runId };
+};
 const publish = (w: any, nodes: any[]) => {
   if (!w.triggers.length && !s.is.acceptsBroken) return { error: { code: "validation_error", message: `Workflow "${w.name}" has no trigger; ask owner@client.example` } };
   w.publishedSnapshotId = id("snap");
@@ -60,7 +84,7 @@ if (two === "workflows delete") {
   if (s.is.hold) hold("workflows.delete", w.id, {}, ["delete", w.id]);
   ok(remove(w));
 }
-if (two === "workflows estimate-credits") ok({ estimatedCredits: s.is.priceless ? null : { data: 0, action: 0, hasFanOut: false } });
+if (two === "workflows estimate-credits") ok({ estimatedCredits: s.is.priceless ? null : { data: 0, action: priceOf(flag("--node") ? [1] : wf(args[2]!).nodes), hasFanOut: !!s.is.codeCost && wf(args[2]!).nodes.some((n: any) => n.listMode) } });
 if (two === "workflows publish") {
   const w = wf(args[2]!);
   if (s.is.hold) hold("workflows.publish", w.id, { launchSequences: false }, ["publish", w.id], copy(w.nodes));
@@ -70,13 +94,18 @@ if (two === "workflows publish") {
 }
 if (three === "workflows graph validate") ok({ valid: wf(args[3]!).triggers.length > 0, errors: [] });
 if (three === "workflows graph get") ok({ mode: "full", nodes: wf(args[3]!).nodes });
-if (three === "workflows snapshots get") ok({ id: args[4], nodes: wf(args[3]!).snapshots[args[4]!] ?? fail(6, "not_found", "No snapshot") });
+if (three === "workflows snapshots list") ok({ data: Object.keys(wf(args[3]!).snapshots).reverse().map((x) => ({ id: x })) });
+if (three === "workflows snapshots get") {
+  const nodes = wf(args[3]!).snapshots[args[4]!] ?? fail(6, "not_found", "No snapshot");
+  const at = s.is.codeAt;
+  ok({ id: args[4], nodes: at ? nodes.map(({ code, ...n }: any) => ({ ...n, ...(at === "nowhere" ? {} : { [at]: { id: "sv_1a2b", code } }) })) : nodes });
+}
 if (three === "workflows nodes create") { const w = wf(args[3]!); const n = { ...input(), id: id("wfn") }; w.nodes.push(n); ok({ nodeId: n.id, operation: "created" }); }
 if (three === "workflows nodes update") { const n = wf(args[3]!).nodes.find((x: any) => x.id === args[4]); Object.assign(n, input()); ok({ nodeId: n.id, operation: "updated" }); }
 if (three === "workflows nodes test") {
   const w = wf(args[3]!);
-  if (s.is.hold) hold("workflows.nodes.test", w.id, { nodeId: args[4], inputs: JSON.parse(flag("--inputs")!), ...(s.is.nullSource ? { sourceRunId: null } : {}) }, ["run", w.id]);
-  ok({ runId: startRun(w).id });
+  if (s.is.hold) hold("workflows.nodes.test", w.id, { nodeId: args[4], inputs: JSON.parse(flag("--inputs")!), ...(s.is.nullSource ? { sourceRunId: null } : {}) }, ["run", w.id, { node: args[4], inputs: JSON.parse(flag("--inputs")!) }]);
+  ok({ runId: startRun(w, { node: args[4], inputs: JSON.parse(flag("--inputs")!) }).id });
 }
 if (three === "workflows triggers create") {
   const w = wf(args[3]!);
@@ -96,11 +125,17 @@ if (three === "workflows test-data add") { const w = wf(args[3]!); w.rows.push({
 if (three === "workflows test-data list") ok({ data: wf(args[3]!).rows });
 if (three === "workflows test-data run") {
   const w = wf(args[3]!);
-  if (s.is.hold) hold("workflows.test-data.run", w.id, { triggerId: flag("--trigger"), rowIds: flag("--rows")!.split(",") }, ["run", w.id]);
-  ok({ data: [{ row: { id: flag("--rows") }, run: startRun(w) }] });
+  const job = { inputs: w.rows.find((r: any) => r.id === flag("--rows")).inputs };
+  if (s.is.hold) hold("workflows.test-data.run", w.id, { triggerId: flag("--trigger"), rowIds: flag("--rows")!.split(",") }, ["run", w.id, job]);
+  ok({ data: [{ row: { id: flag("--rows") }, run: startRun(w, job) }] });
 }
-if (three === "workflows runs list") ok({ data: wf(args[3]!).runs });
-if (three === "workflows runs get") ok({ runId: args[3], status: "completed", dataCreditsUsed: 0, actionCreditsUsed: 0 });
+if (three === "workflows runs list") ok({ data: wf(args[3]!).runs.filter((r: any) => !r.hidden).map(({ steps: _, hidden: _h, ...r }: any) => r) });
+const run = (x: string) => s.workflows.flatMap((w: any) => w.runs).find((r: any) => r.runId === x) ?? fail(6, "not_found", `No run ${x}`);
+if (three === "workflows runs steps") ok({ data: run(args[4]!).steps });
+if (three === "workflows runs get") {
+  const r = run(args[3]!);
+  ok({ runId: r.runId, status: r.status ?? "completed", dataCreditsUsed: 0, actionCreditsUsed: r.actionCreditsUsed ?? 0, nodes: (r.steps ?? []).map(({ stepInputs: _i, stepOutputs: _o, ...x }: any) => x) });
+}
 
 if (args[0] === "approvals") {
   const r = s.requests.find((x: any) => x.id === args[2]) ?? fail(6, "not_found", "No request");
@@ -110,7 +145,7 @@ if (args[0] === "approvals") {
   if (args[1] === "deny") { r.decision = "denied"; ok({ ...shown, decision: "denied" }); }
   r.decision = "approved";
   const w = s.workflows.find((x: any) => x.id === r.input.workflowId);
-  const body: any = then[0] === "run" ? { data: [{ run: startRun(w) }] } : then[0] === "publish" ? publish(w, s.is.lateGoesLive ? w.nodes : draft) : then[0] === "live" ? ((trigger(then[1]).status = "live"), { operation: "updated" }) : remove(w);
+  const body: any = then[0] === "run" ? { data: [{ run: startRun(w, then[2]) }] } : then[0] === "publish" ? publish(w, s.is.lateGoesLive ? w.nodes : draft) : then[0] === "live" ? ((trigger(then[1]).status = "live"), { operation: "updated" }) : remove(w);
   r.result = { status: body.error ? 400 : 200, body };
   ok({ ...shown, decision: "approved", result: r.result });
 }
@@ -124,7 +159,13 @@ if (two === "audiences create") {
 if (two === "audiences get") ok(s.audiences.find((a: any) => a.id === args[2]) ?? fail(6, "not_found", "No audience"));
 if (two === "audiences archive") { s.audiences = s.audiences.filter((a: any) => a.id !== args[2]); ok({ ok: true }); }
 if (two === "audiences list") ok({ data: s.audiences });
-if (three === "audiences fields list") ok({ data: flag("--entity-type") === "deals" ? [{ id: "sfdc_owner_id", name: "Owner ID", dataType: "text" }] : [{ id: "audf_vip1", name: "VIP Kestrel", dataType: "boolean" }, { id: "audf_staff1", name: "Staff", dataType: "number" }, { id: "audf_since1", name: "Customer since", dataType: "date" }] });
+if (three === "audiences fields list") ok({ data: flag("--entity-type") === "deals" ? [{ id: "sfdc_owner_id", name: "Owner ID", dataType: "text" }] : [{ id: "org_name", name: "Name", dataType: "text", isSystemField: true }, { id: "kestrel_tier", name: "Kestrel tier", dataType: "text" }, { id: "audf_vip1", name: "VIP Kestrel", dataType: "boolean" }, { id: "audf_staff1", name: "Staff", dataType: "number" }, { id: "audf_since1", name: "Customer since", dataType: "date" }] });
+if (three === "audiences records search-count" && flag("--query")) {
+  // Ten companies; three have no tier.
+  const q = flag("--query")!;
+  if (!q.startsWith("count from companies")) fail(2, "validation_error", "unknown query");
+  ok({ count: q.includes("kestrel_tier is_null") ? 3 : q.includes("is_null") ? 0 : q.includes("not in") && s.is.blanksLeftOut ? 7 : 10 });
+}
 if (three === "audiences records search-count") {
   const op = flag("--filter") ? JSON.parse(flag("--filter")!).items[0].operator : "all";
   ok({ count: ({ all: 10, True: 3, False: 5, GreaterThanOrEqual: 4, LessThan: 5, Empty: 1, After: 2, Before: 7 } as Record<string, number>)[op] });

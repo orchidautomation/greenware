@@ -40,6 +40,10 @@ export const CHECKS_B = {
     id: "B9", title: "This build's own reading commands", settles: "#369, #355, #359: gw client reps, gw client audience map and gw client sheet match what you know of the client",
     otherwise: "Say what was wrong in the pull request that adds the command.",
   },
+  not: {
+    id: "B11", title: "Whether not in counts records with a blank field", settles: "#359: gw tells people that a cut by not in keeps the records whose field is blank",
+    otherwise: "Every list cut by not in loses the records with a blank field, without a word. Make a blank count as false for not in (outcome in src/core/cut-query.ts, #359), and have plans add `or <field> is_null`.",
+  },
   credits: {
     id: "B10", title: "The credit balance, before and after Part B", settles: "Part B cost nothing, and Clay reports data credits and action credits apart",
     otherwise: "Tell the maintainers which part spent: a check that says it is free isn't.",
@@ -241,6 +245,30 @@ export async function partB(rec: Recorder, clay: Clay, before: Answer, gw: (args
     }
     const failed = verdicts.filter((v) => v === "fail").length;
     return { verdict: failed ? "fail" : verdicts.includes("couldn't tell") || here.length < all.length ? "couldn't tell" : "pass", why: `${here.map(([n], i) => `gw ${n}: ${verdicts[i]}`).join("; ")}${here.length < all.length ? `; not in this build: ${all.filter((x) => !here.includes(x)).map(([n]) => n).join(", ")}` : ""}.` };
+  });
+
+  await rec.run(C.not, async (ran): Promise<Outcome> => {
+    const [answer] = await clay.asked(ran, [["audiences", "fields", "list", "--entity-type", "companies", "--include-system"]]);
+    const texts = data(need(answer!, "list the company fields")).filter((f) => ["text", "longtext", "url", "email"].includes(String(f.dataType)) && /^[A-Za-z]\w*$/.test(id(f)));
+    // The client's own fields first: those are blank more often than Clay's.
+    const fields = [...texts.filter((f) => !f.isSystemField), ...texts.filter((f) => f.isSystemField)].slice(0, 8).map(id);
+    if (!fields.length) return { verdict: "couldn't tell", why: "Companies here have no text field." };
+    const count = (where: string) => ["audiences", "records", "search-count", "--query", `count from companies${where && ` where ${where}`}`];
+    const [all, ...blanks] = await clay.asked(ran, [count(""), ...fields.map((f) => count(`${f} is_null`))], { note: "Which of a few text fields is blank on some companies and not on others:" });
+    const n = (a: Answer | undefined) => (a?.exitCode === 0 ? Number(obj(a.json).count) : NaN);
+    const total = n(need(all!, "count the companies"));
+    const at = blanks.findIndex((a) => n(a) > 0 && n(a) < total);
+    if (at < 0) {
+      refusedBy(blanks);
+      return { verdict: "couldn't tell", why: `None of ${fields.length} text fields is blank on some of the companies and filled on others.` };
+    }
+    // A value no record holds: every filled record must match, so only the blank ones are in question.
+    const [not] = await clay.asked(ran, [count(`${fields[at]} not in ("greenware-check-held-by-nobody")`)], { note: "The same count with a value nobody holds left out:" });
+    if (refusedBy([not!])) return { verdict: "fail", why: `Clay refused a count with not in (${said(not!)}).` };
+    const [blank, matched] = [n(blanks[at]), n(not)];
+    if (matched === total) return { verdict: "pass", why: `Blanks match not in: all ${total} companies counted, ${blank} of them with the field blank.` };
+    if (matched === total - blank) return { verdict: "fail", why: `Blanks do NOT match not in: ${matched} of ${total} companies counted, without the ${blank} whose field is blank.` };
+    return { verdict: "couldn't tell", why: `${matched} of ${total} companies counted with ${blank} blank, which fits neither answer. The records may have changed in between.` };
   });
 
   await rec.run(C.credits, async (ran): Promise<Outcome> => {

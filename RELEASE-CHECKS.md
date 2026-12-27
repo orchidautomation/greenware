@@ -4,8 +4,8 @@ What tests on a server can't settle: it needs your Mac, a real Herdr or live Cla
 
 ```sh
 bun scripts/release-checks.ts a                     # your Mac: no Clay login, no credits, about 12 minutes
-bun scripts/release-checks.ts b --client <id>       # live Clay, read only: about 8 minutes, no credits expected
-bun scripts/release-checks.ts c --client <test-id>  # live Clay, throwaway workflow: about 8 minutes, at most 6 credits
+bun scripts/release-checks.ts b --client <id>       # live Clay, read only: about 9 minutes, no credits expected
+bun scripts/release-checks.ts c --client <test-id>  # live Clay, throwaway workflows: about 11 minutes, at most 6 credits
 bun scripts/release-checks.ts show                  # what is settled so far
 ```
 
@@ -44,27 +44,44 @@ A9 uses the installed `gw`, so install the build you are releasing first.
 | B7 | The settings of an agent step | `gw` can tell a tool that reads from one that writes (#347) |
 | B8 | The steps of a published function | `gw` can see whether a test would send something (#343) |
 | B9 | This build's own reading commands | Reps, audience map and sheet match what you know (#369, #355, #359) |
+| B11 | Whether not in counts records with a blank field | A cut by `not in` keeps the blank ones, as `gw` tells people (#359) |
 | B10 | The credit balance, before and after Part B | Part B was free; data and action credits come apart |
 
 Clay's help says a Salesforce query "consumes credits", though its catalog should price one at 0. The script shows the catalog's price before the first query: if it isn't 0, say no.
 
-## Part C: live Clay, on a throwaway workflow
+## Part C: live Clay, on throwaway workflows
 
-It makes two workflows and one saved audience, all named `[GREENWARE CHECK] … (safe to delete)`, and removes them at the end by exact id. **The most it can cost is 6 credits:** at most 6 runs, and none starts unless Clay prices a run at 1 credit or less. Expect 0 data credits.
+It makes three workflows and one saved audience, all named `[GREENWARE CHECK] … (safe to delete)`, and removes them at the end by exact id. Their steps are code only: nothing in them can send. **The most it can cost is 6 credits:** at most 7 runs, and none starts that could take it past 6 by Clay's estimate or by what Clay charged for a run before. Expect 0, because code steps are free.
 
 | Check | What | Settles |
 | --- | --- | --- |
 | C1 | What Clay shows of a held test | `gw` can recognise its own test and find its run (#340, #347) |
 | C2 | Whether sourceRunId is ever null | A null makes #368 and #369 refuse their own tests |
+| C11 | What Clay returns for a step test that fails | A failed test can be found: its run, its status, its place in the run list (#387) |
 | C3 | A publish Clay refuses | The play goes back to Build by itself (#354) |
 | C4 | Whether an unpublished workflow can still run | "Not published" means "off" (#361) |
 | C5 | An edit made after the approval was asked for | What you approved is what goes live (#354, #343) |
 | C6 | Pausing and resuming | `gw pause` really stops a play (#361) |
+| C10 | Whether a snapshot shows a code step's code | `gw resume` and `gw action` can read an older function's opt-out list (#361, #392) |
 | C7 | A schedule reads back as it was written | `gw check` won't report a change nobody made (#361) |
 | C8 | An audience's date keeps its milliseconds | A later update passes its own check (#350) |
+| C12 | A Repeat that ignores errors, with one failing item | The item is left out of what the next step gets (#387) |
 | C9 | Everything this script made is gone | Nothing is left in the workspace |
 
-If the workspace holds any other workflow, it asks once more before writing. If C is cut off, run it again: it removes what is left first. C1, C2 and C5 need Clay to ask for approval, which it does unless your approval tier was loosened.
+If the workspace holds any other workflow, it asks once more before writing. If C is cut off, run it again: it removes what is left first. The checks run in the order above. C1, C2 and C5 need Clay to ask for approval, which it does unless your approval tier was loosened.
+
+## By hand: a Slack step with nobody to send to (#369)
+
+**The question:** when a Slack message step's required recipient is empty, does it stop and send nothing? The script doesn't try it: if the answer is no, somebody has already got the message.
+
+**What to look at**, only in a Slack workspace where you are the only member, connected to the test workspace in Clay:
+
+1. In a draft, add one Slack direct message step (`slack-send-message-to-dm`). Set the recipient type to email, take the recipient from an input, and write "test, ignore" as the text. Don't publish it.
+2. Look at the price Clay shows for the step. It isn't part of the 6 credits above.
+3. Test the step once with that input empty. **Yes** is a failed step that names the missing recipient, and no new message anywhere in Slack, your own messages included.
+4. Delete the draft.
+
+**If the answer is no**, or you skip this: take `slack-send-message-to-dm recipient` out of `STOPS_EMPTY` in `src/core/send-to.ts` (#369). Build then wants a condition in front of the step, as it does for email, and the question no longer matters.
 
 ## Left out, and why
 
