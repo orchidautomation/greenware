@@ -1625,7 +1625,7 @@ export function playsOnOldProfile(f: Factory, clientId: string): OldProfilePlay[
     }
     if (then?.rule === now?.rule && then?.implementation === now?.implementation) return [];
     const stage = stageDef(play.stage, play.deliverable);
-    return [{ ref: refString(play), at: stage.gate ? `Gate ${stage.gate}` : stage.title, next: (play.stage === "gate_b" && gateBStandardsProblem(f, play, play)?.command) || changeCommand(play, "plan it for the approved customer profile").replace(/^To change it: /, "") }];
+    return [{ ref: refString(play), at: stage.gate ? `Gate ${stage.gate}` : stage.title, next: (play.stage === "gate_b" && gateBStandardsProblem(f, play, play)?.command) || changeCommand(f, play, "plan it for the approved customer profile").replace(/^To change it: /, "") }];
   });
 }
 

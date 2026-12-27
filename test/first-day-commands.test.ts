@@ -106,7 +106,7 @@ function variants(e: ts.Expression, depth = 0): string[] {
     }
     const fn = ts.isIdentifier(e.expression) ? helpers.get(e.expression.text) : undefined;
     const last = fn?.body?.statements.at(-1);
-    if (last && ts.isReturnStatement(last) && last.expression && ts.isTemplateExpression(last.expression)) return go(last.expression);
+    if (last && ts.isReturnStatement(last) && last.expression && (ts.isTemplateExpression(last.expression) || ts.isConditionalExpression(last.expression))) return go(last.expression);
   }
   return [VALUE];
 }
