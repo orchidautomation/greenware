@@ -322,10 +322,41 @@ describe("the same stop at Publish again after a gw retry", () => {
     });
     await retry(w);
     const first = nextStep(w.f, w.play);
-    expect(first).toMatchObject({ action: "stop", needsHuman: true, command: expect.stringMatching(/^gw stop acme\//) });
+    // The function first, whole, and a new play as the way on.
+    const fn = w.functions()[0]!;
+    expect(first.reason).toStartWith(`Function "Normalize domain" (${fn}) is live in Clay, not confirmed as what Gate B approved: only the user can delete it, in Clay, if it shouldn't be used. `);
+    expect(forReader(first).reason).toContain("Gate B approved: delete it in Clay if it shouldn't be used. ");
+    expect(first).toMatchObject({ action: "stop", needsHuman: true, command: expect.stringMatching(/^gw stop acme\//), reason: expect.stringMatching(/the way on is a new play$/) });
+    expect(first.alternatives).toEqual([expect.objectContaining({ action: "new_play", command: 'gw idea acme "change acme/function-01: <what to change>"' })]);
     await retry(w);
     expect(nextStep(w.f, w.play)).toEqual(first);
-    expect(stops(first)).toBe(1);
+    // They delete it: nothing tells them to do that again, or to wait for it.
+    w.state((s) => void delete s.workflows[fn], true);
+    await retry(w);
+    const after = nextStep(w.f, w.play);
+    expect(after).toMatchObject({ action: "stop", alternatives: [{ action: "new_play" }] });
+    expect(after.reason).toContain(`function ${fn} was deleted in Clay`);
+    expect(`${after.reason} ${w.play.statusMessage}`).not.toMatch(/delete it|is live|gw retry/);
+    expect(await w.follow()).toMatchObject({ end: "stopped" });
+  }, 60_000);
+
+  test("the source was deleted and the conversion recorded as happened: gw names the function there is, until it is deleted", async () => {
+    const w = new World(await approved("function"), "function");
+    const lose = losing(CONVERT, true);
+    await publishing(w, lose);
+    const id = ledger.readLedger(w.f, "acme").calls.filter((c) => c.args.includes("publish-as-function")).at(-1)!.callId!;
+    w.remove();
+    ledger.resolveInterruptedCall(w.f, "acme", id, "happened", { by: "dana" });
+    await retry(w);
+    const fn = w.functions()[0]!;
+    const next = nextStep(w.f, w.play);
+    expect(next).toMatchObject({ action: "stop", alternatives: [{ action: "new_play" }] });
+    expect(next.reason).toStartWith(`Function "Normalize domain" (${fn}), created `);
+    expect(next.reason).toContain("gw can't tell whether it came from this play: only the user can delete it, in Clay, if it did and shouldn't be used. ");
+    w.state((s) => void delete s.workflows[fn], true);
+    await retry(w);
+    expect(nextStep(w.f, w.play).action).toBe("stop");
+    expect(`${nextStep(w.f, w.play).reason} ${w.play.statusMessage}`).not.toMatch(/delete it|Normalize domain/);
   }, 60_000);
 });
 

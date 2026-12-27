@@ -49,8 +49,14 @@ export const deletedOnceLive = (play: PlayState, workflowId: string): string => 
 /** How a stop says that nothing gw can do finishes this play (next.ts reads it). */
 export const CANT_FINISH = "This play can't finish";
 export const endPlay = (play: PlayState): string => `gw stop ${refString(play)} --comment "<what Clay shows>"`;
-export const cantFinish = (play: PlayState): string =>
-  `Nothing was recorded, and nothing is sent again. ${CANT_FINISH}: look at it in Clay, and delete there what shouldn't be used. Then end the play: ${endPlay(play)}. To have it built again, start a new play: gw idea ${play.client} "change ${refString(play)}: <what to change>"`;
+/** Where such a stop goes on from what it says happened. */
+export const NOTHING_DONE = "Nothing was recorded, and nothing is sent again";
+export const newPlay = (play: PlayState): string => `gw idea ${play.client} "change ${refString(play)}: <what to change>"`;
+/** `left`: what is still in Clay that nobody approved, and what the person does about it (functionsLeft, madeSince). */
+export const cantFinish = (play: PlayState, left?: string): string =>
+  `${NOTHING_DONE}. ${CANT_FINISH}. ${left ? `${left}. Then end` : "End"} the play: ${endPlay(play)}. The way on is a new play: ${newPlay(play)}`;
+/** That part of the stop, for the next step. */
+export const leftOf = (said: string): string | undefined => new RegExp(`${CANT_FINISH}\\. (.*)\\. Then end the play: `).exec(said)?.[1];
 
 /** Whether Clay says this workflow doesn't exist. `unread`: it said neither, and that is never taken for an answer. */
 export function isDeleted(f: Factory, play: PlayState, workflowId: string, stage: "human" | "publish" | "document"): boolean | { unread: string } {

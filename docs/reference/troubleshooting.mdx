@@ -3690,7 +3690,13 @@ A function or routine play made its function, or may have, and Clay doesn't show
 - "was deleted in Clay": the source workflow or the function is gone.
 - "the tested group is gone from …", "calls … new functions": somebody changed the group in Clay.
 
-Greenware recorded nothing and sends nothing again, because another conversion would make a second function. Look at the function in Clay, delete it there if it shouldn't be used, and end the play with the `gw stop` in the message. To have it built again, start a new play with the `gw idea` there. When you can put it right in Clay instead, `gw retry` reads it again.
+Greenware recorded nothing and sends nothing again, because another conversion would make a second function. When a function is still live there, the message names it, and `next:` starts with it:
+
+```txt
+Function "Normalize domain" (wf_0a1b2c) is live in Clay, not confirmed as what Gate B approved: delete it in Clay if it shouldn't be used.
+```
+
+Then end the play with the `gw stop` in the message. The way on is a new play, with the `gw idea` there. `gw retry` only reads Clay again: once the function is deleted, the message no longer asks for that.
 
 ### "Cannot confirm routine … Clay calls it …"
 

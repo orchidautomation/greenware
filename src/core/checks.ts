@@ -46,7 +46,7 @@ import { draftDrift, draftLists, DraftUnread, unknownLists, onlyCutDrift, onlyLi
 import { buildTriggerNames, checkedPlanTriggers, type GoLiveEdit, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { loadPrereqs, loadSetup, playSettings } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, movedSince, readBackPublished, revertGoLive } from "./golive-publish.ts";
-import { type Converted, earlierConversion, justConverted, looksAgain, lookForFunction, notAsMade } from "./conversion.ts";
+import { askedOf, type Converted, earlierConversion, functionLeft, functionsLeft, justConverted, lookForFunction, looksAgain, madeSince, notAsMade } from "./conversion.ts";
 import { NO_RECORD, cantFinish, deletedInClay, endPlay, neverShown, notApproved, pauseCommand, settleAccepted, wentLiveSince } from "./way-on.ts";
 import { draftOffApproval, liveOffApproval } from "./live-approved.ts";
 import { clayPassing, type Passing } from "./passing.ts";
@@ -768,10 +768,11 @@ function functionRefused(f: Factory, play: PlayState, snap: SnapshotRecord, fail
 }
 
 /** Clay named the function, and it can't be confirmed as the one Gate B approved. Only what Clay couldn't show is worth another look. */
-function notConfirmed(play: PlayState, snap: SnapshotRecord, fn: string, found: Exclude<Converted, { publishedSnapshotId: string }>): string {
+function notConfirmed(f: Factory, play: PlayState, snap: SnapshotRecord, fn: string, found: Exclude<Converted, { publishedSnapshotId: string }>): string {
   const why = found === "none" ? "" : "unread" in found ? `: ${found.unread}` : "ask" in found ? `: ${found.ask}` : "other" in found ? `: ${found.other}` : `: ${snap.workflowId} was deleted in Clay`;
   const says = `Cannot confirm that function ${fn} is published and its conversion immediately followed source snapshot ${snap.snapshotId}${why}.`;
-  return found !== "none" && "unread" in found ? `${says} ${looksAgain(play, found.soon)}` : `${says} ${cantFinish(play)}`;
+  if (found !== "none" && "unread" in found) return `${says} ${looksAgain(play, found.soon)}`;
+  return `${says} ${cantFinish(play, found !== "none" && "other" in found ? functionsLeft(found.live) : functionLeft(f, play, fn))}`;
 }
 
 /** Whether published.json names this function as the one made of the tested snapshot. */
@@ -787,9 +788,9 @@ function madeOnApproval(f: Factory, play: PlayState, snap: SnapshotRecord, id: s
   const says = `Clay approved ${id} but did not return a confirmed new function ID`;
   const found = lookForFunction(f, play, snap);
   if (found !== "none" && "publishedSnapshotId" in found) return { operation: "published", workflow: found.fn };
-  if (found !== "none" && "ask" in found) return { ok: false, error: `${says}, and gw can't tell whether it made this one: ${found.ask}. ${cantFinish(play)}` };
-  if (found !== "none" && "other" in found) return { ok: false, error: `${says}, and gw can't confirm what it made: ${found.other}. ${cantFinish(play)}` };
-  if (found !== "none" && "deleted" in found) return { ok: false, error: `${says}, and ${snap.workflowId} was deleted in Clay. ${cantFinish(play)}` };
+  if (found !== "none" && "ask" in found) return { ok: false, error: `${says}, and gw can't tell whether it made this one: ${found.ask}. ${cantFinish(play, askedOf(found.fn))}` };
+  if (found !== "none" && "other" in found) return { ok: false, error: `${says}, and gw can't confirm what it made: ${found.other}. ${cantFinish(play, functionsLeft(found.live))}` };
+  if (found !== "none" && "deleted" in found) return { ok: false, error: `${says}, and ${snap.workflowId} was deleted in Clay. ${cantFinish(play, madeSince(f, play, snap))}` };
   return { ok: false, error: `${says}, and ${found === "none" ? `${snap.workflowId} still holds the tested group` : found.unread}. ${looksAgain(play, found === "none" ? undefined : found.soon)}` };
 }
 
@@ -942,7 +943,7 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
   // On record since an earlier run, which stopped at the routine: what happened to the source since changes nothing.
   if (isRecorded(dir, snap, fn.id)) return { ok: true, versionNumber: null };
   const made = lookForFunction(f, play, snap, fn);
-  if (made === "none" || !("publishedSnapshotId" in made)) return { ok: false, error: notConfirmed(play, snap, fn.id, made) };
+  if (made === "none" || !("publishedSnapshotId" in made)) return { ok: false, error: notConfirmed(f, play, snap, fn.id, made) };
   writeJson(join(dir, "published.json"), {
     deliverable: play.deliverable, functionId: fn.id, functionName: fn.name, publishedSnapshotId: made.publishedSnapshotId,
     sourceWorkflowId: snap.workflowId, functionGroupId: target.groupId, testedSnapshotId: snap.snapshotId,
@@ -977,7 +978,7 @@ function registerRoutine(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     const off = deleted ? { other: `it was deleted in Clay since` } : live === published.publishedSnapshotId ? notAsMade((args) => clay(f, play, "publish", args), published.functionId, String(live)) : { other: `it runs snapshot ${String(live)} now, not ${published.publishedSnapshotId}, which Gate B approved` };
     if (!off) return null;
     if ("unread" in off) return { ok: false, error: `Function ${published.functionId} is published, and Clay couldn't show that it is as approved: ${off.unread}. Nothing was recorded; gw retry ${refString(play)} reads it again` };
-    return { ok: false, error: `Function ${published.functionId} was published, and ${off.other}, so its routine isn't what Gate B approved. ${cantFinish(play)}` };
+    return { ok: false, error: `Function ${published.functionId} was published, and ${off.other}, so its routine isn't what Gate B approved. ${cantFinish(play, functionLeft(f, play, published.functionId))}` };
   };
   const before = changed();
   if (before) return before;

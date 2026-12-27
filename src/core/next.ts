@@ -40,7 +40,7 @@ import { WENT_LIVE } from "./live-version.ts";
 import { CANT_TELL, conversionOnRecord, MADE_BEFORE } from "./conversion.ts";
 import { checkedItems } from "./check.ts";
 import { standingPause } from "./pause-record.ts";
-import { buildAgain, CANT_FINISH, DELETED, endPlay, NEVER_SHOWN, NOT_APPROVED, pauseCommand } from "./way-on.ts";
+import { CANT_FINISH, DELETED, NEVER_SHOWN, NOTHING_DONE, NOT_APPROVED, buildAgain, endPlay, leftOf, newPlay, pauseCommand } from "./way-on.ts";
 import { readLedger } from "./ledger.ts";
 import { ALREADY_DECIDED, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
 import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
@@ -297,12 +297,14 @@ function wayOnStep(f: Factory, play: PlayState, msg: string): Next | null {
       : { action: "pause", command: pauseCommand(play), needsHuman: true, reason: `${what}. It runs like that now, so the user pauses it first`, alternatives: [goesOn, ends] };
   }
   if (msg.includes(CANT_FINISH)) {
+    // What is live that nobody approved comes first, whole: the rest may be cut.
+    const left = leftOf(said)?.replace(/: delete (it|them) in Clay if /, ": only the user can delete $1, in Clay, if ");
     return {
       action: "stop",
       command: endPlay(play),
       needsHuman: true,
-      reason: `${cut(said.split(". gw recorded nothing")[0]!, 400)}. ${CANT_FINISH}: the user looks at it in Clay first, then ends the play`,
-      alternatives: [{ action: "retry", command: `gw retry ${refString(play)}`, needsHuman: false, reason: "when they put it right in Clay: it reads Clay again and sends nothing" }],
+      reason: `${left ? `${oneLine(left)}. ` : ""}${cut(said.split(new RegExp(`\\.+ ${NOTHING_DONE}`))[0]!, 400)}. ${CANT_FINISH}, so the user ends it: the way on is a new play`,
+      alternatives: [{ action: "new_play", command: newPlay(play), needsHuman: true, reason: "to have it built again, once this one is ended" }],
     };
   }
   return null;
