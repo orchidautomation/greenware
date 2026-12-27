@@ -30,7 +30,8 @@ function part(id: SheetSection["id"], title: string, facts: SheetFact[] | null, 
     accepted: [],
     collect: async () => [],
     section: () => (self.facts ? { id, title, facts: self.facts, hash: factsHash(self.facts) } : null),
-    accept: (f, client, corrections, by) => {
+    accept: (f, client, corrections, by, _shown, preview) => {
+      if (preview) return; // a copy a person is shown first: nothing of the client's is saved
       self.accepted.push(corrections);
       self.facts = self.facts!.map(({ ask, ...x }) => ({ ...x, says: corrections[x.key] ?? ask?.recommended ?? x.says, state: x.state === "gap" && !corrections[x.key] ? ("gap" as const) : ("confirmed" as const) }));
       writeFileSync(join(clientDir(f, client), `${id}.json`), JSON.stringify({ by, facts: self.facts }));
@@ -242,7 +243,7 @@ describe("the page", () => {
   test("questions come first, guesses are marked, and a client with 69 audiences still fits a page", () => {
     const parts = [icp(), audiences(), reps()];
     const lines = sheetLines(t.f, buildSheet(t.f, "acme", parts), 80);
-    expect(lines[0]).toBe("Acme: 67 known, 5 guesses, 0 gaps (read 2026-12-01)");
+    expect(lines[0]).toBe("Acme: 1 question for you, 67 known, 4 guesses, 0 gaps (read 2026-12-01)");
     const at = (s: string) => lines.findIndex((l) => l.includes(s));
     expect(at("? \"All customers\" leaves out 25 customers")).toBeGreaterThan(0);
     expect(at("? \"All customers\"")).toBeLessThan(at("Who the client sells to"));
@@ -291,7 +292,7 @@ describe("setup's review step", () => {
     expect(await reviewSheet(t.f, "acme", typed("persona.default=CFO", "nonsense", "customer.definition=Active subscription", ""), (l) => log.push(l))).toBe(true);
     const all = JSON.parse(files()["standards.json"]!).standards.map((s: { key: string; rule: string }) => `${s.key}: ${s.rule}`);
     expect(all).toEqual(["customer.definition: Active subscription", "persona.default: CFO"]);
-    expect(log.join("\n")).toContain("a correction names a line of the sheet");
+    expect(log.join("\n")).toContain("Not taken: Owner 005SIM000000001AAA: the work email is");
   });
 
   test("stopping saves nothing and gives the typed words back in the command", async () => {

@@ -21,6 +21,8 @@ import { type Clock, goesOnByItself, heldByAnother, holdWait, pendingWait, readS
 import { loadPlay, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
+import { nextLine, termWidth } from "./format.ts";
+import { CHECK_LIVE, liveNowLines } from "./live-now.ts";
 import { forReader } from "./next-words.ts";
 import { playNow } from "../core/confirmed.ts";
 import { playExitCode, playLine, repairStep, runJson, runLines } from "./views.ts";
@@ -85,9 +87,12 @@ export function landing(f: Factory, l: Landing): Result {
   // Nothing goes on while a file of it can't be read, so no other step is offered, and a script hears of it (3).
   const damage = playDamage(f, play);
   const next = damage ? repairStep(damage) : nextStep(f, play, run);
+  const text = l.text ? l.text(play, next) : [playLine(play), ...(play.status === "running" ? runLines(play, run) : []), ...nextLines(f, play, next)];
+  const live = !damage && play.status === "done" ? liveNowLines(f, play, termWidth()) : [];
   return {
     code: damage ? 3 : playExitCode(f, play, run),
-    text: l.text ? l.text(play, next) : [playLine(play), ...(play.status === "running" ? runLines(play, run) : []), ...nextLines(f, play, next)],
+    // Publish's notes are only in `gw show`, so that stays the next step while there are any. Without them it has nothing to add.
+    text: !live.length ? text : play.liveNotes ? [...text.slice(0, -1), "", ...live, "", text.at(-1)!] : [...text.slice(0, -1), ...(l.text ? [] : [next.reason]), "", ...live, "", nextLine(`gw check ${play.client}`, CHECK_LIVE)],
     json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, ...l.extra, ...(damage ? { damaged: damage.problem } : {}), next },
   };
 }

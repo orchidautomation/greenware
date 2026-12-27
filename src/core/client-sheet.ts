@@ -20,6 +20,7 @@ import { isPlaceholder, oneLine } from "./reasons.ts";
 import { type AffectedPlay, ownerKey, REPS_DIR, repsInForce } from "./reps.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
 import { APPROVALS_FILE, type SheetApproval, sheetApprovals } from "./sheet-approvals.ts";
+import { movedBy, pageOf } from "./sheet-lines.ts";
 import { confirmSaved, loadStandards, withClientLock } from "./standards.ts";
 
 /**
@@ -307,14 +308,16 @@ function pageChanges(before: Array<{ id: string; facts: PageFact[] }>, now: read
 
 // ------------------------------------------------------------------ a person's yes
 
-/** Questions on the page that have no recommended answer: a yes needs one from the person for each. `typed`: the corrections sent along. */
-export function openQuestions(sheet: ClientSheet, typed: readonly string[] = []): Array<{ key: string; ask: NonNullable<SheetFact["ask"]>; numbers: string }> {
+/** Every question on the page that `typed`, the corrections sent along, doesn't answer. */
+export function questionsLeft(sheet: ClientSheet, typed: readonly string[] = []): Array<{ key: string; ask: NonNullable<SheetFact["ask"]>; numbers: string }> {
   const answered = new Set(typed.map((x) => x.split(/[=:]/)[0]!.trim().toLowerCase()));
   return sheet.sections.flatMap((s) => s.facts.flatMap((x) => {
     const key = `${s.id}.${x.key}`;
-    return x.ask && x.ask.recommended === undefined && !answered.has(key.toLowerCase()) && !answered.has(x.key.toLowerCase()) ? [{ key, ask: x.ask, numbers: x.ask.options.map((_, i) => i + 1).join(" or ") }] : [];
+    return x.ask && !answered.has(key.toLowerCase()) && !answered.has(x.key.toLowerCase()) ? [{ key, ask: x.ask, numbers: x.ask.options.map((_, i) => i + 1).join(" or ") }] : [];
   }));
 }
+/** Those of them without a recommended answer: a yes needs one from the person for each. */
+export const openQuestions = (sheet: ClientSheet, typed: readonly string[] = []) => questionsLeft(sheet, typed).filter((x) => x.ask.recommended === undefined);
 
 /** A page as far as its questions go: what a number typed for it stands for. */
 export type AskedPage = ReadonlyArray<{ id: string; facts: ReadonlyArray<{ key: string; ask?: Pick<NonNullable<SheetFact["ask"]>, "question" | "options" | "recommended" | "words" | "counted"> }> }>;
@@ -530,10 +533,10 @@ function refuseContacts(f: Factory, clientId: string, sheet: ClientSheet, typed:
 }
 
 /** How every line would read after a yes without corrections, or null when that yes wouldn't go through. */
-function plainYes(f: Factory, clientId: string, a: Yes): Map<string, string> | null {
+function plainYes(f: Factory, clientId: string, a: Yes): ReturnType<typeof pageOf> | null {
   try {
     const o = previewSheet(f, clientId, { ...a, corrections: [] });
-    return o.kind === "approved" ? new Map(o.sheet.sections.flatMap((s) => s.facts.map((x) => [`${s.id}.${x.key}`, x.says] as const))) : null;
+    return o.kind === "approved" ? pageOf(o.sheet.sections) : null;
   } catch {
     return null; // then every line that reads differently is reported
   }
@@ -607,10 +610,9 @@ function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetO
       const saved = part.accept(f, clientId, { ...Object.fromEntries(own.map((c) => [c.key, c.text])), ...(part.expects ? { expect: read.expects.get(part.id) ?? shown.hash } : {}) }, by, shown, preview);
       if (saved) { plays.push(...saved.plays); settled.push(...(saved.settled ?? [])); }
     };
-    const asked = new Set(sheet.sections.flatMap((s) => s.facts.flatMap((x) => (x.ask ? [`${s.id}.${x.key}`] : []))));
-    const answered = corrections.size && [...asked].some((key) => !corrections.has(key)) ? plainYes(f, clientId, { ...a, expect: sheet.hash }) : null;
     const firsts = rereads(parts, sheet, corrections);
     const again = parts.filter((p) => [...firsts].some((c) => c.section === p.id));
+    const plain = corrections.size && !again.length ? plainYes(f, clientId, { ...a, expect: sheet.hash }) : null;
     // Reading again approves nothing, and may answer the question or ask another. A preview goes on, and saves nothing for it.
     const [open] = again.length || preview ? [] : openQuestions(sheet, [...corrections.keys()].map((k) => `${k}=`));
     if (open) throw new UnansweredError(`${open.key} needs your answer: ${open.numbers}. ${open.ask.question} ${open.ask.options.map((o, i) => `${i + 1}. ${o}`).join(". ")}.`);
@@ -655,8 +657,7 @@ function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetO
       done = true;
       const changed = changesSince(sheet.sections, after.sections);
       const corrected = changed.filter((c) => corrections.has(c.key));
-      // A line with a question reads differently because the yes answered it. It moved when it doesn't read as that answer alone leaves it.
-      const moved = corrections.size ? changed.filter((c) => !corrections.has(c.key) && c.before !== c.after && !(asked.has(c.key) && answered?.get(c.key) === c.after)) : [];
+      const moved = corrections.size ? movedBy(changed.filter((c) => !corrections.has(c.key) && c.before !== c.after), pageOf(sheet.sections), pageOf(after.sections), plain) : [];
       const lines = (all: SheetApproval["sections"]) => canonical(all.map((s) => [s.id, s.facts]));
       const saves = !last || lines(last.sections) !== lines(approval.sections) || filesChanged(before, filesOf(dir));
       return { kind: "approved", sheet: buildSheet(f, clientId, parts), corrected, moved, saves, same: [...corrections.keys()].filter((key) => !corrected.some((c) => c.key === key)), asksAgain: reopened(), plays, settled, ...repsConfirmed(sheet, after, corrections) };

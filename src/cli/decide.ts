@@ -152,7 +152,9 @@ export function landedText(play: PlayState, n: Next, opts: { detached?: { pid: n
     const first = (play.statusMessage ?? "").split(" · ")[0]!.replace(/^Gate B: /, "");
     return [...wrapReflow(`${refString(play)} is ${statusPhrase(play)}${first ? `: ${first}` : ""}`, width).map(yellow), ...detailLines(play, width, 8), nextFor(play, n, width)];
   }
-  return [whereLine(play, n, width), ...detailLines(play, width), nextFor(play, n, width)];
+  // A finished play's reason names the file to read, so it is never cut.
+  const where = play.status === "done" && !n.command ? wrapReflow(`${refString(play)} is ${statusPhrase(play)}: ${n.reason.replace(/^done; /, "")}`, width).map(green) : [whereLine(play, n, width)];
+  return [...where, ...detailLines(play, width), nextFor(play, n, width)];
 }
 
 /** A step's command with how the refused one was to go on (`--no-run`), where it takes that: pasted, it holds back the same. */

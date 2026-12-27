@@ -6,8 +6,10 @@ import { clayText, namesSomebody, ruleShown } from "./client-text.ts";
 import { currentDecisions, decide, isConstraintKey, parseConstraintValue } from "./decisions.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { readFile, removeFile, sha256, writeJson } from "./fsutil.ts";
+import { ICP_STANDARD, readInClay } from "./icp.ts";
 import { findSecrets } from "./secrets.ts";
 import { approvedFacts } from "./sheet-approvals.ts";
+import { answeredSize, sizeQuestion } from "./size-question.ts";
 import { impliedUses, loadStandards, parseClientJson, ProposedStandards, setStandard, shownRule, type Standard, switchLine, withClientLock } from "./standards.ts";
 
 /**
@@ -103,11 +105,19 @@ interface Source {
   decisions: ReturnType<typeof currentDecisions>;
   /** The functions each proposal's words say apply it, by its key. */
   uses: Map<string, string[]>;
+  /** The profile in the client's own words in Clay, where research may have read another size. */
+  inClay: string | null;
 }
 
 function readSource(f: Factory, clientId: string): Source {
   const proposed = loadProposed(f, clientId);
-  return { inForce: loadStandards(f, clientId), proposed, decisions: currentDecisions(f, clientId), uses: new Map(proposed.map((s) => [s.key, impliedUses(f, clientId, s.implementation)])) };
+  let inClay: string | null = null;
+  try {
+    inClay = readInClay(f, clientId);
+  } catch {
+    // The profile's own part of the page says why its reading can't be read. The rules are shown all the same.
+  }
+  return { inForce: loadStandards(f, clientId), proposed, decisions: currentDecisions(f, clientId), uses: new Map(proposed.map((s) => [s.key, impliedUses(f, clientId, s.implementation)])), inClay };
 }
 
 function rulesSection(f: Factory, clientId: string): SheetSection {
@@ -144,7 +154,10 @@ function rulesSection(f: Factory, clientId: string): SheetSection {
     const keptBack = held.length ? `Research's ${now ? "newer wording" : "proposal"} looks like it holds ${[...new Set(held.map((x) => x.kind))].join(" and ")}, so it isn't shown, and approving doesn't save it.` : "";
     const wayOn = held.length ? `take that out of clients/${clientId}/${PROPOSED_FILE}${held.some((x) => x.certain) ? "" : `, or, if you have read it there and it is no secret: gw client standards ${clientId} --accept --not-a-secret`}` : "";
     if (!now && keptBack) return { key, says: `Not set: ${CORE_RULES[key] ?? key}. ${keptBack}`, evidence: wayOn, state: "gap", asOf: read };
-    if (!now) return { ...ruleFact(key, next!, { uses: source.uses.get(key) }, "from research", "standards.json keeps"), state: "proposed", asOf: read };
+    if (!now) {
+      const ask = key === ICP_STANDARD && source.inClay !== null ? sizeQuestion(source.inClay, withoutGuessMark(next!.rule), shown) : null;
+      return { ...ruleFact(key, next!, { uses: source.uses.get(key) }, "from research", "standards.json keeps"), state: "proposed", asOf: read, ...(ask ? { ask: { ...ask, ...covered(source.inClay!) } } : {}) };
+    }
     const golden = now.golden.length ? `; ${now.golden.length} golden ${now.golden.length === 1 ? "record" : "records"}` : "";
     const fact = { ...ruleFact(key, now, now, `set by ${now.by}, v${now.version}${golden}`, "standards.json keeps"), asOf: now.at };
     if (keptBack) fact.evidence = `${fact.evidence}. ${keptBack} To settle it, ${wayOn}`;
@@ -215,7 +228,7 @@ function acceptRules(f: Factory, clientId: string, corrections: Record<string, s
   const shown = (s: string) => shownRule(ruleShown(withoutGuessMark(s), domain ? [domain] : []));
   withClientLock(f, clientId, () => {
     // What the page was made from, not what the files hold by now.
-    const { inForce, proposed, decisions, uses } = section[MADE_FROM] as Source;
+    const { inForce, proposed, decisions, uses, inClay } = section[MADE_FROM] as Source;
     const settled: string[] = [];
     // Only what the person saw: a proposal the page left out stays where it is, whoever left it out.
     for (const fact of section.facts) {
@@ -231,6 +244,16 @@ function acceptRules(f: Factory, clientId: string, corrections: Record<string, s
       const now = inForce.find((s) => s.key === key);
       const found = proposed.find((s) => s.key === key);
       const next = found && !secretIn(found).length ? found : undefined;
+      if (fact.ask && fact.ask.recommended === undefined && next && inClay !== null) {
+        // Two sources, two sizes. A preview may come here without the answer: it saves neither.
+        if (typed === undefined) continue;
+        const said = answeredSize(typed.trim(), fact.ask.options, inClay, withoutGuessMark(next.rule));
+        if ("alone" in said) throw new FactoryError(`rules.${key}: "${typed.trim()}" says only a size, and this rule says who the client sells to. Answer 1 or 2, or write all of it, for example: ${shown(said.alone)}`);
+        refuseStandIn(key, said.rule);
+        setStandard(f, clientId, { key, rule: said.rule, implementation: said.clays ? "" : withoutGuessMark(next.implementation), uses: said.clays ? [] : uses.get(key) ?? [], by, vouched: { notASecret: true } });
+        settled.push(key);
+        continue;
+      }
       if (found && !next && typed !== undefined) settled.push(key); // the person's own words answer it
       if (next && (!now || fact.ask || same(next.rule, now.rule))) settled.push(key);
       // Research never replaces a rule in force on its own: a person takes its wording by saying so.

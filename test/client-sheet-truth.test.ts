@@ -308,7 +308,7 @@ describe("everything a play will use is on the page and under its code", () => {
   test("a part that names its own code gets back the one that was shown", () => {
     const facts: SheetFact[] = [{ key: "size", says: "50 to 1,000", evidence: "", state: "proposed", asOf: "2026-12-01" }];
     const got: Array<Record<string, string>> = [];
-    const part: ClientPart = { id: "icp", expects: true, collect: async () => [], section: () => ({ id: "icp", title: "Fit", facts, hash: "its-own" }), accept: (_f, _c, corrections) => void got.push(corrections) };
+    const part: ClientPart = { id: "icp", expects: true, collect: async () => [], section: () => ({ id: "icp", title: "Fit", facts, hash: "its-own" }), accept: (_f, _c, corrections, _by, _shown, preview) => { if (!preview) got.push(corrections); } };
     const other: ClientPart = { ...part, id: "reps", expects: undefined, section: () => ({ id: "reps", title: "Reps", facts, hash: factsHash(facts) }) };
     approveSheet(t.f, "acme", { parts: [part, other], expect: buildSheet(t.f, "acme", [part, other]).hash, corrections: ["icp.size=1 to 5"] });
     expect(got).toEqual([{ size: "1 to 5", expect: "its-own" }, {}]);

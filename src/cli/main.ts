@@ -46,6 +46,7 @@ import { commandOf, type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageE
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
+import { CHECK_LIVE, liveNowLines } from "./live-now.ts";
 import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
 import { clientArg, ideaCommand } from "./idea-input.ts";
 import { forReader } from "./next-words.ts";
@@ -806,6 +807,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     if (owed.length) say("");
     for (const l of owed) say(block(l.text, l.tone === "heading" ? "" : "  "));
   }
+  const live = liveNowLines(f, play, width);
+  if (live.length) say(`\n${live.join("\n")}`);
   if (play.stage !== "gate_b") for (const l of repsChangedLines(f, play)) say(`\n${yellow(block(l.text, ""))}`);
   // The detail: the engine's full words (status, validator errors, why this next step), for reading, not scanning.
   const detail: string[] = [];
@@ -821,7 +824,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
   if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
   if (next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
-  const step = humanNext(play, next, "review");
+  const step = humanNext(play, next, "review") ?? (live.length && play.status === "done" ? { command: `gw check ${play.client}`, hint: CHECK_LIVE } : null);
   if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
   // Last: only a review that was printed to its end counts as shown.
   if (wasRead(1)) (gateA ?? gateB)?.printed();

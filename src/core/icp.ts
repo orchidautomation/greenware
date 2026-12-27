@@ -414,6 +414,12 @@ function statedHere(f: Factory, clientId: string, own = clientsOwn(f, clientId))
 /** The standard in force, as research hands it to its agent. */
 export const statedInStandard = (f: Factory, clientId: string): StatedText | null => (loadStandards(f, clientId).some((s) => s.key === ICP_STANDARD) ? statedHere(f, clientId) : null);
 
+/** The client's own words in Clay, as the last reading has them. Null when the profile it read was stated anywhere else. */
+export function readInClay(f: Factory, clientId: string): string | null {
+  const stated = load(f, clientId, READING_FILE, Reading)?.stated;
+  return stated?.source === IN_CLAY ? stated.text : null;
+}
+
 /** Why a stated profile isn't read: a password or key in it would be copied into the reading, the standard and every play. */
 export function secretIn(x: StatedText | null | undefined): string | null {
   const said = x ? `${x.text}\n${x.how}` : "";
@@ -1242,7 +1248,11 @@ function factsOf(f: Factory, clientId: string, v: View): SheetFact[] {
   if (d.question || d.lines.some((x) => x.by === "agent")) fact("never", `Never: ${d.never}.`, d.question ? "" : "As the onboarding agent read it.", d.question ? "gap" : state);
   // One to check is among the checks below, whole.
   d.lines.filter((x) => x.by === "agent" && !x.check).forEach((x, i) => fact(`line_${i + 1}`, `${x.heading ? `Under "${x.heading}": ` : ""}${x.line} → ${x.says.join("; ")}`, "Read by the onboarding agent: gw can't confirm it from the words alone.", state));
-  d.checks.forEach((x, i) => fact(`check_${i + 1}`, x, "", "gap"));
+  // The sheet is corrected at a prompt too, where no command can be run: it goes beside the line, never in what it says.
+  d.checks.forEach((x, i) => {
+    const [says, again] = x.split(" Read again before you approve: ");
+    fact(`check_${i + 1}`, again ? `${says} The counts here are from before that.` : says!, again ? `To count again: ${again.replace(/\.$/, "")}` : "", "gap");
+  });
 
   for (const p of PARTS) {
     const { title, blank } = WHAT[p];
