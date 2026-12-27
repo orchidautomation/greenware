@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { allPages, ClayUnavailableError, clayx, isClayUnavailableExit, lookAtPending, reconcilePending } from "../clay/clayx.ts";
-import { carryOut } from "../clay/answers.ts";
+import { carryOut, saidOfNamed } from "../clay/answers.ts";
 import { foundLine } from "../clay/made-by.ts";
 import { loadResources, pendingResource } from "../clay/resources.ts";
 import { filterDiff, sameFilter } from "./audience-filter.ts";
@@ -446,7 +446,7 @@ function verifyAudienceCut(a: Prereqs["audiences"][number], call: (args: string[
 }
 
 const FieldId = z.string().regex(/\S/);
-const ListedFields = z.object({ data: z.array(z.object({ id: FieldId, name: z.string(), dataType: z.string().optional(), entityType: z.string().optional() })) });
+const ListedFields = z.object({ data: z.array(z.object({ id: FieldId, name: z.string(), dataType: z.string().optional(), entityType: z.string().optional(), createdAt: z.unknown().optional() })) });
 const CreatedField = z.object({ id: FieldId, name: z.string().optional(), dataType: z.string().optional(), entityType: z.string().optional() });
 
 const CreatedAudience = z.object({ id: FieldId, name: z.string().optional(), entityType: z.string().optional() });
@@ -576,6 +576,11 @@ export function applySetup(
   if (shared.length) throw new FactoryError(`${[...new Set(shared)].join(" ")} Reject and replan. No prerequisites were created.`);
   const mistyped = fieldFilterErrors(planned);
   if (mistyped.length) throw new FactoryError(`${mistyped.join(" ")} Reject and replan. No prerequisites were created.`);
+  /** A name isn't enough to use something that a person said isn't the play's: the play would write into it, or change it. */
+  const refuseTheirs = (kind: "field" | "audience", row: { id: string; name: string; createdAt?: unknown }) => {
+    const why = saidOfNamed(f, client, ref, kind, row);
+    if (why) throw new FactoryError(`${why}. So Gate A doesn't use it for the ${kind} of that name in the plan. No prerequisites were created. Have Plan use another name: gw reject ${refString(ref)} --gate A --to plan --comment "give the ${kind} another name"`);
+  };
   const symbolicFilter = (a: Prereqs["audiences"][number]) => fieldFilter(a.filter);
   /** The filter Clay gets. `asText` is how a short filter was written before ORCHID-747, whatever the field's type. */
   const filterFor = (a: Prereqs["audiences"][number], fieldId?: string, asText = false): unknown => {
@@ -619,6 +624,8 @@ export function applySetup(
       }
       const match = a.id ? { id: a.id } : existing.find((candidate) => candidate.name === a.name);
       if (!match) continue;
+      // One the plan names by its id was chosen for what it is, and is reviewed as such.
+      if (!a.id) refuseTheirs("audience", { createdAt: undefined, ...match, name: a.name });
       if (symbolic) {
         symbolicReuse.push({ a, id: match.id });
         continue;
@@ -651,6 +658,7 @@ export function applySetup(
       const key = fieldKey(entityType, row.name);
       const field = wanted.get(key);
       if (!field) continue;
+      refuseTheirs("field", row);
       if (row.dataType !== field.dataType || (ids.has(key) && ids.get(key) !== row.id)) {
         throw new FactoryError(`Cannot reuse ${key}: expected a single ${field.dataType} field. No prerequisites were created.`);
       }

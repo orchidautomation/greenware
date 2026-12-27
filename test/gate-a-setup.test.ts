@@ -1,9 +1,10 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
 import { addResource, loadResources } from "../src/clay/resources.ts";
 import { acceptFindings, advance, PlayBusyError } from "../src/core/engine.ts";
+import { answersInTheWay } from "../src/clay/answers.ts";
 import { addClient, clientDir, loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { decideGate, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { acquireLease, hostName, leasePath, readLease, withPlayLease } from "../src/core/lease.ts";
@@ -336,4 +337,49 @@ test("Gate A with a shared workspace refuses before reading back a pending field
   expect(loadResources(t.f, loadClient(t.f, "acme"))).toMatchObject([{ pending: true, name: fld.name }]);
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
   expect(loadSetup(t.f, ref)).toBeNull();
+});
+
+test("Gate A doesn't use a field or an audience by its name after a person said that it isn't the play's (ORCHID-787)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atGate("theirs");
+  const calls = fakeWorkspace();
+  const client = loadClient(t.f, "acme");
+  const prereqs = readPrereqs(ref);
+  const fld = prereqs.fields[0];
+  const plan = (audiences: unknown[] = []) => writePrereqs(ref, { ...prereqs, fields: audiences.length ? prereqs.fields : [fld], audiences, records: [], existingTables: [], signals: [] });
+  const said = (kind: "field" | "audience", name: string, entityType: string, more: object) => {
+    const args = kind === "field" ? ["audiences", "fields", "create", "--entity-type", entityType, "--name", name, "--data-type", fld.dataType] : ["audiences", "create", "--entity-type", entityType, "--name", name];
+    appendFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), `${JSON.stringify({ ts: "2026-12-01T12:00:00.000Z", play: refString(ref), stage: "gate_a", mode: "live", args, class: "schema", exitCode: 81, callId: `c-${kind}`, unanswered: true })}\n${JSON.stringify({ phase: "resolved", callId: `c-${kind}`, ts: "2026-12-01T12:10:00.000Z", outcome: "did-not-happen", by: "pat", ...more })}\n`);
+  };
+  const theirs = (createdAt?: string) => writeFileSync(join(t.f.root, "fields.json"), JSON.stringify([{ id: "audf_theirs", name: fld.name, entityType: fld.entityType, dataType: fld.dataType, ...(createdAt ? { createdAt } : {}) }]));
+  const writes = () => calls().filter((c) => c.includes("create") || c.includes("update"));
+  plan();
+  theirs("2026-12-01T12:00:01.000Z");
+  said("field", fld.name, fld.entityType, { not: ["audf_theirs"] });
+  const way = `gw reject ${refString(ref)} --gate A --to plan --comment "give the field another name"`;
+  expect(() => applySetup(t.f, ref, "hash")).toThrow(`Clay's field ${JSON.stringify(fld.name)} (audf_theirs) isn't this play's, as a person recorded with gw client resolve-call. So Gate A doesn't use it for the field of that name in the plan. No prerequisites were created. Have Plan use another name: ${way}`);
+  expect([writes(), loadSetup(t.f, ref), isGateApproved(t.f, ref, "A")]).toEqual([[], null, false]);
+
+  // An answer an earlier gw took says nothing of what Clay showed: what was there from the create until the answer isn't used either.
+  const lines = readFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), "utf8");
+  writeFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), lines.replace(',"not":["audf_theirs"]', ""));
+  expect(() => applySetup(t.f, ref, "hash")).toThrow("so it may not be this play's");
+  // The client's own field from long before, and one Greenware made since, are used as ever.
+  theirs("2025-01-01T00:00:00.000Z");
+  applySetup(t.f, ref, "hash");
+  expect(loadSetup(t.f, ref)!.fields).toEqual({ [fld.name]: "audf_theirs" });
+  expect(answersInTheWay(t.f, ref)).toBeNull();
+  writeFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), lines);
+  // Said after Gate A had put it into the setup: Build doesn't start with it.
+  expect(answersInTheWay(t.f, ref)).toContain(`The approved setup uses it, and the play could write into it. Have Plan use another name: gw reopen ${refString(ref)} --gate A --comment "give the field another name"`);
+  addResource(t.f, client, { kind: "field", id: "audf_theirs", name: fld.name, entityType: fld.entityType, play: "acme/other", stage: "gate_a", createdAt: "2026-12-05", mode: "live" });
+  applySetup(t.f, ref, "hash");
+  expect(answersInTheWay(t.f, ref)).toBeNull();
+
+  const a = prereqs.audiences[0];
+  plan([a]);
+  writeFileSync(join(t.f.root, "audiences.json"), JSON.stringify([{ id: "audseg_theirs", name: a.name, entityType: a.entityType, filter: a.filter, createdAt: "2026-12-01T12:00:01.000Z" }]));
+  said("audience", a.name, a.entityType, { not: ["audseg_theirs"] });
+  expect(() => applySetup(t.f, ref, "hash")).toThrow(`(audseg_theirs) isn't this play's, as a person recorded with gw client resolve-call. So Gate A doesn't use it for the audience of that name`);
+  expect(writes()).toEqual([]);
 });

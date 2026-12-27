@@ -310,7 +310,8 @@ describe("retiring a play after an unclear create", () => {
     }
 
     test(`a saved answer about a ${kind} the play has changed since: that one stays as it is, and gw says why`, () => {
-      const x = unclear(k, dated);
+      const state = { field: ',"hidden":false', signal: ',"runStatus":"Active"', schedule: ',"status":"active"', alert: ',"enabled":true', routine: "" }[kind];
+      const x = unclear(k, `${dated}${state}`);
       const { f, client, play, retire, confirmed, changes } = x;
       reconcilePending(o(x), loadResources(f, client)[0]!);
       appendJsonl(ledgerPath(f, "acme"), { ts: new Date().toISOString(), play: refString(play), stage: "build", mode: "live", args: ["workflows", "nodes", "update", "wf_1", "--note", "x_1"], class: "build", exitCode: 0, callId: "c2" });
@@ -318,8 +319,10 @@ describe("retiring a play after an unclear create", () => {
       const why = `that call c1 made nothing, but Greenware had taken the ${kind} x_1 for it, and acme/watch has changed something in Clay with it since. It isn't this play's, so Greenware leaves it as it is.`;
       expect(() => recordAnswer(f, "acme", "c1", "did-not-happen", { by: "pat" })).toThrow(why);
       expect(() => retire()).toThrow(why);
-      expect(retire(false)).toContain(why);
-      expect(confirmed()).toContain(why);
+      const now = { field: ", shown now", signal: ", active now", schedule: ", active now", alert: ", enabled now", routine: ", and doesn't say whether it runs" }[kind];
+      const line = `${why} Put back in Clay yourself what was changed. Clay shows it as "Tier"${now}.`;
+      expect(retire(false)).toContain(line);
+      expect(confirmed()).toContain(line);
       expect([changes(), loadPlay(f, play).status]).toEqual([[], "retired"]);
     });
 
@@ -353,8 +356,8 @@ describe("retiring a play after an unclear create", () => {
       expect(clean.retire(false)).not.toContain("nobody has confirmed it");
     });
 
-    test(`a ${kind} Clay named in its answer just before gw was cut off: did-not-happen is refused, and one saved earlier counts`, () => {
-      const { f, client, play, ledger, retire, changes } = unclear(k, dated);
+    test(`a ${kind} Clay named in its answer just before gw was cut off: did-not-happen is refused, and one saved earlier never hides it`, () => {
+      const { f, client, play, ledger, retire, confirmed, changes } = unclear(k, dated);
       const line = { ts: at(5000), callId: "c1", phase: "started", play: refString(play), stage: "build", mode: "live", args: [...k[1]], class: "build", pid: 1, host: "elsewhere", deadline: at(120_000) };
       writeFileSync(ledgerPath(f, "acme"), `${JSON.stringify(line)}\n`);
       dropPendingResource(f, client, loadResources(f, client)[0]!);
@@ -365,8 +368,15 @@ describe("retiring a play after an unclear create", () => {
         expect(() => recordAnswer(f, "acme", "c1", "did-not-happen", { by: "pat" })).toThrow(`Clay answered call c1 with the ${kind} x_1, so it did happen, and that is what it made. Nothing was recorded.`);
         expect(ledger()).toBe(before);
         appendJsonl(ledgerPath(f, "acme"), { phase: "resolved", callId: "c1", ts: at(3000_000), outcome: "did-not-happen", by: "pat" });
-        retire();
-        expect([changes(), loadResources(f, client)]).toEqual([[], []]);
+        const why = `pat recorded on ${at(3000_000).slice(0, 10)} that call c1 made nothing, but Clay's own answer to that call named the ${kind} x_1, so it is this play's and may still be in use or running`;
+        expect(() => recordAnswer(f, "acme", "c1", "did-not-happen", { by: "pat" })).toThrow(why);
+        const preview = retire(false);
+        expect(preview).toContain(`${why}. Look at it in Clay before you confirm.`);
+        expect(preview).toContain("x_1 (Tier)");
+        expect(() => retire()).toThrow(why);
+        expect([changes(), loadResources(f, client).map((r) => r.id)]).toEqual([[], ["x_1"]]);
+        confirmed();
+        expect(changes()).toEqual(cleanup ? [expect.stringContaining(cleanup)] : []);
       } finally {
         clock.mockRestore();
       }
@@ -395,6 +405,28 @@ describe("retiring a play after an unclear create", () => {
       expect(reconcilePending(o(x), loadResources(f, client)[0]!)).toEqual({ state: "gone", theirs: ["x_1"] });
       retire();
       expect([changes(), loadResources(f, client)]).toEqual([[], []]);
+    });
+
+    if (kind === "signal" || kind === "schedule") test(`an answer that a ${kind} isn't the play's lands while --confirm runs: it stays, and no way around the answer is offered`, () => {
+      const x = unclear(k, dated);
+      const { f, client, play, retire, changes } = x;
+      reconcilePending(o(x), loadResources(f, client)[0]!);
+      const code = /--shown ([0-9a-f]{6})$/.exec(retire(false))![1];
+      // The person answers in another terminal as this run reads the names, after it looked for saved answers.
+      const answer = JSON.stringify({ phase: "resolved", callId: "c1", ts: new Date().toISOString(), outcome: "did-not-happen", by: "pat", not: ["x_1"] });
+      const list = kind === "signal" ? "signals list" : "schedules list";
+      const fake = readFileSync(process.env.GW_CLAY_BIN!, "utf8");
+      writeFileSync(process.env.GW_CLAY_BIN!, fake.replace('case "$1 $2" in', `if [ "$1 $2" = "${list}" ] && ! grep -q '"resolved"' "${ledgerPath(f, "acme")}"; then echo '${answer}' >> "${ledgerPath(f, "acme")}"; fi\ncase "$1 $2" in`));
+      let said = "";
+      try {
+        retire(true, code);
+      } catch (e) {
+        said = (e as Error).message;
+      }
+      expect(said).toContain(`Refusing to change ${kind} x_1: a person recorded that it isn't acme/watch's, so it stays as it is.`);
+      expect(said).not.toContain("--acknowledge-unowned");
+      expect(changes()).toEqual([]);
+      expect(play.id).toBe("watch");
     });
 
     test(`--use never takes a ${kind} another play owns, or one of an entry that names no call either`, () => {

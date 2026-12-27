@@ -5,7 +5,7 @@ import { isSharedLedgerField } from "../core/field-budget.ts";
 import { playDir, playDirs, type PlayRef, refString } from "../core/play.ts";
 import { loadSetup } from "../core/setup.ts";
 import { recipeAudienceKeep } from "../core/audience-recipes.ts";
-import { resourcesNow } from "./answers.ts";
+import { notOurs, resourcesNow } from "./answers.ts";
 import { type FactoryResource, loadResources, workflowScope } from "./resources.ts";
 
 type TargetKind = "audience" | "field" | "signal" | "schedule" | "workflow";
@@ -151,6 +151,8 @@ export function personActionDenial(f: Factory, ref: PlayRef, path: string[], arg
   const own = ownership(f, ref, target.kind, target.id);
   if (own.state === "other") return `Refusing to change ${target.kind} ${target.id}: it belongs to ${own.play}, not ${refString(ref)}.`;
   if (own.state === "unowned" && !acknowledged.includes(target.id)) {
+    // Never the way around it here: the person may have said so a moment ago, while this was running.
+    if (notOurs(f, ref.client, { kind: target.kind, play: refString(ref) }).ids.has(target.id)) return `Refusing to change ${target.kind} ${target.id}: a person recorded that it isn't ${refString(ref)}'s, so it stays as it is.`;
     return `${target.kind} ${target.id} wasn't created by this factory for ${refString(ref)}. If you checked in Clay that it is the client's and you mean to change it, repeat with --acknowledge-unowned ${target.id}.`;
   }
   return null;

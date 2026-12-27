@@ -8,7 +8,9 @@ import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { type Ledger, type LedgerCall, type LedgerResolution, type LedgerStart, readLedger, unanswered } from "../core/ledger.ts";
 import { type PlayRef, refString } from "../core/play.ts";
 import type { ClientConfig } from "../core/schemas.ts";
+import { loadSetup } from "../core/setup.ts";
 import { whatItCreates } from "./clayx.ts";
+import { CLOCKS_APART_MS } from "./made-by.ts";
 import { type FactoryResource, loadResources, reopened, type ResourceKind, updateResources } from "./resources.ts";
 import { namesId } from "./said.ts";
 
@@ -82,7 +84,8 @@ export function followed(f: Factory, client: ClientConfig, all: FactoryResource[
   const opened: FactoryResource[] = [];
   const kept = all.filter((r) => {
     const maker = makerOf(r, creates, all);
-    if (!maker || maker === "unsure" || !maker.c.resolution) return true;
+    // What Clay named in its own answer to the call is the play's, whatever an earlier gw recorded: out of the registry, it could run on with nobody told.
+    if (!maker || maker === "unsure" || maker.own || !maker.c.resolution) return true;
     const call = maker.c as Answered;
     const { outcome, use } = call.resolution;
     if (outcome === "happened" && (!use || use === r.id)) return true;
@@ -128,6 +131,15 @@ export const saidOf = (c: Answered): string => `${c.resolution.by} recorded on $
 export const lateLine = ({ resource: r, call }: Late): string =>
   `${saidOf(call)}, but Greenware had taken the ${r.kind} ${r.id} for it, and ${r.retiredAt ? "it was archived, hidden, paused or deleted for this play since" : `${call.play} has changed something in Clay with it since`}. It isn't this play's, so Greenware leaves it as it is. Put back in Clay yourself what was changed`;
 
+/** What is said of something Clay named in its answer to a call, when an answer on record says that the call made nothing, or something else. */
+export function contradicted(f: Factory, client: ClientConfig, r: FactoryResource): string | null {
+  const maker = makerOf(r, createsIn(readLedger(f, client.id)), loadResources(f, client));
+  if (!maker || maker === "unsure" || !maker.own || !maker.c.resolution) return null;
+  const call = maker.c as Answered;
+  if (call.resolution.outcome === "happened" && (!call.resolution.use || call.resolution.use === r.id)) return null;
+  return `${saidOf(call)}, but Clay's own answer to that call named the ${r.kind} ${r.id}, so it is this play's and may still be in use or running`;
+}
+
 /** What gw has on record for what a call made: `unsure` when an earlier gw's entry may be it, and nothing says so. */
 export function takenFor(f: Factory, client: ClientConfig, callId: string): { resource: FactoryResource; own: boolean; unsure?: true } | undefined {
   const all = loadResources(f, client);
@@ -154,13 +166,24 @@ export function unconfirmed(f: Factory, client: ClientConfig, r: FactoryResource
 
 /**
  * What a person said isn't this play's, in an answer about another call of it: never taken for what a later create made.
- * `since`: until when an answer said that a create of this name made nothing, without Greenware knowing what Clay showed.
+ * `may`: whether something made then can be what an answer meant that was given without Greenware knowing what Clay showed.
  */
-export function notOurs(f: Factory, clientId: string, x: { kind: ResourceKind; name?: string; play: string | null; call?: string }): { ids: Set<string>; until: number } {
-  const others = createsIn(readLedger(f, clientId)).filter(({ c }) => c.resolution && c.play === x.play && c.callId !== x.call);
+export function notOurs(f: Factory, clientId: string, x: { kind: ResourceKind; name?: string; play: string | null; call?: string }): { ids: Set<string>; may: (createdAt: unknown) => boolean } {
+  const others = createsIn(readLedger(f, clientId)).filter(({ c }) => c.resolution && c.play === x.play && (x.call === undefined || c.callId !== x.call));
   const ids = new Set(others.flatMap(({ c }) => [...(c.resolution!.not ?? []), ...(c.resolution!.outcome === "did-not-happen" ? (c.resolution!.clayShows ?? []) : [])]));
-  const blind = others.filter(({ c, kind, name }) => kind === x.kind && (!name || !x.name || name === x.name) && c.resolution!.outcome === "did-not-happen" && !c.resolution!.not && !c.resolution!.clayShows);
-  return { ids, until: Math.max(-Infinity, ...blind.map(({ c }) => Date.parse(c.resolution!.ts))) };
+  const blind = others.filter(({ c, kind, name }) => kind === x.kind && (!name || !x.name || name === x.name) && c.resolution!.outcome === "did-not-happen" && !c.resolution!.not && !c.resolution!.clayShows)
+    .map(({ c }) => ({ from: Date.parse(("began" in c && c.began) || c.ts) - 2 * CLOCKS_APART_MS, to: Date.parse(c.resolution!.ts) + CLOCKS_APART_MS }));
+  return { ids, may: (createdAt) => blind.some(({ from, to }) => typeof createdAt !== "string" || (Date.parse(createdAt) >= from && Date.parse(createdAt) <= to)) };
+}
+
+/**
+ * Whether a play may use something of Clay's because it has the name the plan asks for: not when a person said that it isn't
+ * the play's, or may have. What Greenware made for any play of the client is no longer in question. Returns why not.
+ */
+export function saidOfNamed(f: Factory, client: ClientConfig, play: PlayRef, kind: ResourceKind, row: { id: string; name: string; createdAt?: unknown }): string | null {
+  const { ids, may } = notOurs(f, client.id, { kind, name: row.name, play: refString(play) });
+  if (!(ids.has(row.id) || may(row.createdAt)) || resourcesNow(f, client).some((r) => !r.pending && r.kind === kind && r.id === row.id)) return null;
+  return `Clay's ${kind} ${JSON.stringify(row.name)} (${row.id}) ${ids.has(row.id) ? "isn't this play's, as a person recorded with gw client resolve-call" : "was there when a person recorded that an earlier create of that name made nothing, so it may not be this play's"}`;
 }
 
 /** Why a stage of this play can't change anything in Clay until a saved answer is carried out, or because one no longer can be. */
@@ -173,5 +196,11 @@ export function answersInTheWay(f: Factory, play: PlayRef): string | null {
     throw e;
   }
   const mine = late.filter((x) => x.resource.play === refString(play) && !x.resource.retiredAt);
-  return mine.length ? `${mine.map(lateLine).join(". ")}. This play was made to work with it, so it can't go on: stop it (gw stop ${refString(play)}) and give the idea to a new one` : null;
+  if (!mine.length) {
+    // Gate A may have put it into the setup before the person said so.
+    const client = loadClient(f, play.client);
+    const theirs = Object.entries(loadSetup(f, play)?.fields ?? {}).flatMap(([key, id]) => saidOfNamed(f, client, play, "field", { id, name: key.replace(/^(people|companies):/, ""), createdAt: "" }) ?? []);
+    return theirs.length ? `${theirs.join(". ")}. The approved setup uses it, and the play could write into it. Have Plan use another name: gw reopen ${refString(play)} --gate A --comment "give the field another name"` : null;
+  }
+  return `${mine.map(lateLine).join(". ")}. This play was made to work with it, so it can't go on: stop it (gw stop ${refString(play)}) and give the idea to a new one`;
 }
