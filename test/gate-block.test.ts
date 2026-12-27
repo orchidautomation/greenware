@@ -429,16 +429,22 @@ test("a plan's text can't start a line, a section or a colour of its own", () =>
   }
 });
 
-test("'Nothing leaves Clay' needs the plan's words and its steps to agree", () => {
+test("an id that isn't one is never put into a flag to copy", () => {
+  const says = block("small.B", (f) => void ((f as GateBFacts).siblings = [{ id: "wf_1", name: "One", reasons: ["name"] }, { id: "wf_2; echo PWNED #", name: "Two", reasons: ["name"] }])).sections.find((s) => s.id === "answer")!.lines.map((l) => l.text).join("\n");
+  expect(says).toContain("--ack-live wf_1 --ack-live <its id in Clay>");
+  expect(says).not.toContain("PWNED");
+});
+
+test("that nothing leaves Clay is only ever what the plan says, and only when every step is declared", () => {
   const says = (sends: Partial<NonNullable<GateAFacts["sends"]>>) =>
     block("small.A", (f) => void ((f as GateAFacts).sends = { outside: [], reps: [], audiences: [], unknown: [], inside: [], disagree: [], nothing: false, ...sends })).sections.find((s) => s.id === "acts")!.lines.map((l) => l.text).join("\n");
-  expect(says({ nothing: true })).toContain("Nothing leaves Clay");
-  expect(says({})).not.toContain("Nothing leaves Clay");
+  expect(says({ nothing: true })).toStartWith("The plan says nothing leaves Clay: ");
+  expect(says({})).not.toMatch(/nothing leaves Clay/i);
   const open = says({ unknown: [{ n: "4", says: "tidy up", whole: "tidy up", why: "is an agent, and the plan doesn't say what its tools may change", loud: true }] });
   expect(open).toContain("Step 4 may send or write outside Clay: tidy up. It is an agent");
   const clash = says({ disagree: ["Step 4 names an action that sends, and the words don't"] });
   expect(clash).toContain("Step 4 names an action that sends");
-  expect(clash).not.toMatch(/Nothing leaves Clay|names no step/);
+  expect(clash).not.toMatch(/nothing leaves Clay|names no step/i);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -267,7 +267,7 @@ function actsAtA(s: PlanSends): { title: string; lines: BlockLine[]; open: Block
   return {
     title: s.outside.length ? "ONCE LIVE, IT ACTS OUTSIDE CLAY (the plan's words)" : "ONCE LIVE",
     lines: [
-      ...(s.nothing ? [line("Nothing leaves Clay: every step of the plan is declared as one that stays inside it")] : []),
+      ...(s.nothing ? [line("The plan says nothing leaves Clay: it declares every step as one that stays inside. Gate B shows what was really built")] : []),
       ...s.outside.map((x) => line(x.says, "warn")),
       ...loud.map((x) => line(`Step ${x.n} may send or write outside Clay: ${stop(x.says)}. It ${x.why}`, "warn")),
       ...s.disagree.map((x) => line(x, "warn")),
@@ -754,7 +754,7 @@ function answersAtB(r: GateBReport, holds: boolean, siblings: { id: string }[]):
     ].filter(Boolean).join("; ");
     lines.push(line(`Your reason to publish with ${why}: --accept-unverified "<reason>"`, "warn"));
   }
-  if (siblings.length) lines.push(line(`Your yes to keeping ${siblings.length === 1 ? "the other workflow" : "the other workflows"} live too: ${siblings.map((s) => `--ack-live ${s.id}`).join(" ")}`, "warn"));
+  if (siblings.length) lines.push(line(`Your yes to keeping ${siblings.length === 1 ? "the other workflow" : "the other workflows"} live too: ${siblings.map((s) => `--ack-live ${/^[\w-]+$/.test(s.id) ? s.id : "<its id in Clay>"}`).join(" ")}`, "warn"));
   if (r.standards && !r.standards.applied.length) lines.push(line(`Your yes to publishing with no client rules checked: ${r.standards.total ? `none of the client's ${r.standards.total} applies` : "none are written down"} (--ack-no-standards)`));
   if (holds) lines.push(line("The to-dos above that hold the publish: do them, or name each with --ack-todo", "warn"));
   return lines.length ? [line(`Gate B needs ${lines.length === 1 ? "this" : `these ${lines.length}`} from you:`), ...lines.map((l) => ({ ...l, indent: 1 }))] : [line("Gate B needs nothing from you but your approval.")];

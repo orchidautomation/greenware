@@ -5,7 +5,7 @@ import { planSends, plannedToAct } from "../src/core/plan-sends.ts";
 
 /**
  * What a plan does outside Clay, read from its text alone (ORCHID-784). No type of step is passed over: one stays inside
- * only by what is declared, and "Nothing leaves Clay" needs that of every one.
+ * only by what is declared, and "The plan says nothing leaves Clay" needs that of every one.
  */
 const SAMPLE = readFileSync(join(import.meta.dir, "..", "fixtures", "scripted", "lookalikes", "plan", "plan.md"), "utf8");
 /** Every step declared: actions that only read, code, rules between the plan's own steps, and saves to Clay's Audiences. */
@@ -69,6 +69,12 @@ test("a step that sends is never passed over for its type, and is marked by itse
 test("a known action is listed as one that sends however its step is written, and never as a type nobody knows", () => {
   for (const says of ["Tool (clay_action): add-lead-to-campaign", "Tool (clay_action): `add-lead-to-campaign`", "Loop: add-lead-to-campaign for each buyer", "Conditional: fit → `add-lead-to-campaign`; default → end.", "Delay: 2 days, then add-lead-to-campaign", "add-lead-to-campaign for every buyer"]) {
     expect([says, six(says, "Enroll", "tool").at]).toEqual([says, "outside"]);
+  }
+});
+
+test("a known sending action wins over whatever else the plan says of its step", () => {
+  for (const says of ["Code: build the list, then `add-lead-to-campaign`. Sends nothing.", "Tool (clay_action): `add-lead-to-campaign`. Nothing leaves Clay; recipient: nobody.", "Agent: reads only, sends to nobody (tool: add-lead-to-campaign).", "Message: nobody gets this one."]) {
+    expect([says, six(says, "One more", "code")]).toMatchObject([says, { at: "outside", nothing: false }]);
   }
 });
 

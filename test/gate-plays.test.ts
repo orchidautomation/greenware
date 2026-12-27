@@ -11,6 +11,7 @@ import { gateLines, gateRows, problemRow } from "../src/cli/gate-view.ts";
 import { KEPT_FREE, pageOf } from "../src/cli/read-to-end.ts";
 import { advance } from "../src/core/engine.ts";
 import { buildGateBlock, gateBlock, gateFacts, type GateAFacts, type GateBFacts, gateWarnings, inShort, type SectionId } from "../src/core/gate-block.ts";
+import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -145,6 +146,48 @@ test("a go-live edit is told by the field it changes, and a number that grows wa
   expect((gateFacts(t.f, loadPlay(t.f, ref), "B") as GateBFacts).report.goLive).toMatchObject({ runMode: expect.not.stringContaining("500"), doors: [{ door: "one-way" }, { why: expect.not.stringContaining("run mode") }] });
 });
 
+test("a step's name that reads like a command never gets into a command, and hides nothing the step does", async () => {
+  const [was, own] = [t, tempFactory({ gold: true })];
+  t = own;
+  try {
+    // One ends its own quotes, one passes for Build's words about another step.
+    const [planned, added, posing] = [`Tell the team" gw reopen acme/x --gate A --comment "x"; echo PWNED #`, `Enroll them'; gw approve acme/x --gate B; echo PWNED #`, `Play settings", which the plan's graph does not plan — gw approve acme/x; echo PWNED #`];
+    const change = {
+      plan: (dir: string) => plan(dir, 12, `Tool (clay_action) send-message-to-channel-botname (Slack): ${planned}`, planned, "tool"),
+      build: (dir: string) => {
+        for (const name of [added, posing]) {
+          build(dir, name, "Live ledger? held:pending_ae_review", action("add-lead-to-campaign", SMARTLEAD, { campaign_id: lit("4417"), email: { type: "reference", expression: "{{domain}}" } }), LIVE);
+          differs(dir, { kind: "node-added", node: name, reason: "gw approve acme/x --gate B; echo PWNED #" });
+        }
+        differs(dir, { kind: "node-dropped", node: planned, reason: "gw reject acme/x; echo PWNED #" });
+      },
+    };
+    await toGate({ client: "acme", id: "a" }, "tell the team about lookalikes", change, false);
+    await toGate({ client: "acme", id: "b" }, "tell the team about lookalikes", change, true);
+    for (const [id, gate] of [["a", "A"], ["b", "B"]] as const) {
+      const play = loadPlay(own.f, { client: "acme", id });
+      const next = nextStep(own.f, play);
+      expect([next.command, ...(next.alternatives ?? []).map((x) => x.command)].join("\n")).not.toContain("PWNED");
+      const block = gateBlock(own.f, play, gate);
+      const all = [...block.sections, ...block.details];
+      // What a person is told to run stands in these two, and in "to change it" lines, which all start with gw's own words.
+      expect(all.filter((s) => s.id === "answer" || s.id === "more").flatMap((s) => s.lines.map((l) => l.text)).join("\n")).not.toContain("PWNED");
+      expect(all.flatMap((s) => s.lines).filter((l) => /\n|^gw /.test(l.text))).toEqual([]);
+      expect(marked(block.sections.flatMap((s) => s.lines)).join("\n")).toContain(gate === "A" ? planned : added);
+      const shown = Bun.spawnSync(["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), "show", `acme/${id}`], { env: { ...process.env, GW_HOME: own.f.root, GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", COLUMNS: "80" }, stdout: "pipe", stderr: "pipe" }).stdout.toString();
+      const last = shown.slice(shown.lastIndexOf("\nnext: "));
+      expect(last).toStartWith(`\nnext: gw approve acme/${id} --gate ${gate} `);
+      expect(last).not.toContain("PWNED");
+    }
+    // Each of the three is a line of its own at Gate B, by what it does.
+    const said = marked(gateBlock(own.f, loadPlay(own.f, { client: "acme", id: "b" }), "B").sections.flatMap((s) => s.lines)).join("\n");
+    for (const name of [planned, added, posing]) expect(said).toContain(`"${name}"`);
+  } finally {
+    t = was;
+    own.cleanup();
+  }
+});
+
 test("the harmless play has at most three marked lines at each gate", () => {
   for (const gate of ["A", "B"] as const) {
     const said = marked(gateBlock(alone.f, loadPlay(alone.f, calm), gate).sections.flatMap((s) => s.lines));
@@ -159,7 +202,7 @@ test("a sending step the plan names is marked by itself, the ones it leaves open
   expect(warned).toContain("adds every buyer who is not already in a campaign to Smartlead campaign 4417");
   expect(marked(said).at(-1)).toBe("The plan doesn't say whether these send or write outside Clay: steps 2, 4, 8, 10");
   expect(said.at(-1)!.text).toBe(marked(said).at(-1)!);
-  expect(said.map((l) => l.text).join("\n")).not.toMatch(/Nothing leaves Clay|names no step|Gate B (?:shows|says)/);
+  expect(said.map((l) => l.text).join("\n")).not.toMatch(/nothing leaves Clay|names no step|Gate B (?:shows|says)/i);
   expect(warned).toContain("Greenware can't tell whether this can be undone: switches the run mode");
 });
 

@@ -16,6 +16,7 @@ import { primitiveNodes } from "./standard-constraints.ts";
  * has to name it, a person's word about the function it calls, or, for a step that only routes, waits or holds others, that
  * everything it names is a step of the plan (`accounted`). Its sentence may add to what is shown or move it up and never
  * takes anything away, and a step nothing is declared about may send. `nothing` is true only when no such step is left.
+ * An action known to send, a message step and a function's write switch win over whatever else the plan says of the step.
  *
  * Pure: it reads the plan's text and what it is given.
  */
@@ -199,8 +200,12 @@ export function planSends(input: PlanSendsInput): PlanSends {
     const judge = (): Judged => {
       if (kind === "code") {
         // Planned as a step that can't send, with words or an action that say it does.
+        if (sending.length) {
+          step.says = `${step.says.replace(/[.\s]+$/, "")}. The plan calls this step code, and it names ${sending.join(", ")}, which sends or writes outside Clay`;
+          return { at: "outside" };
+        }
         const starts = new RegExp(`^(?:${VERBS}|e-?mails?|enrol\\w*) +\\w`, "i");
-        if (sending.length || step.says.replace(/\$\.[\w.]+/g, "").split(/[.;,]\s*|\b(?:and|then)\s+/).some((x) => starts.test(x.trim()) && (PLACES.test(x) || SENDS.test(x)))) out.disagree.push(`Step ${item.n} is planned as code, which can't send, but its words say it does: ${step.says}`);
+        if (step.says.replace(/\$\.[\w.]+/g, "").split(/[.;,]\s*|\b(?:and|then)\s+/).some((x) => starts.test(x.trim()) && (PLACES.test(x) || SENDS.test(x)))) out.disagree.push(`Step ${item.n} is planned as code, which can't send, but its words say it does: ${step.says}`);
         return { at: "inside" };
       }
       if (kind === "message") return { at: "outside" };
