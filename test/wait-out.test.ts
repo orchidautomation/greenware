@@ -401,7 +401,7 @@ describe("a call whose result nobody knows is never repeated", () => {
     expect(play).toMatchObject({ status: "blocked", stage: "build" });
     expect(play.statusMessage).toContain("`clay workflows nodes create` may or may not have reached Clay");
     expect(play.wait).toBeUndefined();
-    expect(nextStep(t.f, play)).toMatchObject({ action: "retry", needsHuman: true });
+    expect(nextStep(t.f, play)).toMatchObject({ action: "resolve_call", needsHuman: true });
   });
 
   test("one Clay refused by name is known, so the play waits", async () => {

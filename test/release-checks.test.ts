@@ -5,15 +5,16 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { addClient, initFactory, loadFactory } from "../src/core/factory.ts";
 import { main, parseArgs, standing } from "../scripts/release-checks.ts";
-import { verdictOf } from "../scripts/release-checks/balance.ts";
+import { type Idle, ownCost, verdictOf } from "../scripts/release-checks/balance.ts";
 import { Made, refusal, shown } from "../scripts/release-checks/clay.ts";
 import { CHECKS_A, CRON_MARK, cronLines, notThisBuild, sleepMeter, withoutOurs } from "../scripts/release-checks/part-a.ts";
-import { CHECKS_B, leaf, price, yesNoPattern } from "../scripts/release-checks/part-b.ts";
+import { CHECKS_B, leaf, price, yesNoSides } from "../scripts/release-checks/part-b.ts";
 import { CHECKS_C, handedOn, MOST_CREDITS, type Waits, whereIs } from "../scripts/release-checks/part-c.ts";
 import { type BalanceRun, exitCode, type Io, NotRun, Recorder, type Report, scrub, shape, StopPart, when } from "../scripts/release-checks/record.ts";
+import { endShell } from "./helpers.ts";
 
 setDefaultTimeout(180_000);
 const WS = "ws_kestrel1";
@@ -86,10 +87,13 @@ function person(answers: [RegExp, string | null][] = []): Io & { screen: string 
   };
   return io;
 }
-const go = async (part: "b" | "c", io = person(), waits: Partial<Waits> = {}, more: string[] = []) => ({ code: await main([part, "--client", "kestrel", "--factory", join(dir, "factory"), ...more], { io, out, keep: join(dir, "keep"), waits: { appear: 3_000, absent: 150, every: 20, settle: 0, ...waits } }), io });
+const STILL: Idle = { reads: 0, every: 5 };
+const go = async (part: "b" | "c", io = person(), waits: Partial<Waits> = {}, more: string[] = [], idle: Partial<Idle> = {}) => ({ code: await main([part, "--client", "kestrel", "--factory", join(dir, "factory"), ...more], { io, out, keep: join(dir, "keep"), idle: { ...STILL, ...idle }, waits: { appear: 3_000, absent: 150, every: 20, settle: 0, ...waits } }), io });
 const saved = (): Report => JSON.parse(readFileSync(join(out, "results.json"), "utf8"));
 const verdicts = () => Object.fromEntries(saved().results.map((r) => [r.id, r.verdict]));
 const why = (id: string) => saved().results.find((r) => r.id === id)!.why;
+/** For a B10 that should have passed: why it didn't, and every command that failed. */
+const notPassed = () => saved().results.filter((r) => r.id === "B10" || r.ran.some((x) => x.exitCode !== 0)).map((r) => `${r.id} ${r.verdict}: ${r.why} ${r.ran.filter((x) => x.exitCode !== 0).map((x) => `[${x.command}: exit ${x.exitCode}, ${x.answer}]`).join(" ")}`).join("\n");
 const sent = (word: string) => (read().calls as string[][]).filter((c) => c.join(" ").includes(word));
 
 test("nothing is sent until a person types the client's name, and never to another workspace", async () => {
@@ -117,7 +121,7 @@ test("Part B on a Clay that behaves: every check settles, only reads are sent, a
   clay({ others: 1 });
   const { code, io } = await go("b");
   expect(verdicts()).toEqual({ B1: "pass", B2: "pass", B3: "pass", B4: "pass", B5: "pass", B6: "pass", B7: "pass", B8: "pass", B9: verdicts().B9!, B10: "pass", B11: "pass", B12: "pass" });
-  expect(why("B11")).toBe("Blanks match not in: all 10 companies counted, 5 of them with the field blank.");
+  expect(why("B11")).toBe("Blanks match not_in: all 10 companies counted, 5 of them with the field blank.");
   expect(code).toBe(verdicts().B9 === "pass" ? 0 : 3);
   for (const word of ["create", "update", "publish", "delete", "approve"]) expect(sent(word)).toEqual([]);
   const file = readFileSync(join(out, "results.json"), "utf8");
@@ -133,15 +137,57 @@ test("Part B says what a different Clay means: blank IDs empty the answer, and q
   const { io } = await go("b", person([[/audiences|users|claygents|functions/, "no"]]));
   expect([verdicts().B2, why("B2")]).toEqual(["fail", "Blank IDs empty the answer: nothing came back until the inner query left blanks out."]);
   expect(io.screen).toContain("NOT FREE: Clay's catalog prices one query at 2.");
-  expect([verdicts().B10, why("B10")]).toEqual(["fail", expect.stringContaining("fell by 14 data and 0 action credits during a run of Part B on this commit. A check may cost credits, or someone else used this workspace at the same time.")]);
+  expect([verdicts().B10, why("B10")]).toEqual(["fail", expect.stringContaining("Clay charged 14 data and 0 action credits for Salesforce queries of Part B on this commit, by its own answers to them.")]);
   // A no skips that check alone.
   expect([verdicts().B4, why("B4")]).toEqual(["couldn't tell", "Not run: you didn't say yes."]);
 });
 
-test("Part B says so when not in loses the records with a blank field", async () => {
+test("Part B says so when not_in loses the records with a blank field", async () => {
   clay({ blanksLeftOut: true });
   await go("b", person([[/soql_query|app-accounts|users|claygents|functions/, "no"]]));
-  expect([verdicts().B11, why("B11")]).toEqual(["fail", "Blanks do NOT match not in: 5 of 10 companies counted, without the 5 whose field is blank."]);
+  expect([verdicts().B11, why("B11")]).toEqual(["fail", "Blanks do NOT match not_in: 5 of 10 companies counted, without the 5 whose field is blank."]);
+  expect(sent(" not in ")).toEqual([]);
+  expect(sent('not_in ("greenware-check-held-by-nobody")').length).toBe(1);
+});
+
+/** One check of Part B alone. */
+const alone = async (id: string) => (await go("b", person(), {}, ["--only", id]), [verdicts()[id], why(id)]);
+
+test("B4 passes when the owner's ID sits on companies instead of deals, and says that reps reads deals only", async () => {
+  clay({ ownerOn: "companies" });
+  expect(await alone("B4")).toEqual(["pass", "The owner's ID sits on companies, not on deals: one field, and 2 of 2 companies carry it under fields. gw client reps reads owners from deals only, so it lists none for this client."]);
+  clay({ ownerOn: "nowhere" });
+  expect(await alone("B4")).toEqual(["fail", "No deal field and 0 company fields could hold the owner's ID; #369 needs exactly one."]);
+});
+
+test("B6 counts by a date field that some companies hold, and needs yes and no to be everybody", async () => {
+  clay({ dates: { audf_old1: 0, audf_since1: 9, audf_since2: 4 } });
+  expect(await alone("B6")).toEqual(["pass", "All three types were accepted, and each set adds up to the 10 companies."]);
+  expect([sent('"key":"audf_old1"').length, sent('"key":"audf_since1"').length, sent("audf_since2").length]).toEqual([0, 3, 0]);
+  clay({ dates: { audf_old1: 0 } });
+  expect(await alone("B6")).toEqual(["couldn't tell", "Nothing was refused, but no company holds a date field, so not every type was tested."]);
+});
+
+test("B7 reads until it finds an agent with a tool, up to all of them", async () => {
+  const none = [false, false, false, false, false, false];
+  clay({ agents: [...none, true, true] });
+  expect(await alone("B7")).toEqual(["pass", "All 1 tool keys are in gw's copy of Clay's action list."]);
+  expect(sent("claygents get").length).toBe(7);
+  clay({ agents: none });
+  expect(await alone("B7")).toEqual(["couldn't tell", "None of the 6 Claygents read has an integration tool, so no key was seen."]);
+  expect(sent("claygents get").length).toBe(6);
+});
+
+test("B7 skips an agent that is gone from Clay, says so, and judges on the rest", async () => {
+  clay({ agents: ["gone", false, "gone", true] });
+  expect(await alone("B7")).toEqual(["pass", "All 1 tool keys are in gw's copy of Clay's action list. 2 of the 4 listed are gone from Clay and were skipped."]);
+  clay({ agents: ["gone", false] });
+  expect(await alone("B7")).toEqual(["couldn't tell", "None of the 1 Claygents read has an integration tool, so no key was seen. 1 of the 2 listed is gone from Clay and was skipped."]);
+  clay({ agents: ["gone", "gone"] });
+  expect(await alone("B7")).toEqual(["couldn't tell", "No Claygent could be read. 2 of the 2 listed are gone from Clay and were skipped."]);
+  // Any other error settles nothing, also beside an agent with a tool.
+  clay({ agents: ["gone", "busy", true] });
+  expect(await alone("B7")).toEqual(["couldn't tell", expect.stringContaining("Clay gave no usable answer")]);
 });
 
 /** Part B with a yes to nothing but its counts. */
@@ -151,7 +197,7 @@ const counts = (pick: string | null = "") => {
   io.ask = async (question) => (/Type its number/.test(question) ? ((io.screen += question), pick) : ask(question));
   return go("b", io, {}, ["--only", "B12"]);
 };
-const AGREE = 'On a yes/no field, blank counted by = true: no, = false: no, != true: yes, is empty: yes. On a text field, blank counted by != "x": yes, is empty: yes.';
+const AGREE = 'On a yes/no field, everybody who isn\'t a yes counted by = false, != true, is_null; nobody counted by = false and is_not_null; only the yes counted by is_not_null. On a text field, blank counted by != "x": yes, is empty: yes.';
 const PASSES = "Each filter that #355 and #359 use counts a blank in live Clay as it does in simulated Clay.";
 /** What B12 says of a dropdown, each answer for itself. */
 const PAIR = "NotEqual null and NotEqual <value>, the two together, as #355 asks: Clay";
@@ -172,19 +218,22 @@ test("B12 says whether live Clay counts blanks as simulated Clay does, and names
   expect([verdicts().B12, why("B12")]).toEqual(["pass", `${ON}${D.pair}. ${D.notNull}. ${D.isNull}. ${D.alone}. ${PASSES} ${AGREE}${SELECT}`]);
   expect(io.screen).toContain("Clay's help names no cost for these reads, and this hasn't been tried live. B10 compares the balance.\n  $ clay audiences fields list --entity-type people");
   // The counts are for the person: the file holds the pattern, and neither a field's name nor a count.
-  expect(io.screen).toContain("Yes/no field: 10 companies, = true 3, = false 2, != true 7, is empty 5");
+  expect(io.screen).toContain("Yes/no field: 10 companies, = true 3, = false 7, != true 7, is_null 7, is_not_null 3, = false and is_not_null 0");
   const kept = JSON.stringify(saved().results.find((r) => r.id === "B12")!.ran);
-  expect(kept).toContain("where <field> is_null and <field> = true");
+  expect(kept).toContain("where <field> = false and <field> is_not_null");
   for (const secret of ["audf_vip1", "kestrel_tier", "first_name", "VIP", '\\"count\\":1', '\\"count\\":2', '\\"count\\":3']) expect([secret, kept.includes(secret)]).toEqual([secret, false]);
 
   const differs = {
-    "= false": ["= false on a yes/no field: live Clay counts the blank records, simulated Clay leaves them out", true],
-    "= true": ["= true on a yes/no field: live Clay counts the blank records, simulated Clay leaves them out", true],
-    "!= true": ["!= true on a yes/no field: live Clay leaves out the blank records, simulated Clay counts them", false],
-    "!=": ['!= "x" on a text field: live Clay leaves out the blank records, simulated Clay counts them', false],
+    // A Clay that tells a stored no from a blank.
+    "= false": ["= false on a yes/no field: live Clay counts something else, simulated Clay everybody who isn't a yes", { yesNo: { "= false": -5 } }],
+    "!= true": ["!= true on a yes/no field: live Clay counts something else, simulated Clay everybody who isn't a yes", { yesNo: { "!= true": -5 } }],
+    "= false and is_not_null": ["= false and is_not_null on a yes/no field: live Clay counts something else, simulated Clay nobody", { yesNo: { "= false and is_not_null": 2 } }],
+    is_not_null: ["is_not_null on a yes/no field: live Clay counts something else, simulated Clay only the yes", { yesNo: { is_not_null: 2 } }],
+    is_null: ["is_null on a yes/no field: live Clay counts something else, simulated Clay everybody who isn't a yes", { yesNo: { is_null: -2 } }],
+    "!=": ['!= "x" on a text field: live Clay leaves out the blank records, simulated Clay counts them', { blanks: { "!=": false } }],
   } as const;
-  for (const [filter, [says, live]] of Object.entries(differs)) {
-    clay({ tier: 6, blanks: { [filter]: live } });
+  for (const [filter, [says, is]] of Object.entries(differs)) {
+    clay({ tier: 6, ...is });
     await counts();
     expect([filter, verdicts().B12, why("B12").startsWith(`Live and simulated Clay differ on ${says}. `)]).toEqual([filter, "fail", true]);
     expect(saved().results.find((r) => r.id === "B12")!.answer).toEndWith(` Elsewhere simulated Clay differs from live Clay: ${says.split(":")[0]}.`);
@@ -196,7 +245,7 @@ test("B12 says whether live Clay counts blanks as simulated Clay does, and names
   expect([verdicts().B12, why("B12")]).toEqual(["fail", expect.stringContaining(`differ on ${refused("!= true")}. Not everything was compared: the rest of the yes/no field. `)]);
   clay({ refuses: "= false|!= true" });
   await counts();
-  expect([verdicts().B12, why("B12")]).toEqual(["fail", expect.stringContaining(`differ on ${refused("= false")}; and on ${refused("!= true")}. Not everything was compared: the rest of the yes/no field.`)]);
+  expect([verdicts().B12, why("B12")]).toEqual(["fail", expect.stringContaining(`differ on ${refused("= false")}; and on ${refused("!= true")}; and on ${refused("= false and is_not_null")}. Not everything was compared: the rest of the yes/no field.`)]);
 });
 
 test("B12 says which filters live Clay refuses on a select field, and only refusing what #355 needs fails", async () => {
@@ -285,7 +334,7 @@ test("B12 counts by a dropdown exactly as #355 does", async () => {
   // The record's value is read without its field's name being kept.
   clay({ select: { blank: 6, noValues: true } });
   await counts();
-  expect([sent("is_not_null").length, sent("records get").length]).toEqual([1, 1]);
+  expect([sent("where kestrel_stage is_not_null").length, sent("records get").length]).toEqual([1, 1]);
   expect(saved().results.find((r) => r.id === "B12")!.ran.some((x) => x.command.includes("where <field> is_not_null"))).toBe(true);
   expect(readFileSync(join(out, "results.json"), "utf8")).not.toMatch(/kestrel|Ptarmigan|880[34]/);
   // One count per value, and the exact form of #355: both conditions in one And.
@@ -319,11 +368,11 @@ test("B12 never says agree about a select field whose blanks it couldn't compare
 });
 
 test("B12 counts a field again when records change, twice at most, and settles only on counts that held still", async () => {
-  const sums = () => ["audf_vip1 = false", "kestrel_tier !=", "NotEmpty"].map((w) => sent(w).length);
-  // Live Clay leaves blanks out, and one change makes the first try look as if it counted them.
+  const sums = () => ["audf_vip1 != true", "kestrel_tier !=", "NotEmpty"].map((w) => sent(w).length);
+  // Live Clay counts fewer, and one change makes the first try look as if it counted them all.
   for (const [name, is, says, tries] of [
-    ["yes to no", { blanks: { "!= true": false }, change: { at: "!= true", toNo: 3 } }, "!= true on a yes/no field: live Clay leaves out", [2, 1, 1]],
-    ["yes/no records added", { blanks: { "!= true": false }, change: { at: "!= true", add: 5 } }, "!= true on a yes/no field: live Clay leaves out", [2, 1, 1]],
+    ["yes to no", { yesNo: { "!= true": -1 }, change: { at: "!= true", toNo: 1 } }, "!= true on a yes/no field: live Clay counts something else", [2, 1, 1]],
+    ["yes/no records added", { yesNo: { "!= true": -5 }, change: { at: "!= true", add: 5 } }, "!= true on a yes/no field: live Clay counts something else", [2, 1, 1]],
     ["text records added", { tier: 6, blanks: { "!=": false }, change: { at: "kestrel_tier !=", add: 6 } }, '!= "x" on a text field: live Clay leaves out', [1, 2, 1]],
     ["select records added", { select: { blank: 6, skips: true }, change: { at: ALONE, add: 6 } }, `${ON}NotEqual <value> alone: Clay leaves out the blanks.`, [1, 1, 2]],
     ["select value changed", { select: { blank: 6, skips: true }, change: { at: ALONE, toOther: 1, times: 2 } }, `${ON}NotEqual <value> alone: Clay leaves out the blanks.`, [1, 1, 3]],
@@ -331,9 +380,9 @@ test("B12 counts a field again when records change, twice at most, and settles o
     clay({ select: { blank: 6 }, ...is });
     const { io } = await counts();
     expect([name, verdicts().B12, why("B12"), sums()]).toEqual([name, "fail", expect.stringContaining(says.startsWith(ON) ? says : `differ on ${says}`), tries]);
-    // Said before the yes: that it may repeat, and the most it sends. 9, 5 and 13 counts, three times.
-    expect(io.screen).toContain("These 27 counts then run without a stop. If records change while a field is counted, that field's counts are sent again, at most twice.");
-    expect(io.screen).toContain("Run this? It may repeat: 81 reads at most. Type yes or no: ");
+    // Said before the yes: that it may repeat, and the most it sends. 10, 5 and 13 counts, three times.
+    expect(io.screen).toContain("These 28 counts then run without a stop. If records change while a field is counted, that field's counts are sent again, at most twice.");
+    expect(io.screen).toContain("Run this? It may repeat: 84 reads at most. Type yes or no: ");
   }
   for (const [kind, at, tries] of [["yes/no", "!= true", [3, 1, 1]], ["text", "kestrel_tier !=", [1, 3, 1]]] as const) {
     clay({ select: { blank: 6 }, change: { at, add: 1, times: 9 } });
@@ -358,7 +407,7 @@ test("B12 asks everything before it counts, so records that change while a perso
   const after = (read().calls as string[][]).slice(asked.at(-1), -2).map((c) => c.at(-1)!);
   expect(read().calls.slice(-2)).toEqual([["whoami"], ["credits", "balance"]]);
   const ends = (field: string) => [`count from companies where ${field} is_null`, "count from companies"];
-  expect([after.slice(0, 2), after.slice(7, 11), after.slice(12, 16), after.slice(-2), after.length]).toEqual([ends("audf_b"), [...ends("audf_b"), ...ends("kestrel_tier")], [...ends("kestrel_tier"), ...ends("kestrel_stage")], ends("kestrel_stage"), 27]);
+  expect([after.slice(0, 2), after.slice(8, 12), after.slice(13, 17), after.slice(-2), after.length]).toEqual([ends("audf_b"), [...ends("audf_b"), ...ends("kestrel_tier")], [...ends("kestrel_tier"), ...ends("kestrel_stage")], ends("kestrel_stage"), 28]);
 });
 
 test("B12 leaves only the field open that Clay gave no answer for", async () => {
@@ -368,9 +417,24 @@ test("B12 leaves only the field open that Clay gave no answer for", async () => 
   // A yes/no or text field with a few blanks isn't settled either.
   clay({ flags: { audf_vip1: 4 }, tier: 4, select: null });
   await counts();
-  const few = "none was found that is blank on 5 records or more and filled on others: with fewer than 5 blank records, one that changes looks like an answer (try another client)";
-  expect([verdicts().B12, why("B12")]).toEqual(["couldn't tell", expect.stringContaining(`the yes/no field, because ${few}; the text field, because ${few}; on a select field, NotEqual null; NotEqual <value> alone; the two together, as #355 asks: not answered, because people and companies have no select field (try another client).`)]);
+  const few = (what: string, others: string) => `none was found that ${what} on 5 records or more and ${others} on others: with fewer than 5 blank records, one that changes looks like an answer (try another client)`;
+  expect([verdicts().B12, why("B12")]).toEqual(["couldn't tell", expect.stringContaining(`the yes/no field, because ${few("isn't a yes", "is one")}; the text field, because ${few("is blank", "filled")}; on a select field, NotEqual null; NotEqual <value> alone; the two together, as #355 asks: not answered, because people and companies have no select field (try another client).`)]);
   expect(why("B12")).toStartWith("Nothing was compared: ");
+});
+
+test("B12 says in the final list that the rest is answered when only the dropdown is missing, and doesn't ask for another run here", async () => {
+  clay({ select: null });
+  const { io } = await go("b", person(), {}, ["--only", "B12"]);
+  const answer = "On a dropdown: not answered, because this client has none on people or companies. The yes/no and text fields are answered, so don't run B12 again for this client: only one with a dropdown can settle the rest.";
+  expect([verdicts().B12, saved().results.find((r) => r.id === "B12")!.answer]).toEqual(["couldn't tell", answer]);
+  expect(io.screen.split("\nResults: ")[0]).toEndWith(`${answer}\n? B10  ${verdicts().B10!.padEnd(13)} ${CHECKS_B.credits.title}\n`);
+  expect(io.screen).not.toContain("To run this one again");
+  expect(why("B12")).toEndWith("To run it for a client that has a dropdown: bun scripts/release-checks.ts b --client <client> --only B12");
+  // With another part open too, a second run here can still settle that one.
+  clay({ select: null, tier: 4 });
+  const more = await go("b", person(), {}, ["--only", "B12"]);
+  expect(saved().results.find((r) => r.id === "B12")!.answer).toEndWith("The yes/no field is answered.");
+  expect(more.io.screen).toContain("To run this one again");
 });
 
 test("one check of Part B can run alone, and a no or a stop keeps what this commit already has", async () => {
@@ -405,12 +469,21 @@ test("one check of Part B can run alone, and a no or a stop keeps what this comm
   // B10 alone has nothing to compare, and says so.
   const balance = await go("b", person(), {}, ["--only", "B10"]);
   expect(balance.io.screen).toContain("Not run: B10 compares the balance before and after the other checks, and none of them sent anything.\n  The result from ");
-  expect(verdicts().B10).toBe("pass");
+  expect(verdicts().B10, notPassed()).toBe("pass");
 
   // A result from another commit is never kept.
   writeFileSync(join(out, "results.json"), JSON.stringify({ ...saved(), results: all.map((r) => ({ ...r, commit: "0123456789ab" })) }));
   await go("b", person([[/type the client's name/, "Kestrel"], [/which workspace this login opens/, "yes"], [/./, "no"]]));
   expect([verdicts().B1, why("B1"), verdicts().B12]).toEqual(["couldn't tell", "Not run: you didn't say yes.", "couldn't tell"]);
+});
+
+test("the pretend Clay loses nothing when gw asks many things at once", async () => {
+  clay();
+  const asks = Array.from({ length: 16 }, () => Bun.spawn([process.execPath, join(import.meta.dir, "fake-clay-release.ts"), "credits", "balance"], { env: { ...process.env, CLAY_CONFIG_HOME: dirname(state) }, stdout: "ignore", stderr: "pipe" }));
+  // Whoever looks meanwhile sees whole files only.
+  const over = Promise.all(asks.map((x) => x.exited));
+  for (let done = false; !done; done = await Promise.race([over.then(() => true), Bun.sleep(2).then(() => false)])) read();
+  expect([await over, read().calls.length]).toEqual([asks.map(() => 0), asks.length]);
 });
 
 /** The same Clay goes on, behaving in another way. */
@@ -419,31 +492,78 @@ const then = (is: Record<string, unknown>) => writeFileSync(state, JSON.stringif
 const yesOnly = (yes: RegExp) => person([[yes, "yes"], [/type the client's name/, "Kestrel"], [/which workspace this login opens/, "yes"], [/./, "no"]]);
 const QUERIES = /soql_query|app-accounts|actions list/;
 
-test("B10 speaks for every run on this commit: a fall stays until all of Part B runs again in one go", async () => {
+test("B10 speaks for every run on this commit: a charge stays until all of Part B runs again in one go", async () => {
   // Run 1 spends. A no to the rest, and then a free check alone, don't hide it.
   clay({ queryCost: 2 });
   expect((await go("b")).code).toBe(1);
-  expect([verdicts().B10, why("B10")]).toEqual(["fail", expect.stringContaining("fell by 14 data")]);
+  expect([verdicts().B10, why("B10")]).toEqual(["fail", expect.stringContaining("charged 14 data")]);
   then({});
   for (const [io, more] of [[yesOnly(/^$/), []], [person(), ["--only", "B12"]], [person(), ["--only", "B10"]]] as const) {
-    expect([(await go("b", io, {}, [...more])).code, verdicts().B10, why("B10").includes("fell by 14 data")]).toEqual([1, "fail", true]);
+    expect([(await go("b", io, {}, [...more])).code, verdicts().B10, why("B10").includes("charged 14 data")]).toEqual([1, "fail", true]);
   }
   // Nor does a run of all checks but one.
   await go("b", person([[/claygents/, "no"]]));
   expect(verdicts().B10).toBe("fail");
   const whole = await go("b");
-  expect([whole.code, verdicts().B10, saved().balance!.length]).toEqual([verdicts().B9 === "pass" ? 0 : 3, "pass", 1]);
+  expect([whole.code, verdicts().B10, saved().balance!.length], notPassed()).toEqual([verdicts().B9 === "pass" ? 0 : 3, "pass", 1]);
+});
+
+const reads = () => sent("credits balance").length;
+test("B10 can't tell in a workspace that also spends while nothing runs, and never passes there", async () => {
+  clay({ drift: { data: 1, action: 1 } });
+  const { code, io } = await go("b", person(), {}, [], { reads: 2 });
+  // The first reading and two more, which show it already; then the one that ends the run.
+  expect([code, reads(), io.screen.match(/release-checks: .*/)?.[0]]).toEqual([3, 4, undefined]);
+  expect([verdicts().B10, why("B10")]).toEqual(["couldn't tell", expect.stringContaining("This workspace spends on its own, so this can't be told here: the balance fell by 2 data and 2 action credits while nothing ran, and by 1 data and 1 action credits while the checks ran. By Clay's own answers the 7 Salesforce queries cost nothing. Only a client")]);
+  expect(io.screen).toContain("the balance is read 2 more times while nothing runs");
+  // It began only after the checks.
+  clay({ drift: { data: 1, after: "soql_query" } });
+  await go("b", person(), {}, ["--only", "B1"], { reads: 2 });
+  expect([verdicts().B10, why("B10")]).toEqual(["couldn't tell", expect.stringContaining("It fell only after the last command, so it could also be what a check cost, booked late.")]);
+});
+
+test("B10 calls a fall nobody accounts for neither a failure nor a pass, also when the idle readings stood still", async () => {
+  // Counts name no cost of their own. The queries do, and it is nothing.
+  clay({ countCost: 1 });
+  const { code } = await go("b", person(), {}, [], { reads: 2 });
+  expect([code, reads(), verdicts().B10, why("B10")]).toEqual([3, 6, "couldn't tell", expect.stringMatching(/^The balance fell by [1-9]\d* data and 0 action credits during a run of .* it doesn't say by what: .* in bursts .* By Clay's own answers the 7 Salesforce queries cost nothing\. .* this is no pass\./)]);
+  // A priced query whose answer keeps silent about its cost isn't settled by the balance either.
+  clay({ queryCost: 2, silentCost: true });
+  await go("b", person(), {}, ["--only", "B1"], { reads: 1 });
+  expect([verdicts().B10, why("B10")]).toEqual(["couldn't tell", expect.stringContaining("Clay's answers to 2 of 2 Salesforce queries don't say what they cost.")]);
+  // Clay's own figure decides, also where the workspace spends on its own.
+  clay({ queryCost: 2, drift: { data: 1 } });
+  await go("b", person(), {}, ["--only", "B1"], { reads: 1 });
+  expect([verdicts().B10, why("B10")]).toEqual(["fail", expect.stringContaining("Clay charged 4 data and 0 action credits")]);
+});
+
+test("what one query cost is read from its own answer, as Clay's help describes it", () => {
+  const cost = (metadata: unknown, exitCode = 0) => ownCost({ exitCode, json: { result: null, metadata } });
+  expect(cost({ upfrontCreditUsage: { totalCost: 2 }, additionalCreditUsage: { totalCost: -1 }, actionExecutionsUsed: 1 })).toEqual({ data: 1, action: 1 });
+  expect(cost({ upfrontCreditUsage: { totalCost: 0 } })).toEqual({ data: 0, action: 0 });
+  expect(cost({ isRefunded: true, upfrontCreditUsage: { totalCost: 2 }, actionExecutionsUsed: 1 })).toEqual({ data: 0, action: 0 });
+  expect(cost({ actionExecutionsUsed: 1 })).toEqual({ data: 0, action: 1 });
+  expect([cost(undefined), cost({}), cost({ actionExecutionsUsed: 0 }), cost({ upfrontCreditUsage: { totalCost: 0 } }, 2)]).toEqual([null, null, null, null]);
+});
+
+test("a workspace that spends on its own neither fails nor blocks what a quiet one settles", () => {
+  const run = (workspace: string, more: Partial<BalanceRun> = {}): BalanceRun => ({ commit: "c", at: "t", workspace, checks: ["B1"], spent: { data: 0, action: 0 }, ...more });
+  const noisy = run("w1", { spent: { data: 2, action: 1 }, idle: { data: 1, action: 0 } });
+  expect(verdictOf([noisy, run("w2")], ["B1"], "w1").verdict).toBe("couldn't tell");
+  expect(verdictOf([noisy, run("w2")], ["B1"], "w2")).toEqual({ verdict: "pass", why: "Nothing was spent. Data and action credits are reported apart. What ran in another client's workspace isn't counted: that one spends on its own." });
+  expect(verdictOf([noisy, run("w2", { own: { queries: 1, silent: 0, data: 0, action: 1 } })], ["B1"], "w1").verdict).toBe("fail");
+  expect(verdictOf([run("w1", { idle: { data: 1, action: 0 } })], ["B1"], "w1").verdict).toBe("couldn't tell");
+  expect(verdictOf([noisy], ["B1"], "w2").verdict).toBe("couldn't tell");
 });
 
 test("a free first run never covers a later one that spends, whatever is answered then", async () => {
   // Run 2 spends, and everything after its queries is a no.
   clay();
   await go("b");
-  expect(verdicts().B10).toBe("pass");
+  expect(verdicts().B10, notPassed()).toBe("pass");
   then({ queryCost: 2 });
   const second = await go("b", yesOnly(QUERIES));
-  expect([second.code, verdicts().B10, why("B10")]).toEqual([1, "fail", expect.stringContaining("during a run of Part B on this commit. A check may cost credits, or someone else used this workspace at the same time. To tell, run all of Part B once more at a quiet moment: bun")]);
-  expect(why("B10")).toEndWith("If it falls again, stop there and hand the results over as they are.");
+  expect([second.code, verdicts().B10, why("B10")]).toEqual([1, "fail", expect.stringContaining("by its own answers to them.")]);
 
   // Two checks alone, and both spend.
   clay();
@@ -451,9 +571,10 @@ test("a free first run never covers a later one that spends, whatever is answere
   then({ countCost: 1, queryCost: 2 });
   const b12 = await go("b", person(), {}, ["--only", "B12"]);
   const spent = 500 - read().balance;
-  expect([b12.code, verdicts().B12, verdicts().B10, why("B10")]).toEqual([1, "pass", "fail", expect.stringContaining(`fell by ${spent} data and 0 action credits during a run of`)]);
+  // A count's answer names no cost, so there the balance alone moved.
+  expect([b12.code, verdicts().B12, verdicts().B10, why("B10")]).toEqual([3, "pass", "couldn't tell", expect.stringContaining(`fell by ${spent} data and 0 action credits during a run of`)]);
   const b1 = await go("b", person(), {}, ["--only", "B1"]);
-  expect([b1.code, verdicts().B1, why("B10")]).toEqual([1, "pass", expect.stringContaining(`fell by ${500 - read().balance} data and 0 action credits during 2 runs of`)]);
+  expect([b1.code, verdicts().B1, why("B10")]).toEqual([1, "pass", expect.stringContaining("Clay charged 4 data and 0 action credits")]);
   expect(500 - read().balance).toBeGreaterThan(spent);
 });
 
@@ -470,7 +591,7 @@ test("B10 reads the balance after a stop too, and an unknown one is never a pass
     return ask(question);
   };
   const stopped = await go("b", halfway);
-  expect([stopped.code, verdicts().B1, verdicts().B10, why("B10")]).toEqual([2, "pass", "fail", expect.stringMatching(/fell by [1-9]\d* data/)]);
+  expect([stopped.code, verdicts().B1, verdicts().B10, why("B10")]).toEqual([2, "pass", "fail", expect.stringMatching(/Clay charged [1-9]\d* data/)]);
 
   // The balance can't be read, isn't a number, rose, or belongs to another workspace.
   for (const [is, says] of [
@@ -481,7 +602,7 @@ test("B10 reads the balance after a stop too, and an unknown one is never a pass
   ] as const) {
     clay();
     await go("b");
-    expect(verdicts().B10).toBe("pass");
+    expect(verdicts().B10, notPassed()).toBe("pass");
     writeFileSync(state, JSON.stringify({ ...read(), calls: [], is }));
     const { code } = await go("b", person(), {}, ["--only", "B1"]);
     expect([is, code !== 0, verdicts().B10, why("B10")]).toEqual([is, true, "couldn't tell", expect.stringContaining(`${says}, so whether it spent anything is unknown. Run all of Part B again`)]);
@@ -505,8 +626,8 @@ test("B10 counts a check only when it sent its query, and a no because of a pric
 
 test("a full run for another client doesn't clear a fall", () => {
   const run = (workspace: string, data: number): BalanceRun => ({ commit: "0123456789ab", at: "", workspace, checks: ["B1"], spent: { data, action: 0 } });
-  expect(verdictOf([run("a", 3), run("b", 0)], ["B1"], "b")).toEqual({ verdict: "fail", why: expect.stringContaining("fell by 3 data and 0 action credits during a run") });
-  expect(verdictOf([run("a", 3), run("b", 0)], ["B1"], "b").why).toContain("at a quiet moment, for the other client it was in: ");
+  expect(verdictOf([run("a", 3), run("b", 0)], ["B1"], "b")).toEqual({ verdict: "couldn't tell", why: expect.stringContaining("fell by 3 data and 0 action credits during a run") });
+  expect(verdictOf([run("a", 3), run("b", 0)], ["B1"], "b").why).toContain("once more, for the other client it was in: ");
   expect(verdictOf([run("a", 0), run("b", 0)], ["B1"], "b").verdict).toBe("pass");
 });
 
@@ -540,10 +661,14 @@ test("a run that is killed leaves B10 open, not on an earlier pass", async () =>
   await go("b");
   then({ killed: "soql_query" });
   const script = `import { main } from ${JSON.stringify(join(import.meta.dir, "../scripts/release-checks.ts"))};
-    await main(["b", "--client", "kestrel", "--factory", ${JSON.stringify(join(dir, "factory"))}, "--only", "B1"], { io: { isTerminal: true, say() {}, ask: async (q) => (/type the client's name/.test(q) ? "Kestrel" : "yes") }, out: ${JSON.stringify(out)}, keep: ${JSON.stringify(join(dir, "keep"))} });`;
+    await main(["b", "--client", "kestrel", "--factory", ${JSON.stringify(join(dir, "factory"))}, "--only", "B1"], { io: { isTerminal: true, say() {}, ask: async (q) => (/type the client's name/.test(q) ? "Kestrel" : "yes") }, out: ${JSON.stringify(out)}, keep: ${JSON.stringify(join(dir, "keep"))}, idle: ${JSON.stringify(STILL)} });`;
   const killed = Bun.spawnSync([process.execPath, "-e", script], { env: process.env });
   expect(killed.signalCode).toBe("SIGKILL");
   expect([verdicts().B1, verdicts().B10, why("B10")]).toEqual(["pass", "couldn't tell", expect.stringContaining("A run of Part B on this commit never reached its end")]);
+  // What Clay charged before it was killed isn't lost.
+  then({ queryCost: 2, killed: "CloseDate >=" });
+  expect(Bun.spawnSync([process.execPath, "-e", script], { env: process.env }).signalCode).toBe("SIGKILL");
+  expect([verdicts().B10, why("B10")]).toEqual(["fail", expect.stringContaining("Clay charged 2 data and 0 action credits")]);
 });
 
 test("a result from another client isn't kept, and the file can't say which workspace it was", async () => {
@@ -561,7 +686,7 @@ test("a result from another client isn't kept, and the file can't say which work
   const other = (more: string[], as = person()) => {
     const { ask } = as;
     as.ask = async (question) => (/type the client's name/.test(question) ? "Plover" : ask(question));
-    return main(["b", "--client", "plover", "--factory", f.root, ...more], { io: as, out, keep: join(dir, "keep") });
+    return main(["b", "--client", "plover", "--factory", f.root, ...more], { io: as, out, keep: join(dir, "keep"), idle: STILL });
   };
   await other(["--only", "B12"]);
   const from = (id: string) => saved().results.find((r) => r.id === id)!;
@@ -576,9 +701,9 @@ test("a result from another client isn't kept, and the file can't say which work
   expect([verdicts().B1, why("B1"), verdicts().B12]).toEqual(["couldn't tell", "Not run: you didn't say yes. The earlier result came from another client's workspace, so it wasn't kept.", "pass"]);
 
   // Not even a free run of everything clears what was spent for the first client.
-  writeFileSync(join(out, "results.json"), JSON.stringify({ ...saved(), balance: saved().balance!.map((b) => (b.workspace === code ? { ...b, spent: { data: 7, action: 0 } } : b)) }));
+  writeFileSync(join(out, "results.json"), JSON.stringify({ ...saved(), balance: saved().balance!.map((b) => (b.workspace === code ? { ...b, own: { queries: 1, silent: 0, data: 7, action: 0 } } : b)) }));
   await other([]);
-  expect([verdicts().B1, verdicts().B10, why("B10")]).toEqual(["pass", "fail", expect.stringContaining("fell by 7 data")]);
+  expect([verdicts().B1, verdicts().B10, why("B10")]).toEqual(["pass", "fail", expect.stringContaining("charged 7 data")]);
 
   // Without the salt nobody can tell which client it was, so nothing is kept.
   clay();
@@ -667,31 +792,31 @@ test("a stop keeps an earlier result too, but never one that says how things are
 test("B12 offers only fields with more than a few blanks", async () => {
   clay({ flags: { audf_b: 4, audf_c: 5 } });
   const { io } = await counts(null);
-  expect([io.screen.includes("Type its number"), sent("audf_c = false").length, sent("audf_b = false").length, verdicts().B12]).toEqual([false, 1, 0, "pass"]);
+  expect([io.screen.includes("Type its number"), sent("audf_c != true").length, sent("audf_b != true").length, verdicts().B12]).toEqual([false, 1, 0, "pass"]);
 });
 
 test("B12 settles nothing without a field that is blank on some records, or when the counts move", async () => {
   for (const flags of [{}, { audf_a: 0 }, { audf_a: 10 }]) {
     clay({ flags });
     await counts();
-    expect([verdicts().B12, why("B12")]).toEqual(["couldn't tell", expect.stringContaining("Not everything was compared: the yes/no field, because none was found that is blank on 5 records or more and filled on others")]);
+    expect([verdicts().B12, why("B12")]).toEqual(["couldn't tell", expect.stringContaining("Not everything was compared: the yes/no field, because none was found that isn't a yes on 5 records or more and is one on others")]);
   }
   clay({ moving: true });
   await counts();
   expect([verdicts().B12, why("B12")]).toEqual(["couldn't tell", expect.stringContaining("records changed during each of 3 tries")]);
-  // Counts that fit no way of treating a blank.
-  expect([yesNoPattern({ all: 10, blank: 2, yes: 3, no: 6, notYes: 7, both: 0 }), yesNoPattern({ all: 10, blank: 2, yes: 3, no: 5, notYes: 7, both: 1 })]).toEqual([null, null]);
+  // Half of them a yes: a count that fits what simulated Clay does is taken for that.
+  expect(yesNoSides({ all: 10, yes: 5, counts: [5, 5, 0, 5, 5] }).every((s) => s.live === s.simulated)).toBe(true);
 });
 
 test("B12 lets the person pick among several yes/no fields, and Enter picks none", async () => {
   clay({ flags: { audf_a: 0, audf_b: 5, audf_c: 6 } });
   const { io } = await counts("2");
-  expect(io.screen).toContain('2. "VIP Kestrel" on companies: 6 of 10 blank');
-  expect([verdicts().B12, sent("audf_c = false").length, sent("audf_b = false").length]).toEqual(["pass", 1, 0]);
+  expect(io.screen).toContain('2. "VIP Kestrel" on companies: 6 of 10 no, or not filled in');
+  expect([verdicts().B12, sent("audf_c != true").length, sent("audf_b != true").length]).toEqual(["pass", 1, 0]);
   for (const pick of ["", "9", null]) {
     clay({ flags: { audf_b: 5, audf_c: 6 } });
     await counts(pick);
-    expect([pick, verdicts().B12, why("B12").includes("the yes/no field, because you picked none"), sent("audf_c = false").length + sent("audf_b = false").length]).toEqual([pick, "couldn't tell", true, 0]);
+    expect([pick, verdicts().B12, why("B12").includes("the yes/no field, because you picked none"), sent("audf_c != true").length + sent("audf_b != true").length]).toEqual([pick, "couldn't tell", true, 0]);
   }
 });
 
@@ -1159,6 +1284,8 @@ test("in a real terminal, Ctrl-D is a no", async () => {
       if (/B\? Type yes or no: $/.test(screen)) t.write("\x04");
     } },
   });
-  expect(await p.exited).toBe(0);
+  const code = await p.exited;
+  endShell(p);
+  expect(code).toBe(0);
   expect(screen).toContain("ANSWERS true false");
 });

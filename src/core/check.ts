@@ -19,6 +19,8 @@ import { writeJson } from "./fsutil.ts";
 import type { InboxItem } from "./inbox.ts";
 import { activeAck, itemFacts, loadAcks } from "./inbox-acks.ts";
 import { overlapItems, type Writes, writesOf } from "./live-overlap.ts";
+import type { StepLists } from "./held-lists.ts";
+import { heldNow, liveNow } from "./live-lists.ts";
 import { isUnread, type LivePlay, livePlays } from "./live-plays.ts";
 import { clean, sharedMap, startName, startsNow } from "./live-starts.ts";
 import { approvedState, graphChanges, liveReader, type ReadJson, readLiveState, readSnapshotGraph, stateChanges } from "./live-state.ts";
@@ -36,6 +38,8 @@ const RECENT = 5;
 export const SPEND_RATIO = 1.5;
 /** A schedule is quiet when nothing ran for this many periods. */
 const QUIET_PERIODS = 2;
+/** Days ahead from which a schedule's start date is named: it may be a typing mistake. */
+const FAR_START = 30;
 const HOUR = 3_600_000;
 
 /** One play's result: the items it raised, or why it could not be checked (never read as "all clear"). */
@@ -52,6 +56,11 @@ export interface PlayCheck {
   paused?: string;
   /** The function ids the play's live graph calls, for `gw client callers`. */
   functions?: string[];
+  /** The versions that ran, and the opt-out lists their steps hold when Build's record doesn't answer for them. */
+  versions?: string[];
+  lists?: StepLists;
+  /** Clay had no such workflow. */
+  deleted?: true;
 }
 
 export interface ClientCheck {
@@ -69,7 +78,7 @@ const CacheFile = z.object({
   checkedAt: z.string(),
   found: z.record(z.string(), z.string()).optional(),
   unreadSince: z.string().optional(),
-  plays: z.array(z.object({ play: z.string(), workflowId: z.string(), items: z.array(z.looseObject({ key: z.string(), kind: z.string(), client: z.string(), title: z.string() })), error: z.string().optional(), notes: z.array(z.string()).optional(), unread: z.array(z.string()).optional(), paused: z.string().optional(), functions: z.array(z.string()).optional() })),
+  plays: z.array(z.object({ play: z.string(), workflowId: z.string(), items: z.array(z.looseObject({ key: z.string(), kind: z.string(), client: z.string(), title: z.string() })), error: z.string().optional(), notes: z.array(z.string()).optional(), unread: z.array(z.string()).optional(), paused: z.string().optional(), functions: z.array(z.string()).optional(), versions: z.array(z.string()).optional(), lists: z.object({ hashes: z.record(z.string(), z.string()), unknown: z.array(z.string()), unnamed: z.literal(true).optional(), each: z.array(z.object({ version: z.string().nullable(), lists: z.array(z.string()), whole: z.boolean() })).optional() }).optional(), deleted: z.literal(true).optional() })),
 });
 
 /** Everything of one play that couldn't be read: the whole check, or a part of it. */
@@ -325,6 +334,15 @@ export function checkPlay(f: Factory, live: LivePlay, now: Date = new Date(), re
   return done(state.publishedSnapshotId, [...drift.notes, ...drift.unread], drift.unread);
 }
 
+/** When a schedule starts, or null without a date. One with no offset is in the schedule's own zone, so it counts from when that hour has come everywhere. */
+function scheduleStart(config: unknown): number | null {
+  const start = (config as { value?: { startDate?: unknown } } | null)?.value?.startDate;
+  if (typeof start !== "string") return null;
+  const zoned = /(?:Z|[+-]\d\d:?\d\d)$/i.test(start) && start.includes("T");
+  const at = Date.parse(zoned ? start : `${start.includes("T") ? start : `${start}T00:00:00`}Z`);
+  return Number.isNaN(at) ? null : zoned ? at : at + 12 * HOUR;
+}
+
 /** A schedule that should have run and didn't, or one that has ended. */
 function quietItem(live: LivePlay, state: LiveState, runs: Run[], now: Date): Pick<InboxItem, "title" | "facts" | "since"> | null {
   const scheduled = state.triggers.filter((t) => t.status === "live" && schedulePeriodHours(t.settings.scheduleConfig) !== null);
@@ -336,13 +354,26 @@ function quietItem(live: LivePlay, state: LiveState, runs: Run[], now: Date): Pi
     const end = ended.map((t) => String(endOf(t))).sort().at(-1)!;
     return { title: `its schedule ended on ${day(end)}, so nothing starts it on time any more`, facts: `ended:${end}`, since: end };
   }
-  const period = Math.min(...scheduled.filter((t) => !ended.includes(t)).map((t) => schedulePeriodHours(t.settings.scheduleConfig)!));
   const last = runs[0]?.createdAt ?? null;
-  const from = last ?? live.publishedAt;
-  if (now.getTime() - Date.parse(from) <= period * HOUR * QUIET_PERIODS + HOUR) return null;
+  // Each schedule is late by its own clock: from its last run, or from its start date when that is later (ORCHID-793).
+  const [late] = scheduled.filter((t) => !ended.includes(t)).map((t) => {
+    const period = schedulePeriodHours(t.settings.scheduleConfig)!;
+    const start = scheduleStart(t.settings.scheduleConfig);
+    const from = last ?? live.publishedAt;
+    const starts = start !== null && start > Date.parse(from);
+    return { period, from: starts ? new Date(start).toISOString() : from, starts };
+  }).filter((x) => now.getTime() - Date.parse(x.from) > x.period * HOUR * QUIET_PERIODS + HOUR).sort((x, y) => x.period - y.period);
+  if (!late) {
+    // Nothing is late before a schedule starts, so a mistyped year would never be said: a far start is, with its date.
+    const far = scheduled.map((t) => scheduleStart(t.settings.scheduleConfig)).filter((x) => x !== null && x > now.getTime() + FAR_START * DAY).sort((x, y) => x! - y!).at(-1);
+    if (!far) return null;
+    const on = new Date(far).toISOString();
+    return { since: live.publishedAt, facts: `starts:${on}`, title: `its schedule starts only on ${day(on)}, in ${Math.round((far - now.getTime()) / DAY)} days; until then nothing starts it on time` };
+  }
+  const { period, from, starts } = late;
   return {
     since: from, facts: runs[0]?.runId ?? "none",
-    title: last ? `no run since ${day(last)}; it runs ${periodWords(period)}` : `no run since it was published on ${day(live.publishedAt)}; it runs ${periodWords(period)}`,
+    title: `no run since ${starts ? `its schedule started on ${day(from)}` : last ? day(last) : `it was published on ${day(live.publishedAt)}`}; it runs ${periodWords(period)}`,
   };
 }
 
@@ -451,6 +482,19 @@ export function checkPlayFunctions(f: Factory, { play, workflowId }: LivePlay): 
   return { items, notes, unread, functions: called.map((x) => x.id) };
 }
 
+/** The version of a play that is live, and the opt-out lists its steps hold when Build's record doesn't answer for that version: the inbox compares them with the saved lists (opt-outs.ts). */
+function heldInClay(f: Factory, live: LivePlay, { read, map }: Reads): { held: Pick<PlayCheck, "versions" | "lists" | "deleted">; unread: string[] } {
+  const now = liveNow(f, live.play.client, read, live.workflowId, map().map);
+  if (!now) return { held: {}, unread: heldNow(f, live.play, live.workflowId, null).unsure.length ? ["couldn't read its live steps, so nobody can tell which opt-out lists it holds"] : [] };
+  if (now.deleted) return { held: { versions: [], deleted: true }, unread: [] };
+  let lists: StepLists | null = null;
+  let looked = false;
+  const { undated, unsure, settled } = heldNow(f, live.play, live.workflowId, { ...now, steps: () => ((looked = true), (lists = now.steps())) });
+  // Build's record answers for the version that is live, as it does when nobody looked: there is nothing to add to it.
+  if (!looked && !undated.length && !unsure.length && !settled) return { held: {}, unread: [] };
+  return { held: { versions: now.versions, ...(lists ? { lists } : {}) }, unread: [] };
+}
+
 /** Check everything one client has live and cache the result. A play that can't be read is recorded with why. */
 export function checkClient(f: Factory, client: string, opts: { now?: Date } = {}): ClientCheck {
   const now = opts.now ?? new Date();
@@ -469,9 +513,10 @@ export function checkClient(f: Factory, client: string, opts: { now?: Date } = {
       const got = checkPlay(f, live, now, reads);
       // A workflow that's off runs nothing, so what its functions return doesn't matter until it's back on.
       const fns = got.running ? checkPlayFunctions(f, live) : { items: [], notes: [], unread: [], functions: [] };
-      const notes = [...got.notes, ...fns.notes];
-      const unread = [...got.unread, ...fns.unread];
-      const check: PlayCheck = { play: live.ref, workflowId: live.workflowId, items: [...got.items, ...fns.items], ...(notes.length ? { notes } : {}), ...(unread.length ? { unread } : {}), ...(got.paused ? { paused: got.paused } : {}), ...(fns.functions.length ? { functions: fns.functions } : {}) };
+      const held = heldInClay(f, live, reads);
+      const notes = [...got.notes, ...fns.notes, ...held.unread];
+      const unread = [...got.unread, ...fns.unread, ...held.unread];
+      const check: PlayCheck = { play: live.ref, workflowId: live.workflowId, items: [...got.items, ...fns.items], ...(notes.length ? { notes } : {}), ...(unread.length ? { unread } : {}), ...(got.paused ? { paused: got.paused } : {}), ...(fns.functions.length ? { functions: fns.functions } : {}), ...held.held };
       plays.push(check);
       if (got.running) running.push({ live, snapshotId: got.running, check });
     } catch (e) {

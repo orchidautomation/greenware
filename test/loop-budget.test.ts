@@ -5,14 +5,14 @@ import { SPECS } from "../src/cli/args.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
 import { sha256 } from "../src/core/fsutil.ts";
-import { decideGate, loadApproval } from "../src/core/gates.ts";
+import { loadApproval } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, refString, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 // S3 (GREE-14 #8 #10 #11 #12 #17 #18 #20, GREE-17 #8): loop budget and retry semantics.
 // Each test is a probe from handoffs/GREE-14-probes/ turned into a regression test.

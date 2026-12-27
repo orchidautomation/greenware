@@ -2,9 +2,10 @@ import { rmSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { workflowOwner } from "../clay/actions.ts";
+import { carryOut, lateLine } from "../clay/answers.ts";
 import { clayErrorCode, clayx, type ClayCallResult, notFound } from "../clay/clayx.ts";
 import { type LivePause, pauseArgs } from "../clay/live-pause.ts";
-import { type Factory, FactoryError } from "./factory.ts";
+import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { nodeFacts, nodeReach } from "./golive.ts";
 import { canonical } from "./integrity.ts";
@@ -12,7 +13,7 @@ import { acquireLease, newRunId, PlayBusyError } from "./lease.ts";
 import { pauseTarget, type PauseTarget } from "./live-plays.ts";
 import { type Caller, callersOf, clean, count, type FoundSchedule, otherStarts, pages, publishedVersion, reachedFrom, readMap, Reads, readSchedules, readStarts, reason, savedSchedule, scheduleOwners, startName, strings, type Touched, workflowUrl } from "./live-starts.ts";
 import { graphChanges, readLiveState, readSnapshotGraph, readTriggers, snapshotGraph, stateChanges } from "./live-state.ts";
-import { type Block, ListGuard, type WouldRun } from "./live-lists.ts";
+import { type Block, type ListCheck, ListGuard, listRisk, type Unchecked, type WouldRun } from "./live-lists.ts";
 import { loadPause, type LiveState, otherPauses, pausePath, type PauseRecord, type SavedSchedule, savePause, setPauseAside, type Start } from "./pause-record.ts";
 import { loadPlay, type PlayRef, refString } from "./play.ts";
 import { shellArg } from "./printable.ts";
@@ -113,6 +114,11 @@ class Session extends Reads {
     return clayx(pauseArgs(s.kind, action, s.id), { factory: this.f, client: this.client, stage: "human", play: this.play, mode: this.f.config.clay, livePause: { action } });
   }
 
+  /** Whose a schedule is goes by what a person recorded, so that is carried out before anything is paused or started. */
+  followAnswers(say: (line: string) => void): void {
+    for (const x of carryOut(this.f, this.client)) if (x.resource.play === this.ref && x.resource.kind === "schedule" && !x.resource.retiredAt) say(`${lateLine(x)}.`);
+  }
+
   /** For what a pause doesn't stop anyway: not knowing is said there, and doesn't make the pause unproven. */
   look<T>(what: string, fn: () => T): T | null {
     try {
@@ -184,6 +190,7 @@ export async function pausePlay(f: Factory, ref: PlayRef, opts: PauseOptions = {
   if (typeof target === "string") throw new FactoryError(target);
   return locked(f, ref, async () => {
     const s = new Session(f, ref, "gw pause");
+    s.followAnswers(say);
     const workspaceId = s.confirmWorkspace();
     const wf = s.clay.tryRead(["workflows", "get", target.workflowId]) as { name?: unknown; url?: unknown; publishedSnapshotId?: unknown } | null;
     if (!wf) {
@@ -397,6 +404,12 @@ export interface ResumePreview {
   blocked: Block[];
   /** What would run and whose lists nobody can check here: said, and a person is asked, `--yes` or not. */
   unchecked: string[];
+  /** What it means when one of those is old, and what to compare. */
+  risk?: string;
+  /** Not checked here either, and a person said yes to the same version and lists before: said, not asked. */
+  settled: string[];
+  /** What a yes to `unchecked` is about, for rememberYes. */
+  asks: Unchecked[];
   /** What stays stopped: runs and sequences Clay paused along with it. */
   stays: string[];
   /** Fingerprint of everything above, so a yes covers only what was shown. */
@@ -453,7 +466,7 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
   for (const x of wanted.filter((y) => y.kind === "schedule" && schedules.has(y.id))) changes.push(...scheduleChanges(record.schedules.find((y) => y.id === x.id), savedSchedule(schedules.get(x.id)!)));
 
   const map = await readMap(s);
-  const guard = new ListGuard(f, ref.client, map);
+  const guard = new ListGuard(f, ref.client, map, s.clay.read);
   const retired = loadPlay(f, ref).status === "retired" && map.whole && !map.live.some((w) => w.id === record.workflowId);
   // A pause whose record can't be used still holds what leads to its workflow; it says nothing about any other start.
   const others = otherPauses(f, ref).map((o) => {
@@ -497,7 +510,7 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
     }
   }
   // `paused` needs no word here: a start that leads to another paused play is in `left` or `held`, and this play is the one named.
-  const lists = run ? guard.check(run) : { blocked: [], unchecked: [] };
+  const lists: Omit<ListCheck, "paused"> = run ? guard.check(run) : { blocked: [], unchecked: [] };
   const blocked = !run ? [...held.values()] : [
     ...held.values(),
     ...lists.blocked,
@@ -512,7 +525,7 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
     }),
   ];
   const shown = sha256([canonical({ starts: starts.map((x) => x.id), left: left.map((x) => [x.start.id, x.why]), changes, blocked, unchecked: lists.unchecked, live: [...states.values()], schedules: wanted.flatMap((x) => (schedules.has(x.id) ? [savedSchedule(schedules.get(x.id)!)] : [])) })]);
-  return { ref: s.ref, record, ...clean({ starts, left, changes, blocked, unchecked: lists.unchecked.map((x) => x.why), stays }), shown };
+  return { ref: s.ref, record, ...clean({ starts, left, changes, blocked, unchecked: lists.unchecked.map((x) => x.why), settled: lists.settled ?? [], ...(lists.unchecked.length ? { risk: listRisk(f, ref.client, lists.unchecked) } : {}), stays }), asks: lists.unchecked, shown };
 }
 
 function versionChanges(s: Session, was: LiveState, now: LiveState): string[] {
@@ -557,6 +570,7 @@ async function handOver(f: Factory, to: PlayRef, start: Start, from: PauseRecord
 export async function resumePlay(f: Factory, ref: PlayRef, approved: Pick<ResumePreview, "shown">): Promise<ResumeResult> {
   refuseInStage("Resuming a live play");
   return locked(f, ref, async () => {
+    carryOut(f, loadClient(f, ref.client));
     const p = await previewResume(f, ref);
     if (p.blocked.length) throw new FactoryError(`${p.ref} can't be resumed: ${p.blocked.map((x) => `${x.ref}: ${x.why}`).join("; ")}. Nothing was started`);
     if (p.shown !== approved.shown) throw new FactoryError(`${p.ref} changed in Clay while you were deciding, so nothing was started. Run gw resume ${p.ref} again to see what is different`);

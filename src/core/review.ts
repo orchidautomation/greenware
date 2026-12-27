@@ -4,9 +4,11 @@ import { type Confirmed, confirmedChecks, confirmedCounts, confirmedInShort, con
 import { adviseOnCredits, costCapWarnings, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { clientDir, type Factory, loadClient } from "./factory.ts";
 import { askLines, type GateAList, gateAList, riskLines } from "./gate-asks.ts";
-import { acceptanceWhy, chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, listedAfterGateA, loadApproval, notCheckedLine, openDecisions, ownNumbers } from "./gates.ts";
+import { acceptanceIds, acceptanceWhy, chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, listedAfterGateA, loadApproval, type NotChecked, notCheckedLine, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
+import { specLists, uncheckedNow } from "./held-lists.ts";
 import { buildsFunction } from "./pipeline.ts";
+import { quoted } from "./printable.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { ADVISED, splitAdvice } from "./advice.ts";
 import { saysNoPastResults } from "./no-data.ts";
@@ -18,7 +20,9 @@ import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
 import { meaningLines } from "./field-meaning-checks.ts";
 import { humanAnswered } from "./requirements.ts";
+import { exportCommands, resultsLine } from "./gate-b-ways.ts";
 import { owedLines } from "./owed.ts";
+import { readyFlag } from "./ready-reason.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
 import { loadPrereqs, personTodos, reopenedTodos } from "./setup.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
@@ -33,7 +37,8 @@ import { type DraftSteps, draftStepLines, draftSteps, staysOffLines } from "./ga
 import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
 import { personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { rebuildCommand } from "./freeze.ts";
+import { readSnapshot, snapshotMismatch, snapshotOf } from "./snapshot.ts";
 import { openDeclarations } from "./declarations.ts";
 import { isAddress } from "./lookup-address.ts";
 import { readOnlyCommand, WRONG_DECLARATION } from "./read-only-functions.ts";
@@ -51,6 +56,7 @@ import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, planDescribesData, 
 import { keptRepsLine, leftSinceBuild, nothingHandedOff, repsChangedLine, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
 import { namedLines } from "./live-workflows.ts";
 import { sendLines } from "./send-to.ts";
+import { listTestText, nobodyCleared } from "./list-tests.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
@@ -363,6 +369,71 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
   return [{ text: `Saved suppression list${unused.length === 1 ? "" : "s"} not used by this plan: ${unused.join(", ")}${used.length ? ` (plan uses: ${used.join(", ")})` : ""}. Reject to Plan if this play should exclude them.`, tone: "warn" }];
 }
 
+/**
+ * Which opt-out lists a play applies: by its spec at Gate A, and by what its steps hold and do at Gate B. Always said of a
+ * function or routine; of a workflow, whose plan has them, at Gate B when it holds any. "Applies" is for a draft with no
+ * path that lets anybody through whom the list didn't clear, and that contacts nobody at an address it didn't look up
+ * (list-use.ts); each names the field that was looked up. Anything else "checks" it, with the step to
+ * look at. Then what the test rows showed, with the ones it couldn't check apart: those are stopped too.
+ */
+function optOutListLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
+  const fn = buildsFunction(play.deliverable);
+  if (!fn && (gate === "A" || play.deliverable !== "workflow")) return [];
+  const { snap } = gate === "B" ? readSnapshot(f, play) : { snap: null };
+  const recorded = snap?.suppressionFrom === "steps";
+  const saved = suppressionLists(f, play.client);
+  const spec = fn ? specLists(f, play) : { lists: [], callers: [] };
+  const lists = recorded || !fn ? Object.keys(snap?.suppressionHashes ?? {}).sort() : spec.lists;
+  const unknown = recorded ? uncheckedNow(f, play.client, snap!) : [];
+  if (!fn && !lists.length) return [];
+  // Said also when nothing is asked about it: hidden steps with no saved list to compare them with are still not known.
+  const hidden = recorded && !lists.length ? snap!.uncheckedLists ?? [] : unknown;
+  const applies = (x: string) => (recorded && snap!.appliedLists && Object.hasOwn(snap!.appliedLists, x) ? snap!.appliedLists[x] : undefined);
+  const still = (x: { reaches?: string[] }) => (x.reaches?.length ? [`people it stops still reach: ${x.reaches.map(quoted).join(", ")}`] : []);
+  const loose = new Map(lists.flatMap((x): Array<[string, { why: string; node?: string; caller?: true; checked?: string[] }]> => {
+    const kept = recorded ? snap!.onlyCheckedLists?.[x] : undefined;
+    if (kept) return [[x, { ...kept, why: [kept.why, ...still(kept)].join("; ") }]];
+    if (applies(x)) return [];
+    if (!recorded && spec.callers.includes(x)) return [[x, { why: "The caller must stop everyone it isn't `clear` for: the function itself won't stop anyone", caller: true }]];
+    // Built by an earlier gw: its spec or plan names the list, and nothing says what its steps do with it.
+    return gate === "B" ? [[x, { why: `An earlier gw built it. Its list step lets people on when it has no email or domain to look up, and no record says what the later steps do. To build it so that it stops them: ${rebuildCommand(f, play, "human", "rebuild it with the current opt-out list step")}` }]] : [];
+  }));
+  const applied = lists.filter((x) => !loose.has(x));
+  const others = saved.filter((x) => !lists.includes(x));
+  const note = lists.length ? (others.length ? ` (also saved: ${others.join(", ")})` : "") : ` (${saved.length ? `saved: ${saved.join(", ")}` : "none saved"})`;
+  const missing = lists.filter((x) => !saved.includes(x)).map((x) => `"${x}" isn't saved yet: gw client suppression ${play.client} ${x} --csv <file>`);
+  const start = `Opt-out lists this ${fn ? "function" : "workflow"}`;
+  const more = [...missing, ...hidden];
+  const byField = (x?: { checked?: string[] }) => (x?.checked?.length ? `, by ${x.checked.join(" and ")}` : "");
+  const said = (x: string) => [`${x}${byField(applies(x))}`, ...still(applies(x) ?? {})].join("; ");
+  const plain = applied.filter((x) => said(x) === x);
+  const named = applied.filter((x) => said(x) !== x);
+  const first = plain.length ? [plain.join(", ")] : named.length ? [said(named.shift()!)] : [];
+  const by = [...new Set(applied.flatMap((x) => applies(x)?.by ?? []))].sort().join(" or ");
+  const tests = snap?.listTests;
+  const counts = lists.flatMap((x): ReviewLine[] => {
+    const text = listTestText(x, tests?.lists[x]);
+    const none = tests && snap.listSteps?.[x] ? nobodyCleared(x, tests) : null;
+    return [...(text ? [{ text }] : []), ...(none ? [{ text: none, tone: "warn" as const }] : [])];
+  });
+  const untested = (snap?.listTests?.untested ?? []).map((id) => quoted(snap!.draftNodes?.[id]?.name || id));
+  return [
+    ...(applied.length || !loose.size ? [{
+      text: [`${start} applies: ${first[0] ?? (hidden.length ? "not known" : "none")}${note}`, ...more].join("; "),
+      ...((saved.length && !lists.length) || more.length ? { tone: "warn" as const } : {}),
+    }] : []),
+    ...named.map((x) => ({ text: `${start} applies: ${said(x)}` })),
+    ...(by ? [{ text: `Rows with no ${by}, or one that can't be read, are stopped too` }] : []),
+    ...counts,
+    ...(untested.length ? [{ text: `No test ran ${untested.join(" or ")}: only people an opt-out list stops get to ${untested.length === 1 ? "it" : "them"}` }] : []),
+    ...[...loose].map(([name, x], i) => ({
+      // The first line says the rest too, when no list is applied; the command is always last.
+      text: [`${start} checks: ${name}${byField(x)}${i || applied.length ? "" : note}`, x.why, ...(i || applied.length ? [] : more), ...(x.node && !x.caller ? [`Look at it: gw clay --client ${play.client} workflows nodes get ${snap!.workflowId} ${x.node}`] : [])].join(". "),
+      tone: "warn" as const,
+    })),
+  ];
+}
+
 /** What Build or a live run could find out late about the plan's CRM queries (ORCHID-776), one line each. */
 /** `answered` is a person's answer the query goes against, which stands near the top. */
 function queryLines(f: Factory, play: PlayState): { answered: ReviewLine[]; rest: ReviewLine[] } {
@@ -429,7 +500,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
     const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
     const queries = queryLines(f, play);
     const profile = profileLine(f, play);
-    return plainLines([...ledger, ...late, ...lead, ...replannedLines(play), ...named("A"), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...queries.answered, ...(profile ? [{ text: profile.text, tone: profile.warn ? ("warn" as const) : undefined }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
+    return plainLines([...ledger, ...late, ...lead, ...replannedLines(play), ...named("A"), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...optOutListLines(f, play, "A"), ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...queries.answered, ...(profile ? [{ text: profile.text, tone: profile.warn ? ("warn" as const) : undefined }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
   }
   const report = gateBReport(f, play, opened?.steps);
   const trusts = trustsListLine(f, play);
@@ -442,7 +513,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
   const listed = listedAfterGateA(f, play);
   const replan: ReviewLine[] = listed ? [{ text: `Can't be published as planned: the plan compares with a list. To plan it again: ${listed.command}`, tone: "bad" }] : [];
   const gotLine: ReviewLine[] = got ? [{ text: got.text, ...(got.tone ? { tone: got.tone } : {}) }] : [];
-  return [...plainLines([...ledger, ...confirmed, ...(got?.tone === "bad" ? gotLine : []), ...late, ...replan, ...(got?.tone === "bad" ? [] : gotLine), ...owedLines(f, play), ...laterLines(f, play), ...named("B"), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...sendLines(f, play, "B"), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
+  return [...plainLines([...ledger, ...confirmed, ...(got?.tone === "bad" ? gotLine : []), ...late, ...replan, ...(got?.tone === "bad" ? [] : gotLine), ...owedLines(f, play), ...laterLines(f, play), ...named("B"), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...optOutListLines(f, play, "B"), ...sendLines(f, play, "B"), ...exportCommands(f, play).map((x): ReviewLine => ({ text: resultsLine(x, false) })), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
 }
 
 /** That the client's rep list changed after this play was built, and which files stay out of git because they name a rep, for Gate B and wherever a published play is shown. */
@@ -684,7 +755,7 @@ export interface GateBReport {
   builtSteps: string[];
   /** Rulings made about earlier drafts, no longer shown as applying. */
   otherRulings: number;
-  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; notChecked?: { ids: string[]; because: string }; unverifiedHoldouts: Array<{ id: string; evidence: string }>; weak: Weak; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
+  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; notChecked?: NotChecked; unverifiedHoldouts: Array<{ id: string; evidence: string }>; weak: Weak; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
   /** Where the agent's prose (verification.md, audit.md) or contract.json disagrees with the engine's records. */
   mismatches: string[];
   /** Records that are missing or unreadable. */
@@ -745,7 +816,8 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   if (verification.problem) problems.push(verification.problem);
   if (contract.problem) problems.push(contract.problem);
   if (audit.problem && "deliverable" in ref && ref.deliverable === "workflow") problems.push(audit.problem);
-  const snap = snapshotOf(f, ref);
+  const { snap, problem: notOwn } = readSnapshot(f, ref);
+  if (notOwn) problems.push(snapshotMismatch(f, ref, notOwn));
   const publishes = snap?.snapshotId ?? null;
   const play = "deliverable" in ref ? ref : null;
   const confirmed = confirmedChecks(f, ref);
@@ -776,17 +848,18 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   }
   if (audiences?.error) problems.push(`could not read the trigger's audience from Clay when the play reached Gate B (${audiences.error})`);
   for (const name of suppressionListDrift(f, ref, snap?.suppressionHashes)) {
-    problems.push(`suppression list "${name}" changed after Build (this draft still holds the earlier list): rebuild with gw reject ${ref.client}/${ref.id} --gate B --to build --comment "rebuild with updated ${name} suppression list"`);
+    problems.push(`suppression list "${name}" changed after Build (this draft still holds the earlier list): rebuild with ${rebuildCommand(f, ref, "human", `rebuild with updated ${name} suppression list`)}`);
   }
   const left = play?.deliverable === "workflow" ? leftSinceBuild(f, ref, snap?.repsHash) : null;
   if (left) problems.push(left);
+  for (const why of snap ? uncheckedNow(f, ref.client, snap) : []) problems.push(`opt-out lists not checked: ${why}. Approving asks you about it at a terminal`);
   const supplied = play ? signalEventRowIds(f, play.client, `${play.client}/${play.id}`, f.config.clay) : new Set<string>();
   const signalEventRows = [...new Set((verification.value?.runs ?? []).map((x) => x.rowId))].filter((id) => supplied.has(id));
   const tested = [...new Set((verification.value?.runs ?? []).map((x) => x.rowId))];
-  const made = play?.deliverable === "workflow" ? madeEventRows(f, play) : new Map<string, unknown>();
+  const made = snap && play?.deliverable === "workflow" ? madeEventRows(f, play) : new Map<string, unknown>();
   const madeRows = tested.filter((id) => made.has(id));
   const madeText = play && madeRows.length ? madeEventsText(f, play, madeRows) : null;
-  const madeNote = play?.deliverable === "workflow" ? madeEventsNote(f, play) : null;
+  const madeNote = snap && play?.deliverable === "workflow" ? madeEventsNote(f, play) : null;
   const auditValue = audit.value;
   if (auditValue?.verdict === "pass" && auditValue.findings.some((x) => x.severity === "blocker")) problems.push("audit.json says pass but lists a blocker: do not treat the audit as clean");
   return {
@@ -869,9 +942,9 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     if (r.madeEventsNote?.fix) lines.push({ text: `  To have it tested before you publish: ${r.madeEventsNote.fix}`, tone: "dim" });
     if (r.coverage?.holdoutsDecision) lines.push({ text: `  ${r.coverage.holdoutsDecision} (holdout ${r.coverage.excusedHoldoutIds.join(", ")} not passed)`, tone: "warn" });
     if (r.coverage?.notChecked) lines.push({ text: `  ${notCheckedLine(r.coverage.notChecked)}`, tone: "warn" });
-    if (r.coverage?.requiresFailedAcceptance) lines.push({ text: `  ${r.coverage.failedIds.length}/${r.coverage.total} assertions FAILED (${r.coverage.failedIds.join(", ")}): publishing needs --accept-failed "<reason>"`, tone: "bad" });
+    if (r.coverage?.requiresFailedAcceptance) lines.push({ text: `  ${r.coverage.failedIds.length}/${r.coverage.total} assertions FAILED (${r.coverage.failedIds.join(", ")}): publishing needs${readyFlag("--accept-failed", r.coverage.failedIds)}`, tone: "bad" });
     if (r.coverage?.requiresAcceptance) {
-      lines.push({ text: `  ${cut(acceptanceWhy(r.coverage).join("; "), 1200)}: publishing needs --accept-unverified "<reason>"`, tone: "warn" });
+      lines.push({ text: `  ${cut(acceptanceWhy(r.coverage).join("; "), 1200)}: publishing needs${readyFlag("--accept-unverified", acceptanceIds(r.coverage))}`, tone: "warn" });
     }
     for (const a of r.assertions) {
       const disposition = a.ruled ? " (ruled on by a person)" : r.underRuling.some((x) => x.finding === a.id) ? " (under your earlier ruling, below)" : "";

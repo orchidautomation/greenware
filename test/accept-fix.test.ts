@@ -2,14 +2,14 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { acceptFindings, advance } from "../src/core/engine.ts";
-import { approvalPath, decideGate } from "../src/core/gates.ts";
+import { approvalPath } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { STAGE_DISALLOWED_TOOLS } from "../src/runner/headless.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-308 (#160): `gw accept --fix` sends a Build-fixable finding back without ruling on the needs-a-human ones,
 // and a needs-a-human finding it doesn't name stays unruled until a person rules on it.

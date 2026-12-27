@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { pauseArgs } from "../src/clay/live-pause.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
-import { addResource } from "../src/clay/resources.ts";
+import { addResource, loadResources, resourcesPath } from "../src/clay/resources.ts";
+import { appendJsonl } from "../src/core/fsutil.ts";
+import { ledgerPath } from "../src/core/ledger.ts";
 import { pauseCommand, pauseLines, previewLines, resumeCommand } from "../src/cli/pause.ts";
 import { advance } from "../src/core/engine.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -14,6 +16,7 @@ import { loadPause, pausePath, provenPause } from "../src/core/pause-record.ts";
 import { type AlsoStarts, pausePlay, previewResume, resumePlay } from "../src/core/pause.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { checkClient } from "../src/core/check.ts";
+import { runPublish } from "../src/core/checks.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { saveSuppressionList, suppressionListHash } from "../src/core/suppression.ts";
@@ -458,19 +461,36 @@ test("resume refuses, --yes included, while an opt-out list changed since the pl
   expect((await resumeYes(ref)).code).toBe(0);
 });
 
-test("resume refuses when nobody can tell which lists a play holds", async () => {
+test("resume asks when nobody can tell which lists a play holds: a yes at a terminal starts it, --yes alone doesn't", async () => {
   await pausePlay(f, ref);
   const path = join(playDir(f, ref), "snapshot.json");
   const good = readFileSync(path, "utf8");
+  const resume = async (answer: string) => {
+    const [out, asked]: [string[], string[]] = [[], []];
+    const r = await resumeCommand(f, { json: false, print: (l) => void out.push(l), emit: () => {} }, ref, { yes: true, tty: true, ask: () => ({ question: async (q) => (asked.push(q), answer), close: () => {} }) });
+    return { code: r, out: out.join(" ").replace(/\s+/g, " "), asked: asked.join("\n") };
+  };
+  const question = expect.stringContaining("Did you check those opt-out lists yourself, and start it again?");
   writeFileSync(path, good.replace("trg_twin", "trg_other"));
-  expect(await resumeYes(ref)).toMatchObject({ code: 1, out: expect.stringContaining("isn't as this factory signed it") });
-  // Built before lists were recorded, and its plan names one.
+  expect(await resume("n")).toMatchObject({ code: 1, out: expect.stringContaining("isn't as this factory signed it"), asked: question });
+  // Built before lists were recorded, and its plan names one no step holds.
   writeFileSync(path, good);
   signSnapshot(f, ref, (s) => void delete s.suppressionHashes);
   cpSync(join(import.meta.dir, "..", "fixtures", "scripted", "no-audiences", "plan", "plan.md"), join(playDir(f, ref), "plan.md"));
   saveList(["a@old.example"]);
-  expect(await resumeYes(ref)).toMatchObject({ code: 1, out: expect.stringContaining('no record says which version of "customers" it holds') });
+  expect(await resume("")).toMatchObject({ code: 1, out: expect.stringContaining('the step for "customers" is gone, so people on it can be contacted'), asked: question });
   expect(status(trigger)).toBe("paused");
+  expect(await resume("y")).toMatchObject({ code: 0, asked: question });
+  // The same version on the same lists: said, and not asked again.
+  const again = async () => (await pausePlay(f, ref), resume("n"));
+  expect(await again()).toMatchObject({ code: 0, asked: "", out: expect.stringMatching(/checked before, with nothing changed since: - acme\/lookalikes \(.+, \d{4}-/) });
+  // A list saved again, or another version published in Clay, asks again.
+  saveList(["b@optedout.example"]);
+  expect(await again()).toMatchObject({ code: 1, asked: question });
+  saveList(["a@old.example"]);
+  expect(await resume("n")).toMatchObject({ code: 0, asked: "" });
+  republishWith(f, wf, () => {});
+  expect(await again()).toMatchObject({ code: 1, asked: question });
 });
 
 test("resume checks every play that would start: a caller that holds an old list, and one that can't be read", async () => {
@@ -689,3 +709,31 @@ test("after a reboot, gw resume goes on with the interrupted Build and leaves th
   expect(sent()).toHaveLength(before);
   expect(provenPause(f, ref)?.starts.map((x) => x.id)).toEqual([trigger]);
 }, 60_000);
+
+test("a saved answer that the schedule isn't the play's counts before anything is paused, also when the registry hasn't followed it (ORCHID-787)", async () => {
+  const c1 = { ts: "2026-12-01T00:00:01Z", play: "acme/lookalikes", stage: "human", mode: "twin", args: ["schedules", "create", "--input", '{"name":"Digest"}'], class: "gated", exitCode: 81, callId: "c1", unanswered: true };
+  for (const use of [undefined, "11111111-0000-4000-8000-0000000000aa"]) {
+    addSchedule(`Start ${wf}`);
+    writeFileSync(resourcesPath(f, "acme"), JSON.stringify({ resources: [...loadResources(f, loadClient(f, "acme")).filter((r) => r.kind !== "schedule"), { kind: "schedule", id: DIGEST, name: "Digest", createdAt: "2026-12-01T00:00:01Z", stage: "human", play: "acme/lookalikes", fromCall: "c1", takenAt: "2026-12-01T00:00:02Z" }] }));
+    appendJsonl(ledgerPath(f, "acme"), { ...c1, callId: use ? "c2" : "c1" });
+    if (use) writeFileSync(resourcesPath(f, "acme"), readFileSync(resourcesPath(f, "acme"), "utf8").replace('"c1"', '"c2"'));
+    appendJsonl(ledgerPath(f, "acme"), { phase: "resolved", callId: use ? "c2" : "c1", ts: new Date().toISOString(), outcome: use ? "happened" : "did-not-happen", by: "pat", ...(use ? { use } : {}) });
+    const r = await pausePlay(f, ref);
+    // It names the play's workflow, so a person is asked, as about any schedule that isn't the play's own.
+    expect(r).toMatchObject({ proven: false, also: [{ kind: "schedule", id: DIGEST, play: null }] });
+    expect(scheduleStatus()).toBe("active");
+    expect(loadResources(f, loadClient(f, "acme")).some((x) => x.id === DIGEST)).toBe(false);
+  }
+});
+
+test("Publish stops before Clay is changed when a saved answer comes too late: the play already changed something with it (ORCHID-787)", () => {
+  const signal = { kind: "signal" as const, id: "sig_theirs", name: "Funding", createdAt: "2026-12-01T00:00:01Z", stage: "human", play: "acme/lookalikes", fromCall: "c1", takenAt: "2026-12-01T00:00:02Z" };
+  addResource(f, loadClient(f, "acme"), signal);
+  const line = { play: "acme/lookalikes", stage: "human", mode: "twin", class: "gated" };
+  appendJsonl(ledgerPath(f, "acme"), { ...line, ts: "2026-12-01T00:00:01Z", args: ["signals", "create", "--name", "Funding"], exitCode: 81, callId: "c1", unanswered: true });
+  appendJsonl(ledgerPath(f, "acme"), { ...line, ts: "2026-12-01T00:00:05Z", args: ["signals", "update", "sig_theirs"], exitCode: 0, callId: "c2" });
+  appendJsonl(ledgerPath(f, "acme"), { phase: "resolved", callId: "c1", ts: new Date().toISOString(), outcome: "did-not-happen", by: "pat" });
+  const before = readFileSync(ledgerPath(f, "acme"), "utf8");
+  expect(runPublish(f, loadPlay(f, ref))).toMatchObject({ ok: false, error: expect.stringMatching(/that call c1 made nothing, but Greenware had taken the signal sig_theirs for it, and acme\/lookalikes has changed something in Clay with it since\..*stop it \(gw stop acme\/lookalikes\) and give the idea to a new one/) });
+  expect(readFileSync(ledgerPath(f, "acme"), "utf8")).toBe(before);
+});

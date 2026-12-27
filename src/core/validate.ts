@@ -11,7 +11,7 @@ import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGN
 import { realRowTriggerErrors, triggerOriginErrors } from "./coverage.ts";
 import { triggerPlanErrors } from "./trigger-plan.ts";
 import { planQueryErrors } from "./plan-queries.ts";
-import { checkFieldMeanings, checkSettledQuestions } from "./field-meaning-checks.ts";
+import { checkFieldMeanings, checkQuerySpelling, checkSettledQuestions } from "./field-meaning-checks.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
 import { fieldFilterErrors } from "./field-filter.ts";
 import { checkFieldMap } from "./fields.ts";
@@ -25,6 +25,8 @@ import { adviseOnCredits, costCap } from "./credits.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
 import { foldName, saysNothing } from "./lenient.ts";
+import { optOutLineErrors } from "./opt-out-lines.ts";
+import { buildsFunction } from "./pipeline.ts";
 import { pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import type { z } from "zod";
 import { readWorkspaceFacts } from "./workspace.ts";
@@ -891,6 +893,9 @@ function checkAcceptanceCriteria(dir: string, assertionIds: string[], errors: st
 
 const NAMED_TRIGGER_EDIT = 'trigger <type> "<name>" <path>: <JSON from> → <JSON to>';
 
+/** A step named for an opt-out list, as Build names it. */
+const LIST_STEP = /^\s*\[GREENWARE\]\s*suppress(?:ion)?\s*:/i;
+
 /**
  * golive.md, when Plan writes one, is the edits Publish applies after Gate B: every line with an arrow must be one it
  * can apply, and a trigger edit must name one of the triggers the plan declares (ORCHID-431). An unnamed edit is
@@ -902,6 +907,9 @@ function checkGoLive(dir: string, errors: string[], triggers: readonly PlanTrigg
   errors.push(...(plan?.errors ?? []), ...runModeErrors(plan?.edits ?? [], existsSync(text) ? readFileSync(text, "utf8") : ""));
   if (!plan) return;
   for (const e of plan.edits) {
+    if (e.target.kind === "node" && LIST_STEP.test(e.target.name)) {
+      errors.push(`golive.md line ${e.line} changes "${e.target.name}", the step that holds an opt-out list, so what goes live could leave out other people than what was tested. Take that edit out: nothing about whom a workflow leaves out changes at go-live`);
+    }
     if (e.target.kind !== "trigger") continue;
     const target = e.target;
     const ofType = triggers.filter((t) => t.type === target.triggerType);
@@ -1067,13 +1075,14 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       if (kind !== "workflow" && existsSync(join(dir, "spec.md"))) {
         errors.push(...checkStandards(dir, readFileSync(join(dir, "spec.md"), "utf8"), "spec.md", kind === "segment" ? "segment" : kind === "one_off_search" ? "search" : "assertion"));
       }
+      if (buildsFunction(kind) && existsSync(join(dir, "spec.md"))) errors.push(...optOutLineErrors(readFileSync(join(dir, "spec.md"), "utf8")));
       if (kind === "segment") {
-        errors.push(...validateSegmentContract(dir), ...checkFieldMeanings(dir));
+        errors.push(...validateSegmentContract(dir), ...checkQuerySpelling(dir), ...checkFieldMeanings(dir));
         checkUnknownAssumptions(dir, errors);
         break;
       }
       if (kind === "one_off_search") {
-        errors.push(...validateSearchContract(dir, config), ...checkFieldMeanings(dir));
+        errors.push(...validateSearchContract(dir, config), ...checkQuerySpelling(dir), ...checkFieldMeanings(dir));
         checkUnknownAssumptions(dir, errors);
         break;
       }
@@ -1140,6 +1149,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       errors.push(...checkStandardConstraints(dir));
       // Client decisions with the same machine-checked shapes (ORCHID-430).
       errors.push(...checkDecisionConstraints(dir));
+      // A count query live Clay would refuse (ORCHID-798).
+      errors.push(...checkQuerySpelling(dir));
       // What the client's fields mean, as a person approved it: every cut uses the same closed-won (ORCHID-763).
       errors.push(...checkFieldMeanings(dir));
       const mmd = join(dir, "workflow.mmd");

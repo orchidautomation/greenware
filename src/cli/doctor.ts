@@ -1,6 +1,7 @@
 import { damageFrom, gateReplan, type PlayDamage, replanSummary } from "../core/gate-replan.ts";
 import { commented } from "../core/comments.ts";
 import { damagedPlays } from "../core/inbox.ts";
+import { lostPlays } from "../core/live-lists.ts";
 import { clientReadiness } from "../core/readiness.ts";
 import { repositoryAround } from "./update.ts";
 import { openAgain, putBack } from "./file-fix.ts";
@@ -23,7 +24,7 @@ import { workspaceDoubt } from "../core/onboard.ts";
 import { printable } from "../core/printable.ts";
 import { listPlays, listPlaysWithProblems, playDir, playDirs, refString } from "../core/play.ts";
 import { workspaceFileProblem } from "../core/workspace.ts";
-import { loadPrereqs, loadSetup } from "../core/setup.ts";
+import { loadPrereqs, loadSetup, SETUP_WITHOUT_COPY } from "../core/setup.ts";
 import { Herdr } from "../herdr/cli.ts";
 import { HERDR_RESTART_FIX, HERDR_UPDATE_FIX, herdrServerTooOldMessage, herdrTooOld, herdrTooOldMessage, parseHerdrVersion } from "../herdr/version.ts";
 import { folderTrusted } from "../runner/claude-trust.ts";
@@ -360,6 +361,8 @@ function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
     detail: `${d.file ? join(f.root, d.file) : "one of its files"} can't be read, so gw can't show or run this play: ${d.problem.replace(`${d.file}: `, "")}`,
     fix: openAgain(f, d, inPlay ? `plays/${d.ref}` : `clients/${d.client}`) ?? (inPlay && d.problem.includes("only its idea was saved")
       ? `give gw idea the words in plays/${d.ref}/idea.md again and it finishes this play, or restore ${d.file} from git if it was there; then run gw doctor again`
+      : inPlay && d.file?.endsWith("/setup.json")
+      ? `restore ${d.file} from git, then run gw doctor again. ${SETUP_WITHOUT_COPY}`
       : inPlay
       ? `restore ${d.file} from git, or move plays/${d.ref} out of plays/, then run gw doctor again`
       // Not existsSync, which says a link whose file is gone isn't there: the client's folder is, and git can't bring its ledger back.
@@ -367,6 +370,20 @@ function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
       ? `put the client's folder back as clients/${d.client}, then run gw doctor again`
       : d.file ? putBack(f, d.file) : "fix the file the message is about, then run gw doctor again"),
   };
+}
+
+/** A play that published something, and whose record of it can't be used: nobody can tell what it runs in Clay. */
+function publishRecordChecks(f: Factory, named: ReadonlySet<string>): Check[] {
+  return listClients(f).flatMap((client) => {
+    try {
+      return lostPlays(f, client).filter((x) => !named.has(x.ref)).map((x) => ({
+        name: `play ${x.ref}`, ok: false, detail: x.why,
+        fix: `restore plays/${x.ref}/published.json from git or a backup, then: gw check ${client}`,
+      }));
+    } catch {
+      return []; // the client's own check says why its files can't be read
+    }
+  });
 }
 
 /** A client one of whose files can't be read. The other clients are still checked. */
@@ -619,7 +636,9 @@ export function runDoctor(bun = bunCheck()): Check[] {
   const { unverified } = listPlaysWithProblems(f);
   // A play folder gw can't read is a failure, not a blank: `gw status` warns about it, and doctor must not
   // print an all-clear over work it skipped.
-  for (const d of damagedPlays(f)) checks.push(damagedPlayCheck(f, d));
+  const damaged = damagedPlays(f);
+  for (const d of damaged) checks.push(damagedPlayCheck(f, d));
+  checks.push(...publishRecordChecks(f, new Set(damaged.map((d) => d.ref))));
   if (!secretCheck && unverified.length) {
     const shown = unverified.slice(0, 3).map((x) => refString(x.ref)).join(", ");
     checks.push({
