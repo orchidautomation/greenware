@@ -181,6 +181,12 @@ function notSetLines(sheet: ClientSheet, width: number): string[] {
   ];
 }
 
+/** A correction that left its line as it was: what the line says, so words that settled nothing aren't taken as settled. */
+function sameSays(sheet: ClientSheet, key: string): string {
+  const fact = sheet.sections.flatMap((s) => s.facts.map((x) => [`${s.id}.${x.key}`, x] as const)).find(([k]) => k === key)?.[1];
+  return `No change: ${key} still says: ${fact?.says ?? "nothing"}`;
+}
+
 function approvedLines(f: Factory, o: Extract<SheetOutcome, { kind: "approved" }>, width: number): string[] {
   const { sheet } = o;
   const known = sheet.sections.flatMap((s) => s.facts).filter((x) => x.state !== "gap").length;
@@ -188,7 +194,7 @@ function approvedLines(f: Factory, o: Extract<SheetOutcome, { kind: "approved" }
     `${green("✓")} Approved ${sheet.client}'s sheet: ${count(known, "fact")}. Every play started from now on uses it.`,
     ...(o.corrected.length ? ["", "Corrected:", ...changeLines(o.corrected, width)] : []),
     ...(o.moved.length ? ["", "Changed with it:", ...changeLines(o.moved, width)] : []),
-    ...(o.same.length ? ["", ...wrap(`No change: ${o.same.join(", ")} already ${o.same.length === 1 ? "says" : "say"} that.`, width)] : []),
+    ...(o.same.length ? ["", ...o.same.flatMap((key) => wrap(sameSays(o.sheet, key), width))] : []),
     ...(sheet.gaps.length ? ["", "Still not known:", ...gapLines(sheet.gaps, width)] : []),
     ...notSetLines(sheet, width),
     ...asksAgainLines(f, o.asksAgain, width),
@@ -272,7 +278,7 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
   const showSaved = () => {
     if (!corrections.length) return;
     const o = previewSheet(f, client, { expect: sheet.hash, corrections, parts });
-    if (o.kind === "approved") say([`On Enter this will be saved${o.same.length ? ` (${o.same.join(", ")} already ${o.same.length === 1 ? "says" : "say"} that)` : ""}:`, ...changeLines([...o.corrected, ...o.moved], width)]);
+    if (o.kind === "approved") say([`On Enter this will be saved${o.same.length ? ` (no change to ${o.same.join(", ")})` : ""}:`, ...changeLines([...o.corrected, ...o.moved], width), ...o.same.flatMap((key) => wrap(sameSays(o.sheet, key), width))]);
     if (o.kind === "reread") say([...wrap(`On Enter ${o.saved.join(", ")} will be saved and ${client} read again with it, before anything else is approved.`, width), ...(o.kept.length ? wrap(`Waiting for that: ${o.kept.join(", ")}`, width) : [])]);
   };
   for (;;) {

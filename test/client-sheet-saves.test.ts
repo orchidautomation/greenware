@@ -38,9 +38,9 @@ const propose = (rule: string) => writeFileSync(file("standards.proposed.json"),
 interface Stage { value: string; count: number; won?: number; closed?: number }
 type Field = { id: string; name: string; dataType: string };
 /** Clay with these deal stages. `won` and `closed`: how many of the stage's deals each flag is on for; it is off for the rest. */
-async function clay(stages: Stage[], more: { people?: Field[]; companies?: Field[]; values?: Record<string, Array<{ value: string | null; count: number }>> } = {}): Promise<void> {
+async function clay(stages: Stage[], more: { noClosed?: boolean; people?: Field[]; companies?: Field[]; values?: Record<string, Array<{ value: string | null; count: number }>> } = {}): Promise<void> {
   t.f.config.clay = "live";
-  const fields = { deals: [{ id: "stage", name: "Stage", dataType: "text" }, { id: "is_won", name: "Is Won", dataType: "boolean" }, { id: "is_closed", name: "Is Closed", dataType: "boolean" }], people: more.people ?? [], companies: more.companies ?? [] };
+  const fields = { deals: [{ id: "stage", name: "Stage", dataType: "text" }, { id: "is_won", name: "Is Won", dataType: "boolean" }, ...(more.noClosed ? [] : [{ id: "is_closed", name: "Is Closed", dataType: "boolean" }])], people: more.people ?? [], companies: more.companies ?? [] };
   const lists = { stage: stages.map(({ value, count }) => ({ value, count })), ...more.values };
   const flags = stages.flatMap((s) => (["won", "closed"] as const).flatMap((x) => [[true, s[x] ?? 0], [false, s.count - (s[x] ?? 0)]].map(([on, n]) => `*'"${s.value}" and is_${x} = ${on}'*) echo '{"count":${n}}';;`)));
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
@@ -172,6 +172,73 @@ describe("a stage is won, lost or open, never two of them", () => {
     await clay([WON, LOST, DEMO, { value: "Legal", count: 5, won: 5, closed: 5 }]);
     yes();
     expect(values()).toMatchObject({ closed_won: ["Closed Won", "Legal"], open_deal: ["Demo"] });
+  });
+
+  describe("a stage that moved since a person approved it is asked about", () => {
+    test("from lost to won", async () => {
+      await clay([WON, LOST, DEMO, { value: "Paused", count: 6, closed: 6 }]);
+      yes();
+      expect(values().closed_lost).toEqual(["Closed Lost", "Paused"]);
+      await clay([WON, LOST, DEMO, { value: "Paused", count: 6, won: 6, closed: 6 }]);
+      expect((await refreshSheet(t.f, "acme")).changes!.map((c) => c.key)).toEqual(["fields.closed_lost"]);
+      expect(fact("fields.closed_lost")!.ask!.question).toBe('Every deal at "Paused" (6) has been won since a person approved that stage as lost. Does it count as closed-won now?');
+      yes("closed_lost=2");
+      expect(values().closed_lost).toEqual(["Closed Lost", "Paused"]);
+      expect((await refreshSheet(t.f, "acme")).changes).toEqual([]);
+    });
+    test("from open to closed, beside one that was won: each is asked once", async () => {
+      const [legal, trial] = [{ value: "Legal", count: 5 }, { value: "Trial", count: 4 }];
+      await clay([WON, LOST, DEMO, legal, trial]);
+      yes();
+      await clay([WON, LOST, DEMO, { ...legal, won: 5, closed: 5 }, { ...trial, closed: 4 }]);
+      expect(fact("fields.open_deal")!.ask!.question).toContain('"Legal" (5) has been won');
+      yes();
+      expect(values()).toMatchObject({ closed_won: ["Closed Won", "Legal"], open_deal: ["Demo", "Trial"] });
+      expect(fact("fields.open_deal")!.ask).toMatchObject({ question: 'Every deal at "Trial" (4) has been closed since a person approved that stage as open. Does it count as closed now, and how did it end?', options: ["As closed-lost", "As neither won nor lost", "As closed-won", "Still as open"] });
+      yes("open_deal=2");
+      expect(values()).toMatchObject({ open_deal: ["Demo"], closed_unclear: ["Trial"] });
+      expect((await refreshSheet(t.f, "acme")).changes).toEqual([]);
+    });
+  });
+
+  describe("a CRM without a closed flag", () => {
+    const STAGES = [WON, { value: "Signed", count: 9 }, { value: "Discovery", count: 30 }, { value: "Demo", count: 20 }, { value: "Proposal", count: 15 }];
+    beforeEach(() => clay(STAGES, { noClosed: true }));
+    const said = (o: ReturnType<typeof yes>) => (o.kind === "approved" ? o.same : null);
+    test("an answer that names some of the unclear stages, or none, leaves the others unclear and says so", async () => {
+      for (const answer of ["none", "Signed"]) {
+        expect(said(yes(`closed_unclear=${answer}`))).toEqual(["fields.closed_unclear"]);
+        expect(values()).toEqual({ closed_won: ["Closed Won"], closed_unclear: ["Signed", "Discovery", "Demo", "Proposal"] });
+      }
+      const { lines } = await approve(t.f, "acme", { expect: sheet().hash, corrections: ["closed_unclear=none"], width: 80 });
+      expect(lines.join(" ").replace(/\s+/g, " ")).toContain('No change: fields.closed_unclear still says: Nothing says for every deal at "Signed", "Discovery", "Demo" and "Proposal" whether it is open, won or lost');
+    });
+    test("saying what won means first still leaves a way to count the rest as open", () => {
+      yes("closed_won=Closed Won, Signed");
+      expect(values()).toEqual({ closed_won: ["Closed Won", "Signed"], closed_unclear: ["Discovery", "Demo", "Proposal"] });
+      expect(fact("fields.open_deal")).toMatchObject({ state: "gap", evidence: 'no stage is known to be open: see "Discovery", "Demo" or "Proposal". To count all of them so, correct fields.closed_unclear to "As open"' });
+      yes("closed_unclear=As open");
+      expect(values()).toEqual({ closed_won: ["Closed Won", "Signed"], open_deal: ["Discovery", "Demo", "Proposal"] });
+      expect(fact("fields.open_deal")!.state).toBe("confirmed");
+    });
+    test("so does naming the open ones", () => {
+      yes("closed_won=Closed Won, Signed");
+      yes("open_deal=Discovery, Demo");
+      expect(values()).toEqual({ closed_won: ["Closed Won", "Signed"], open_deal: ["Discovery", "Demo"], closed_unclear: ["Proposal"] });
+    });
+    test("both answers in one yes work, in either order", () => {
+      for (const both of [["closed_won=Closed Won, Signed", "closed_unclear=4"], ["closed_unclear=As open", "closed_won=Closed Won, Signed"]]) {
+        const o = previewSheet(t.f, "acme", { expect: sheet().hash, corrections: both });
+        expect(o.kind === "approved" && o.corrected.concat(o.moved).map((c) => c.after)).toEqual(expect.arrayContaining(['Closed-won means the deal field "Stage" is "Closed Won" or "Signed".', 'An open deal means the deal field "Stage" is "Discovery", "Demo" or "Proposal".']));
+      }
+    });
+    test("then the new stages are asked about, and the open ones aren't again", async () => {
+      yes("closed_unclear=4");
+      expect(values().open_deal).toEqual(["Signed", "Discovery", "Demo", "Proposal"]);
+      await clay([...STAGES, { value: "Partner", count: 9, won: 4 }], { noClosed: true });
+      expect(fact("fields.closed_unclear")!.ask!.question).toContain('"Partner" (9 deals, closed or not wasn\'t counted, 4 marked won)');
+      expect(fact("fields.closed_unclear")!.ask!.question).not.toContain("Demo");
+    });
   });
 
   test("a stage named as won is no longer asked about", async () => {
