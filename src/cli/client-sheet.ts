@@ -41,12 +41,12 @@ const standing = (x: SheetFact) => (x.state === "gap" ? "gap" : x.state === "con
 
 /**
  * Every line is whole: a yes never covers words that weren't shown. A known one goes without its key and evidence, unless
- * the page leaves something of it out. `all` shows every fact like a guess, with the rest of any list it shortens.
+ * the page leaves something of it out or something gw counted speaks against it. `all` shows every fact like a guess, with the rest of any list it shortens.
  */
 function factLines(x: SheetFact & { full: string }, width: number, read: string, all: boolean): string[] {
   const label = standing(x).padEnd(7);
   const [first, ...rest] = wrap(oneLine(x.says), width, " ".repeat(9));
-  if (standing(x) === "known" && !all && !x.words) return [`  ${dim(label)}${first!.slice(9)}`, ...rest];
+  if (standing(x) === "known" && !all && !x.words) return [`  ${dim(label)}${first!.slice(9)}`, ...rest, ...(x.against ? wrap(`${x.full}; ${x.against}`, width, " ".repeat(9)).map((l) => yellow(l)) : [])];
   const since = x.asOf && day(x.asOf) !== read ? `as of ${day(x.asOf)}` : "";
   return [
     `  ${standing(x) === "known" ? dim(label) : yellow(label)}${first!.slice(9)}`,
@@ -250,9 +250,15 @@ export async function approve(f: Factory, client: string, a: { expect: string; c
   return { outcome, lines, next: again(sheet.hash) };
 }
 
+/** What setup says when it goes on without showing the page: that nobody approved it, or null when there is nothing to say. */
+export function unapprovedLine(f: Factory, client: string): string | null {
+  const sheet = buildSheet(f, client);
+  return sheet.approved?.current || nothingKnown(sheet) ? null : `${client}'s sheet ${sheet.approved ? "reads differently since it was approved" : "isn't approved yet"}: gw client sheet ${client}`;
+}
+
 /**
  * Setup's one step for the sheet (`gw start`, the Herdr form): show the page, take corrections as they are typed, and
- * approve on Enter. False when the person stops; their corrections are then in the command it logs.
+ * approve on Enter. False when the person stops; their corrections are then in the command it logs, on Ctrl-C too.
  */
 export async function reviewSheet(f: Factory, client: string, ask: (q: string) => Promise<string | null>, log: (line: string) => void, parts?: readonly ClientPart[]): Promise<boolean> {
   let sheet = await showSheet(f, client, { parts });
@@ -298,45 +304,56 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
     if (o.kind === "approved") say([`On Enter this will be saved${o.same.length ? ` (no change to ${o.same.join(", ")})` : ""}:`, ...changeLines([...o.corrected, ...o.moved], width), ...o.same.flatMap((key) => wrap(sameSays(o.sheet, key), width))]);
     if (o.kind === "reread") say([...wrap(`On Enter ${o.saved.join(", ")} will be saved and ${client} read again with it, before anything else is approved.`, width), ...(o.kept.length ? wrap(`Waiting for that: ${o.kept.join(", ")}`, width) : [])]);
   };
-  for (;;) {
-    const typed = (await ask(waiting.length ? `Press Enter to try ${waiting.length === 1 ? "it" : "them"} again, type drop to leave ${waiting.length === 1 ? "it" : "them"} out, or fix a line › ` : `Press Enter to approve${corrections.length ? ` with ${count(corrections.length, "correction")}` : ""}, or fix a line (<line>=<what is right>) › `))?.trim();
-    if (typed === undefined || /^(?:n|no|stop|q|quit)$/i.test(typed)) {
-      if (corrections.length + waiting.length) log(nextCommand(approveCommand(client, sheet.hash, [...corrections, ...waiting])));
-      return false;
-    }
-    if (waiting.length && /^drop$/i.test(typed)) {
-      say(wrap(`Left out: ${waiting.map((x) => oneLine(x)).join(", ")}`, width));
-      waiting = [];
+  // Ctrl-C ends gw (tty.ts) without coming back here. Where nobody else listens for it, it wouldn't get as far as `exit`.
+  const again = () => { if (corrections.length + waiting.length) log(nextCommand(approveCommand(client, sheet.hash, [...corrections, ...waiting]))); };
+  const stopped = () => process.exit(130);
+  const listens = process.listenerCount("SIGINT") === 0;
+  process.on("exit", again);
+  if (listens) process.on("SIGINT", stopped);
+  try {
+    for (;;) {
+      const typed = (await ask(waiting.length ? `Press Enter to try ${waiting.length === 1 ? "it" : "them"} again, type drop to leave ${waiting.length === 1 ? "it" : "them"} out, or fix a line › ` : `Press Enter to approve${corrections.length ? ` with ${count(corrections.length, "correction")}` : ""}, or fix a line (<line>=<what is right>) › `))?.trim();
+      if (typed === undefined || /^(?:n|no|stop|q|quit)$/i.test(typed)) {
+        again();
+        return false;
+      }
+      if (waiting.length && /^drop$/i.test(typed)) {
+        say(wrap(`Left out: ${waiting.map((x) => oneLine(x)).join(", ")}`, width));
+        waiting = [];
+        showSaved();
+        continue;
+      }
+      if (typed && !/^(?:y|yes|ok)$/i.test(typed)) {
+        keepGood([...corrections, ...waiting, typed]);
+        showSaved();
+        continue;
+      }
+      if (waiting.length) {
+        keepGood([...corrections, ...waiting]);
+        showSaved();
+        continue;
+      }
+      if (refused) {
+        refused = false;
+        say(wrap("What you typed last wasn't taken, so the page has nothing of it. Press Enter again to approve it as it is, or type the line again.", width).map((l) => yellow(l)));
+        continue;
+      }
+      try {
+        const { outcome, lines } = await approve(f, client, { expect: sheet.hash, corrections, parts, width });
+        say(lines);
+        if (outcome.kind === "approved") return true;
+        sheet = outcome.sheet;
+        keepGood(outcome.kind === "reread" ? outcome.kept : corrections);
+      } catch (e) {
+        // Taken a moment ago and refused now: keep what still can be, and show it before asking for the yes again.
+        log(yellow(`  ${(e as Error).message}`));
+        if (!corrections.length) return false;
+        keepGood(corrections);
+      }
       showSaved();
-      continue;
     }
-    if (typed && !/^(?:y|yes|ok)$/i.test(typed)) {
-      keepGood([...corrections, ...waiting, typed]);
-      showSaved();
-      continue;
-    }
-    if (waiting.length) {
-      keepGood([...corrections, ...waiting]);
-      showSaved();
-      continue;
-    }
-    if (refused) {
-      refused = false;
-      say(wrap("What you typed last wasn't taken, so the page has nothing of it. Press Enter again to approve it as it is, or type the line again.", width).map((l) => yellow(l)));
-      continue;
-    }
-    try {
-      const { outcome, lines } = await approve(f, client, { expect: sheet.hash, corrections, parts, width });
-      say(lines);
-      if (outcome.kind === "approved") return true;
-      sheet = outcome.sheet;
-      keepGood(outcome.kind === "reread" ? outcome.kept : corrections);
-    } catch (e) {
-      // Taken a moment ago and refused now: keep what still can be, and show it before asking for the yes again.
-      log(yellow(`  ${(e as Error).message}`));
-      if (!corrections.length) return false;
-      keepGood(corrections);
-    }
-    showSaved();
+  } finally {
+    process.off("exit", again);
+    if (listens) process.off("SIGINT", stopped);
   }
 }

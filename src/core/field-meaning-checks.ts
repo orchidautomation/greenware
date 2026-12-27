@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BLANK, type Condition, conjuncts, type Cut, entityOf, existsIn, type Field, type Held, isField, type Outcome, outcome, readCut, type Scope, scopes, type Test, tests, testsThrough } from "./cut-query.ts";
+import { BLANK, type Condition, conjuncts, type Cut, entityOf, existsIn, type Field, type Held, isField, type Outcome, outcome, readCut, type Scope, scopes, shared, type Test, tests, testsThrough } from "./cut-query.ts";
 import { type DealField, labelIn, type Mapped, type Meaning, MEANING_KINDS, MEANINGS_FILE, type Meanings, MeaningsSnapshot, type SeenValue, STAGE_KINDS, suspect, yesOrNo } from "./field-meanings.ts";
 import type { QuestionsFile } from "./schemas.ts";
 import { clayText, ruleShown } from "./client-text.ts";
@@ -129,6 +129,8 @@ interface Finding {
   places: string[];
   text: string;
   short?: string;
+  /** It goes on from the first line about the same cut and field: Gate A has it after every first line. */
+  more?: boolean;
   /** The field it cuts by is blank on most records: said once for all of a play's cuts. */
   blank?: string;
 }
@@ -387,7 +389,7 @@ function judge(g: Group, cut: Written, client: Client): Finding[] {
     if (names(g, cut.text) || (isStage(g) && ABOUT_DEALS.test(cut.text))) add(null, false, `has a query that isn't complete (\`${clipped(cut.text)}\`)${cantTell(g)}`);
     return out;
   }
-  const query = g.yesNo && parsed.where ? { ...parsed, where: asValues(g, parsed.where, parsed.entity) } : parsed;
+  const query = parsed.where ? { ...parsed, where: shared(g.yesNo ? asValues(g, parsed.where, parsed.entity) : parsed.where) } : parsed;
   const held = g.meanings.filter(([key]) => MEANING_KINDS.find((k) => k.key === key)?.held);
   const wrong = new Set<Condition>();
   for (const s of scopes(query)) {
@@ -401,7 +403,7 @@ function judge(g: Group, cut: Written, client: Client): Finding[] {
     if (!m!.truncated && all.length && !ask(g, own, null, {}).t && all.every((v) => !seenIn(m!, v) && !g.meanings.some(([, x]) => x.values.includes(v)))) wrong.add(s.of);
   }
   const { lines, blank } = linesFor(g, cut, query, client, wrong, g.yesNo ? parsed : undefined);
-  for (const line of lines) add(null, false, line);
+  for (const [i, text] of lines.entries()) out.push({ key: null, certain: false, places: [cut.where], text, ...(i ? { more: true } : {}) });
   if (blank) out.push({ key: null, certain: false, places: [cut.where], text: "", blank });
   return out;
 }
@@ -484,8 +486,10 @@ function shorter(view: View, { whole, of }: Read): Read {
   const about = (c: Condition): boolean => (c.kind === "and" || c.kind === "or" ? c.of.some(about) : c.kind === "not" ? about(c.of) : c.kind === "exists" ? holdsIt(c, of) : view.tests.some((x) => x.test === c));
   let count = 0;
   let body = of;
+  const done = new Map<Condition, Condition>();
   const walk = (c: Condition): Condition => {
-    const made = make(c);
+    const made = done.get(c) ?? make(c);
+    done.set(c, made);
     if (c === of) body = made;
     return made;
   };
@@ -507,12 +511,19 @@ function reader(g: Group, view: View, suppresses: boolean, cut: Read, again = fa
   const own = new Set<Condition>(tests(cut.of).map((x) => x.test));
   // Two that read alike are one condition, except for whose field it is and for what is inside an `exists`, which the name doesn't say.
   const ids = new Map<Condition, string>();
+  const called = new Map<string, string>();
+  const name = (c: Other, apart: number | string) => {
+    // `industry is not null` and `industry is null` are one condition, called what the query has first.
+    const id = `${nameOf({ ...c, said: undefined } as Other)}\u0000${apart}`;
+    ids.set(c, id);
+    if (!called.has(id)) called.set(id, nameOf(c));
+  };
   const collect = (c: Condition, deep: number): void => {
     if (c.kind === "and" || c.kind === "or") for (const x of c.of) collect(x, deep);
     else if (c.kind === "not") collect(c.of, deep);
     else if (c.kind === "exists" && holdsIt(c, cut.of)) collect(c.of!, deep + 1);
-    else if (c.kind === "exists") ids.set(c, `${nameOf(c)}\u0000${ids.size}`);
-    else if (!own.has(c) || !isField(c.kind === "unsure" ? "" : c.path, view.entity, g.field)) ids.set(c, `${nameOf(c)}\u0000of ${deep}`);
+    else if (c.kind === "exists") { if (!ids.has(c)) name(c, ids.size); }
+    else if (!own.has(c) || !isField(c.kind === "unsure" ? "" : c.path, view.entity, g.field)) name(c, `of ${deep}`);
   };
   collect(cut.whole, 0);
   const others = [...new Set(ids.values())];
@@ -529,7 +540,7 @@ function reader(g: Group, view: View, suppresses: boolean, cut: Read, again = fa
     return is === undefined ? way.has(id) : c.kind === "flag" ? is === c.on : is === null;
   };
   return {
-    others: others.map((x) => x.replace(/\u0000.*$/, "")),
+    others: others.map((x) => called.get(x)!),
     ways,
     lets: (value, way, state = {}) => holds(cut.whole, value, way, state) !== suppresses,
     can: (value) => { const all = ways.map((way) => holds(cut.of, value, way, {})); return { t: all.includes(true), f: all.includes(false) }; },
@@ -595,8 +606,13 @@ function slips(g: Group, view: View, read: Reader, part: readonly string[]): { p
   };
   const unsaid = now.seen.filter((v) => v.count > 0 && !settled(v.value) && !said.has(v.value) && (byValue || v.closed !== "none") && gets(v.value, states(v)));
   const long = unsaid.length > LISTED;
-  const how = (v: SeenValue) => `"${v.value}" (${n(v.count)}${long ? "" : ` ${v.count === 1 ? one : many}`}${v.wonYes ? `, ${v.wonYes === v.count ? "all" : n(v.wonYes)} ${long ? "" : "marked "}won` : ""})`;
-  const [list, ...others] = few(g, unsaid, how, (v) => v.count, (v) => risky(g, v.value));
+  // Two or more with every deal marked won are said together, so "all marked won" is there once.
+  const allWon = unsaid.filter((v) => v.wonYes && v.wonYes === v.count);
+  const won = allWon.length > 1 ? allWon : [];
+  const how = (v: SeenValue) => `"${v.value}" (${n(v.count)}${long ? "" : ` ${v.count === 1 ? one : many}`}${v.wonYes && !won.includes(v) ? `, ${v.wonYes === v.count ? "all" : n(v.wonYes)} ${long ? "" : "marked "}won` : ""})`;
+  const wons = few(g, won, how, (v) => v.count, () => true);
+  const others = few(g, unsaid.filter((v) => !won.includes(v)), how, (v) => v.count, (v) => risky(g, v.value));
+  const kinds = `${unsaid.length} ${isStage(g) ? "stages nobody called won, lost or open" : "values nobody gave a meaning"}`;
   const other = gets(null, [{ won: false, closed: false }]);
   const total = now.seen.reduce((sum, v) => sum + v.count, 0) + now.blank + (now.leftOut ?? 0);
   const notIn = (g.yesNo ? !blankUnsure(g, view) : view.negated) ? [] : view.tests.filter((x) => x.negated && x.test.kind === "in" && !x.mark);
@@ -607,9 +623,9 @@ function slips(g: Group, view: View, read: Reader, part: readonly string[]): { p
     blocked.length ? `lets in ${many} a person approved as do not contact${whom ? ` (${whom})` : ""}` : "",
     ...more.map((x) => `lets in do-not-contact ${x}`),
     !unsaid.length ? "" : long
-      ? `lets in ${unsaid.length} ${isStage(g) ? "stages nobody called won, lost or open" : "values nobody gave a meaning"}: ${list}`
-      : `lets in ${[list, ...others].join(", ")}: nobody has said ${isStage(g) ? `whether ${unsaid.length === 1 ? "that is" : "those are"} won, lost or open` : `what ${unsaid.length === 1 ? "that value means" : "those values mean"}`}`,
-    ...(long ? others.map((x) => `lets in ${x}`) : []),
+      ? `lets in ${kinds}${wons.length ? `. ${won.length === unsaid.length ? "They are" : `${won.length} are`} all marked won: ${wons[0]}` : `: ${others[0]}`}`
+      : `lets in ${[wons.length ? `${wons.join(", ")}, all marked won` : "", others.join(", ")].filter(Boolean).join(", and ")}: nobody has said ${isStage(g) ? `whether ${unsaid.length === 1 ? "that is" : "those are"} won, lost or open` : `what ${unsaid.length === 1 ? "that value means" : "those values mean"}`}`,
+    ...(long ? [...wons.slice(1).map((x) => `more of those marked won: ${x}`), ...others.slice(wons.length ? 0 : 1).map((x) => `lets in ${x}`)] : []),
     byValue && other && now.truncated ? `lets in every value of "${g.name}" that gw didn't read, whatever it means` : "",
     byValue && other && now.leftOut ? `lets in ${n(now.leftOut)} ${now.leftOut === 1 ? one : many} whose "${g.name}" gw can't show` : "",
   ].filter(Boolean);
@@ -640,10 +656,14 @@ const VALUE = String.raw`(?:-?\d+(?:\.\d+)?|"[^"\\]*"|'[^'\\]*'|true|false|${DAY
 const PLAIN = new RegExp(String.raw`^([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:(?:<=|>=|<>|!=|<|>|=)\s*${VALUE}|(?:not\s+)?(?:contains|like|ilike)\s+${VALUE}|(?:not\s+)?between\s+${VALUE}\s+and\s+${VALUE})$`, "i");
 
 function written(x: Test): string {
+  if (x.said) return x.said;
   if (x.kind === "unsure") return x.text;
   if (x.kind === "in") return x.as ? x.as : x.values.length === 1 ? `${x.path} = "${x.values[0]}"` : `${x.path} in (${quoted(x.values)})`;
   return x.kind === "null" ? `${x.path} is null` : `${x.path} = ${x.on}`;
 }
+
+/** The same with a "not" where the query has one that the comparison itself doesn't say. */
+const asAsked = (x: Test, negated: boolean, words = Infinity) => `${x.kind !== "unsure" && negated !== !!x.said ? "not " : ""}${clipped(written(x), words)}`;
 
 type Touch =
   /** The field itself, compared with values or with nothing. */
@@ -793,6 +813,12 @@ function packed(parts: readonly string[], room: number): string[] {
 }
 /** The command that lists the rest, once in a line that shortens two lists. */
 const once = (line: string, command: string) => line.split(command).map((x, i, all) => x + (i === all.length - 2 ? command : "")).join("");
+/** What decides, as the start of a sentence: "`region = "EMEA"` decides", "2 conditions on its deals decide". */
+function deciders(all: readonly string[]): string {
+  const alike = [...new Set(all)].map((x) => { const times = all.filter((y) => y === x).length; return { times, text: times > 1 ? x.replace(/^a condition/, `${times} conditions`) : x }; });
+  const single = alike.length === 1 && alike[0]!.times === 1 && !alike[0]!.text.startsWith("its other");
+  return `${alike.slice(0, 2).map((x) => x.text).join(" and ")}${alike.length > 2 ? ` and ${alike.length - 2} more` : ""} ${single ? "decides" : "decide"}`;
+}
 /** Several things of one kind said together, as many sentences as it takes. */
 const together = (all: readonly string[], room: number, say: (list: string) => string): string[] => {
   const out: string[][] = [];
@@ -844,7 +870,7 @@ function linesFor(g: Group, from: Written, cut: Cut, client: Client, wrong: Read
       const by = [...(part.length ? deciding.map((x) => (x.startsWith("`") ? `\`${clipped(x.slice(1, -1), 8)}\`` : x)) : []), ...(most ? [most] : [])];
       if (!part.length) inPartOnly.add(s.of);
       const [first, ...others] = who(held);
-      past.push(`lets in ${first} in part: ${by.slice(0, 2).join(" and ")}${by.length > 2 ? ` and ${by.length - 2} more` : ""} ${by.length === 1 && by[0]!.startsWith("`") ? "decides" : "decide"} who${suppresses ? " is left out, and everyone else still gets in" : ""}`, ...others.map((x) => `lets in ${x} in part too`));
+      past.push(`lets in ${first} in part: ${deciders(by)} who${suppresses ? " is left out, and everyone else still gets in" : ""}`, ...others.map((x) => `lets in ${x} in part too`));
     }
     const more = slips(g, view, read, part);
     past.push(...more.past);
@@ -860,7 +886,7 @@ function linesFor(g: Group, from: Written, cut: Cut, client: Client, wrong: Read
   const unread = [...new Set(hits.flatMap((x) => (x.t.kind === "unread" ? [`\`${clipped(written(x.test))}\``] : [])))];
   const by = views.filter((x) => x.hits.some((y) => y.t.kind === "field"));
   const values = exact ? [] : [...new Set(by.filter((x) => !wrong.has(x.s.of) && !inPartOnly.has(x.s.of)).flatMap((x) => takes(g, x.view, x.read, suppresses, told)))];
-  const apart = existsIn(cut.where).filter((x) => x.entity === g.field.entityType).length;
+  const apart = new Set(existsIn(cut.where).filter((x) => x.entity === g.field.entityType)).size;
   /** What gets in, or is left out, isn't only what the values say: the conditions around them let others in too. */
   const mixed = ({ s, view, read }: (typeof by)[number]) => !!read && !wrong.has(s.of) && !inPartOnly.has(s.of) && [null, ...(g.yesNo ? ["true", "false"] : saidIn(view))].some((v) => read.can(v).t === (view.negated !== suppresses) && read.ways.some((way) => read.lets(v, way)));
   // Joined by an `or`, or inside a `not (…)`: what its other conditions say decides too.
@@ -876,12 +902,12 @@ function linesFor(g: Group, from: Written, cut: Cut, client: Client, wrong: Read
   ].filter(Boolean);
   if (!parts.length) return { lines: [], blank };
   const rest = loose ? ". Its other conditions decide too" : "";
-  const flags = all.flatMap(({ s }) => tests(s.of).filter((x) => hits.some((y) => y.test === x.test && y.t.kind === "flag")).map((x) => `\`${x.negated ? "not " : ""}${written(x.test)}\``));
+  const flags = all.flatMap(({ s }) => tests(s.of).filter((x) => hits.some((y) => y.test === x.test && y.t.kind === "flag")).map((x) => `\`${asAsked(x.test, x.negated)}\``));
   const used = [...(by.length ? [`"${g.name}"`] : []), ...new Set(flags)];
   const start = used.length ? `cuts by ${used.join(" and ")}: ` : "";
   const packs = packed(parts, WORDS - wordsIn(start));
   const shortest = packs.reduce((a, x, i) => (wordsIn(x) < wordsIn(packs[a]!) ? i : a), 0);
-  const lines = packs.map((x, i) => `${used.length && !i ? start + x : (used.length ? "also: " : "") + x.replace(/^it (?:also )?/i, "")}${i === shortest ? rest : ""}`).map((x) => once(x, `: \`${g.command}\``));
+  const lines = packs.map((x, i) => `${used.length && !i ? start + x : (used.length ? `also, by ${used[0]}: ` : "") + x.replace(/^it (?:also )?/i, "")}${i === shortest ? rest : ""}`).map((x) => once(x, `: \`${g.command}\``));
   return { lines, blank };
 }
 
@@ -903,6 +929,7 @@ function read(dir: string): { why: Map<string, string>; found: Finding[] } {
     if (!same) found.push(x);
     else {
       same.certain ||= x.certain;
+      if (!x.more) delete same.more;
       if (!same.places.includes(x.places[0]!)) same.places.push(x.places[0]!);
     }
   }
@@ -929,7 +956,7 @@ function read(dir: string): { why: Map<string, string>; found: Finding[] } {
 function comparesOn(text: string, { entityType, field }: Mapped): string[] {
   const cut = readCut(text);
   if (!cut) return new RegExp(`(?<![\\w-])(?:${escaped(field.id)}|${escaped(field.name)})(?![\\w-])`, "i").test(text) ? [`\`${clipped(text, 8)}\``] : [];
-  return cut.where ? testsThrough(cut.where, cut.entity).flatMap(({ test, entity, negated }) => (paths(test).some((p) => isField(p, entity, { entityType, id: field.id }) !== false) ? [`\`${negated && test.kind !== "unsure" ? "not " : ""}${clipped(written(test), 8)}\``] : [])) : [];
+  return cut.where ? testsThrough(cut.where, cut.entity).flatMap(({ test, entity, negated }) => (paths(test).some((p) => isField(p, entity, { entityType, id: field.id }) !== false) ? [`\`${asAsked(test, negated, 8)}\``] : [])) : [];
 }
 
 /** Check every cut of a plan, saved segment or search against the client's approved field meanings. Only what is certain is an error. */
@@ -978,11 +1005,14 @@ const strings = (x: unknown): string[] => (typeof x === "string" ? [x] : x && ty
 /** What the person at Gate A reads: where the play means something else on purpose, and what the check can't be sure of. */
 export function meaningLines(dir: string): string[] {
   const { why, found } = read(dir);
+  // An uncertain one is always shown; a certain one passed only because the play says why.
+  const lines = (more: boolean) => found.filter((x) => !!x.more === more && (!x.certain || why.has(x.key!))).map((x) => `${said({ ...x, text: x.short ?? x.text })}.`);
   return [
     ...[...why].map(([key, line]) => `This play means ${labelIn(key)} differently from the client's sheet: ${line}`),
-    // An uncertain one is always shown; a certain one passed only because the play says why.
-    ...found.filter((x) => !x.certain || why.has(x.key!)).map((x) => `${said({ ...x, text: x.short ?? x.text })}.`),
+    // The first line of everything there is to say, and only then what goes on from one of them.
+    ...lines(false),
     ...new Set(reusedLines(dir)),
+    ...lines(true),
   ];
 }
 

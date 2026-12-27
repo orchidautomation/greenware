@@ -32,6 +32,8 @@ export interface SheetFact {
    * client leaves out, or that a person has to act on.
    */
   detail?: boolean;
+  /** What gw counted that speaks against the line, as the evidence has it too. The page shows it whatever the line's standing. */
+  against?: string;
   /** The rest of a list the line shortens: every value a field holds, with its count. `--all` shows it, and the page's code covers it. */
   rest?: string;
   /**
@@ -83,6 +85,8 @@ export interface ClientPart {
    * approved on the old counts.
    */
   rereads?: readonly string[];
+  /** Whether what was read no longer covers what the client's files name (another field mapped since), so the page reads it again first. */
+  stale?(f: Factory, clientId: string): boolean;
   /** Standards this part writes itself (`icp.company.default`). The rules never adopt or show research's proposal for one. */
   standards?: readonly string[];
   /** The part checks what was approved itself: the page passes back the `hash` of the section it showed, as `corrections.expect`. */

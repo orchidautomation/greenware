@@ -642,6 +642,10 @@ export async function clientPopup(f: Factory, opts: { asker?: Asker; login?: (co
       const { reviewSheet } = await import("../cli/client-sheet.ts");
       console.log("");
       if (!(await reviewSheet(f, id, (q) => r.question(q), console.log))) console.log(dim(`Read it again and approve it later: gw client sheet ${id}`));
+    } else {
+      const { unapprovedLine } = await import("../cli/client-sheet.ts");
+      const line = unapprovedLine(f, id);
+      if (line) console.log(dim(line));
     }
     const ideas = recommendedIdeas(f, id);
     if (ideas.length) console.log(`\nRecommended first plays (prefix+i to start one):\n${ideas.map((x, n) => `  ${n + 1}. ${x}`).join("\n")}`);

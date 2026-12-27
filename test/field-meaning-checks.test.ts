@@ -242,7 +242,7 @@ describe("no cut by a settled field passes in silence unless it is one of the ex
     [none("is_won = true or amount > 9"), "Its other conditions decide too"],
     ...[deals("is_won = true"), deals("is_won"), deals("IS_WON = TRUE"), deals("is_won != false"), deals("is_won = false"), deals("not is_won"), deals("is_won != true"), none("is_won = true"), deals('stage = "Closed Won" or is_won = true'), none('stage = "Closed Won" or is_won = true'), 'count from companies where opportunities.exists(stage = "Closed Won") or opportunities.exists(is_won = true)', 'count from companies where not opportunities.exists(stage = "Closed Won") and not opportunities.exists(is_won = true)', "count from opportunities where is_won = true"].map((q): [string, string] => [q, "(counted 2026-12-01)"]),
     [deals("is_won is null"), "cuts by `is_won is null`"],
-    [deals("is_won is not null"), "cuts by `not is_won is null`"],
+    [deals("is_won is not null"), "cuts by `is_won is not null`"],
     [deals(`stage in (${WON}) and is_won = false`), "and `is_won = false`"],
     [deals('is_won = "true"'), "can't tell"],
     ["count from companies where opportunities.count(is_won = true) = 0", "can't tell"],
@@ -460,7 +460,7 @@ describe("who gets past a cut that keeps an approved meaning out", () => {
     const now = flagged(MEANINGS.closed_won!, (v) => (v === "Demo" ? [4, 6] : ["Closed Won", "Signed"].includes(v) ? [10, 0] : [0, 10]));
     expect(line(deals('is_won = true and deal_status = "x"'), { closed_won: { ...won, counted: { seen: now.seen, truncated: false, blank: 0, asOf: "2026-12-20" } } as Meaning }).split("\n")).toEqual([
       'prereqs.json "[GREENWARE] a" cuts by `is_won = true`: "Is Won" doesn\'t fit the client\'s closed-won deals (counted 2026-12-20): on for 4 of 10 "Demo" deals, changed since approval.',
-      'prereqs.json "[GREENWARE] a" also: uses "deal_status" (`deal_status = "x"`), which nobody compared with the approved values.',
+      'prereqs.json "[GREENWARE] a" also, by `is_won = true`: uses "deal_status" (`deal_status = "x"`), which nobody compared with the approved values.',
     ]);
   });
   test("a list a play leaves out says who it misses when it stops early or asks for more than the values", () => {
@@ -482,7 +482,7 @@ describe("who gets past a cut that keeps an approved meaning out", () => {
     expect(suppress(`${deals(WON)} and region = "EMEA"`)).toBe(says('`region = "EMEA"` decides'));
     expect(suppress(`count from people where account.opportunities.exists(${WON}) and title = "CEO"`)).toBe(says('`title = "CEO"` decides'));
     expect(suppress(`${deals(`${WON} and amount > 9`)} and region = "EMEA"`)).toBe(says('`amount > 9` and `region = "EMEA"` decide'));
-    expect(suppress(`${deals(WON)} and people.exists(title = "CEO")`)).toBe(says("a condition on its people decide"));
+    expect(suppress(`${deals(WON)} and people.exists(title = "CEO")`)).toBe(says("a condition on its people decides"));
     expect(suppress(`${deals("is_won = true")} and region = "EMEA"`, { closed_won: flag })).toContain(says('`region = "EMEA"` decides', "`is_won = true`"));
     // One that only adds to the list lets nobody past, and one that can never hold leaves it empty.
     expect(suppress(`${deals(WON)} or region = "EMEA"`)).toBe('prereqs.json "a" cuts by "Stage": keeps out "Closed Won", "Signed" only. Its other conditions decide too.');
@@ -505,6 +505,47 @@ describe("who gets past a cut that keeps an approved meaning out", () => {
     const all = line(people, { do_not_contact_value: again(MEANINGS.do_not_contact_value!, { value: "Newsletter", count: 900 }, ...many.map((value) => ({ value, count: 1 }))) });
     for (const v of many) expect(all).toContain(`"${v}"`);
     expect(all).toContain(" and 1 more, 900 people: `gw client sheet tmp --all`");
+  });
+  test("the first line of everything comes before any line that goes on from one", () => {
+    const partners = Array.from({ length: 64 }, (_, i) => ({ value: `Partner ${i}`, count: 100 - i, won: "all" as const, wonYes: 100 - i, wonNo: 0 }));
+    const won = again(flagged(MEANINGS.closed_won!, (v) => (["Closed Won", "Signed"].includes(v) ? [10, 0] : [0, 10])), ...partners);
+    given({ closed_won: won, do_not_contact_value: again(MEANINGS.do_not_contact_value!, { value: "GDPR erasure request", count: 3 }) });
+    writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ audiences: [{ name: "a", query: 'count from companies where not opportunities.exists(stage in ("Closed Won", "Signed"))' }, { name: "b", query: people }] }));
+    const lines = shown().split("\n");
+    expect(lines.length).toBeGreaterThan(10);
+    expect(lines[1]).toContain('"GDPR erasure request" (3 people)');
+    expect(lines.map((x) => / also, by "Stage": /.test(x))).toEqual(lines.map((_, i) => i > 1));
+    for (const { value } of partners) expect(shown()).toContain(`"${value}"`);
+    expect(shown().match(/all marked won/g)).toHaveLength(1);
+  });
+  test("a few stages that are all marked won say so once", () => {
+    const stage = (value: string, count: number, yes: number) => ({ value, count, won: yes === count ? "all" as const : yes ? "mixed" as const : "none" as const, wonYes: yes, wonNo: count - yes });
+    const base = flagged(MEANINGS.closed_won!, (v) => (["Closed Won", "Signed"].includes(v) ? [10, 0] : [0, 10]));
+    const said = (...more: ReturnType<typeof stage>[]) => line('count from companies where not opportunities.exists(stage in ("Closed Won", "Signed"))', { closed_won: { ...base, counted: { ...base, seen: [...base.seen.filter((x) => ["Closed Won", "Signed"].includes(x.value)), ...more] } } as Meaning });
+    expect(said(stage("Paid", 9, 9), stage("Partner", 4, 4), stage("Legal", 6, 2))).toContain('lets in "Paid" (9 deals), "Partner" (4 deals), all marked won, and "Legal" (6 deals, 2 marked won): nobody has said whether those are won, lost or open');
+    expect(said(stage("Paid", 9, 9), stage("Partner", 4, 4))).toContain('lets in "Paid" (9 deals), "Partner" (4 deals), all marked won: nobody has said');
+    expect(said(stage("Paid", 9, 9))).toContain('lets in "Paid" (9 deals, all marked won): nobody has said whether that is won');
+  });
+  test("the same exists written twice is one condition, and two others are counted", () => {
+    const WON = 'opportunities.exists(stage in ("Closed Won", "Signed"))';
+    const suppress = (where: string) => { given(MEANINGS); writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ audiences: [{ name: "a", role: "suppression", query: `count from companies where ${where}` }] })); return shown(); };
+    for (const twice of [`${WON} and ${WON}`, `${WON} or ${WON}`, `${WON} and opportunities.exists(stage in ("Signed", "Closed Won"))`]) {
+      expect(suppress(twice)).not.toContain("in part");
+      expect(suppress(twice)).toContain('keeps out "Closed Won", "Signed" only');
+      expect(suppress(twice)).not.toContain("separate conditions");
+    }
+    // About another record it is another condition, and so is one that asks for something else.
+    expect(suppress(`${WON} and people.exists(title = "CEO")`)).toContain("in part: a condition on its people decides who is left out");
+    expect(suppress(`${WON} and people.exists(title = "CEO") and people.exists(title = "CFO")`)).toContain("in part: 2 conditions on its people decide who is left out");
+    expect(suppress(`${WON} and opportunities.exists(amount > 9)`)).toContain("in part: a condition on its deals decides who is left out");
+    // Among many conditions too.
+    expect(suppress(`${WON} and ${WON} and ${Array.from({ length: 14 }, (_, i) => `size_${i} > ${i}`).join(" and ")}`)).toContain("in part: its other conditions decide who");
+  });
+  test("a condition is quoted as the query has it, with its not", () => {
+    const suppress = (where: string) => { given(MEANINGS); writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ audiences: [{ name: "a", role: "suppression", query: `count from companies where opportunities.exists(stage in ("Closed Won", "Signed")) and ${where}` }] })); return shown(); };
+    for (const one of ["industry is not null", 'industry != "Software"', 'industry not in ("Software", "Retail")', "industry is null"]) expect(suppress(one)).toContain(`in part: \`${one}\` decides who is left out`);
+    // Written both ways it is still one condition: the list is empty.
+    expect(suppress("industry is not null and industry is null")).toContain("keeps nobody out");
   });
   test("a refusal speaks of the client's customers in plain words", () => {
     const [refused] = cut('count from people where account.status = "Customer"');
@@ -535,9 +576,10 @@ describe("who gets past a cut that keeps an approved meaning out", () => {
     }
     expect(cut(none(WON), { closed_won: now })).toEqual([]);
 // Every stage marked won is named, however small, then the number of deals behind the rest and where they are listed.
-    expect(shown()).toContain('lets in 191 stages nobody called won, lost or open: "Stage 000" (400, all won), "Stage 003" (397, all won)');
-    for (const v of later.filter((x) => x.won === "all")) expect(shown()).toContain(`"${v.value}" (${v.count}, all won)`);
-    expect(shown()).toEndWith(' and 127 more, 38,503 deals: `gw client sheet tmp --all`.');
+    expect(shown()).toContain('lets in 191 stages nobody called won, lost or open. 64 are all marked won: "Stage 000" (400), "Stage 003" (397)');
+    for (const v of later.filter((x) => x.won === "all")) expect(shown()).toContain(`"${v.value}" (${v.count})`);
+    expect(shown().match(/all marked won/g)).toHaveLength(1);
+    expect(shown()).toEndWith(' and 122 more, 36,522 deals: `gw client sheet tmp --all`.');
   });
 
   test("the rule itself, on random cuts: whoever gets in because of a new value or one more condition, there is a line", () => {

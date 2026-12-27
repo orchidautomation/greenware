@@ -57,7 +57,6 @@ for (const means of ["true", "false"] as const) test(`1,000 random cuts by a yes
     const [blocked, fine] = [reached(means === "true"), reached(means !== "true")];
     const [part, whole] = [/lets in do-not-contact people in part/.test(text), /lets in people a person approved as do not contact/.test(text)];
     const is = [query, role, text];
-    if (process.env.DBG) process.stderr.write("");
     const nobody = /keeps nobody out/.test(text);
     if (nobody) expect([...is, blocked, fine]).toEqual([...is, all, all]);
     if (!text) expect([...is, blocked]).toEqual([...is, 0]);
@@ -95,7 +94,6 @@ test("1,500 random cuts with conditions beside the exists: what a line says is k
     const reached = (id: number) => worlds.map((companies) => { Object.assign(RECORDS, { companies }); return runQuery(query).ids.includes(id) === (role === "source"); });
     const [won, none] = [reached(102), reached(103)];
     const is = [query, role, text];
-    if (process.env.DBG) process.stderr.write("");
     const part = /lets in ("[^:]*?") in part/.exec(text)?.[1]?.includes('"Closed Won"') ?? false;
     const nobody = /keeps nobody out/.test(text);
     if (nobody) expect([...is, won.includes(false) || none.includes(false)]).toEqual([...is, false]);

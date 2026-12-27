@@ -66,6 +66,8 @@ const Meaning = z.object({
   flag: FieldRef.optional(),
   /** For a deal's stage: the CRM's own won and closed flags, which every count in `seen` was checked against. */
   marks: z.object({ won: FieldRef.optional(), closed: FieldRef.optional() }).optional(),
+  /** For a yes/no customer field: the companies with a closed-won deal, and on how many of them it is yes and no. */
+  won: z.object({ of: z.number().int().nonnegative(), yes: z.number().int().nonnegative(), no: z.number().int().nonnegative() }).optional(),
   asOf: z.string(),
 });
 export type Meaning = z.infer<typeof Meaning>;
@@ -105,7 +107,7 @@ const Reading = z.object({
   collectedAt: z.string(),
   meanings: z.record(z.string(), Meaning.extend({ problem: z.string().optional(), ask: Choice.optional() })),
   /** How many records a yes/no field is on for, by concept. */
-  on: z.record(z.string(), z.object({ on: z.number().int().nonnegative(), off: z.number().int().nonnegative().optional(), field: z.string().optional(), of: z.number().int().nonnegative(), wonButOff: z.number().int().nonnegative().optional() })).default({}),
+  on: z.record(z.string(), z.object({ on: z.number().int().nonnegative(), off: z.number().int().nonnegative().optional(), field: z.string().optional(), of: z.number().int().nonnegative() })).default({}),
   /** Fields the workspace has, so an approved meaning whose field is gone is noticed. Null for an entity that couldn't be read. */
   fields: z.record(z.string(), z.array(z.string()).nullable()).default({}),
   dealFields: z.array(DealField).optional(),
@@ -379,17 +381,17 @@ export async function collectFieldMeanings(f: Factory, client: ClientConfig): Pr
     const field = fields[entry.entityType]?.find((x) => x.id === entry.id);
     if (!field) continue;
     if (isFlag(field)) {
-      // A customer flag is worth what it agrees with: companies with a won deal that it leaves off are named.
-      const won = concept === "customer" && entry.entityType === "companies" ? meanings.closed_won : undefined;
-      const [yes, off, all, wonAll, wonOn] = await count([
+      // A customer flag is worth what it agrees with: it is compared with the companies that have a won deal.
+      const won = concept === "customer" && entry.entityType === "companies" ? (loadMeanings(f, client.id)?.closed_won ?? meanings.closed_won) : undefined;
+      const [yes, off, all, wonAll, wonYes, wonNo] = await count([
         `count from ${entry.entityType} where ${field.id} = true`,
         `count from ${entry.entityType} where ${field.id} = false`,
         `count from ${entry.entityType}`,
-        ...(won?.values.length ? ["", ` and ${field.id} = true`].map((and) => `count from companies where opportunities.exists(${won.field.id} in (${won.values.map((v) => JSON.stringify(v)).join(", ")}))${and}`) : []),
+        ...(won?.values.length ? ["", ` and ${field.id} = true`, ` and ${field.id} = false`].map((and) => `count from companies where opportunities.exists(${won.field.id} in (${won.values.map((v) => JSON.stringify(v)).join(", ")}))${and}`) : []),
       ]);
       // Which of the two carries the meaning isn't in the field's name ("OK to contact"), so the page says it for a person to turn round.
-      meanings[key] = { entityType: entry.entityType, field: { id: field.id, name: field.name }, yesNo: true, values: ["true"], seen: yes != null && off != null ? [{ value: "true", count: yes }, { value: "false", count: off }] : [], truncated: false, blank: yes != null && off != null && all != null ? Math.max(0, all - yes - off) : 0, asOf: collectedAt };
-      if (yes != null && all != null) on[concept] = { field: field.id, on: yes, of: all, ...(off != null ? { off } : {}), ...(wonAll != null && wonOn != null ? { wonButOff: Math.max(0, wonAll - wonOn) } : {}) };
+      meanings[key] = { entityType: entry.entityType, field: { id: field.id, name: field.name }, yesNo: true, values: ["true"], seen: yes != null && off != null ? [{ value: "true", count: yes }, { value: "false", count: off }] : [], truncated: false, blank: yes != null && off != null && all != null ? Math.max(0, all - yes - off) : 0, ...(wonAll != null && wonYes != null && wonNo != null ? { won: { of: wonAll, yes: wonYes, no: wonNo } } : {}), asOf: collectedAt };
+      if (yes != null && all != null) on[concept] = { field: field.id, on: yes, of: all, ...(off != null ? { off } : {}) };
     } else if (!/^(?:text|select|single_select|unknown)$/.test(field.dataType)) {
       // Its values aren't listed, so a person has to name the ones that count: `truncated` lets them, in double quotes.
       const none = meaning({ entityType: entry.entityType, field, seen: [], blank: 0, leftOut: 0, truncated: true }, []);
@@ -504,6 +506,49 @@ export const yesOrNo = (value: string): string => (value === "true" ? "yes" : va
 /** The meaning in the middle of a sentence. */
 export const labelIn = (key: string): string => kindOf(key).label.toLowerCase();
 
+const other = (value: string) => (value === "true" ? "false" : "true");
+/** Whether the counts say that the other answer of a yes/no field is the likelier one to carry the meaning. */
+function unlikely(key: string, m: Meaning): boolean {
+  const on = (value: string) => m.seen.find((v) => v.value === value)?.count ?? 0;
+  const [value = "true"] = m.values;
+  if (key === "do_not_contact_value") return on(value) > on(other(value));
+  return !!m.won && (m.won.of - (value === "true" ? m.won.yes : m.won.no)) * 2 > m.won.of;
+}
+
+/** Which of yes and no carries the meaning, asked where the counts speak against the way every field starts out. */
+function whichWay(key: string, m: Meaning): Choice | null {
+  if (!unlikely(key, m)) return null;
+  const [value = "true"] = m.values;
+  // A customer field that is blank for most customers is only badly kept: the answer more of them have is the likelier one.
+  const likelier = key === "do_not_contact_value" || (m.won && m.won.no > m.won.yes) === (value === "true") ? other(value) : value;
+  const order = [likelier, other(likelier)];
+  const why = m.won && key === "customer_value" ? `Of ${n(m.won.of)} ${m.won.of === 1 ? "company" : "companies"} with a closed-won deal, it is yes for ${n(m.won.yes)}, no for ${n(m.won.no)} and blank for ${n(Math.max(0, m.won.of - m.won.yes - m.won.no))}` : `It is ${meaningEvidence(m)}`;
+  return {
+    question: `In the ${ONE[m.entityType]} field "${m.field.name}", does yes or no mean ${labelIn(key)}? ${why}.`,
+    options: order.map((v) => `${v === "true" ? "Yes" : "No"} means ${labelIn(key)}`),
+    recommended: `${likelier === "true" ? "Yes" : "No"} means ${labelIn(key)}`,
+    values: order.map((v) => [v]),
+  };
+}
+
+/** How many of these a line names before it counts the rest. `--all` has them in the evidence. */
+const AGAINST = 5;
+/** What gw counted that speaks against what a line says, in the evidence's own words. It is on the page whoever approved the line. */
+function speaksAgainst(key: string, m: Meaning): string[] {
+  if (m.yesNo) {
+    const [value] = m.values;
+    if (key === "do_not_contact_value") return unlikely(key, m) ? [meaningEvidence(m)] : [];
+    const missed = m.won ? m.won.of - (value === "true" ? m.won.yes : m.won.no) : 0;
+    return missed > 0 ? [`${value === "true" ? "off" : "yes or blank"} for ${n(missed)} of ${n(m.won!.of)} companies with a closed-won deal`] : [];
+  }
+  if (key === "closed_won") return flagDiffers(m);
+  if (!STAGE_KINDS.includes(key)) return [];
+  return m.seen.filter((v) => m.values.includes(v.value) && v.count > 0).flatMap((v) => {
+    const is = [v.wonYes ? `${n(v.wonYes)} marked won` : "", key === "open_deal" && v.closedYes ? `${n(v.closedYes)} marked closed` : "", key === "closed_lost" && v.closedNo ? `${n(v.closedNo)} not marked closed` : ""].filter(Boolean);
+    return is.length ? [`of ${n(v.count)} "${v.value}" deals, ${is.join(" and ")}`] : [];
+  });
+}
+
 /** `others`: also list the field's other values. Once per field is enough for a page. */
 function meaningEvidence(m: Meaning, others = true): string {
   if (m.yesNo) {
@@ -558,6 +603,8 @@ function movedSince(key: string, was: Meaning, read: Meaning): { to: "won" | "cl
 
 /** A meaning as it was read, for a person's first yes. */
 function proposed(key: string, now: Meaning, others = true): Omit<Line, "key"> {
+  const which = now.yesNo ? whichWay(key, now) : null;
+  if (which) return { says: meaningSays(key, { ...now, values: which.values[0]! }), evidence: meaningEvidence(now, others), state: "proposed", asOf: now.asOf, base: { ...asRead(now), values: which.values[0]! }, ask: which };
   return { says: meaningSays(key, now), evidence: `${meaningEvidence(now, others)}${now.yesNo ? `; if ${yesOrNo(now.values[0]!) === "yes" ? "no" : "yes"} means it, correct this line to "${yesOrNo(now.values[0]!) === "yes" ? "no" : "yes"}"` : ""}`, state: "proposed", asOf: now.asOf, base: asRead(now), ...restOf(now) };
 }
 
@@ -572,7 +619,7 @@ function refreshed(key: string, was: Meaning, now: Reading, others: boolean): Om
   const read = Object.values(now.meanings).find((m) => m.entityType === was.entityType && m.field.id === was.field.id);
   if (read && !!read.yesNo !== !!was.yesNo) return { ...proposed(key, read), evidence: `"${was.field.name}" ${read.yesNo ? "holds yes or no now" : "no longer holds yes or no"}, so say again what it means; ${meaningEvidence(read)}` };
   if (read && was.yesNo) {
-    const current = read.seen.length ? { ...was, seen: read.seen, blank: read.blank, asOf: read.asOf } : was;
+    const current = read.seen.length ? { ...was, seen: read.seen, blank: read.blank, won: read.won, asOf: read.asOf } : was;
     return { says, evidence: meaningEvidence(current), state: "confirmed", asOf: current.asOf, base: current };
   }
   if (!read) return { says, evidence: meaningEvidence(was, others), state: "confirmed", asOf: was.asOf, base: was, ...restOf(was) };
@@ -682,7 +729,7 @@ function conceptFacts(source: Source): Line[] {
         {
           key,
           says: entrySays(key, e, own),
-          evidence: [isMapped(e) ? `${e.id}, ${e.dataType}` : e.none, seen ? `on for ${n(seen.on)} of ${n(seen.of)} ${isMapped(e) ? e.entityType : "records"}` : "", seen?.wonButOff ? `off for ${n(seen.wonButOff)} with a closed-won deal` : ""].filter(Boolean).join("; "),
+          evidence: [isMapped(e) ? `${e.id}, ${e.dataType}` : e.none, seen ? `on for ${n(seen.on)} of ${n(seen.of)} ${isMapped(e) ? e.entityType : "records"}` : ""].filter(Boolean).join("; "),
           state: approved[key] ? ("confirmed" as const) : ("proposed" as const),
           asOf: (seen ? reading?.collectedAt : e.at) ?? e.at ?? reading?.collectedAt ?? "",
         },
@@ -726,7 +773,31 @@ function fieldLines(source: Source): Line[] {
     }
     return [{ key, ...proposed(key, now, first(now)), ...(now.ask ? { ask: now.ask } : isPlain(key, now) ? { settled: true } : {}) }];
   });
-  return [...apart(lines), ...conceptFacts(source)];
+  return [...apart(lines).map((x) => withAgainst(x, approved[x.key])), ...conceptFacts(source)];
+}
+
+/** The line with every count that speaks against it, in its evidence and where a known line shows it. */
+function withAgainst(x: Line, was: Meaning | undefined): Line {
+  if (!x.base || x.state === "gap" || x.ask) return x;
+  // A value that came in since the approval and reads like the meaning.
+  const fresh = was && !x.base.yesNo && Object.hasOwn(MEANT_BY, x.key) ? x.base.seen.filter((v) => v.count > 0 && !x.base!.values.includes(v.value) && !was.seen.some((y) => y.value === v.value) && suspect(x.key, v.value)) : [];
+  const all = [...speaksAgainst(x.key, x.base), ...(fresh.length ? [`new since it was approved, and not counted: ${listed({ seen: fresh, truncated: false }, Infinity)}`] : [])];
+  if (!all.length) return x;
+  const extra = all.filter((y) => !x.evidence.includes(y));
+  const left = all.length - AGAINST;
+  return { ...x, evidence: [...extra, x.evidence].join("; "), against: `${all.slice(0, AGAINST).join("; ")}${left > 0 ? `; and ${left} more like it, in --all` : ""}` };
+}
+
+/** A field mapped since the last reading (gw client decide, or an edit by hand) hasn't been counted yet. */
+function staleFields(f: Factory, clientId: string): boolean {
+  const { reading, ...source } = readSource(f, clientId);
+  if (!reading) return false;
+  const map = conceptFields(source);
+  return Object.entries(MEANT_BY).some(([key, concept]) => {
+    const e = map[concept];
+    const read = reading.meanings[key];
+    return isMapped(e) && e.entityType !== "deals" && !!reading.fields[e.entityType]?.includes(e.id) && !(read?.field.id === e.id && read.entityType === e.entityType);
+  });
 }
 
 function fieldsSection(f: Factory, clientId: string): SheetSection | null {
@@ -898,4 +969,4 @@ function approvedMeanings(lines: readonly Line[], corrections: Record<string, st
   return { ...kept, ...said };
 }
 
-export const fieldsPart: ClientPart = { id: "fields", collect: collectFieldMeanings, section: fieldsSection, accept: acceptFields, rereads: REREADS };
+export const fieldsPart: ClientPart = { id: "fields", collect: collectFieldMeanings, section: fieldsSection, accept: acceptFields, rereads: REREADS, stale: staleFields };

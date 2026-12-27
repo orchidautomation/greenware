@@ -112,7 +112,7 @@ function wellRead(f: Factory, clientId: string, part: ClientPart): boolean {
   const last = loadNotes(f, clientId).read[part.id];
   if (!last || last.problems.length) return false;
   try {
-    return part.section(f, clientId) !== null;
+    return part.section(f, clientId) !== null && !part.stale?.(f, clientId);
   } catch {
     return false;
   }
@@ -151,7 +151,7 @@ export function buildSheet(f: Factory, clientId: string, parts: readonly ClientP
     try {
       section = part.section(f, clientId);
       // One line each: what a person reads is what is logged, and what a stage reads later.
-      if (section) section = reworded(section, { facts: section.facts.map((x) => ({ ...x, says: oneLine(x.says), evidence: oneLine(x.evidence), ...(x.rest ? { rest: oneLine(x.rest) } : {}) })) });
+      if (section) section = reworded(section, { facts: section.facts.map((x) => ({ ...x, says: oneLine(x.says), evidence: oneLine(x.evidence), ...(x.rest ? { rest: oneLine(x.rest) } : {}), ...(x.against ? { against: oneLine(x.against) } : {}) })) });
     } catch (e) {
       broken = oneLine((e as Error).message);
     }
