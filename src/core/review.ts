@@ -24,7 +24,7 @@ import { readLedger, signalEventRowIds } from "./ledger.ts";
 import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings, ruledOnFailure } from "./rulings.ts";
-import { profileDeparture } from "./icp.ts";
+import { profileLine } from "./icp.ts";
 import { underRuling } from "./blocked-build.ts";
 import { type DraftSteps, draftStepLines, draftSteps, staysOffLines } from "./gate-steps.ts";
 import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
@@ -425,8 +425,8 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
     const lead = nothingHandedOff(f, play).map(({ text }): ReviewLine => ({ text: visible(text), tone: "bad" }));
     const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
     const queries = queryLines(f, play);
-    const departs = profileDeparture(f, play);
-    return plainLines([...ledger, ...late, ...lead, ...replannedLines(play), ...named("A"), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
+    const profile = profileLine(f, play);
+    return plainLines([...ledger, ...late, ...lead, ...replannedLines(play), ...named("A"), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...queries.answered, ...(profile ? [{ text: profile.text, tone: profile.warn ? ("warn" as const) : undefined }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
   }
   const report = gateBReport(f, play, opened?.steps);
   const trusts = trustsListLine(f, play);

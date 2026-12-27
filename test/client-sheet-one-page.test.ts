@@ -345,10 +345,14 @@ describe("a stated profile gw can't make a filter from", () => {
   test("gives way to the profile a person words in the same yes", async () => {
     await live("few", null);
     expect(fact(`rules.${ICP_STANDARD}`)!.says).toContain(WORDS);
-    const first = await approve(t.f, "acme", { expect: sheet().hash, corrections: ["icp.size=50-1,000"], width: 80 });
+    // The client's words are a question, so a size alone doesn't answer it. The page has a line for each part of the answer.
+    await expect(approve(t.f, "acme", { expect: sheet().hash, corrections: ["icp.size=50-1,000"], width: 80 })).rejects.toThrow("Which are targets, and which never?");
+    expect(fact("icp.never")).toMatchObject({ state: "gap", says: expect.stringContaining("not settled") });
+    const words = ["icp.size=50-1,000", "icp.countries=any", "icp.industries=any", "icp.never=none"];
+    const first = await approve(t.f, "acme", { expect: sheet().hash, corrections: words, width: 80 });
     expect(first.outcome.kind).toBe("read");
     expect(standard()).toBeUndefined();
-    expect(yes(["icp.size=50-1,000"], /--expect (\w+)/.exec(first.next)![1]!).kind).toBe("approved");
+    expect(yes(words, /--expect (\w+)/.exec(first.next)![1]!).kind).toBe("approved");
     expect(approvedProfile(t.f, "acme")!.rule.size).toEqual({ min: 50, max: 1000 });
     expect(standard()).toBe(approvedProfile(t.f, "acme")!.sentence);
     expect(existsSync(file("standards.proposed.json"))).toBe(false);

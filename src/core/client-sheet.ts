@@ -576,7 +576,8 @@ export function saidStillThere(f: Factory, sheet: ClientSheet, typed: readonly s
     const yes = previewSheet(f, sheet.client, { parts: o.parts, vouched: o.vouched, expect: sheet.hash, corrections: typed });
     return yes.kind === "approved" ? yes.stillThere : yes.kind === "reread" ? [] : marked;
   } catch (e) {
-    if (!(e instanceof FactoryError)) throw e;
+    // A copy that a file nobody may read or a full disk stopped (EACCES, ENOSPC) is no reason to hold the page back either.
+    if (!(e instanceof FactoryError) && typeof (e as NodeJS.ErrnoException | null)?.code !== "string") throw e;
     return marked;
   }
 }

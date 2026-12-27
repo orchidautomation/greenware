@@ -4,13 +4,13 @@
  * saves every guess it covers, also one that was held at the yes before.
  */
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { approve, reviewSheet, sheetLines } from "../src/cli/client-sheet.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { type ClientPart, factsHash, type SheetFact } from "../src/core/client-facts.ts";
 import { clientParts } from "../src/core/client-parts.ts";
-import { type ClientSheet, buildSheet, recordShown, refreshSheet, withoutNumbers } from "../src/core/client-sheet.ts";
+import { type ClientSheet, buildSheet, previewSheet, recordShown, refreshSheet, withoutNumbers } from "../src/core/client-sheet.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { type FoundOwner, loadReps, readRep, saveReps } from "../src/core/reps.ts";
 import { sheetApprovals } from "../src/core/sheet-approvals.ts";
@@ -234,6 +234,22 @@ async function yesWith(how: typeof WAYS[number], parts: ClientPart[], correction
   return { beside, said: flat(log.slice(from)) };
 }
 const NOTHING = "there was nothing to approve again";
+
+test("a file of the client's that can't be copied: the page still gives its code, and names every rep it marks", () => {
+  found([owner(1, { name: "Pat Osei", email: "pat@acme.example", from: "Clay's users" }), owner(2, { name: "Kim Lee", email: "kim@acme.example", from: "Clay's users" })]);
+  const parts = repsOnly();
+  const locked = join(clientDir(t.f, "acme"), "notes-of-a-colleague.txt");
+  writeFileSync(locked, "a note");
+  chmodSync(locked, 0o000);
+  try {
+    expect(() => previewSheet(t.f, "acme", { parts, expect: buildSheet(t.f, "acme", parts).hash })).toThrow(/EACCES/);
+    const page = sheetLines(t.f, show(parts), 80, false, parts);
+    expect(announced(page).sort()).toEqual(["Kim Lee (own2)", "Pat Osei (own1)"]);
+    expect(flat(page)).toContain(`gw client approve acme --expect ${buildSheet(t.f, "acme", parts).hash}`);
+  } finally {
+    chmodSync(locked, 0o600);
+  }
+});
 
 for (const how of WAYS) {
   test(`${how}, a plain yes after a rep was held saves that rep, and the next one says there is nothing left`, async () => {

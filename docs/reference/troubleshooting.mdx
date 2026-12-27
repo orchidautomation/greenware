@@ -2842,17 +2842,39 @@ The sample play reuses a saved closed-won audience that only the seeded twin has
 
 Nothing is wrong. A correction is shown before it is saved. Copy the command under `To save exactly this`.
 
-### `gw client icp`: "gw couldn't tell what … rules in or out"
+### `gw client icp`: "Which of these are targets, and which never?"
 
-The quoted words name something gw can't match, or put a word it doesn't know beside a market ("Canada is a stretch", "HVAC and construction contractors in the US"). They may be a limit, so gw targets nothing in them, and marks nothing `(recommended)` or `(suggested)` until they are settled. They are kept in the rule for every play to read. Say what you mean: `gw client icp <id> --set countries="United States, Canada"`, or reword the conditions with `--set also="never Canada"`.
+Those lines are more than a bare list of markets and sizes: "We are based in Canada and sell to retail companies", "Canada is a stretch", "We avoid retail", `Canada: none`, a ❌. gw can't tell which of the markets are wanted, so it targets none of them, recommends nothing and refuses a plain yes (`These lines aren't settled: …`). Read the client's lines and answer with the command under the question, with `any` where there is no limit and `none` where nothing is ruled out:
 
-A line like `It also wins in Canada (45 of 75). If that isn't ruled out:` is a count, not advice. The command under it shows the profile with that market in it, and saves nothing yet.
+```bash
+gw client icp acme --set size=20-200 --set countries="United States" --set industries=Construction --set never="residential-only shops"
+```
+
+It saves nothing yet. It shows the profile that makes, and `Neither a target nor ruled out, though the client's lines name …` lists the markets your answer leaves out. To avoid the question next time, state the profile under plain headings (`## Target`, `## Never`) with one market or size in each bullet and no other words, then run `gw client icp <id> --refresh`.
+
+### `gw client icp`: "How the onboarding agent read the client's lines"
+
+Nothing is wrong. The research agent read lines gw can't be sure of. Each is shown whole, with what the agent made of it. Check that it is what the client means; your yes approves them all. If one is wrong, correct the part it sets with `--set`. `in words only` names what no play filters by, and `left out, and kept in words only` is a line with no target and no "never" in it.
+
+### `gw client icp`: "… is a target only because the agent read this line so"
+
+The line says more than gw can read, so the target rests on the agent alone. Read the whole line: does the client still want that market? "Canada was a push for us through 2024 and we have since handed it to a reseller" doesn't. If the target is right, your yes covers it. If not, correct the part: `gw client icp <id> --set countries="United States"`.
+
+### `gw client icp`: "No company in Clay has an industry by the name in …"
+
+The client wants an industry, a country or a size that no company in its Clay goes by, or that goes by another name there. gw never picks one that is only close. Give Clay's name for it (`gw client icp <id> --details` lists the ones its wins are in): `gw client icp <id> --set industries="Medical Practice"`, or `any`.
+
+### `gw client icp`: "The onboarding agent read the client's words again since this reading"
+
+`gw client research` ran after you last looked. Run `gw client icp <id> --refresh`, read the page again and approve that one.
+
+### `gw client research`: "The agent's reading of the customer profile isn't used"
+
+The agent's `icp-reading.json` can't be used, even after one more try: it quotes words that aren't in the profile word for word, or it isn't the JSON gw asked for. The line names the first problems. The rest of the research stands, and `gw client icp` asks you about the lines it can't read alone. When the quotes are right and a part doesn't hold (a "no" beside a target that the reading doesn't account for), research says `some of it is a question for you` and the page asks about those lines. Run `gw client research <id>` again for a new reading. `The customer profile wasn't read` gives its reason in the same line: a person approved the profile already, or it looks like it holds a password.
 
 ### `gw client icp`: "Not saved: nothing here can be approved as it stands"
 
-gw couldn't read which sizes, countries or industries the client means, or it shows options and recommends none. In the first case approving would quietly target all of them, so give each part the message names, or `any`: `gw client icp <id> --set countries="United States" --set industries=any`. In the second, copy the command of the option you want.
-
-A line that says gw doesn't know what "Tier 3" says is the same for a heading, a label or a table column. Rename it to something plain (`Target`, `Not a fit`) where the profile is stated, then `gw client icp <id> --refresh`.
+The client's lines aren't settled, gw found no such size, country or industry in Clay, or it shows options and recommends none. In the first two, approving would quietly target everything, so give each part the message names, or `any`: `gw client icp <id> --set countries="United States" --set industries=any`. In the third (`Choose one of the options`), copy the command of the option you want.
 
 ### `gw client icp`: "What was stated can't be kept as it is"
 
@@ -2866,9 +2888,22 @@ Your correction targets a country, industry or size that the client's own words 
 
 Someone changed the rule, the filter or the "how to apply it" text of the `icp.company.default` standard after a profile was approved. Plays follow the standard as it is now, without the approval behind it, and Gate A no longer compares them with a profile. Run `gw client icp <id>` and approve one again.
 
-### "Nobody can say whether this play departs from …'s approved customer profile"
+### "Not fully checked against the approved profile"
 
-The play's own copy of the approved profile, which the line names, is damaged. The client's profile is fine, and the rest of the Gate A review stands. A replan (`gw reject <client>/<play> --gate A --comment '…'`) writes the copy again.
+A line at Gate A, not a warning. gw couldn't tell for every source of the play whether it keeps to the client's approved customer profile, and the line says where to look and what is missing:
+
+- `look at audience "…" in plan.md yourself. gw can't see which sizes or countries it takes`: open that file, find the audience, and judge whether its companies fit the profile. Its filter or search doesn't limit those parts, or limits them in a way gw can't follow (a negation, a part match). Or gw has no filter for it: a CSV, a webhook, a table, a net-new search whose query isn't in its row, or a saved audience that `gw client refresh <id>` hasn't read.
+- `which only a trigger names`: a trigger runs on an audience that the plan's Audiences table doesn't list. Ask for the row: `gw reject <client>/<play> --gate A --comment '…'`.
+- `plan.md names no source in its Audiences table`: same remedy.
+- `prereqs.json can't be read` (or another file of the play): the file is damaged. Have the play replanned the same way.
+- `The play names no source to compare`: a function or routine takes whatever it is called with, so there is no filter to compare.
+- `this play was planned before the profile was last approved`: it was planned under another profile, or none. Have it replanned: `gw reject <client>/<play> --gate A --comment '…'`.
+- `this play's copy of it can't be read`: the play's own copy of the profile, which the line names, is damaged or from an older Greenware. A replan writes it again. If the line says to approve the profile again, do that first with `gw client icp <id>`.
+- `clients/<id>/icp.json can't be read`: the client's own file is damaged at the line it names. Fix that line, or restore the file from git.
+
+### "Not checked: …" in the line about the approved profile
+
+What gw compared with nothing, so it is yours to judge. A quoted condition, such as `"exclude Retail"`, is what the client said beyond size, country and industry limits: look for it in the plan's filters or steps. `what the profile rules out` stands there when the file with those conditions can't be read. `any companies the workflow finds itself` means the play adds, or may add, companies or people beyond the list it starts from: check that the plan filters them on the profile before it writes or contacts anyone.
 
 ### `gw client icp`: "Not saved: a play couldn't run this profile"
 
