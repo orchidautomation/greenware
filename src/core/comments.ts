@@ -33,7 +33,7 @@ const COMMENTS: Readonly<Record<string, readonly string[]>> = {
     "the next stage run also removes them",
     "installs the pinned Clay CLI",
     "installs the pinned Clay CLI, then run gw start again",
-    "adds the missing lines at the end and changes nothing else",
+    "adds the missing lines at the end, and takes private data out of older event logs",
     "takes the private data out of those event logs, then commit them",
     "finishes the Clay setup",
   ],
