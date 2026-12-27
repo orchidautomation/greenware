@@ -11,7 +11,7 @@ import { refuseInStage } from "./questions.ts";
 import { visible } from "./reasons.ts";
 import type { ClientConfig } from "./schemas.ts";
 import { withClientLock } from "./standards.ts";
-import { normalizeSuppressionEmail } from "./suppression.ts";
+import { readValue } from "./suppression.ts";
 
 /**
  * A client's sales reps (ORCHID-772): one list of who each CRM owner ID is, confirmed once by a person and used by every
@@ -375,7 +375,7 @@ export function readRep(ownerId: string, text: string): RepSaid {
   const emails = who.filter((p) => p.includes("@"));
   const names = who.filter((p) => !p.includes("@"));
   if (emails.length > 1 || names.length > 1) bad("that is more than one name or address");
-  const email = emails[0] ? normalizeSuppressionEmail(emails[0]) : null;
+  const email = emails[0] ? readValue("email", emails[0]) : null;
   if (emails[0] && !email) bad(`"${emails[0]}" isn't an email address`);
   const name = names[0] ?? null;
   const odd = name ? notNameLike(name) : null;
@@ -413,7 +413,7 @@ export function repAnswer(text: string): { name: string | null; email: boolean; 
       over = true;
     } else if (/^active$/i.test(p)) out.status = "active";
     else if (LEFT.test(p)) out.status = "left";
-    else if (/^\S+@\S+$/.test(p) && normalizeSuppressionEmail(p)) {
+    else if (/^\S+@\S+$/.test(p) && readValue("email", p)) {
       if (out.email) return null;
       out.email = true;
     } else if (!out.name && !out.email && NAME.test(p) && p.split(" ").length <= 5) {
@@ -614,7 +614,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
         const o = owners.get(ownerKey(id)) ?? { ownerId: id, won: 0, open: 0, says: [] };
         o[kind]++;
         const name = picked.name ? text(values[picked.name]) : "";
-        const email = picked.email ? normalizeSuppressionEmail(text(values[picked.email])) : null;
+        const email = picked.email ? readValue("email", text(values[picked.email])) : null;
         if (name || email) {
           const same = o.says.find((x) => flat(x.name) === flat(name) && (x.email ?? null) === email);
           const says = same ?? { ...(name ? { name } : {}), ...(email ? { email } : {}), won: 0, open: 0 };
@@ -651,7 +651,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
           // A bare number may be somebody else's in another tool. Salesforce's IDs are its own.
           return owners.has(id) && (id.startsWith("005") || !text(x?.source) || /hubspot|crm/i.test(text(x?.source))) ? [id] : [];
         }));
-        const email = normalizeSuppressionEmail(text(user.email));
+        const email = readValue("email", text(user.email));
         // Clay shows the address where a user has no name.
         const name = text(user.name).includes("@") ? "" : text(user.name);
         if (name || email) for (const id of hit) owners.get(id)!.says.push({ ...(name ? { name } : {}), ...(email ? { email } : {}), won: 0, open: 0, user: !status ? "unknown" : status === "active" ? "active" : "not active" });

@@ -12,7 +12,7 @@ import { acquireLease, newRunId, PlayBusyError } from "./lease.ts";
 import { pauseTarget, type PauseTarget } from "./live-plays.ts";
 import { type Caller, callersOf, clean, count, type FoundSchedule, otherStarts, pages, publishedVersion, reachedFrom, readMap, Reads, readSchedules, readStarts, reason, savedSchedule, scheduleOwners, startName, strings, type Touched, workflowUrl } from "./live-starts.ts";
 import { graphChanges, readLiveState, readSnapshotGraph, readTriggers, snapshotGraph, stateChanges } from "./live-state.ts";
-import { type Block, ListGuard, type WouldRun } from "./live-lists.ts";
+import { type Block, type ListCheck, ListGuard, listRisk, type Unchecked, type WouldRun } from "./live-lists.ts";
 import { loadPause, type LiveState, otherPauses, pausePath, type PauseRecord, type SavedSchedule, savePause, setPauseAside, type Start } from "./pause-record.ts";
 import { loadPlay, type PlayRef, refString } from "./play.ts";
 import { shellArg } from "./printable.ts";
@@ -397,6 +397,12 @@ export interface ResumePreview {
   blocked: Block[];
   /** What would run and whose lists nobody can check here: said, and a person is asked, `--yes` or not. */
   unchecked: string[];
+  /** What it means when one of those is old, and what to compare. */
+  risk?: string;
+  /** Not checked here either, and a person said yes to the same version and lists before: said, not asked. */
+  settled: string[];
+  /** What a yes to `unchecked` is about, for rememberYes. */
+  asks: Unchecked[];
   /** What stays stopped: runs and sequences Clay paused along with it. */
   stays: string[];
   /** Fingerprint of everything above, so a yes covers only what was shown. */
@@ -453,7 +459,7 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
   for (const x of wanted.filter((y) => y.kind === "schedule" && schedules.has(y.id))) changes.push(...scheduleChanges(record.schedules.find((y) => y.id === x.id), savedSchedule(schedules.get(x.id)!)));
 
   const map = await readMap(s);
-  const guard = new ListGuard(f, ref.client, map);
+  const guard = new ListGuard(f, ref.client, map, s.clay.read);
   const retired = loadPlay(f, ref).status === "retired" && map.whole && !map.live.some((w) => w.id === record.workflowId);
   // A pause whose record can't be used still holds what leads to its workflow; it says nothing about any other start.
   const others = otherPauses(f, ref).map((o) => {
@@ -497,7 +503,7 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
     }
   }
   // `paused` needs no word here: a start that leads to another paused play is in `left` or `held`, and this play is the one named.
-  const lists = run ? guard.check(run) : { blocked: [], unchecked: [] };
+  const lists: Omit<ListCheck, "paused"> = run ? guard.check(run) : { blocked: [], unchecked: [] };
   const blocked = !run ? [...held.values()] : [
     ...held.values(),
     ...lists.blocked,
@@ -512,7 +518,7 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
     }),
   ];
   const shown = sha256([canonical({ starts: starts.map((x) => x.id), left: left.map((x) => [x.start.id, x.why]), changes, blocked, unchecked: lists.unchecked, live: [...states.values()], schedules: wanted.flatMap((x) => (schedules.has(x.id) ? [savedSchedule(schedules.get(x.id)!)] : [])) })]);
-  return { ref: s.ref, record, ...clean({ starts, left, changes, blocked, unchecked: lists.unchecked.map((x) => x.why), stays }), shown };
+  return { ref: s.ref, record, ...clean({ starts, left, changes, blocked, unchecked: lists.unchecked.map((x) => x.why), settled: lists.settled ?? [], ...(lists.unchecked.length ? { risk: listRisk(f, ref.client, lists.unchecked) } : {}), stays }), asks: lists.unchecked, shown };
 }
 
 function versionChanges(s: Session, was: LiveState, now: LiveState): string[] {
