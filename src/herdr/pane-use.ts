@@ -106,6 +106,9 @@ function beforeCommand(line: string, command: string | RegExp): string | null {
   return null;
 }
 
+/** Whether `command` was typed in the shell at all, whatever the pane shows since. */
+export const wasTyped = (text: string, command: string | RegExp): boolean => written(text).some((l) => beforeCommand(l, command) !== null);
+
 /** A line with its numbers levelled: a prompt that shows the time or a count is the same prompt a minute later. */
 const still = (line: string) => line.replace(/\d+/g, "0");
 

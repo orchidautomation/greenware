@@ -8,7 +8,7 @@
 //   "version": "<x.y.z>" (what `--version` prints, as "herdr x.y.z"; without it, nothing),
 //   "serverVersion": "<x.y.z>" (the running server's version: `status server` prints it, and `plugin link` checks it; defaults to "version"),
 //   "minPluginVersion": "<x.y.z>" (with "version": `plugin link` refuses like real Herdr when version is older),
-//   "screens": {"<agent name, or *>": "ready" | "working" | "draft" | "suggested" | "shell" | "dashes" | "unstyled" | "tall" | "asking" | "trust" | "setup" | "other"} (what the agent's Claude shows: `agent explain`,
+//   "screens": {"<agent name, or *>": "ready" | "working" | "draft" | "suggested" | "shell" | "dashes" | "unstyled" | "unstyledDraft" | "pasted" | "stashed" | "tall" | "asking" | "trust" | "setup" | "other"} (what the agent's Claude shows: `agent explain`,
 //     its pane's text, and `agent prompt`'s refusal at a prompt; without it, ready),
 //   "restored": {"<pane id>": {"tab": "<tab id>", "label": "<title>"}} (panes a restarted Herdr brought back as plain shells),
 //   "shellPids": {"<pane id>": <pid>} (the shell `pane process-info` names), "paneTexts": {"<pane id>": "<its text>"}, "focus": "<pane id>" (where the person is),
@@ -56,6 +56,7 @@ const screen = (name: string | undefined): string => (name && (script.screens?.[
 // cursor, a person's text is plain. `herdr`: what Herdr's rule for the box previews; null where that rule doesn't match.
 const LINE = `\x1b[38;2;136;136;136m${"─".repeat(60)}\x1b[0m`;
 const inBox = (rows: string) => `● ok\n\n${LINE}\n${rows}\n${LINE}\n  \x1b[2m? for shortcuts\x1b[0m`;
+const noColor = (rows: string) => `● ok\n\n${"─".repeat(60)}\n${rows}\n${"─".repeat(60)}\n  ? for shortcuts`;
 const BOX: Record<string, { herdr: string | null; screen: string }> = {
   ready: { herdr: "❯\u00a0\n", screen: inBox("❯\u00a0\x1b[7m \x1b[0m") },
   working: { herdr: "❯\u00a0\n", screen: inBox("❯\u00a0\x1b[7m \x1b[0m") },
@@ -63,8 +64,12 @@ const BOX: Record<string, { herdr: string | null; screen: string }> = {
   suggested: { herdr: '❯\u00a0Try "fix the plan"\n', screen: inBox('❯\u00a0\x1b[0m\x1b[7mT\x1b[0m\x1b[2mry "fix the plan"\x1b[0m') },
   shell: { herdr: null, screen: inBox("\x1b[38;2;253;93;177m!\u00a0\x1b[0mls my notes\x1b[7m \x1b[0m") },
   dashes: { herdr: null, screen: inBox("❯\u00a0keep this\n  ───────────\n  -------\n  and this\x1b[7m \x1b[0m") },
-  // A terminal without styles; and a draft longer than the pane, whose top is out of it.
-  unstyled: { herdr: '❯\u00a0Try "fix the plan"\n', screen: inBox('❯\u00a0Try "fix the plan"').replace(/\x1b\[[\d;]*m/g, "") },
+  // With NO_COLOR, TERM=dumb or FORCE_COLOR=0 only the cursor is left: on a suggestion's first letter, behind a person's text.
+  unstyled: { herdr: '❯\u00a0Try "fix lint errors"\n', screen: noColor('❯\u00a0\x1b[0m\x1b[7mT\x1b[0mry "fix lint errors"') },
+  unstyledDraft: { herdr: "❯\u00a0only US accounts\n", screen: noColor("❯\u00a0only US accounts\x1b[0m\x1b[7m \x1b[0m") },
+  pasted: { herdr: "❯\u00a0see this: [Pasted text #1 +59 lines]\n", screen: inBox("❯\u00a0see this: [Pasted text #1 +59 lines]\x1b[7m \x1b[0m") },
+  stashed: { herdr: "❯\u00a0\n", screen: `${inBox("❯\u00a0\x1b[7m \x1b[0m")}${" ".repeat(20)}\x1b[2mdraft stashed\x1b[0m` },
+  // A draft longer than the pane, whose top is out of it.
   tall: { herdr: null, screen: `  row 1 of my draft\n  row 2\n${LINE}\n  ? for shortcuts` },
 };
 const SCREEN: Record<string, string> = {

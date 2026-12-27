@@ -74,6 +74,16 @@ function parseHerdrOutput(args: string[], stdout: string, stderr: string, status
   return json.result ?? ("id" in json ? {} : (json as Record<string, unknown>));
 }
 
+/** What `pane process-info` answered, or null when it doesn't say. */
+function processesIn(r: Record<string, unknown>): PaneProcesses | null {
+  const info = (r as { process_info?: { shell_pid?: number | null; foreground_processes?: Array<{ pid?: number; name?: string; argv0?: string; argv?: string[]; cmdline?: string }> } }).process_info;
+  if (!Array.isArray(info?.foreground_processes)) return null;
+  return {
+    shellPid: info.shell_pid ?? null,
+    foreground: info.foreground_processes.map((x) => ({ pid: x.pid ?? null, name: x.name ?? x.argv0 ?? "", argv: x.argv ?? (x.cmdline ? x.cmdline.split(/\s+/) : x.argv0 ? [x.argv0] : []) })),
+  };
+}
+
 export class Herdr {
   private lastSeq = 0;
   readonly bin: string;
@@ -259,18 +269,26 @@ export class Herdr {
    */
   paneProcesses(id: string): PaneProcesses | null {
     try {
-      const info = (this.call(["pane", "process-info", "--pane", id]) as {
-        process_info?: { shell_pid?: number | null; foreground_processes?: Array<{ pid?: number; name?: string; argv0?: string; argv?: string[]; cmdline?: string }> };
-      }).process_info;
-      if (!Array.isArray(info?.foreground_processes)) return null;
-      return {
-        shellPid: info.shell_pid ?? null,
-        foreground: info.foreground_processes.map((x) => ({ pid: x.pid ?? null, name: x.name ?? x.argv0 ?? "", argv: x.argv ?? (x.cmdline ? x.cmdline.split(/\s+/) : x.argv0 ? [x.argv0] : []) })),
-      };
+      return processesIn(this.call(["pane", "process-info", "--pane", id]));
     } catch (e) {
       if (e instanceof HerdrError) return null;
       throw e;
     }
+  }
+
+  /** `paneProcesses` over the socket, for asking again and again. */
+  async paneProcessesNow(id: string): Promise<PaneProcesses | null> {
+    try {
+      return processesIn(await this.ask("pane.process_info", { pane_id: id }, ["pane", "process-info", "--pane", id]));
+    } catch (e) {
+      if (e instanceof HerdrError) return null;
+      throw e;
+    }
+  }
+
+  /** The last lines of a pane, wrapped ones joined, over the socket. "" when they can't be read. */
+  async paneTail(id: string, lines: number): Promise<string> {
+    return this.readPane(id, { source: "recent-unwrapped", lines });
   }
 
   /** A workspace's panes (empty when Herdr can't list them). */
@@ -368,10 +386,10 @@ export class Herdr {
     }
   }
 
-  private async readPane(id: string, o: { source: "recent" | "detection"; lines?: number; ansi?: boolean }): Promise<string> {
+  private async readPane(id: string, o: { source: "recent" | "recent-unwrapped" | "detection"; lines?: number; ansi?: boolean }): Promise<string> {
     try {
       this.socket ??= this.socketPath();
-      const r = (await socketRequest(this.socket, "pane.read", { pane_id: id, source: o.source, format: o.ansi ? "ansi" : "text", ...(o.lines ? { lines: o.lines } : {}) })) as { read?: { text?: unknown } } | undefined;
+      const r = (await socketRequest(this.socket, "pane.read", { pane_id: id, source: o.source.replaceAll("-", "_"), format: o.ansi ? "ansi" : "text", ...(o.lines ? { lines: o.lines } : {}) })) as { read?: { text?: unknown } } | undefined;
       if (typeof r?.read?.text === "string") return r.read.text;
     } catch (e) {
       if (e instanceof SocketAnswerError) return "";

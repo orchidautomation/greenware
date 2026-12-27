@@ -352,13 +352,19 @@ export function sweepStageSettings(f: Pick<Factory, "root">): number {
 }
 
 /**
+ * Claude Code suggests what to type in its empty box, which in a terminal without color looks like the person's own text
+ * (ORCHID-781). Off for the agents gw starts, and only for them: settings given to one process beat what its shell exports.
+ */
+const NO_SUGGESTIONS = { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" };
+
+/**
  * Write the `--settings` file one agent loads: the user's sign-in settings, no user hooks, then `rest`. Owner-only,
  * since it may hold an API key; a file, never inline JSON, so no key shows on a command line. Its `env` empties the Slack
  * address for everything the agent runs, whatever the shell that started it had.
  */
 export function writeAgentSettings(path: string, rest: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): string {
   const auth = userAuthSettings(env);
-  writeAtomic(path, `${JSON.stringify({ ...auth, env: { ...(auth.env as Record<string, string> | undefined), [SLACK_ENV]: "" }, ...NO_USER_HOOKS, ...rest }, null, 2)}\n`, 0o600);
+  writeAtomic(path, `${JSON.stringify({ ...auth, env: { ...(auth.env as Record<string, string> | undefined), [SLACK_ENV]: "", ...NO_SUGGESTIONS }, ...NO_USER_HOOKS, ...rest }, null, 2)}\n`, 0o600);
   return path;
 }
 

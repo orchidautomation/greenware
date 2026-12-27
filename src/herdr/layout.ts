@@ -8,7 +8,7 @@ import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
 import type { PlayState, PlayStatus, StageId } from "../core/schemas.ts";
 import { z } from "zod";
-import { claudeLook } from "./claude-ready.ts";
+import { type ClaudeLook, claudeLook } from "./claude-ready.ts";
 import { Herdr, HerdrError } from "./cli.ts";
 import { maestroName, readMaestroRecord } from "./maestro-settings.ts";
 import { LOOK_WAIT_MS, LOOKS, onlyShell, type PaneUse, paneUse, settledUse } from "./pane-use.ts";
@@ -225,6 +225,9 @@ export function stagePaneTitle(state: "working" | "stopped", stage: StageId, att
 
 /** Looks at a finished stage's Claude for the words in its box. */
 const BOX_LOOKS = 4;
+/** Why closing a stage's Claude could lose words of the person's that gw can't read, or null. */
+const hiddenDraft = (x: ClaudeLook): "box not read" | "draft stashed" | null =>
+  x.stashed ? "draft stashed" : x.screen === "other" || x.screen === "asking" || (x.box && !x.box.whole) ? "box not read" : null;
 /** A title gw gives a stage's pane. */
 const STAGE_TITLE = /^(?:working|stopped) · /;
 
@@ -232,38 +235,44 @@ const STAGE_TITLE = /^(?:working|stopped) · /;
  * Close a stage's pane gw is done with (ORCHID-781), its agent with it, or leave it to the person who is using it: then it
  * is titled theirs and the play's activity says so. What it printed is in savePaneText's file either way.
  *
- * A finished stage's agent never stays, because its rules' file goes with the stage: words the person had typed to it and
- * not sent are kept, and the play's window shows them. A shell somebody typed in stays.
+ * An agent that is still there ends with its stage, and words the person had typed to it and not sent are kept: the play's
+ * window shows them. When gw can't read all of them (a paste, a draft taller than the pane, one put aside), nothing is
+ * closed: the pane is theirs, and its Claude keeps the rules it started with. A shell somebody typed in stays too.
  */
 export async function letGoOfStagePane(f: Factory, h: Herdr, ref: PlayRef, pane: string, agent: string | undefined, waitMs?: number): Promise<PaneUse> {
   if (h.paneTab(pane) === null) return "gone";
-  const live = agent !== undefined && h.agentGet(agent)?.pane_id === pane;
+  // Herdr may still name an agent whose process has ended.
+  const live = agent !== undefined && h.agentGet(agent)?.pane_id === pane && !onlyShell(h.paneProcesses(pane));
   const title = h.paneList(pane.split(":")[0]!).find((p) => p.pane_id === pane)?.label ?? "";
   // Herdr can give a closed pane's id to a new one, so gw's agent or gw's title has to be there. Any other pane isn't touched.
   if (!live && !STAGE_TITLE.test(title)) return "in_use";
+  const leaveOpen = (why?: string): PaneUse => {
+    titlePane(h, pane, title.replace(/^(?:working|stopped)(?= ·)/, "yours"));
+    appendEvent(f, ref, "note", { stagePane: "left open", pane, ...(why ? { why } : {}) });
+    return "in_use";
+  };
   if (live) {
-    let look = await claudeLook(h, agent, pane);
+    let look = await claudeLook(h, agent, pane, { stash: true });
     // A screen gw doesn't know is most often one being drawn.
-    for (let i = 1; look.screen === "other" && i < BOX_LOOKS; i++) {
+    for (let i = 1; hiddenDraft(look) && i < BOX_LOOKS; i++) {
       await Bun.sleep(Math.min(waitMs ?? LOOK_WAIT_MS, 300));
-      look = await claudeLook(h, agent, pane);
+      look = await claudeLook(h, agent, pane, { stash: true });
     }
-    if (look.box) {
-      const unsure = look.screen === "unclear" ? "Greenware can't tell whether you typed it or Claude suggested it" : null;
-      const about = [unsure, look.box.missing].filter(Boolean).join(". ");
-      saveUnsent(f, ref, agent, look.box.words, about);
-      appendEvent(f, ref, "note", { stagePane: "closed with unsent words", ...(about ? { about } : {}) });
-    } else if (look.screen === "other") appendEvent(f, ref, "note", { stagePane: "closed, box not read" });
-    h.paneClose(pane);
-    return "unused";
+    const why = hiddenDraft(look);
+    if (why) return leaveOpen(why);
+    if (look.screen === "draft") {
+      saveUnsent(f, ref, agent, look.box!.words);
+      appendEvent(f, ref, "note", { stagePane: "closed with unsent words" });
+    } else if (look.screen === "unclear") appendEvent(f, ref, "note", { stagePane: "closed, box unclear" });
+    // One that ended meanwhile left a shell, which the person may be using.
+    if (look.screen !== "gone") {
+      h.paneClose(pane);
+      return "unused";
+    }
   }
   const use = await settledUse(h, pane, { waitMs });
   if (use === "unused") h.paneClose(pane);
-  if (use === "in_use") {
-    titlePane(h, pane, title.replace(/^(?:working|stopped)(?= ·)/, "yours"));
-    appendEvent(f, ref, "note", { stagePane: "left open", pane });
-  }
-  return use;
+  return use === "in_use" ? leaveOpen() : use;
 }
 
 /**

@@ -124,9 +124,11 @@ export function activitySentence(e: { type: string; stage?: string | null; data:
     case "note":
       // The driver picked up an update (ORCHID-289) or waits to, or left something open for the person; every other note is bookkeeping.
       if (d.maestro === "left an old pane") return "Left an old maestro pane open: Greenware can't tell that nobody uses it. Close it when you're done with it";
+      if (d.why === "box not read") return "Left a finished stage's pane open: Greenware can't read all of what stands in Claude's box there, and it may be yours. Send it or copy it, then close the pane";
+      if (d.why === "draft stashed") return "Left a finished stage's pane open: a draft of yours is stashed there. Press Ctrl+S in it to get it back, then close the pane";
       if (d.stagePane === "left open") return "Left a stage's pane open: it's in use, so it's yours now. Close it when you're done with it";
-      if (d.stagePane === "closed with unsent words") return "Closed a finished stage's pane. You had typed something there and not sent it: it's kept for two weeks in .greenware/panes in the factory's folder" + (d.about ? `. ${String(d.about)}` : "");
-      if (d.stagePane === "closed, box not read") return "Closed a finished stage's pane. Greenware couldn't read Claude's box there, so if you had typed something and not sent it, it isn't kept";
+      if (d.stagePane === "closed with unsent words") return "Closed a finished stage's pane. You had typed something there and not sent it: it's kept for two weeks in .greenware/panes in the factory's folder";
+      if (d.stagePane === "closed, box unclear") return "Closed a finished stage's pane. Text stood in Claude's box there, and Greenware can't tell whether it was yours or Claude's suggestion. What the pane showed last is in .greenware/panes in the factory's folder";
       if (d.herdr === "left a tab open") return "Left this play's old tab open: it has a pane Greenware didn't make, or one in use";
       if (d.reload === "waiting") return reloadWaitsFor(String(d.file ?? "the file it names"));
       return typeof d.reload === "string" && d.reload !== "failed" ? `Picked up the updated Greenware (${d.reload})` : null;
@@ -248,9 +250,9 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   for (const l of nowLines(play, open.length, maestro, died)) now.push(...wrap(l, width, "  "));
   if (play.attention) now.push(`${c.yellow}${one(`! ${play.attention}`, "  ")}${c.reset}`);
   const step = humanNext(play, nextStep(f, play));
-  for (const { words, about, file } of unsentWords(f, play).slice(0, 1)) {
+  for (const { words, file } of unsentWords(f, play).slice(0, 1)) {
     const what = words === null ? "You had typed something to a stage's agent and not sent it when its pane closed. It looks like it holds a password or key, so it isn't shown here." : `You hadn't sent this to a stage's agent when its pane closed: "${truncate(oneLine(words), 300)}"`;
-    now.push(...wrap(`${what} It's kept in ${file}.${about ? ` ${about}.` : ""}`, width, "  "));
+    now.push(...wrap(`${what} It's kept in ${file}.`, width, "  "));
   }
   if (play.status === "done") {
     const made = deliverables(f, play);

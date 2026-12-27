@@ -41,11 +41,10 @@ export function savePaneText(f: Factory, ref: PlayRef, stage: StageId, attempt: 
   return join(dir, name);
 }
 
-/** Keep the words somebody had typed to a stage's agent and not sent. `agent` is its name, one per attempt; `about`, what isn't sure or missing. */
-export function saveUnsent(f: Factory, ref: PlayRef, agent: string, words: string, about = ""): void {
-  writeAtomic(join(paneTextDir(f, ref), `${agent}${UNSENT}`), `${words}\n${about ? `\n[Greenware: ${about}]\n` : ""}`, 0o600);
+/** Keep the words somebody had typed to a stage's agent and not sent. `agent` is its name, one per attempt. */
+export function saveUnsent(f: Factory, ref: PlayRef, agent: string, words: string): void {
+  writeAtomic(join(paneTextDir(f, ref), `${agent}${UNSENT}`), `${words}\n`, 0o600);
 }
-const ABOUT = /\n\n\[Greenware: (.*)\]$/;
 
 /** One unbroken word, wrapped or not, that mixes letters with digits or symbols: a password or key pasted by itself. */
 const couldBeKey = (words: string) => {
@@ -54,21 +53,20 @@ const couldBeKey = (words: string) => {
 };
 
 /** The words the person hadn't sent when a stage's pane closed, newest first, with the file each is in (from the factory's folder). Null for words that look like a password or key: only the file has them. */
-export function unsentWords(f: Factory, ref: PlayRef, now = Date.now()): { words: string | null; about: string | null; file: string }[] {
+export function unsentWords(f: Factory, ref: PlayRef, now = Date.now()): { words: string | null; file: string }[] {
   const dir = paneTextDir(f, ref);
   return names(dir)
     .filter((n) => n.endsWith(UNSENT))
     .flatMap((n) => {
       try {
         const at = statSync(join(dir, n)).mtimeMs;
-        const text = readFileSync(join(dir, n), "utf8").trim();
-        return now - at < SHOW_UNSENT_MS ? [{ at, words: text.replace(ABOUT, ""), about: ABOUT.exec(text)?.[1] ?? null, file: relative(f.root, join(dir, n)) }] : [];
+        return now - at < SHOW_UNSENT_MS ? [{ at, words: readFileSync(join(dir, n), "utf8").trim(), file: relative(f.root, join(dir, n)) }] : [];
       } catch {
         return [];
       }
     })
     .sort((a, b) => b.at - a.at)
-    .map(({ words, about, file }) => ({ words: findSecrets(words).length || couldBeKey(words) ? null : words, about, file }));
+    .map(({ words, file }) => ({ words: findSecrets(words).length || couldBeKey(words) ? null : words, file }));
 }
 
 /** The play is done with: nobody needs what its panes showed. The person's own words stay until the sweep, as they were told. */

@@ -1167,7 +1167,7 @@ The play moved on, and the maestro can't be told yet:
 
 - `answer the question in its pane on the left first`: it's asking your permission to run a command. Answer it.
 - `send or clear what you typed in its pane on the left first`: its box holds text you haven't sent.
-- `Greenware can't tell whether you typed what stands in its box on the left`: the terminal shows the box without styles, so Claude's own suggestion looks like your text. Send the maestro any message, and the news follows.
+- `Greenware can't tell whether you typed what stands in its box on the left`: the terminal has no color (`NO_COLOR`, `TERM=dumb`), so Claude's own suggestion looks like your text. Send the maestro any message, and the news follows.
 - `Greenware can't tell whether its pane on the left takes a message. Look at that pane.`: it shows something Greenware doesn't know, such as a menu. Close it, usually with `esc`.
 
 The message goes out by itself once the prompt is free, with where the play is at that moment. The viewer and `gw show <client>/<play>` are right all along, and you can answer or approve there without waiting.
@@ -1180,9 +1180,13 @@ Somebody closed the stage's pane, or Herdr did, while its agent was starting or 
 gw retry acme/lookalikes-01
 ```
 
+### "The stage waits for Claude Code to start in its pane"
+
+Claude Code has taken more than ten seconds to start. Look at the stage's pane: a slow machine needs only time, but it may also ask you something there. If its process ends, the play says so within a few seconds.
+
 ### "Claude Code ended in …'s pane before the stage finished"
 
-The Claude Code process in the stage's pane exited: somebody typed `/exit`, it crashed, or the machine killed it. The message names the file with what it showed last, such as `.greenware/panes/acme--lookalikes-01/research-1.txt`, in the factory's folder. Read that, then `gw retry <client>/<play>`.
+The Claude Code process in the stage's pane exited, while it worked or before it was up: somebody typed `/exit`, it crashed, or the machine killed it. The message names the file with what it showed last, such as `.greenware/panes/acme--lookalikes-01/research-1.txt`, in the factory's folder. Read that, then `gw retry <client>/<play>`.
 
 ### "Herdr saw no sign of Claude Code working on …'s instructions"
 
@@ -1200,15 +1204,17 @@ Greenware closes only the panes it made and that nobody uses. This one it couldn
 
 The stage finished while your words were still in its Claude's box. The agent ended with the stage, and your words were kept for two weeks: the play's viewer shows them for a day and names the file they're in. Words that look like a password or key, and a single word that mixes letters with digits or symbols, are only in the file. The stage never saw them. To change its result, say so when you reject the next gate.
 
-What follows the file's name says what isn't in it, or isn't sure:
+### "Left a finished stage's pane open: Greenware can't read all of what stands in Claude's box there"
 
-- `Claude Code showed only [Pasted text #1 +59 lines] in place of what was pasted, so that isn't here`: paste it again where you need it.
-- `Herdr showed only its first 240 characters, so the rest isn't here`: Greenware had only Herdr's short look at the box.
-- `Greenware can't tell whether you typed it or Claude suggested it`: the terminal showed the box without styles, and only the style tells Claude's suggestion from your text.
+You had typed or pasted something for a stage and not sent it, and the stage finished. Greenware closes such a pane only when it can keep your words. It can't when you pasted (the box shows only `[Pasted text #1 +59 lines]`), when your text is taller than the pane, or when a menu or question covers the box. The stage is finished and the play goes on. The pane is yours now, titled `yours · …`, and its Claude still has the stage's rules. Copy or send your text, then close the pane.
 
-### "Greenware couldn't read Claude's box there, so if you had typed something and not sent it, it isn't kept"
+### "Left a finished stage's pane open: a draft of yours is stashed there"
 
-A finished stage's pane closed and its Claude's box wasn't on the screen whole: a menu covered it, or your text was longer than the pane. Greenware keeps nothing then, because the rest of that screen may hold rows no other stage may see. If you had typed something for the stage, say it when you reject the next gate.
+You had put a draft aside with Ctrl+S, so the box looks empty but your words are still in that Claude. Press Ctrl+S in the pane to get them back, then close it.
+
+### "Closed a finished stage's pane. Text stood in Claude's box there, and Greenware can't tell whether it was yours or Claude's suggestion"
+
+Without color (`NO_COLOR`, `FORCE_COLOR=0` or `TERM=dumb`), Claude's own suggestion looks like text somebody typed. Greenware switches the suggestions off in its panes, but a version of Claude Code that doesn't know the switch may still show one. What the pane showed last, that text included, is in the factory's folder, in `.greenware/panes/<client>--<play>/`, until the stage's next attempt or the play is done.
 
 ### "… was started in Herdr a moment ago, and its window isn't up yet"
 

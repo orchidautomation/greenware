@@ -83,8 +83,12 @@ export class MaestroMail {
       if (this.gone < GONE_AFTER) return false;
       this.gaveUp = key;
       this.settle();
-    } else if (screen === "ready") this.send(key, message);
-    else this.hold(screen);
+    } else if (screen === "ready") {
+      // … and so may the person have started typing.
+      const now = await claudeScreen(this.h, this.maestro.name, this.maestro.paneId);
+      if (now === "ready") this.send(key, message);
+      else if (now !== "gone") this.hold(now);
+    } else this.hold(screen);
     return this.held !== before;
   }
 
