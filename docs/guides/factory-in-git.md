@@ -23,22 +23,23 @@ gh repo create "<you>/<agency>-factory" --private --source . --push
 | `clients/*/ledger.jsonl` | the spend and call ledger: large and operational |
 | `.greenware/` | the engine's signing secret, cache, locks and shim, and the twin's simulated workspace |
 | `plays/*/*/.greenware/` | per-stage context snapshots (copies) |
-| the files listed in `plays/<client>/<play>/.gitignore` | files a stage's agent wrote that name [one of the client's sales reps](/cookbook/route-to-reps#the-clients-rep-list), such as the code of the step that decides who gets a row. gw writes that list, the gates and `gw show` say which files and which words, and deleting a line commits that file. A file that a gate or a later stage needs is never on it, such as `verification.md`: without it the play couldn't go on from a clone, so it is committed even when it names a rep, and the gate says so |
-| `plays/*/*/deliverables/*.csv`, `plays/*/*/deliverables/results.json`, `plays/*/*/results.json`, `plays/*/*/.table-export-*/` | the people and companies a play found: client data. The rest of `deliverables/` is committed |
+| the files listed in `plays/<client>/<play>/.gitignore` | files a stage's agent wrote that name [one of the client's sales reps](/cookbook/route-to-reps#the-clients-rep-list), such as the code of the step that decides who gets a row. gw writes that list, the gates and `gw show` say which files and which words, and deleting a line lets git take that file. A file that a gate or a later stage needs is never on it, such as `verification.md`: without it the play couldn't go on from a clone, so git takes it even when it names a rep, and the gate says so |
+| `plays/*/*/deliverables/*.csv`, `plays/*/*/deliverables/results.json`, `plays/*/*/results.json`, `plays/*/*/.table-export-*/` | the people and companies a play found: client data. The rest of `deliverables/` isn't kept out |
 | `plays/*/*/test-rows/`, `plays/*/*/evidence/` | the rows you gave to test with, and what Verify read back |
-| `plays/*/*/build/*`, except `build/graph.json` | the payloads Build sent to Clay. They can hold a whole suppression list, and Build sends them again when it runs again, so nothing can be taken out of them. `graph.json` is the committed record of what was built |
+| `plays/*/*/build/*`, except `build/graph.json` | the payloads Build sent to Clay. They can hold a whole suppression list, and Build sends them again when it runs again, so nothing can be taken out of them. `graph.json`, the record of what was built, isn't kept out |
 | Data files anywhere in a play: `*.csv`, `*.tsv`, `*.xls`, `*.xlsx`, `*.ndjson`, `*.parquet`, every `*.jsonl` but `events.jsonl`, and `*.json` files with results, rows, records, people, contacts, leads or accounts in their name | an agent may write what it found under any name |
 | `*.tmp` | half-written files |
 | `onboarding/`, `prereqs/`, `.env*` | raw web pages, Clay facts and scratch |
 
-In a folder that already has a `.gitignore`, `gw init` keeps it and adds only the lines it lacks. A factory made by an older gw may lack some of these lines, and a later line or a `.gitignore` further down can undo one. `gw doctor` asks git what it would commit and names each line that is needed, and `gw doctor --fix` adds them at the end of the file and changes nothing else in it:
+In a folder that already has a `.gitignore`, `gw init` keeps it and adds only the lines it lacks. A factory made by an older gw may lack some of these lines, and a later line or a `.gitignore` further down can undo one. `gw doctor` asks git what it would commit and names each line that is needed, and `gw doctor --fix` adds them at the end of the file. That command also makes the other fixes the factory needs, such as installing the Clay CLI, and `gw doctor` lists all of them before you run it ([the list](/reference/cli#gw-doctor)):
 
 ```text
   · factory .gitignore         git would commit files that hold client data or logins, because 2
                                lines are missing or undone further down: clients/*/clay-login/,
                                plays/*/*/deliverables/results.json
                                → gw doctor --fix
-                                 # adds the missing lines at the end, and takes private data out of older event logs
+                                 # adds the missing lines at the end, with the other fixes gw
+                                 # doctor lists
 ```
 
 In a git repository, a login or the signing secret that git would commit is a failure (`✗`), not a note. When a line in another `.gitignore` is at fault, adding lines can't help, so `gw doctor` names that file and line for you to delete ([every case](/reference/troubleshooting#gw-doctor-says-git-would-commit-files-that-hold-client-data-or-logins)).
@@ -54,7 +55,7 @@ An ignore line doesn't take out a file git already tracks. `gw doctor` names tra
 
 Greenware never rewrites git history, so what an earlier commit holds stays there. If a key was ever committed, revoke it where it was made.
 
-Commit everything else. In a factory with a few clients and plays, that's:
+Commit everything else yourself: gw doesn't commit or push your plays. It commits only a client change you make with [`--branch`](#when-main-takes-only-pull-requests), and never pushes. In a factory with a few clients and plays, that's:
 
 | Commit | What it is |
 |---|---|

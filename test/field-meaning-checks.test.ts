@@ -74,6 +74,9 @@ test("a plan, segment or search with `not in (…)` is told that Clay refuses it
   expect(only({ "search.json": { query: bad.replace("count", "select") } })).toEqual([`search.json: ${refused}`]);
   expect(only({ "plan.md": `## Audiences\n\n\`${bad}\`\n` })).toEqual([`plan.md: ${refused}`]);
   expect(only({ "plan.md": `## Audiences\n\n\`\`\`\n${bad.replace(" where", "\nwhere").replace("industry", "size > 5\n  and industry")}\n\`\`\`\n` })).toEqual([`plan.md: ${refused}`]);
+  // Over several lines, and by the other names Clay's records go by.
+  expect(only({ "plan.md": `## Audiences\n\n\`\`\`\n${bad.replace("count from companies where", "count\nfrom companies\nwhere")}\n\`\`\`\n` })).toEqual([`plan.md: ${refused}`]);
+  for (const name of ["accounts", "contacts", "company", "opportunity"]) expect(only({ "plan.md": `## Audiences\n\n\`${bad.replace("companies", name)}\`\n` })).toEqual([`plan.md: ${refused}`]);
   // Talk about it, Python and Salesforce's own NOT IN are none of Clay's search language.
   expect(only({ "plan.md": `## Risks\n\n\`${bad}\` is refused.\n\n## Primitives\n\n\`\`\`\ncount from companies where size > 5\nif row not in ("a"): pass\n\`\`\`\n\n\`SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Opportunity)\`\n` })).toEqual([]);
   // Snowflake and Salesforce name columns, and `not in` is right there, also on objects called what Clay's are.

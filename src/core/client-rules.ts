@@ -140,7 +140,7 @@ function rulesSection(f: Factory, clientId: string): SheetSection {
     const texts = all.filter((x) => x !== undefined);
     return texts.some(lossy) ? { words: sha256(texts.map(withoutGuessMark)).slice(0, 12) } : {};
   };
-  const kept = (s: string, where: string) => (findSecrets(s).length ? `; read it in clients/${clientId}/standards.json` : namesSomebody(s, own) ? `; it names somebody by address or number, which isn't shown here and ${where} (git keeps it): a list is a better place, gw client suppression ${clientId}` : "");
+  const kept = (s: string, where: string) => (findSecrets(s).length ? `; read it in clients/${clientId}/standards.json` : namesSomebody(s, own) ? `; it names somebody by address or number, which isn't shown here and ${where} (not kept out of git): a list is a better place, gw client suppression ${clientId}` : "");
 
   const ruleFact = (key: string, w: Words, checks: Checks, from: string, where: string): Pick<SheetFact, "key" | "says" | "evidence" | "words"> => {
     const checked = checksInWords(checks, names);

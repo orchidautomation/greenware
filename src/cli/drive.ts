@@ -93,7 +93,7 @@ export function landing(f: Factory, l: Landing): Result {
     code: damage ? 3 : playExitCode(f, play, run),
     // Publish's notes are only in `gw show`, so that stays the next step while there are any. Without them it has nothing to add.
     text: !live.length ? text : play.liveNotes ? [...text.slice(0, -1), "", ...live, "", text.at(-1)!] : [...text.slice(0, -1), ...(l.text ? [] : [next.reason]), "", ...live, "", nextLine(`gw check ${play.client}`, CHECK_LIVE)],
-    json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, ...l.extra, ...(damage ? { damaged: damage.problem } : {}), next },
+    json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, ...l.extra, ...(damage ? { damaged: damage.problem } : {}), next: showFirst(next) },
   };
 }
 

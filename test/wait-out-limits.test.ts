@@ -11,7 +11,7 @@ import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { hostName } from "../src/core/lease.ts";
-import { nextStep } from "../src/core/next.ts";
+import { nextStep, waysNamed } from "../src/core/next.ts";
 import type { Passing } from "../src/core/passing.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import type { PlayWait } from "../src/core/schemas.ts";
@@ -322,7 +322,14 @@ process.kill(process.pid, "SIGKILL");
     expect(play.statusMessage).toContain("gw retry acme/p-01");
     const sent = readFileSync(ledgerPath(t.f, "acme"), "utf8").split("\n").filter((l) => l.includes('"exitCode"') && (JSON.parse(l) as { args: string[] }).args.slice(0, 2).join(" ") === "workflows publish");
     expect(sent).toHaveLength(1);
-    expect(nextStep(t.f, play)).toMatchObject({ action: "retry", needsHuman: true });
+    // Only a retry that says they looked in Clay goes on, so that is the step, and a bare one is no way on. The code is for the person to read.
+    const next = nextStep(t.f, play);
+    expect(next).toMatchObject({ action: "retry", command: 'gw retry acme/p-01 --looked "<the code in its message>"', needsHuman: true });
+    expect(next.alternatives!.map((x) => x.command)).toEqual(["gw logs acme/p-01"]);
+    const code = /--looked (\w+)/.exec(play.statusMessage!)![1]!;
+    expect(waysNamed(play)).toEqual([`gw retry acme/p-01 --looked ${code}`]);
+    expect(() => resetForRetry(t.f, ref)).toThrow(`--looked ${code}`);
+    expect(resetForRetry(t.f, ref, undefined, { looked: code }).status).toBe("ready");
   });
 });
 

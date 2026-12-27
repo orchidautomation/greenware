@@ -115,7 +115,7 @@ test("a viewer in Herdr asks which pane has the focus over the socket, and start
 });
 
 async function board(refreshMs: number, client?: string) {
-  setup = await testRender(() => <App factory={t.f} client={client} refreshMs={refreshMs} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 44 });
+  setup = await testRender(() => <App factory={t.f} client={client} refreshMs={refreshMs} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 70 });
   await setup.renderOnce();
   await Bun.sleep(refreshMs * 4); // its first look
   await setup.renderOnce();
@@ -145,7 +145,7 @@ test("an idle board reads nothing and asks for no redraw; a change shows on the 
 
 test("a on the board reads the play again before it asks for the word, so the review is never an old one", async () => {
   t = await factoryAtGateA();
-  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 44 }));
+  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 70 }));
   await s.renderOnce();
   savePlay(t.f, { ...loadPlay(t.f, P), status: "stopped", statusMessage: "Stopped elsewhere" });
   s.mockInput.pressKey("a");
@@ -288,7 +288,7 @@ test("so does the board itself: its row, its counts and its inbox say stopped, a
   t = await factoryAtGateA();
   const die = runElsewhere();
   const retried: string[] = [];
-  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={20} links={false} actions={{ kick: () => {}, retry: (r) => void retried.push(r.id), quit: () => {} }} />, { width: 180, height: 44 }));
+  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={20} links={false} actions={{ kick: () => {}, retry: (r) => void retried.push(r.id), quit: () => {} }} />, { width: 180, height: 70 }));
   try {
     expect(await frameNow()).toContain("◐ 1 running");
     s.mockInput.pressKey("r"); // it runs: nothing to retry
@@ -340,7 +340,7 @@ test("a says so when another play has an unreadable file, and still opens on thi
   const frame = await pressA(() => (unreadable(file("p-02", "plan.md")), newPlan()));
   expect(frame).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor");
   expect(frame).toContain("Type approve to confirm");
-  expect(frame).toContain("cost: ~777/run");
+  expect(frame).toContain("and 777 a run");
 });
 
 test("the same when the unreadable file is another play's questions, which the board reads before the panel", async () => {
@@ -350,7 +350,7 @@ test("the same when the unreadable file is another play's questions, which the b
   );
   expect(frame).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor");
   expect(frame).toContain("Type approve to confirm");
-  expect(frame).toContain("cost: ~777/run");
+  expect(frame).toContain("and 777 a run");
 });
 
 test("another play's unreadable file hides no change of this one: its new state shows, and a stopped play asks for no approval", async () => {
@@ -364,6 +364,9 @@ test("nor does it block approving this play after its record was saved again", a
   const frame = await pressA(() => (unreadable(file("p-02", "plan.md")), void savePlay(t.f, { ...loadPlay(t.f, P), statusMessage: "Saved again" })), undefined, 80);
   expect(frame).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor"); // whole, at 80 columns
   expect(frame).toContain("Type approve to confirm");
+  // The review is longer than this screen: its end comes first.
+  setup!.mockInput.pressKey("\u001b[6~");
+  await frameNow();
   await setup!.mockInput.typeText("approve");
   setup!.mockInput.pressEnter();
   await frameNow();
@@ -379,7 +382,7 @@ test("while another play has an unreadable file, the board goes on showing chang
   unreadable(file("p-02", "plan.md"));
   expect(await frameNow()).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor");
   newPlan();
-  expect(await frameNow()).toContain("cost: ~777/run");
+  expect(await frameNow()).toContain("and 777 a run");
   savePlay(t.f, { ...loadPlay(t.f, P), status: "stopped", statusMessage: "Stopped elsewhere" });
   const frame = await frameNow();
   expect(frame).toContain("Stopped elsewhere");
@@ -433,7 +436,7 @@ test("while a play's file can't be read, the header's credits say they leave it 
     s.mockInput.pressKey(key);
     const frame = await frameNow();
     expect(frame).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor");
-    expect(frame).toContain("without the damaged plays: ~777 cr/run");
+    expect(frame).toContain("without the damaged plays: ~777 cr/run, estimated");
   }
   fs.rmdirSync(file("p-02", "plan.md"));
   expect(await frameNow()).not.toContain("without the damaged plays");
@@ -454,7 +457,7 @@ for (const damaged of [false, true]) {
         fs.rmSync(t.f.root, { recursive: true });
         fs.cpSync(kept, t.f.root, { recursive: true });
         const plan = file("p-01", "plan.md");
-        const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 44 }));
+        const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 70 }));
         for (let i = 0; i < 5; i++) s.mockInput.pressKey("l");
         expect(await frameNow()).toContain("what you are approving");
         if (damaged) unreadable(file("p-02", "plan.md"));
@@ -479,7 +482,9 @@ for (const damaged of [false, true]) {
           await frameNow();
           const approved = loadPlay(t.f, P).stage !== "gate_a";
           // The review and the prompt's own summary both name the cost on disk, or nothing was approved.
-          if (approved) expect([nth, damaged, frame.includes("777"), /~(?!777)\d+\/run/.test(frame)]).toEqual([nth, damaged, rewritten, !rewritten]);
+          // Every cost on the screen that approved it is the one in the plan on disk: a header, or one line of two, isn't enough.
+          const costs = [...new Set([...frame.matchAll(/and ([\d,]+) a run/g)].map((x) => x[1]))];
+          if (approved) expect([nth, damaged, rewritten, costs]).toEqual([nth, damaged, rewritten, [/^Estimate: (\d+)/m.exec(realRead(plan, "utf8") as string)![1]]]);
           if (!rewritten) expect(approved).toBe(true);
         } else {
           seen.again++;
@@ -512,7 +517,7 @@ test("a file of this play that can't be read never leads to an approval; once it
   await Bun.sleep(100);
   for (let i = 0; i < 3; i++) await s.renderOnce();
   expect(s.captureCharFrame()).toContain("Type approve to confirm");
-  expect(s.captureCharFrame()).toContain("cost: ~888/run");
+  expect(s.captureCharFrame()).toContain("and 888 a run");
 });
 
 test("a on the client panel goes to the play's review first; a client file that can't be read is named there", async () => {
