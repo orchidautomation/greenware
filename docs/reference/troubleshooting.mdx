@@ -2771,13 +2771,17 @@ Somebody chose another field, or Clay's fields changed, after you approved the p
 Greenware can't tell which account owners this play's records have (the plan doesn't say which audiences hold them), so it asks about all of them
 ```
 
-Nothing is wrong with the client's list. The brackets say why: the plan names no audience in `repRecords`, an audience is empty today or none of its records has an owner, Clay gives no filter for one, or its counts failed or don't add up. Answer for the owners you know, or put them on the list with `gw client reps <client>`; the others stay held. When the records do come from an audience, `gw reject <client>/<play> --gate A --comment 'Name the audience whose records go to their owners'` has the plan name it.
+Nothing is wrong with the client's list. The brackets say why: the plan names no audience in `repRecords`, an audience is empty today or none of its records has an owner, Clay gives no filter for one, its counts failed or don't add up, or a record matches no owner on Clay's list, which should have all of them. Answer for the owners you know, or put them on the list with `gw client reps <client>`; the others stay held. When the records do come from an audience, `gw reject <client>/<play> --gate A --comment 'Name the audience whose records go to their owners'` has the plan name it.
 
 `prereqs.json: repRecords names "…", which is no audience of this plan` is for the planner, which tries again.
 
-### "owns 96% of all companies: often a default owner, not a person"
+### "owns 96% of the companies that have an owner: often a default owner, not a person"
 
-One owner has at least half of the client's companies. Greenware holds them until you say which it is: `gw client reps <client> --rep '<owner ID> = not a person'`, or, when somebody works all of them, `<owner ID> = <name>, <work email>, active, a person`. See [an owner with nearly every company](/cookbook/route-to-reps#an-owner-with-nearly-every-company).
+One owner has at least half of the client's companies. Greenware holds them until you say which it is: `gw client reps <client> --rep '<owner ID> = not a person'`, or, when somebody works all of them, `<owner ID> = <name>, <work email>, active, a person`. See [an owner with nearly every company](/cookbook/route-to-reps#an-owner-with-nearly-every-company). For someone who left, handing over that many companies needs the same word: `<owner ID> = left, Riley Novak takes over, a person`.
+
+### "is given one owner, and this play hands over people"
+
+Build stops a draft that could give one person to the wrong rep, or to two. A person can have several companies in Clay, each with its own owner. The workflow has to read all of them and decide once: the same owner everywhere gets the person, different owners hold them (`this person's companies have different owners`). `takes one of a person's companies`, `both decide who gets the same person` and `repeats, so it decides once for each company` mean the same. Build gets the message and tries again; you have nothing to do unless the play stops there.
 
 ### "The page has no line "reps.…" to correct"
 

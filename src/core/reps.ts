@@ -146,7 +146,8 @@ export const repName = (r: Pick<Rep, "name" | "ownerId">): string => r.name ?? `
 export function handsTo(reps: readonly Rep[], rep: Rep): { to: Rep } | { held: string } {
   if (rep.status === "not a person") return { held: `owner ${rep.ownerId} isn't a person` };
   const unsaid = (x: Rep) => `nobody has said whether owner ${x.ownerId} is a person`;
-  if (rep.status === "active") return rep.unsure ? { held: unsaid(rep) } : { to: rep };
+  if (rep.unsure) return { held: unsaid(rep) };
+  if (rep.status === "active") return { to: rep };
   const next = rep.replacedBy ? repOf(reps, rep.replacedBy) : undefined;
   if (!next) return { held: `${repName(rep)} left and nobody is named to take over` };
   if (next.unsure) return { held: `${repName(rep)} left, and ${unsaid(next)}, who was to take over` };
@@ -157,7 +158,7 @@ export function handsTo(reps: readonly Rep[], rep: Rep): { to: Rep } | { held: s
 /** The reps who left and whose accounts reach nobody: somebody has to say who takes over. */
 export const heldReps = (reps: readonly Rep[]): { rep: Rep; why: string }[] => reps.flatMap((rep) => {
   const h = handsTo(reps, rep);
-  return "held" in h && rep.status === "left" ? [{ rep, why: h.held }] : [];
+  return "held" in h && rep.status === "left" && !rep.unsure ? [{ rep, why: h.held }] : [];
 });
 
 /** Owners of won or open deals that no entry covers, the busiest first, and those with so many of the companies that a person has to say whether they are one. What Clay calls one counts only when it reads as a name: "Sam Idris (left)" is a question for a person. */
@@ -326,7 +327,7 @@ def _get(context, name):
 def handler(context):
     owners = _owners(_get(context, "owner_id"))
     key = owners[0] if len(owners) == 1 else ""
-    to, email, name, before, reason = REPS.get(key) or ("", "", "", "", "held: owner " + key + " isn't on the client's rep list" if key else "held: this record's companies have " + str(len(owners)) + " owners: " + ", ".join(owners) if owners else "held: this record has no owner")
+    to, email, name, before, reason = REPS.get(key) or ("", "", "", "", "held: owner " + key + " isn't on the client's rep list" if key else "held: this person's companies have different owners: " + ", ".join(owners) if owners else "held: this record has no owner")
     answer = _get(context, "crm")
     if to and CRM and answer is None:
         reason = "not decided yet: ask the CRM about owner " + to
@@ -352,14 +353,14 @@ export const currentRepsHash = (r: RepsRecord): string | null => r.versions.at(-
 /** The share of the client's companies an owner has, where it is so large that they are often no person; else undefined. */
 export const shareOf = (found: Found, ownerId: string): number | undefined => found?.owners.find((x) => sameOwner(x.ownerId, ownerId))?.share;
 /** What is said of such an owner wherever a person is asked about them. gw says it, and decides nothing. */
-export const shareSays = (share: number): string => `owns ${share}% of all companies: often a default owner, not a person`;
+export const shareSays = (share: number): string => `owns ${share}% of the companies that have an owner: often a default owner, not a person`;
 
 /** Write the list and its code step together. Only inside the client's lock. */
 function save(f: Factory, clientId: string, next: Partial<Omit<RepsRecord, "versions" | "mac">>, before: RepsRecord): RepsRecord {
   const dir = dirOf(f, clientId);
   const { reps: said, found, chosen, choices } = { ...before, ...next };
   // Whatever a person said before these counts were known, nothing goes to an owner of most companies until they say it is somebody.
-  const reps = said.map(({ unsure: _, ...rep }): Rep => (rep.status === "active" && !rep.person && shareOf(found, rep.ownerId) ? { ...rep, unsure: true } : rep));
+  const reps = said.map(({ unsure: _, ...rep }): Rep => ((rep.status === "active" || rep.replacedBy) && !rep.person && shareOf(found, rep.ownerId) ? { ...rep, unsure: true } : rep));
   const code = whoCode(reps);
   const hash = codeHash(code);
   const receives = reps.flatMap((r) => { const h = handsTo(reps, r); return "to" in h ? [{ ownerId: r.ownerId, to: h.to.ownerId, name: h.to.name!, email: h.to.email! }] : []; });
@@ -393,7 +394,7 @@ const NOBODY = /^(?:nobody|no[\s-]?one|none|hold(?:\s+(?:their|the|all))?(?:\s+(
 /** The answer for a default or system user of the CRM. */
 export const NOT_A_PERSON = "not a person";
 const IS_PERSON = "a person";
-const NO_PERSON = /^(?:(?:it'?s|it is|is|this is)\s+)?not[\s-]+a[\s-]+(?:real\s+)?person(?:\s*:\s*hold (?:these|them|it))?$/i;
+export const NO_PERSON = /^(?:(?:it'?s|it is|is|this is)\s+)?not[\s-]+a[\s-]+(?:real\s+)?person(?:\s*:\s*hold (?:these|them|it))?$/i;
 const clean = (s: string) => visible(s).replace(/\s+/g, " ").trim().replace(/^["'`]+|["'`.]+$/g, "").trim();
 
 /** Words that say someone is gone, or that nobody is sure. In a name they may still be a surname, which quotes settle. */
@@ -408,7 +409,7 @@ const notAName = (name: string): string | null => notNameLike(name) ?? (GONE_OR_
 export function repWords(s: RepSaid): string {
   if (s.status === "not a person") return NOT_A_PERSON;
   if (s.status === "active") return `${notAName(s.name!) ? `"${s.name}"` : s.name}, ${s.email}, active${s.person ? `, ${IS_PERSON}` : ""}`;
-  return [s.name, s.email, "left", `${s.next ?? "nobody"} takes over`].filter(Boolean).join(", ");
+  return [s.name, s.email, "left", `${s.next ?? "nobody"} takes over`, s.person ? IS_PERSON : ""].filter(Boolean).join(", ");
 }
 const same = (a: string, b: string) => { const flat = (s: string) => visible(s).replace(/\s+/g, " ").trim().replace(/\.$/, "").toLowerCase(); return flat(a) === flat(b); };
 /** Whether the words already say everything they save, so there is nothing to show back. */
@@ -447,10 +448,10 @@ export function readRep(ownerId: string, text: string): RepSaid {
     if (doubt && !typed.some((p) => same(p, `"${name}"`))) throw new FactoryError(`Owner ${ownerId}: "${name}" ${doubt}, and that would save them as active, so nothing was saved. If they left, write "left, Riley Novak takes over" or "left, nobody takes over". If it is the full name of someone who works there, put it in quotes: ${ownerId} = ${repWords(said)}`);
     return said;
   }
-  const after = parts.slice(at + 1);
+  const after = parts.slice(at + 1).filter((p) => p.toLowerCase() !== IS_PERSON);
   if (after.length > 1) bad("one person takes over");
   const next = after[0] ? TAKES_OVER.exec(after[0])![1]! : null;
-  return { ownerId, name, email, status: "left", next: next && NOBODY.test(next) ? null : next };
+  return { ownerId, name, email, status: "left", next: next && NOBODY.test(next) ? null : next, ...(person ? { person: true as const } : {}) };
 }
 
 const NAMED = /^[\p{Lu}\p{Lo}]\S*(?:(?: \S+){0,3} [\p{Lu}\p{Lo}]\S*)?$/u;
@@ -467,7 +468,7 @@ export function repAnswer(text: string): { name: string | null; email: boolean; 
   let over = false;
   const parts = text.replace(/<([^<>\s]+@[^<>\s]+)>/g, ", $1").split(",").map(clean).filter(Boolean);
   for (const p of parts) {
-    if (out.status === "active" && p.toLowerCase() === IS_PERSON && p === parts.at(-1)) continue;
+    if ((out.status === "active" || over) && p.toLowerCase() === IS_PERSON && p === parts.at(-1)) continue;
     if (out.status === "active" || over) return null;
     if (out.status === "left") {
       if (!nextOne(p)) return null;
@@ -503,9 +504,10 @@ function withSaid(reps: readonly Rep[], found: Found, said: readonly RepSaid[], 
     const o = found?.owners.find((x) => sameOwner(x.ownerId, s.ownerId));
     const nobody = s.status === "not a person";
     const rep: Rep = { ownerId: was?.ownerId ?? s.ownerId, name: nobody ? null : (s.name ?? was?.name ?? o?.name ?? null), email: nobody ? null : (s.email ?? was?.email ?? o?.email ?? null), status: s.status, by, at };
-    if (s.status === "active" && (s.person || (was?.person && was.name === rep.name && was.email === rep.email))) rep.person = true;
+    if (!nobody && (s.person || (was?.person && was.name === rep.name && was.email === rep.email))) rep.person = true;
     // Said once more, with the share in front of them: a name typed in a hurry never hands anyone most of the CRM.
-    if (o?.share && rep.status === "active" && !rep.person) {
+    if (o?.share && !rep.person && (rep.status === "active" || s.next)) {
+      if (s.next) throw new FactoryError(`Owner ${s.ownerId} ${shareSays(o.share)}, and ${s.next} would get all of it (${dealsOf({ ...o, share: undefined })}). Nothing was saved. If the owner isn't a person, say: ${s.ownerId} = ${NOT_A_PERSON}. If somebody who left worked all of that and ${s.next} really takes it over: ${s.ownerId} = ${repWords({ ...s, person: true })}`);
       throw new FactoryError(`Owner ${s.ownerId} ${shareSays(o.share)}. Nothing was saved. If it isn't one, say: ${s.ownerId} = ${NOT_A_PERSON}. If ${s.name} really gets all of that: ${s.ownerId} = ${repWords({ ...s, person: true })}`);
     }
     const linked = !!o && candidatesOf(o).some((c) => c.users && samePerson(rep, c));
@@ -695,7 +697,7 @@ type Read = (calls: string[][]) => Promise<ClayCallResult[]>;
 interface Owners { owners: Map<string, FoundOwner & { says: OwnerSays[] }>; noOwner: number; partial: boolean; problems: string[] }
 /** That records hold something in the owner field that is no owner ID, as a field with names does. */
 const notIds = (n: number, what: string, label: string): string[] => (n ? [`${n.toLocaleString("en-US")} ${n === 1 ? `${what} has` : `${what === "deal" ? "deals" : "companies"} have`} something in ${label} that isn't an owner ID, such as a name. The rep list goes by owner ID, so a play holds ${n === 1 ? "it" : "them"}`] : []);
-/** From this percentage of all companies on, whoever owns them may be nobody: a rep doesn't work half of a CRM. Never asked of a handful of companies. */
+/** From this percentage of the companies that have an owner on, whoever owns them may be nobody: a rep doesn't work half of a CRM. Never asked of a handful of companies. */
 const LARGE_SHARE = 50;
 const ENOUGH_COMPANIES = 100;
 
@@ -782,7 +784,8 @@ async function ownersOnCompanies(clientId: string, picked: OwnerFields, dealFiel
   // Clay's own count of the companies, where the list doesn't add up to it.
   const every = partial ? ((await read([["audiences", "records", "search-count", "--entity-type", "companies"]]))[0]!.json as { count?: unknown } | undefined)?.count : undefined;
   const counted = [...owners.values()].reduce((n, o) => n + o.companies!.all, noOwner);
-  const all = Number.isSafeInteger(every) ? Math.max(every as number, counted) : counted;
+  // Of the companies somebody owns: a CRM's default owner has nearly all of those, however many companies have none.
+  const all = (Number.isSafeInteger(every) ? Math.max(every as number, counted) : counted) - noOwner;
   if (all >= ENOUGH_COMPANIES) for (const o of owners.values()) { const share = Math.floor((o.companies!.all * 100) / all); if (share >= LARGE_SHARE) o.share = share; }
   const problems = [...(partial ? [`Clay gave only the first ${MAX_OWNERS} owners of ${clientId}'s companies, those with the most: the list isn't complete, and what the others own is held`] : []), ...notIds(odd, "company", picked.label)];
   const has = (id: string) => dealFields.some((x) => text(x.id) === id);
@@ -907,7 +910,7 @@ async function collect(f: Factory, client: ClientConfig, o: CollectOptions = {})
 export const HOLD_FOR_NOW = "hold for now";
 /** The same for somebody already on the list whom Clay now calls something else: the list keeps counting, and they are asked about again. */
 export const DECIDE_LATER = "decide later";
-const settlesNothing = (words: string): boolean => [HOLD_FOR_NOW, DECIDE_LATER].includes(words.trim().toLowerCase().replace(/\s*[.!]+$/, ""));
+export const settlesNothing = (words: string): boolean => [HOLD_FOR_NOW, DECIDE_LATER].includes(words.trim().toLowerCase().replace(/\s*[.!]+$/, ""));
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** What an owner owns, in the unit it was counted in: deals, or companies where the deals don't say who owns them. */
@@ -916,7 +919,7 @@ export function dealsOf(o: Pick<FoundOwner, "won" | "open" | "companies" | "shar
   if (o.here) return `${o.here.toLocaleString("en-US")} ${o.here === 1 ? "record" : "records"} in this play; ${dealsOf({ ...o, here: undefined })}`;
   if (!o.companies) return `${o.won} won and ${plural(o.open, "open deal")}`;
   const { all, won, open } = o.companies;
-  return `${all === 1 ? "1 company" : `${all.toLocaleString("en-US")} companies`}${won === undefined ? "" : `, ${won.toLocaleString("en-US")} with a won deal and ${open!.toLocaleString("en-US")} with an open one`}${o.share ? `, ${o.share}% of all companies` : ""}`;
+  return `${all === 1 ? "1 company" : `${all.toLocaleString("en-US")} companies`}${won === undefined ? "" : `, ${won.toLocaleString("en-US")} with a won deal and ${open!.toLocaleString("en-US")} with an open one`}${o.share ? `, ${o.share}% of the companies that have an owner` : ""}`;
 }
 /** The same for an owner ID, which the last read may not have met. */
 export function ownsOf(found: Found, ownerId: string): string {
@@ -936,6 +939,7 @@ export function repLine(reps: readonly Rep[], rep: Rep): string {
   const who = `${repName(rep)}${rep.email ? `, ${rep.email}` : ""}`;
   if (rep.status === "active") return `${who}, active${rep.unsure ? ". Held until somebody says that this is a person" : ""}`;
   const h = handsTo(reps, rep);
+  if (rep.unsure) return `${who}, left. Held until somebody says that this was a person`;
   return `${who}, left. ${"to" in h ? `${repName(h.to)} takes over` : `Their accounts are held: ${h.held}`}`;
 }
 

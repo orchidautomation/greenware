@@ -77,6 +77,7 @@ So **Anyone to get it?** always stands on the only way in, for Slack as for a CR
 
 - **HubSpot**: the lookup is `hubspot-find-owner` with `ownerId` bound to `{{look_up}}`.
 - **No CRM in the workflow**: leave out the first two steps, put `<who-no-crm.py>` in **who gets this**, and give it no `crm`.
+- **People** can have several companies in Clay, each with its own owner. Under a people trigger, `accounts` lists them, and only their IDs are sure to be there. Read the owner of every one (Repeat the lookup over `accounts`), bring them together in one code step, `Owner`, that gives `owner_ids` (`"array"`), and pin `owner_id` of both steps to it: `{ "type": "array", "sourceNodeId": "<Owner>", "sourcePath": "$.owner_ids" }`. One owner among them gets the person, blanks don't count, and different owners hold the person. When one of the companies couldn't be read, give an empty list, so the person is held. Build refuses `accounts[0]`, a single owner, a **who gets this** for each company, and one that repeats.
 - **Two answers from one step**: `send_to` and `send_to_email` are the same person, filled or empty together.
 - **A conditional in code mode** works too, with exactly this code and `"transitionId": "someone"` on the way out: `if context.get_input("send_to"):` then `context.transition_to("Live run?", "someone")`.
 - **Refused in a `rep` step**: the owner on the record, a whole record, `took_over_from`, and an ID that a code step, merge or lookup passes on. Naming the rep in a message's text is fine.

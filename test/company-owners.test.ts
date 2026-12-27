@@ -28,7 +28,8 @@ const REF = { client: "acme", id: "p-01" };
 const RILEY = "005SIM000000001AAA";
 const SAM = "005SIM000000002AAA";
 const DEFAULT = "005SIM000000099AAA";
-const LARGE = "owns 96% of all companies: often a default owner, not a person";
+const LARGE = "owns 96% of the companies that have an owner: often a default owner, not a person";
+const TODAY = new Date().toISOString().slice(0, 10);
 const RILEYS = "3 companies, 1 with a won deal and 0 with an open one";
 const SAMS = "1 company, 1 with a won deal and 1 with an open one";
 
@@ -117,7 +118,7 @@ test("a play reads each company's owner, and hands its rows to them", async () =
   expect(gate("A")).toContain(`acme's deals in Clay have no owner field, so the owners come from the company field sfdc_owner_id ("Salesforce Owner ID")`);
   expect(gate("A")).not.toMatch(/can't tell|come from another field/);
   expect(gate("A")).toContain(`Who are these account owners? Write a name, a work email and "active", or "left" and who takes over, in this order with " | " between them. ${SAM} (1 record in this play; ${SAMS}), ${RILEY} (1 record in this play; ${RILEYS}). The other 49 account owners aren't needed for this play`);
-  expect(gate("A")).toContain("2 records in this play's audiences have 2 account owners today. An owner who isn't among those isn't asked about: what they own is held if a later record is theirs");
+  expect(gate("A")).toContain(`2 records in "Closed-won last 45d" (audseg_closedwon45d) have 2 account owners (counted ${TODAY}). An owner who isn't among those isn't asked about: what they own is held if a later record is theirs`);
   expect(gate("A")).not.toContain(DEFAULT);
   expect(type(confirmBoth)).toContain("acme/p-01 waits at Gate A and will be built with the new one. It asks nothing more about the reps");
   expect(gate("A")).toContain(`left, so every account they own goes to Riley Novak, riley.novak@acme.example (${SAMS}), before any split`);
@@ -154,7 +155,7 @@ test("a play that can't say whose records it has asks about the twenty busiest a
   expect(await from({ audiences: [audience("[GREENWARE] none", "org_name", "Pinecrest")] }, ["[GREENWARE] none"])).toHaveLength(20);
   expect(gate("A")).toContain("(none of them has an owner)");
   await from({ audiences: [audience("[GREENWARE] none", "org_name", "Nobody")] }, ["[GREENWARE] none"]);
-  expect(gate("A")).toContain("(those audiences are empty today)");
+  expect(gate("A")).toContain("(those audiences were empty)");
 });
 
 test("the default owner's companies reach nobody until a person says who they are, and the gate says how many there are", async () => {
@@ -162,10 +163,10 @@ test("the default owner's companies reach nobody until a person says who they ar
   type(confirmBoth);
   expect(await from({ audiences: [CANADA] }, [CANADA.name])).toHaveLength(20);
   expect((await from({ audiences: [CANADA] }, [CANADA.name]))[0]).toBe(DEFAULT);
-  expect(gate("A")).toContain("1,689 records in this play's audiences have 50 account owners today");
+  expect(gate("A")).toContain(`1,689 records in "[GREENWARE] Canada" have 50 account owners (counted ${TODAY})`);
   // One audience more, so somebody on the list gets work.
   await from({ audiences: [CANADA] }, both);
-  expect(question().question).toContain(`${DEFAULT} (1,640 records in this play; 1,640 companies, 0 with a won deal and 0 with an open one, 96% of all companies, often a default owner, not a person)`);
+  expect(question().question).toContain(`${DEFAULT} (1,640 records in this play; 1,640 companies, 0 with a won deal and 0 with an open one, 96% of the companies that have an owner, often a default owner, not a person)`);
   // Named in a hurry, nothing is saved.
   expect(type(`gw client reps acme --rep '${DEFAULT} = Ana Novak, ana@acme.example, active'`)).toContain(`Owner ${DEFAULT} ${LARGE}. Nothing was saved. If it isn't one, say: ${DEFAULT} = not a person. If Ana Novak really gets all of that: ${DEFAULT} = Ana Novak, ana@acme.example, active, a person`);
   expect(listed(DEFAULT)).toBeUndefined();
@@ -181,14 +182,14 @@ test("people with companies of different owners are counted once and said, and t
   const all = people("[GREENWARE] everybody", "first_name", "NotEmpty");
   // Seven people: Riley and Sam have two each alone, two have companies of different owners, and one has a company without an owner.
   expect((await from({ audiences: [all] }, [all.name])).sort()).toEqual([RILEY, SAM]);
-  expect(gate("A")).toContain("7 records in this play's audiences have 2 account owners today. 1 has no owner: it is held. 2 are people whose companies have different owners: they are held, because nobody says which owner counts. An owner who isn't among those isn't asked about");
+  expect(gate("A")).toContain(`7 records in "[GREENWARE] everybody" have 2 account owners (counted ${TODAY}). 1 has no owner: it is held. 2 are people whose companies have different owners: they are held, because nobody says which owner counts. An owner who isn't among those isn't asked about`);
   expect(question().question).toContain(`${RILEY} (2 records in this play; `);
   expect(question().question).not.toContain(DEFAULT);
   expect(gate("A")).not.toContain("add up");
   // Nobody with two owners: not a word about it. One person is at two companies of Riley's.
   const one = people("[GREENWARE] Tomas", "first_name", "Equal", "Tomas");
   expect(await from({ audiences: [one] }, [one.name])).toEqual([RILEY]);
-  expect(gate("A")).toContain("1 record in this play's audiences has 1 account owner today. An owner");
+  expect(gate("A")).toContain(`1 record in "[GREENWARE] Tomas" has 1 account owner (counted ${TODAY}). An owner`);
   // A company without an owner names nobody, so the other one's owner gets the person.
   const ines = people("[GREENWARE] Ines", "first_name", "Equal", "Ines");
   expect(await from({ audiences: [ines] }, [ines.name])).toEqual([SAM]);
@@ -198,14 +199,14 @@ test("people with companies of different owners are counted once and said, and t
   expect(gate("A")).toContain("(those with an owner are people whose companies have different owners)");
   // Beside companies, whose owners are counted as before.
   expect((await from({ audiences: [all] }, [all.name, "audseg_closedwon45d"])).sort()).toEqual([RILEY, SAM]);
-  expect(gate("A")).toContain("9 records in this play's audiences have 2 account owners today");
+  expect(gate("A")).toContain(`9 records in "[GREENWARE] everybody" and "Closed-won last 45d" (audseg_closedwon45d) have 2 account owners (counted ${TODAY})`);
 });
 
 test("one step decides for a person with several companies: one owner gets them, several hold them, in any order", () => {
   type(confirmBoth);
   const code = readFileSync(join(t.f.root, "clients", "acme", "reps", "who-no-crm.py"), "utf8");
   const gets = (...owners: unknown[]) => runHandlers({ root: t.f.root, budget: { spent: 0 }, code, calls: owners.map((owner_id) => ({ inputs: { owner_id } })) }).map((r) => { if (!r.ok) throw new Error(r.error); const x = r.output as Record<string, string>; return x.send_to || x.reason; });
-  const two = `held: this record's companies have 2 owners: ${RILEY.slice(0, 15)}, ${SAM.slice(0, 15)}`;
+  const two = `held: this person's companies have different owners: ${RILEY.slice(0, 15)}, ${SAM.slice(0, 15)}`;
   expect(gets([RILEY], [RILEY, RILEY.slice(0, 15)], [null, "", RILEY], [[RILEY], []])).toEqual([RILEY, RILEY, RILEY, RILEY]);
   // Sam left and Riley takes over, and still two owners: nobody guesses.
   expect(gets([RILEY, SAM], [SAM, RILEY], [SAM, null, RILEY, SAM])).toEqual([two, two, two]);
@@ -223,6 +224,73 @@ test("a draft that takes the first of a person's companies is refused, wherever 
   expect(errors(pin("Owner", "$.owner_id"), node("Look up", { id: pin("trigger", "$.fields.accounts[0].id") }), node("Owner", { record: pin("Look up", "$.result") }))).toEqual(refused("Look up", "$.fields.accounts[0].id"));
   // All of them is right, and so is an account agent that looks at one company for something else.
   expect(errors(pin("Owner", "$.owner_ids", "array"), node("Owner", { accounts: pin("trigger", "$.accounts", "array") }), node("Judge", { accountId: pin("trigger", "$.accounts[0].id", "number") }))).toEqual([]);
+});
+
+test("a draft for people has one rep step, and it gets the owners of all of a person's companies as a list", async () => {
+  type(confirmBoth);
+  const all = people("[GREENWARE] everybody", "first_name", "NotEmpty");
+  const code = readFileSync(join(t.f.root, "clients", "acme", "reps", "who-no-crm.py"), "utf8");
+  const pin = (sourceNodeId: string, sourcePath: string, type = "string") => ({ type, sourceNodeId, sourcePath });
+  const who = (id: string, name: string, owner: object, more: object = {}) => ({ id, name, nodeType: "code", code, inputSchema: { type: "object", properties: { owner_id: owner } }, incomingEdges: [{ sourceNode: "owners" }], ...more });
+  const owners = (outputSchema: object) => ({ id: "owners", name: "Owners", nodeType: "code", code: "x", outputSchema, inputSchema: { type: "object", properties: { accounts: pin("trigger", "$.accounts", "array") } } });
+  const errors = (...nodes: object[]) => repsGraphErrors(t.f, REF, { nodes, summary: { edges: nodes.flatMap((n) => ((n as { incomingEdges?: { sourceNode: string }[] }).incomingEdges ?? []).map((e) => ({ sourceNode: e.sourceNode, targetNode: (n as { id: string }).id }))) } }, new Date().toISOString()).errors;
+  const WHO = "[GREENWARE] who gets this";
+  const right = [owners({ owner_ids: "array" }), who("who", WHO, pin("owners", "$.owner_ids", "array"))];
+  const random = [owners({ owner_id: "string" }), who("who", WHO, pin("owners", "$.owner_id"))];
+  // A play over companies: each has one owner.
+  expect([errors(...right), errors(...random)]).toEqual([[], []]);
+  await from({ audiences: [all] }, [all.name]);
+  expect(errors(...right)).toEqual([]);
+  const one = [expect.stringContaining(`"${WHO}" is given one owner, and this play hands over people, who can have several companies`)];
+  expect(errors(...random)).toEqual(one);
+  // Called a list where it is pinned, and still one owner where it is made.
+  expect(errors(random[0]!, who("who", WHO, pin("owners", "$.owner_id", "array")))).toEqual(one);
+  const list = pin("owners", "$.owner_ids", "array");
+  expect(errors(right[0]!, who("a", `${WHO}: first company`, list), who("b", `${WHO}: second company`, list))).toEqual([expect.stringContaining(`"${WHO}: first company" and "${WHO}: second company" both decide who gets the same person, so one person could go to two reps`)]);
+  expect(errors(right[0]!, who("who", WHO, list, { listMode: true }))).toEqual([expect.stringContaining(`"${WHO}" repeats, so it decides once for each company`)]);
+});
+
+test("Gate A says what is held for an owner who isn't a person, however few companies they have", () => {
+  type(confirmBoth);
+  type(`gw client reps acme --rep '${SAM} = not a person'`);
+  expect(gate("A")).toContain(`Held: owner ${SAM} isn't a person (1 record in this play; ${SAMS})`);
+  // The list has somebody for one of the two alone.
+  type(`gw client reps acme --rep '${RILEY} = left, nobody takes over'`);
+  expect(gate("A")).toContain("no account owner of this play's records has a confirmed rep");
+});
+
+test("an owner who came after the count isn't said to be needed or not", async () => {
+  const r = loadReps(t.f, "acme");
+  const later = { ownerId: "005SIM000000777AAA", won: 0, open: 0, companies: { all: 2 }, says: [] };
+  writeSignedRecord(t.f, join(t.f.root, "clients", "acme", "reps", "reps.json"), "reps.json", { ...r, found: { ...r.found!, owners: [...r.found!.owners, later] } });
+  type("gw show acme/p-01");
+  expect(question().question).toContain(`The other 49 account owners aren't needed for this play. 1 account owner wasn't counted: Clay lists them only since the count of ${TODAY}, so Greenware can't say whether this play has records of theirs`);
+});
+
+test("one answer for all the owners asked about: nobody is a person, or nothing is settled now", () => {
+  const all = `1: ${SAM} = not a person | ${RILEY} = not a person`;
+  expect(comment("1: not a person")).toThrow(all);
+  expect(comment("1: hold for now")).toThrow('to go on and leave what these owners have held, answer "1: hold-their-accounts"');
+  comment(all, true)();
+  expect([listed(SAM)?.status, listed(RILEY)?.status]).toEqual(["not a person", "not a person"]);
+});
+
+test("taking over from the owner of most companies is said with that number before anything is saved, and counts with one word more", () => {
+  type(confirmBoth);
+  const said = type(`gw client reps acme --rep '${DEFAULT} = left, Riley Novak takes over'`);
+  expect(said).toContain(`Owner ${DEFAULT} ${LARGE}, and Riley Novak would get all of it (1,640 companies, 0 with a won deal and 0 with an open one). Nothing was saved. If the owner isn't a person, say: ${DEFAULT} = not a person.`);
+  expect(listed(DEFAULT)).toBeUndefined();
+  expect(type(`gw client reps acme --rep '${DEFAULT} = left, Riley Novak takes over, a person'`)).toContain("Saved 1 rep");
+  expect(listed(DEFAULT)).toMatchObject({ status: "left", person: true, replacedBy: RILEY });
+});
+
+test("a read that changes who gets work names the plays it touches", () => {
+  const r = loadReps(t.f, "acme");
+  writeSignedRecord(t.f, join(t.f.root, "clients", "acme", "reps", "reps.json"), "reps.json", { ...r, found: { ...r.found!, owners: r.found!.owners.map(({ share: _, ...o }) => o) } });
+  saveReps(t.f, "acme", [readRep(DEFAULT, "Ben Novak, ben@acme.example, active")], "dana");
+  const shown = type("gw client reps acme --refresh");
+  expect(shown).toContain("Plays that hand work to these reps: - acme/p-01 waits at Gate A and will be built with the new one");
+  expect(type("gw client reps acme --refresh")).not.toContain("Plays that hand work");
 });
 
 /** A play whose records are the default owner's and two others', with the two on the list. */
@@ -288,7 +356,7 @@ test("Plan and Build are told where the owner is", () => {
   expect(repsPrompt(t.f, { ...play, stage: "plan" })).toContain(`so the owners come from the company field sfdc_owner_id ("Salesforce Owner ID"). Read a record's owner there: find the record's company and read it from that, never from a deal`);
   expect(repsPrompt(t.f, { ...play, stage: "plan" })).toContain("A person can have several companies. Read the owner of each one, and give steps 1 and 3 all of them as one list in `owner_id`");
   expect(repsPrompt(t.f, { ...play, stage: "build" })).toContain("A record's owner is in the company field sfdc_owner_id: read it there.");
-  expect(repsPrompt(t.f, { ...play, stage: "build" })).toContain("or for a person to the list (type `array`) of the owner IDs of all their companies, never the first company's");
+  expect(repsPrompt(t.f, { ...play, stage: "build" })).toContain("or for a person to the list (type `array`) of the owner IDs of all their companies, from one step that brings them together: never the first company's");
 });
 
 test("words are never taken for a query: a plan's sentence, a comment in a step and an agent's prompt pass without a word", () => {
@@ -408,6 +476,17 @@ test("the owners come from one read of the field and two counts for each, and no
   expect(calls().some((x) => /search-ids|records get/.test(x))).toBe(false);
 });
 
+test("an owner's share is of the companies somebody owns, however many have no owner", async () => {
+  const { found } = await live({ values: [[null, 900], [RILEY, 90], [SAM, 10]] });
+  expect(found.owners.map((o) => o.share)).toEqual([90, undefined]);
+});
+
+test("records of owners beyond Clay's list are never said to be held", async () => {
+  await live({ truncated: true, values: [[RILEY, 60]], counts: `case "$*" in *005SIM*) echo '{"count":3}';; *Empty*) echo '{"count":1}';; *) echo '{"count":9}';; esac` });
+  await from({ audiences: [CANADA] }, [CANADA.name]);
+  expect(gate("A")).toContain("1 has no owner: it is held. 5 match no owner Clay listed, and its list isn't complete, so Greenware can't say who gets them. An owner who");
+});
+
 test("a list Clay cut short is never called complete, and counts stop at the owners with the most companies", async () => {
   const { found, problems, shown } = await live({ truncated: true, values: Array.from({ length: MAX_COUNTED + 5 }, (_, i) => [`005SIM${String(i).padStart(9, "0")}AAA`, 500 - i]) });
   expect(calls().filter((x) => x.includes("list-values"))[0]).toContain(`--limit ${MAX_OWNERS}`);
@@ -431,7 +510,11 @@ test("many owners are counted together first, and counts that don't add up name 
   };
   expect(await play(3)).toEqual([id(77)]);
   expect(calls().filter((x) => x.includes("--filter"))).toHaveLength(6 + 2 + 25);
-  expect(gate("A")).toContain("3 records in this play's audiences have 1 account owner today");
+  expect(gate("A")).toContain(`3 records in "[GREENWARE] Canada" have 1 account owner (counted ${TODAY})`);
+  // Clay said its list has everybody, and one record is nobody's on it.
+  expect(await play(4)).toHaveLength(20);
+  expect(gate("A")).toContain("(1 record matches no owner on Clay's list, which should have all of them)");
+  expect(question().question).toContain("You can answer for only some: start each answer with its owner ID, as in '005SIM000000077AAA = …'. The others stay held. 005SIM000000077AAA (423 companies), 005SIM000000000AAA (500 companies), 005SIM000000001AAA (499 companies)");
   expect(await play(2)).toHaveLength(20);
   expect(gate("A")).toContain("(Clay's counts don't add up)");
 });
@@ -445,12 +528,12 @@ test("counts of people that can't be true together name nobody, and one Clay doe
     return gate("A");
   };
   // Forty and thirty of fifty: twenty have both, and five a company without an owner only.
-  expect(await play(40, 30, 50, 55, 60)).toContain("60 records in this play's audiences have 2 account owners today. 5 have no owner and 5 have no owner that Clay listed: they are held. 20 are people whose companies have different owners");
+  expect(await play(40, 30, 50, 55, 55)).toContain(`55 records in "[GREENWARE] everybody" have 2 account owners (counted ${TODAY}). 5 have no owner: they are held. 20 are people whose companies have different owners`);
   expect(question().question).toContain(`${RILEY} (20 records in this play; `);
   expect(await play(40, 30, 80, 80, 90)).toContain("(Clay's counts don't add up)");
   expect(await play(40, 30, 50, 45, 60)).toContain("(Clay's counts don't add up)");
   expect(await play(40, 30, 50, 55, 54)).toContain("(Clay's counts don't add up)");
-  expect(await play(40, 30, 50, 55, 60, `*Empty*) case "$*" in *${SAM}*) exit 5;; *) echo '{"count":0}';; esac;; `)).toContain("(Clay couldn't count them)");
+  expect(await play(40, 30, 50, 55, 55, `*Empty*) case "$*" in *${SAM}*) exit 5;; *) echo '{"count":0}';; esac;; `)).toContain("(Clay couldn't count them)");
 });
 
 test("a count Clay doesn't give is left out and said, never shown as none", async () => {

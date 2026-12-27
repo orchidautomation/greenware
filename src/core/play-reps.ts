@@ -19,9 +19,9 @@ import { withGoLive } from "./made-guard.ts";
 import { isSetAside, linesOf, oneLine, quoteArg, setAsideWithout } from "./reasons.ts";
 import {
   type AffectedPlay, candidatesLine, changedReps, checkReps, codeHash, currentRepsHash, choiceSays, dealsOf, doubtOf, fieldSpec, fieldWords, type FoundOwner, handsTo, heldReps, loadReps, namelessLine, openChoice, ownerKey, type OwnerField, ownersFrom, ownerWord, ownsOf, partlySaid, proposalLine, proposalsHash, proposedReps, readRep, readsAs, REP_FORM, repAnswer, repLine, repName, repOf, type RepSaid, repWords, type RepsRecord, type RepsSaved, REPS_DIR,
-  FIND_NODE, isWho, repsPart, ensureReps, saveReps, saysInFull, shareOf, shareSays, trustsList, unknownOwners, untilChosen, whyFrom, WHO_CODE, WHO_CODE_NO_CRM, WHO_NODE, WHO_OUTPUTS,
+  FIND_NODE, isWho, NO_PERSON as NOBODYS, NOT_A_PERSON, settlesNothing, repsPart, ensureReps, saveReps, saysInFull, shareOf, shareSays, trustsList, unknownOwners, untilChosen, whyFrom, WHO_CODE, WHO_CODE_NO_CRM, WHO_NODE, WHO_OUTPUTS,
 } from "./reps.ts";
-import { notePlayOwners, ofPlay, playOwnersErrors, playOwnersLine } from "./play-owners.ts";
+import { handsOverPeople, notePlayOwners, ofPlay, playOwnersErrors, playOwnersLine, sinceCount } from "./play-owners.ts";
 import { type OwnerFrom, type PlayState, STAGES } from "./schemas.ts";
 import { asksForSomeone, handsOver, planSendErrors, repSteps, shutForSomeone } from "./send-to.ts";
 import { followReps } from "./reps-question.ts";
@@ -63,7 +63,7 @@ function whereOwners(r: RepsRecord, clientId: string): string {
   const open = openChoice(r);
   if (open) return `Which field holds a record's owner isn't settled: ${choiceSays(clientId, open)}. The person chooses. Plan with the one the idea names, or else the likeliest, and give it in \`ownerFrom\`: Gate A shows it beside their choice.`;
   const from = ownersFrom(r);
-  if (from) return `${whyFrom(clientId, r)}. Read a record's owner there${from.on === "companies" ? ": find the record's company and read it from that, never from a deal" : ""}, unless the idea names another field.${from.on === "companies" ? ` A person can have several companies. Read the owner of each one, and give steps 1 and 3 all of them as one list in \`owner_id\`: one owner among them gets the row, and several hold it. Never take the first company, and never hand the row over once for each.` : ""}`;
+  if (from) return `${whyFrom(clientId, r)}. Read a record's owner there${from.on === "companies" ? ": find the record's company and read it from that, never from a deal" : ""}, unless the idea names another field.${from.on === "companies" ? ` A person can have several companies. Read the owner of each one, and give steps 1 and 3 all of them as one list in \`owner_id\` (type \`array\`): one owner among them gets the person, and different ones hold them. Never take the first company, never decide or hand over once for each, and hold a person when one of their companies couldn't be read.` : ""}`;
   return "Read the record's owner from a field this workspace has: `gw clay audiences fields list --entity-type deals`, and where no deal field holds the owner's ID, the same for `companies`.";
 }
 
@@ -116,7 +116,7 @@ export function repsPrompt(f: Factory, play: PlayState): string {
   if (!routesToReps(playDir(f, play))) return "";
   if (play.stage === "build") {
     const dir = `.greenware/context/client/${REPS_DIR}`;
-    return `\n\n## The client's sales reps\n\nBuild the steps of 07b, "The steps every handoff goes through"; the settings are printed there. \`${WHO_NODE}\` and \`${FIND_NODE}\` both hold the code in \`${dir}/${WHO_CODE}\` (in the play folder) unchanged, with this outputSchema: \`${JSON.stringify(WHO_OUTPUTS)}\`. ${ownerFieldsOf(f, play).length ? `A record's owner is in ${and(ownerFieldsOf(f, play).map(fromWords))}: read it there. ` : ""}Pin \`owner_id\` of both to the record's owner ID, or for a person to the list (type \`array\`) of the owner IDs of all their companies, never the first company's, and \`crm\` of \`${WHO_NODE}\` to the whole output (\`$\`) of the step that looks up \`look_up\`. A workflow with no CRM step holds \`${dir}/${WHO_CODE_NO_CRM}\` instead, with no \`crm\` and no lookup.\n\nIn every step the plan marks \`rep\` under "Who gets it", the field that says who gets it is \`{{send_to}}\` or \`{{send_to_email}}\`, pinned straight to \`${WHO_NODE}\`: no code, merge or lookup in between. A step marked otherwise keeps its own recipient: never give the rep a message meant for the prospect. The only way into a \`rep\` step, Slack messages included, is a conditional on that step with the rule \`send_to\` NotEqual \`""\`; the live-run gate may follow it. Greenware compares the code and refuses any other source for a \`rep\` step, with the step and the field.\n\nWrite these steps' files in \`build/\` like any other. gw keeps a file that holds a rep's name or address out of git by itself, so in \`build.md\`, \`build.json\` and every other step name reps by owner ID: those files are worth keeping. Write no rep's address into another step.\n`;
+    return `\n\n## The client's sales reps\n\nBuild the steps of 07b, "The steps every handoff goes through"; the settings are printed there. \`${WHO_NODE}\` and \`${FIND_NODE}\` both hold the code in \`${dir}/${WHO_CODE}\` (in the play folder) unchanged, with this outputSchema: \`${JSON.stringify(WHO_OUTPUTS)}\`. ${ownerFieldsOf(f, play).length ? `A record's owner is in ${and(ownerFieldsOf(f, play).map(fromWords))}: read it there. ` : ""}Pin \`owner_id\` of both to the record's owner ID, or for a person to the list (type \`array\`) of the owner IDs of all their companies, from one step that brings them together: never the first company's, and never one \`${WHO_NODE}\` for each. Pin \`crm\` of \`${WHO_NODE}\` to the whole output (\`$\`) of the step that looks up \`look_up\`. A workflow with no CRM step holds \`${dir}/${WHO_CODE_NO_CRM}\` instead, with no \`crm\` and no lookup.\n\nIn every step the plan marks \`rep\` under "Who gets it", the field that says who gets it is \`{{send_to}}\` or \`{{send_to_email}}\`, pinned straight to \`${WHO_NODE}\`: no code, merge or lookup in between. A step marked otherwise keeps its own recipient: never give the rep a message meant for the prospect. The only way into a \`rep\` step, Slack messages included, is a conditional on that step with the rule \`send_to\` NotEqual \`""\`; the live-run gate may follow it. Greenware compares the code and refuses any other source for a \`rep\` step, with the step and the field.\n\nWrite these steps' files in \`build/\` like any other. gw keeps a file that holds a rep's name or address out of git by itself, so in \`build.md\`, \`build.json\` and every other step name reps by owner ID: those files are worth keeping. Write no rep's address into another step.\n`;
   }
   if (play.stage === "verify") {
     return `\n\n## Handoffs to reps\n\nThe draft's \`${WHO_NODE}\` step holds the reps the client confirmed. By the record's owner ID:\n${expected(loadReps(f, play.client))}\n- any other owner, a record with none, and anyone the CRM doesn't call active: held, with the reason\n\nRun real rows whose owner is listed, and one row for each other case the test data has. A handoff assertion passes only on rows whose \`send_to\` isn't empty: when every row was held, it is \`unverified\`, and say that nothing was handed off. In this play's files name reps by owner ID, never by name or email: gw keeps a file that names one out of git, and the report is worth keeping there.\n`;
@@ -313,9 +313,9 @@ function handsOut(r: RepsRecord): boolean {
  * somebody gets work. `before`: the owners it named last, for a list that no longer says who owns the deals. It names
  * every owner it is about. While the list hands work to nobody, and Clay names nobody either, it recommends nothing:
  * only a person approves a play that hands nothing to anyone, by saying so. `others`: owners who aren't on the list
- * either, and whom this play doesn't need.
+ * either, and whom this play doesn't need. `later`: how many came on Clay's list only after the play's were counted.
  */
-export function repsDecision(clientId: string, r: RepsRecord, before: readonly string[] = [], others = 0): Record<string, unknown> | null {
+export function repsDecision(clientId: string, r: RepsRecord, before: readonly string[] = [], others = 0, later: { on: string; n: number } | null = null): Record<string, unknown> | null {
   interface Asked extends Pick<FoundOwner, "ownerId" | "won" | "open" | "companies" | "share" | "here"> { left?: true }
   const usable = handsOut(r);
   const owners: Asked[] = r.found ? unknownOwners(r) : before.filter((id) => !repOf(r.reps, id)).map((ownerId) => ({ ownerId, won: 0, open: 0 }));
@@ -330,31 +330,36 @@ export function repsDecision(clientId: string, r: RepsRecord, before: readonly s
   // Whoever has nearly every company is often nobody: said beside them, and never settled without a person.
   const large = asked.filter((o) => o.share);
   const matched = proposedReps(r).length;
-  const about = (o: Asked) => { const has = [...(o.companies ? [dealsOf(o)] : [o.won ? `${o.won} won` : "", o.open ? `${o.open} open` : ""]), o.share && !one ? "often a default owner, not a person" : "", o.left && owners.length ? "left, and nobody takes over" : ""].filter(Boolean); return `${o.ownerId}${has.length ? ` (${has.join(", ")})` : ""}`; };
+  // Twenty of them with every count each is a page nobody reads.
+  const brief = asked.length > 5;
+  const size = (o: Asked) => (brief && !o.share && o.companies ? dealsOf({ won: 0, open: 0, companies: { all: o.companies.all }, here: o.here }) : dealsOf(o));
+  const about = (o: Asked) => { const has = [...(o.companies ? [size(o)] : [o.won ? `${o.won} won` : "", o.open ? `${o.open} open` : ""]), o.share && !one ? "often a default owner, not a person" : "", o.left && owners.length ? "left, and nobody takes over" : ""].filter(Boolean); return `${o.ownerId}${has.length ? ` (${has.join(", ")})` : ""}`; };
   const one = asked.length === 1;
   const owner = ownerWord(r.found);
   const inOrder = one ? "" : ', in this order with " | " between them';
+  const some = asked.length < 3 ? "" : ` You can answer for only some: start each answer with its owner ID, as in "${asked[0]?.ownerId} = …". The others stay held.`;
   const more = [
     all.length > asked.length ? `Another ${listed(all.length - asked.length, owner)} with less stay held until they're on the list: gw client reps ${clientId}` : "",
     others ? `The other ${listed(others, owner)} ${others === 1 ? "isn't" : "aren't"} needed for this play` : "",
+    later?.n ? `${listed(later.n, owner)} ${later.n === 1 ? "wasn't" : "weren't"} counted: Clay lists them only since the count of ${later.on}, so Greenware can't say whether this play has records of theirs. What they have stays held until they're on the list` : "",
   ].filter(Boolean).map((x) => `. ${x}`).join("");
   const somebody = `a name, a work email and "active, a person"`;
   const question = `${one && large.length
     ? `Is ${owner} ${asked[0]!.ownerId} a person? It ${shareSays(asked[0]!.share!)} (${dealsOf({ ...asked[0]!, share: undefined })}). If it isn't one, answer "${NO_PERSON}", and what it owns is held. If somebody works all of it, write ${somebody}`
     : owners.length
-    ? `Who ${one ? `is this ${owner}` : `are these ${owner}s`}? Write a name, a work email and "active", or "left" and who takes over${inOrder}.${large.length ? ` For one that is no person, write "not a person". If somebody works all that a default owner has, write ${somebody}.` : ""} ${asked.map(about).join(", ")}`
+    ? `Who ${one ? `is this ${owner}` : `are these ${owner}s`}? Write a name, a work email and "active", or "left" and who takes over${inOrder}.${large.length ? ` For one that is no person, write "not a person". If somebody works all that a default owner has, write ${somebody}.` : ""}${some} ${asked.map(about).join(", ")}`
     : left.length
-    ? `Who takes over from ${one ? `this ${owner}` : `these ${owner}s`}, who left? Write "left, " and who takes over${inOrder}. ${asked.map(about).join(", ")}`
+    ? `Who takes over from ${one ? `this ${owner}` : `these ${owner}s`}, who left? Write "left, " and who takes over${inOrder}.${some} ${asked.map(about).join(", ")}`
     : `Who are ${clientId}'s reps? ${r.found ? `Greenware found no ${owner} to ask about` : "Their list is empty here, and doesn't say who owns the deals"}. Write each as an owner ID = a name, a work email, active, with " | " between them`}${more}`;
   const held = `what ${all.length === 1 ? "this owner has" : `these ${all.length} owners have`} is held for review, with the reason on each row`;
-  const gets = r.found ? r.found.owners.length - all.length : r.reps.length;
+  const gets = (r.found ? r.found.owners : r.reps).filter((o) => { const rep = repOf(r.reps, o.ownerId); return rep && "to" in handsTo(r.reps, rep); }).length;
   return {
     id: REPS_DECISION, question,
     ...(matched || usable ? { recommended: matched ? MATCHES : USE_LIST } : {}),
     options: [
       ...(matched ? [{ id: MATCHES, action: "approve", what: `Use the names and emails Clay has for ${matched === all.length ? "them" : `${matched} of them, and hold what the others own for review`}` }] : []),
       usable
-        ? { id: USE_LIST, action: "approve", what: `Use the client's rep list as it is: ${listed(gets, owner)} on it, and ${held}` }
+        ? { id: USE_LIST, action: "approve", what: `Use the client's rep list as it is: ${listed(gets, owner)} on it ${gets === 1 ? "has" : "have"} somebody who gets the work, and ${held}` }
         : { id: HOLD_ALL, action: "approve", what: "Hand nothing to anyone: every account is held for review, with the reason on each row" },
       ...(usable && large.length === 1 ? [{ id: NO_PERSON, action: "approve", what: `Owner ${large[0]!.ownerId} isn't a person: hold its ${dealsOf({ won: 0, open: 0, companies: { all: large[0]!.companies!.all } })}, and never ask about it again${all.length > 1 ? ". What the others own is held for review" : ""}` }] : []),
       ...(usable ? [] : [{ id: FILL_IN, action: "wait", what: "Fill in the client's rep list, and the play uses it" }]),
@@ -386,7 +391,10 @@ export function repsQuestion(f: Factory, play: PlayState): { was: Record<string,
 /** The question for one play: about the owners its records have, where those were counted. */
 function decisionFor(f: Factory, play: PlayRef, list: RepsRecord, before?: readonly string[]): Record<string, unknown> | null {
   const own = ofPlay(f, play, list);
-  return repsDecision(play.client, own, before, unknownOwners(list).length - unknownOwners(own).length);
+  const [here, since] = [new Set(unknownOwners(own).map((o) => ownerKey(o.ownerId))), sinceCount(f, play, list)];
+  const others = unknownOwners(list).map((o) => ownerKey(o.ownerId)).filter((id) => !here.has(id));
+  const later = others.filter((id) => since?.owners.has(id)).length;
+  return repsDecision(play.client, own, before, others.length - later, since && { on: since.on, n: later });
 }
 
 /** What an approval of this play's Gate A rests on in the client's list: who gets whose work, the question about the rest, and the field that says who owns a record. Null for a play that hands nothing to a rep. */
@@ -471,6 +479,8 @@ function askedAbout(dir: string): Asked | null {
 /** A person's answer as reps: one per owner, in the order asked or each starting with its owner ID. */
 export function readRepAnswer(owners: readonly string[], answer: string): RepSaid[] {
   const parts = answer.split("|").map((x) => x.trim()).filter(Boolean);
+  // The one answer that is the same for all of them. It is read back with every owner in it before it counts.
+  if (parts.length === 1 && owners.length > 1 && NOBODYS.test(parts[0]!.replace(/[\s.!]+$/, ""))) return owners.map((id) => readRep(id, NOT_A_PERSON));
   const said = parts.map((part) => {
     const id = /^([A-Za-z0-9_-]{1,64})\s*[=:]\s*(.+)$/.exec(part);
     return id ? { id: id[1]!, text: id[2]! } : { id: null, text: part };
@@ -479,7 +489,7 @@ export function readRepAnswer(owners: readonly string[], answer: string): RepSai
   if (byOrder ? parts.length !== owners.length : said.some((x) => x.id === null)) {
     throw new FactoryError(owners.length === 1
       ? `Nothing was approved: that names ${parts.length} people, and the question is about one owner. Write ${REP_FORM}.`
-      : `Nothing was approved: the answer doesn't say who is who. ${owners.length ? `Give ${owners.length} answers in the order asked, with " | " between them, or start` : "Start"} each with its owner ID: "${owners[0] ?? "<owner ID>"} = Riley Novak, riley@acme.example, active | …".`);
+      : `Nothing was approved: the answer doesn't say who is who. ${owners.length ? `Give ${owners.length} answers in the order asked, with " | " between them, or start` : "Start"} each with its owner ID, and leave out those you don't know: "${owners[0] ?? "<owner ID>"} = Riley Novak, riley@acme.example, active | …".`);
   }
   const stray = owners.length ? said.filter((x) => x.id !== null && !owners.some((o) => ownerKey(o) === ownerKey(x.id!))) : [];
   if (stray.length) throw new FactoryError(`Nothing was approved: the question isn't about owner ${stray.map((x) => x.id).join(", ")}. It asks about ${owners.join(", ")}. Anyone else goes on the list with gw client reps.`);
@@ -487,8 +497,13 @@ export function readRepAnswer(owners: readonly string[], answer: string): RepSai
 }
 
 /** An answer Greenware offers when the list is another way than now: it is said to be that, and never read as somebody's name. */
-function notOffered({ client: clientId, id }: PlayRef, asked: Asked, answer: string): void {
+function notOffered(f: Factory, { client: clientId, id }: PlayRef, asked: Asked, answer: string): void {
   const said = bareId(answer);
+  if (settlesNothing(answer)) {
+    const list = readable(f, clientId);
+    const go = typeof list !== "string" && handsOut(ofPlay(f, { client: clientId, id }, list)) ? USE_LIST : HOLD_ALL;
+    throw new FactoryError(`Nothing was approved: to go on and leave what these owners have held, answer "${asked.name}: ${go}"${go === HOLD_ALL ? ". That hands nothing to anyone, because nobody on the list gets work yet" : ""}.`);
+  }
   if (said === bareId(USE_LIST)) throw new FactoryError(`Nothing was approved: ${clientId}'s rep list hands work to nobody yet. Fill it in with gw client reps ${clientId}, or answer question ${asked.name} with who they are. To approve a play that hands nothing to anyone: "${asked.name}: ${HOLD_ALL}".`);
   if ([HOLD_ALL, MATCHES, FILL_IN].some((x) => bareId(x) === said)) throw new FactoryError(`Nothing was approved: question ${asked.name} doesn't offer "${oneLine(answer)}" now, because ${clientId}'s rep list changed. gw show ${clientId}/${id} shows what it offers.`);
 }
@@ -507,11 +522,11 @@ export function repsReadBack(f: Factory, ref: PlayRef, read: { answers: Readonly
   const asked = askedAbout(playDir(f, ref));
   const answer = asked && !read.picked.has(asked.name) ? read.answers.get(asked.name) : undefined;
   if (!asked || answer === undefined) return null;
-  notOffered(ref, asked, answer);
+  notOffered(f, ref, asked, answer);
   const said = readRepAnswer(asked.owners, answer);
   // Refused before a command that would be refused is printed.
   const list = readable(f, ref.client);
-  if (typeof list !== "string" && said.some((x) => x.status === "active" && !x.person && shareOf(list.found, x.ownerId))) checkReps(f, ref.client, said);
+  if (typeof list !== "string" && said.some((x) => (x.status === "active" || x.next) && !x.person && shareOf(list.found, x.ownerId))) checkReps(f, ref.client, said);
   return { name: asked.name, answer, reads: readsAs(said), inFull: inFull(asked.owners, said) };
 }
 
@@ -543,7 +558,7 @@ export function repsRuling(f: Factory, ref: PlayState, read: { answers: Readonly
   const known = typeof list === "string" ? [] : [...list.reps, ...proposedReps(list)];
   const answer = asked ? read.answers.get(asked.name) : undefined;
   const pick = asked ? read.picked.get(asked.name) : undefined;
-  if (asked && answer !== undefined && !pick) notOffered(ref, asked, answer);
+  if (asked && answer !== undefined && !pick) notOffered(f, ref, asked, answer);
   const own = asked && answer !== undefined && !pick ? readRepAnswer(asked.owners, answer) : [];
   const personal = (text: string) => (asked && /\S@\S/.test(text)) || [...own, ...known].some((x) => (x.name && namesPerson(text, x.name)) || (x.email && holdsAddress(text, x.email)));
 
@@ -815,7 +830,7 @@ export function repsGateLines(f: Factory, play: PlayState, shown = repsShown(f, 
   const list = readable(f, play.client);
   if (typeof list === "string") return []; // nothingHandedOff says it
   const r = ofPlay(f, play, list);
-  const large = r.reps.flatMap((rep) => { const o = r.found?.owners.find((x) => x.share && ownerKey(x.ownerId) === ownerKey(rep.ownerId)); const h = handsTo(r.reps, rep); return o && !rep.unsure ? [{ rep, o, to: "to" in h ? h.to : null }] : []; });
+  const large = r.reps.flatMap((rep) => { const o = r.found?.owners.find((x) => (x.share || rep.status === "not a person") && ownerKey(x.ownerId) === ownerKey(rep.ownerId)); const h = handsTo(r.reps, rep); return o && !rep.unsure ? [{ rep, o, to: "to" in h ? h.to : null }] : []; });
   const unknown = unknownOwners(r);
   const doubts = unknown.flatMap((o) => { const all = doubtOf(o); return all.length ? [{ o, all }] : []; });
   const unread = ownersUnread(f, play, r.found?.at);
@@ -903,6 +918,7 @@ export function repsGraphErrors(f: Factory, play: PlayRef, graph: unknown, start
     const lookup = nodes.find((x) => x.id === pin?.sourceNodeId);
     if (!lookup || pin?.sourcePath !== "$" || actionsOf(lookup).length !== 1 || !USER_LOOKUPS.has(actionsOf(lookup)[0]!)) errors.push(`"${n.name}" doesn't get the CRM's own answer: pin its input crm to the whole output ($) of the step that looks look_up of "${FIND_NODE}" up (Salesforce: SELECT Id, IsActive FROM User WHERE Id = '{{look_up}}'; HubSpot: hubspot-find-owner), with nothing in between`);
   }
+  if (ownerFieldsOf(f, play).some((x) => x.on === "companies") && handsOverPeople(f, play)) errors.push(...onePerPerson(graph, nodes, who));
   for (const { node, path } of firstCompanies(nodes, [...who, ...nodes.filter((x) => x.name === FIND_NODE)])) errors.push(`"${node}" takes one of a person's companies (${path}), and the row would go to whoever owns the one Clay happens to list there. Read the owner of every company in \`accounts\`, and pin owner_id of "${WHO_NODE}" and "${FIND_NODE}" to all of them as one list: they hold a person whose companies have different owners`);
   if (hashes.size > 1) errors.push(`the steps named "${WHO_NODE}" and "${FIND_NODE}" hold different versions of the client's rep list. Copy ${where} into each`);
   for (const n of nodes) {
@@ -936,6 +952,35 @@ function firstCompanies(nodes: readonly BuiltNode[], to: readonly BuiltNode[]): 
   return [...out.values()];
 }
 
+/**
+ * Why a draft that hands over people could give one of them to two reps, or to whichever company came first: more than one step
+ * decides for the same person, or the step is given one owner. A person can have several companies, so it needs all their owners.
+ */
+function onePerPerson(graph: unknown, nodes: readonly BuiltNode[], who: readonly BuiltNode[]): string[] {
+  type Pin = { type?: unknown; sourceNodeId?: unknown; sourcePath?: unknown };
+  const errors: string[] = [];
+  const routes = draftRoutes(graph) ?? [];
+  const before = (id: string) => { const met = new Set([id]); for (const at of met) routes.filter((e) => e.to === at).forEach((e) => met.add(e.from)); return met; };
+  const behind = who.map((n) => before(n.id));
+  const twice = who.filter((_, i) => behind.some((x, j) => i !== j && [...behind[i]!].some((id) => x.has(id))));
+  if (twice.length) errors.push(`${and(twice.map((n) => `"${n.name}"`))} both decide who gets the same person, so one person could go to two reps. Bring the owners of all the person's companies together, and give them to one "${WHO_NODE}" as a list`);
+  const isList = (n: BuiltNode): boolean => {
+    const pin = (n.raw.inputSchema as { properties?: Record<string, Pin | null> } | undefined)?.properties?.owner_id;
+    if (pin?.type !== "array") return false;
+    // What the step it comes from says it gives. A path into a list, or a step that says nothing, can't be told.
+    const from = nodes.find((x) => x.id === pin.sourceNodeId);
+    const name = /^\$\.(\w+)$/.exec(String(pin.sourcePath))?.[1];
+    const gives = from && name ? (from.raw.outputSchema as Record<string, unknown> | undefined) : undefined;
+    const says = gives && ((gives.properties as Record<string, unknown> | undefined)?.[name!] ?? gives[name!]);
+    return says === undefined || says === "array" || (says as { type?: unknown } | null)?.type === "array";
+  };
+  for (const n of [...who, ...nodes.filter((x) => x.name === FIND_NODE)]) {
+    if (n.raw.listMode === true) errors.push(`"${n.name}" repeats, so it decides once for each company of a person, who could go to two reps. Let it run once, with the owners of all the person's companies as a list`);
+    if (!isList(n)) errors.push(`"${n.name}" is given one owner, and this play hands over people, who can have several companies. Read the owner of every company of the person, and pin owner_id to all of them as a list (type "array"): one owner among them gets the person, and different ones hold them`);
+  }
+  return errors;
+}
+
 /** Whether a step names this field where it reads something: in its settings or its inputs, or in its code outside a comment. A prompt or a comment that mentions it shows nothing. */
 function namesField(n: BuiltNode, field: string): boolean {
   const says = new RegExp(`(?<![\\w])${field.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`);
@@ -951,7 +996,7 @@ export function ownerUnseenLine(f: Factory, play: PlayState): string | null {
 /** Why a real row was held, by how its `reason` reads. */
 const REASONS: readonly [string, RegExp, string][] = [
   ["no_owner", /has no owner$/, "the record has no owner"],
-  ["several_owners", /^held: this record's companies have \d+ owners: /, "the person's companies have different owners"],
+  ["several_owners", /^held: this person's companies have different owners: /, "the person's companies have different owners"],
   ["not_listed", /isn't on the client's rep list$/, "the owner isn't on the rep list"],
   ["not_a_person", /^held: (?:owner \S+ isn't a person|nobody has said whether owner \S+ is a person)$/, "the owner isn't a person, or nobody has said that it is"],
   ["left", /^held: .* left(?: and nobody|, and so did|, and nobody has said|, and owner )/, "the owner left, and nobody active takes over"],

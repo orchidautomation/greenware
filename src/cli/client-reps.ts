@@ -1,6 +1,7 @@
 import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { quoteArg } from "../core/reasons.ts";
-import { type AffectedPlay, candidatesLine, changedReps, choiceSays, dealsOf, doubtOf, fieldSpec, handsTo, heldReps, loadReps, namelessLine, NOT_A_PERSON, openChoice, ownerKey, ownsOf, partlySaid, playLine, proposalsHash, proposedReps, readRep, readsAs, repLine, type RepSaid, type RepsRecord, repsPart, repWords, saveReps, saysInFull, shareSays, unknownOwners, untilChosen, whyFrom } from "../core/reps.ts";
+import { type AffectedPlay, candidatesLine, changedReps, choiceSays, currentRepsHash, dealsOf, doubtOf, fieldSpec, handsTo, heldReps, loadReps, namelessLine, NOT_A_PERSON, openChoice, ownerKey, ownsOf, partlySaid, playLine, proposalsHash, proposedReps, readRep, readsAs, repLine, type RepSaid, type RepsRecord, repsPart, repWords, saveReps, saysInFull, shareSays, unknownOwners, untilChosen, whyFrom } from "../core/reps.ts";
+import { announceReps } from "../core/play-reps.ts";
 import { refuseSecrets } from "../core/secrets.ts";
 import { nextCommand, table } from "./format.ts";
 
@@ -63,7 +64,10 @@ export async function clientReps(f: Factory, clientId: string, o: RepsOptions): 
   const all = [...(o.accept ? proposedReps(before).filter((p) => !named.has(ownerKey(p.ownerId))) : []), ...said];
   // What this very command read first was never shown, so it settles nothing: it is printed below, and asked.
   const result = all.length ? saveReps(f, clientId, all, o.by, undefined, before.found) : null;
-  return { record: result?.record ?? loadReps(f, clientId), problems, saved: all, plays: result?.plays ?? [], settled: result?.settled ?? [] };
+  const record = result?.record ?? loadReps(f, clientId);
+  // A read alone can change who gets work too: an owner turns out to have most of the companies, say.
+  const plays = result?.plays.length || currentRepsHash(before) === null || currentRepsHash(record) === currentRepsHash(before) ? (result?.plays ?? []) : announceReps(f, clientId);
+  return { record, problems, saved: all, plays, settled: result?.settled ?? [] };
 }
 
 export function renderReps(clientId: string, v: RepsView): string {

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ClayCallResult, clayxReads } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { appendEvent, type PlayRef, playDir, readEvents } from "./play.ts";
+import { oneLine } from "./reasons.ts";
 import { fieldSpec, ownerKey, ownersFrom, ownerSpellings, ownerWord, type RepsRecord } from "./reps.ts";
 import type { PlayState } from "./schemas.ts";
 import { loadPrereqs } from "./setup.ts";
@@ -17,9 +18,13 @@ import { planExistingAudiences } from "./validate.ts";
 
 /** The counts of one play, when Plan finished. */
 export interface PlayOwners {
+  /** The audiences they are of, as a person knows them. */
+  audiences: string[];
+  /** The owners who were on Clay's list then, by `ownerKey`: nothing is known of one who came later. */
+  of: string[];
   /** The field the owners were read from (`fieldSpec`): another one makes the counts say nothing. */
   field: string;
-  /** All records in those audiences, those with no owner, and those whose owner isn't among the ones Clay listed. */
+  /** All records in those audiences, those with no owner, and those that match no owner Clay listed, of whom nobody knows who gets them. A list that was complete leaves none. */
   total: number;
   noOwner: number;
   beyond: number;
@@ -29,6 +34,8 @@ export interface PlayOwners {
   owners: Record<string, number>;
 }
 type Counted = PlayOwners | { unknown: string };
+/** Whether some of the play's records are people, who can have several companies: kept with every count, also one that failed. */
+type Note = { playOwners: Counted | null; ownersOfPeople?: true };
 
 /** Owners counted one by one. With more, those who have none are ruled out together first. */
 const SINGLY = 100;
@@ -52,7 +59,7 @@ export function playOwnersErrors(dir: string): string[] {
 }
 
 /** Count whose records the play's audiences hold today, or say why nobody can. Null where the owners aren't read from companies: the deals already name few. */
-async function count(f: Factory, play: PlayState, r: RepsRecord): Promise<Counted | null> {
+async function count(f: Factory, play: PlayState, r: RepsRecord, met: (entity: unknown) => void): Promise<Counted | null> {
   const from = ownersFrom(r);
   if (from?.on !== "companies" || !r.found?.owners.length) return null;
   const dir = playDir(f, play);
@@ -60,18 +67,23 @@ async function count(f: Factory, play: PlayState, r: RepsRecord): Promise<Counte
   if (!names.length) return { unknown: "the plan doesn't say which audiences hold them" };
   const read = (calls: string[][]): Promise<ClayCallResult[]> => clayxReads(calls, { factory: f, client: loadClient(f, play.client), play, stage: "gate_a", mode: f.config.clay });
   const filters = new Map<string, unknown[]>();
+  const audiences: string[] = [];
+  let problem: string | null = null;
   for (const name of names) {
     const planned = loadPrereqs(dir)?.audiences.find((a) => a.name === name || a.id === name);
     let [entity, filter]: [unknown, unknown] = [planned?.entityType, planned?.filter];
     if (!planned) {
       const [got] = await read([["audiences", "get", name]]);
-      const body = got?.exitCode === 0 ? (got.json as { entityType?: unknown; filter?: unknown } | undefined) : undefined;
+      const body = got?.exitCode === 0 ? (got.json as { name?: unknown; entityType?: unknown; filter?: unknown } | undefined) : undefined;
       [entity, filter] = [body?.entityType, body?.filter];
-    }
-    if ((entity !== "companies" && entity !== "people") || (filter as { type?: unknown } | null)?.type !== "GroupOp") return { unknown: `Clay gives no filter for the audience ${name}` };
-    filters.set(entity, [...(filters.get(entity) ?? []), filter]);
+      audiences.push(typeof body?.name === "string" ? `"${oneLine(body.name)}" (${name})` : name);
+    } else audiences.push(`"${oneLine(planned.name)}"`);
+    met(entity);
+    if ((entity !== "companies" && entity !== "people") || (filter as { type?: unknown } | null)?.type !== "GroupOp") problem ??= `Clay gives no filter for the audience ${name}`;
+    else filters.set(entity, [...(filters.get(entity) ?? []), filter]);
   }
-  const out: PlayOwners = { field: fieldSpec(from), total: 0, noOwner: 0, beyond: 0, several: 0, owners: {} };
+  if (problem) return { unknown: problem };
+  const out: PlayOwners = { audiences, of: r.found.owners.map((o) => ownerKey(o.ownerId)), field: fieldSpec(from), total: 0, noOwner: 0, beyond: 0, several: 0, owners: {} };
   const blank = ofCompany(from.field, "Empty");
   const has = (ids: readonly string[], ...or: unknown[]) => group("Or", [...ids.flatMap(ownerSpellings).map((id) => ofCompany(from.field, "Equal", id)), ...or]);
   for (const [entity, all] of filters) {
@@ -116,19 +128,34 @@ async function count(f: Factory, play: PlayState, r: RepsRecord): Promise<Counte
     out.several += several;
     out.beyond += total - theirs - noOwner;
   }
-  if (!out.total) return { unknown: "those audiences are empty today" };
+  if (!out.total) return { unknown: "those audiences were empty" };
+  // Clay said that its list of owners is all of them, so whoever these belong to, the counts missed somebody.
+  if (out.beyond && !r.found.partial) return { unknown: `${n(out.beyond, "record matches", "records match")} no owner on Clay's list, which should have all of them` };
   if (!Object.keys(out.owners).length) return { unknown: out.several ? "those with an owner are people whose companies have different owners" : out.beyond ? "none of them has an owner Clay listed" : "none of them has an owner" };
   return out;
 }
 
 /** Count them once Plan has passed, and keep the answer in the play's log. */
 export async function notePlayOwners(f: Factory, play: PlayState, r: RepsRecord): Promise<void> {
-  appendEvent(f, play, "note", { playOwners: await count(f, play, r) }, play.stage);
+  let people = false;
+  const playOwners = await count(f, play, r, (entity) => { people ||= entity === "people"; });
+  appendEvent(f, play, "note", { playOwners, ...(people ? { ownersOfPeople: true as const } : {}) } satisfies Note, play.stage);
+}
+
+/** Whether this play hands over people by their companies' owners: one of them can have several. Also said by a plan that names no audience for its owners, when its source holds people. */
+export function handsOverPeople(f: Factory, play: PlayRef): boolean {
+  const dir = playDir(f, play);
+  const last = readEvents(f, play).flatMap((e) => ("playOwners" in e.data ? [e.data as unknown as Note] : [])).at(-1);
+  if (last?.ownersOfPeople) return true;
+  const names = named(dir);
+  let planned: NonNullable<ReturnType<typeof loadPrereqs>>["audiences"] = [];
+  try { planned = loadPrereqs(dir)?.audiences ?? []; } catch { /* its own validation says so */ }
+  return planned.some((a) => a.entityType === "people" && (names.length ? names.includes(a.name) || names.includes(a.id ?? "") : a.role === "source"));
 }
 
 /** The last count of a play, or why there is none; null where none was made, and for one of another field than the list's owners come from now. */
-function counted(f: Factory, play: PlayRef, r: RepsRecord): Counted | null {
-  const last = readEvents(f, play).flatMap((e) => ("playOwners" in e.data ? [e.data.playOwners as Counted | null] : [])).at(-1) ?? null;
+function counted(f: Factory, play: PlayRef, r: RepsRecord): (PlayOwners & { on: string }) | { unknown: string } | null {
+  const last = readEvents(f, play).flatMap((e) => { if (!("playOwners" in e.data)) return []; const c = e.data.playOwners as Counted | null; return [c && "field" in c ? { ...c, on: e.ts.slice(0, 10) } : c]; }).at(-1) ?? null;
   const from = ownersFrom(r);
   return last && "field" in last && (!from || fieldSpec(from) !== last.field) ? { unknown: "they were counted by another field than the rep list's owners come from now" } : last;
 }
@@ -141,6 +168,14 @@ export function ofPlay(f: Factory, play: PlayRef, r: RepsRecord): RepsRecord {
   return { ...r, found: { ...r.found, owners } };
 }
 
+/** Owners who came on Clay's list after this play's were counted, and the day of that count. Nobody knows whether the play has records of theirs. */
+export function sinceCount(f: Factory, play: PlayRef, r: RepsRecord): { on: string; owners: Set<string> } | null {
+  const c = counted(f, play, r);
+  if (!c || "unknown" in c) return null;
+  const then = new Set(c.of);
+  return { on: c.on, owners: new Set((r.found?.owners ?? []).map((o) => ownerKey(o.ownerId)).filter((id) => !then.has(id))) };
+}
+
 const n = (x: number, one: string, many = `${one}s`) => `${x.toLocaleString("en-US")} ${x === 1 ? one : many}`;
 /** What Gate A says of the owners it doesn't ask about, or of why it asks about all. `asks`: whether it asks about any. */
 export function playOwnersLine(f: Factory, play: PlayRef, r: RepsRecord, asks: boolean): string | null {
@@ -149,7 +184,8 @@ export function playOwnersLine(f: Factory, play: PlayRef, r: RepsRecord, asks: b
   const word = ownerWord(r.found);
   if ("unknown" in c) return asks ? `Greenware can't tell which ${word}s this play's records have (${c.unknown}), so it asks about all of them` : null;
   const has = Object.keys(c.owners).length;
-  const held = [c.noOwner ? `${n(c.noOwner, "has", "have")} no owner` : "", c.beyond ? `${n(c.beyond, "has", "have")} no owner that Clay listed` : ""].filter(Boolean);
+  const none = c.noOwner ? `. ${n(c.noOwner, "has", "have")} no owner: ${c.noOwner === 1 ? "it is" : "they are"} held` : "";
+  const beyond = c.beyond ? `. ${n(c.beyond, "matches", "match")} no owner Clay listed, and its list isn't complete, so Greenware can't say who gets ${c.beyond === 1 ? "it" : "them"}` : "";
   const several = c.several ? `. ${n(c.several, "is a person", "are people")} whose companies have different owners: ${c.several === 1 ? "it is" : "they are"} held, because nobody says which owner counts` : "";
-  return `${n(c.total, "record")} in this play's audiences ${c.total === 1 ? "has" : "have"} ${n(has, word)} today${held.length ? `. ${held.join(" and ")}: ${c.noOwner + c.beyond === 1 ? "it is" : "they are"} held` : ""}${several}. An owner who isn't among ${has === 1 ? "them" : "those"} isn't asked about: what they own is held if a later record is theirs, until they're on the list (gw client reps ${play.client})`;
+  return `${n(c.total, "record")} in ${c.audiences.slice(0, -1).concat("").join(", ").replace(/, $/, " and ")}${c.audiences.at(-1)} ${c.total === 1 ? "has" : "have"} ${n(has, word)} (counted ${c.on})${none}${several}${beyond}. An owner who isn't among ${has === 1 ? "them" : "those"} isn't asked about: what they own is held if a later record is theirs, until they're on the list (gw client reps ${play.client})`;
 }

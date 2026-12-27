@@ -70,10 +70,10 @@ acme's deals in Clay have no owner field, so the owners come from the company fi
 A CRM often gives every new account to one default user. Greenware can't know whether that is a person, so it says how much they own and asks, on the client page and at the Gate A of a play that meets them:
 
 ```text
-Is owner 005SIM000000099AAA a person? It owns 96% of all companies: often a default owner, not a person (1,640 companies, 0 with a won deal and 0 with an open one).
+Is owner 005SIM000000099AAA a person? It owns 96% of the companies that have an owner: often a default owner, not a person (1,640 companies, 0 with a won deal and 0 with an open one).
 ```
 
-It asks from half of all companies on, when the client has at least 100. Until you answer, what that owner has is held, also when somebody was named for them before the companies were counted. You answer once:
+It asks from half of the companies that have an owner on, when at least 100 have one. Until you answer, what that owner has is held, also when somebody was named for them before the companies were counted. You answer once:
 
 - **Not a person:** `gw client reps acme --rep '005SIM000000099AAA = not a person'`. Their companies stay held, and nobody asks again.
 - **Somebody works them all:** end the answer with `a person`: `005SIM000000099AAA = Riley Novak, riley@acme.example, active, a person`. A name without that saves nothing.
@@ -106,7 +106,7 @@ Your yes covers that field. When the client's owners come from another one after
 
 A query or a filter that asks deals for an owner field they don't have is sent back, at Plan and at Build. Greenware reads only queries and filters for that, never a sentence, a comment or a prompt. When no step of the draft names the field, Gate B says that it can't tell, and the play goes on.
 
-Try it on simulated Clay with `GW_TWIN_WORKSPACE=company-owners`: one owner has 96% of the companies, fifty others share the rest, and three companies have no owner.
+Try it on simulated Clay with `GW_TWIN_WORKSPACE=company-owners`: one owner has 96% of the companies, fifty others share the rest, and three companies have no owner. Four people there have two companies each.
 
 | The record's owner | What happens |
 |---|---|
@@ -117,6 +117,8 @@ Try it on simulated Clay with `GW_TWIN_WORKSPACE=company-owners`: one owner has 
 | Left, and the person who takes over left too | Held, with the reason. It is never passed on a second time: name someone who still works there |
 | Not on the list | Held, with the owner ID |
 | Blank | Held: "this record has no owner" |
+| A person with several companies, all of one owner | That owner gets them. A company without an owner doesn't count |
+| A person with several companies of different owners | Held: "this person's companies have different owners" |
 | On the list as active, but the CRM says they are inactive | Held, when the workflow uses Salesforce or HubSpot. The list is only what someone said once, so the workflow asks the CRM too |
 
 A workflow that uses no CRM, such as one that only posts to Slack, can't ask. It trusts the list, and Gate B says so. When a rep leaves, record it with `gw client reps`.
@@ -135,7 +137,18 @@ When the owners come from companies, a client can have a hundred of them. The pl
 1. Who are these account owners? … 005SIM000000002AAA (1 record in this play; 1 company, 1 with a won deal and 1 with an open one), 005SIM000000001AAA (1 record in this play; 3 companies, 1 with a won deal and 0 with an open one). The other 49 account owners aren't needed for this play
 ```
 
-What a later record's owner has is held until they are on the list. When Greenware can't tell whose records the play has, because the plan doesn't say, an audience is empty or Clay can't count, it says why and asks about all of them. One question names at most 20 owners: the others stay held until you add them with `gw client reps`.
+Gate A also names the audiences it counted, the day, and what nobody gets:
+
+```text
+7 records in "[GREENWARE] everybody" have 2 account owners (counted 2026-12-27). 1 has no owner: it is held. 2 are people whose companies have different owners: they are held, because nobody says which owner counts.
+Held: owner 005SIM000000002AAA isn't a person (1 record in this play; 1 company, 1 with a won deal and 1 with an open one)
+```
+
+In Clay a person can belong to several companies. The workflow collects the owners of all of them and decides once: the person goes to one rep, or is held. Build refuses a draft that takes the first company, gives the step one owner, or decides once for each company.
+
+With more than two owners in the question, answer for the ones you know, each with its owner ID (`1: 005SIM000000002AAA = Sam Idris, sam@acme.example, active`), and the others stay held. `1: not a person` means every owner asked about, and is read back to you first.
+
+What a later record's owner has is held until they are on the list. When Greenware can't tell whose records the play has, because the plan doesn't say, an audience is empty, Clay can't count, or a record matches nobody on Clay's complete list, it says why and asks about all of them. An owner Clay lists only since the count is named as not counted. One question names at most 20 owners: the others stay held until you add them with `gw client reps`.
 
 When the list hands work to nobody yet, the gate starts with that, and with the two ways forward:
 

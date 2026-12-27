@@ -116,7 +116,7 @@ test("a list partly filled in: it asks about the others alone, and as recommende
   confirm([0, active(0)], [1, "left, Ana Novak takes over"]);
   const shown = type("gw show acme/p-01").replace(/\s+/g, " ");
   expect(owners()).toEqual(OWNERS.slice(2));
-  expect(shown).toContain("recommended: Use the client's rep list as it is: 2 deal owners on it, and what these 4 owners have is held for review");
+  expect(shown).toContain("recommended: Use the client's rep list as it is: 2 deal owners on it have somebody who gets the work, and what these 4 owners have is held for review");
   expect(shown).not.toContain(LEAD);
   expect(shown).not.toContain("hold-their-accounts");
   // Who left, and where their accounts go, whatever the plan does with accounts that nobody has.
