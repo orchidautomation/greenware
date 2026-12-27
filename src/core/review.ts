@@ -423,7 +423,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
     const none = typeof shown !== "string" && shown.risksSaid === "none";
     // First of all: what leaves every row with nobody is never a footnote.
     const lead = nothingHandedOff(f, play).map(({ text }): ReviewLine => ({ text: visible(text), tone: "bad" }));
-    const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
+    const reps = repsGateLines(f, play, typeof shown === "string" ? undefined : shown.reps).map((text): ReviewLine => ({ text, tone: "warn" }));
     const queries = queryLines(f, play);
     const departs = profileDeparture(f, play);
     return plainLines([...ledger, ...late, ...lead, ...replannedLines(play), ...named("A"), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);

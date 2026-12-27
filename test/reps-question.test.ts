@@ -12,8 +12,8 @@ import { gateAList, noteAudienceChanges } from "../src/core/gate-asks.ts";
 import { decisionErrors, gateDecisions } from "../src/core/gate-decisions.ts";
 import { decideGate, type GateDecision, gateHash, loadApproval, reviewGate, ruledAtGateA } from "../src/core/gates.ts";
 import { leasePath } from "../src/core/lease.ts";
-import { createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
-import { repsGateLines, repsGraphErrors } from "../src/core/play-reps.ts";
+import { appendEvent, createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
+import { repsBasis, repsGateLines, repsGraphErrors } from "../src/core/play-reps.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { followReps } from "../src/core/reps-question.ts";
 import { FIND_NODE, type FoundOwner, loadReps, namelessLine, readRep, type RepsRecord, saveReps, WHO_NODE, whoCode } from "../src/core/reps.ts";
@@ -117,7 +117,7 @@ test("a list partly filled in: it asks about the others alone, and as recommende
   expect(shown).not.toContain(LEAD);
   expect(shown).not.toContain("hold-their-accounts");
   // Who left, and where their accounts go, whatever the plan does with accounts that nobody has.
-  expect(shown).toContain(`owner ${OWNERS[1]} left, so every account they own goes to Ana Novak (29 won and 1 open deal there), before any split or other rule of the plan. To change it: gw client reps acme`);
+  expect(shown).toContain(`owner ${OWNERS[1]} left, so every account they own goes to Ana Novak, ana@acme.example (new since you last saw this) (29 won and 1 open deal there), before any split or other rule of the plan. To change it: gw client reps acme`);
   expect(type(before.replace("2: <your ruling>; rest", "all"))).toContain(MOVED);
   const now = printed(type("gw show acme/p-01"));
   expect(now).toContain('--comment "all as recommended"');
@@ -170,6 +170,110 @@ test("a refusal says that the rep list changed, and names no file for it", () =>
   expect(() => approve({ expectedArtifactHash: hash })).toThrow("Changed: spec.md.");
 });
 
+/** Clay's own word for who the first two owners are, a third who left, and where their accounts go. */
+const clay = (ana = "Ana Novak", email = "ana@acme.example"): FoundOwner[] => [{ ...FOUND[0]!, name: ana, email, from: "the CRM" }, { ...FOUND[1]!, name: "Ben Novak", email: "ben@acme.example", from: "the CRM" }] as FoundOwner[];
+const saysOf = (act: () => unknown): string => { try { readBy(act); } catch (e) { return (e as Error).message; } return "approved"; };
+/** What Clay says now, with the client's own list as it was. */
+const clayNow = (owners: FoundOwner[]) => { const { mac: _, ...was } = loadReps(t.f, "acme"); writeSignedRecord(t.f, join(clientDir(t.f, "acme"), "reps", "reps.json"), "reps.json", { ...was, found: { ...was.found!, owners } }); };
+/** Cleo left, and somebody who is active has their accounts. */
+const cleoTo = (name: string) => confirm([3, active(3)], [4, active(4)], [2, `Cleo Novak, left, ${name} takes over`]);
+const CHANGES: [string, () => void, string[]][] = [
+  ["another name from Clay", () => clayNow(clay("Zoe Quist")), [`Clay says owner ${OWNERS[0]} is Zoe Quist, ana@acme.example`, "(was Ana Novak, ana@acme.example, active)"]],
+  ["another email from Clay", () => clayNow(clay("Ana Novak", "a.novak@acme.example")), [`Clay says owner ${OWNERS[0]} is Ana Novak, a.novak@acme.example`, "(was Ana Novak, ana@acme.example, active)"]],
+  ["somebody else takes over", () => cleoTo("Eli Novak"), ["Cleo Novak left, so every account they own goes to Eli Novak, eli@acme.example (was Cleo Novak, left. Dev Novak, dev@acme.example, takes over)"]],
+];
+
+test.each(CHANGES)("%s after the review: every refusal that prints the next command shows it in full, beside what was shown before", async (_, change, lines) => {
+  list(clay());
+  cleoTo("Dev Novak");
+  const { hash } = reviewGate(t.f, REF, "A");
+  const all = { comment: "all as recommended" };
+  // With the hash of the review they read, and with none: each time the command that saves the new list comes with it.
+  const before = readFileSync(join(dir(), ".greenware", "gate-preview", "A.json"), "utf8");
+  change();
+  for (const given of [{ ...all, expectedArtifactHash: hash }, all]) {
+    writeFileSync(join(dir(), ".greenware", "gate-preview", "A.json"), before);
+    const said = saysOf(() => approve(given));
+    expect(said).toContain(MOVED);
+    for (const line of lines) expect(said).toContain(line);
+    expect(printed(said)).toContain("--expect");
+  }
+  // The popup shows the gate as it is now, and has the same lines.
+  writeFileSync(join(dir(), ".greenware", "gate-preview", "A.json"), before);
+  const seen = await popup([]);
+  for (const line of lines) expect(seen).toContain(line);
+  expect(loadApproval(t.f, REF, "A")).toBeNull();
+  expect(readFileSync(join(clientDir(t.f, "acme"), "reps", "reps.json"), "utf8")).not.toContain('"by":"gw"');
+});
+
+test("a popup that was open while the list changed shows who a yes saves now, before it says yes to anything", async () => {
+  list(clay());
+  cleoTo("Dev Novak");
+  reviewGate(t.f, REF, "A");
+  const said = await popup(["all as recommended", "approve"], () => { clayNow(clay("Zoe Quist")); cleoTo("Eli Novak"); });
+  expect(said).not.toContain("Approved Gate A");
+  expect(loadApproval(t.f, REF, "A")).toBeNull();
+  expect(loadReps(t.f, "acme").reps.map((r) => r.name)).not.toContain("Zoe Quist");
+  // Whatever it printed, a command in it has the names with it.
+  if (said.includes("--expect")) for (const w of ["Zoe Quist, ana@acme.example", "eli@acme.example"]) expect(said).toContain(w);
+});
+
+test("with no review on record, a yes that saves Clay's names shows them first, once", () => {
+  list(clay());
+  followReps(t.f, REF);
+  // The list is as Plan left it.
+  appendEvent(t.f, REF, "note", { repsAtPlan: repsBasis(t.f, play()) }, "plan");
+  rmSync(join(dir(), ".greenware", "gate-preview"), { recursive: true });
+  const said = saysOf(() => approve({ comment: "all as recommended" }));
+  for (const w of ["Ana Novak, ana@acme.example", "Ben Novak, ben@acme.example"]) expect(said).toContain(w);
+  expect([loadApproval(t.f, REF, "A"), loadReps(t.f, "acme").reps]).toEqual([null, []]);
+  type(`${printed(said)} --no-run`);
+  expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "approved" });
+  expect(loadReps(t.f, "acme").reps.map((r) => r.name).sort()).toEqual(["Ana Novak", "Ben Novak"]);
+});
+
+test("a list that changed since Plan, with no review on record, is shown before a first approval counts", () => {
+  list(clay());
+  cleoTo("Dev Novak");
+  followReps(t.f, REF);
+  appendEvent(t.f, REF, "note", { repsAtPlan: repsBasis(t.f, play()) }, "plan");
+  rmSync(join(dir(), ".greenware", "gate-preview"), { recursive: true });
+  // It told the play already, so the question is the one of the new list.
+  cleoTo("Eli Novak");
+  followReps(t.f, REF);
+  const said = saysOf(() => approve({ comment: "all as recommended" }));
+  expect(said).toContain(MOVED);
+  for (const w of ["Ana Novak, ana@acme.example", "Ben Novak, ben@acme.example", "Cleo Novak left, so every account they own goes to Eli Novak, eli@acme.example"]) expect(said).toContain(w);
+  expect(loadApproval(t.f, REF, "A")).toBeNull();
+});
+
+/** Everything of the play that git keeps, and what the next Plan reads. */
+const committed = () => {
+  const files = spawnSync("find", [dir(), "-type", "f", "-not", "-path", "*/.greenware/*"], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
+  return files.map((p) => readFileSync(p, "utf8")).join("\n");
+};
+
+test("a rejection keeps the reason, and leaves out who the reps are", () => {
+  const told: string[] = [];
+  const who = [`2: ${OWNERS.map((o, i) => `${o} = ${active(i)}`).join(" | ")}`, `${OWNERS[0]} = Zoe Quist, zoe@acme.example, active`, "2: Zoe Quist, left"];
+  const refused = saysOf(() => approve({ comment: `${who[0]}; the wait is too long` }));
+  for (const [, back] of refused.matchAll(/(gw (?:reject|stop) [^\n]*)/g)) expect(back).not.toMatch(/Novak|@acme/);
+  decideGate(t.f, REF, { gate: "A", decision: "rejected", by: "dana", comment: [...who, "The wait between the steps is too long"].join("\n"), report: (l) => void told.push(l) });
+  expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "rejected", comment: "The wait between the steps is too long" });
+  expect(committed()).toContain("The wait between the steps is too long");
+  expect(committed()).not.toMatch(/Zoe|Novak|@acme\.example/);
+  expect(told.join("\n")).toContain("Left out of the rejection: your answer about who the client's reps are. It isn't saved anywhere. Who the client's reps are goes on their own private list: gw client reps acme");
+});
+
+test("a rejection with nothing but reps in it is refused, and one that picks an option or gives a reason isn't touched", () => {
+  const reject = (comment: string) => saysOf(() => decideGate(t.f, REF, { gate: "A", decision: "rejected", by: "dana", comment }));
+  expect(reject(`2: ${active(0)}`)).toContain("Nothing was rejected: that only says who the client's reps are");
+  expect(play()).toMatchObject({ stage: "gate_a", status: "gate" });
+  const words = "2: ask about fewer owners, the first two are enough\n1: champions";
+  reject(words);
+  expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "rejected", comment: words });
+});
+
 test("an answer to another question never lands on the reps, or the other way round", () => {
   // The other question keeps its number, whatever becomes of this one.
   for (const change of [() => confirm([0, active(0)]), everyone, () => list(FOUND)]) {
@@ -184,7 +288,7 @@ test("an answer to another question never lands on the reps, or the other way ro
   rmSync(join(dir(), ".greenware", "gate-preview"), { recursive: true });
   everyone();
   writeFileSync(path, JSON.stringify({ ...raw, decisions: [...raw.decisions].reverse() }));
-  expect(() => approve({ comment: "1: champions; 2: everyone" })).toThrow(`What you typed with it wasn't saved: "1: champions; 2: everyone"`);
+  expect(() => readBy(() => approve({ comment: "1: champions; 2: everyone" }))).toThrow(`What you typed with it wasn't saved: "1: champions; 2: everyone"`);
   expect(loadApproval(t.f, REF, "A")).toBeNull();
   approve({ comment: "1: champions" });
   expect(ruledAtGateA(t.f, play()).get("watch-scope")).toContain("champions");

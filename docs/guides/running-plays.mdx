@@ -812,6 +812,9 @@ audience "Closed won" (audseg_123, companies): saved 1,204 → reviewed 4,812 re
     all of:
   -   account.field.employees GreaterThan 200 entityType="ACCOUNT"
   +   account.field.employees GreaterThanOrEqual 100 entityType="ACCOUNT"
+A yes here also covers this:
+Before you approve, the plan itself says:
+  Until Attio is connected, every row is held
 To apply the reviewed filter, this approves with it: gw approve acme/lookalikes-01 --gate A --update-audience audseg_123 --expect 4bdb7d13…
 Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut).
 ```

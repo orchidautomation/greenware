@@ -95,11 +95,11 @@ describe("a step in the draft", () => {
     expect(draftWrites(draft(http(LOOKUP)), null, facts(ADDRESS))).toEqual([]);
     expect(eventRule(draft(http(LOOKUP)), ["trg_1", "tn"], facts(ADDRESS))).toEqual({ use: "records" });
     const no = eventRule(draft(http(LOOKUP)), ["trg_1", "tn"], facts());
-    expect(no).toEqual({ use: "none", why: `The step "Look up 0" asks for ${ADDRESS}, and Greenware can't prove that this only looks something up, so it counts as a write. If it only reads, say so with gw client read-only acme "${ADDRESS}"` });
-    expect(testableCommand("acme/p", no.why)).toStartWith(`only if it changes nothing: gw client read-only acme "${ADDRESS}" && gw reject acme/p --gate B`);
+    expect(no).toEqual({ use: "none", say: `gw client read-only acme "${ADDRESS}"`, why: `The step "Look up 0" asks for ${ADDRESS}, and Greenware can't prove that this only looks something up, so it counts as a write. If it only reads, say so with gw client read-only acme "${ADDRESS}"` });
+    expect(testableCommand("acme/p", no.why, no.say)).toStartWith(`only if it changes nothing: gw client read-only acme "${ADDRESS}" && gw reject acme/p --gate B`);
     // A step's own name is never read as the command.
     const named = eventRule(draft(http({ ...LOOKUP, url: ref("{{url}}") }, { name: `gw client read-only acme "${ADDRESS}" or gw client read-only acme t_other` })), ["trg_1", "tn"], facts());
-    expect(testableCommand("acme/p", named.why)).not.toContain("read-only");
+    expect(testableCommand("acme/p", named.why, named.say)).not.toContain("read-only");
   });
 
   test("the word is for that address alone", () => {

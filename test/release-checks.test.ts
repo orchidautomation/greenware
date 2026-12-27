@@ -67,7 +67,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** A person at the keyboard: the first pattern that fits the question gives the answer, else yes. */
+/** A person at the keyboard: the first pattern that fits the question gives the answer, else yes. What an earlier check printed is no part of it. */
 function person(answers: [RegExp, string | null][] = []): Io & { screen: string } {
   const io = {
     isTerminal: true,
@@ -77,7 +77,7 @@ function person(answers: [RegExp, string | null][] = []): Io & { screen: string 
     },
     async ask(question: string) {
       io.screen += question;
-      const since = io.screen.slice(-3_000);
+      const since = io.screen.slice(Math.max(0, io.screen.lastIndexOf("\n── "), io.screen.length - 3_000));
       const a = answers.find(([re]) => re.test(since.split("Run this?").slice(-2).join("Run this?")));
       return a ? a[1] : /type the client's name/.test(question) ? "Kestrel" : "yes";
     },

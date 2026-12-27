@@ -2308,9 +2308,17 @@ gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with
 
 `The client's decisions changed: contacts.do_not_contact is new: …` means somebody recorded, changed or removed a decision (`gw client decide`) after you read the review, at Gate A or Gate B. The message ends with a new approval command. Approving again does **not** put the decision in a play that is already planned or built. To make it count, run the `gw reject` command the message prints: it goes back to Spec, or to Plan when only the plan lacks the decision. See [A client decision made after you read the review](/guides/running-plays#a-client-decision-made-after-you-read-the-review).
 
-`acme's rep list changed, and with it what Gate A asks about their reps or who gets the work.` means somebody saved a change with `gw client reps` after you read the review. Nothing in the plan's files is wrong. The message shows the gate as it is now and ends with a new approval command. What you typed before is repeated in it. See [the client's rep list](/cookbook/route-to-reps#if-you-skip-it-gate-a-asks).
+`acme's rep list changed, and with it what Gate A asks about their reps or who gets the work.` means somebody saved a change with `gw client reps` after you read the review. Nothing in the plan's files is wrong. The message shows the gate as it is now and ends with a new approval command. Above that command stands every name, work email and takeover it saves, with `(was …)` where the review you read had something else. What you typed before is repeated in it. See [the client's rep list](/cookbook/route-to-reps#if-you-skip-it-gate-a-asks).
 
 `The plan's audiences hold another number of records: …` appears at Gate B: they were counted again after the review you read. The message shows both numbers, then the review as it is now and the command that approves it. See [What approving Gate B checks](/guides/running-plays#what-approving-gate-b-checks).
+
+### "Left out of the rejection: your answer about who the client's reps are"
+
+```txt
+Left out of the rejection: your answer about who the client's reps are. It isn't saved anywhere. Who the client's reps are goes on their own private list: gw client reps acme
+```
+
+The comment of `gw reject` is kept in the play's files, which are committed, so names and emails of the client's reps don't belong there. The rest of your comment is kept, and the play goes back with it. Put the reps on [the client's list](/cookbook/route-to-reps#the-clients-rep-list). When the comment said nothing else, nothing is rejected (`Nothing was rejected: that only says who the client's reps are …`): say what is wrong with the plan.
 
 ### "NOT IN THIS PLAY: the client's decision …"
 
