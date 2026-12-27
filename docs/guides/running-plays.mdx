@@ -862,13 +862,29 @@ Opt-out lists this function applies: none (saved: customers)
 
 At Gate A that is what `spec.md` promises in a line `Opt-out list: suppression/<name>`, and at Gate B what the built steps hold. If it says `none` and people must be left out, reject with the list to apply.
 
-The step that holds a list only answers whether someone is on it. Build refuses one whose answer no later step reads. When a later step reads it, and Greenware can't see that anyone is left out, Gate B says "checks" instead of "applies":
+The step that holds a list only answers whether someone is on it. Gate B says "applies" for one shape only, because it is the one Greenware can read for certain:
+
+- the list step looks people up by an email or domain it gets from the trigger or an earlier step;
+- a rule step acts on its answer, and being on the list is enough by itself;
+- from there, people on the list reach no step that can act outside Clay. In a function, they also reach no result that has their data in it.
+
+For anything else, Gate B says "checks", names the step to look at, and gives the command that shows it:
 
 ```text
-Opt-out lists this function checks: customers, and no step visibly stops whoever is on it
+Opt-out lists this function checks: customers. Greenware can't see that "Leave them out" stops whoever is on it. Look at it: gw clay --client acme workflows nodes get wf_7f2 nd_41
 ```
 
-That is right when the function only reports `suppressed` and the workflow that calls it decides. It is wrong when the function should leave people out itself: look at the steps after the list step, and reject with what should happen to someone on the list. A workflow gets the same line when a step that can reach outside Clay runs beside the check. Greenware reads the steps' rules and code, so "applies" means it saw a step leave people out; Verify's test rows show whether it does.
+You get this line when a code step leaves people out, since Greenware doesn't judge what code does. You also get it when the two routes meet again before a send, or when such a step runs before or beside the check; the line then says which step `can still run for them`. It is a warning, not a refusal. Look at the step, and test it with someone who is on the list. To get "applies", reject with "stop people on the list with a rule step".
+
+Some functions only answer whether somebody is on the list, and leave the rest to the workflow that calls them. Their spec says so in the same line: `Opt-out list: suppression/customers (the caller decides)`. Both gates then print:
+
+```text
+Opt-out lists this function checks: customers. The caller must stop people on it
+```
+
+Build refuses a list step that would do nothing: one with no email or domain pinned to it, and one whose answer no later step reads.
+
+Greenware reads the steps, not what happens when they run. A test row with somebody on the list is the only proof that they stop there.
 
 A list has to be saved before Build can put it in: `gw client suppression <client> <name> --csv <file>`.
 

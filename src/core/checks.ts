@@ -31,7 +31,7 @@ import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./
 import { rowlessCheck } from "./trigger-plan.ts";
 import { draftTriggerTypes, isCommand, recordRealRows, rowlessPassErrors, verifyCalls } from "./verify-evidence.ts";
 import { runSearch } from "./searches.ts";
-import { draftDrift, draftLists, DraftUnread, unknownLists, onlyCutDrift, needsFreezeRecord, readDraftFreeze, rebuildCommand, recordMissingAudienceFilters } from "./freeze.ts";
+import { draftDrift, draftLists, DraftUnread, unknownLists, onlyCutDrift, onlyIdleLists, needsFreezeRecord, readDraftFreeze, rebuildCommand, recordMissingAudienceFilters } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished } from "./golive-publish.ts";
@@ -334,7 +334,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       ...(planTriggers ? { planTriggers } : {}),
       workflowSettings: freeze.workflowSettings,
       // Recorded also when it holds none: every later check then knows Build looked.
-      ...(lists ? { suppressionHashes: lists.hashes, suppressionFrom: "steps" as const, ...(lists.unknown.length ? { uncheckedLists: lists.unknown } : {}), ...(lists.onlyChecked.length ? { onlyCheckedLists: lists.onlyChecked } : {}) } : {}),
+      ...(lists ? { suppressionHashes: lists.hashes, suppressionFrom: "steps" as const, ...(lists.unknown.length ? { uncheckedLists: lists.unknown, ...(lists.unnamed ? { uncheckedUnnamed: true as const } : {}) } : {}), ...(Object.keys(lists.onlyChecked).length ? { onlyCheckedLists: lists.onlyChecked } : {}) } : {}),
       draftNodes: freeze.draftNodes,
       ...(planDiff ? { planGraph: planDiff } : {}),
       takenAt,
@@ -956,6 +956,7 @@ function wentLiveWrong(workflowId: string, snapshotId: string, back: string | { 
 
 /** Why Publish stopped on drift. A changed Gate A cut is a person's to restore (then gw retry); any other drift reopens Gate B. */
 function driftError(drift: string[]): string {
+  if (onlyIdleLists(drift)) return `${drift.join("; ")}. Nothing was published`;
   return onlyCutDrift(drift)
     ? `a Gate A cut changed in Clay after Gate B (${drift.join("; ")}); restore it as shown, then gw retry`
     : `the reviewed draft changed after Gate B (${drift.join("; ")}); gw reopen --gate B, then re-verify and re-approve`;

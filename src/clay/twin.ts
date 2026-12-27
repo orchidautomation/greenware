@@ -531,7 +531,9 @@ export function validateGraph(wf: Wf): { errors: Issue[]; warnings: Issue[] } {
     if (unwired) errors.push(unwired);
     if (n.nodeType === "conditional") {
       const out = edges.filter((e) => e.sourceNodeId === n.id);
-      if (!out.some((e) => e.isDefaultRoute)) {
+      // Rules may end the run instead when none of them matches (knowledge/synthesis/01 §2.8).
+      const ends = n.conditionalMode === "rules" && (rec.rulesConditionalConfig as Record<string, unknown> | undefined)?.endRunOnNoMatch === true;
+      if (!ends && !out.some((e) => e.isDefaultRoute)) {
         if (rec.defaultTargetNodeId) warnings.push({ code: "default_target_node_id", message: `Conditional "${n.name}" uses defaultTargetNodeId; runs fail with "no default route connected". Add an isDefaultRoute edge.`, nodeId: n.id });
         else errors.push({ code: "conditional_no_default_route", message: `Conditional "${n.name}" has no isDefaultRoute edge`, nodeId: n.id });
       }

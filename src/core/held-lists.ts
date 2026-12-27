@@ -6,7 +6,8 @@ import { type GraphNode, graphNodes } from "./function-contracts.ts";
 import { type PlayRef, playDir } from "./play.ts";
 import { optOutLines } from "./opt-out-lines.ts";
 import { quoted } from "./printable.ts";
-import { listUse } from "./list-use.ts";
+import { listInput, listUse } from "./list-use.ts";
+import type { SnapshotRecord } from "./schemas.ts";
 import { namedLists, stepNamedFor, suppressionListHash, suppressionLists } from "./suppression.ts";
 
 /**
@@ -122,39 +123,71 @@ export function stepLists(f: Factory, client: string, graphs: readonly unknown[]
   return { ...out, each, ...(foreign.size ? { foreign: [...foreign.values()] } : {}) };
 }
 
-/** The lists a function or routine play's approved spec says it applies (opt-out-lines.ts). */
-export function specLists(f: Factory, ref: PlayRef): string[] {
+/** The lists a function or routine play's approved spec names, and the ones of them it leaves to whoever calls it (opt-out-lines.ts). */
+export function specLists(f: Factory, ref: PlayRef): { lists: string[]; callers: string[] } {
   const spec = join(playDir(f, ref), "spec.md");
-  return existsSync(spec) ? optOutLines(readFileSync(spec, "utf8")).lists : [];
+  return existsSync(spec) ? optOutLines(readFileSync(spec, "utf8")) : { lists: [], callers: [] };
 }
 
 /** The command a person saves a list with, and what goes in the file: whoever asked for it may only have typed a sentence. */
 const saveFirst = (client: string, name: string | null) => `a person saves it first: gw client suppression ${client} ${name ?? "<name>"} --csv <file>, where${name ? "" : " `<name>` is lowercase letters, digits and dashes, and"} the file is a CSV with the heading \`domain\` (companies) or \`email\` (people), and one of them on each line below it`;
 
+/** What a snapshot keeps of a list nobody can see stop anyone. */
+type Checked = NonNullable<SnapshotRecord["onlyCheckedLists"]>[string];
+
 export interface BuiltLists extends StepLists {
   /** What Build has to put right. */
   errors: string[];
-  /** Lists whose answer a later step reads, and none visibly keeps whoever is on them out. */
-  onlyChecked: string[];
+  /** Lists whose answer a later step reads, and Greenware can't see that anything stops whoever is on them. */
+  onlyChecked: Record<string, Checked>;
 }
 
-/** How a later step acts on what a list step found; the Build prompts say the same. */
-const actOnIt = (inside: string) => `Act on its \`suppressed\` output in a later step${inside}: a rules conditional that pins \`$.suppressed\` and has a rule on it (operator True) that leads past everything the others get, or a code step that pins it and returns early, without their data, when it is true`;
+/** The inputs a list step may look people up by. Its own code says which; hidden, it is one of the two. */
+const lookedUpBy = (script: string | null): string[] => {
+  const field = script === null ? undefined : /^ {4}key = _norm\(context\.get_input\("(\w+)"\)\)$/m.exec(script)?.[1];
+  return field ? [field] : ["email", "domain"];
+};
 
-/** Each list step of a draft, with the list it is for and what the later steps do with its answer. */
+/** Each list step of a draft: the list it is for, whether it is given anybody to look up, and what the later steps do with its answer. */
 function usedLists(graph: unknown, members?: readonly string[]) {
   return graphNodes(graph).filter((n) => !members || members.includes(String(n.id))).flatMap((n) => {
     const script = stepScript(n);
     const lists = script === null ? (n.nodeType === "code" ? [stepNamedFor(String(n.name ?? "")) ?? []].flat() : []) : headerLists(script);
-    return lists.length ? [{ step: stepName(n), lists, ...listUse(graph, String(n.id), members) }] : [];
+    const fields = lookedUpBy(script);
+    return lists.length ? [{ step: stepName(n), node: String(n.id), lists, fields, input: listInput(graph, String(n.id), fields), ...listUse(graph, String(n.id), members) }] : [];
   });
 }
 
-/** Why Build can't leave a list step as it is: nothing uses what it finds. */
-export function unusedLists(graph: unknown, members?: readonly string[]): string[] {
+/** Why a list step leaves nobody out as it is built, each with what Build has to do. `callers`: lists spec.md leaves to whoever calls the function. */
+export function idleLists(graph: unknown, members?: readonly string[], callers: readonly string[] = []): string[] {
   const inside = members ? " of the function (inside the group)" : "";
-  return usedLists(graph, members).filter((x) => !x.used).map((x) => `no later step${inside} uses what the step ${x.step} finds, so whoever is on the list goes on like everyone else. ${actOnIt(inside)}`);
+  return usedLists(graph, members).flatMap((x) => {
+    const field = x.fields.join("` or `");
+    const pin = `"${x.fields[0]}": {"type": "string", "sourceNodeId": "<the step or trigger that has it>", "sourcePath": "$.${x.fields[0]}"}`;
+    if (x.input === "none") return [`nothing is pinned to the input \`${field}\` of the step ${x.step}, so it finds nobody on the list and everyone goes on. Pin it in its inputSchema to the trigger, or to an earlier step that has it: ${pin}`];
+    if (x.input === "late") return [`the input \`${field}\` of the step ${x.step} is pinned to a step that doesn't run before it, so it looks up nobody and everyone goes on. Pin it in its inputSchema to the trigger, or to an earlier step that has it: ${pin}`];
+    if (x.used) return [];
+    if (members && x.lists.every((name) => callers.includes(name))) return x.handed ? [] : [`spec.md says the caller decides about the opt-out list ${x.lists.map(quoted).join(" and ")}, and the function doesn't give the answer back: pass \`suppressed\` of the step ${x.step} on in its last step`];
+    return [`no later step${inside} uses what the step ${x.step} finds, so whoever is on the list goes on like everyone else. Act on its \`suppressed\` output in a later step${inside}: a rules conditional that pins \`$.suppressed\`, with a rule on it (operator True) whose route leads to no step that reaches outside Clay${members ? ", and to no result with the person's data" : ""}`];
+  });
 }
+
+/** Which lists Gate B can't say are applied, and why. */
+function onlyChecked(graph: unknown, members: readonly string[] | undefined, callers: readonly string[]): Record<string, Checked> {
+  const out: Record<string, Checked> = {};
+  for (const x of usedLists(graph, members)) for (const name of x.lists) {
+    if (x.stops && x.input === null) continue;
+    const node = x.input === null ? x.by?.id ?? x.node : x.node;
+    out[name] = callers.includes(name) ? { why: "The caller must stop people on it", node, caller: true }
+      : x.input !== null ? { why: `Greenware can't see where the step ${x.step} gets its ${x.fields.join(" or ")}`, node }
+      : { why: `Greenware can't see that ${quoted(x.by?.name ?? "any step")} stops whoever is on it${x.past === undefined ? "" : `: ${quoted(x.past)} can still run for them`}`, node };
+  }
+  return out;
+}
+
+/** Why Build couldn't tell which lists some steps hold, as far as it matters now: hidden steps nobody named for a list are asked about once one is saved. */
+export const uncheckedNow = (f: Factory, client: string, snap: Pick<SnapshotRecord, "uncheckedLists" | "uncheckedUnnamed">): string[] =>
+  snap.uncheckedUnnamed && !suppressionLists(f, client).length ? [] : snap.uncheckedLists ?? [];
 
 /**
  * What Build records of the draft it just built: every list its steps hold, whoever asked for them, and what is wrong
@@ -162,7 +195,7 @@ export function unusedLists(graph: unknown, members?: readonly string[]): string
  */
 export function builtLists(f: Factory, ref: PlayRef, graph: unknown, members?: readonly string[]): BuiltLists {
   const held = stepLists(f, ref.client, [graph], members);
-  const spec = members ? specLists(f, ref) : [];
+  const { lists: spec, callers } = members ? specLists(f, ref) : { lists: [], callers: [] };
   const file = (name: string) => join("clients", ref.client, "suppression", `${name}.py`);
   const saved = suppressionLists(f, ref.client);
   const retry = `. Then gw retry ${ref.client}/${ref.id}, and Build copies the generated code in`;
@@ -182,7 +215,6 @@ export function builtLists(f: Factory, ref: PlayRef, graph: unknown, members?: r
     else if (hash !== now) errors.push(`the step for the opt-out list "${name}" holds other code than ${file(name)} as it is saved now; copy the generated code unchanged`);
   }
   // A hand-written step is replaced first.
-  if (!held.foreign) errors.push(...unusedLists(graph, members));
-  const uses = usedLists(graph, members);
-  return { ...held, errors, onlyChecked: [...new Set(uses.filter((x) => !x.stops).flatMap((x) => x.lists))].sort() };
+  if (!held.foreign) errors.push(...idleLists(graph, members, callers));
+  return { ...held, errors, onlyChecked: onlyChecked(graph, members, callers) };
 }

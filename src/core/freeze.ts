@@ -12,7 +12,7 @@ import type { SnapshotRecord } from "./schemas.ts";
 import { loadSetup } from "./setup.ts";
 import { readSnapshot, snapshotOf } from "./snapshot.ts";
 import { suppressionListDrift } from "./suppression.ts";
-import { type StepLists, stepLists, unusedLists } from "./held-lists.ts";
+import { idleLists, specLists, type StepLists, stepLists, uncheckedNow } from "./held-lists.ts";
 
 /**
  * The reviewed draft stays frozen from Gate A to Publish. Live Clay takes no snapshot for a settings-only
@@ -122,8 +122,8 @@ const recordCommand = (f: Factory, ref: PlayRef, stage: "publish" | "human") => 
 export interface DraftLists {
   /** Held in another version than the one saved now, each with the way back. */
   old: string[];
-  /** Steps whose answer nothing uses, in a draft its Build didn't check for that, each with the way back. */
-  unused?: string[];
+  /** Steps that leave nobody out as they are built, in a draft whose Build didn't check for that. */
+  idle?: string[];
   /** Why the steps of a draft without a full record couldn't be read. Nothing goes live on it, and it is no reason to turn anything down. */
   unread?: string;
   /** Why some aren't known: a person answers for it at Gate B. */
@@ -137,17 +137,17 @@ export interface DraftLists {
  */
 export function draftLists(f: Factory, ref: PlayRef, stage: "publish" | "human", snap: SnapshotRecord, made?: string): DraftLists {
   const unrecorded = snap.suppressionFrom !== "steps" || !snap.suppressionHashes;
-  const unused: string[] = [];
-  let held: StepLists = { hashes: snap.suppressionHashes ?? {}, unknown: snap.uncheckedLists ?? [] };
+  const idle: string[] = [];
+  let held: StepLists = { hashes: snap.suppressionHashes ?? {}, unknown: uncheckedNow(f, ref.client, snap) };
   if (unrecorded) {
     const graph = reader(f, ref, stage)(["workflows", "graph", "get", made ?? snap.workflowId, "--mode", "full"]);
     if (graph.exitCode !== 0) return { old: [], unknown: [], unread: `cannot read which opt-out lists this ${snap.functionTarget ? "function" : "workflow"} holds, which its Build didn't record (graph get exit ${graph.exitCode})` };
-    if (!made) unused.push(...unusedLists(graph.json, snap.functionTarget?.nodeIds).map((x) => `${x}: ${rebuildCommand(f, ref, stage, "act on the opt-out list step in a later step")}`));
+    if (!made) idle.push(...idleLists(graph.json, snap.functionTarget?.nodeIds, snap.functionTarget ? specLists(f, ref).callers : []));
     const steps = stepLists(f, ref.client, [graph.json], made ? undefined : snap.functionTarget?.nodeIds);
-    held = { hashes: { ...held.hashes, ...steps.hashes }, unknown: steps.unknown };
+    held = { hashes: { ...held.hashes, ...steps.hashes }, unknown: uncheckedNow(f, ref.client, { uncheckedLists: steps.unknown, uncheckedUnnamed: steps.unnamed }) };
   }
   const old = suppressionListDrift(f, ref, held.hashes).map((name) => `suppression list "${name}" changed after Build (the draft still holds the earlier list)${made ? "" : `; Build puts the updated list in${unrecorded ? ", and records it from now on" : ""}: ${rebuildCommand(f, ref, stage, `rebuild with updated ${name} suppression list`)}`}`);
-  return { old, unknown: held.unknown, ...(unused.length ? { unused } : {}) };
+  return { old, unknown: held.unknown, ...(idle.length ? { idle } : {}) };
 }
 
 /** How a drifted Gate A cut is named, so callers can tell a person's restore from a draft change that needs Build. */
@@ -157,6 +157,11 @@ export const CUT_DRIFT = "no longer matches the cut Gate A approved";
 export function onlyCutDrift(drift: string[]): boolean {
   return drift.length > 0 && drift.every((d) => d.includes(CUT_DRIFT));
 }
+
+/** How a draft is named that an earlier gw built with a list step that leaves nobody out: nothing of it changed. */
+const LISTS_IDLE = "an earlier gw built this draft, and this one needs its opt-out list step to leave people out";
+/** True when nothing about the draft changed, and it is only sent back for its list step. */
+export const onlyIdleLists = (drift: string[]): boolean => drift.length > 0 && drift.every((d) => d.startsWith(LISTS_IDLE));
 
 /** The saved cuts Gate A approved, re-read from Clay: any filter that no longer matches setup.json. */
 export function audienceFilterDrift(f: Factory, ref: PlayRef, stage: "publish" | "human"): string[] {
@@ -211,7 +216,7 @@ function readDrift(f: Factory, ref: PlayRef, stage: "publish" | "human", snap: S
   const errors = audienceFilterDrift(f, ref, stage);
   if (lists) {
     const held = draftLists(f, ref, stage, snap);
-    errors.push(...held.old, ...(held.unused ?? []), ...(held.unread ? [held.unread] : []));
+    errors.push(...held.old, ...(held.idle?.length ? [`${LISTS_IDLE}: ${held.idle.join("; ")}. Send it back: ${rebuildCommand(f, ref, stage, "make the opt-out list step leave people out")}. Build and Verify then run again, which may use credits`] : []), ...(held.unread ? [held.unread] : []));
   }
   if (!snap.triggerSettings || !snap.workflowSettings) return [...errors, `snapshot.json records no trigger or workflow settings (it predates the draft freeze); Build records them on its next run: ${recordCommand(f, ref, stage)}`];
   const live = readDraftFreeze(f, ref, snap.workflowId, stage);

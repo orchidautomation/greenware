@@ -10,7 +10,7 @@ import type { GoLiveEdit } from "./golive.ts";
 import { canonical } from "./integrity.ts";
 import { isUnread, livePlays, pauseTarget, signedWorkflows, targetOf } from "./live-plays.ts";
 import { type LiveMap, mentions, pages, reachedFrom, readMapSync, Reads, says, startedBy, strings } from "./live-starts.ts";
-import { type StepLists, stepLists, withCode } from "./held-lists.ts";
+import { type StepLists, stepLists, uncheckedNow, withCode } from "./held-lists.ts";
 import { NotInClay } from "./live-state.ts";
 import { type ListCheck as Remembered, listCheckOf, rememberListCheck, savedLists, versionOf, type Vouched } from "./list-checks.ts";
 import { otherPauses, pausePath } from "./pause-record.ts";
@@ -195,7 +195,7 @@ export function heldNow(f: Factory, play: PlayState, workflowId: string, now?: L
   const unsure = [
     ...(problem ? [`${problem}, so nobody can tell which opt-out lists it holds`] : []),
     ...gone.map((x) => x.why),
-    ...(complete ? snap!.uncheckedLists ?? [] : held ? shown : saved && !undated.length ? [NO_RECORD] : []),
+    ...(complete ? uncheckedNow(f, play.client, snap!) : held ? shown : saved && !undated.length ? [NO_RECORD] : []),
     ...(complete && now === null && saved ? ["which version of it is live couldn't be read, so nobody can tell which opt-out lists it holds"] : []),
   ];
   const old = suppressionListDrift(f, play, hashes);
@@ -539,6 +539,7 @@ export function listRisk(f: Factory, client: string, all: ReadonlyArray<Pick<Unc
   const unchecked = all.filter((x) => !x.gone);
   if (!unchecked.length) return "";
   const saved = suppressionLists(f, client);
+  if (!saved.length) return `No opt-out list is saved for ${client}, so there is none to compare it with: if it holds one, nobody here can tell whether that is current.`;
   const named = [...new Set(unchecked.flatMap((x) => namedLists(x.why, true)))].filter((x) => saved.includes(x));
   const lists = named.length ? named : saved;
   const files = lists.length > 3 ? `the files in clients/${client}/suppression/` : lists.map((x) => `clients/${client}/suppression/${x}.py`).join(", ");

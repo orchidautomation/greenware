@@ -405,8 +405,13 @@ export const SnapshotRecord = z.object({
   suppressionFrom: z.literal("steps").optional(),
   /** Why Build couldn't tell which opt-out lists some steps hold (Clay didn't show their code): a person answers for it at Gate B. */
   uncheckedLists: z.array(z.string()).optional(),
-  /** Lists whose answer a later step reads, while none visibly keeps whoever is on them out (list-use.ts): Gate B says "checks", never "applies". */
-  onlyCheckedLists: z.array(z.string()).optional(),
+  /** All of `uncheckedLists` is hidden steps nobody named for a list: while no list is saved, there is nothing to ask about them. */
+  uncheckedUnnamed: z.literal(true).optional(),
+  /**
+   * Lists whose answer a later step reads, while Greenware can't see that anything stops whoever is on them (list-use.ts):
+   * Gate B says "checks", never "applies", with why, and the step to look at. `caller`: spec.md leaves it to whoever calls the function.
+   */
+  onlyCheckedLists: z.record(z.string(), z.object({ why: z.string(), node: z.string(), caller: z.literal(true).optional() })).optional(),
   /**
    * A fingerprint of every node and edge in the draft, so the go-live pass can be diffed against the tested draft.
    * `nodeType` and `tools` are what the node is, as Build left it: Gate B labels each go-live edit one-way or

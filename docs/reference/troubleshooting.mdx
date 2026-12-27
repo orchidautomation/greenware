@@ -1624,7 +1624,7 @@ Greenware can't tell which opt-out list something uses that would start, that yo
 Your yes is remembered for the version that is live and the lists as they are saved now. You are asked again when somebody publishes another version, or when a list is saved again. When all it said is that the step for one list is gone, only saving that list asks again.
 
 - **`wasn't made by a play here`**, or a schedule that `names no workflow Greenware knows`: open that workflow and check the list in it.
-- **`Clay doesn't show the code of its step …`**: open the step in Clay and compare its code with `clients/<client>/suppression/<name>.py`. Steps named for a list come first; Greenware doesn't go by the name alone. Build records such a step also while you have no list saved, so you are told when you save one.
+- **`Clay doesn't show the code of its step …`**: open the step in Clay and compare its code with `clients/<client>/suppression/<name>.py`. Steps named for a list come first; Greenware doesn't go by the name alone. Build records such a step also while you have no list saved, so you are told when you save one. Until then you are asked only about steps named for a list.
 - **`its code isn't the generated code`**: somebody wrote or edited that step by hand. Compare its list with the saved one.
 - **`the step for "…" is gone`** (or `is gone from its live version …`) and **`no record says which version of … it holds`**: the play's plan applies a list, or Build put it in, and a live version doesn't show it. Somebody may have removed, renamed or emptied that step in Clay and published it, so people on that list can be contacted. When two versions are live, because a trigger is pinned to an older one, each is checked by itself. A new version settles it: `gw idea <client> "change <client>/<play>: rebuild it with the current opt-out lists"`.
 - **`which version of it is live couldn't be read`**: Clay didn't answer. Try again in a minute.
@@ -1660,7 +1660,19 @@ Build then records the draft again, and needs no other change to pass.
 
 ### "uses what the step … finds" (Build, Gate B)
 
-The step that holds an opt-out list only answers `suppressed`: true or false. The message says that no later step reads that answer, so the list would do nothing and people on it would go on like everyone else. Build is told how to act on it: a conditional with a rule on `suppressed` that leads past the steps the others go through, or a code step that returns early without their data. For a function or routine, that step has to be inside the group. If Build stops on it twice, run `gw retry <client>/<play>`, or reject with where people on the list should be left out. At Gate B you see it only for a draft an earlier Greenware built: the `gw reject` command in the message sends it back.
+The step that holds an opt-out list only answers `suppressed`: true or false. The message says that no later step reads that answer, so the list would do nothing and people on it would go on like everyone else. Build is told how to act on it: a rule step on `suppressed`, whose route for people on the list reaches no step outside Clay, and in a function no result with their data. For a function or routine, that step has to be inside the group. If Build stops on it twice, run `gw retry <client>/<play>`, or reject with where people on the list should be left out.
+
+### "nothing is pinned to the input" or "is pinned to a step that doesn't run before it" (Build)
+
+An opt-out list step looks people up by its `email` or `domain` input. With nothing there, or with a value that comes from a later step, it finds nobody and lets everyone through. Build pins that input to the trigger, or to an earlier step that has the email or domain; the message shows how. If Build stops on it twice, the workflow may not have the email yet at that point: reject to Plan, and ask for the list check after the step that finds it.
+
+### "the function doesn't give the answer back" (Build)
+
+The function's spec says `Opt-out list: suppression/<name> (the caller decides)`, so it only has to say who is on the list. Its last step doesn't pass `suppressed` on, so no caller would ever hear it. Build adds it to the output. If the function should leave people out itself, reopen Gate A (`gw reopen <client>/<play> --gate A --comment "<why>"`) and have those words taken out of the line.
+
+### "an earlier gw built this draft, and this one needs its opt-out list step to leave people out" (Gate B, Publish)
+
+Nothing changed in the draft. An earlier Greenware built it and didn't check that its opt-out list step does anything; the message says what is missing. Run the command it gives: `gw reject` at Gate B, or `gw reopen` at Publish. Build and Verify then run again, which may use credits, and Gate B asks you once more.
 
 ### "Nothing is known to have changed. Try again" (Gate B, Publish)
 
@@ -1690,7 +1702,7 @@ The `## Scope` of a function or routine play's `spec.md` has a line `Opt-out lis
 
 ### "reads like an opt-out list, and nothing reads it as one" (Spec, Gate A)
 
-A line of a function or routine play's `spec.md` starts like an opt-out list, and doesn't name one in the only form Greenware reads: `Opt-out list: suppression/<name>`, one line per list, in `## Scope`. `Opt out list:`, `Opt-out list (email):` and a table row don't count. Spec is run again with this message. At Gate A, `gw approve` refuses it and prints the `gw reject` command that sends it back to Spec. Write `Opt-out list: none` when the function applies none. A reason can follow a full stop, a semicolon, a dash or in brackets: `Opt-out list: none; the workflow that calls it checks them`. `none, except …` isn't none, and fails too.
+A line of a function or routine play's `spec.md` starts like an opt-out list, and doesn't name one in the only form Greenware reads: `Opt-out list: suppression/<name>`, one line per list, in `## Scope`. Only the words `(the caller decides)` may follow it, for a function that just answers whether somebody is on the list. `Opt out list:`, `Opt-out list (email):` and a table row don't count. Spec is run again with this message. At Gate A, `gw approve` refuses it and prints the `gw reject` command that sends it back to Spec. Write `Opt-out list: none` when the function applies none. A reason can follow a full stop, a semicolon, a dash or in brackets: `Opt-out list: none; the workflow that calls it checks them`. `none, except …` isn't none, and fails too.
 
 ### "is pending: don't approve it" (Publish)
 

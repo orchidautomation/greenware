@@ -4,14 +4,21 @@ import { edgeSource, edgeTarget } from "./plan-graph.ts";
 
 /**
  * What the later steps do with an opt-out list step's answer (ORCHID-762). The generated step only answers `suppressed`:
- * nobody is left out unless a later step acts on it. Read from the graph alone, and only what it shows: "stops" is a
- * claim a person relies on at Gate B, so anything unclear is not one.
+ * nobody is left out unless a later step acts on it. "Stops" is a claim a person relies on at Gate B, so one shape earns
+ * it, read from the graph alone: a rule step that routes on the answer, and from its route for whoever is on the list
+ * nothing outside Clay can be reached, and no result with the person in it. What code does with the answer isn't read.
  */
 export interface ListUse {
   /** A later step reads `suppressed`, or the whole output. */
   used: boolean;
-  /** A later step visibly keeps whoever is on the list out: a rule on another route, or code that returns early or blank. */
+  /** The one shape is there. */
   stops: boolean;
+  /** The step that reads the answer, a rule step first: where a person looks. */
+  by?: { id: string; name: string };
+  /** The function gives the list step's own output back: it is a last step, or a step outside reads it. */
+  handed: boolean;
+  /** The name of a step whoever is on the list can still get to, when a rule step routes on the answer. */
+  past?: string;
 }
 
 type Raw = Record<string, unknown>;
@@ -20,74 +27,46 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const word = (name: string) => new RegExp(`(?<![\\w])${escape(name)}(?![\\w])`);
 const refers = (v: unknown, name: string): boolean => (typeof v === "string" ? new RegExp(`\\{\\{\\s*${escape(name)}\\s*[}.[]`).test(v) : Array.isArray(v) ? v.some((x) => refers(x, name)) : isRecord(v) && Object.values(v).some((x) => refers(x, name)));
 
-/** An answer on its way through the steps: the output of a step that carries it. `own`: the list step's, whose value is known to be true for whoever is on the list. */
-interface Answer {
-  from: string;
-  field: string;
-  own: boolean;
-}
+/** The list step's answer, as a field of its output. */
+const ANSWER = "suppressed";
 
-/** The names a step gives an answer it pins (`{sourceNodeId, sourcePath}`), and whether each is the whole output of the step. */
-function pins(node: Raw, a: Answer): Map<string, boolean> {
-  const out = new Map<string, boolean>();
+/** An input taken from a step's output (`{sourceNodeId, sourcePath}`), under the name it is given. */
+interface Pin {
+  name: string;
+  from: string;
+  /** `$` for all of the output, else the field its path starts with, and whether that is all of the path. `?`: a path nobody can read here. */
+  field: string;
+  exact: boolean;
+}
+function pinOf(name: string, v: unknown): Pin | null {
+  if (!isRecord(v)) return null;
+  const from = edgeSource(v);
+  const path = typeof v.sourcePath === "string" ? v.sourcePath : typeof v.path === "string" ? v.path : null;
+  if (from === null || (path === null && v.sourceNodeId === undefined)) return null;
+  const m = /^\$?\.?(?:\[["'])?([A-Za-z0-9_]+)(?:["']\])?(.*)$/.exec(path ?? "$");
+  return { name, from, field: m ? m[1]! : /^\$?$/.test(path ?? "$") ? "$" : "?", exact: !m || m[2] === "" };
+}
+/** Every input a step takes from another, wherever it keeps it; its edges are no inputs. */
+function pins(node: Raw): Pin[] {
+  const out: Pin[] = [];
   const walk = (v: unknown, key: string): void => {
     if (Array.isArray(v)) return v.forEach((x) => walk(x, key));
     if (!isRecord(v)) return;
-    const path = typeof v.sourcePath === "string" ? v.sourcePath : typeof v.path === "string" ? v.path : null;
-    if ((v.sourceNodeId === a.from || v.sourceNode === a.from) && path !== null) {
-      const field = /^\$?\.?(?:\[["'])?([A-Za-z0-9_]+)/.exec(path)?.[1] ?? "$";
-      if (field === a.field || field === "$") out.set(key, field === "$");
-    }
-    for (const [k, x] of Object.entries(v)) walk(x, k);
+    const pin = pinOf(key, v);
+    if (pin) out.push(pin);
+    for (const [k, x] of Object.entries(v)) if (!/Edges$/.test(k)) walk(x, k);
   };
   walk(node, "");
   return out;
 }
-
-/** A Python handler without its comments, and what of it carries the answer. */
-interface Code {
-  lines: string[];
-  carries: (text: string) => boolean;
-}
-function carried(code: string, names: Map<string, boolean>, field: string): Code {
-  // A whole output is read by the field's own name in it.
-  const seen = new Set([...names].map(([name, whole]) => (whole ? field : name)));
-  const lines = code.replace(/("""|''')[\s\S]*?\1/g, '""').split("\n").map((l) => l.replace(/(^|\s)#.*$/, "").trimEnd());
-  const carries = (text: string) => [...seen].some((n) => word(n).test(text));
-  for (let more = true; more; ) {
-    more = false;
-    for (const l of lines) {
-      const m = /^\s*([A-Za-z_]\w*)\s*(?::[^=]+)?=(?!=)\s*(.+)$/.exec(l);
-      if (m && !seen.has(m[1]!) && carries(m[2]!)) more = !!seen.add(m[1]!);
-    }
-  }
-  return { lines, carries };
+/** The named inputs of a step: `inputSchema.properties`, or `inputSchema` itself. */
+function inputs(node: Raw): Raw {
+  const schema = isRecord(node.inputSchema) ? node.inputSchema : {};
+  return isRecord(schema.properties) ? schema.properties : schema;
 }
 
-const BLANK = String.raw`(?:None|False|""|''|\[\]|\{\}|dict\(\)|list\(\))`;
-/** What ends the row there, or takes its data away. Setting a status next to it doesn't. */
-const ENDS = new RegExp(`^(?:return|raise|continue|break)\\b|transition_to\\(|(?<![=!<>])=\\s*${BLANK}\\s*$|\\.clear\\(\\)`);
-
-/** Whether a handler does something else for whoever is on the list: an early return, a blank value or another branch. */
-function codeActs({ lines, carries }: Code): boolean {
-  const indent = (l: string) => l.length - l.trimStart().length;
-  return lines.some((l, i) => {
-    const head = /^\s*(?:if|elif)\s+(.+?):\s*(.*)$/.exec(l);
-    if (head && carries(head[1]!)) {
-      if (head[2]) return ENDS.test(head[2]);
-      for (let j = i + 1; j < lines.length && (!lines[j]!.trim() || indent(lines[j]!) > indent(l)); j++) if (ENDS.test(lines[j]!.trim())) return true;
-      return false;
-    }
-    const either = /(.*)\bif\b(.+?)\belse\b(.*)/.exec(head ? "" : l);
-    if (!either || !carries(either[2]!)) return false;
-    const [, first] = either;
-    const whole = /^\s*return\b/.test(first!) && first!.replace(/[^{[(]/g, "").length === first!.replace(/[^}\])]/g, "").length;
-    return whole || (new RegExp(`${BLANK}\\s*$`).test(first!) || new RegExp(`^\\s*${BLANK}`).test(either[3]!));
-  });
-}
-
-/** The outputs of a handler that carry the answer on. */
-const passedOn = ({ lines, carries }: Code): string[] => [...lines.join("\n").matchAll(/["'](\w+)["']\s*(?::|\]\s*=(?!=))\s*([^,}\n]*)/g)].filter((m) => carries(m[2]!)).map((m) => m[1]!);
+/** A Python handler without its comments and doc strings: a name only written there is not read. */
+const uncommented = (code: string) => code.replace(/("""|''')[\s\S]*?\1/g, '""').replace(/(^|\s)#.*$/gm, "");
 
 interface Edge {
   from: string;
@@ -117,16 +96,14 @@ function edgesOf(graph: unknown, nodes: ReadonlyMap<string, GraphNode>): Edge[] 
 }
 
 /** Whether a condition holds when the answer is `value`; null when that also depends on something else. */
-function decided(condition: unknown, about: (path: string[]) => boolean, own: boolean, value: boolean): boolean | null {
+function decided(condition: unknown, about: (path: string[]) => boolean, value: boolean): boolean | null {
   if (!isRecord(condition)) return null;
   if (Array.isArray(condition.items)) {
-    const each = condition.items.map((x) => decided(x, about, own, value));
+    const each = condition.items.map((x) => decided(x, about, value));
     const wins = /^or$/i.test(String(condition.combinationMode));
     return each.includes(wins) ? wins : each.includes(null) || !each.length ? null : !wins;
   }
   if (!about((Array.isArray(condition.dataPath) ? condition.dataPath : [condition.dataPath]).map(String))) return null;
-  // What another step made of the answer has values nobody here knows: that it decides the route is all there is to see.
-  if (!own) return value;
   const equals = condition.value === value || condition.value === String(value);
   switch (condition.operator) {
     case "True": return value;
@@ -139,92 +116,112 @@ function decided(condition: unknown, about: (path: string[]) => boolean, own: bo
   return null;
 }
 
+const idOf = (n: GraphNode) => String(n.id ?? n.nodeId ?? "");
+const byId = (graph: unknown) => new Map(graphNodes(graph).flatMap((n): Array<[string, GraphNode]> => (idOf(n) ? [[idOf(n), n]] : [])));
+
+/**
+ * What is wrong with the input a list step looks people up by: `none` when nothing is pinned to any of `fields`, `late`
+ * when the step it is pinned to doesn't run before the list step, `unknown` when the graph doesn't show that step. Null:
+ * pinned to an earlier step or the trigger.
+ */
+export function listInput(graph: unknown, id: string, fields: readonly string[]): "none" | "late" | "unknown" | null {
+  const nodes = byId(graph);
+  const pinned = Object.entries(inputs(nodes.get(id) ?? {})).flatMap(([name, v]) => (fields.includes(name) ? (pinOf(name, v) ?? []) : []));
+  if (!pinned.length) return "none";
+  const edges = edgesOf(graph, nodes);
+  const before = new Set([id]);
+  for (const x of before) for (const e of edges) if (e.to === x) before.add(e.from);
+  const open = pinned.filter((p) => p.from === id || !before.has(p.from));
+  return !open.length ? null : open.some((p) => nodes.has(p.from)) ? "late" : "unknown";
+}
+
 /** What the later steps do with the answer of the list step `id`. `members`: the steps that become a function; what is outside them stays behind. */
 export function listUse(graph: unknown, id: string, members?: readonly string[]): ListUse {
-  const nodes = new Map(graphNodes(graph).flatMap((n): Array<[string, GraphNode]> => {
-    const own = String(n.id ?? n.nodeId ?? "");
-    return own && (!members || members.includes(own)) ? [[own, n]] : [];
-  }));
-  const edges = edgesOf(graph, nodes);
+  const all = byId(graph);
+  const nodes = new Map([...all].filter(([x]) => !members || members.includes(x)));
+  const edges = edgesOf(graph, all);
   const next = (from: string) => edges.filter((e) => e.from === from).map((e) => e.to);
   const after = (from: Iterable<string>, stop: ReadonlySet<string> = new Set()): Set<string> => {
     const seen = new Set(from);
-    for (const x of seen) if (!stop.has(x)) next(x).forEach((y) => seen.add(y));
+    for (const x of seen) if (nodes.has(x) && !stop.has(x)) next(x).forEach((y) => seen.add(y));
     return seen;
   };
-  const outside = (ids: Iterable<string>) => [...ids].some((x) => {
+  // A step a function leaves behind isn't in `nodes`, and nobody can tell what it reaches.
+  const outside = (x: string) => {
     const { nodeType, tools } = nodeFacts(nodes.get(x) ?? {});
     return !nodeReach(nodeType ?? "", tools).inside;
-  });
-  const downstream = after([id]);
-
-  /** Whether a rules conditional leaves out, for whoever is on the list, steps it runs for the others. */
-  const parted = (n: GraphNode, at: string, names: Map<string, boolean>, a: Answer): boolean => {
-    const config = isRecord(n.rulesConditionalConfig) ? n.rulesConditionalConfig : {};
-    const rules = Array.isArray(config.rules) ? config.rules.filter(isRecord) : [];
-    const about = ([first, second]: string[]) => names.has(first!) && (!names.get(first!) || second === a.field);
-    const leads = (value: boolean): Set<string> => {
-      const taken: Edge[] = edges.filter((e) => e.from === at && e.route === undefined && !e.fallback);
-      let settled = false;
-      for (const r of rules) {
-        const holds = decided(r.condition, about, a.own, value);
-        if (holds !== false) taken.push(...edges.filter((e) => e.from === at && e.route === String(r.id)));
-        if ((settled = holds === true)) break;
-      }
-      if (!settled) taken.push(...edges.filter((e) => e.from === at && e.fallback));
-      return after(taken.map((e) => e.to));
-    };
-    const [listed, others] = [leads(true), leads(false)];
-    const only = (x: Set<string>, y: Set<string>) => [...x].filter((s) => !y.has(s));
-    const kept = only(others, listed);
-    if (!a.own) return kept.length > 0 || only(listed, others).length > 0;
-    // The other way round: the ones on the list are the ones something is sent for.
-    return kept.length > 0 && (outside(kept) || !outside(only(listed, others)));
+  };
+  // What a function gives back: its last steps, and whatever a step it leaves behind follows or reads.
+  const taken = new Set(members ? [...all].filter(([x]) => !nodes.has(x)).flatMap(([, n]) => pins(n).map((p) => p.from)) : []);
+  const handedOut = (x: string) => taken.has(x) || next(x).some((y) => !nodes.has(y));
+  const result = (x: string) => !!members && (!next(x).length || handedOut(x));
+  // It says nothing of the person when all it reads is the answer itself.
+  const carries = (x: string) => {
+    if (x === id) return true; // its `key` is the person
+    const { code: _code, ...rest } = nodes.get(x)!;
+    return pins(rest).some((p) => p.from !== id || p.field !== ANSWER || !p.exact) || /\{\{/.test(JSON.stringify(rest));
   };
 
-  let used = false;
-  const stopping = new Set<string>();
-  const answers: Answer[] = [{ from: id, field: "suppressed", own: true }];
-  const seen = new Set<string>();
-  for (const a of answers) {
-    for (const [at, n] of nodes) {
-      if (at === id) continue;
-      const names = pins(n, a);
-      const kind = String(n.nodeType ?? "");
-      const code = typeof n.code === "string" ? n.code : null;
-      let reads: boolean;
-      if (kind === "conditional" && n.conditionalMode !== "code") {
-        const text = JSON.stringify([n.rulesConditionalConfig, n.agentConditionalConfig]) ?? "";
-        reads = [...names.keys()].some((x) => word(x).test(text));
-        if (reads && isRecord(n.rulesConditionalConfig) && n.conditionalMode !== "agentic" && parted(n, at, names, a)) stopping.add(at);
-      } else if (code !== null && names.size) {
-        const handler = carried(code, names, a.field);
-        reads = handler.lines.some(handler.carries);
-        const to = new Set(next(at));
-        // Its answer has to go somewhere: to a later step, or out as the last one.
-        const heard = !to.size || [...nodes].some(([x, m]) => x !== at && JSON.stringify(Object.entries(m).filter(([k]) => !/Edges$/.test(k))).includes(JSON.stringify(at)));
-        if (reads && codeActs(handler) && (kind === "conditional" ? to.size > 1 : heard)) stopping.add(at);
-        for (const field of passedOn(handler)) {
-          const key = `${at} ${field}`;
-          if (!seen.has(key)) seen.add(key) && answers.push({ from: at, field, own: false });
-        }
-      } else {
-        // Clay takes a bare {{suppressed}} from the nearest step before it.
-        reads = names.size > 0 || (a.own && downstream.has(at) && refers(n, a.field));
-        for (const [field, m] of Object.entries(isRecord(n.mergeInputMappingConfig) ? n.mergeInputMappingConfig : {})) {
-          const key = `${at} ${field}`;
-          if ((pins({ m }, a).size || [...names.keys()].some((x) => refers(m, x))) && !seen.has(key)) seen.add(key) && answers.push({ from: at, field, own: false });
-        }
+  const name = (x: string) => String(all.get(x)?.name ?? x);
+  let past: string | undefined;
+  /** Whether a rule step sends whoever is on the list, whatever else is so, where nothing outside Clay and no result with them in it can be reached. */
+  const parts = (n: GraphNode, at: string): boolean => {
+    if (n.conditionalMode !== "rules" || !isRecord(n.rulesConditionalConfig) || !Array.isArray(n.rulesConditionalConfig.rules)) return false;
+    const rules = n.rulesConditionalConfig.rules.filter(isRecord);
+    const mine = Object.entries(inputs(n)).flatMap(([name, v]) => pinOf(name, v) ?? []).filter((p) => p.from === id && p.exact);
+    const about = (path: string[]) => mine.some((p) => (p.field === "$" ? path.length === 2 && path[1] === ANSWER : path.length === 1 && p.field === ANSWER) && path[0] === p.name);
+    const out = edges.filter((e) => e.from === at);
+    const known = new Set(rules.map((r) => String(r.id)));
+    // A rule that also depends on something else may hold or not, so both ways are open.
+    const leads = (value: boolean): Set<string> => {
+      // An edge that names no rule of this step may be taken by anyone.
+      const ways = out.filter((e) => !e.fallback && (e.route === undefined || !known.has(e.route)));
+      let holds: boolean | null = false;
+      for (const r of rules) {
+        holds = decided(r.condition, about, value);
+        if (holds !== false) ways.push(...out.filter((e) => e.route === String(r.id)));
+        if (holds) break;
       }
-      if (reads && a.own) used = true;
-    }
-  }
-  if (!stopping.size) return { used, stops: false };
+      if (!holds) ways.push(...out.filter((e) => e.fallback));
+      return after(ways.map((e) => e.to));
+    };
+    const listed = leads(true);
+    const reached = (x: string) => outside(x) || (result(x) && carries(x));
+    const got = [...listed].find(reached);
+    if (got !== undefined) past ??= name(got);
+    // And the others go somewhere else: else it parts nobody from anything.
+    return got === undefined && [...leads(false)].some((x) => !listed.has(x));
+  };
 
-  // A way round every step that acts: whoever is on the list goes on there like everyone else.
-  const starts = [...nodes.keys()].filter((x) => !edges.some((e) => e.to === x && nodes.has(e.from)));
+  const downstream = after([id]);
+  const readers: string[] = [];
+  const stopping = new Set<string>();
+  for (const [at, n] of nodes) {
+    if (at === id) continue;
+    const mine = pins(n).filter((p) => p.from === id && (p.field === ANSWER || p.field === "$"));
+    let reads: boolean;
+    if (n.nodeType === "conditional" && n.conditionalMode !== "code") {
+      const text = JSON.stringify([n.rulesConditionalConfig, n.agentConditionalConfig]) ?? "";
+      reads = mine.some((p) => word(p.name).test(text));
+      if (reads && parts(n, at)) stopping.add(at);
+    } else if (typeof n.code === "string") {
+      // A whole output is read by the field's own name in it.
+      const code = uncommented(n.code);
+      reads = mine.some((p) => word(p.field === "$" ? ANSWER : p.name).test(code));
+    } // Clay takes a bare {{suppressed}} from the nearest step before it.
+    else reads = mine.length > 0 || (downstream.has(at) && refers(n, ANSWER));
+    if (reads) readers.push(at);
+  }
+  const by = [...stopping, ...readers.filter((x) => nodes.get(x)!.nodeType === "conditional"), ...readers][0];
+  const use = { used: readers.length > 0, handed: result(id), ...(by === undefined ? {} : { by: { id: by, name: name(by) } }) };
+  if (!stopping.size) return { ...use, stops: false, ...(past === undefined ? {} : { past }) };
+
+  // A way round every step that acts, before it or beside it: whoever is on the list goes on there like everyone else.
+  // It may come in anywhere a trigger leads, or for a function a step outside it, also where other steps lead too.
+  const starts = [...nodes.keys()].filter((x) => { const into = edges.filter((e) => e.to === x); return !into.length || into.some((e) => !nodes.has(e.from)); });
   const before = new Set([id]);
   for (const x of before) for (const e of edges) if (e.to === x) before.add(e.from);
-  const round = [...after(starts, stopping)].filter((x) => nodes.has(x) && !before.has(x) && !stopping.has(x));
-  return { used, stops: !outside(round) && !(members && round.some((x) => !next(x).length)) };
+  const round = [...after(starts, stopping)].filter((x) => nodes.has(x) && !stopping.has(x));
+  const got = round.find((x) => outside(x) || (before.has(x) ? handedOut(x) && carries(x) : result(x)));
+  return { ...use, stops: got === undefined, ...(got === undefined ? {} : { past: name(got) }) };
 }
