@@ -61,7 +61,7 @@ What happens on import:
 - The list is saved to `clients/acme/suppression/<name>.csv`, with the code node it becomes (`<name>.py`) beside it. The folder is gitignored: it's client data.
 - Up to 10,000 entries per list. A code node has a 1-second limit; past that, split the list.
 
-The generated node is plain set membership, no network:
+The generated node is plain set membership, no network (shortened here):
 
 ```python
 # [GREENWARE] suppress: customers · 7 domains from suppression-customers.csv
@@ -69,9 +69,12 @@ The generated node is plain set membership, no network:
 SUPPRESSED = frozenset(["brightpath-freight.example","copperline-health.example", …])
 
 def handler(context):
-    key = _norm(context.get_input("domain"))
-    return {"suppressed": key in SUPPRESSED, "key": key}
+    key, why = _read(context.get_input("domain"))
+    listed = key in SUPPRESSED
+    return {"clear": bool(key) and not listed, "suppressed": listed, "reason": "on the list" if listed else why, "key": key}
 ```
+
+Only a company it is `clear` for goes on. One without a domain, or with something that isn't one domain, is stopped as well, and `reason` says so (`no domain`, `not one readable domain`).
 
 It matches the normalized domain exactly, so `eu.brightpath-freight.example` does not match `brightpath-freight.example`. If subdomains matter, add them to the list too. Don't ask for a step that shortens each address to a main domain: it can merge two companies that share an ending, such as `acme.asso.fr` and `other.asso.fr`.
 
@@ -157,7 +160,7 @@ gw export acme/csv-01                         # → plays/acme/csv-01/deliverabl
 
 **Running the CSV each week is your step, in Clay.** `gw clay workflows triggers csv run` is a spend-class command, and `gw clay` lets people run reads and save `[GREENWARE]` audiences only. `gw` refuses it with `stage_permission_denied` (exit 77). Upload the week's export to the published workflow's CSV trigger in the Clay app. [`closed-won-seeds.csv`](https://github.com/orchidautomation/greenware/blob/main/examples/csv/closed-won-seeds.csv) shows the shape: one row per seed, with its domain and owner AE. Two things to know about CSV runs: a run executes the **current draft**, and it is not idempotent, so check the runs list before you rerun after a timeout.
 
-`gw export` reads the runs back through Clay's run export: one row per completed run with the `[GREENWARE] result` node's output. `--status` picks which runs (default `completed`). Simulated Clay doesn't model run exports, so on a practice run `gw export` stops with `twin_unsupported`.
+`gw export` reads the runs back through Clay's run export: one row per completed run with the `[GREENWARE] result` node's output. An account on an opt-out list never gets to that node, so it has no result there. `--status` picks which runs (default `completed`). Simulated Clay doesn't model run exports, so on a practice run `gw export` stops with `twin_unsupported`.
 
 ## Cost levers
 

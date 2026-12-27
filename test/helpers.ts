@@ -70,6 +70,15 @@ export async function cutShort(f: Factory, ref: PlayRef, decide: () => unknown) 
   return { play, given, resumed: onRecord() };
 }
 
+/**
+ * End a shell a test runs in a terminal, and close that terminal. Killing it alone isn't enough: with old terminals left
+ * open, Bun 1.3.14 sometimes waits forever in a later spawnSync, and no test timeout ends that.
+ */
+export function endShell(p: { kill(signal: number): void; terminal?: { close(): void } }): void {
+  p.kill(9);
+  p.terminal?.close();
+}
+
 const atGateA = new Map<boolean, Promise<TempFactory>>();
 
 /** A factory whose play acme/p-01 waits at Gate A. The stages run once per test file; each call copies the result. */

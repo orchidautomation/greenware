@@ -21,22 +21,44 @@ const wf = gw("workflows", "create", "--name", "Closed-won lookalikes (CSV)").id
 const trig = gw("workflows", "triggers", "create", wf, "--input", file("trigger", { triggerType: "csv_upload" }));
 const node = (n: string, spec: Record<string, unknown>) => gw("workflows", "nodes", "create", wf, "--input", file(n, spec)).nodeId as string;
 const sim = node("similar", { nodeType: "tool", name: "Find similar companies", tools: tool("find-similar-companies", { domain: ref("{{domain}}"), limit: lit(25) }), incomingEdges: [{ sourceNode: trig.workflowNodeId }] });
+// The search returns a list. One company of it goes on: the closest one with a domain. Simulated Clay holds no company
+// like the CSV's own rows, so the row's account goes on then, and the steps after the check still run.
+const pick = node("pick", {
+  nodeType: "code",
+  name: "Closest company",
+  code: 'def handler(context):\n    found = [c for c in context.get_input("companies") or [] if c.get("domain")]\n    return {"domain": found[0]["domain"] if found else context.get_input("account") or ""}\n',
+  inputSchema: { companies: { type: "array", sourceNodeId: sim, sourcePath: "$.result.companies" }, account: { type: "string", sourceNodeId: trig.workflowNodeId, sourcePath: "$.domain" } },
+  outputSchema: { domain: "string" },
+  incomingEdges: [{ sourceNode: sim }],
+});
 const sup = node("suppress", {
   nodeType: "code",
   name: "[GREENWARE] suppress: customers",
   code: suppressCode,
-  inputSchema: { domain: { type: "string", sourceNodeId: sim, sourcePath: "domain" } },
-  outputSchema: { suppressed: "boolean", key: "string" },
-  incomingEdges: [{ sourceNode: sim }],
+  inputSchema: { domain: { type: "string", sourceNodeId: pick, sourcePath: "$.domain" } },
+  outputSchema: { clear: "boolean", suppressed: "boolean", reason: "string", key: "string" },
+  incomingEdges: [{ sourceNode: pick }],
 });
-const fit = node("fit", { nodeType: "conditional", name: "Not suppressed, hard ICP filters, fit >= 70", conditionalMode: "rules", incomingEdges: [{ sourceNode: sup }] });
-const ppl = node("people", { nodeType: "tool", name: "Find buyers by persona (max 3)", tools: tool("find-people", { company_domain: ref("{{domain}}"), job_titles: lit(["VP Product", "Head of Product", "VP Engineering"]), limit: lit(3) }), incomingEdges: [{ sourceNode: fit, ruleId: "fit" }] });
+// Every step after the check works on the very field the list looked up, never on the trigger's domain.
+const checked = { type: "string", sourceNodeId: pick, sourcePath: "$.domain" };
+const fit = node("fit", { nodeType: "conditional", name: "Not suppressed, hard ICP filters, fit >= 70", conditionalMode: "rules", inputSchema: { clear: { type: "boolean", sourceNodeId: sup, sourcePath: "$.clear" } }, rulesConditionalConfig: { rules: [{ id: "clear", name: "Not on the list", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["clear"], operator: "True" }] } }] }, incomingEdges: [{ sourceNode: sup }] });
+const ppl = node("people", { nodeType: "tool", name: "Find buyers by persona (max 3)", inputSchema: { domain: checked }, tools: tool("find-people", { company_domain: ref("{{domain}}"), job_titles: lit(["VP Product", "Head of Product", "VP Engineering"]), limit: lit(3) }), incomingEdges: [{ sourceNode: fit, ruleId: "clear" }] });
 const res = node("result", {
   nodeType: "code",
   name: "[GREENWARE] result",
-  code: 'def handler(context):\n    return {"domain": context.get_input("domain"), "status": context.get_input("status"), "buyers": context.get_input("buyers") or []}\n',
-  outputSchema: { domain: "string", status: "string" },
-  incomingEdges: [{ sourceNode: ppl }, { sourceNode: fit, isDefaultRoute: true }],
+  code: 'def handler(context):\n    buyers = context.get_input("buyers") or []\n    return {"domain": context.get_input("domain"), "status": "buyers found" if buyers else "no buyers", "buyers": buyers}\n',
+  inputSchema: { domain: checked, buyers: { type: "array", sourceNodeId: ppl, sourcePath: "$.result.people" } },
+  outputSchema: { domain: "string", status: "string", buyers: "array" },
+  incomingEdges: [{ sourceNode: ppl }],
+});
+// Whoever the list didn't clear ends here, with why: a step of its own, so the export never holds them.
+const out = node("stopped", {
+  nodeType: "code",
+  name: "[GREENWARE] stopped by the opt-out list",
+  code: 'def handler(context):\n    return {"clear": False, "suppressed": context.get_input("suppressed") is True, "reason": context.get_input("reason") or "no answer"}\n',
+  inputSchema: { suppressed: { type: "boolean", sourceNodeId: sup, sourcePath: "$.suppressed" }, reason: { type: "string", sourceNodeId: sup, sourcePath: "$.reason" } },
+  outputSchema: { clear: "boolean", suppressed: "boolean", reason: "string" },
+  incomingEdges: [{ sourceNode: fit, isDefaultRoute: true }],
 });
 const v = gw("workflows", "graph", "validate", wf);
 if (!v.valid) throw new Error(`graph invalid: ${JSON.stringify(v.errors)}`);
@@ -50,10 +72,12 @@ writeFileSync(
       triggerIds: [trig.resourceId],
       nodes: [
         { id: sim, name: "Find similar companies", nodeType: "tool" },
+        { id: pick, name: "Closest company", nodeType: "code" },
         { id: sup, name: "[GREENWARE] suppress: customers", nodeType: "code" },
         { id: fit, name: "Not suppressed, hard ICP filters, fit >= 70", nodeType: "conditional" },
         { id: ppl, name: "Find buyers by persona (max 3)", nodeType: "tool" },
         { id: res, name: "[GREENWARE] result", nodeType: "code" },
+        { id: out, name: "[GREENWARE] stopped by the opt-out list", nodeType: "code" },
       ],
       claims: ["A1", "A3", "A4"],
       planDeltas: [
@@ -71,5 +95,5 @@ writeFileSync(
 );
 writeFileSync(
   "build.md",
-  `# Build\n\n## Built\nDraft workflow ${wf}: CSV trigger → similar companies → [GREENWARE] suppress: customers (the factory list) → ICP/fit conditional (default route records rejected) → buyers by persona → [GREENWARE] result, exported to deliverables/results.csv.\n\n## Deviations from plan\nNone.\n\n## Open issues\nFit threshold is untested against gold data.\n`,
+  `# Build\n\n## Built\nDraft workflow ${wf}: CSV trigger → similar companies → the closest one → [GREENWARE] suppress: customers (the factory list) → ICP/fit conditional → buyers by persona → [GREENWARE] result, exported to deliverables/results.csv. A company on the opt-out list, or without a domain to look up, ends in [GREENWARE] stopped by the opt-out list instead, which is not exported.\n\n## Deviations from plan\nNone.\n\n## Open issues\nFit threshold is untested against gold data.\n`,
 );

@@ -19,7 +19,7 @@ import { listPlaysWithProblems, loadPlay, type PlayRef, playDir, refString, setS
 import type { ReviewLine } from "./review.ts";
 import { type Approval, Breakdown, type PlayState, type Prereqs, SIGNAL_AUDIENCE_REF } from "./schemas.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { readSnapshot, signedSnapshot } from "./snapshot.ts";
 import { planExistingAudiences } from "./validate.ts";
 import { normalizeFilterForComparison } from "./workspace.ts";
 
@@ -79,7 +79,10 @@ function otherPlays(f: Factory, ref: PlayRef): Any[] {
 
 /** The workflow a play built. `unsure`: it built one, or may have, and the record of which is damaged or gone. */
 function builtBy(f: Factory, x: Any): { id: string | null; unsure: boolean } {
-  const id = snapshotOf(f, x.ref)?.workflowId ?? null;
+  // With a damaged state nobody can tell which draft is its last, but a signed snapshot of its own still names a workflow
+  // it built. One that is another play's, workflow's or version's names nothing: then the play itself is named.
+  const signed = x.play ? null : signedSnapshot(f, x.ref);
+  const id = (readSnapshot(f, x.ref).snap ?? (signed && (signed.play ?? refString(x.ref)) === refString(x.ref) ? signed : null))?.workflowId ?? null;
   const past = x.play?.stage === "publish" || x.play?.stage === "document";
   return { id, unsure: !id && (Boolean(x.broken) || past || ["snapshot.json", "published.json"].some((name) => existsSync(join(playDir(f, x.ref), name)))) };
 }

@@ -3,13 +3,15 @@ import { join } from "node:path";
 import { diskRunner, type Factory, FactoryError, PACKAGE_ROOT, setDiskRunner } from "../core/factory.ts";
 import { damagedPlays } from "../core/inbox.ts";
 import { listPlays, loadPlay, parseRef, refString } from "../core/play.ts";
+import { driverOf } from "../core/lease.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { UsageError } from "../cli/args.ts";
 import { dim, nextLine } from "../cli/format.ts";
 import { folderTrusted, offerTrust } from "../runner/claude-trust.ts";
 import { HerdrError } from "./cli.ts";
 import { HERDR_RESTART_FIX, HERDR_UPDATE_FIX, herdrServerTooOldMessage, herdrTooOld, herdrTooOldMessage, herdrVersionLine, parseHerdrVersion } from "./version.ts";
-import { clientsInHerdr, ensurePlayTab, herdrFor, openClientBoard, restoreBoard, viewerState } from "./layout.ts";
+import { boardPanes, clientsInHerdr, ensurePlayTab, herdrFor, leftPanes, openClientBoard, restoreBoard, tidyLeftWindows, viewerState } from "./layout.ts";
+import { onlyShell, paneShell } from "./pane-use.ts";
 import { refFromLink } from "./chrome.ts";
 import { chromeEdit, chromeSnippet, chromeStatus, type ConfigCheck, HerdrConfigError, herdrConfigCheck, herdrConfigPath, writeHerdrConfig, writeTabBarScript } from "./herdr-config.ts";
 import { clientViewParams, factoryViewParams, socketRequest } from "./socket.ts";
@@ -23,14 +25,27 @@ export function usingHerdr(f: Factory): boolean {
   return f.config.runner === "herdr";
 }
 
-/** Open (or re-open) a play's tab; its viewer pane drives the engine from then on. */
-export function openPlay(f: Factory, play: PlayState): void {
+/** How long a command waits for the process in a play's window to report in (tests set GW_HERDR_REPORT_MS, where no window runs one). */
+export const REPORT_IN_MS = Number(process.env.GW_HERDR_REPORT_MS ?? 10_000);
+const pause = new Int32Array(new SharedArrayBuffer(4));
+
+/**
+ * Open (or re-open) a play's tab; its viewer pane drives the engine from then on. Says that the play runs only once that
+ * process has reported in (lease.ts driverOf), waited for until `until`: a window can open and never start it.
+ */
+export function openPlay(f: Factory, play: PlayState, until = Date.now() + REPORT_IN_MS): void {
   const h = herdrFor(f);
   if (!h.available()) {
     throw new FactoryError(`Herdr is not running${h.session ? ` (session ${h.session})` : ""}. Start it with \`herdr\`, or use runner=headless.`);
   }
   const p = ensurePlayTab(f, h, play);
-  console.log(`${refString(p)} is running in Herdr: workspace gw:${p.client}, tab ${p.id} (${p.herdr.tabId}).`);
+  while (!driverOf(f, p) && Date.now() < until) Atomics.wait(pause, 0, 0, 100);
+  const at = `workspace gw:${p.client}, tab ${p.id} (${p.herdr.tabId})`;
+  console.log(
+    driverOf(f, p)
+      ? `${refString(p)} is running in Herdr: ${at}.`
+      : `${refString(p)} hasn't started yet: its window in Herdr is still starting (${at}). It goes on by itself once the window is up. If it still hasn't in a minute: gw herdr open ${refString(p)}`,
+  );
 }
 
 /** The Agents sidebar's two Greenware views: every play (factory) and the focused client's plays (this client). */
@@ -287,6 +302,22 @@ const TAB_ENTRIES = new Set(["board", "client"]);
 const BOARD_WAIT_MS = 10_000;
 const BOARD_LOOK_MS = 1000;
 
+/** … and a play's window: opened in a new tab before that, it would leave its old one behind. */
+const SHELLS_WAIT_MS = 30_000;
+
+/** Wait until the shells Herdr brought back are through their start-up files. `also` are only looked at, for what tidyLeftWindows can tell later. */
+async function shellsUp(h: ReturnType<typeof herdrFor>, panes: string[], also: string[] = []): Promise<void> {
+  // A shell with a program of its start-up files in front; a viewer or a Claude that runs there is up.
+  const busy = (id: string) => {
+    const p = paneShell(h, id);
+    return Boolean(p?.foreground.length) && !onlyShell(p) && !p!.foreground.some((x) => x.argv.includes("watch") || x.argv.some((a) => /(?:^|\/)claude$/.test(a)));
+  };
+  for (const until = Date.now() + SHELLS_WAIT_MS; ; await Bun.sleep(BOARD_LOOK_MS)) {
+    for (const id of also) paneShell(h, id);
+    if (panes.filter(busy).length === 0 || Date.now() >= until) return;
+  }
+}
+
 /** Herdr just started: every client's board runs again, unless its shell is in use (layout.ts restoreBoard). */
 export async function restoreBoards(f: Factory, h: ReturnType<typeof herdrFor>, waitMs = BOARD_WAIT_MS): Promise<void> {
   let clients = clientsInHerdr(f);
@@ -386,10 +417,13 @@ export async function herdrCommand(f: Factory, sub: string, args: string[], flag
       // Herdr just started: bring back every active play's tab (live tabs are left as they are), so opening
       // Herdr is all it takes to see and drive your plays. A play tab drives its play, so only a factory that
       // runs on Herdr gets them (as with `gw herdr open`); any other factory drives its plays itself.
+      const restored = h.available() ? clientsInHerdr(f).flatMap((client) => leftPanes(f, h, client)) : [];
       if (usingHerdr(f) && h.available()) {
         // Not a damaged one, as with gw run: gw status and the inbox say what it needs.
         const damaged = new Set(damagedPlays(f).map((d) => d.ref));
-        for (const p of listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped" && x.status !== "retired" && !damaged.has(refString(x)))) {
+        const active = listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped" && x.status !== "retired" && !damaged.has(refString(x)));
+        await shellsUp(h, active.flatMap((p) => p.herdr.viewerPaneId ?? []), [...restored, ...boardPanes(f)]);
+        for (const p of active) {
           try {
             ensurePlayTab(f, h, p);
           } catch {
@@ -397,7 +431,11 @@ export async function herdrCommand(f: Factory, sub: string, args: string[], flag
           }
         }
       }
-      if (h.available()) await restoreBoards(f, h);
+      if (h.available()) {
+        await restoreBoards(f, h);
+        await shellsUp(h, restored);
+        for (const client of clientsInHerdr(f)) tidyLeftWindows(f, h, client, restored);
+      }
       return 0;
     }
     case "open": {

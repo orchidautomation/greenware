@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
+import { buildFixableFindings, fixableFindings, noBuildLoopLeft, stoppedOn } from "./checks.ts";
+import { readSnapshot } from "./snapshot.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { confirmedOpening } from "./confirmed.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
@@ -18,8 +19,8 @@ import { pickUpStep } from "./pick-up.ts";
 import { gateReviewFiles } from "./review.ts";
 import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
 import { unconfirmedGate } from "./journal.ts";
-import { holderName, inspectRun, openAttempt, type RunInspection, unsure } from "./lease.ts";
-import { diedLongAgo, gaveUp, longDead, loginCommand, waiterAlive, pendingWait } from "./wait-out.ts";
+import { driverOf, holderName, inspectRun, openAttempt, pausedDriver, type RunInspection, unrun, unsure } from "./lease.ts";
+import { diedLongAgo, gaveUp, longDead, loginCommand, lookFirst, waiterAlive, pendingWait } from "./wait-out.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
@@ -83,6 +84,9 @@ export type NextAction =
   | "repair"
   | "none";
 
+/** How the reason starts for a play whose window is there but paused. */
+export const WINDOW_PAUSED = "its window in Herdr is paused";
+
 const GATE_B_FILES = ["audit.md", "verification.md"];
 const GATE_A_FILES = ["spec.md", "contract.json", "plan.md", "requirements.json"];
 
@@ -137,13 +141,7 @@ function verifiedReport(f: Factory, play: PlayState): boolean {
   }
 }
 
-function snapshotId(f: Factory, play: PlayState): string {
-  try {
-    return snapshotOf(f, play)?.snapshotId ?? "?";
-  } catch {
-    return "?";
-  }
-}
+const snapshotId = (f: Factory, play: PlayState): string => readSnapshot(f, play).snap?.snapshotId ?? "?";
 
 /** Steps that go on to call Clay, so an expired login stops them. */
 const CALLS_CLAY: ReadonlySet<NextAction> = new Set(["approve_gate", "rule", "run", "open_tab"]);
@@ -171,6 +169,14 @@ function saidWhatClayShows(f: Factory, play: PlayState): boolean {
   return [...calls, ...resolved].some((c) => c.callId === id && c.resolution?.outcome === "did-not-happen");
 }
 
+/** What a person has to look for in Clay and can't record: `gw retry` takes the code from the play's message, so nothing goes on unread. */
+const afterLooking = (play: PlayState, why: string): Omit<Next, "action"> => ({
+  command: `gw retry ${refString(play)} --looked "<the code in its message>"`,
+  needsHuman: true,
+  reason: `${cut(why.replace(/, then gw retry \S+ --looked \S+\. .*$/, ""), 600)}. Only the user says that they looked. If they can't tell, the play waits and nothing is sent`,
+  alternatives: [{ action: "logs", command: `gw logs ${refString(play)}`, needsHuman: false, reason: "what it was doing" }],
+});
+
 /** The step of a play that waits by itself, or for a login (wait-out.ts). */
 function waitStep(f: Factory, play: PlayState): Next | null {
   const w = pendingWait(play);
@@ -187,11 +193,21 @@ function waitStep(f: Factory, play: PlayState): Next | null {
       alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "when they approved it in Clay and a version is live, or once it is recorded: it reads Clay first" }],
     };
   }
+  const open = lookFirst(f, play);
+  if (open?.record) {
+    return { action: "resolve_call", command: open.record, needsHuman: true, reason: `${cut(open.why.split(", record what you find")[0]!, 300)} first: only the user says what they found, and gw retry goes on once it is recorded. If they can't tell, the play waits and nothing is sent`, alternatives: [{ action: "logs", command: `gw logs ${ref}`, needsHuman: false, reason: "what it was doing" }] };
+  }
+  if (open) return { ...afterLooking(play, open.why), action: "retry" };
+  const said = play.status === "blocked" && /, but (Clay now shows .*?), so nothing is sent again by itself\. If it didn't happen: (gw client resolve-call \S+ \S+) did-not-happen/.exec(play.statusMessage ?? "");
+  if (said) {
+    return { action: "resolve_call", command: `${said[2]} "<happened or did-not-happen>"`, needsHuman: true, reason: `${cut(play.statusMessage!.split(", so nothing is sent again by itself")[0]!, 500)}. The user looks in Clay and answers again, with --use and the id when Clay shows what it made; then gw retry goes on`, alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "once it is answered, or put right in Clay: it reads Clay first" }] };
+  }
   if (gaveUp(play)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: cut(play.statusMessage ?? "", 400), alternatives: [{ action: "logs", command: `gw logs ${ref}`, needsHuman: false, reason: "what it was doing" }] };
   if (!w) return null;
   const reason = play.statusMessage ?? "";
   if (w.kind === "login") return { action: "login", command: loginCommand(play, w.source), needsHuman: true, reason, alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "tries now, once you've signed in" }] };
-  if (waiterAlive(w) || f.config.runner === "herdr") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason };
+  if (waiterAlive(w) || (f.config.runner === "herdr" && !unrun(f, play))) return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason };
+  if (f.config.runner === "herdr") return { action: "open_tab", command: `gw herdr open ${ref}`, needsHuman: false, reason: `${reason}. That time has passed and nothing is running it: this goes on with it` };
   return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: `${reason}. Nothing sits this wait out now: this tries at once, and the next gw run or the board goes on with it when it is due` };
 }
 
@@ -257,6 +273,8 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     case "ready": {
       const r = run ?? inspectRun(f, play);
       if (r.state === "live") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: r.reason };
+      if (herdr && pausedDriver(f, play, { ps: false })) return { action: "open_tab", command: `gw herdr open ${ref}`, needsHuman: false, reason: `${WINDOW_PAUSED}, so nothing runs it: fg in that window goes on, or this does in a new tab` };
+      if (herdr && !driverOf(f, play, { ps: false })) return { action: "open_tab", command: `gw herdr open ${ref}`, needsHuman: false, reason: "it hasn't started yet: nothing is running it; this starts it" };
       if (herdr) return { action: "open_tab", command: `gw herdr open ${ref}`, needsHuman: false, reason: "its Herdr tab runs it; reopen the tab if it's closed" };
       const interrupted = /^Interrupted:/.test(msg) ? "its last run was interrupted; " : "";
       return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: `${interrupted}ready to run; stages take minutes, so detach and wait` };
@@ -313,6 +331,16 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
               ? "the user wants changes: back to Spec by default; --to decompose when the reading of the idea is wrong"
               : "the user wants changes: back to Build",
       };
+      const notOwn = gate === "B" ? readSnapshot(f, play).problem : undefined;
+      if (notOwn) {
+        return {
+          action: "reject_gate",
+          command: `gw reject ${ref} --gate B --comment "build it again and record the draft"`,
+          needsHuman: true,
+          reason: `Gate B can't be approved: ${notOwn}. Rejecting sends the play back to Build, which records its own draft again`,
+          review: gateReviewFiles(f, play, "B"),
+        };
+      }
       // A gate its approval would refuse on the artifacts alone (often a play planned under an older gw, whose
       // checks have since tightened): lead with the replan, before the person spends a review on it (ORCHID-565).
       const replan = gateReplan(f, play);
@@ -781,6 +809,8 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     }
     case "stopped": {
       if (unfinishedMove(f, play)) return heldStep(f, play);
+      const look = lookFirst(f, play);
+      if (look) return { ...afterLooking(play, look.why), action: "resume" };
       const open = play.stage === "clarify" ? openQuestions(loadQuestions(f, play)).length : 0;
       const questions = play.stage !== "clarify" || !loadQuestions(f, play) ? "" : open ? `; ${open} Clarify question${open === 1 ? " is" : "s are"} still open (gw questions ${ref}), and retry goes back to waiting on them` : "; every Clarify question is answered, so retry continues the play";
       return { action: "resume", command: `gw retry ${ref}`, needsHuman: true, reason: `a person stopped it (${cut(msg.replace(/^Stopped by [^:]+: /, ""), 200)})${questions}; resume only with their OK` };

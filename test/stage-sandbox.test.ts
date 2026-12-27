@@ -240,7 +240,7 @@ test("stage agents load no settings files, and only the sign-in part of the user
     const settings = JSON.parse(readFileSync(path, "utf8"));
     expect(settings.apiKeyHelper).toBe("/usr/local/bin/get-key");
     expect(settings.forceLoginMethod).toBe("console");
-    expect(settings.env).toEqual({ ANTHROPIC_BASE_URL: "https://proxy.example", CLAUDE_CODE_USE_BEDROCK: "1", AWS_REGION: "us-east-1", GW_SLACK_WEBHOOK_URL: "" });
+    expect(settings.env).toEqual({ ANTHROPIC_BASE_URL: "https://proxy.example", CLAUDE_CODE_USE_BEDROCK: "1", AWS_REGION: "us-east-1", GW_SLACK_WEBHOOK_URL: "", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" });
     expect(readFileSync(path, "utf8")).not.toContain("s3cr3t-part");
     expect(settings.disableAllHooks).toBe(true);
     expect(settings.hooks).toBeUndefined();

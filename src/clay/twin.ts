@@ -73,6 +73,8 @@ const Workflow = z.object({
   publishedSnapshotId: z.string().nullable().default(null),
   // Clay may leave publishedSnapshotId out when the server doesn't know it: in the list only, or wherever it is asked.
   publicationUnknown: z.enum(["list", "everywhere"]).optional(),
+  // For tests: a server that doesn't say when it was made.
+  createdUnknown: z.boolean().optional(),
   versions: z.number().default(0),
   budgetId: z.string().nullable().default(null),
   onNodeFailure: z.string().nullable().default(null),
@@ -544,7 +546,9 @@ export function validateGraph(wf: Wf): { errors: Issue[]; warnings: Issue[] } {
     if (unwired) errors.push(unwired);
     if (n.nodeType === "conditional") {
       const out = edges.filter((e) => e.sourceNodeId === n.id);
-      if (!out.some((e) => e.isDefaultRoute)) {
+      // Rules may end the run instead when none of them matches (knowledge/synthesis/01 §2.8).
+      const ends = n.conditionalMode === "rules" && (rec.rulesConditionalConfig as Record<string, unknown> | undefined)?.endRunOnNoMatch === true;
+      if (!ends && !out.some((e) => e.isDefaultRoute)) {
         if (rec.defaultTargetNodeId) warnings.push({ code: "default_target_node_id", message: `Conditional "${n.name}" uses defaultTargetNodeId; runs fail with "no default route connected". Add an isDefaultRoute edge.`, nodeId: n.id });
         else errors.push({ code: "conditional_no_default_route", message: `Conditional "${n.name}" has no isDefaultRoute edge`, nodeId: n.id });
       }
@@ -766,7 +770,7 @@ export class ClayTwin {
         if (!["text", "number", "email", "url", "date", "boolean"].includes(dataType)) return invalid("--data-type must be one of: text, number, email, url, date, boolean.");
         let unique = name!;
         for (let n = 2; fields.some(f => f?.name === unique); n++) unique = `${name} (${n})`;
-        const field = { id: `audf_twin_${s.fields.length || "new"}`, name: unique, entityType: entity!, dataType, hidden: false, fieldType: "scalar", description: "", isDefaultField: false, isSystemField: false };
+        const field = { id: `audf_twin_${s.fields.length || "new"}`, name: unique, entityType: entity!, dataType, hidden: false, fieldType: "scalar", description: "", isDefaultField: false, isSystemField: false, createdAt: new Date().toISOString() };
         s.fields.push(field);
         return commit(field);
       }
@@ -1536,7 +1540,7 @@ export class ClayTwin {
     const confirmingFunction = key === "approvals approve" && approval;
     switch (confirmingFunction ? "workflows groups publish-as-function" : key) {
       case "workflows list":
-        return ok({ data: Object.values(s.workflows).map((w) => ({ id: w.id, name: w.name, ...(w.publicationUnknown ? {} : { publishedSnapshotId: w.publishedSnapshotId }) })) });
+        return ok({ data: Object.values(s.workflows).map((w) => ({ id: w.id, name: w.name, ...(w.createdUnknown ? {} : { createdAt: w.createdAt }), ...(w.publicationUnknown ? {} : { publishedSnapshotId: w.publishedSnapshotId }) })) });
       case "workflows create": {
         const name = flag(args, "name");
         if (name === undefined) return bad("required option '--name <name>' not specified");
@@ -1569,7 +1573,7 @@ export class ClayTwin {
       case "workflows get": {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
-        return ok({ id: w.id, name: w.name, createdAt: w.createdAt, type: w.type, ...(w.publicationUnknown === "everywhere" ? {} : { publishedSnapshotId: w.publishedSnapshotId }), budgetId: w.budgetId, onNodeFailure: w.onNodeFailure, url: `https://app.clay.com/workflows/${w.id}` });
+        return ok({ id: w.id, name: w.name, ...(w.createdUnknown ? {} : { createdAt: w.createdAt }), type: w.type, ...(w.publicationUnknown === "everywhere" ? {} : { publishedSnapshotId: w.publishedSnapshotId }), budgetId: w.budgetId, onNodeFailure: w.onNodeFailure, url: `https://app.clay.com/workflows/${w.id}` });
       }
       case "workflows update": {
         const budget = flag(args, "budget-id");
@@ -1875,8 +1879,8 @@ export class ClayTwin {
         const members = w.nodes.filter((n) => group.nodeIds.includes(n.id));
         const inputs = members.flatMap((n) => edgesOf(n).filter((e) => !group.nodeIds.includes(e.sourceNode)));
         if (members.length !== group.nodeIds.length || inputs.length !== 1 ||
-            members.some((n) => edgesOf(n).length !== 1 || allEdges(w).filter((e) => e.sourceNodeId === n.id).length > 1)) {
-          return fail(80, "twin_unsupported", "The twin only converts a single-entry chain of grouped nodes");
+            members.some((n) => edgesOf(n).length !== 1 || (n.nodeType !== "conditional" && allEdges(w).filter((e) => e.sourceNodeId === n.id).length > 1))) {
+          return fail(80, "twin_unsupported", "The twin only converts grouped nodes with one way in that branch at a rule step and don't join again");
         }
         const fn = Workflow.parse({ id: this.id(s, "wf"), type: "subworkflow", name: flag(args, "name") ?? group.name, createdAt: new Date().toISOString() });
         const trigger = Trigger.parse({ id: this.id(s, "trg"), nodeId: this.id(s, "tn"), triggerType: "manual" });

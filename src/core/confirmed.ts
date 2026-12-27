@@ -10,8 +10,9 @@ import { playDir, type PlayRef } from "./play.ts";
 import { oneLine } from "./reasons.ts";
 import { type Assertion, Contract, type PlayState, Verification } from "./schemas.ts";
 import { errorShown } from "./secrets.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { shownSnapshot } from "./snapshot.ts";
 import { rowlessCheck } from "./trigger-plan.ts";
+import { withOtherClients } from "./workspace-owner.ts";
 
 /**
  * What each check was confirmed by, and the words every view uses for it (ORCHID-782): Gate B, `gw show`, the board,
@@ -234,7 +235,7 @@ export function confirmedInShort(c: Confirmed): string[] {
 function turnsOn(f: Factory, play: PlayState): string | null {
   if (buildsFunction(play.deliverable)) return "Publishing makes this function available to every workflow in the workspace.";
   if (play.deliverable !== "workflow") return null;
-  const v = goLiveView(f, play, snapshotOf(f, play));
+  const v = goLiveView(f, play, shownSnapshot(f, play));
   const triggers = v.triggers.map((t) => `${t.type}${t.audience ? ` on ${t.audience}` : ""}${t.schedule ? `, ${t.schedule}` : ""}`);
   const edits = v.edits.slice(0, 3).map((e) => cut(e, 160));
   if (!triggers.length && !edits.length) return null;
@@ -260,7 +261,7 @@ export function confirmedLines(f: Factory, play: PlayState, opts: { published?: 
  * without it, or without its warning, so a view shows it from the play's files.
  */
 export function messageNow(f: Factory, play: PlayState): string | undefined {
-  const message = play.statusMessage;
+  const message = play.statusMessage && withOtherClients(f, play.client, play.statusMessage);
   if (play.stage !== "gate_b" || play.status !== "gate") return message;
   const opening = confirmedOpening(f, play);
   if (!opening.length || opening.every((l) => message?.includes(l))) return message;
