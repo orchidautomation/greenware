@@ -8,12 +8,13 @@ import { injectFault } from "../src/clay/twin-faults.ts";
 import { snapshotOf } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { approvalPath, decideGate, gateHash, isGateApproved, reopenGate } from "../src/core/gates.ts";
-import { RUN_MODE_REPLAN } from "../src/core/gate-steps.ts";
+import { approvalPath, decideGate, gateHash, isGateApproved, reopenGate, reviewGate } from "../src/core/gates.ts";
+import { firstLiveCheck, neverTurnsOn, RUN_MODE_REPLAN } from "../src/core/gate-steps.ts";
 import { type DoorSwitch, type DraftView, checkedPlanTriggers, editDoor, goLiveClaims, nodeFacts, parseGoLive, resolve, runModeErrors, signedTriggerNames, stepsBefore } from "../src/core/golive.ts";
 import { gateReplan, inFlightReplans } from "../src/core/gate-replan.ts";
 import { declaredWriteSwitches } from "../src/core/standard-constraints.ts";
 import { signRecord } from "../src/core/integrity.ts";
+import { liveSteps } from "../src/core/made-guard.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -243,6 +244,14 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
     ["live by its arrow", `${GATE} Tier \`production\` → AEs.`],
   ])("a correct check stays accepted beside %s", (_, line) => expect(errors(LIVE_EDIT, line)).toEqual([]));
 
+  test("a plan that says production in both places is told the true reason", () => {
+    const both = errors(PRODUCTION, GATE.replace("`live`", "`production`"));
+    const reason = 'Greenware uses "live" as the one name for it, so use "live" in both golive.md and the check';
+    expect(both).toEqual([`golive.md line 1 sets the run mode to "production" at go-live. ${reason}`, `plan.md line 1 has the live-run check test the run mode for "production". ${reason}`]);
+    // Beside a check for "live", the other steps would really stay off.
+    expect(errors(PRODUCTION, `${GATE}\n${GATE.replace("`live`", "`production`")}`)[0]).toContain('but the live-run check asks for "live"');
+  });
+
   test("a check for production is refused beside another field called live", () => {
     expect(errors(LIVE_EDIT, "| Mode gate | conditional | run_mode Equal `production`; tier `live` → AEs |")).toHaveLength(1);
   });
@@ -406,9 +415,10 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
     const ops = (ref: PlayRef) => readFileSync(join(playDir(t.f, ref), "ops.md"), "utf8");
     const gateLines = (ref: PlayRef) => gateReviewLines(t.f, loadPlay(t.f, ref), "B");
     /** The lines Gate B marks, in its order, as they were written. */
-    const marked = (ref: PlayRef) => gateLines(ref).filter((l) => l.tone === "warn" || l.tone === "bad").map((l) => l.text.replace(/^ *(?:! )?/, ""));
-    /** The same without the steps nobody planned, which come before them. */
-    const notes = (ref: PlayRef) => marked(ref).filter((l) => !l.startsWith("Not in the plan you approved: "));
+    const heavy = (lines: ReturnType<typeof gateLines>) => lines.filter((l) => l.tone === "warn" || l.tone === "bad").map((l) => l.text.replace(/^ *(?:! )?/, ""));
+    const marked = (ref: PlayRef) => heavy(gateLines(ref));
+    /** The same from what goes live on: what differs from the plan and what the tests prove come before that. */
+    const notes = (ref: PlayRef) => { const lines = gateLines(ref); return heavy(lines.slice(lines.findIndex((l) => l.text === "WHEN YOU APPROVE, THIS GOES LIVE"))); };
     const UNPLANNED = 'Not in the plan you approved: "Tell the account owner". It creates a rep task. Build says: "the test adds it"';
     /** What stands beside the approve prompt. */
     const byThePrompt = (ref: PlayRef) => inShort(gateBlock(t.f, loadPlay(t.f, ref), "B"));
@@ -443,8 +453,8 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       const { ref, play: atB, snap } = await toGateB(LIVE_EDIT + edit, behindSwitch(input, TASK, edit ? "off" : held, wanted));
       expect(atB.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
       const said = off(input, held, wanted);
-      // Nobody planned the step, which comes first, and right after it that it stays off. The list of steps no test proved doesn't mark it again.
-      expect(marked(ref).slice(0, 2)).toEqual([UNPLANNED, said.atGate]);
+      // Nobody planned the step, which comes first. That it stays off opens what goes live, and the list of steps no test proved doesn't mark it again.
+      expect([marked(ref)[0], notes(ref)[0]]).toEqual([UNPLANNED, said.atGate]);
       expect(marked(ref).filter((l) => l.startsWith('"Tell the account owner"'))).toEqual([said.atGate]);
       expect(byThePrompt(ref).problem?.first).toBe(UNPLANNED);
       expect(byThePrompt(ref).does ?? "").not.toContain("Tell the account owner");
@@ -523,6 +533,30 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       expect(builds[0]!.errors.join()).toContain('"Tell the account owner": have "Is it on?" read run_mode from "Play settings", which golive.md changes from "test" to "live"');
       approveB(ref);
       expect(await advance(t.f, ref, { runner: scripted })).toMatchObject({ stage: "document", status: "done" });
+    }, 60_000);
+
+    test("an HTTP step whose body says it is a test: Gate B and ops.md say so, and golive.md may change it", async () => {
+      t = tempFactory();
+      const opens = '- node "Switches" mergeInputMappingConfig.run_mode.value: "test" → "live"\n';
+      const { ref, snap } = await toGateB(LIVE_EDIT + opens, behindSwitch("run_mode", TASK, "test", "live"));
+      const post = (body: string) => {
+        const tools = [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "http-api-v2", inputMappingConfig: { method: { type: "static", value: "POST" }, url: { type: "static", value: "https://crm.acme.example/notes" }, body: { type: "static", value: body } } }];
+        const { exitCode, stderr } = new ClayTwin(t.f.root).exec(["workflows", "nodes", "update", snap.workflowId, nodeNamed(ref, snap.workflowId, "Tell the account owner").id, "--input", JSON.stringify({ repTask: null, tools })], t.f.root)!;
+        expect([exitCode, stderr]).toEqual([0, ""]);
+        reviewGate(t.f, ref, "B");
+        return [gateLines(ref).map((l) => l.text.trim()).find((l) => l.startsWith('"Tell the account owner": ')), firstLiveCheck(t.f, ref, "Clay", "runs").split("\n").find((l) => l.startsWith('- "Tell the account owner": '))];
+      };
+      const [gate, after] = post('{"mode":"test"}');
+      expect(gate).toEndWith('Once live, it acts on real people. Its body says "mode": "test", so after go-live it may send only tests');
+      expect(after).toEndWith('Its body says "mode": "test", so it may send only tests');
+      // A note, not a refusal.
+      expect(neverTurnsOn(t.f, loadPlay(t.f, ref))).toBeNull();
+      const edits = parseGoLive(`${LIVE_EDIT + opens}- node "Tell the account owner" tools.0.inputMappingConfig.body.value: ${JSON.stringify('{"mode":"test"}')} → ${JSON.stringify('{"mode":"live"}')}\n`).edits;
+      const facts = { switches: [], readOnly: [], client: "acme", play: ref.id, read: () => undefined };
+      const graph = read(ref, ["workflows", "graph", "get", snap.workflowId, "--mode", "full"]);
+      const step = (e: typeof edits) => liveSteps(graph, facts, e)!.find((x) => x.name === "Tell the account owner")!;
+      expect([step(edits).live, step(edits).testBody, step(edits.slice(0, 2)).testBody]).toEqual([true, undefined, '"mode": "test"']);
+      expect(post('{"mode":"live"}')[0]).toEndWith("Once live, it acts on real people");
     }, 60_000);
 
     test("a step for a run mode of its own, beside the live ones: Build passes, and no line says to change the mode", async () => {
@@ -610,8 +644,8 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
         buildEdit(ctx.play, ["workflows", "graph", "get", wf, "--mode", "full"]);
       });
       const waits = (x: string, when = " after publishing") => `"Write to Audiences: ${x}" stays off${when}: \`live_sends\` is "off" and the step needs "on". To turn it on later, in Clay set \`live_sends\` to "on" in "Play settings", then publish there.`;
-      expect(marked(ref).slice(0, 3)).toEqual(["Nothing will be sent or written after publishing.", waits("skipped:below_fit"), waits("held:pending_ae_review")]);
-      expect(byThePrompt(ref)).toMatchObject({ does: "Nothing will be sent or written after publishing", problem: { first: "Nothing will be sent or written after publishing." } });
+      expect(notes(ref).slice(0, 3)).toEqual(["Nothing will be sent or written after publishing.", waits("skipped:below_fit"), waits("held:pending_ae_review")]);
+      expect(byThePrompt(ref)).toMatchObject({ does: "Nothing will be sent or written after publishing" });
       approveB(ref);
       const play = await advance(t.f, ref, { runner: scripted });
       expect(play.liveNotes?.lines).toEqual(["This workflow is live, and it sends and writes nothing now.", waits("skipped:below_fit", ""), waits("held:pending_ae_review", "")]);
@@ -620,12 +654,12 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
     test.each([["made before Gate B showed what stays off", undefined], ["that shows another step as off", [{ id: "wfn_other", name: "Post it", why: "x" }]]])("an approval %s: Publish changes nothing and goes back to Gate B once, with the line", async (_, was) => {
       t = tempFactory();
       const { ref, snap } = await toGateB(LIVE_EDIT, behindSwitch("live_sends"));
-      approveB(ref);
+      decideShown(t.f, ref, { gate: "B", decision: "approved", comment: "tell the AEs first", asIs: true, acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
       shownOff(ref, was);
       const said = off("live_sends", "off", "on");
       const back = await next(ref);
       expect(back).toMatchObject({ stage: "gate_b", status: "gate" });
-      expect(back.statusMessage).toStartWith(`Publish came back and published nothing, because your approval doesn't cover this: ${said.atGate}`);
+      expect(back.statusMessage).toStartWith(`Publish came back and published nothing, because your approval doesn't cover this: ${said.atGate} · what you said with it: "tell the AEs first", "The twin has no holdout data" · `);
       expect(isGateApproved(t.f, ref, "B")).toBe(false);
       expect(publishedId(ref, snap.workflowId)).toBeNull();
       expect(goLiveCalls()).toEqual([]);

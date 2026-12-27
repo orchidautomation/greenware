@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
+import { confirmedLines } from "../core/confirmed.ts";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
@@ -774,8 +775,9 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
   if (play.stage !== "gate_b") for (const l of repsChangedLines(f, play)) say(`\n${yellow(block(l.text, ""))}`);
   // The detail: the engine's full words (status, validator errors, why this next step), for reading, not scanning.
   const detail: string[] = [];
-  // The credit warning already printed above; the rest of the engine's message is here whole.
-  const message = oneLine((play.statusMessage ?? "").replace((gate && gateCreditWarning(f, play, gate)) ?? "\u0000", "")).replace(/\s*·\s*$/, "").trim();
+  // Gate B's opening and the credit warning stand in the block above; the rest of the engine's message is here whole.
+  const said = [(gate && gateCreditWarning(f, play, gate)) ?? "\u0000", ...(gate === "B" ? confirmedLines(f, play) : []).map((l) => `${l} · `)];
+  const message = oneLine(said.reduce((m, x) => m.replace(x, () => ""), play.statusMessage ?? "")).replace(/\s*·\s*$/, "").trim();
   if (message) detail.push(...wrap(message, width, "  "));
   const last = play.attempts.at(-1);
   if (last?.errors.length && last.outcome !== "success") {

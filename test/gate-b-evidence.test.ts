@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { confirmedLines } from "../src/core/confirmed.ts";
 import { unverifiedCoverage } from "../src/core/coverage.ts";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
 import { decideGate, gateBCoverage, gateHash, isGateApproved, loadApproval } from "../src/core/gates.ts";
@@ -108,7 +109,7 @@ describe("a holdout waived at Gate A can't publish on a bare approve (GREE-13 #1
     expect(play.statusMessage).toContain("holdout A2 did not pass");
     expect(play.statusMessage).toContain('--accept-unverified "<reason>" and --ack-no-standards (no client standards apply) required');
     const review = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
-    expect(review).toContain("holdout A2 did not pass");
+    expect(review).toContain("A2 is a holdout that did not pass");
     expect(review).toContain("insufficient matching gold/closed_won.csv rows");
     expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout that did not pass \(insufficient matching gold\/closed_won\.csv rows/);
     decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Gold export had non-overlapping accounts; pilot approved", ackNoStandards: true });

@@ -126,8 +126,14 @@ The pattern is the same each time: find a question the play's own output can't a
 Gate A lists a holdout file that is missing (`no gold data: A2: provide gold/closed_won.csv …`), and approving with the command it prints accepts that. The assertion that needed it (A2 in the lookalikes contract, the backtest) then comes back `unverified`, and Gate B says so:
 
 ```text
-acme/lookalikes-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin27
-  · 1 assertion unverified
+acme/lookalikes-01 is at Gate B: Nothing was confirmed on real records: 0 of 4 checks, though 3
+real records were tested.
+  · Of the 4 checks: 1 on real records but resting on something simulated Clay assumed, 2 by reading the
+    workflow, 1 not confirmed.
+  · Verify says of A2: insufficient matching gold/closed_won.csv rows for the temporal backtest.
+  · Publishing turns on its trigger (audience_scheduled) and changes node "Play settings"
+    mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "live".
+  · approve publishing wf_twin1 at snapshot snap_twin27
   · holdout A2 had no gold data at Gate A
   · --accept-unverified "<reason>" and --ack-no-standards (no client standards apply) required
 ```

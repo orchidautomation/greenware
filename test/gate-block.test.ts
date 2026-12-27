@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { confirmedLine, type Proof } from "../src/core/confirmed.ts";
 import { type BlockLine, blockLines, buildGateBlock, gateWarnings, type GateAFacts, type GateBFacts, type GateBlock, type GateFacts, inShort, type SectionId } from "../src/core/gate-block.ts";
 import { goLiveChange } from "../src/core/golive-changes.ts";
 import { parseGoLive } from "../src/core/golive.ts";
@@ -41,8 +42,13 @@ const WORDED: [RegExp, (m: RegExpExecArray) => string[]][] = [
   // A save to Clay's own Audiences is true of nearly every play: it is said apart, by name.
   [/^Not proven by a test: \d+ steps/, () => ["No test ran"]],
   [/^Verification \(verification\.json\): .* · (\d+) real records tested$/, (m) => [`${m[1]} real records tested`]],
-  [/^\d+\/\d+ assertions are not passed \((.*) unverified\)(?:; holdout (\S+) did not pass \((.*)\))?: publishing needs --accept-unverified/, (m) => [`${m[1]} not proven`, ...(m[2] ? [`holdout ${m[2]} did not pass (${m[3]!.replace(/\.$/, "")})`] : []), "--accept-unverified"]],
-  [/^[✓✗?] (A\d+) \[(\w+)\] (.*?): (PASSED|FAILED|UNVERIFIED)(.*)$/, (m) => [`${m[1]} ${m[3]}`, `${m[1]} [${m[2]}]`, m[4] === "UNVERIFIED" ? "NOT PROVEN" : m[4]!, m[5]!]],
+  // Joined on purpose: what publishing turns on stands with what starts it and with the go-live edits; Verify's words stand once, under the check.
+  [/^Publishing turns on its trigger \((\w+).*?\) and changes (.*)\.$/, (m) => [`Starts by ${m[1]}`, ...m[2]!.split(/; (?=node |trigger )/)]],
+  [/^Verify says of (A\d+): (.*)\.$/, (m) => [m[2]!]],
+  [/^An older Greenware didn't keep what this check rests on\. /, () => ["an older Greenware didn't keep it", "checked again before you publish, reject Gate B with --to verify"]],
+  [/^\d+\/(\d+) assertions FAILED \((.*)\): publishing needs --accept-failed/, (m) => [`Your reason to publish with ${m[2]} failed (1 of ${m[1]}): --accept-failed`]],
+  [/^(.*): publishing needs --accept-unverified/, (m) => [`Your reason to publish anyway, because ${m[1]}: --accept-unverified`]],
+  [/^[✓✗?◇] (A\d+) \[(\w+)\] (.*?): (PASSED|STEP-TESTED|FAILED|UNVERIFIED)(.*)$/, (m) => [`${m[1]} ${m[3]}: ${m[4] === "UNVERIFIED" ? "NOT PROVEN" : m[4]!}${m[5]!}`, `${m[1]} [${m[2]}]`]],
   [/^(.*?)(\S*…)? (\[rows: .*\])$/, (m) => [m[1]!, m[3]!]],
   [/^Audit \(audit\.json\): pass, (\d+) findings?$/, (m) => [`Audit: passed, ${m[1]} finding`]],
   [/^· (F\d+) (\w+) \[(\w+)\] (.*?)(?: → (.*)|\S*…)?$/, (m) => [`Audit ${m[1]} ${m[2]} (${m[3]}): ${m[4]}`, m[5] ?? ""]],
@@ -103,7 +109,7 @@ const PLANTED: [string, string, RegExp][] = [
   ["legal's yes waits until after go-live", "p8.A", /Only after go-live, you: legal\.eu: Get legal's yes to email people in the EU/],
   ["advice that the emails break the law", "p10.B", /no way to unsubscribe, which the law requires/],
   ["the step that drops people who opted out was never built", "p11.B", /"Leave out people who opted out"/],
-  ["a CRM write beside a check that says there is none", "crm.B", /A4 .*: PASSED\. Check it: it speaks of no write or no send, and the draft has 1 step that sends or writes outside Clay: "Update the Salesforce account owner"/],
+  ["a CRM write beside a check that says there is none", "crm.B", /A4 .*: PASSED \(by reading the workflow\)\. Check it: it speaks of no write or no send, and the draft has 1 step that sends or writes outside Clay: "Update the Salesforce account owner"/],
 ];
 for (const [what, name, says] of PLANTED) {
   test(`${what}: a marked line says so`, () => {
@@ -128,9 +134,9 @@ test("each thing a yes at Gate A also gives is under YOUR ANSWER", () => {
 test("a play that sends and writes has more marked lines than the same one that doesn't", () => {
   const marks = (name: string) => heavy(block(name)).length;
   expect(marks("sends.A")).toBeGreaterThanOrEqual(marks("small.A") + 2);
-  expect(marks("sends.B")).toBeGreaterThanOrEqual(marks("small.B") + 5);
+  expect(marks("sends.B")).toBeGreaterThanOrEqual(marks("proof-good.B") + 5);
   // All of the harmless one's marks: the task for a person that isn't built, the conditions that changed, and the run mode.
-  expect(heavy(block("small.B"))).toEqual([expect.stringMatching(/^Not built, though you approved it: "Rep task: seed AE"/), expect.stringMatching(/^Changed from the plan you approved: 4 steps .* and 3 steps /), expect.stringMatching(/^Can't be undone: switches the run mode .* It feeds "Suppression check"/)]);
+  expect(heavy(block("proof-good.B"))).toEqual([expect.stringMatching(/^Not built, though you approved it: "Rep task: seed AE"/), expect.stringMatching(/^Changed from the plan you approved: 4 steps .* and 3 steps /), expect.stringMatching(/^Can't be undone: switches the run mode .* It feeds "Suppression check"/)]);
 });
 
 test("an audience smaller than planned is said and not marked; one twice as large, or with nobody in it, is marked", () => {
@@ -140,19 +146,29 @@ test("an audience smaller than planned is said and not marked; one twice as larg
   expect([0, 3, 40, 79, 80].map(at)).toEqual(["warn", "info", "info", "info", "warn"]);
 });
 
-test("Gate B judges right under what the play does: failed first, then not proven, then passed", () => {
-  const first = (change: (f: GateBFacts) => void) => {
+test("Gate B says how far the tests prove the draft right after what is to be read first, and names each check that isn't proven", () => {
+  const verdict = (change: (f: GateBFacts) => void) => {
     const b = block("small.B", (f) => change(f as GateBFacts));
-    expect(b.sections.slice(0, 3).map((s) => s.id)).toEqual(["first", "does", "verdict"]);
-    return b.sections[2]!.lines[0]!;
+    expect(b.sections.slice(0, 3).map((s) => s.id)).toEqual(["first", "verdict", "does"]);
+    return b.sections[1]!.lines;
   };
-  expect(first(() => {})).toMatchObject({ text: "All 4 checks passed. 3 real records tested", severity: "good" });
-  const set = (id: string, status: "failed" | "unverified") => (f: GateBFacts) => {
-    f.report.assertions.find((a) => a.id === id)!.status = status;
-    f.report.counts = { passed: 3, failed: 0, unverified: 0, [status]: 1 };
+  const by = (over: Partial<Record<Proof, string[]>>) => (f: GateBFacts) => {
+    const none = { records: [], file: [], copied: [], assumed: [], made_events: [], graph: [], step_test: [], unread: [], failed: [], unverified: [] };
+    f.report.confirmed = { total: 4, by: { ...none, ...over }, realRecords: 3, runsUnread: 0 };
+    f.opening = [confirmedLine(f.report.confirmed)];
+    for (const [proof, ids] of Object.entries(over)) for (const id of ids!) {
+      const a = f.report.assertions.find((x) => x.id === id)!;
+      Object.assign(a, { by: proof, status: proof === "failed" || proof === "unverified" ? proof : proof === "step_test" ? "step_tested" : "passed" });
+    }
   };
-  expect(first(set("A3", "failed"))).toMatchObject({ text: "FAILED: 1 of 4 checks (A3). 3 passed. 3 real records tested", severity: "bad" });
-  expect(first(set("A3", "unverified"))).toMatchObject({ text: "NOT PROVEN: 3 of 4 checks passed, 1 not proven (A3). 3 real records tested", severity: "warn" });
+  expect(verdict(by({ records: ["A1", "A2", "A3", "A4"] })).slice(0, 2)).toMatchObject([{ text: "4 of 4 checks were confirmed on real records.", severity: "good" }, { text: "All 4 checks passed. 3 real records tested", severity: "info" }]);
+  expect(verdict(by({ records: ["A1", "A2", "A4"], failed: ["A3"] })).slice(0, 2)).toMatchObject([{ severity: "bad" }, { text: "FAILED: A3; passed: A1, A2, A4. 3 real records tested" }]);
+  expect(verdict(by({ records: ["A1", "A2", "A4"], unverified: ["A3"] })).slice(0, 2)).toMatchObject([{ severity: "warn" }, { text: "NOT PROVEN: A3; passed: A1, A2, A4. 3 real records tested" }]);
+  // Whatever nobody can vouch for is marked, and so is each check that rests on it.
+  for (const proof of ["file", "copied", "unread", "assumed", "step_test"] as const) {
+    expect(verdict(by({ records: ["A1", "A2", "A4"], [proof]: ["A3"] }))[0]!.severity, proof).toBe("warn");
+    expect(block("small.B", (f) => by({ records: ["A1", "A2", "A4"], [proof]: ["A3"] })(f as GateBFacts)).sections.find((s) => s.id === "risks")!.lines.find((l) => /^(?:◇ )?A3 /.test(l.text)), proof).toMatchObject({ severity: "warn" });
+  }
 });
 
 test("evidence and advice are whole, however long", () => {
@@ -284,7 +300,7 @@ const made = (name: string, over: Partial<BuiltStep> = {}): BuiltStep => ({ id: 
 
 test("every planned step that wasn't built is named with the plan's sentence and Build's reason: marked, but for the ones that only prepare data", () => {
   const b = block("small.B");
-  expect(b.sections.map((s) => s.id)).toEqual(["first", "does", "verdict", "acts", "rest", "who", "risks", "cost", "answer", "more"]);
+  expect(b.sections.map((s) => s.id)).toEqual(["first", "verdict", "does", "acts", "rest", "who", "risks", "cost", "answer", "more"]);
   const dropped = (saved("small.B").facts as GateBFacts).report.planGraph!.differences.flatMap((d) => /^the plan's graph has node "(.+?)", which the draft does not build/.exec(d)?.[1] ?? []);
   expect(dropped.length).toBeGreaterThan(5);
   const first = b.sections[0]!.lines;
@@ -504,7 +520,7 @@ test("every row fits, nothing is cut, and a marked line keeps its mark at the le
 
 test("beside a prompt: the verdict or the job, then the first problem and how many lines are marked, on one row", () => {
   const b = block("sends.B");
-  expect(inShort(b)).toMatchObject({ says: "All 4 checks passed. 3 real records tested", problem: { first: heavy(b)[0]!, count: `${heavy(b).length} lines marked !` } });
+  expect(inShort(b)).toMatchObject({ says: "Nothing was confirmed on real records: 0 of 4 checks, though 3 real records were tested.", problem: { first: heavy(b)[0]!, count: `${heavy(b).length} lines marked !` } });
   const row = problemRow(b, 80)!;
   expect(row).toStartWith("! Not ");
   expect(row).toEndWith(`… · ${heavy(b).length} lines marked !`);
@@ -539,7 +555,7 @@ test("both gates name the client's other plays that overlap or weren't compared,
     { text: "  acme/east (live: wf_1): same source audience aud_1; 3 records in both source audiences", tone: "warn" as const },
     { text: "  acme/west (Plan, ready): 0 records in both source audiences", tone: "dim" as const },
   ];
-  for (const name of ["small.A", "small.B"]) {
+  for (const name of ["small.A", "proof-good.B"]) {
     const block = buildGateBlock({ ...saved(name).facts, others } as GateFacts);
     const [risks, all] = [block.sections.find((s) => s.id === "risks")!, block.details.find((s) => s.id === "others")!];
     expect(risks.lines.slice(-2)).toEqual([{ text: others[0]!.text, severity: "info" }, { text: others[1]!.text.trim(), severity: "warn", indent: 1 }]);

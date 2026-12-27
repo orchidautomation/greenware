@@ -158,21 +158,29 @@ const [IS_LIVE, IS_PRODUCTION] = [runModeIs("live"), runModeIs("prod(?:uction)?"
 const testsProduction = (line: string): boolean =>
   !IS_LIVE.test(line) && (IS_PRODUCTION.test(line) || (/`"?prod(?:uction)?"?`\s*(?:→|->)/i.test(line) && !/`"?live"?`|"live"/.test(line)));
 
+/** Or for "live", also beside another mode. */
+const testsLive = (line: string): boolean => IS_LIVE.test(line) || /`"?live"?`|"live"/.test(line);
+const ONE_NAME = `Greenware uses "${LIVE_RUN}" as the one name for it, so use "${LIVE_RUN}" in both golive.md and the check`;
+
 /**
  * A run mode that would never go live: golive.md sets it to one value and the live-run check asks for another, so every
  * step behind the check stays off for good, and nothing fails. There is one value, "live", in the edit and in the check.
  * The value belongs in a merge step. A step that calls something may take a `run_mode` of its own with other values, so an
- * edit anywhere else counts only when the plan has a live-run check that no edit opens.
+ * edit anywhere else counts only when the plan has a live-run check that no edit opens. `built`: asked about steps the
+ * draft keeps off, so its check doesn't ask for what golive.md says, whatever the plan wrote.
  */
-export function runModeErrors(edits: readonly GoLiveEdit[], planText: string): string[] {
+export function runModeErrors(edits: readonly GoLiveEdit[], planText: string, built = false): string[] {
   const lines = planText.split("\n");
   const set = edits.filter((e) => e.target.kind === "node").map((edit) => ({ edit, to: runModesSet(edit.path, edit.to) })).filter((x) => x.to.length);
   const opened = set.some((x) => x.to.every((v) => v === LIVE_RUN));
-  const checked = lines.some((l) => RUN_MODE_GATE.test(l));
+  const gates = lines.filter((l) => RUN_MODE_GATE.test(l));
+  const checked = gates.length > 0;
+  // The two may well agree with each other: then no step would stay off, and the word itself is what's wrong.
+  const bothSay = !built && gates.some(testsProduction) && !gates.some((l) => !testsProduction(l) && testsLive(l));
   return [
     ...set.filter(({ edit, to }) => to.some((v) => v !== LIVE_RUN) && (edit.path[0] === "mergeInputMappingConfig" || (checked && !opened))).map(({ edit, to }) =>
-      `golive.md line ${edit.line} sets the run mode to ${show(to.find((v) => v !== LIVE_RUN))} at go-live, but the live-run check asks for "${LIVE_RUN}", so the steps behind it would never run. Set it to "${LIVE_RUN}", and have the check test run_mode Equal "${LIVE_RUN}"`),
-    ...lines.flatMap((l, i) => (RUN_MODE_GATE.test(l) && testsProduction(l) ? [`plan.md line ${i + 1} has the live-run check test the run mode for "production". Test for "${LIVE_RUN}", the value golive.md sets`] : [])),
+      `golive.md line ${edit.line} sets the run mode to ${show(to.find((v) => v !== LIVE_RUN))} at go-live${bothSay ? `. ${ONE_NAME}` : `, but the live-run check asks for "${LIVE_RUN}", so the steps behind it would never run. Set it to "${LIVE_RUN}", and have the check test run_mode Equal "${LIVE_RUN}"`}`),
+    ...lines.flatMap((l, i) => (RUN_MODE_GATE.test(l) && testsProduction(l) ? [`plan.md line ${i + 1} has the live-run check test the run mode for "production". ${opened ? `Test for "${LIVE_RUN}", the value golive.md sets` : ONE_NAME}`] : [])),
   ];
 }
 

@@ -243,5 +243,5 @@ test("an agent that first shows up in Build, and that Clay doesn't show: Gate A 
   expect(stepLines(ref).at(-2)).toBe('"Partner check": is an agent (c_partner) whose tools Clay didn\'t show, so it counts as a write. If it only reads, say so with gw client read-only acme c_partner --play gates. Stays off after publishing');
   // Nobody planned it. Then why it stays off and how to turn it on, and the list further down doesn't mark the step again.
   const lines = gateReviewLines(t.f, loadPlay(t.f, ref), "B");
-  expect(lines.filter((l) => l.tone === "warn").map((l) => l.text.trim())[1]).toBe('"Partner check" stays off after publishing: `partners` is "off" and the step needs "on". To turn it on later, in Clay set `partners` to "on" in "Partner settings", then publish there.');
+  expect(lines.slice(lines.findIndex((l) => l.text === "WHEN YOU APPROVE, THIS GOES LIVE")).filter((l) => l.tone === "warn").map((l) => l.text.trim())[0]).toBe('"Partner check" stays off after publishing: `partners` is "off" and the step needs "on". To turn it on later, in Clay set `partners` to "on" in "Partner settings", then publish there.');
 });

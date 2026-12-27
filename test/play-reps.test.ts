@@ -18,6 +18,7 @@ import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { scrubTerms } from "../src/core/promote.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadReps, readRep, REPS_NODE, repsPart, type RepsRecord, repsCode, repOf, saveReps } from "../src/core/reps.ts";
+import { confirmedOpening } from "../src/core/confirmed.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -419,10 +420,12 @@ test("Build puts the list in, Verify runs on it, and a play built on an earlier 
   approve(`1: Riley Novak, ${EMAIL}, active`);
   const built = await advance(t.f, REF, { runner: runner() });
   expect([built.stage, built.status, built.statusMessage ?? ""]).toEqual(["gate_b", "gate", expect.any(String)]);
-  // The sample's rows carry no owner, so all three were held while every assertion passed. Gate B leads with that.
+  // The sample's rows carry no owner, so all three were held while every assertion passed. Gate B says that right after what was confirmed.
   expect(JSON.parse(readFileSync(join(dir(), "verification.json"), "utf8")).verdicts.map((v: { status: string }) => v.status)).toEqual(Array(4).fill("passed"));
   const read = gateB(built);
-  expect(read[read.indexOf("VERDICT") + 1]).toStartWith("Nothing was handed off in testing: none of the 3 real rows reached a step that hands a rep something");
+  const verdict = read.slice(read.indexOf("VERDICT") + 1);
+  expect(verdict[0]).toBe(confirmedOpening(t.f, built)[0]!);
+  expect(verdict.slice(1, 3).some((l) => l.startsWith("Nothing was handed off in testing: none of the 3 real rows reached a step that hands a rep something"))).toBe(true);
   const hash = snapshotOf(t.f, REF)!.repsHash;
   expect(hash).toBe(loadReps(t.f, "acme").versions.at(-1)!.hash);
   expect(repsChangedLine(t.f, built)).toBeNull();

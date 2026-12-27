@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import { loadApproval } from "../src/core/gates.ts";
+import { decideGate, loadApproval } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
@@ -124,6 +124,31 @@ test("the popup and gw show print all the planner wrote itself, however long, wi
   }
   expect(loadPlay(t.f, ref).status).toBe("gate");
 }, 30_000);
+
+test("at Gate B the popup names each check that needs the one reason, and says why (ORCHID-782)", async () => {
+  const ref = await atGateA();
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  expect((await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes"), maxSteps: 30 })).stage).toBe("gate_b");
+  const file = join(playDir(t.f, ref), "verification.json");
+  const report = JSON.parse(readFileSync(file, "utf8"));
+  report.verdicts = report.verdicts.map((v: { id: string }) => ({ id: v.id, status: "step_tested", evidence: "nodes test" }));
+  writeFileSync(file, JSON.stringify(report));
+  const asked: string[] = [];
+  const keys = ["approve"];
+  const log = console.log;
+  const shown: string[] = [];
+  console.log = (...a: unknown[]) => void shown.push(a.join(" "));
+  try {
+    await gatesPopup(t.f, { asker: { question: async (q: string) => (asked.push(q), keys.shift() ?? null), close() {} } });
+  } finally {
+    console.log = log;
+  }
+  const reason = asked.find((q) => q.startsWith("Reason to publish"))!;
+  expect(reason).toContain("A2, A1, A3, A4");
+  // Shown whole beside the question, not only in the review above it.
+  const step = shown.join("\n").replace(/\x1b\[\d+m/g, "").replace(/\s+/g, " ").split("Not confirmed on real records: A2, A1, A3, A4.")[1]!;
+  expect(step).toContain("A1, A2, A3, A4 are confirmed only by step tests on made-up inputs");
+}, 60_000);
 
 test("the popup shows an answer about the planner's text back before it counts, and never sets it aside", async () => {
   const ref = await atGateA();

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { type Confirmed, confirmedChecks, type Proof, type Weak } from "./confirmed.ts";
 import { adviseOnCredits } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, loadApproval } from "./gates.ts";
@@ -379,7 +380,14 @@ export interface GateBAssertion {
   /** The person's Clarify answers this assertion tests (contract.json `answers`). */
   answers: string[];
   kind: string | null;
-  status: "passed" | "failed" | "unverified";
+  /** step_tested: a test of that step alone, on made-up inputs; never a pass on real records (ORCHID-782). */
+  status: "passed" | "step_tested" | "failed" | "unverified";
+  /** What it rests on, as `confirmed` counts it; a cost cap has none. */
+  by?: Proof;
+  /** What simulated Clay assumed in the steps its rows went through. */
+  assumptions?: string[];
+  /** Why what it rests on couldn't be read. */
+  unread?: string;
   evidence: string;
   rowIds: string[];
   fix?: string;
@@ -423,7 +431,9 @@ export interface GateBReport {
   verifiedSnapshotId: string | null;
   publishesSnapshotId: string | null;
   assertions: GateBAssertion[];
-  counts: { passed: number; failed: number; unverified: number };
+  /** What was confirmed by what, cost caps left out (confirmed.ts); null without a readable report. */
+  confirmed: Confirmed | null;
+  counts: { passed: number; stepTested: number; failed: number; unverified: number };
   realRecordsTested: number | null;
   /** The tested rows that came from a CSV file: nobody can show that such a file is a person's own list. */
   csvRows?: { rows: number; files: string[] };
@@ -454,7 +464,7 @@ export interface GateBReport {
   builtSteps: string[];
   /** Rulings made about earlier drafts, no longer shown as applying. */
   otherRulings: number;
-  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; notChecked?: { ids: string[]; because: string }; unverifiedHoldouts: Array<{ id: string; evidence: string }>; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
+  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; notChecked?: { ids: string[]; because: string }; unverifiedHoldouts: Array<{ id: string; evidence: string }>; weak: Weak; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
   /** Where the agent's prose (verification.md, audit.md) or contract.json disagrees with the engine's records. */
   mismatches: string[];
   /** Records that are missing or unreadable. */
@@ -475,11 +485,11 @@ const fileNamed = (name: string): string => {
 const MAX_FILE_NAME = 60;
 
 export const csvRowsLine = ({ rows, files }: { rows: number; files: string[] }): string =>
-  `${rows} of the real records ${rows === 1 ? "is a row" : "are rows"} of ${files.length ? `${files.length === 1 ? "a CSV file" : `${files.length} CSV files`} that an agent named and uploaded (${files.slice(0, 3).map(fileNamed).join(", ")}${files.length > 3 ? `, and ${files.length - 3} more` : ""})` : "a CSV file that Greenware has no receipt for"}. Greenware can't show that it is a person's own list: check that you know ${rows === 1 ? "that row" : "those rows"}`;
+  `${rows} of the tested rows ${rows === 1 ? "is" : "are"} from ${files.length ? `${files.length === 1 ? "a CSV file" : `${files.length} CSV files`} that an agent named and uploaded (${files.slice(0, 3).map(fileNamed).join(", ")}${files.length > 3 ? `, and ${files.length - 3} more` : ""})` : "a CSV file that Greenware has no receipt for"}. Greenware can't show that it is a person's own list, so ${rows === 1 ? "it isn't counted as a real record: check that you know that row" : "they aren't counted as real records: check that you know those rows"}`;
 export const ownRowsLine = (rows: number): string => `${rows} of the real records ${rows === 1 ? "is a row" : "are rows"} of your own ${TEST_ROWS_DIR}/ CSV file, as you saved it`;
-export const runRowsLine = (rows: number): string => `${rows} of the real records ${rows === 1 ? "is a copy of an earlier run" : "are copies of earlier runs"}. Clay doesn't say what ${rows === 1 ? "that run was" : "those runs were"} started on, so ${rows === 1 ? "it" : "they"} may hold data somebody typed: check that you know ${rows === 1 ? "that row" : "those rows"}`;
+export const runRowsLine = (rows: number): string => `${rows} of the tested rows ${rows === 1 ? "is a copy of an earlier run" : "are copies of earlier runs"}. Clay doesn't say what ${rows === 1 ? "that run was" : "those runs were"} started on, so ${rows === 1 ? "it" : "they"} may hold data somebody typed and ${rows === 1 ? "isn't counted as a real record" : "aren't counted as real records"}: check that you know ${rows === 1 ? "that row" : "those rows"}`;
 
-const STATUS_WORDS = /\b(passed|failed|unverified)\b/gi;
+const STATUS_WORDS = /\b(passed|step[-_ ]tested|failed|unverified)\b/gi;
 
 /** verification.md, audit.md and contract.json against the validated JSON: any line the person might read that says something else. */
 function findMismatches(dir: string, verification: Verification, audit: AuditRecord | null, contract: Contract | null, publishes: string | null): string[] {
@@ -487,7 +497,9 @@ function findMismatches(dir: string, verification: Verification, audit: AuditRec
   const md = existsSync(join(dir, "verification.md")) ? readFileSync(join(dir, "verification.md"), "utf8") : "";
   for (const v of verification.verdicts) {
     for (const line of md.split("\n").filter((l) => new RegExp(`\\b${v.id}\\b`).test(l))) {
-      const said = (line.match(STATUS_WORDS) ?? []).map((w) => w.toLowerCase());
+      const said = (line.match(STATUS_WORDS) ?? []).map((w) => w.toLowerCase().replace(/^step.tested$/, "step_tested"));
+      // The engine records a step test Verify called a pass as step_tested, and Gate B says which it is.
+      if (v.status === "step_tested" && said.includes("passed")) continue;
       if (said.length && !said.includes(v.status)) out.push(`verification.md says ${v.id} ${said[0]}, but verification.json (the engine's record) says ${v.status}`);
     }
     const recorded = contract?.assertions.find((a) => a.id === v.id)?.status;
@@ -516,15 +528,17 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   const snap = snapshotOf(f, ref);
   const publishes = snap?.snapshotId ?? null;
   const play = "deliverable" in ref ? ref : null;
+  const confirmed = confirmedChecks(f, ref);
+  const by = new Map(Object.entries(confirmed?.by ?? {}).flatMap(([proof, ids]) => ids.map((id) => [id, proof as Proof] as const)));
   const assertions: GateBAssertion[] = (verification.value?.verdicts ?? []).map((v) => {
     const a = contract.value?.assertions.find((x) => x.id === v.id);
-    return { id: v.id, statement: a?.statement ?? null, answers: a?.answers ?? [], kind: a?.kind ?? null, status: v.status, evidence: v.evidence, rowIds: v.rowIds, ...(v.fix ? { fix: v.fix } : {}), needsHuman: v.needsHuman === true };
+    return { id: v.id, statement: a?.statement ?? null, answers: a?.answers ?? [], kind: a?.kind ?? null, status: v.status, evidence: v.evidence, rowIds: v.rowIds, ...(by.has(v.id) ? { by: by.get(v.id)! } : {}), ...(v.assumptions?.length ? { assumptions: v.assumptions } : {}), ...(v.unread ? { unread: v.unread } : {}), ...(v.fix ? { fix: v.fix } : {}), needsHuman: v.needsHuman === true };
   });
   let coverage: GateBReport["coverage"] = null;
   if (verification.value && play && (play.deliverable === "workflow" || buildsFunction(play.deliverable))) {
     try {
       const c = gateBCoverage(f, ref);
-      coverage = { requiresAcceptance: c.requiresAcceptance, requiresFailedAcceptance: c.requiresFailedAcceptance, unverifiedIds: c.unverifiedIds, failedIds: c.failedIds, waivedHoldoutIds: c.waivedHoldoutIds, ...(c.notChecked ? { notChecked: c.notChecked } : {}), unverifiedHoldouts: c.unverifiedHoldouts, total: c.total, excusedHoldoutIds: c.excusedHoldoutIds, holdoutsDecision: c.holdoutsDecision ? holdoutsDecisionLine(c.holdoutsDecision) : null };
+      coverage = { requiresAcceptance: c.requiresAcceptance, requiresFailedAcceptance: c.requiresFailedAcceptance, unverifiedIds: c.unverifiedIds, failedIds: c.failedIds, waivedHoldoutIds: c.waivedHoldoutIds, ...(c.notChecked ? { notChecked: c.notChecked } : {}), unverifiedHoldouts: c.unverifiedHoldouts, weak: c.weak, total: c.total, excusedHoldoutIds: c.excusedHoldoutIds, holdoutsDecision: c.holdoutsDecision ? holdoutsDecisionLine(c.holdoutsDecision) : null };
     } catch {
       coverage = null;
     }
@@ -564,7 +578,8 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
       const ruled = a.status === "failed" ? on.some((x) => ruledOnFailure(x, a.id, a.fix ?? a.evidence)) : on.some((x) => x.finding === a.id);
       return ruled ? { ...a, ruled } : a;
     }),
-    counts: { passed: assertions.filter((x) => x.status === "passed").length, failed: assertions.filter((x) => x.status === "failed").length, unverified: assertions.filter((x) => x.status === "unverified").length },
+    confirmed,
+    counts: { passed: assertions.filter((x) => x.status === "passed").length, stepTested: assertions.filter((x) => x.status === "step_tested").length, failed: assertions.filter((x) => x.status === "failed").length, unverified: assertions.filter((x) => x.status === "unverified").length },
     realRecordsTested: verification.value?.realRecordsTested ?? null,
     ...(verification.value?.csvRows ? { csvRows: verification.value.csvRows } : {}),
     ...(verification.value?.ownRows ? { ownRows: verification.value.ownRows } : {}),

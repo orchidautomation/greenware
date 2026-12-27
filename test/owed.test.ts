@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
+import { confirmedLines } from "../src/core/confirmed.ts";
 import { advance } from "../src/core/engine.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -86,7 +87,8 @@ test("Gate B lists every open to-do together, each with what fails without it an
   expect(loadPlay(t.f, ref).statusMessage).toContain("or approve with --ack-todo slack.channel --ack-todo slack.connect --ack-todo champion.list --ack-todo salesforce.org to publish anyway");
   // The next step leads with them, and publishing without them is a separate command the person chooses.
   const next = nextStep(t.f, loadPlay(t.f, ref));
-  expect(next.reason).toStartWith("first tell the user what still needs them, because nothing publishes without them: slack.channel (Create the #ae-lookalikes Slack channel; until then, the plan doesn't say what depends on it): gw todo done acme/p slack.channel");
+  expect(next.reason).toStartWith("tell the user this before anything else, word for word: ");
+  expect(next.reason).toContain("Then tell the user what still needs them, because nothing publishes without them: slack.channel (Create the #ae-lookalikes Slack channel; until then, the plan doesn't say what depends on it): gw todo done acme/p slack.channel");
   expect(next.command).not.toContain("--ack-todo");
   expect(next.alternatives![0]!.command).toEndWith("--ack-todo slack.channel --ack-todo slack.connect --ack-todo champion.list --ack-todo salesforce.org");
   // Refused once, naming all four; nothing is recorded.

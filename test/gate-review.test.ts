@@ -150,7 +150,7 @@ test("Gate B is rendered from verification.json, contract.json and audit.json, a
   expect(report.audit?.verdict).toBe(JSON.parse(readFileSync(join(dir, "audit.json"), "utf8")).verdict);
   expect(report.mismatches).toEqual([]);
   const text = flat(gw("show", "acme/gates", "--details").out);
-  expect(text).toContain(`VERDICT All ${verification.verdicts.length} checks passed.`);
+  expect(text).toMatch(new RegExp(`VERDICT .{0,500}(?:All ${verification.verdicts.length} checks passed|Verify passed ${verification.verdicts.length} checks)`));
   expect(text).toContain("Audit: passed");
   expect(text).toContain(first.evidence.slice(0, 40));
 

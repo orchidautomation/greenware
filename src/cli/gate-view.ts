@@ -28,7 +28,7 @@ export function gateLines(block: GateBlock, part: "decide" | "details" | "all" =
     }
     const text = under ? `${" ".repeat(SHORT + 1)}${l.text.slice(2)}` : l.text;
     // A line hangs under its own first word: past its mark too.
-    out.push({ text, tone: l.tone, indent: /^ *[!✓✗?Δ] /u.test(text) ? 2 : 0, ...(label ? { lead: label } : {}) });
+    out.push({ text, tone: l.tone, indent: /^ *[!✓✗?◇Δ] /u.test(text) ? 2 : 0, ...(label ? { lead: label } : {}) });
     label = null;
   }
   return out;
