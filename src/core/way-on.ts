@@ -35,7 +35,7 @@ export const deletedInClay = (play: PlayState, workflowId: string): string => `$
 export const CANT_FINISH = "This play can't finish";
 export const endPlay = (play: PlayState): string => `gw stop ${refString(play)} --comment "<what Clay shows>"`;
 export const cantFinish = (play: PlayState): string =>
-  `gw recorded nothing, and sends nothing again. ${CANT_FINISH}: look at it in Clay, and delete there what shouldn't be used. Then end the play: ${endPlay(play)}. To have it built again, start a new play: gw idea ${play.client} "change ${refString(play)}: <what to change>"`;
+  `Nothing was recorded, and nothing is sent again. ${CANT_FINISH}: look at it in Clay, and delete there what shouldn't be used. Then end the play: ${endPlay(play)}. To have it built again, start a new play: gw idea ${play.client} "change ${refString(play)}: <what to change>"`;
 
 /** Whether Clay says this workflow doesn't exist. An answer that couldn't be read says nothing. */
 export function isDeleted(f: Factory, play: PlayState, workflowId: string, stage: "human" | "publish"): boolean {

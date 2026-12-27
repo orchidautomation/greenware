@@ -144,8 +144,8 @@ export function earlierConversion(f: Factory, play: PlayState, snap: SnapshotRec
     if (held && /^aar_[A-Za-z0-9]+$/.test(held) && found === "none") return { requestId: held };
     return found === "none" ? { clear: true } : { stop: deletedInClay(play, snap.workflowId) };
   }
-  if ("unread" in found) return { stop: `gw asked Clay to make a function of the tested group and has no answer, and Clay couldn't say what came of it: ${found.unread}. Nothing is sent again. ${again} looks again. If that keeps failing, end the play: ${endPlay(play)}` };
-  if ("other" in found) return { stop: `gw asked Clay to make a function of the tested group and has no answer, and gw can't confirm what came of it: ${found.other}. ${cantFinish(play)}` };
+  if ("unread" in found) return { stop: `Clay was asked to make a function of the tested group and gave no answer, and Clay couldn't say what came of it: ${found.unread}. Nothing is sent again. ${again} looks again. If that keeps failing, end the play: ${endPlay(play)}` };
+  if ("other" in found) return { stop: `Clay was asked to make a function of the tested group and gave no answer, and gw can't confirm what came of it: ${found.other}. ${cantFinish(play)}` };
   settleConversions(f, play, open, found.fn.id);
   return { receipt: { operation: "published", workflow: found.fn } };
 }
