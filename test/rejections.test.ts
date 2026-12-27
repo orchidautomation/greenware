@@ -247,6 +247,12 @@ test("the reading shows the deliverable kind and the blueprint", async () => {
   expect(readingLines(loadReading(t.f, ref)!)[0]).toMatch(/^makes: +workflow \(blueprint [a-z-]+\)$/);
 });
 
+/** The two lines right under Gate B's "READ THIS FIRST". */
+const readFirst = (play: ReturnType<typeof loadPlay>) => {
+  const lines = gateReviewLines(t.f, play, "B").map((l) => l.text);
+  return lines.slice(lines.indexOf("READ THIS FIRST") + 1).slice(0, 2).map((x) => x.replace(/^(\s*)! /, "$1").replace(/^ {2}/, ""));
+};
+
 test("a row id in a Gate B comment requires nothing; only --rows does, and only for a row the dataset holds (GREE-14 #1)", async () => {
   const ref = await atGateB();
   const dataset = [...verifyRows(t.f, loadPlay(t.f, ref)).keys()];
@@ -259,7 +265,7 @@ test("a row id in a Gate B comment requires nothing; only --rows does, and only 
   const again = await advance(t.f, ref, { runner: scripted });
   expect(again.stage).toBe("gate_b");
   // Build didn't run for it, and Gate B says that beside the words. The approval covers it.
-  expect(gateReviewLines(t.f, again, "B").slice(0, 2).map((l) => l.text)).toEqual([
+  expect(readFirst(again)).toEqual([
     expect.stringMatching(/^You said when you rejected Gate B \(.+\): "Retest A3\. Ignore wfts_99, it was deleted from the CRM\. row:wfts_98 too\."$/),
     "  Build changed nothing since you said this: you sent it to Verify, not to Build.",
   ]);
@@ -325,7 +331,7 @@ test("Build with nothing to change after a re-test rejection goes on to Verify i
   const again = await advance(t.f, ref, { runner: scripted });
   expect(again.stage).toBe("gate_b");
   // A workflow's Gate B says so too, first, and in its short text.
-  expect(gateReviewLines(t.f, again, "B").slice(0, 2).map((l) => l.text)).toEqual([
+  expect(readFirst(again)).toEqual([
     expect.stringMatching(/^You said when you rejected Gate B \(.+\): "closed_won holdout added; run the A2 backtest"$/),
     '  Build changed nothing since you said this. Its reason: "The feedback only asks for a new backtest run; the draft is unchanged." (Build says so; nothing has checked it).',
   ]);
