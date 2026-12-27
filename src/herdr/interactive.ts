@@ -22,7 +22,7 @@ import { type ApprovalStep, StepNeeded } from "../core/setup.ts";
 import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
 import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
-import { AnswerLeftOpen, answerQuestion, loadQuestions, markShown, openQuestions, questionPrint, questionsPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
+import { AnswerLeftOpen, answerQuestion, assumedAnswers, loadQuestions, markShown, openQuestions, questionPrint, questionsPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
 import { type ReadLine, rowsOf as rowsAsRead, type Screen, showToEnd, terminalSize } from "../cli/read-to-end.ts";
@@ -674,7 +674,11 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       if (opened) show(`gate hash ${opened.hash} · the approval is bound to exactly this review`, dim);
       show(`d: every check, setting and id · the files, in ${dir}: ${gateReviewFiles(f, play, gate).join(", ")}`, dim);
       seen = await readAll(lines);
-      if (seen) opened?.printed();
+      if (seen) {
+        opened?.printed();
+        // The review holds them, so an answer typed here may change one.
+        if (gate === "A") markShown(f, play, assumedAnswers(loadQuestions(f, play)));
+      }
       // Paged through once, and there to page through again beside the prompt.
       review?.push(...lines.map((l): Drawn => () => rowsAsRead([l], termWidth())));
       if (replan) {
