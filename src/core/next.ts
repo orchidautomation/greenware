@@ -22,6 +22,7 @@ import { unconfirmedGate } from "./journal.ts";
 import { driverOf, holderName, inspectRun, openAttempt, pausedDriver, type RunInspection, unrun, unsure } from "./lease.ts";
 import { diedLongAgo, gaveUp, longDead, loginCommand, lookFirst, waiterAlive, pendingWait } from "./wait-out.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
+import { notAgain } from "./same-stop.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
 import { assumedAnswers, expectFlag, loadQuestions, openQuestions } from "./questions.ts";
@@ -77,6 +78,8 @@ export type NextAction =
   | "reopen"
   | "reword"
   | "logs"
+  /** End the play: only ever beside another way on. */
+  | "stop"
   | "resume"
   /** Sign the client in to Clay again: the step it holds up is the first alternative. */
   | "login"
@@ -147,7 +150,7 @@ const snapshotId = (f: Factory, play: PlayState): string => readSnapshot(f, play
 const CALLS_CLAY: ReadonlySet<NextAction> = new Set(["approve_gate", "rule", "run", "open_tab"]);
 
 export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next {
-  const n = stepFor(f, play, run);
+  const n = notAgain(play, stepFor(f, play, run));
   if ((play.status !== "gate" && play.status !== "ready") || !CALLS_CLAY.has(n.action) || !loginExpired(f, play.client)) return n;
   const { alternatives = [], ...held } = n;
   return {

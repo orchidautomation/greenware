@@ -203,6 +203,8 @@ export const PlayState = z.object({
    * step, its error, and Build's answer when it changed nothing. Gate B says so while plan, step and error are the same (ORCHID-782).
    */
   firstStepSent: z.object({ plan: z.string(), step: z.string(), error: z.string().optional(), answer: z.string().optional() }).optional().catch(undefined),
+  /** For each stage, the stop a person last started the play again from, and how often in a row it was that one (same-stop.ts). */
+  startedAgain: z.array(z.object({ stage: StageId, key: z.string(), by: z.enum(["gw retry", "gw reopen"]), times: z.number().int().positive() })).optional().catch(undefined),
   /** Keys of requirements.json that were blocked when Research finished: leaving blocked takes a person's ruling that names the key. */
   blockedAtResearch: z.array(z.string()).optional(),
   /**
