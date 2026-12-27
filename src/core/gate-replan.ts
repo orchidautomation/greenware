@@ -32,8 +32,7 @@ export interface GateReplan {
 /**
  * The replan a play at a gate needs before it can be approved, or null when the gate can be decided as it stands.
  * Gate A: the approval's artifact checks (gateAArtifactProblem, the same function `gw approve` runs). Gate B
- * (workflows): golive.md must read as edits Publish can apply, and the plan may compare with no list Publish would stop
- * on, which Gate B's approval also refuses. Read-only.
+ * (workflows): golive.md must read as edits Publish can apply, which Gate B's approval also refuses. Read-only.
  */
 export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
   if (play.status !== "gate") return null;
@@ -47,6 +46,7 @@ export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
     const to = play.deliverable === "workflow" ? ` --to ${problem.to}` : "";
     return { gate: "A", checks: problem.checks, to: problem.to, ...plannedUnder(f, play, problem.to), command: `gw reject ${ref} --gate A${to} --comment "<their rulings for the replan>"` };
   }
+  // Publish stops on a plan that compares with a list, so the approval refuses it too.
   const listed = play.stage === "gate_b" ? listedAfterGateA(f, play, true) : null;
   if (listed) return { gate: "B", checks: listed.errors, to: "plan", ...plannedUnder(f, play, "plan"), command: listed.command };
   if (play.stage === "gate_b" && play.deliverable === "workflow") {

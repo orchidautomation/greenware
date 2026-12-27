@@ -155,17 +155,6 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     };
   }
 
-  // A golive.md planned as notes (before v0.15.0) stops the play before any stage runs; only a new plan fixes it.
-  if ((play.status === "blocked" || play.status === "manual") && goLiveNeedsReplan(f, play)) {
-    return {
-      action: "reopen",
-      command: `gw reopen ${ref} --gate A --comment "rewrite golive.md as edits"`,
-      needsHuman: true,
-      reason: "golive.md isn't a list of edits Publish can apply (a play planned before v0.15.0 wrote it as notes), so no stage runs: the user reopens Gate A so Plan rewrites golive.md as edits, then approves again",
-      review: existing(f, play, ["golive.md"]),
-    };
-  }
-
   // A list in the plan stops the play before each stage, so a retry would stop in the same place.
   const listed = play.status === "blocked" || play.status === "manual" ? listedAfterGateA(f, play) : null;
   if (listed) {
@@ -175,6 +164,17 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       needsHuman: true,
       reason: "the plan compares with a list under an operator Clay's help doesn't give one, so whom it leaves out isn't known and no stage runs: the user reopens Gate A so Plan writes one condition per value, then approves again",
       review: existing(f, play, ["prereqs.json", "plan.md"]),
+    };
+  }
+
+  // A golive.md planned as notes (before v0.15.0) stops the play before any stage runs; only a new plan fixes it.
+  if ((play.status === "blocked" || play.status === "manual") && goLiveNeedsReplan(f, play)) {
+    return {
+      action: "reopen",
+      command: `gw reopen ${ref} --gate A --comment "rewrite golive.md as edits"`,
+      needsHuman: true,
+      reason: "golive.md isn't a list of edits Publish can apply (a play planned before v0.15.0 wrote it as notes), so no stage runs: the user reopens Gate A so Plan rewrites golive.md as edits, then approves again",
+      review: existing(f, play, ["golive.md"]),
     };
   }
 
