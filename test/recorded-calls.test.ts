@@ -221,7 +221,7 @@ describe("the same call, however it is written", () => {
     const runner = buildAgain([["workflows", "test-data", "add", d.wf, "--rows", '[{"inputs":{"domain":"secret-customer.com"},"label":"Quiet Label"}]']]);
     const play = await goOn(runner);
     const started = readFileSync(ledgerPath(t.f, "acme"), "utf8").split("\n").find((l) => l.includes(id))!;
-    expect(JSON.parse(started).sent).toEqual({ key: expect.stringMatching(/^[0-9a-f]{16}$/), call: expect.stringMatching(/^[0-9a-f]{64}$/), left: [expect.stringMatching(/^[0-9a-f]{64}$/)] });
+    expect(JSON.parse(started).sent).toEqual({ key: expect.stringMatching(/^[0-9a-f]{16}$/), call: expect.stringMatching(/^[0-9a-f]{64}$/), ids: [expect.stringMatching(/^[0-9a-f]{64}$/)], left: [expect.stringMatching(/^[0-9a-f]{64}$/)] });
     for (const text of [readFileSync(ledgerPath(t.f, "acme"), "utf8"), JSON.stringify(play), readFileSync(join(playDir(t.f, P), "events.jsonl"), "utf8")]) expect(text).not.toMatch(/secret-customer|Quiet Label/);
   });
 });
