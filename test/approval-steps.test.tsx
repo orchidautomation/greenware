@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { testRender } from "@opentui/solid";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { approvalSteps, takeStep } from "../src/core/approval-steps.ts";
@@ -15,7 +16,7 @@ import { clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { decideGate, gateHash, loadApproval } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { gatesPopup } from "../src/herdr/interactive.ts";
+import { gatesPopup, rl } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
 import { withClientFields } from "./field-facts.ts";
@@ -489,5 +490,130 @@ describe("a step longer than the screen (ORCHID-781)", () => {
     expect(await b.frame()).toContain("Type seen ›");
     await b.say("seen");
     expect(loadApproval(t.f, ref, "A")?.acknowledgedTodos).toHaveLength(12);
+  });
+
+  /** A program that opens the gates popup itself, as Herdr runs it. */
+  function popupProgram(): string {
+    const script = join(t.f.root, "popup.ts");
+    const src = (x: string) => JSON.stringify(join(import.meta.dir, x));
+    writeFileSync(script, `import { twinWithout } from ${src("twin-connections.ts")};
+import { loadFactory } from ${src("../src/core/factory.ts")};
+import { gatesPopup } from ${src("../src/herdr/interactive.ts")};
+twinWithout("hubspot");
+await gatesPopup(loadFactory(${JSON.stringify(t.f.root)}));
+process.exit(0);
+`);
+    return script;
+  }
+  const popupEnv = () => ({ ...process.env, TERM: "xterm-256color", GW_CLAY: "twin", NO_COLOR: "1" });
+  /** … in a terminal of its own. */
+  async function inTerminal(cols: number, rows: number) {
+    const script = popupProgram();
+    let screen = "";
+    const proc = Bun.spawn([process.execPath, script], { env: popupEnv(), terminal: { cols, rows, data: (_, d) => void (screen += Buffer.from(d).toString("utf8")) } });
+    ended.push(() => (proc.kill("SIGKILL"), proc.terminal!.close()));
+    let from = 0;
+    /** What came on the screen up to and with the first of `texts`, since the last thing waited for. */
+    const says = async (...texts: string[]): Promise<string> => {
+      for (let i = 0; i < 500; i++) {
+        const [end] = texts.map((x) => screen.indexOf(x, from) + (screen.includes(x, from) ? x.length : 0)).filter((at) => at >= 0).sort((a, b) => a - b);
+        if (end !== undefined) {
+          const out = screen.slice(from, end);
+          from = end;
+          return out.replaceAll("\r", "").replace(/\u001b\[[0-9;?]*[a-zA-Z]/g, "");
+        }
+        await Bun.sleep(20);
+      }
+      throw new Error(`the popup never said ${texts.join(" or ")}:\n${screen.slice(from)}`);
+    };
+    return { says, type: (x: string) => proc.terminal!.write(x), resize: (c: number, r: number) => proc.terminal!.resize(c, r) };
+  }
+  const ended: (() => void)[] = [];
+  afterEach(() => ended.splice(0).forEach((x) => x()));
+  const MORE = "s to stop › ";
+  const WORD = "(blank = wait) › ";
+
+  test.if(process.platform !== "win32")("in a real terminal, approve and seen typed in one burst give nothing for a step nobody has seen", async () => {
+    const ref = await twelve();
+    // Room for all of it, and a screenful at a time.
+    for (const rows of [60, 24]) {
+      const p = await inTerminal(100, rows);
+      await p.says("type approve");
+      p.type("approve\rseen\rseen\r");
+      const out = await p.says(rows === 60 ? WORD : MORE);
+      expect(out).toContain("todo.n1:");
+      await Bun.sleep(400);
+      expect(loadApproval(t.f, ref, "A")).toBeNull();
+      if (rows === 60) continue;
+      // Enter and the word in one burst: the next page is drawn, and the word went nowhere.
+      for (let last = false; !last; ) {
+        p.type("\rseen\r");
+        last = (await p.says(WORD, MORE)).endsWith(WORD);
+      }
+      await Bun.sleep(400);
+      expect(loadApproval(t.f, ref, "A")).toBeNull();
+      p.type("seen\r");
+      await p.says("Approved Gate A");
+      expect(loadApproval(t.f, ref, "A")?.acknowledgedTodos).toHaveLength(12);
+    }
+  });
+
+  test("a word typed ahead without its Enter, or sent down a pipe with approve, gives nothing either", async () => {
+    const ref = await twelve();
+    const piped = Bun.spawn([process.execPath, popupProgram()], { env: popupEnv(), stdin: new Blob(["approve\nseen\n"]), stdout: "pipe" });
+    expect(await new Response(piped.stdout).text()).toContain("Type seen");
+    expect(loadApproval(t.f, ref, "A")).toBeNull();
+    if (process.platform === "win32") return;
+    const p = await inTerminal(100, 60);
+    await p.says("type approve");
+    p.type("approve\rseen");
+    await p.says(WORD);
+    await Bun.sleep(200);
+    p.type("\r");
+    await p.says("Nothing was decided");
+    expect(loadApproval(t.f, ref, "A")).toBeNull();
+  });
+
+  test.if(process.platform !== "win32")("in a real terminal, a window made smaller is measured again, and its word counts only after all of it was shown at that size", async () => {
+    const ref = await twelve();
+    const p = await inTerminal(100, 60);
+    await p.says("type approve");
+    p.type("approve\r");
+    expect(await p.says(WORD)).toContain("todo.n12:");
+    p.resize(100, 10);
+    await Bun.sleep(100);
+    p.type("seen\r");
+    await p.says("Not taken yet: the window changed size, so here it is again from the top.");
+    let shown = "";
+    let pages = 0;
+    for (let page = ""; !page.endsWith(WORD); pages++) {
+      if (page) p.type("\r");
+      page = (await p.says(WORD, MORE)).trimStart();
+      expect(page.split("\n").length).toBeLessThanOrEqual(10);
+      shown += page;
+    }
+    expect(pages).toBeGreaterThan(2);
+    for (const x of ITEMS) expect(shown).toContain(x);
+    expect(loadApproval(t.f, ref, "A")).toBeNull();
+    // Too small for a line of it: nothing can be taken, and it says so.
+    p.resize(100, 2);
+    await Bun.sleep(100);
+    p.type("seen\r");
+    await p.says("too small to show what the approval needs: make it larger.");
+    expect(loadApproval(t.f, ref, "A")).toBeNull();
+  });
+
+  test("answers from a pipe: lines that came in early count, but not for a question that wants a fresh one", async () => {
+    const input = new PassThrough();
+    const r = rl(input, new PassThrough());
+    input.write("one\ntwo\nthree\n");
+    expect(await r.question("a › ")).toBe("one");
+    expect(await r.question("b › ")).toBe("two");
+    const fresh = r.question("c › ", { fresh: true });
+    setTimeout(() => input.write("four\n"), 300);
+    expect(await fresh).toBe("four");
+    input.end();
+    expect(await r.question("d › ")).toBeNull();
+    r.close();
   });
 });

@@ -3,7 +3,7 @@
  * restarts the viewer in that pane (herdr-windows.test.ts), gw herdr doctor names it dead, and a driver that meets an error it can't hand
  * to the engine stops cleanly instead of dying with a stack. Herdr is the fake (test/fake-herdr.ts).
  */
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createPlay, loadPlay, readEvents, refString, setStatus } from "../src/core/play.ts";
@@ -12,6 +12,7 @@ import { ensurePlayTab, viewerState } from "../src/herdr/layout.ts";
 import { runWatch } from "../src/herdr/watch.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
+setDefaultTimeout(30_000); // each call to Herdr starts a process, slow on a busy machine
 let t: TempFactory;
 afterEach(() => t?.cleanup());
 

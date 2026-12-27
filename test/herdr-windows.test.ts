@@ -13,11 +13,11 @@ import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } fro
 import type { PlayState } from "../src/core/schemas.ts";
 import { boxWords, type ClaudeScreen, claudeScreen, onlySuggested } from "../src/herdr/claude-ready.ts";
 import { Herdr } from "../src/herdr/cli.ts";
-import { restoreBoards } from "../src/herdr/commands.ts";
+import { openPlay, restoreBoards } from "../src/herdr/commands.ts";
 import { clientBoardCommand, ensureClientWorkspace, ensurePlayTab, letGoOfStagePane, openClientBoard, restoreBoard, viewerCommand, viewerState } from "../src/herdr/layout.ts";
 import { ensureMaestro, maestroName } from "../src/herdr/maestro.ts";
 import { readMaestroRecord, writeMaestroRecord } from "../src/herdr/maestro-settings.ts";
-import { backAtPrompt, bareShell, onlyPrompt, onlyShell, paneUse, typedSince } from "../src/herdr/pane-use.ts";
+import { backAtPrompt, bareShell, onlyPrompt, onlyShell, paneUse, typedSince, untouchedAtPrompt } from "../src/herdr/pane-use.ts";
 import { ChromeReporter } from "../src/herdr/reporter.ts";
 import { commandLines, renderPlay, runWatch } from "../src/herdr/watch.ts";
 import { HerdrRunner } from "../src/runner/herdr.ts";
@@ -473,6 +473,193 @@ ensurePlayTab(f, new Herdr({ bin: ${JSON.stringify(FAKE)} }), { client: "acme", 
     odd.release();
   });
 
+  /**
+   * A shell of a person's own, with their prompt and what they typed after gw's command ended there: its screen as Herdr
+   * reads it, joined where it wrapped. gw's command is a harmless stand-in on the shell and the real one in the text.
+   */
+  async function theirs(argv: string[], env: Record<string, string>, prompt: string, command: string, typed: string[]) {
+    let raw = "";
+    const proc = Bun.spawn(argv, { env: { PATH: process.env.PATH!, HOME: t.f.root, TERM: "xterm-256color", ...env }, terminal: { cols: 400, rows: 50, data: (_, d) => void (raw += new TextDecoder().decode(d)) } });
+    shells.push({ kill: () => proc.kill(9) });
+    const text = () => raw.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[=>]/g, "").replace(/\r+\n/g, "\n").replace(/[^\n]*\r/g, "").replaceAll("true gw-stand-in", command);
+    const ends = async (what: string) => until(() => text().trimEnd().endsWith(what));
+    await ends(prompt.trim());
+    proc.terminal!.write("true gw-stand-in\r");
+    await until(() => text().split(command).length > 1 && text().trimEnd().endsWith(prompt.trim()));
+    for (const line of typed) {
+      const was = raw.length;
+      proc.terminal!.write(line);
+      await until(() => raw.length > was);
+      await Bun.sleep(150);
+    }
+    typedIn(proc.pid);
+    return { pid: proc.pid, text: text(), type: (x: string) => void proc.terminal!.write(x) };
+  }
+
+  const zsh = Bun.which("zsh");
+  const SHELLS: [string, string[], (ps1: string) => Record<string, string>][] = [
+    ["bash", ["bash", "--norc", "--noprofile", "-i"], (PS1) => ({ PS1 })],
+    ...(zsh ? [["zsh", [zsh, "-f", "-i"], (PS1: string) => ({ PS1, PROMPT_SP: "" })] as [string, string[], (ps1: string) => Record<string, string>]] : []),
+  ];
+  // What somebody left there, in a real shell: a \\, an open quote, a loop, a here-document, half a line, a finished command.
+  const LEFT: [string, string[]][] = [
+    ["a trailing backslash", ["echo half typed >> $HOME/notes.txt \\\r"]],
+    ["an open quote", ["echo 'half typed\r"]],
+    ["half a loop", ["for i in 1 2; do\r", "echo $i >> $HOME/notes.txt\r"]],
+    ["a here-document", ["cat >> $HOME/notes.txt <<EOF\r", "half typed\r"]],
+    ["half a line", ["rm -rf my-old-notes"]],
+    ["half a line that ends like a prompt", ["echo half $"]],
+    ["a finished command", ["cd .\r"]],
+  ];
+  const PROMPTS = ["box$ ", "box> ", "> ", "me@box ~ % ", "# ", "❯ "];
+  const ps1 = (name: string, prompt: string) => (name === "zsh" ? prompt.replace("%", "%%") : prompt);
+  for (const [name, argv, env] of SHELLS)
+    test.if(linux).each(PROMPTS)(`a real ${name}, prompt %j: gw types only where nothing was typed, at a prompt that can't be the rest of a command`, async (prompt) => {
+      const pane = "w1:p7";
+      const c = "'/f/gw' board --client 'acme'";
+      const all = [["nothing", []] as [string, string[]], ...LEFT];
+      const left = await Promise.all(all.map(([, typed]) => theirs(argv, env(ps1(name, prompt)), prompt, c, typed)));
+      const says = left.map((s, i) => {
+        script({ restored: { [pane]: { tab: "w1:t2" } }, foreground: { [pane]: [argv.slice(0, 1)] }, shellPids: { [pane]: s.pid }, paneTexts: { [pane]: s.text } });
+        return [all[i]![0], paneUse(herdr(), pane, { command: c, toType: true })];
+      });
+      expect(says).toEqual(all.map(([what]) => [what, what === "nothing" && /[$%#] $/.test(prompt) ? "unused" : "in_use"]));
+    });
+
+  test.if(linux)("neither the board's key nor a viewer's restart presses Enter on what stands half typed at `box> ` in a real bash", async () => {
+    const [, argv, env] = SHELLS[0]!;
+    const h = herdr();
+    const ws = ensureClientWorkspace(t.f, h, "acme");
+    const board = of("pane", "run")[0]![2]!;
+    const tab = ensurePlayTab(t.f, h, ref).herdr;
+    let shellOf: { [pane: string]: { type: (s: string) => void } } = {};
+    const run = h.paneRun.bind(h);
+    h.paneRun = (pane, command) => (shellOf[pane]?.type("true typed by gw\r"), run(pane, command));
+    // The first is the control: nothing typed, at a prompt that can't be mistaken, so gw types there.
+    for (const [what, typed, prompt] of [["nothing", [], "box$ "] as const, ...LEFT.slice(0, 3).map(([w, x]) => [w, x, "box> "] as const)]) {
+      for (const [pane, command, open] of [
+        [board, clientBoardCommand(t.f, "acme"), () => openClientBoard(t.f, h, "acme", ws)],
+        [tab.viewerPaneId!, viewerCommand(t.f, ref), () => ensurePlayTab(t.f, h, ref, 1)],
+      ] as const) {
+        const s = await theirs(argv, env(prompt), prompt, command, [...typed]);
+        shellOf = { [pane]: s };
+        writeFileSync(join(t.f.root, ".greenware", "herdr.json"), JSON.stringify({ clients: { acme: { workspaceId: ws, boardPaneId: board, boardTypedAt: 1 } } }));
+        set({ herdr: { ...tab, viewerTypedAt: 1 } });
+        script({ foreground: { [pane]: [["bash", "-i"]] }, shellPids: { [pane]: s.pid }, paneTexts: { [pane]: s.text } });
+        const was = of("pane", "run").length;
+        open();
+        const panes = of("pane", "run").slice(was).map((x) => x[2]);
+        expect([what, panes.length, panes.includes(pane)]).toEqual([what, 1, what === "nothing"]);
+        expect(existsSync(join(t.f.root, "notes.txt"))).toBe(false);
+      }
+    }
+  });
+
+  test("a prompt drawn again on the same line counts only behind a cut-off copy of itself", () => {
+    const c = "'/f/gw' board --client 'acme'";
+    const P = "me@box:~/acme$";
+    const at = (before: string, last = P) => untouchedAtPrompt(`${before}${c}\nbye\n${last} \n`, c);
+    expect([`${P} `, `me@box:~/a${P} `, `me@${P} `].map((x) => at(x))).toEqual([true, true, true]);
+    expect([`${P} rm -rf ${P} `, `rm -rf ${P} `, `${P}${P} `, "", "> ", `ls; ${P} `].map((x) => at(x))).toEqual([false, false, false, false, false, false]);
+    expect(at(`${P} `, `${P} rm -rf $`)).toBe(false);
+    // A prompt that ends in > could be the rest of a half-typed command, however like the full prompt it looks.
+    expect(untouchedAtPrompt(`box> ${c}\nbye\nbox> `, c)).toBe(false);
+    expect(at(`${P} `, "$")).toBe(false); // the end of the prompt isn't the prompt
+    expect(untouchedAtPrompt(`${P} ${c}\nbye\nme@box:~/a${P} ls\nx\n${P} `, c)).toBe(false);
+  });
+
+  test("a new shell whose prompt ends in > is closed when nobody used it, and never typed into", async () => {
+    const s = await shell();
+    script({ restored: { "w1:p7": { tab: "w1:t2" } }, foreground: { "w1:p7": [["bash", "-i"]] }, shellPids: { "w1:p7": s.pid }, paneTexts: { "w1:p7": "box> " } });
+    const typed = () => false;
+    expect([paneUse(herdr(), "w1:p7", { typed }), paneUse(herdr(), "w1:p7", { typed, toType: true })]).toEqual(["unused", "in_use"]);
+    if (!linux) return;
+    // Each of the three places gw types into a shell that was there already; `$ ` is the control.
+    const h = herdr();
+    const ws = ensureClientWorkspace(t.f, h, "acme");
+    const board = of("pane", "run")[0]![2]!;
+    const tab = ensurePlayTab(t.f, h, ref).herdr;
+    for (const [prompt, there] of [["$ ", true], ["box> ", false]] as const)
+      for (const [pane, open] of [
+        [board, () => restoreBoard(t.f, h, "acme")],
+        [board, () => openClientBoard(t.f, h, "acme", ws)],
+        [tab.viewerPaneId!, () => ensurePlayTab(t.f, h, ref, 1)],
+      ] as const) {
+        writeFileSync(join(t.f.root, ".greenware", "herdr.json"), JSON.stringify({ clients: { acme: { workspaceId: ws, boardPaneId: board, boardTypedAt: 1 } } }));
+        set({ herdr: { ...tab, viewerTypedAt: 1 } });
+        script({ foreground: { [pane]: [["bash", "-i"]] }, shellPids: { [pane]: s.pid }, paneTexts: { [pane]: prompt } });
+        const was = of("pane", "run").length;
+        open();
+        expect([prompt, of("pane", "run").slice(was).some((x) => x[2] === pane)]).toEqual([prompt, there]);
+      }
+  });
+
+  // The person stops the play while gw is still asking Herdr about its window: after each of its calls in turn. Herdr's
+  // answers are kept from a first run, so that every one of them can be tried.
+  test.if(linux).each([["$ ", true], ["$ rm -rf my-old-notes", false]] as const)("a decision made while a play's window is reopened stands, whenever it lands (%j)", async (text, inPlace) => {
+    const s = await shell();
+    if (!inPlace) typedIn(s.pid);
+    ensurePlayTab(t.f, herdr(), ref);
+    viewerEnded(s.pid, text);
+    const first = loadPlay(t.f, ref).herdr;
+    const kept: [name: string, answer: unknown][] = [];
+    const calls: string[] = [];
+    const reopen = (after: (call: number) => void, live: boolean) => {
+      set({ status: "ready", statusMessage: "go", stage: "plan", herdr: first });
+      calls.length = 0;
+      const real = herdr() as unknown as Record<string, unknown>;
+      const h = new Proxy(real, {
+        get: (_, name: string) => {
+          if (typeof real[name] !== "function") return real[name];
+          return (...a: unknown[]) => {
+            const n = calls.push(name);
+            if (live) kept.push([name, (real[name] as (...a: unknown[]) => unknown)(...a)]);
+            expect(kept[n - 1]?.[0]).toBe(name);
+            after(n);
+            return kept[n - 1]![1];
+          };
+        },
+      }) as unknown as Herdr;
+      return ensurePlayTab(t.f, h, ref, 1);
+    };
+    reopen(() => {}, true);
+    expect(calls.at(-1)).toBe("paneRun");
+    expect(calls.length).toBeGreaterThan(5);
+    for (let n = 1; n <= kept.length; n++) {
+      const next = reopen((call) => void (call === n && set({ status: "stopped", statusMessage: "Stopped by the person", stage: "research" })), false);
+      const now = loadPlay(t.f, ref);
+      expect([n, now.status, now.stage, now.statusMessage]).toEqual([n, "stopped", "research", "Stopped by the person"]);
+      expect([n, next.herdr.viewerPaneId === first.viewerPaneId]).toEqual([n, inPlace]);
+      expect(now.herdr).toEqual(next.herdr);
+    }
+  });
+
+  test.if(linux)("gw herdr open says when a window was only just started, and doesn't call it running", async () => {
+    const s = await shell();
+    ensurePlayTab(t.f, herdr(), ref);
+    const saved = { bin: process.env.HERDR_BIN_PATH, log: console.log };
+    process.env.HERDR_BIN_PATH = FAKE;
+    const lines: string[] = [];
+    console.log = (...x: unknown[]) => void lines.push(x.join(" "));
+    try {
+      viewerEnded(s.pid, "$ ", 2000);
+      const was = of("pane", "run").length;
+      openPlay(t.f, loadPlay(t.f, ref));
+      expect(of("pane", "run")).toHaveLength(was);
+      viewerEnded(s.pid, "$ ");
+      openPlay(t.f, loadPlay(t.f, ref));
+      expect(of("pane", "run")).toHaveLength(was + 1);
+    } finally {
+      console.log = saved.log;
+      if (saved.bin === undefined) delete process.env.HERDR_BIN_PATH;
+      else process.env.HERDR_BIN_PATH = saved.bin;
+    }
+    expect(lines[0]).toContain("acme/p-01 was started in Herdr a moment ago, and its window isn't up yet");
+    expect(lines[0]).toContain("in 10 seconds, run gw herdr open acme/p-01 again");
+    expect(lines[0]).not.toContain("is running");
+    expect(lines[1]).toContain("acme/p-01 is running in Herdr");
+  });
+
   test("a tab the person added a pane to stays, with that pane, when its play is opened again", () => {
     const h = herdr();
     const play = ensurePlayTab(t.f, h, ref);
@@ -647,6 +834,18 @@ describe("a stage's pane", () => {
     expect(shown).toContain("It looks like it holds a password or key, so it isn't shown here. It's kept in .greenware/panes/acme--p-01/gw-x.unsent.txt");
   });
 
+  test("one unbroken word of letters and digits or symbols could be a key: only its file is shown", () => {
+    const shown = (words: string) => {
+      saveUnsent(t.f, ref, "gw-x", words);
+      return renderPlay(t.f, loadPlay(t.f, ref), { color: false, width: 400 });
+    };
+    for (const key of ["my-S3cret-pw!", "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "9f86d081884c7d659a2feaa0c55ad015\n  a3bf4f1b2b0b822cd15d6c15b0f00a08"]) {
+      expect(shown(key)).not.toContain(key.slice(0, 9));
+      expect(shown(key)).toContain("gw-x.unsent.txt");
+    }
+    for (const words of ["only count US accounts, top 50", "stop", "日本だけ"]) expect(shown(words)).toContain(`"${words}"`);
+  });
+
   test("only what stands in Claude's box is ever kept: an empty box is nothing, a box gw can't find is Herdr's preview of it", async () => {
     const h = herdr();
     const rows = "Checked: northwind.example is closed_won\nholdout row 7";
@@ -655,15 +854,31 @@ describe("a stage's pane", () => {
       script({ agents: { a1: "w1:p7" }, screens: { "*": screen }, paneTexts: { "w1:p7": text } });
       return boxWords(h, "a1", "w1:p7");
     };
-    expect(await look(`${rows}\n${line}\n❯ \n${line}\n  ? for shortcuts`, "ready")).toBeNull();
+    expect(await look(`${rows}\n${line}\n❯ \n${line}\n  ? for shortcuts`, "ready")).toBe("");
     expect(await look(`${rows}\n${line}\n❯ first\n  second\n${line}\n  ? for shortcuts`, "draft")).toBe("first\nsecond");
     expect(await look(rows, "draft")).toBe("hold on, first");
     expect(await look(rows, "other")).toBeNull();
+    // Scrolled up, the view shows something else than the box; a line that only starts like the box isn't it.
+    script({ agents: { a1: "w1:p7" }, screens: { "*": "draft" }, scrolled: { "w1:p7": `❯ Read the prompt file\n${rows}\n` }, paneTexts: { "w1:p7": `❯ Read the prompt file\n${rows}\n${line}\n❯ my own words\n${line}` } });
+    expect(await boxWords(h, "a1", "w1:p7")).toBe("my own words");
+    expect(await look(`❯ Read the prompt file\n${rows}\n`, "draft")).toBe("hold on, first");
+    expect(await look(`❯ Read the prompt file\n${rows}\n`, "other")).toBeNull();
+    expect(await look(`❯ Read the prompt file\n${rows}\n${line}\n  Allow this edit?\n${line}`, "other")).toBeNull();
     // They sent it, or cleared it, between the two looks: the stage's end writes nothing.
     script({ agents: { a1: "w1:p7" }, restored: { "w1:p7": { tab: "w1:t1", label: `working · ${TITLE}` } }, screens: { "*": "draft" }, paneTexts: { "w1:p7": `${rows}\n${line}\n❯ \n${line}` } });
     expect(await letGoOfStagePane(t.f, h, ref, "w1:p7", "a1")).toBe("unused");
     expect(existsSync(paneTextDir(t.f, ref))).toBe(false);
     expect(notes()).toEqual([]);
+    // Neither the pane nor Herdr's preview gives the box: nothing is kept, and the play says so.
+    script({ agents: { a2: "w1:p8" }, restored: { "w1:p8": { tab: "w1:t1", label: `working · ${TITLE}` } }, screens: { "*": "draft" }, paneTexts: { "w1:p8": rows } });
+    writeFileSync(`${log}.state.json`, JSON.stringify({ n: 0, starts: 0, prompts: 0, agents: { a2: "w1:p8" } }));
+    const real = h.agentExplain.bind(h);
+    let asked = 0;
+    h.agentExplain = async (name) => (asked++ ? { state: "idle", rules: [] } : real(name));
+    expect(await letGoOfStagePane(t.f, h, ref, "w1:p8", "a2")).toBe("unused");
+    expect(existsSync(paneTextDir(t.f, ref))).toBe(false);
+    expect(notes()).toEqual([{ stagePane: "closed, unsent words not read" }]);
+    expect(renderPlay(t.f, loadPlay(t.f, ref), { color: false, width: 200 })).toContain("Greenware couldn't read it, so it isn't kept");
   });
 
   // Herdr can give a closed pane's number to a new one.

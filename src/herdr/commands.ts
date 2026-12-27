@@ -8,7 +8,7 @@ import { dim, nextLine } from "../cli/format.ts";
 import { folderTrusted, offerTrust } from "../runner/claude-trust.ts";
 import { HerdrError } from "./cli.ts";
 import { HERDR_RESTART_FIX, HERDR_UPDATE_FIX, herdrServerTooOldMessage, herdrTooOld, herdrTooOldMessage, herdrVersionLine, parseHerdrVersion } from "./version.ts";
-import { clientsInHerdr, ensurePlayTab, herdrFor, openClientBoard, restoreBoard, viewerState } from "./layout.ts";
+import { clientsInHerdr, ensurePlayTab, herdrFor, openClientBoard, restoreBoard, viewerStarting, viewerState } from "./layout.ts";
 import { refFromLink } from "./chrome.ts";
 import { chromeEdit, chromeSnippet, chromeStatus, type ConfigCheck, HerdrConfigError, herdrConfigCheck, herdrConfigPath, writeHerdrConfig, writeTabBarScript } from "./herdr-config.ts";
 import { clientViewParams, factoryViewParams, socketRequest } from "./socket.ts";
@@ -28,7 +28,12 @@ export function openPlay(f: Factory, play: PlayState): void {
   if (!h.available()) {
     throw new FactoryError(`Herdr is not running${h.session ? ` (session ${h.session})` : ""}. Start it with \`herdr\`, or use runner=headless.`);
   }
+  const before = loadPlay(f, play).herdr.viewerTypedAt;
   const p = ensurePlayTab(f, h, play);
+  if (p.herdr.viewerTypedAt === before && viewerStarting(h, p)) {
+    console.log(`${refString(p)} was started in Herdr a moment ago, and its window isn't up yet (tab ${p.herdr.tabId}), so nothing was typed there now. If it still shows only a shell in 10 seconds, run gw herdr open ${refString(p)} again.`);
+    return;
+  }
   console.log(`${refString(p)} is running in Herdr: workspace gw:${p.client}, tab ${p.id} (${p.herdr.tabId}).`);
 }
 

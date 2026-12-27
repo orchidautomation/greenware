@@ -46,6 +46,12 @@ export function saveUnsent(f: Factory, ref: PlayRef, agent: string, words: strin
   writeAtomic(join(paneTextDir(f, ref), `${agent}${UNSENT}`), `${words}\n`, 0o600);
 }
 
+/** One unbroken word, wrapped or not, that mixes letters with digits or symbols: a password or key pasted by itself. */
+const couldBeKey = (words: string) => {
+  const word = words.replace(/\n\s*/g, "");
+  return !/\s/.test(word) && /\p{L}/u.test(word) && /[^\p{L}]/u.test(word);
+};
+
 /** The words the person hadn't sent when a stage's pane closed, newest first, with the file each is in (from the factory's folder). Null for words that look like a password or key: only the file has them. */
 export function unsentWords(f: Factory, ref: PlayRef, now = Date.now()): { words: string | null; file: string }[] {
   const dir = paneTextDir(f, ref);
@@ -60,7 +66,7 @@ export function unsentWords(f: Factory, ref: PlayRef, now = Date.now()): { words
       }
     })
     .sort((a, b) => b.at - a.at)
-    .map(({ words, file }) => ({ words: findSecrets(words).length ? null : words, file }));
+    .map(({ words, file }) => ({ words: findSecrets(words).length || couldBeKey(words) ? null : words, file }));
 }
 
 /** The play is done with: nobody needs what its panes showed. The person's own words stay until the sweep, as they were told. */

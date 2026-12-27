@@ -99,29 +99,66 @@ export function onlyPrompt(text: string): boolean {
 /** The line Herdr types to start an agent for gw: `claude --model … --settings …`. */
 export const AGENT_LINE = /^claude --model \S+ .*--settings /;
 
-/** Whether the shell is back at the prompt `command` was typed at, with nothing typed since. */
+/** What stands before `command` where a line ends with it (gw's own command), or before what Herdr typed to start an agent. */
+function beforeCommand(line: string, command: string | RegExp): string | null {
+  if (typeof command === "string") return line.endsWith(command) ? line.slice(0, -command.length).trimEnd() : null;
+  for (let at = line.indexOf("claude --model "); at >= 0; at = line.indexOf("claude --model ", at + 1)) if (command.test(line.slice(at))) return line.slice(0, at).trimEnd();
+  return null;
+}
+
+/**
+ * Whether the shell shows a prompt again below the line `command` was typed at. Enough to tell that what ran there has
+ * ended; whether the person typed there since is for `untouchedAtPrompt`.
+ */
 export function backAtPrompt(text: string, command: string | RegExp): boolean {
   const lines = written(text);
   const prompt = lines.pop();
   if (prompt === undefined || !PROMPT_END.test(prompt)) return false;
-  // A shell in a window whose width changed draws its prompt again on the same line, behind what is left of the first.
-  const typedAt = (l: string) => (l.startsWith(prompt) ? l.slice(prompt.length) : typeof command === "string" && l.endsWith(command) && l.slice(0, -command.length).trimEnd().endsWith(prompt) ? command : null);
-  const typed = lines.map(typedAt).filter((x) => x !== null).at(-1)?.trim();
+  const typed = lines.filter((l) => l.startsWith(prompt)).at(-1)?.slice(prompt.length).trim();
   return typed !== undefined && (typeof command === "string" ? typed === command : command.test(typed));
 }
 
 /**
- * Whether the shell in a pane gw made is unused: nothing runs in it, in front or behind, and nobody has typed in it since
- * it started, since the agent gw started there ended or, with `command`, since that command did.
+ * A prompt a shell also shows in the middle of a command could be hiding a half-typed one, and Enter would run it: bash
+ * asks for the rest with `>`, zsh with `quote>`. Only these endings are never taken for one.
  */
-export function paneUse(h: Herdr, pane: string, o: { command?: string; processes?: PaneProcesses | null; typed?: (pid: number) => boolean | null } = {}): PaneUse {
+const WHOLE_PROMPT = /[$%#]$/;
+/** … and this one is what they ask with. */
+const CONTINUED = />$/;
+
+/**
+ * Whether the shell stands at the very prompt `command` was typed at, with nothing typed since. The full prompt is what
+ * stands before gw's own command, so the last line has to be exactly that. In a window whose width changed, the shell drew
+ * it again on the same line: then a cut-off copy of it stands there too, before the whole. Any doubt is a no.
+ */
+export function untouchedAtPrompt(text: string, command: string | RegExp): boolean {
+  const lines = written(text);
+  const prompt = lines.pop();
+  if (prompt === undefined || !WHOLE_PROMPT.test(prompt)) return false;
+  const typedHere = (line: string) => {
+    const before = beforeCommand(line, command);
+    if (!before?.endsWith(prompt)) return false;
+    const cut = before.slice(0, -prompt.length);
+    return cut === "" || (cut.length < prompt.length && prompt.startsWith(cut));
+  };
+  const at = lines.map(typedHere).lastIndexOf(true);
+  return at >= 0 && !lines.slice(at + 1).some((l) => l.includes(prompt));
+}
+
+/**
+ * Whether the shell in a pane gw made is unused: nothing runs in it, in front or behind, and nobody has typed in it since
+ * it started, since the agent gw started there ended or, with `command`, since that command did. `toType`: gw is about to
+ * type there, and Enter runs what stands on the line, so not even a new shell's prompt may look like the rest of a command.
+ */
+export function paneUse(h: Herdr, pane: string, o: { command?: string; toType?: boolean; processes?: PaneProcesses | null; typed?: (pid: number) => boolean | null } = {}): PaneUse {
   if (h.paneTab(pane) === null) return "gone";
   const p = o.processes ?? h.paneProcesses(pane);
   if (!p?.shellPid || !p.foreground.length || !p.foreground.every((x) => x.pid === p.shellPid && bareShell(x)) || hasChildren(p.shellPid) !== false) return "in_use";
   const text = h.paneTextNow(pane, o.command ? 5000 : undefined); // the command may be far up, above what it printed
   if (text === null) return "in_use";
+  if (o.toType && CONTINUED.test(text.trimEnd())) return "in_use";
   if ((o.typed ?? typedSince)(p.shellPid) === false && onlyPrompt(text)) return "unused";
-  return [AGENT_LINE, ...(o.command ? [o.command] : [])].some((c) => backAtPrompt(text, c)) ? "unused" : "in_use";
+  return [AGENT_LINE, ...(o.command ? [o.command] : [])].some((c) => untouchedAtPrompt(text, c)) ? "unused" : "in_use";
 }
 
 /** A shell needs a moment to reach its prompt, after a restart or once its agent ended: how often, and how far apart, gw looks. */

@@ -13,6 +13,7 @@
 //   "restored": {"<pane id>": {"tab": "<tab id>", "label": "<title>"}} (panes a restarted Herdr brought back as plain shells),
 //   "shellPids": {"<pane id>": <pid>} (the shell `pane process-info` names), "paneTexts": {"<pane id>": "<its text>"}, "focus": "<pane id>" (where the person is),
 //     (in these four a pane "*" stands for every other; a text may be [while its agent is there, once it ended]),
+//   "scrolled": {"<pane id>": "<text>"} (what a pane somebody scrolled up has on view; its `detection` source is still its bottom),
 //   "failPrompt" / "failWaitedPrompt": "<code>" (what `agent prompt` answers without, and with, --wait; agent_not_running also ends the agent),
 //   "diesWorking": bool (an agent ends while it works on a waited prompt; Herdr answers "done"),
 //   "foreground": {"<pane id>": [["argv0", "arg", ...], ...]} (what `pane process-info` reports; without it the command is unknown)}
@@ -156,7 +157,7 @@ else if (a === "pane" && b === "list") {
   if (script.foreground) out({ process_info: { pane_id: id, ...(shell ? { shell_pid: shell } : {}), foreground_processes: (script.foreground[id] ?? (agentAt(id) ? [["claude"]] : script.foreground["*"]) ?? []).map((argv: string[], i: number) => ({ pid: i === 0 && shell ? shell : 100 + i, name: argv[0]!.split("/").pop(), argv0: argv[0], argv })) }, type: "pane_process_info" });
 } else if (a === "pane" && b === "read") {
   const at = agentAt(args[2]!);
-  const text = script.paneTexts?.[args[2]!] ?? script.paneTexts?.["*"];
+  const text = (args.includes("visible") ? script.scrolled?.[args[2]!] : undefined) ?? script.paneTexts?.[args[2]!] ?? script.paneTexts?.["*"];
   console.log((Array.isArray(text) ? text[at ? 0 : 1] : text) ?? script.paneText ?? (at && script.screens ? screenText(at, args.includes("ansi")) : "$ "));
 }
 else if (a === "pane" && b === "split") {

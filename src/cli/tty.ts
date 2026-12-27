@@ -11,7 +11,7 @@ import type { Asker } from "../herdr/interactive.ts";
 
 /** An Asker that can take several lines as one answer, for a question whose answer people paste. */
 export interface TtyAsker extends Asker {
-  question(prompt: string, opts?: { lines?: boolean }): Promise<string | null>;
+  question(prompt: string, opts?: { lines?: boolean; fresh?: boolean }): Promise<string | null>;
 }
 
 /** The terminal says where a paste starts and ends once it is asked to. */

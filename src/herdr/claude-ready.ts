@@ -63,20 +63,22 @@ export function onlySuggested(ansi: string): boolean {
   return seen && cursor <= 1;
 }
 
+const BORDER = /^\s*[─━╌-]{5,}/;
+
 /**
- * What the person has typed in Claude's box and not sent, or null when the box is empty. Only ever the box: the rest of the
- * screen may show rows nobody else may read. Where gw can't find it on the screen, Herdr's own preview of it, which may be cut.
+ * What the person has typed in Claude's box and not sent: "" when the box is empty, null when gw can't find it. Only ever
+ * the box: the rest of the screen may show rows nobody else may read. It is looked for at the bottom of the pane, wherever
+ * the person has scrolled to, as the last `❯` between two borders; else Herdr's own preview of it, which may be cut.
  */
 export async function boxWords(h: Herdr, name: string, pane: string): Promise<string | null> {
   const lines = (await h.paneScreen(pane)).split("\n");
-  const from = lines.map((l) => /^\s*❯/.test(l)).lastIndexOf(true);
-  if (from >= 0) {
-    const rest = lines.slice(from + 1);
-    const end = rest.findIndex((l) => /^\s*[─━╌-]{5,}/.test(l));
-    return [inBox(lines[from]!), ...rest.slice(0, end < 0 ? 0 : end).map((l) => l.trim())].join("\n").trim() || null;
-  }
+  const from = lines.map((l, i) => /^\s*❯/.test(l) && BORDER.test(lines[i - 1] ?? "")).lastIndexOf(true);
+  const rest = lines.slice(from + 1);
+  const end = rest.findIndex((l) => BORDER.test(l));
+  if (from >= 0 && end >= 0) return [inBox(lines[from]!), ...rest.slice(0, end).map((l) => l.trim())].join("\n").trim();
   try {
-    return inBox(promptBox(await h.agentExplain(name))?.preview ?? "") || null;
+    const box = promptBox(await h.agentExplain(name));
+    return box ? inBox(box.preview) : null;
   } catch (e) {
     if (e instanceof HerdrError) return null;
     throw e;

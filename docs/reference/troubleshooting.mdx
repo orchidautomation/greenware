@@ -1197,7 +1197,15 @@ Greenware closes only the panes it made and that nobody uses. This one it couldn
 
 ### "Closed a finished stage's pane. You had typed something there and not sent it"
 
-The stage finished while your words were still in its Claude's box. The agent ended with the stage, and your words were kept for two weeks: the play's viewer shows them for a day and names the file they're in. Words that look like a password or key are only in the file. The stage never saw them. To change its result, say so when you reject the next gate.
+The stage finished while your words were still in its Claude's box. The agent ended with the stage, and your words were kept for two weeks: the play's viewer shows them for a day and names the file they're in. Words that look like a password or key, and a single word that mixes letters with digits or symbols, are only in the file. The stage never saw them. To change its result, say so when you reject the next gate.
+
+### "Something was typed there and not sent, and Greenware couldn't read it, so it isn't kept"
+
+A finished stage's pane closed while something stood in its Claude's box, but neither the pane nor Herdr's own look at it showed the box. Greenware keeps nothing then, because the rest of that screen may hold rows no other stage may see. If you had typed something for the stage, say it when you reject the next gate.
+
+### "… was started in Herdr a moment ago, and its window isn't up yet"
+
+You ran `gw herdr open` within ten seconds of Greenware starting the play's window, and the window shows only a shell so far. Greenware types nothing there again until those ten seconds are over, because a second command could land in the first one as keys. Look at the tab: usually the viewer is up by then. If it still shows only a shell, run `gw herdr open <client>/<play>` again.
 
 ### "Another gw is opening Herdr's tabs for this factory" or "Another gw is opening … in Herdr"
 
@@ -1210,6 +1218,9 @@ The gate takes your word or reason only once all of what it asks has been on you
 - `there is more below` or `read to the end first`: press enter until its end has been on screen, then type it. Making the window larger starts the text again from the top.
 - `you typed it before this was on screen`: you typed ahead. Read what it asks, then type it again.
 - `this window is too small to show it`: make the window larger.
+- `the window changed size, so here it is again from the top`: in the gates popup, you made the window larger or smaller while it waited for you. Read it again at this size, then type your answer. What you type before a page is shown doesn't count there either.
+
+"This window is too small to show what the approval needs: make it larger" ends the popup's question with the gate still open. Make the window larger and approve again.
 
 ### "… can't be approved at Gate A as it is: replan needed"
 
@@ -1227,7 +1238,7 @@ Greenware reopens play tabs at Herdr start-up only in the session you ran `gw he
 
 ### A play's board pane shows a shell prompt, or "The driver for … stopped"
 
-The play's viewer (`gw watch <client>/<play> --drive`, the process that runs its stages in Herdr) has stopped, so nothing moves the play even though its tab is open. `gw herdr doctor` shows it as `viewer=dead (gw herdr open <client>/<play> restarts it)`. Run `gw herdr open <client>/<play>` (or `gw run`, or `gw retry`): Greenware starts the viewer again in the same pane, or in a new tab when something was typed in the old one's shell. When the driver stopped on an error, the pane's last line is `The driver for <client>/<play> stopped: <reason>. gw logs <client>/<play> has the details; gw herdr open <client>/<play> starts it again.` and `gw logs` has the full error. A pane running something else (`viewer=busy`) is left alone; close what's running there first. A Herdr without `herdr pane process-info` can't report what a pane runs, so there an open pane always counts as live.
+The play's viewer (`gw watch <client>/<play> --drive`, the process that runs its stages in Herdr) has stopped, so nothing moves the play even though its tab is open. `gw herdr doctor` shows it as `viewer=dead (gw herdr open <client>/<play> restarts it)`. Run `gw herdr open <client>/<play>` (or `gw run`, or `gw retry`): Greenware starts the viewer again in the same pane, or in a new tab when something was typed in the old one's shell or its prompt ends in `>` (a half-typed command could be hiding behind that sign). When the driver stopped on an error, the pane's last line is `The driver for <client>/<play> stopped: <reason>. gw logs <client>/<play> has the details; gw herdr open <client>/<play> starts it again.` and `gw logs` has the full error. A pane running something else (`viewer=busy`) is left alone; close what's running there first. A Herdr without `herdr pane process-info` can't report what a pane runs, so there an open pane always counts as live.
 
 ### A client's first tab is named `1` and shows `gw status --watch`
 

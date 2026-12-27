@@ -348,16 +348,16 @@ export class Herdr {
     }
   }
 
-  /** The pane's visible screen, asked again and again: over the socket, or through the CLI when that gives no answer. "" when it can't be read. */
+  /** The pane's screen as its program drew it last, wherever the person has scrolled to. Asked again and again: over the socket, or through the CLI when that gives no answer. "" when it can't be read. */
   async paneScreen(id: string, ansi = false): Promise<string> {
     try {
       this.socket ??= this.socketPath();
-      const r = (await socketRequest(this.socket, "pane.read", { pane_id: id, source: "visible", format: ansi ? "ansi" : "text" })) as { read?: { text?: unknown } } | undefined;
+      const r = (await socketRequest(this.socket, "pane.read", { pane_id: id, source: "detection", format: ansi ? "ansi" : "text" })) as { read?: { text?: unknown } } | undefined;
       if (typeof r?.read?.text === "string") return r.read.text;
     } catch (e) {
       if (e instanceof SocketAnswerError) return "";
     }
-    return this.paneText(id, { ansi });
+    return this.paneText(id, { ansi, source: "detection" });
   }
 
   /** A pane's recent output, wrapped lines joined, or null when it can't be read. */

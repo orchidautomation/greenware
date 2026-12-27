@@ -162,7 +162,7 @@ function startBoard(f: Factory, h: Herdr, client: string): "done" | "busy" {
   if (!at) return "done";
   const state = boardState(f, h, at, client);
   if (state === "live") return "done";
-  if (state === "busy" || paneUse(h, at.pane) !== "unused") return "busy";
+  if (state === "busy" || paneUse(h, at.pane, { toType: true }) !== "unused") return "busy";
   h.paneRun(at.pane, clientBoardCommand(f, client));
   recordBoard(f, client, workspaceId, at.pane);
   return "done";
@@ -182,7 +182,7 @@ function bringUpBoard(f: Factory, h: Herdr, client: string, workspaceId: string)
   const command = clientBoardCommand(f, client);
   const at = boardPane(f, h, client, workspaceId);
   const state = at && boardState(f, h, at, client);
-  if (at && (state === "live" || (state === "shell" && paneUse(h, at.pane, { command }) === "unused"))) {
+  if (at && (state === "live" || (state === "shell" && paneUse(h, at.pane, { command, toType: true }) === "unused"))) {
     if (state === "shell") h.paneRun(at.pane, command);
     recordBoard(f, client, workspaceId, at.pane, state === "shell");
     return h.focusTab(workspaceId, at.tab);
@@ -242,10 +242,8 @@ export async function letGoOfStagePane(f: Factory, h: Herdr, ref: PlayRef, pane:
   if (live) {
     if ((await claudeScreen(h, agent, pane)) === "draft") {
       const words = await boxWords(h, agent, pane);
-      if (words) {
-        saveUnsent(f, ref, agent, words);
-        appendEvent(f, ref, "note", { stagePane: "closed with unsent words" });
-      }
+      if (words) saveUnsent(f, ref, agent, words);
+      if (words !== "") appendEvent(f, ref, "note", { stagePane: words ? "closed with unsent words" : "closed, unsent words not read" });
     }
     h.paneClose(pane);
     return "unused";
@@ -344,6 +342,9 @@ function closeOldTab(f: Factory, h: Herdr, play: PlayState): void {
   appendEvent(f, play, "note", { herdr: "left a tab open", tab, panes: others.map((p) => p.pane_id) });
 }
 
+/** Whether a play's viewer isn't up though gw typed its command a moment ago: gw types nothing more there until that is over. */
+export const viewerStarting = (h: Herdr, play: PlayState): boolean => justTyped(play.herdr.viewerTypedAt) && viewerState(h, play) === "dead";
+
 /**
  * Play = Herdr tab, built to PLAY_LAYOUT. Its root pane is the board (viewer/driver); the maestro joins on the
  * left once the driver starts, and stage agents open in the working slot. Reopening a play whose board is
@@ -358,7 +359,13 @@ export function ensurePlayTab(f: Factory, h: Herdr, ref: PlayRef, waitMs = LOOK_
   const workspaceId = ensureClientWorkspace(f, h, loadPlay(f, ref).client);
   const state = (play: PlayState) => (play.herdr.tabId && play.herdr.workspaceId === workspaceId ? viewerState(h, play) : "gone");
   const unused = (play: PlayState) =>
-    h.paneTab(play.herdr.viewerPaneId!) === play.herdr.tabId && h.tabLabel(play.herdr.tabId!) === play.id && paneUse(h, play.herdr.viewerPaneId!, { command: viewerCommand(f, ref) }) === "unused";
+    h.paneTab(play.herdr.viewerPaneId!) === play.herdr.tabId && h.tabLabel(play.herdr.tabId!) === play.id && paneUse(h, play.herdr.viewerPaneId!, { command: viewerCommand(f, ref), toType: true }) === "unused";
+  // Asking Herdr takes a while, and the person may stop or decide the play meanwhile: only its Herdr part is written, on the
+  // play as it is right now.
+  const record = (to: (herdr: PlayState["herdr"]) => PlayState["herdr"]) => {
+    const now = loadPlay(f, ref);
+    return savePlay(f, { ...now, herdr: to(now.herdr) });
+  };
   // After a restart a shell needs a moment to reach its prompt. Looked at before the lock, so nobody waits for it.
   for (let i = 1; i < LOOKS; i++) {
     const play = loadPlay(f, ref);
@@ -377,14 +384,14 @@ export function ensurePlayTab(f: Factory, h: Herdr, ref: PlayRef, waitMs = LOOK_
       if (viewer === "dead" && justTyped(play.herdr.viewerTypedAt)) return play;
       if (viewer === "dead" && unused(play)) {
         // Saved first: from the next line on, the play is its viewer's to change.
-        play = savePlay(f, { ...play, herdr: { ...play.herdr, viewerTypedAt: Date.now() } });
+        play = record((herdr) => ({ ...herdr, viewerTypedAt: Date.now() }));
         h.paneRun(play.herdr.viewerPaneId!, viewerCommand(f, ref));
         return play;
       }
       // Tab ids are per session, like workspace ids: close the recorded one only while it is still this play's.
       if (play.herdr.tabId && play.herdr.workspaceId === workspaceId && h.tabLabel(play.herdr.tabId) === play.id) closeOldTab(f, h, play);
       const tab = h.tabCreate({ workspaceId, label: play.id, cwd: playDir(f, play) });
-      play = savePlay(f, { ...play, herdr: { workspaceId, tabId: tab.tabId, viewerPaneId: tab.rootPaneId, viewerTypedAt: Date.now() } });
+      play = record(() => ({ workspaceId, tabId: tab.tabId, viewerPaneId: tab.rootPaneId, viewerTypedAt: Date.now() }));
       h.paneRun(tab.rootPaneId, viewerCommand(f, ref));
       return play;
     },
