@@ -244,7 +244,8 @@ function blockIn(text: string, res: AudienceResolution): string {
 // ---------------------------------------------------------------- the target cut, as the agent wrote it
 
 /** The targets as the agent wrote them, beside the play's context: audiences.json is committed, so it counts the opt-outs in one. */
-const targetsPath = (dir: string) => join(dir, ".greenware", "audience-targets.json");
+export const TARGETS_FILE = "audience-targets.json";
+const targetsPath = (dir: string) => join(dir, ".greenware", TARGETS_FILE);
 const rootOf = (dir: string) => dirname(dirname(dirname(resolve(dir))));
 
 /** audiences.json's roles with each target as the committed file keeps it; the ones that hide something are kept whole beside the context. */
@@ -271,6 +272,26 @@ function rawRoles<T extends { role?: unknown; target?: unknown }>(dir: string, r
     return roles;
   }
   return roles.map((r) => (isHidden(r.target) && canonical(hideFilter(raw[String(r.role)] ?? null, rootOf(dir))) === canonical(r.target) ? { ...r, target: raw[String(r.role)] } : r));
+}
+
+/**
+ * The roles with their whole targets, for a stage that writes a plan from them: audiences.json and research.md count
+ * whom a target leaves out. `whole` is null when they hide nothing; `missing` says why this machine can't tell.
+ */
+export function wholeTargets(dir: string): { whole: { roles: unknown[] } | null; missing: string | null } {
+  let roles: AudienceRole[];
+  try {
+    const read = JSON.parse(readFileSync(join(dir, AUDIENCES_FILE), "utf8")) as { roles?: unknown };
+    roles = (Array.isArray(read.roles) ? read.roles.filter(isRecord) : []) as unknown as AudienceRole[];
+  } catch {
+    return { whole: null, missing: null }; // no such file, or one Research's own check refuses
+  }
+  if (!roles.some((r) => isHidden(r.target))) return { whole: null, missing: null };
+  const whole = rawRoles(dir, roles);
+  const lost = whole.filter((r) => isHidden(r.target)).map((r) => r.role);
+  return lost.length
+    ? { whole: null, missing: `${AUDIENCES_FILE} counts who the ${lost.join(" and ")} ${lost.length === 1 ? "audience leaves" : "audiences leave"} out, and this machine doesn't have the names, so a plan written here could reach someone who opted out` }
+    : { whole: { roles: whole }, missing: null };
 }
 
 const isHidden = (target: unknown) => target !== undefined && holdsMarker(JSON.stringify(target));

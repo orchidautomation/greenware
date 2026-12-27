@@ -23,11 +23,18 @@ const WHO = /(?:^|[^a-z])(?:name|email|domain|website|url|linkedin|phone|company
 const isPerson = (v: string) => hidePeople(v) !== v;
 const words = (v: unknown): string => (typeof v === "string" ? v.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ") : Array.isArray(v) ? v.map(words).join(" ") : "");
 
+const valuesOf = (value: unknown): string[] =>
+  (Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === "string" && v.trim().length > 0).flatMap((v) => (/[,;\n]/.test(v) ? v.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean) : [v.trim()]));
+
+function conditionOf(n: Record<string, unknown>): { negated: boolean; field: string } {
+  const operator = [n.operator, n.op].find((o): o is string => typeof o === "string") ?? "";
+  return { negated: LEAVES_OUT.test(operator) && !NOT_VALUES.test(operator), field: [n.key, n.field, n.fieldName, n.column, n.dataPath].map(words).join(" ") };
+}
+
 /** The values of one condition, hidden when they are people or companies; the same value otherwise. */
 function hideValues(value: unknown, leavesOut: boolean, field: string, root: string | null): unknown {
-  const list = (Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === "string" && v.trim().length > 0);
-  const all = list.flatMap((v) => (/[,;\n]/.test(v) ? v.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean) : [v.trim()]));
-  if (!all.length || all.every(holdsMarker)) return value;
+  const all = valuesOf(value);
+  if (!all.length || all.every((v) => holdsMarker(v))) return value;
   const people = all.filter(isPerson).length;
   const who = all.some((v) => ADDRESS.test(v));
   const hide = people > 0 || (leavesOut ? who || WHO.test(field) || all.length >= 3 : who && all.length >= A_LIST);
@@ -48,9 +55,8 @@ export function hideFilter<T>(filter: T, root: string | null = null): T {
     }
     if (!node || typeof node !== "object") return typeof node === "string" && isPerson(node) ? hidePeople(node) : node;
     const n = node as Record<string, unknown>;
-    const operator = [n.operator, n.op].find((o): o is string => typeof o === "string") ?? "";
-    const out = leavesOut || (LEAVES_OUT.test(operator) && !NOT_VALUES.test(operator));
-    const field = [n.key, n.field, n.fieldName, n.column, n.dataPath].map(words).join(" ");
+    const { negated, field } = conditionOf(n);
+    const out = leavesOut || negated;
     const next = Object.fromEntries(Object.entries(n).map(([k, v]) => [k, k === "value" || k === "values" ? (v && typeof v === "object" && !Array.isArray(v) ? visit(v, out) : hideValues(v, out, field, root)) : visit(v, out)]));
     return Object.entries(next).every(([k, v]) => v === n[k]) ? node : next;
   };
@@ -132,6 +138,17 @@ export function keepFacts<T extends { collectedAt: string; audiences: Lists }>(r
   if (!Object.keys(hidden).length) return facts;
   writeAtomic(factsStore(path), `${JSON.stringify({ collectedAt: facts.collectedAt, filters: hidden })}\n`, 0o600);
   return { ...facts, audiences };
+}
+
+/** Whether workspace.json counts who a filter names and the filter itself isn't on this machine. */
+export function filtersMissing(path: string): boolean {
+  try {
+    const facts = JSON.parse(readFileSync(path, "utf8")) as { collectedAt: string; audiences: Lists };
+    const raw = rawFacts(path, facts);
+    return raw !== facts && Object.entries(raw.audiences).some(([type, list]) => list.some((a, i) => a.filter === null && facts.audiences[type]![i]!.filter !== null));
+  } catch {
+    return false; // its own check says what is wrong with it
+  }
 }
 
 /** The facts with the filters Clay has. A hidden one that isn't on this machine reads as unknown, never as its marker. */
