@@ -89,21 +89,25 @@ function parse(plan: string, opens: (line: string) => boolean): Block {
   return root;
 }
 
-const fold = (s: string) => oneLine(visible(s)).toLowerCase();
+/** Markdown writes a sign it would act on with a backslash before it: `look\_up\_owner`. */
+const unescaped = (s: string) => s.replace(/\\(?=[!-/:-@[-`{-~])/g, "");
+const fold = (s: string) => oneLine(unescaped(visible(s))).toLowerCase();
+/** The same without its marks, wherever they stand: `**Enrich** company`. An underscore inside a word is part of it. */
+const unmarked = (s: string) => fold(s).replace(/[*`"“”]|~~|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, "").replace(/\s+/g, " ").trim();
 /** A name as it stands alone in a table cell. */
 const bare = (s: string) => fold(s).replace(/^[*_`"“']+|[*_`"”']+$/g, "").trim();
 const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** What may stand before the name of the step a line is about: its number, and what kind of step it is. */
-const NUMBER = /^(?:step\s+)?\d+[.):]?\s+/;
-const KIND = /^(?:trigger|agent|ai(?: step)?|tool|sub-?workflow|function|code|conditional|condition|merge|delay|rep task|message|waterfall|step)\s*:\s*/;
+const NUMBER = /^(?:(?:step|node)\s+)?#?(\d+)[.):]?\s+/;
+const KIND = /^(?:trigger|agent|ai(?: step)?|tool|sub-?workflow|function|code|conditional|condition|merge|delay|rep task|message|waterfall|step)\s*(?:\([^()]{0,200}\)\s*)?:\s*/;
 
 /**
  * The step whose own text this is: its first words are the step's name, and the name ends there. `Find` is not the start
  * of `Find buyers`, and a line that opens with two steps is about neither alone.
  */
 function headOf(text: string, names: readonly string[]): string | undefined {
-  const starts = [fold(text)];
+  const starts = [...new Set([fold(text), unmarked(text)])];
   for (const cut of [NUMBER, KIND]) for (const s of [...starts]) if (cut.test(s)) starts.push(s.replace(cut, ""));
   return names.find((name) => starts.some((s) => {
     const m = new RegExp(`^([*_\`"“']*)${escaped(name)}([.:]?)([*_\`"”']*)(.*)$`).exec(s);
@@ -116,16 +120,19 @@ function headOf(text: string, names: readonly string[]): string | undefined {
   }));
 }
 
+/** The step a block's own first words name, or the cell of its row that names one. */
+function ownStep(b: Block, names: readonly string[]): string | undefined {
+  if (b.kind !== "row") return headOf(b.text, names);
+  const cells = b.cells ?? [];
+  const column = b.header?.findIndex((h) => /^(?:node|step)(?: name)?$/.test(bare(h))) ?? -1;
+  const cell = column >= 0 ? cells[column] : /^\d+[.)]?$/.test(cells[0] ?? "") ? cells[1] : cells[0];
+  return cell === undefined ? undefined : names.find((n) => n === bare(cell));
+}
+
 /** The step a block belongs to: by its own first words, or by the ones it hangs under. */
 function ownerOf(b: Block, names: readonly string[]): string | undefined {
   for (let at: Block | null = b; at && at.kind !== "root"; at = at.parent) {
-    let own: string | undefined;
-    if (at.kind === "row") {
-      const cells = at.cells ?? [];
-      const column = at.header?.findIndex((h) => /^(?:node|step)(?: name)?$/.test(bare(h))) ?? -1;
-      const cell = column >= 0 ? cells[column] : /^\d+[.)]?$/.test(cells[0] ?? "") ? cells[1] : cells[0];
-      own = cell === undefined ? undefined : names.find((n) => n === bare(cell));
-    } else own = headOf(at.text, names);
+    const own = ownStep(at, names);
     if (own !== undefined) return own;
   }
   return undefined;
@@ -133,7 +140,7 @@ function ownerOf(b: Block, names: readonly string[]): string | undefined {
 
 const everyBlock = (b: Block): Block[] => [b, ...b.children.flatMap(everyBlock)];
 /** A piece of text without its emphasis and quotes, for looking up words an agent copied. */
-export const asWords = (s: string): string => oneLine(s).replace(/[*`_"“”]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+export const asWords = (s: string): string => oneLine(unescaped(s)).replace(/[*`_"“”]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 
 /** The sentences of `text` that these words stand in, whole, wherever the words start and end; null when they aren't in it. */
 export function sentencesWith(text: string, said: string): string | null {
@@ -219,14 +226,46 @@ function trimmed(plan: string, parts: readonly Lines[]): Lines[] {
   });
 }
 
-/** Every line that names exactly this step, also with the name broken over two lines, and the heading it stands under. */
+/** The numbers the plan gives this step where it speaks of it: `3. Code: Enrich`, `### Node 3: Enrich`, a row's first cell. */
+export function numbersOf(plan: string, step: string, names: Iterable<string>): number[] {
+  const steps = known(step, names);
+  const lines = linesOf(plan);
+  const found = everyBlock(parsed(plan, steps)).filter((b) => b.kind !== "root" && ownStep(b, steps) === fold(step)).flatMap((b) => [
+    b.kind === "item" ? /^\s*(\d+)[.)]\s/.exec(lines[b.from]!)?.[1] : undefined,
+    b.kind === "row" ? /^(?:(?:step|node)\s+)?#?(\d+)[.)]?$/.exec(bare(b.cells?.[0] ?? ""))?.[1] : NUMBER.exec(unmarked(b.text))?.[1],
+  ]);
+  return [...new Set(found.filter((n) => n !== undefined).map(Number))].sort((a, b) => a - b);
+}
+
+const AND = "(?:\\s*(?:,|&|/|-|\\band\\b|\\bor\\b|\\bto\\b|\\bthrough\\b))+\\s*";
+/** "node 3", "step #3", "steps 1, 3 and 5", "nodes 2-4". */
+const BY_NUMBER = new RegExp(`(?<![\\p{L}\\p{N}])(?:nodes?|steps?)[\\s-]*(?:(?:no\\.?|number)\\s*)?#?(\\d{1,4}(?:${AND}(?:(?:nodes?|steps?)\\s*)?#?\\d{1,4})*)`, "gu");
+function numbersIn(text: string): (n: number) => boolean {
+  const spans = [...text.matchAll(BY_NUMBER)].flatMap((m) => {
+    const all = [...m[1]!.matchAll(/\d+/g)];
+    return all.map((x, i) => {
+      const from = Number(x[0]);
+      const next = all[i + 1];
+      const to = next && /^(?:[^,&/]*(?:-|\bto\b|\bthrough\b))[^,&/]*$/.test(m[1]!.slice(x.index + x[0].length, next.index)) ? Number(next[0]) : from;
+      return [from, Math.max(from, to)] as const;
+    });
+  });
+  return (n) => spans.some(([from, to]) => from <= n && n <= to);
+}
+
+/** Every line that names exactly this step, by its name or by its number, also with either broken over two lines, and the heading it stands under. */
 export function namesStep(plan: string, step: string, names: Iterable<string>): { line: number; under?: string }[] {
   const steps = known(step, names);
-  const own = fold(step);
+  const own = unmarked(step);
   const whole = (name: string) => new RegExp(`(?<![\\p{L}\\p{N}_])${escaped(name)}(?![\\p{L}\\p{N}_]|\\.\\d)`, "gu");
-  const longer = steps.filter((x) => x !== own && x.includes(own)).map(whole);
-  // `Find` isn't named by "Find buyers", so the longer names are taken out first.
-  const named = (text: string) => whole(own).test(longer.reduce((t, x) => t.replace(x, "\u0000"), fold(text)));
+  const longer = steps.map(unmarked).filter((x) => x !== own && x.includes(own)).map(whole);
+  const numbers = numbersOf(plan, step, steps);
+  const named = (raw: string) => {
+    const text = unmarked(raw);
+    const has = numbersIn(text);
+    // `Find` isn't named by "Find buyers", so the longer names are taken out first.
+    return numbers.some(has) || (own !== "" && whole(own).test(longer.reduce((t, x) => t.replace(x, "\u0000"), text)));
+  };
   const lines = linesOf(plan);
   const headings = everyBlock(parsed(plan, steps)).filter((b) => b.kind === "heading");
   return lines.flatMap((l, line) => {

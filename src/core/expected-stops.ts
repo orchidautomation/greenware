@@ -1,11 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { asWords, type Lines, linesOf, namesStep, quotedOf, sectionOf, sentencesWith } from "./plan-steps.ts";
+import { asWords, type Lines, linesOf, namesStep, numbersOf, quotedOf, sectionOf, sentencesWith } from "./plan-steps.ts";
 import { playDir, type PlayRef, refString } from "./play.ts";
 import { oneLine } from "./reasons.ts";
 import type { Contract, Verification } from "./schemas.ts";
 import type { Factory } from "./factory.ts";
-import { HIDDEN, masked, maskedLines } from "./secrets.ts";
+import { planTexts } from "./plan-text.ts";
+import { HIDDEN, masked } from "./secrets.ts";
 
 /**
  * A test Verify says was meant to stop (ORCHID-796): a step fed a failed lookup, say, that must end the run. Verify
@@ -148,20 +149,26 @@ export function expectedStopLines(report: Pick<Verification, "expectedStops">, f
 
 /** The most lines of the plan the popup and the board show; `gw show` shows any number. */
 export const MOST_PLAN_LINES = 40;
+/** Deeper than any plan nests. More would push a line's words off the screen, or onto a line of their own. */
+const MOST_INDENT = 24;
+
+/** One line of what `stopReview` shows. `lead`: so many of its first characters are its number and its indentation, which a view keeps as they are. */
+export interface StopLine { text: string; lead?: number }
 
 /**
  * The text those questions are answered from: each whole section Verify quotes from, word for word with its line numbers
- * and ">" at the quoted lines, then every other line of the plan that names the step. Over `most` lines, only how many
- * there are and what shows them: never a part of them.
+ * and ">" at the quoted lines, the contract's checks of the step, then every other line of the plan that names the step
+ * or its number. Over `most` lines, only how many there are and what shows them: never a part of them. Last, how many
+ * lines are none of these: gw can't find every line that turns the quoted one round, so it says what it left out.
  */
-export function stopReview(report: Pick<Verification, "expectedStops">, from: Approved, most: number): string[] {
+export function stopReview(report: Pick<Verification, "expectedStops">, from: Approved, most: number): StopLine[] {
   const { plan, contract, names, play } = from;
-  const steps = new Map<string, { name: string; marks: Set<number>; checks: Set<string> }>();
+  const steps = new Map<string, { name: string; checks: Set<string> }>();
   const shown = new Map<number, boolean>();
   for (const x of report.expectedStops ?? []) {
     const name = names.get(x.nodeId) ?? x.nodeId;
     const at = placesOf(x, from);
-    const step = steps.get(x.nodeId) ?? { name, marks: new Set<number>(), checks: new Set<string>() };
+    const step = steps.get(x.nodeId) ?? { name, checks: new Set<string>() };
     steps.set(x.nodeId, step);
     for (const id of at.checks) step.checks.add(id);
     for (const { from: a, to: b } of at.plan) {
@@ -169,24 +176,43 @@ export function stopReview(report: Pick<Verification, "expectedStops">, from: Ap
       for (let n = a; n <= b; n++) shown.set(n, true);
     }
   }
-  const out: string[] = [];
-  const lines = maskedLines(linesOf(plan));
-  const numbers = [...shown.keys()].filter((n) => lines[n]!.trim()).sort((a, b) => a - b);
+  if (!steps.size) return [];
+  const file = `plays/${play.client}/${play.id}/plan.md`;
+  const out: StopLine[] = [];
+  const lines = planTexts(linesOf(plan));
+  const written = lines.flatMap((l, n) => (l.text.trim() ? [n] : []));
+  const numbers = written.filter((n) => shown.has(n));
   if (numbers.length > most) {
-    out.push(`Before you approve, read the plan about ${steps.size === 1 ? "this stop" : "these stops"} in gw show ${refString(play)}: ${numbers.length} lines, too many to show here`);
+    out.push({ text: `Before you approve, read the plan about ${steps.size === 1 ? "this stop" : "these stops"} in gw show ${refString(play)}: ${numbers.length} lines, too many to show here` });
   } else if (numbers.length) {
-    out.push(`The approved plan there, whole (plan.md, ">" is what Verify quotes):`);
-    for (const n of numbers) out.push(`${shown.get(n) ? ">" : " "} ${n + 1} | ${lines[n]!.trimEnd()}`);
-  }
-  for (const { name, checks } of steps.values()) {
-    if (checks.size) {
-      out.push(`The approved contract's checks of ${inQuotes(name)} (">" is what Verify quotes):`);
-      const own = checksOf(contract, name);
-      const said = maskedLines(own.map((a) => oneLine(a.statement)));
-      out.push(...own.map((a, i) => `${checks.has(a.id) ? ">" : " "} ${a.id} | ${said[i]}`));
+    out.push({ text: `The approved plan there, whole (plan.md, ">" is what Verify quotes):` });
+    const width = String(numbers.at(-1)! + 1).length;
+    for (const n of numbers) {
+      const { text, hidden } = lines[n]!;
+      const lead = `${shown.get(n) ? ">" : " "} ${String(n + 1).padStart(width)} | ${" ".repeat(Math.min(text.search(/\S/), MOST_INDENT))}`;
+      out.push({ text: `${lead}${text.trim()}${hidden ? ` [${HIDDEN} is what looks like a secret: read line ${n + 1} of plan.md]` : ""}`, lead: lead.length });
     }
-    const rest = namesStep(plan, name, names.values()).filter((x) => !shown.has(x.line));
-    if (rest.length) out.push(`The plan also names ${inQuotes(name)} on ${and(rest.map(({ line, under }) => `line ${line + 1}${under ? ` (${maskedLines([under])[0]})` : ""}`))}.`);
   }
+  const named = new Set<number>();
+  for (const { name, checks } of steps.values()) {
+    const own = checksOf(contract, name);
+    if (own.length) {
+      out.push({ text: `The approved contract's checks of ${inQuotes(name)}${checks.size ? ' (">" is what Verify quotes)' : ""}:` });
+      const said = planTexts(own.map((a) => oneLine(a.statement)));
+      out.push(...own.map((a, i) => ({ text: `${checks.has(a.id) ? ">" : " "} ${a.id} | ${said[i]!.text}${said[i]!.hidden ? ` [${HIDDEN} is what looks like a secret: read ${a.id} in contract.json]` : ""}` })));
+    }
+    const all = namesStep(plan, name, names.values());
+    for (const { line } of all) named.add(line);
+    const rest = all.filter((x) => !shown.has(x.line));
+    const by = numbersOf(plan, name, names.values());
+    const where = ({ line, under }: (typeof rest)[number]) => {
+      const heading = under === undefined ? undefined : planTexts([under])[0]!;
+      return `line ${line + 1}${heading && !heading.hidden ? ` (${heading.text})` : ""}`;
+    };
+    if (rest.length) out.push({ text: `The plan also names ${inQuotes(name)}${by.length ? ` or its number (${and(by.map(String))})` : ""} on ${and(rest.map(where))}.` });
+  }
+  const others = written.filter((n) => !shown.has(n) && !named.has(n)).length;
+  const these = steps.size === 1 ? "this step" : "these steps";
+  if (written.length) out.push({ text: `${others === 0 ? "No other line of plan.md is left" : others === 1 ? `1 other line of plan.md isn't shown here and doesn't name ${these}; a rule for every step may stand there` : `${others} other lines of plan.md aren't shown here and don't name ${these}; a rule for every step may stand there`}. The whole plan: ${file}` });
   return out;
 }

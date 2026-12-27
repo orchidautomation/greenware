@@ -69,6 +69,8 @@ import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 export interface ReviewLine {
   text: string;
   tone?: "heading" | "dim" | "good" | "bad" | "warn";
+  /** So many of its first characters are a line number and an indentation: a view keeps them as they are, and starts what it wraps under them. */
+  lead?: number;
 }
 
 const MAX_EVIDENCE = 160;
@@ -90,7 +92,10 @@ export function plainText(text: string): string {
   return text.split(/\r\n|\n/).map((l) => visible(l.replace(/^\t+/, (tabs) => "  ".repeat(tabs.length)))).join("\n");
 }
 
-const plainLines = (lines: ReviewLine[]): ReviewLine[] => lines.map((l) => ({ ...l, text: plainLine(l.text) }));
+/** How far `wrapReflow` sets what it wraps of such a line, so it stands under the line's own words. */
+export const underLead = (l: ReviewLine): number | undefined => (l.lead ? l.lead - /^ */.exec(l.text)![0].length : undefined);
+
+const plainLines = (lines: ReviewLine[]): ReviewLine[] => lines.map((l) => ({ ...l, text: `${visible(l.text.slice(0, l.lead ?? 0))}${plainLine(l.text.slice(l.lead ?? 0))}` }));
 
 /** The longest to-do Gate A shows whole. A condition at its end is what the person has to see, so a longer one says where the rest is. */
 const MAX_TODO = 1000;
@@ -512,7 +517,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
   const opening = confirmedOpening(f, play).length;
   const confirmed = confirmedLines(f, play).map((text, i): ReviewLine => ({ text, tone: i ? (i < opening ? "warn" : undefined) : report.confirmed?.by.records.length ? "heading" : "warn" }));
   // Straight after the questions it answers. Its warnings are the questions, so no line of it counts as one more.
-  const asked = stopTexts(f, play, planLines).map((text): ReviewLine => ({ text }));
+  const asked = stopTexts(f, play, planLines);
   // Approved at Gate A by an older gw: Gate B refuses it, so that is said before what was built (gw show has each check).
   const listed = listedAfterGateA(f, play);
   const replan: ReviewLine[] = listed ? [{ text: `Can't be published as planned: the plan compares with a list. To plan it again: ${listed.command}`, tone: "bad" }] : [];

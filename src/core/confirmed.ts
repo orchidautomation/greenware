@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { withoutCostCaps } from "./credits.ts";
 import type { Factory } from "./factory.ts";
-import { type Approved, approvedOf, expectedStopLines, stopReview } from "./expected-stops.ts";
+import { type Approved, approvedOf, expectedStopLines, type StopLine, stopReview } from "./expected-stops.ts";
 import { failedBefore } from "./failed-checks.ts";
 import { readJson, sha256, writeAtomic } from "./fsutil.ts";
 import { goLiveView } from "./golive.ts";
@@ -43,7 +43,7 @@ export interface Confirmed {
   stopped?: NonNullable<Verification["stopped"]>;
   /** Test runs on this draft that Greenware couldn't read. */
   runsUnread: number;
-  /** Unproven checks that failed in an earlier test (failed-checks.ts). */
+  /** Checks that failed in an earlier test and that no real record has proven since, whatever else they rest on now (failed-checks.ts). */
   failedBefore?: string[];
   /** Failed step tests that Verify says were meant to fail, for the person to check. */
   stopsToCheck?: number;
@@ -97,7 +97,7 @@ export function confirmedChecks(f: Factory, ref: PlayRef): Confirmed | null {
     const by: Confirmed["by"] = { records: [], file: [], copied: [], assumed: [], made_events: [], graph: [], step_test: [], unread: [], failed: [], unverified: [] };
     for (const v of verdicts) by[proofOf(v, contract?.assertions.find((a) => a.id === v.id), { made, origins, clay: f.config.clay, report })].push(v.id);
     const open = verdicts.find((v) => v.status === "failed") ?? verdicts.find((v) => v.status === "unverified");
-    const before = "attempts" in ref ? failedBefore(f, ref as PlayState).filter((id) => by.unverified.includes(id)) : [];
+    const before = "attempts" in ref ? failedBefore(f, ref as PlayState).filter((id) => !by.failed.includes(id)) : [];
     return {
       total: verdicts.length,
       by,
@@ -225,7 +225,7 @@ export function confirmedOpening(f: Factory, play: PlayState, opts: { published?
 
 /** What failed earlier and is only unproven now. "Not confirmed" alone would read as never tested. */
 const failedBeforeLine = ({ failedBefore: ids }: Confirmed): string | null =>
-  ids ? `${ids.join(", ")} failed in an earlier test, and no test has shown ${ids.length === 1 ? "it" : "them"} working since.` : null;
+  ids ? `${ids.join(", ")} failed in an earlier test, and no test on real records has shown ${ids.length === 1 ? "it" : "them"} working since.` : null;
 
 /** Why no test took a real record through this draft, or that Greenware couldn't tell; null when one did, or when a test was allowed. */
 function untestedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
@@ -249,7 +249,7 @@ export function confirmedInShort(c: Confirmed): string[] {
     ...(s ? [failed(s.failed ?? s.rows, s.of, s.kind ? "test row" : "real record", (s.passedLater ?? 0) + (s.morePassedLater ?? 0))] : []),
     ...(s?.others ? [failed(s.others.rows, s.others.of, "other test row", s.others.passedLater)] : []),
     ...(c.runsUnread ? [`${c.runsUnread} test run${c.runsUnread === 1 ? "" : "s"} couldn't be read`] : []),
-    ...(c.failedBefore ? [`${checks(c.failedBefore.length)} failed in an earlier test and ${c.failedBefore.length === 1 ? "isn't" : "aren't"} proven since`] : []),
+    ...(c.failedBefore ? [`${checks(c.failedBefore.length)} failed in an earlier test and ${c.failedBefore.length === 1 ? "isn't" : "aren't"} proven on real records since`] : []),
     ...(c.stopsToCheck ? [`${c.stopsToCheck} failed step test${c.stopsToCheck === 1 ? "" : "s"} to check: does the plan ask for ${c.stopsToCheck === 1 ? "it" : "them"}?`] : []),
     ...weak("step_test", c.by.step_test.length === 1 ? "confirmed only by a step test" : "confirmed only by step tests"),
     ...weak("file", "passed only on a file nobody vouched for"),
@@ -287,7 +287,7 @@ function stopsToCheck(f: Factory, play: PlayState, opts: { published?: boolean }
 }
 
 /** The plan's text those stops are checked against, if it is at most `most` lines (stopReview). */
-export function stopTexts(f: Factory, play: PlayState, most: number): string[] {
+export function stopTexts(f: Factory, play: PlayState, most: number): StopLine[] {
   const stops = confirmedChecks(f, play) ? declaredStops(f, play) : null;
   return stops ? stopReview(stops.report, stops.from, most) : [];
 }

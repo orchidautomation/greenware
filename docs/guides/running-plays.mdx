@@ -1232,18 +1232,24 @@ and Greenware can't judge that itself. The error it stopped with: "ValueError: t
 Verify quotes plan.md line 63: gw show acme/la-01 has the whole section.
 
 The approved plan there, whole (plan.md, ">" is what Verify quotes):
-1 | # Plan
-60 | ## Build steps
-61 | 1. Trigger: `Closed-won accounts`.
-62 | 2. Tool: `Find account`. Looks the account up by domain.
-> 63 | A failed lookup stops the run here, with the reason.
-64 | 3. Code: `Score fit`. Adds up the points.
-The plan also names "Find account" on line 34 (Graph) and line 57 (Risks).
+   1 | # Plan
+  60 | ## Build steps
+  61 | 1. Trigger: `Closed-won accounts`.
+  62 | 2. Tool: `Find account`. Looks the account up by domain.
+> 63 |    A failed lookup stops the run here, with the reason.
+  64 | 3. Code: `Score fit`. Adds up the points.
+The approved contract's checks of "Find account":
+  A4 | An account that can't be found stops the run
+The plan also names "Find account" or its number (2) on line 34 (Graph) and line 57 (Risks).
+41 other lines of plan.md aren't shown here and don't name this step; a rule for every step may stand there. The
+whole plan: plays/acme/la-01/plan.md
 ```
 
-You see the plan's whole section, from its heading to the next one of the same or a higher level, word for word, with the headings above it and the text that opens them. Below it stands every other line of the plan that names the step, so you can look up a later change of mind. `gw show` prints the section however long it is. Over 40 lines, the gates popup and the board say how many there are and send you to `gw show` before you approve.
+You see the plan's whole section, from its heading to the next one of the same or a higher level, word for word, with the headings above it and the text that opens them. Below it stand the contract's checks of the step, and every other line of the plan that names the step or its number ("node 2", "steps 1-3"), so you can look up a later change of mind. The last line says how many lines of the plan are none of these. Greenware can't find every line that takes the quoted one back: a rule for every step, or one that speaks of the step in other words, may stand there, so open the file when you aren't sure. `gw show` prints the section however long it is. Over 40 lines, the gates popup and the board say how many there are and send you to `gw show` before you approve.
 
 Read the section and the error side by side. If the plan asks for no such stop, or the error is something else, such as a crash in the step's code, the step has a fault: send it back with `gw reject <client>/<play> --gate B --to build --comment '<what is wrong>'`. The values of a link's query, a login before a host, and tokens in headers are left out of the error (`…`), and an error that still holds what looks like a secret isn't shown at all. The line then prints the command that shows the run.
+
+In the plan's text, only what looks like a secret by itself is left out: a known kind of key, or a longer run that mixes letters with digits. A plain word always stays, so a password that is one plain word stays too. The line then says so and names its place: `[… is what looks like a secret: read line 63 of plan.md]`.
 
 Such a stop doesn't count against the step. It never stands in for a test in which the step works, and a failure Verify didn't declare still counts.
 
