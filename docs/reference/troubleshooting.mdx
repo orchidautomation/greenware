@@ -427,9 +427,9 @@ prereqs.json: audience "[GREENWARE] Fit" compares email with a list under NotEqu
 An audience meant to leave several people out may leave out none of them. The message shows the conditions to write instead. Several addresses or domains in one text (`"stop@globex.example, never@initech.example"`) are a list too, and the message then says `(several values in one text)`. A name with a comma, such as `Globex, Inc.`, is one value.
 
 - **At Plan,** the next attempt gets the message and corrects the plan. The message is saved with the play, so it says `<value 1>` in place of each value.
-- **At Gate A,** the message ends with the command that plans it again: `gw reject <client>/<play> --gate A --to plan --comment "write one condition per value, or use ContainAny"`.
-- **At Gate B,** for a plan an older `gw` approved: the approval is refused, because Publish would stop. `gw show` leads with `gw reject <client>/<play> --gate B --to plan --comment "…"`.
-- **At Build, Verify, Audit or Publish,** for such a plan: the stage stops with `gw reopen <client>/<play> --gate A --comment "…"`, which is also the play's next step. `gw retry` would stop again in the same place. A play whose publish was already sent to Clay finishes.
+- **At Gate A,** the message ends with the command that plans it again: `gw reject <client>/<play> --gate A --to plan --comment 'write one condition per value, or use ContainAny'`.
+- **At Gate B,** for a plan an older `gw` approved: the approval is refused, because Publish would stop. `gw show` leads with `gw reject <client>/<play> --gate B --to plan --comment '…'`.
+- **At Build, Verify, Audit or Publish,** for such a plan: the stage stops with `gw reopen <client>/<play> --gate A --comment '…'`, which is also the play's next step. `gw retry` would stop again in the same place. A play whose publish was already sent to Clay finishes.
 
 Before you send a play back from Gate B or later, know what it costs: the play is planned, built and verified again, and the tests are run and paid for again. `gw recheck` lists every play in flight that this stops.
 
@@ -1873,7 +1873,7 @@ One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl
 
 - Restore the file from your factory's git history: `git log -- <file>`, then `git checkout <commit> -- <file>`.
 - "… only its idea was saved": `gw idea` was stopped before the play was written, so git has nothing to restore. Run `gw idea <client>` with the same words, which are in the play's `idea.md`. It finishes that play and doesn't start a second one.
-- The play's `prereqs.json` is cut short: the message ends with the command that has Plan write it again, for example `gw reject acme/news-lookalikes-01 --gate A --to plan --comment "write the damaged file again"`.
+- The play's `prereqs.json` is cut short: the message ends with the command that has Plan write it again, for example `gw reject acme/news-lookalikes-01 --gate A --to plan --comment 'write the damaged file again'`.
 - A client's `resources.json` is cut short: only git can bring it back. It is the list of what gw made in the client's Clay workspace, so gw changes and cleans up nothing there until it reads again. Don't delete it: gw would then take what it made for someone else's.
 - For a merge conflict in a `.jsonl` file, keep the lines from both sides and delete the `<<<<<<<`, `=======` and `>>>>>>>` lines.
 - A folder is where the file should be: look in it first. `git checkout` puts the file back and deletes the folder with everything in it, so copy out what you want to keep.
@@ -2461,7 +2461,7 @@ next: … → gw reopen acme/news-lookalikes-01 --gate A --comment "approve agai
 
 The file was damaged after it was written (a disk error, a bad merge, a hand edit), so the engine ignores it and Gate A no longer counts. The best way back is git, because the file also holds what you recorded with `gw todo done`: `git checkout <commit> -- plays/<client>/<play>/setup.json`, then `gw retry <client>/<play>`.
 
-Without a copy, run the command `next:` shows and approve Gate A again. gw finds the fields and audiences it already made, creates nothing twice, and writes the file again. Then record your to-dos again. At Gate B the command is `gw reject <client>/<play> --gate B --to plan --comment "…"`, and the play is approved at Gate A, built and checked again.
+Without a copy, run the command `next:` shows and approve Gate A again. gw finds the fields and audiences it already made, creates nothing twice, and writes the file again. Then record your to-dos again. At Gate B the command is `gw reject <client>/<play> --gate B --to plan --comment '…'`, and the play is approved at Gate A, built and checked again.
 
 "`…/setup.json isn't valid JSON, so gw can't tell whether <client>/<play> uses this audience too`" is about another play of the same client: approving would change a saved audience's filter, and that play may run on it. Nothing was approved. Restore that play's file from git, then approve again.
 

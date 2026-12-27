@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -38,14 +38,14 @@ async function answeredPlay(runner: Runner) {
 }
 
 test("a throw while leaving Plan for Gate A (a setup record Gate A can't read) blocks the play with retry as the next step", async () => {
-  // Plan ends with an unreadable setup.json, so moveOn's loadSetup throws on the way to Gate A. (A contract
+  // Plan ends with a folder in setup.json's place, so moveOn's loadSetup throws on the way to Gate A. (A contract
   // Gate A can't read no longer gets this far: Plan's own check (ORCHID 564) and the shared-artifact check (ORCHID 568)
   // refuse it as a flawed attempt. An unreadable approval counts as not approved (ORCHID-756, typed-words.test.ts).
-  // setup.json is an engine record outside that check, read as Gate A opens.)
+  // setup.json is an engine record outside that check, read as Gate A opens. One cut short counts as none (ORCHID-795, below).)
   const runner = new FaultyRunner(async (ctx, ran) => {
     const r = await ran();
     if (ctx.stage === "plan") {
-      writeFileSync(join(ctx.dir, "setup.json"), "{ not json");
+      mkdirSync(join(ctx.dir, "setup.json"));
     }
     return r;
   });
@@ -53,7 +53,7 @@ test("a throw while leaving Plan for Gate A (a setup record Gate A can't read) b
   const play = await advance(t.f, ref, { runner });
   expect(play.status).toBe("blocked");
   expect(play.statusMessage).toContain("stopped on an engine error");
-  expect(play.statusMessage).toContain("JSON");
+  expect(play.statusMessage).toContain("setup.json is a folder where a file should be");
   expect(play.statusMessage).toContain(`gw retry ${ref.client}/${ref.id}`);
   expect(play.statusMessage).not.toContain("\n");
   expect(play.attempts.every((a) => a.endedAt)).toBe(true);
@@ -61,8 +61,18 @@ test("a throw while leaving Plan for Gate A (a setup record Gate A can't read) b
   // The stack is kept for gw logs, not shown in the status.
   expect(readEvents(t.f, ref).some((e) => e.type === "note" && typeof e.data.stack === "string")).toBe(true);
   // A person removes the bad record; retry takes the blocked play on.
-  rmSync(join(playDir(t.f, ref), "setup.json"), { force: true });
+  rmSync(join(playDir(t.f, ref), "setup.json"), { recursive: true, force: true });
   expect(resetForRetry(t.f, ref).status).not.toBe("blocked");
+});
+
+test("a setup record cut short before Gate A doesn't stop the play there: approving writes it again", async () => {
+  const runner = new FaultyRunner(async (ctx, ran) => {
+    const r = await ran();
+    if (ctx.stage === "plan") writeFileSync(join(ctx.dir, "setup.json"), "{ not json");
+    return r;
+  });
+  const ref = await answeredPlay(runner);
+  expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_a", status: "gate" });
 });
 
 test("a runner that throws mid-stage closes that attempt blocked with the error, and the play is blocked", async () => {
