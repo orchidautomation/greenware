@@ -353,7 +353,7 @@ async function refusedOnBoard(words: string, needsRuling?: string, shown = words
   await advance(t.f, ref, { runner });
   if (needsRuling) writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), needsRuling);
   if (aside) savePlay(t.f, { ...loadPlay(t.f, ref), planAsks: { wrote: [], aside } });
-  const { s, press, until, readOn } = await liveBoard();
+  const { s, press, until, readOn } = await liveBoard(180, 24);
   const say = async (text: string) => {
     await s.mockInput.typeText(text);
     s.mockInput.pressEnter();
@@ -443,7 +443,7 @@ test("two rulings typed one after the other on the board both reach the signed a
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner });
   writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), "1. Keep the 25 cap per seed? Recommended: yes.\n2. Mail EU contacts? Recommended: no.\n3. Post to Slack? Recommended: yes.\n");
-  const { s, press, until, readOn } = await liveBoard();
+  const { s, press, until, readOn } = await liveBoard(180, 24);
   const say = async (text: string) => {
     await s.mockInput.typeText(text);
     s.mockInput.pressEnter();
