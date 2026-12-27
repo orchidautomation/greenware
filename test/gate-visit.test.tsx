@@ -460,10 +460,10 @@ describe("what a person allowed before the play went back to Plan by itself", ()
   test("is on the list in every view, and a bare approval never gives it again without a word", async () => {
     await keptOver();
     const line = `Kept from your earlier approval: no gold data (your reason: ${REASON}); the table use source:t_demo123`;
-    expect(gateReviewLines(t.f, now(), "A").map((l) => l.text)).toContain(line);
+    expect(gateReviewLines(t.f, now(), "A").map((l) => l.text.trim())).toContain(line);
     expect(refusal(() => approve())).toContain(line);
     savePlay(t.f, { ...now(), replanned: { ...now().replanned!, unseen: false } });
-    expect(gateReviewLines(t.f, now(), "A").map((l) => l.text)).toContain(line);
+    expect(gateReviewLines(t.f, now(), "A").map((l) => l.text.trim())).toContain(line);
     process.env.GW_SCENARIO = "table-handoff"; // the twin has that table there
     approveShown(t.f, REF);
     expect(loadApproval(t.f, REF, "A")).toMatchObject({ waiveGold: REASON, tableConsent: { uses: ["source:t_demo123"] } });
@@ -510,11 +510,12 @@ test("a new plan says what its risks are, or that it has none; one that says nei
 
 test("Gate A says whether the plan names no risk or doesn't say, and a plan that doesn't say can still be approved", async () => {
   t = await factoryAtGateA();
-  const top = (at = 0) => gateReviewLines(t.f, now(), "A").map((l) => l.text)[at]!;
-  // Under the workspace: it is no warning. A plan that names a risk or doesn't say starts with that.
-  expect(top(1)).toBe("The plan names no risk that Build stops, or that nothing is sent or found.");
+  const line = (says: string) => gateReviewLines(t.f, now(), "A").find((l) => l.text.trim().startsWith(says));
+  // It is no warning that a plan names none. That it doesn't say is one.
+  expect(line("The plan names no risk that Build stops, or that nothing is sent or found.")).toMatchObject({ tone: undefined });
   edit("prereqs.json", ({ risks: _, ...p }) => p);
-  expect(top()).toBe(`This plan doesn't say whether Build may stop, or whether nothing may be sent or found. Read "## Risks" in plan.md before you approve.`);
+  expect(line("The plan names no risk")).toBeUndefined();
+  expect(line("This plan doesn't say")).toEqual({ tone: "warn", text: `  This plan doesn't say whether Build may stop, or whether nothing may be sent or found. Read "## Risks" in plan.md before you approve` });
   approveShown(t.f, REF);
   expect(loadApproval(t.f, REF, "A")?.decision).toBe("approved");
 });

@@ -45,12 +45,12 @@ test("taking the defaults goes on without a second round; Gate A lists every ass
   expect(clarifyRuns(ref)).toBe(1);
   expect(assumedAnswers(loadQuestions(t.f, ref)).map((x) => x.id)).toEqual(["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10"]);
   expect(play.statusMessage).toContain("10 assumed answers to check (gw show acme/many-01)");
-  // The live view counts them and says how to change one; the full list is in gw show and the gates popup.
+  // The live view lists what approving keeps, as every view of the gate does.
   // It wraps long lines to the pane: compare its text with the wrapping undone.
-  const view = renderPlay(t.f, play, { color: false, width: 100, height: 60 }).replace(/\n +/g, " ");
-  expect(view).toContain("10 assumed answers (");
+  const view = renderPlay(t.f, play, { color: false, width: 100, height: 90 }).replace(/\n +/g, " ");
+  expect(view).toContain("Approving keeps these 10 answers, which you didn't type:");
   expect(view).toContain('change one: gw reject acme/many-01 --gate A --to research --comment "Qn: <your answer>"');
-  expect(view).not.toContain("Q9 [P2] Should company names");
+  expect(view).toContain("Q9 Should company names in the output be normalized? Use Clay's normalized company name (the default)");
   expect(() => answerQuestion(t.f, ref, "Q9", "Keep the CRM name")).toThrow('Q9 is already assumed. To change it: gw reject acme/many-01 --gate A --to research --comment "Q9: Keep the CRM name"');
 });
 
@@ -67,8 +67,8 @@ test("the gates popup shows the assumed answers at Gate A", async () => {
     console.log = log;
   }
   const out = printed.join("\n");
-  expect(out).toContain("Assumed answers (defaults and the agent's own answers)");
-  expect(out).toContain("  Q4 [P0] Who reviews each account before anyone contacts it? assumed: The account owner (default)");
+  expect(out).toContain("Approving keeps these 10 answers, which you didn't type:");
+  expect(out).toContain("Q4 Who reviews each account before anyone contacts it? The account owner (the default)");
   expect(out).toContain('change one: gw reject acme/many-01 --gate A --to research');
   expect(loadPlay(t.f, ref).status).toBe("gate");
 });

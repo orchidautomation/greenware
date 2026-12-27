@@ -58,7 +58,11 @@ async function atGateB(external: object[], id = "p"): Promise<PlayRef> {
   return ref;
 }
 const approveB = (ref: PlayRef, ackTodos?: string[]) => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true, ackTodos });
-const shown = (ref: PlayRef) => gateReviewLines(t.f, loadPlay(t.f, ref), "B").map((l) => l.text);
+/** Gate B's lines from the first about what waits for a person, as deep as they are under it. */
+const shown = (ref: PlayRef) => {
+  const all = gateReviewLines(t.f, loadPlay(t.f, ref), "B").map((l) => l.text.slice(2));
+  return all.slice(all.findIndex((l) => l.startsWith("Still needs you")));
+};
 const file = (ref: PlayRef, name: string) => readFileSync(join(playDir(t.f, ref), name), "utf8");
 
 const slack = { key: "slack.connect", what: "Connect Slack in Clay", neededBy: "launch" };
@@ -67,7 +71,7 @@ const SETUP = { appliedAt: "2026-12-01T00:00:00.000Z", fields: {}, audiences: {}
 const org = { key: "salesforce.org", what: "Confirm the connected Salesforce org is Acme's production one", neededBy: "launch" };
 const channel = { key: "slack.channel", what: "Create the #ae-lookalikes Slack channel", neededBy: "launch" };
 
-test("Gate B leads with every open to-do, each with what fails without it and its command; the ones the live play needs hold the publish", async () => {
+test("Gate B lists every open to-do together, each with what fails without it and its command; the ones the live play needs hold the publish", async () => {
   t = tempFactory();
   const ref = await atGateB([channel, slack, list, org]);
   const lines = shown(ref);

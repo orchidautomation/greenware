@@ -39,7 +39,7 @@ async function atGateA(costLines = ""): Promise<{ ref: PlayRef; dir: string }> {
   return { ref, dir };
 }
 
-const reviewOf = (ref: PlayRef) => gateReviewLines(t.f, loadPlay(t.f, ref), "A");
+const reviewOf = (ref: PlayRef) => gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => ({ ...l, text: l.text.trim() }));
 
 test("a plan with a News signal: Gate A shows one line saying its price is unknown until the signal is created", async () => {
   const { ref } = await atGateA("Signal: News — price per result unknown until the signal is created");
@@ -55,8 +55,8 @@ test("a plan with a News signal: Gate A shows one line saying its price is unkno
   expect(text).toContain("caps the play's workflow test runs");
   expect(text).toContain("paused");
   // No second figure for the signal: the one cost line is the plan's per-run estimate, unchanged.
-  const cost = lines.filter((l) => l.text.startsWith("cost:"));
-  expect(cost.map((l) => l.text)).toEqual(["cost: ~40/run · 1300/month planned, a guess: nothing is refused on it"]);
+  const cost = lines.filter((l) => /\bcredits a run\b/.test(l.text));
+  expect(cost.map((l) => l.text)).toEqual(["About 40 credits a run and 1,300 a month, by the plan. An estimate: Greenware won't stop the play if it costs more"]);
   expect(lines.some((l) => /\b(?:6|12) credits?\b/.test(l.text))).toBe(false);
 });
 

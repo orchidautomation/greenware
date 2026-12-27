@@ -297,7 +297,7 @@ test("a says so when another play has an unreadable file, and still opens on thi
   const frame = await pressA(() => (unreadable(file("p-02", "plan.md")), newPlan()));
   expect(frame).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor");
   expect(frame).toContain("Type approve to confirm");
-  expect(frame).toContain("cost: ~777/run");
+  expect(frame).toContain("About 777 credits a run");
 });
 
 test("the same when the unreadable file is another play's questions, which the board reads before the panel", async () => {
@@ -307,7 +307,7 @@ test("the same when the unreadable file is another play's questions, which the b
   );
   expect(frame).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor");
   expect(frame).toContain("Type approve to confirm");
-  expect(frame).toContain("cost: ~777/run");
+  expect(frame).toContain("About 777 credits a run");
 });
 
 test("another play's unreadable file hides no change of this one: its new state shows, and a stopped play asks for no approval", async () => {
@@ -336,7 +336,7 @@ test("while another play has an unreadable file, the board goes on showing chang
   unreadable(file("p-02", "plan.md"));
   expect(await frameNow()).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor");
   newPlan();
-  expect(await frameNow()).toContain("cost: ~777/run");
+  expect(await frameNow()).toContain("About 777 credits a run");
   savePlay(t.f, { ...loadPlay(t.f, P), status: "stopped", statusMessage: "Stopped elsewhere" });
   const frame = await frameNow();
   expect(frame).toContain("Stopped elsewhere");
@@ -435,7 +435,7 @@ test("whenever the plan is rewritten while a opens the prompt, nobody approves a
           await frameNow();
           const approved = loadPlay(t.f, P).stage !== "gate_a";
           // The review and the prompt's own summary both name the cost on disk, or nothing was approved.
-          if (approved) expect([nth, damaged, frame.includes("777"), /~(?!777)\d+\/run/.test(frame)]).toEqual([nth, damaged, rewritten, !rewritten]);
+          if (approved) expect([nth, damaged, frame.includes("777"), /About (?!777)[\d,]+ credits a run/.test(frame)]).toEqual([nth, damaged, rewritten, !rewritten]);
           if (!rewritten) expect(approved).toBe(true);
         } else {
           seen.again++;
@@ -468,7 +468,7 @@ test("a file of this play that can't be read never leads to an approval; once it
   await Bun.sleep(100);
   for (let i = 0; i < 3; i++) await s.renderOnce();
   expect(s.captureCharFrame()).toContain("Type approve to confirm");
-  expect(s.captureCharFrame()).toContain("cost: ~888/run");
+  expect(s.captureCharFrame()).toContain("About 888 credits a run");
 });
 
 test("a on the client panel goes to the play's review first; a client file that can't be read is named there", async () => {

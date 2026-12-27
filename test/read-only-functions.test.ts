@@ -194,7 +194,7 @@ describe("Gate A asks only about what Clay doesn't show", () => {
     ].join("\n"));
     t.f.config.clay = "live";
   }
-  const asked = (play: PlayRef) => gateReviewLines(t.f, loadPlay(t.f, play), "A").map((l) => l.text).filter((x) => x.includes("client read-only") || x.startsWith("If "));
+  const asked = (play: PlayRef) => gateReviewLines(t.f, loadPlay(t.f, play), "A").map((l) => l.text.slice(2)).filter((x) => x.includes("client read-only") || x.startsWith("If "));
 
   test("columns and tools that settle it are not asked about; what is left has its command and the warning", () => {
     t = tempFactory();
@@ -208,7 +208,7 @@ describe("Gate A asks only about what Clay doesn't show", () => {
       "  gw client read-only acme t_http --play asks", "  gw client read-only acme t_closed --play asks", "  gw client read-only acme c_older3 --play asks",
     ]);
     // Each says what the person vouches for, and for how long.
-    const shown = gateReviewLines(t.f, loadPlay(t.f, play), "A").map((l) => l.text);
+    const shown = gateReviewLines(t.f, loadPlay(t.f, play), "A").map((l) => l.text.slice(2));
     expect(shown).toContain('  you\'d vouch that "Partner list" (http-api-v2) sends nothing and changes nothing, as that column is set up now. It holds for this play, until Clay shows a change:');
     expect(shown).toContain("  Old agent: you'd vouch that this agent sends nothing and changes nothing, with no tools now, at version 3 and at the older ones a step may still use. It holds for this play, until Clay shows a change:");
     declareReadOnly(t.f, "acme", "c_older3", { read, play: "asks" });

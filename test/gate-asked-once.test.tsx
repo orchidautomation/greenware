@@ -110,7 +110,7 @@ async function board(): Promise<string> {
   try {
     await draw();
     s.mockInput.pressKey("a");
-    return (await draw()).split("\n").map((row) => row.split("││")[1]?.replace(/│\s*$/, "") ?? "").join("").replace(/\s/g, "");
+    return (await draw()).split("\n").map((row) => row.split("││")[1]?.replace(/│\s*$/, "") ?? "").join("").replace(/[\s█▀▄]/g, "");
   } finally {
     s.renderer.destroy();
   }
@@ -223,11 +223,14 @@ test("a reason for missing gold data is taken as the reason, whatever it starts 
 
 test("a risk the plan names stands at the top of Gate A, with what the person can do, everywhere", async () => {
   await toGateA({ risks: [RISK, { effect: "nothing_found", what: "No won deal is newer than 45 days", youCan: "Ask for a longer window" }] });
-  const lines = ["Before you approve, the plan itself says:", RISK_LINE, "Nothing may be found: No won deal is newer than 45 days. What you can do: Ask for a longer window"];
+  const risks = ["Before you approve, the plan itself says:", RISK_LINE, "Nothing may be found: No won deal is newer than 45 days. What you can do: Ask for a longer window"];
   const shown = review();
-  expect(shown.slice(0, 3)).toEqual(lines);
-  expect(shown.filter((l) => l === RISK_LINE)).toHaveLength(1);
-  expect(askLines(gateAList(t!.f, loadPlay(t!.f, REF))).slice(0, 3).map((l) => flat(l.text))).toEqual(lines);
+  const lines = risks.slice(1).map((l) => `The plan itself says: ${l}`);
+  const at = shown.indexOf("READ THIS FIRST");
+  expect(at).toBe(2); // under the play and the workspace
+  expect(shown.slice(at + 1, at + 3)).toEqual(lines);
+  expect(shown.filter((l) => l.includes(RISK_LINE))).toHaveLength(1);
+  expect(askLines(gateAList(t!.f, loadPlay(t!.f, REF))).slice(0, 3).map((l) => flat(l.text))).toEqual(risks);
   const [popped, drawn] = [await popup(), await board()];
   for (const line of lines) {
     expect(popped).toContain(line);

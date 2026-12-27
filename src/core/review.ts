@@ -110,6 +110,8 @@ export interface GateACreates {
   leftover: ReviewLine[];
   reopened: ReviewLine[];
   done: ReviewLine[];
+  /** A person's word that something only reads, which Clay has since contradicted. */
+  ended: ReviewLine[];
   /** To-dos the plan put too early, and all that are due later. */
   moved: ReviewLine[];
   later: ReviewLine[];
@@ -119,7 +121,7 @@ export interface GateACreates {
 
 /** Gate A: what approving creates in the client's Clay workspace, from prereqs.json. */
 export function gateACreates(f: Factory, play: PlayState): GateACreates {
-  const out: GateACreates = { problem: [], creates: [], signals: [], leftover: [], reopened: [], done: [], moved: [], later: [], rows: [], declarations: [] };
+  const out: GateACreates = { problem: [], creates: [], signals: [], leftover: [], reopened: [], done: [], moved: [], later: [], rows: [], ended: [], declarations: [] };
   if (play.deliverable !== "workflow") return out;
   let prereqs: ReturnType<typeof loadPrereqs>;
   try {
@@ -197,10 +199,10 @@ export function gateACreates(f: Factory, play: PlayState): GateACreates {
     const one = open.length === 1;
     out.declarations.push({ text: `If ${one ? "this only reads" : "one of these only reads"}, say so. Greenware can't see everything ${one ? "it does" : "they do"}, so it counts ${one ? "it as a write and won't run a test through it" : "them as writes and won't run a test through them"}. Nothing waits for this. Say it only of one that changes nothing and sends nothing: ${WRONG_DECLARATION}.`, tone: "heading" });
     for (const x of open) {
+      if (x.ended) out.ended.push({ text: `  ${x.name === x.id ? "" : `${x.name}: `}${x.ended}.`, tone: "warn" });
       // Until Clay was asked, it isn't known whether one play is all it can hold for.
       const every = x.shown?.whole === true;
       out.declarations.push(
-        ...(x.ended ? [{ text: `  ${x.name === x.id ? "" : `${x.name}: `}${x.ended}.`, tone: "warn" as const }] : []),
         { text: `  ${x.name === x.id ? "" : `${x.name}: `}you'd vouch that ${x.shown?.vouch ?? "nothing in it sends or changes anything, as it is set up now"}. It holds ${isAddress(x.id) ? `for every play of ${play.client}, for this address only` : every ? `for every play of ${play.client}, until it changes in Clay` : "for this play, until Clay shows a change"}:` },
         { text: `  ${readOnlyCommand(play.client, x.id, every ? undefined : play.id)}`, tone: "warn" as const },
       );

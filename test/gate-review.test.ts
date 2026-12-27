@@ -76,8 +76,8 @@ test("before a run is measured, the board shows Clay's estimate with both kinds 
   setSnapshotEstimate(ref, { data: 7, action: 11, hasFanOut: false });
   expect(showJson(t.f, play).credits).toMatchObject({ measured: null, data: 7, action: 11, estimated: 18, atLeast: false });
   let text = flat(gw("show", "acme/gates").out);
-  expect(text).toContain("~18/run (7 data + 11 action) estimated");
-  expect(text).toContain("measured credits per run: not measured");
+  expect(text).toContain("Clay's estimate, which no test checked: ~18/run (7 data + 11 action)");
+  expect(text).toContain("Not measured (no whole test run of this draft has completed)");
   expect(gateCreditWarning(t.f, play, "B")).toBeNull();
 
   setSnapshotEstimate(ref, { data: 7, action: 11, hasFanOut: true });
@@ -120,7 +120,7 @@ test("Gate A shows the plan's cost and what approving creates (GREE-17 #12), and
   const ref = await gateA();
   const play = loadPlay(t.f, ref);
   const json = showJson(t.f, play);
-  expect(json.gate?.summary.join("\n")).toContain("~40/run · ");
+  expect(json.gate?.summary.join("\n")).toContain("About 40 credits a run and 1,300 a month, by the plan");
   expect(json.gate?.summary.join("\n")).toMatch(/creates, in the client's Clay workspace[\s\S]*\d+ fields?: \[GREENWARE\]/);
   for (const file of ["spec.md", "contract.json", "plan.md", "workflow.mmd", "prereqs.json", "requirements.json"]) {
     expect(json.gate?.review).toContain(file);
@@ -128,7 +128,7 @@ test("Gate A shows the plan's cost and what approving creates (GREE-17 #12), and
   }
   writeFileSync(join(playDir(t.f, ref), "golive.md"), "# Go-live edits\n- node Send: dry_run true → false\n");
   expect(nextStep(t.f, loadPlay(t.f, ref)).review).toContain("golive.md");
-  const text = flat(gw("show", "acme/gates").out);
+  const text = flat(gw("show", "acme/gates", "--details").out);
   expect(text).toContain("Approving Gate A creates");
   expect(text).toContain("500 metered credits for the whole play");
 });
@@ -145,9 +145,9 @@ test("Gate B is rendered from verification.json, contract.json and audit.json, a
   expect(report.assertions[0]!.statement).toBeTruthy();
   expect(report.audit?.verdict).toBe(JSON.parse(readFileSync(join(dir, "audit.json"), "utf8")).verdict);
   expect(report.mismatches).toEqual([]);
-  const text = flat(gw("show", "acme/gates").out);
-  expect(text).toContain("Verification (verification.json):");
-  expect(text).toContain("Audit (audit.json):");
+  const text = flat(gw("show", "acme/gates", "--details").out);
+  expect(text).toContain(`VERDICT All ${verification.verdicts.length} checks passed.`);
+  expect(text).toContain("Audit: passed");
   expect(text).toContain(first.evidence.slice(0, 40));
 
   // The agent's prose says one thing, the engine's record another: the person sees the engine's verdict, and the clash.
@@ -166,7 +166,7 @@ test("Gate B is rendered from verification.json, contract.json and audit.json, a
     console.log = log;
   }
   const popup = lines.join("\n");
-  expect(popup).toContain("Verification (verification.json)");
+  expect(popup).toContain("VERDICT");
   expect(popup).toContain("the engine's record");
   expect(popup).not.toContain("## Summary");
 }, 30_000);
@@ -177,7 +177,7 @@ test("an audit that says pass with a blocker is shown as a problem, not as a cle
   writeFileSync(p, JSON.stringify({ verdict: "pass", findings: [{ area: "safety", severity: "blocker", finding: "writes to prod CRM", fix: "dry run" }] }));
   const report = showJson(t.f, loadPlay(t.f, ref)).gate!.report!;
   expect(report.problems.join("\n")).toContain("audit.json says pass but lists a blocker");
-  expect(flat(gw("show", "acme/gates").out)).toContain("F1 blocker [safety] writes to prod CRM");
+  expect(flat(gw("show", "acme/gates").out)).toContain("Audit F1 blocker (safety): writes to prod CRM");
 }, 30_000);
 
 test("the maestro offers accept or --fix only where the engine takes them (GREE-14 #16, GREE-17 #9)", async () => {
@@ -227,8 +227,7 @@ test("Gate A sets each answer the person typed beside the spec line that cites i
   expect(loadPlay(t.f, ref).stage).toBe("gate_a");
   // The recorded spec cites Q1 (so validation passes) but states the default the person overrode.
   const summary = showJson(t.f, loadPlay(t.f, ref)).gate!.summary.join("\n");
-  expect(summary).toContain("Your answers, and how spec.md and plan.md say they apply them:");
-  expect(summary).toContain("Q1 you: US + UK, 100-500 employees");
+  expect(summary).toContain("Check what became of your answer to Q1: US + UK, 100-500 employees");
   expect(summary).toMatch(/spec\.md: Q1, hard filters: US \+ Canada, 50-1000 employees.*doesn't repeat your answer/);
   expect(summary).toContain("Q4 you: Route by territory: AMER to Dana, EMEA to Sam");
   expect(summary).toMatch(/spec\.md: Q4, the person's answer: Route by territory: AMER to Dana, EMEA to Sam\n/);

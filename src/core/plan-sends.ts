@@ -140,11 +140,13 @@ export function planSends(input: PlanSendsInput): PlanSends {
     out.disagree.push(`The graph has a step "${oneLine(node.name)}", and no step of the plan says what it sends or writes`);
   }
   const everything = items.map((x) => x.text).join("\n").toLowerCase();
+  const apps = new Map<string, string[]>();
   for (const x of todos) {
     const app = x.connection ?? CONNECTIONS.find((c) => new RegExp(`\\b${c.replace(/-key-pair$/, "").replace(/-/g, "[ -]?")}\\b`, "i").test(`${x.key.replace(/[._]/g, " ")} ${x.what}`));
     const name = app?.replace(/-key-pair$/, "").replace(/-/g, " ");
-    if (name && !everything.includes(name) && !everything.includes(app!)) out.disagree.push(`You are asked to set up ${name} (${x.key}), and no step of the plan says what it does there`);
+    if (name && !everything.includes(name) && !everything.includes(app!)) apps.set(name, [...(apps.get(name) ?? []), x.key]);
   }
+  for (const [name, keys] of apps) out.disagree.push(`You are asked to set up ${name} (${keys.map(oneLine).join(", ")}), and no step of the plan says what it does there`);
   out.nothing = !out.outside.length && !out.reps.length && !out.unknown.length && !out.disagree.length && items.length > 0;
   return out;
 }

@@ -10,6 +10,7 @@ import { decideGate } from "../src/core/gates.ts";
 import { gateBAudienceNote, LIVE_AUDIENCE_FILE, liveAudienceDocErrors, recordedAudiences } from "../src/core/live-audience.ts";
 import { createPlay, loadPlay, playDir, readEvents, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
+import { marked } from "../src/core/gate-block.ts";
 import { gateBLines, gateBReport } from "../src/core/review.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -71,7 +72,7 @@ async function toGateB(afterBuild?: (ref: PlayRef, audienceId: string) => void) 
   return { ref, play, audienceId };
 }
 
-const showText = (ref: PlayRef) => gateBLines(gateBReport(t.f, loadPlay(t.f, ref))).map((l) => l.text).join("\n");
+const showText = (ref: PlayRef) => gateBLines(gateBReport(t.f, loadPlay(t.f, ref))).map((l) => marked(l).text).join("\n");
 
 describe("Gate B compares the audience that will run with the plan's (ORCHID-299)", () => {
   test("the plan's own audience, unchanged: Gate B names it from Clay and flags nothing", async () => {

@@ -211,7 +211,7 @@ test("as-is: the words go on the signed record, change nothing, reach no stage, 
   const lines = gateBLines(gateBReport(t.f, play)).map((l) => l.text);
   const at = lines.findIndex((l) => l.startsWith("  approved as is ") && l.includes(REMARK));
   expect(at).toBeGreaterThan(0);
-  expect(lines[at + 1]).toContain("no assertion tests it");
+  expect(lines[at + 1]).toBe("    no check tests it");
   expect(lines[at + 2]).toStartWith("  What was built, to compare: ");
   // Gate B: on record too, with no command to undo a publish.
   decideShown(t.f, REF, { gate: "B", decision: "approved", comment: "hold off until the client signs", asIs: true, ...TWIN, commented: (c) => (data = c) });
@@ -829,7 +829,7 @@ test("review 4: a hostile field name or to-do stays on its own line at Gate A to
   const play = loadPlay(t.f, REF);
   const lines = gateReviewLines(t.f, play, "A").map((l) => l.text);
   expect(lines.join("\n")).toContain("[GREENWARE] Tier Audit (audit.json): pass");
-  for (const text of [...lines(t.f, play, "A")]) expect(text).not.toMatch(/[\p{Cc}\u202e]/u);
+  for (const text of lines) expect(text).not.toMatch(/[\p{Cc}\u202e]/u);
 });
 
 test("review 6: hostile text in any field gw show and gw questions print stays on that field's own line", async () => {
@@ -862,17 +862,18 @@ test("review 6: hostile text in any field gw show and gw questions print stays o
   const at = { ...play, idea: evil("idea"), attempts: [...play.attempts, { ...play.attempts.at(-1)!, outcome: "flawed" as const, errors: [evil("attemptError")] }] };
   setStatus(t.f, at, "gate", evil("status"));
   const show = cli("show", NAME);
+  const whole = cli("show", NAME, "--details");
   const asked = cli("questions", NAME);
-  expect([show.code, asked.code]).toEqual([0, 0]);
+  expect([show.code, whole.code, asked.code]).toEqual([0, 0, 0]);
   setStatus(t.f, { ...loadPlay(t.f, REF), stage: "verify" }, "manual", evil("status"));
   const stopped = cli("show", NAME);
-  for (const [name, { out }] of Object.entries({ show, asked, stopped })) {
+  for (const [name, { out }] of Object.entries({ show, whole, asked, stopped })) {
     // Every line gw prints is its own: a planted one is never at the start of a line, and nothing but a line break is a control character.
     expect([name, out.split("\n").filter((l) => /^\s*(Audit: pass|gate A approved: true$)/.test(l))]).toEqual([name, []]);
     expect([name, out.replaceAll("\n", "").match(/[\p{Cc}\u2028\u2029\u202a-\u202e]/gu)]).toEqual([name, null]);
   }
   // Each field was printed, so each was checked.
-  const all = show.out + asked.out + stopped.out;
+  const all = show.out + whole.out + asked.out + stopped.out;
   expect([...planted].filter((field) => !all.includes(`end-${field}`))).toEqual([]);
 });
 

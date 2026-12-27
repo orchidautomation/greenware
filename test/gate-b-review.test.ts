@@ -113,7 +113,7 @@ const read = () => {
 /** Panes nobody opened for a decision: the board, the watch pane, the popup's list of gates. */
 const panes = () => {
   const play = loadPlay(t.f, ref);
-  return [gateSummary(t.f, play, "B"), ...gateReviewLines(t.f, play, "B").map((l) => l.text)].join("\n");
+  return [gateReviewLines(t.f, play, "B").map((l) => l.text)].join("\n");
 };
 const approve = (hash?: string) => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true, expectedArtifactHash: hash });
 /** The refusal, or "approved". */
@@ -157,7 +157,7 @@ test("nothing changed: an hour of open panes reads nothing from Clay and keeps n
   // Nobody opened a review: refused once, though nothing is news and Clay still shows what the play reached Gate B with.
   const unseen = outcome();
   expect(unseen).toStartWith("Gate B: nothing was approved, because you haven't been shown this review yet.\nThe review now:\n");
-  expect(unseen).toContain("Verification");
+  expect(unseen).toContain("\nVERDICT\n");
   expect(unseen).toMatch(/--expect [0-9a-f]{64}/);
   expect(outcome()).toBe("approved");
 });
@@ -220,7 +220,7 @@ test("a read that fails once is asked again: the review is the same one, and the
 });
 
 test("a listed sender that now sends something else, or somewhere else: refused, and the review says what is different", () => {
-  const step = (text: string, name: string) => text.split("\n").find((l) => l.startsWith(`  "${name}"`))!;
+  const step = (text: string, name: string) => text.split("\n").find((l) => l.trimStart().startsWith(`"${name}"`))!;
   // Another action in the same column.
   column("slack-send-message");
   let was = read();
@@ -412,12 +412,14 @@ test("an approval without a hash says which review it covered and when that was 
 });
 
 test("every approve command gw show prints at Gate B names the review it printed", () => {
-  const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "show", "acme/gates"], { cwd: t.f.root, env: { ...process.env, GREENWARE_STATE_DIR: join(t.f.root, ".state"), NO_COLOR: "1", COLUMNS: "400" } });
-  const out = r.stdout.toString();
-  const hash = /gate B hash ([0-9a-f]{64})/.exec(out)![1]!;
-  const commands = out.split("\n").filter((l) => /gw approve acme\/gates/.test(l));
-  expect(commands.length).toBeGreaterThan(1);
-  for (const l of commands) expect(l).toContain(`--expect ${hash}`);
+  for (const more of [[], ["--details"]]) {
+    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "show", "acme/gates", ...more], { cwd: t.f.root, env: { ...process.env, GREENWARE_STATE_DIR: join(t.f.root, ".state"), NO_COLOR: "1", COLUMNS: "400" } });
+    const out = r.stdout.toString();
+    const hash = /gate B hash ([0-9a-f]{64})/.exec(out)![1]!;
+    const commands = out.split("\n").filter((l) => /gw approve acme\/gates/.test(l));
+    expect(commands.length).toBeGreaterThan(0);
+    for (const l of commands) expect(l).toContain(`--expect ${hash}`);
+  }
 });
 
 test("a stage never opens a review: what it reads is no person's look", () => {

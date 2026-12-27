@@ -524,11 +524,11 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       const details: Drawn = () => rowsAsRead(gateLines(block, "details").map(painted), termWidth());
       /** What stays beside a prompt that approves. */
       const about: Drawn = () => {
-        const { says, warnings } = inShort(block);
+        const { says, costs, does, warnings } = inShort(block);
         const of = (text: string, style: (s: string) => string) => wrapReflow(text, termWidth(), 2).map(style);
         return [
           ...of(`Gate ${gate} · ${refString(play)} · ${truncate(plainText(loadClient(f, play.client).name), 40)}`, bold),
-          truncate(says, termWidth()),
+          ...[says, ...costs, does].filter((x) => x !== null).map((x) => truncate(x, termWidth())),
           ...(warnings ? [bold(truncate(warnings, termWidth()))] : []),
         ];
       };
@@ -675,7 +675,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       // One key never approves: approving takes the whole word, as on the board.
       let asked = 0;
       const ask = async (text?: string) => {
-        const raw = (early ?? (await askAtGate(r, seen ? "type approve · [r]eject · [s]kip · [d]etails › " : "[r]eject · [s]kip · [d]etails › ", about, details, asked++ > 0, text)) ?? "s").trim();
+        const raw = (early ?? (await askAtGate(r, seen ? "type approve · [d]etails · [r]eject · [s]kip › " : "[d]etails · [r]eject · [s]kip › ", about, details, asked++ > 0, text)) ?? "s").trim();
         early = undefined;
         const w = word(raw);
         // "reject: only US" already says why.

@@ -169,19 +169,29 @@ for (const [name, paste] of PASTES) {
   });
 }
 
+/** Reads the review on to its end, where it takes an approval. */
+async function readOn(p: ReturnType<typeof popup>): Promise<void> {
+  await p.says("[s]kip › ");
+  for (let i = 0; p.shown().replace(/\s/g, "").endsWith("enterformore·[r]eject·[s]kip›"); i++) {
+    if (i > 60) throw new Error("the end is never reached");
+    p.type("\r");
+    await p.says("[s]kip › ");
+  }
+}
+
 // Herdr gives the popup 85% by 80% of the window: 120x35 and 80x24 windows, and a bare 80x24.
 for (const [cols, rows] of [[68, 19], [80, 24], [102, 28]] as const) {
   test(`gates at ${cols}x${rows}: what is approved stays beside the prompt, and the rest is a key away`, async () => {
     t = await factoryAtGateA();
     const p = popup("gates", cols, rows);
     const PROMPT = "[s]kip › ";
-    /** The play and its client, the cost and what approving does. */
+    /** The play and its client, what it does, the cost and what approving does. */
     const stays = () => {
       const now = p.shown().replace(/\s+/g, " ");
-      for (const text of ["Gate A · acme/p-01 · Acme", "Approving: ", "/run planned", "creates 6 fields and 1 audience", "type approve"]) expect(now).toContain(text);
+      for (const text of ["Gate A · acme/p-01 · Acme", "Weekly net-new lookalike accounts", "About 40 credits a run", "Approving creates 6 fields and 1 saved audience", "type approve"]) expect(now).toContain(text);
       return now;
     };
-    await p.says(PROMPT);
+    await readOn(p);
     expect(stays()).toMatch(/↑ \d+ more lines? above: u, then Enter/);
     let pages = 0;
     while (p.shown().includes("above: u")) {
@@ -191,12 +201,20 @@ for (const [cols, rows] of [[68, 19], [80, 24], [102, 28]] as const) {
       stays();
       if (++pages > 20) throw new Error("the top is never reached");
     }
-    expect(p.shown()).toContain("gate hash"); // the review's first lines
-    expect(p.shown()).toMatch(/↓ \d+ below: d, then Enter/);
+    expect(p.shown()).toContain("DOES"); // the review's first lines
+    expect(p.shown()).toMatch(/↓ \d+ below: Enter/);
+    p.type("\r");
+    await p.says("\u001b[2J");
+    await p.says(PROMPT);
+    expect(stays()).not.toContain("DOES");
+    p.type("d\r"); // the details, and back
+    await p.says("\u001b[2J");
+    await p.says(PROMPT);
+    expect(stays()).toContain("The plan's steps that act, or that Greenware can't judge, in full");
     p.type("d\r");
     await p.says("\u001b[2J");
     await p.says(PROMPT);
-    expect(stays()).not.toContain("gate hash");
+    expect(stays()).toContain("gate hash");
     p.type("yes\r"); // no page key, and no approval
     await p.says("Type approve in full");
     await p.says(PROMPT);
@@ -213,8 +231,8 @@ test("gates: Gate B on a small screen keeps the cost and what gets published bes
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   expect((await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") })).stage).toBe("gate_b");
   const p = popup("gates", 68, 19);
-  await p.says("[s]kip › ");
-  for (const text of ["Gate B · acme/p-01 · Acme", "/run", "publishes snapshot ", " more lines above: u, then Enter"]) expect(p.shown().replace(/\s+/g, " ")).toContain(text);
+  await readOn(p);
+  for (const text of ["Gate B · acme/p-01 · Acme", "All 4 checks passed", "A run costs ", "Switches the workflow from test to live", " more lines above: u, then Enter"]) expect(p.shown().replace(/\s+/g, " ")).toContain(text);
   p.type("\u001b");
   expect(await p.ended()).toBe(0);
   expect(loadPlay(t.f, ref).stage).toBe("gate_b");
@@ -339,14 +357,14 @@ async function warnedAtGateB(): Promise<void> {
 /** What a person has to see beside a prompt that approves, in 40 columns and 12 rows. */
 const inSight = (p: ReturnType<typeof popup>, more: string[]) => {
   const flat = (x: string) => x.replace(/\s+/g, ""); // a word may be cut in two at the edge
-  for (const text of ["Gate B · acme/p-01 · Acme", "/run", "publishes snapshot ", "Over a cost cap: A99", "30 of 34 checks didn't pass", ...more]) expect(flat(p.shown())).toContain(flat(text));
+  for (const text of ["Gate B · acme/p-01 · Acme", "NOT PROVEN: 4 of 34 checks passed", "A run costs ", "Over a cost limit a person set: A99", "Switches the workflow from test", ...more]) expect(flat(p.shown())).toContain(flat(text));
 };
 const CHOICES = ["as is", "[r]eject", "[c]ancel › "];
 
 test("gates at 40x12: the cost cap, the checks that didn't pass and the cost are beside the prompt, also at the as-is prompt", async () => {
   await warnedAtGateB();
   const p = popup("gates", 40, 12);
-  await p.says("[s]kip › ");
+  await readOn(p);
   inSight(p, ["above: u, then Enter", "type approve"]);
   p.type("yes but only US\r");
   await p.says("[c]ancel › ");

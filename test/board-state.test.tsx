@@ -135,7 +135,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     const lines = nowLines(t.f, loadPlay(t.f, ref));
     expect(lines[0]).toMatchObject({ text: "⛨ Gate A: review the plan and its cost, then approve or reject.", tone: "warn" });
     expect(text(lines)).toMatch(/credits/i);
-    expect(text(lines)).toMatch(/^Approving builds on \d+ assumed answers\.$/m);
+    expect(text(lines)).toMatch(/^Approving keeps these \d+ answers, which you didn't type:$/m);
     expect(text(lines)).toContain("Press a to approve (you type approve to confirm), x to reject with a comment.");
     expect(last(lines)).toBe(`next: gw approve acme/la-01 --gate A --expect ${reviewGate(t.f, ref, "A").hash}`);
   });

@@ -301,7 +301,7 @@ test("a play with no credit estimate anywhere passes Plan, both gates and its te
   expect(atB.gate.creditWarning).toBeNull();
   expect(atB.credits.measured.runs).toBeGreaterThan(0);
   expect(atB.credits.measured.perMonth).toBeNull(); // the plan gave no volume
-  expect(atB.gate.summary.join("\n")).toContain("measured credits per run: ");
+  expect(atB.gate.summary.join("\n")).toMatch(/A run costs [\d.]+ credits \([\d.]+ data \+ [\d.]+ action\)/);
 }, 60_000);
 
 test("gw reject --to verify runs the named row again; publishing uncovered assertions takes its own reason", () => {
@@ -330,7 +330,8 @@ test("gw approve --gate B refuses while v1 of the same workflow stays published,
   gw("answer", "acme/p-02", "--defaults");
   expect(gw("approve", "acme/p-02", "--gate", "A", "--waive-gold", "No labels for this pilot").out).toContain("--ack-live wf_twin1");
   const show = gw("show", "acme/p-02");
-  expect(show.out.replace(/\n +/g, " ")).toContain("stays published next to the new workflow");
+  expect(show.out.replace(/\n +/g, " ")).toMatch(/! wf_twin1 "[^"]+" is live already, with the same .*\. It stays published next to this one, and Greenware can't unpublish it/);
+  expect(show.out.replace(/\n +/g, " ")).toContain("Your yes to keeping the other workflow live too: --ack-live wf_twin1");
   const refused = gw("approve", "acme/p-02", "--gate", "B", "--accept-unverified", "Pilot without a backtest");
   expect(refused.code).not.toBe(0);
   expect(refused.err).toContain('wf_twin1 "Closed-won lookalikes" (same name)');
@@ -380,7 +381,7 @@ test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one go
   const accepted = gw("accept", "acme/p-01", "--comment", "Data credits only is fine");
   expect(accepted.out).toContain("✓ Recorded your ruling on acme/p-01: accepted F2 as it is");
   expect(accepted.out).toContain("is at Gate B");
-  const gateB = { out: gw("show", "acme/p-01").out.replace(/\n +/g, " ") }; // show wraps long lines
+  const gateB = { out: gw("show", "acme/p-01", "--details").out.replace(/\n +/g, " ") }; // show wraps long lines
   // F1 was sent to Build and the run after it raised nothing new; F2 was accepted on the draft Gate B approves.
   expect(gateB.out).toContain("fixed on a person's ruling, confirmed by a later passing run: Audit F1: [prompts] no candidate can reach qualified");
   expect(gateB.out).toContain("accepted by a person: Audit F2");

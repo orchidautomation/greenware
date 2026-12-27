@@ -300,8 +300,6 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
     const r = ["", `${c.bold}Gate ${g}${c.reset} ${c.dim}${truncate(`review ${gateReviewFiles(f, play, g).join(", ")}`, width - 8)}${c.reset}`];
     // The block's title is this section's.
     for (const l of gateRows(gateLines(gateBlock(f, play, g)).slice(1), width - 2)) r.push(`${l.tone ? tones[l.tone] : ""}  ${l.text}${l.tone ? c.reset : ""}`);
-    // Approving builds on the assumed answers: say how many, and how to change one, without listing them.
-    if (assumed.length && change) r.push(...wrap(`${assumedCount} · change one:`, width, "  ").map((l) => `${c.yellow}${l}${c.reset}`), `    ${change}`);
     sections.push({ lines: r, more: `gw show ${ref}`, unit: "line" });
   }
   const activity: string[] = [];

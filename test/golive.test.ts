@@ -189,7 +189,7 @@ describe("the tested draft never holds go-live values (ORCHID-298)", () => {
     expect(triggerOf(ref, snap).batchProcessing).toBeUndefined();
     expect(play.statusMessage).toContain("Publish then applies 4 go-live edits from golive.md");
     const text = gateBLines(gateBReport(t.f, play)).map((l) => l.text).join("\n");
-    expect(text).toContain(`Approving publishes snapshot ${snap.snapshotId} with golive.md's edits applied by Publish`);
+    expect(text).toContain(`Approving publishes snapshot ${snap.snapshotId} with golive.md's edits, which Publish applies`);
     expect(text).toContain("Will go live as (golive.md applied by Publish after you approve; the tested draft keeps the test values):");
     expect(text).toContain('Run mode: "live" (tested as "test"; node "Play settings" mergeInputMappingConfig.run_mode.candidates.0.value)');
     expect(text).toContain("Schedule: daily from 2026-12-05T09:00:00Z (America/New_York) · end date: 2027-01-31");
@@ -574,7 +574,7 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337, ORCHID
     expect(findSimilar).toMatchObject({ nodeType: "tool", tools: ["clay_action:pkg_clay/find-similar-companies"] });
     const report = gateBReport(t.f, play);
     expect(report.goLive!.doors.map((d) => d.door)).toEqual(["one-way", "one-way", "one-way", "one-way", "one-way"]);
-    const lines = gateBLines(report).filter((l) => l.text.includes("Go-live edit"));
+    const lines = gateBLines(report).filter((l) => l.text.includes("Go-live edit")).map((l) => ({ ...l, text: l.text.slice(2) }));
     const fn = "calls clay_function:function:t_suppress/, which can reach outside Clay";
     expect(lines.map((l) => l.text)).toEqual([
       // "it feeds" when the snapshot records the wiring, "doesn't record what runs after it" when it doesn't.
@@ -584,9 +584,10 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337, ORCHID
       expect.stringMatching(/^  Go-live edit \[one-way\]: node "Play settings" mergeInputMappingConfig\.run_mode\.candidates\.0\.value: "test" → "live" \(/),
       `  Go-live edit [one-way]: node "Suppression check" tools.0.inputMappingConfig.domain.expression: "{{domain}}" → "{{company_domain}}" (${fn})`,
     ]);
-    expect(lines.map((l) => l.tone)).toEqual(["warn", "warn", "warn", "warn", "warn"]);
     // The board's approve confirm line says it too.
-    expect(gateSummary(t.f, play, "B")).toContain("5 one-way go-live edits (can't be taken back)");
+    const said = gateBLines(report).filter((l) => l.tone === "warn").map((l) => l.text.trim());
+    expect(said.filter((l) => l.startsWith("Can't be undone: "))).toHaveLength(4);
+    expect(said.filter((l) => l.startsWith("Switches the workflow from test to live"))).toHaveLength(1);
   }, 60_000);
 
   test("a play that only enriches: its edits are all two-way, and the approve line says nothing about one-way edits", async () => {
@@ -597,7 +598,9 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337, ORCHID
       nodes[id]!.tools = ["clay_action:pkg_clay/enrich-company"];
     });
     expect(gateBReport(t.f, play).goLive!.doors.map((d) => d.door)).toEqual(["two-way", "two-way", "two-way", "two-way"]);
-    expect(gateSummary(t.f, play, "B")).not.toContain("one-way");
+    const said = gateBLines(gateBReport(t.f, play)).map((l) => l.text.trim());
+    expect(said.filter((l) => l.startsWith("Can be set back: "))).toHaveLength(3);
+    expect(said.filter((l) => /^Can't be undone|one-way/.test(l))).toEqual([]);
   }, 60_000);
 
   const edit = (line: string) => parseGoLive(line).edits[0]!;

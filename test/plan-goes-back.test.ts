@@ -48,7 +48,7 @@ async function approved() {
 }
 const now = () => loadPlay(t.f, play);
 const builds = () => now().attempts.filter((a) => a.stage === "build");
-const gateA = () => gateReviewLines(t.f, now(), "A").map((l) => l.text);
+const gateA = () => gateReviewLines(t.f, now(), "A").map((l) => l.text.trim());
 
 describe("a plan that doesn't say how its writes are switched on", () => {
   test("goes back to Plan once, says why in one line at Gate A, and asks the person nothing they had answered", async () => {
@@ -60,7 +60,7 @@ describe("a plan that doesn't say how its writes are switched on", () => {
     expect(loadApproval(t.f, play, "A")).toMatchObject({ decision: "rejected", by: "greenware" });
     expect(readFileSync(join(playDir(t.f, play), "questions.json"), "utf8")).toBe(answers);
     expect(now().statusMessage).toStartWith("The approved plan didn't say how the workflow is switched on after Gate B. Plan wrote it again; your earlier answers are kept.");
-    expect(gateA()[0]).toBe("The approved plan didn't say how the workflow is switched on after Gate B. Plan wrote it again; your earlier answers are kept.");
+    expect(gateA()[3]).toBe("The approved plan didn't say how the workflow is switched on after Gate B. Plan wrote it again; your earlier answers are kept.");
     expect(gateA()).toContain(`Kept from your earlier approval: no gold data (your reason: ${REASON})`);
     // The gate asks for nothing but the approval, and nothing runs before it.
     expect(nextStep(t.f, now()).command).toBe("gw approve acme/old-plan --gate A");

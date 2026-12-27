@@ -339,7 +339,7 @@ test("ORCHID-439: Gate B names applied client standards and refuses publishing w
   expect(gateBStandards(t.f, ref)).toEqual({ total: 0, applied: [], requiresAck: true });
   expect(play.statusMessage).toContain("no client standards apply");
   const review = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
-  expect(review).toContain("no client standards apply — approve with --ack-no-standards");
+  expect(review).toContain("Your yes to publishing with no client rules checked: none are written down (--ack-no-standards)");
   expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved" })).toThrow(/--ack-no-standards/);
   decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
   expect(loadApproval(t.f, ref, "B")?.acknowledgedNoStandards).toBe(true);

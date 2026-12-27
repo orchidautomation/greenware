@@ -51,7 +51,7 @@ async function built(id: string) {
 
 test("Gate A says Greenware makes the events and how to add real ones; with a person's own, Verify checks every assertion on those", async () => {
   const { ref, runner } = await built("signal-happy");
-  const gateA = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text);
+  const gateA = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text.slice(2));
   const at = gateA.findIndex((l) => l.startsWith("This plan listens to a signal"));
   expect(gateA.slice(at, at + 3)).toEqual([
     "This plan listens to a signal, which has no test rows of its own. After Build, Greenware makes test events from real records in the audience it watches, your golden records included (companies 101). Nothing waits for you, and making them starts and spends nothing.",

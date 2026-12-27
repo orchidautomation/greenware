@@ -110,9 +110,9 @@ describe("a person's answer", () => {
     say("1: champions; 2: hold-them");
     expect(personsWords("gate-A-rulings-1.md", feedback())).toContain("where they differ from the plan or spec, except 1, chosen for after go-live: this version does what the plan recommends there.\n\n1: champions\n2: hold-them\n");
     expect(settled("decision.watch-scope")).toBe("Who is watched?: champions, after go-live (Load the champion list, then only champions). This version, as recommended: Everyone at customer accounts");
-    const lines = gateReviewLines(t!.f, loadPlay(t!.f, REF), "B").map((l) => l.text);
+    const lines = gateReviewLines(t!.f, loadPlay(t!.f, REF), "B").map((l) => l.text.trim());
     expect(lines).toContain("You chose these at Gate A for after go-live. This version doesn't do them:");
-    expect(lines).toContain("  Who is watched? → Load the champion list, then only champions");
+    expect(lines).toContain("Who is watched? → Load the champion list, then only champions");
   });
 
   test("what they chose for after go-live is still listed once the play is published", async () => {

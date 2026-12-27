@@ -429,7 +429,7 @@ test("Gate A says in one line that a play leaves the approved profile, with its 
   const { f } = client("smaller", "200-2,000 employees in the United States", t);
   const ref = { client: "acme", id: "p-01" };
   const dir = playDir(f, ref);
-  const lines = () => gateReviewLines(f, loadPlay(f, ref), "A").filter((l) => l.text.includes("approved customer profile")).map((l) => l.text);
+  const lines = () => gateReviewLines(f, loadPlay(f, ref), "A").filter((l) => l.text.includes("approved customer profile")).map((l) => l.text.trim());
   expect(lines()).toEqual([]);
   await collect(f);
   yes(f);
@@ -719,7 +719,7 @@ test("a play's damaged copy of the profile is one line at Gate A that names it, 
   made.push(t);
   const before_ = gateReviewLines(t.f, play, "A").length;
   writeFileSync(join(playDir(t.f, play), ".greenware", "context", "client", "icp.json"), "{ half");
-  const lines = gateReviewLines(t.f, play, "A").map((l) => l.text);
+  const lines = gateReviewLines(t.f, play, "A").map((l) => l.text.trim());
   expect(lines.length).toBe(before_ + 1);
   expect(lines.filter((l) => l.includes("damaged"))).toEqual(["Nobody can say whether this play departs from acme's approved customer profile, because its copy is damaged: acme/p-01/.greenware/context/client/icp.json. A replan writes it again"]);
 });

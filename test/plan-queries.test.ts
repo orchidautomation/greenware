@@ -238,7 +238,7 @@ test("a query Salesforce takes and simulated Clay can't answer is said, never an
   const said = planQueryNotes(dir, "twin").notSimulated!;
   for (const part of ["GROUP BY in a SOQL query, in Find won deals", "the HubSpot object type 0-3, in Find deals", "Real Clay can, but Build here will stop on it"]) expect(said).toContain(part);
   expect(planQueryNotes(dir, "live").notSimulated).toBeUndefined();
-  const gate = gateReviewLines(t.f, ref, "A").map((l) => l.text);
+  const gate = gateReviewLines(t.f, ref, "A").map((l) => l.text.trim());
   expect(gate.filter((x) => x.startsWith("Simulated Clay can't answer"))).toHaveLength(1);
   // The planner hears it before it writes the query, and on live Clay hears nothing about it.
   expect(renderStagePrompt(t.f, ref, "plan", [])).toContain("## Queries simulated Clay can answer");
@@ -249,7 +249,7 @@ test("a query Salesforce takes and simulated Clay can't answer is said, never an
 test("what Research didn't confirm for this client's Salesforce is one line at Gate A", () => {
   const guesses = (query: string, over = {}) => planQueryNotes(plan([lookup(query)], over).dir, "live").guesses;
   const { ref } = plan([lookup(FIXED.replace("IsWon = true", "StageName = 'Closed Won' AND Segment__c = 'Mid'"))]);
-  const lines = gateReviewLines(t.f, ref, "A").map((l) => l.text).filter((x) => x.startsWith("Guess:"));
+  const lines = gateReviewLines(t.f, ref, "A").map((l) => l.text.trim()).filter((x) => x.startsWith("Guess:"));
   expect(lines).toHaveLength(1);
   for (const part of ["RecordType.DeveloperName 'New_Business' (Find won deals)", "StageName 'Closed Won'", "the field Segment__c", "Segment__c 'Mid'"]) expect(lines[0]).toContain(part);
   // A verified requirement counts when its answer gives the value, its evidence is a lookup that brought it back, and the ledger shows that lookup.
@@ -287,7 +287,7 @@ test("what Research didn't confirm for this client's Salesforce is one line at G
   expect(field("actions dynamic-fields for Salesforce create-object lists object_fields|Segment__c", [lists])).toBeUndefined();
   // Gate A reads the ledger itself. Read on simulated Clay, it says nothing about the client's Salesforce, even once the factory is live.
   const read = plan([lookup(FIXED)], { requirement: { status: "verified", source: "workspace", answer: NAME, evidence: READ } });
-  const atGate = (clay: "live" | "twin") => gateReviewLines({ ...t.f, config: { ...t.f.config, clay } }, read.ref, "A").filter((l) => l.text.startsWith("Guess:")).length;
+  const atGate = (clay: "live" | "twin") => gateReviewLines({ ...t.f, config: { ...t.f.config, clay } }, read.ref, "A").filter((l) => l.text.trim().startsWith("Guess:")).length;
   const log = (entry: object) => appendFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), `${JSON.stringify({ ...entry, play: refString(read.ref) })}\n`);
   expect(atGate("live")).toBe(1);
   log(types);
@@ -453,10 +453,10 @@ test("a value confirmed on one object is a guess on another", () => {
 test("an answer that names another value than the query looks for is a line near the top of Gate A", () => {
   const { ref, answered: line } = answered(MARKS, "Signed rather than Closed Won", won());
   expect(line).toBe("You answered \"Signed rather than Closed Won\"; the query of Find won deals looks for StageName 'Closed Won'.");
-  const gate = gateReviewLines(t.f, ref, "A").map((l) => l.text);
+  const gate = gateReviewLines(t.f, ref, "A").map((l) => l.text.trim());
   const at = (start: string) => gate.findIndex((x) => x.startsWith(start));
   expect(at("You answered")).toBeGreaterThan(-1);
-  expect(at("You answered")).toBeLessThan(at("Your answers"));
+  expect(at("You answered")).toBeLessThan(at("YOUR ANSWER"));
   expect(at("You answered")).toBeLessThan(at("Guess:"));
   for (const answer of ["Signed", "Closed Won is what Clay shows, we use Signed", "Net_Won"]) expect([answer, answered(STAGE, answer, won()).answered]).toEqual([answer, expect.stringContaining(JSON.stringify(answer))]);
   // The same when the query looks for what the person asked to leave out.

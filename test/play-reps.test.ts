@@ -12,6 +12,7 @@ import { askLines, gateAList } from "../src/core/gate-asks.ts";
 import { decisionErrors } from "../src/core/gate-decisions.ts";
 import { approvalWords, approveWith, decideGate, holdRulings, holdWords, loadApproval, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, readEvents } from "../src/core/play.ts";
+import type { PlayState } from "../src/core/schemas.ts";
 import { askForReps, noteHandoffs, nothingHandedOff, nothingReachedARep, readRepAnswer, repsUnread, someHeld, repsChangedLine, repsDecision, repsGraphErrors, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION } from "../src/core/play-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { scrubTerms } from "../src/core/promote.ts";
@@ -95,7 +96,12 @@ const dir = () => playDir(t.f, REF);
 const prereqs = () => JSON.parse(readFileSync(join(dir(), "prereqs.json"), "utf8"));
 const edit = (file: string, fn: (text: string) => string) => writeFileSync(join(dir(), file), fn(readFileSync(join(dir(), file), "utf8")));
 const approve = (comment: string, report?: (l: string) => void) => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", comment, asIs: true, report });
-const lines = () => gateReviewLines(t.f, loadPlay(t.f, REF), "A").map((l) => l.text);
+/** Gate A's lines, from the first a person reads: under the play, the workspace and "read this first". */
+const lines = () => {
+  const [, , top, ...rest] = gateReviewLines(t.f, loadPlay(t.f, REF), "A").map((l) => l.text.trim());
+  return top === "READ THIS FIRST" ? rest : [top!, ...rest];
+};
+const gateB = (play: PlayState) => gateReviewLines(t.f, play, "B").map((l) => l.text.trim());
 const confirm = (...entries: [string, string][]) => saveReps(t.f, "acme", entries.map(([id, words]) => readRep(id, words)), "dana");
 /** Everything the play folder and the event log hold, but the stage's own private copy of the client folder. */
 const everything = (at = dir()): string => readdirSync(at, { withFileTypes: true }).filter((x) => x.name !== ".greenware").map((x) => (x.isDirectory() ? everything(join(at, x.name)) : readFileSync(join(at, x.name), "utf8"))).join("\n");
@@ -104,7 +110,6 @@ const everything = (at = dir()): string => readdirSync(at, { withFileTypes: true
 
 test("Gate A leads with it, and asks once about the owner nobody has identified", () => {
   expect(lines()[0]).toBe("Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme");
-  expect(gateSummary(t.f, loadPlay(t.f, REF), "A")).toStartWith("nothing is handed off without: client reps");
   expect(readFileSync(join(dir(), "plan.md"), "utf8").split("## ")[0]).toContain("**Without this, nothing will be handed off:");
   expect(prereqs().decisions.map((d: { id: string }) => d.id)).toEqual([REPS_DECISION]);
   expect(prereqs().decisions[0].question).toBe(`Who is this deal owner? Write a name, a work email and "active", or "left" and who takes over. ${RILEY} (2 won)`);
@@ -406,8 +411,8 @@ test("Build puts the list in, Verify runs on it, and a play built on an earlier 
   expect([built.stage, built.status, built.statusMessage ?? ""]).toEqual(["gate_b", "gate", expect.any(String)]);
   // The sample's rows carry no owner, so all three were held while every assertion passed. Gate B leads with that.
   expect(JSON.parse(readFileSync(join(dir(), "verification.json"), "utf8")).verdicts.map((v: { status: string }) => v.status)).toEqual(Array(4).fill("passed"));
-  expect(gateReviewLines(t.f, built, "B")[0]!.text).toStartWith("Nothing was handed off in testing: none of the 3 real rows reached a step that hands a rep something");
-  expect(gateSummary(t.f, built, "B")).toStartWith("nothing was handed off in testing");
+  const read = gateB(built);
+  expect(read[read.indexOf("VERDICT") + 1]).toStartWith("Nothing was handed off in testing: none of the 3 real rows reached a step that hands a rep something");
   const hash = snapshotOf(t.f, REF)!.repsHash;
   expect(hash).toBe(loadReps(t.f, "acme").versions.at(-1)!.hash);
   expect(repsChangedLine(t.f, built)).toBeNull();
@@ -458,7 +463,7 @@ test("when only some rows were held, Gate B says how many and why", async () => 
   expect(nothingReachedARep(t.f, REF)).toBeNull();
   const says = "Handed off in testing: 1 of 3 real rows. The others: 2: the record has no owner. The rep list is in gw client reps acme";
   expect(someHeld(t.f, REF)).toBe(says);
-  expect(gateReviewLines(t.f, built, "B").map((l) => l.text)).toContain(says);
+  expect(gateB(built)).toContain(says);
 });
 
 test("real rows whose owner is on the list reach the handoff, and Gate B has nothing to say about it", async () => {

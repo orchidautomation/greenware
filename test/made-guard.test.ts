@@ -524,8 +524,7 @@ describe("on simulated Clay", () => {
     expect(b.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
     expect(loadMadeEvents(t.f, b)!.source).toBe("none");
     const lines = gateReviewLines(t.f, b, "B").map((l) => l.text).join("\n");
-    // After the two saves to Audiences that the live-run gate holds.
-    expect(lines).toContain("Not proven by a test: 3 steps that send or write, or that Greenware can't judge. Check each before you approve");
+    expect(lines).toContain("Not proven by a test: 1 step that sends or writes, or that Greenware can't judge. Check it before you approve");
     expect(lines).not.toContain("Already ran in tests");
     expect(lines).toContain('  "Ask the wiki": may write or send (use-ai): Greenware can\'t prove it only reads. Once live, it runs for real people, whatever it does');
   });
@@ -561,15 +560,15 @@ describe("on simulated Clay", () => {
     decideGate(t.f, play, { gate: "A", decision: "approved", waiveGold: "No labelled history" });
     const b = await advance(t.f, play, { runner });
     expect(b).toMatchObject({ stage: "gate_b", status: "gate" });
-    const shown = () => gateReviewLines(t.f, loadPlay(t.f, play), "B").map((l) => l.text);
+    const shown = () => gateReviewLines(t.f, loadPlay(t.f, play), "B").map((l) => l.text.trim());
     const tested = new Set((JSON.parse(readFileSync(join(playDir(t.f, play), "verification.json"), "utf8")) as { runs: { rowId: string }[] }).runs.map((r) => r.rowId));
     const RUNS_LIVE = "Once live, it runs for real people, whatever it does";
     const WHY = "may write or send (use-ai): Greenware can't prove it only reads";
-    const said = (rows: string) => `  "${NAME}" (${ids[0]}): ${WHY}. Already ran in tests, for ${rows}: if it sends or changes anything, that has already happened. ${RUNS_LIVE}`;
+    const said = (rows: string) => `"${NAME}" (${ids[0]}): ${WHY}. Already ran in tests, for ${rows}: if it sends or changes anything, that has already happened. ${RUNS_LIVE}`;
     expect(tested.size).toBeGreaterThan(1);
     expect(shown()).toEqual(expect.arrayContaining([expect.stringMatching(/^Not proven by a test: \d steps that send or write, or that Greenware can't judge\. Check each before you approve/), said(`${tested.size} test rows`), said(`${tested.size} test rows`).replace(ids[0]!, ids[1]!)]));
     // Clay's record of each run lists the gated one as skipped, so nobody says that it ran.
-    expect(shown()).toContain(`  "${NAME}" (${ids[2]}): ${WHY}. ${RUNS_LIVE}`);
+    expect(shown()).toContain(`"${NAME}" (${ids[2]}): ${WHY}. ${RUNS_LIVE}`);
 
     // Brought here by a gw that kept no such list: it is read when a person opens the review.
     const forget = () => rmSync(join(playDir(t.f, play), ".greenware", "gate-review.json"));
@@ -591,7 +590,7 @@ describe("on simulated Clay", () => {
     forget();
     const gone = "It isn't in the draft any more";
     const listed = opened();
-    const TASK_RAN = `  "Create AE task": Already ran in tests, for 1 test without a row: whatever it sent has already gone out. As it was then, it creates a rep task. ${gone}`;
+    const TASK_RAN = `"Create AE task": Already ran in tests, for 1 test without a row: whatever it sent has already gone out. As it was then, it creates a rep task. ${gone}`;
     expect(listed).toContain(TASK_RAN);
     // It is known to send, so it comes before the ones Greenware can't judge.
     expect(listed.indexOf(TASK_RAN)).toBeLessThan(listed.findIndex((l) => l.includes(ids[0]!)));
@@ -604,8 +603,8 @@ describe("on simulated Clay", () => {
     writeFileSync(state, readFileSync(state, "utf8").replaceAll(lost.started![0]!, "wfr_gone"));
     forget();
     expect(opened()).toEqual(expect.arrayContaining([
-      `  "Create AE task": May have run in a test Greenware can't see. As it was then, it creates a rep task. ${gone}`,
-      "  Greenware can't see all of 1 test run (not finished, or Clay didn't show it), so these steps may have run there too",
+      `"Create AE task": May have run in a test Greenware can't see. As it was then, it creates a rep task. ${gone}`,
+      "Greenware can't see all of 1 test run (not finished, or Clay didn't show it), so these steps may have run there too",
     ]));
     // This gw starts none of them again.
     old.mockRestore();

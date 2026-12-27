@@ -39,7 +39,7 @@ const WORDED: [RegExp, (m: RegExpExecArray) => string[]][] = [
   // A save to Clay's own Audiences is true of nearly every play: it is said apart, by name.
   [/^Not proven by a test: \d+ steps/, () => ["No test ran"]],
   [/^Verification \(verification\.json\): .* · (\d+) real records tested$/, (m) => [`${m[1]} real records tested`]],
-  [/^\d+\/\d+ assertions are not passed \((.*) unverified\)(?:; holdout (\S+) did not pass \((.*)\))?: publishing needs --accept-unverified/, (m) => [`${m[1]} not proven`, ...(m[2] ? [`holdout ${m[2]} not passed (${m[3]!.replace(/\.$/, "")})`] : []), "--accept-unverified"]],
+  [/^\d+\/\d+ assertions are not passed \((.*) unverified\)(?:; holdout (\S+) did not pass \((.*)\))?: publishing needs --accept-unverified/, (m) => [`${m[1]} not proven`, ...(m[2] ? [`holdout ${m[2]} did not pass (${m[3]!.replace(/\.$/, "")})`] : []), "--accept-unverified"]],
   [/^[✓✗?] (A\d+) \[(\w+)\] (.*?): (PASSED|FAILED|UNVERIFIED)(.*)$/, (m) => [`${m[1]} ${m[3]}`, `${m[1]} [${m[2]}]`, m[4] === "UNVERIFIED" ? "NOT PROVEN" : m[4]!, m[5]!]],
   [/^(.*?)(\S*…)? (\[rows: .*\])$/, (m) => [m[1]!, m[3]!]],
   [/^Audit \(audit\.json\): pass, (\d+) findings?$/, (m) => [`Audit: passed, ${m[1]} finding`]],
@@ -53,6 +53,8 @@ const WORDED: [RegExp, (m: RegExpExecArray) => string[]][] = [
   [/^Your answers, and how/, () => ["contract:"]],
   [/^Before you approve, the plan itself says:$/, () => ["The plan itself says"]],
   [/^Nothing was handed off in testing: (none of the \d+ real rows) .*(gw reject \S+ --gate B --to verify).*$/, (m) => ["Nothing was handed off in testing", m[1]!, m[2]!]],
+  [/^later, for a person \((.*?)\): (\S+?): (.*)$/, (m) => [m[1] === "after go-live" ? "Only after go-live, you:" : "Before go-live, you:", `${m[2]}: ${m[3]}`]],
+  [/^(Q\d+) you: (.*)$/, (m) => [`${m[1]}`, m[2]!]],
   [/^no assertion tests it$/, () => ["no check tests it"]],
 ];
 const facts = (said: string): string[] => {

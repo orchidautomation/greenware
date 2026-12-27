@@ -207,7 +207,7 @@ test("answer says what's still open, and the gate's next step is the user's deci
   expect(r.next.reason).toContain("Gate A is the user's decision");
   expect(r.next.review).toContain("plan.md");
   expect(JSON.stringify(r)).not.toContain("--defaults");
-  const text = gw("show", ref).out;
+  const text = gw("show", ref, "--details").out;
   expect(text).toContain("why this next step: Gate A is your decision");
   expect(text).toContain(`review in ${join(root, "plays", "acme", "p-01")}: spec.md, contract.json, plan.md`);
   // A client with no standards gets no Standards section (ORCHID-265: the scripted plan maps only what the client has).
@@ -261,10 +261,10 @@ test("twin gw run: Clarify asks all six P0s past the per-round limit, and Gate A
   expect(answered.to.message).toContain("10 assumed answers to check");
   expect(answered.ran.map((x: { stage: string }) => x.stage)).toEqual(["research", "spec", "plan"]);
   const text = gwEnv(env, "show", ref).out.replace(/\n +/g, " "); // show wraps long lines to the terminal
-  expect(text).toContain("assumed answers (defaults and the agent's own answers; you typed none of these):");
-  expect(text).toContain("Q3 [P0] Where do approved lookalikes go? assumed: A CSV export for the AE team (default)");
-  expect(text).toContain("Q9 [P2] Should company names in the output be normalized? assumed: Use Clay's normalized company name (default)");
-  expect(text).toContain("Q10 [P0] What marks an opportunity as closed-won? assumed: Opportunity stage = Closed Won (client CLAUDE.md, Systems) (agent)");
+  expect(text).toContain("Approving keeps these 10 answers, which you didn't type:");
+  expect(text).toContain("Q3 Where do approved lookalikes go? A CSV export for the AE team (the default)");
+  expect(text).toContain("Q9 Should company names in the output be normalized? Use Clay's normalized company name (the default)");
+  expect(text).toContain("Q10 What marks an opportunity as closed-won? Opportunity stage = Closed Won (client CLAUDE.md, Systems) (the agent's answer)");
   expect(text).toContain(`change one: gw reject ${ref} --gate A --to research --comment "Qn: <your answer>"`);
   const shown = json(gwEnv(env, "show", ref, "--json").out);
   expect(shown.assumed).toHaveLength(10);

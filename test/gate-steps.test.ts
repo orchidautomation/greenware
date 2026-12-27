@@ -65,11 +65,11 @@ async function gateB(at: { before?: Partial<Record<string, () => void>>; build?:
   return ref;
 }
 const lines = (ref: Play) => gateBLines(gateBReport(t.f, loadPlay(t.f, ref))).map((l) => l.text);
-/** Gate B's lines about steps: from the first that says what changed, or their heading, to the last step. */
+/** What Gate B says about steps under "when you approve": from the first that changed, or their heading, to the saves that wait for go-live. */
 const stepLines = (ref: Play) => {
-  const all = lines(ref);
-  const from = all.findIndex((l) => /^(?:Changed since it was tested|Not proven by a test)/.test(l));
-  return from < 0 ? [] : all.slice(from, all.findIndex((l) => l.startsWith("Verification")));
+  const all = lines(ref).map((l) => l.trim());
+  const from = all.findIndex((l) => /^(?:Changed since it was tested|Not proven by a test|Writes to real records in Clay's own Audiences)/.test(l));
+  return from < 0 ? [] : all.slice(from, all.findIndex((l) => l.startsWith("Starts by ")));
 };
 /** The same lines once a person opens the review, which reads the draft in Clay again. */
 const opened = (ref: Play) => {
@@ -89,15 +89,17 @@ const documented = async (ref: Play) => {
 const SAVE = (domain: string) => ({ nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "upsert-audiences-record", inputMappingConfig: {
   entityType: { type: "static", value: "ACCOUNT" }, "lookupFields|selectedLookupFields": { type: "static", value: ["domain"] }, "lookupFields|domain": { type: "reference", expression: "{{domain}}" }, "recordFields|selectedRecordFields": { type: "static", value: ["domain"] }, "recordFields|domain": { type: "reference", expression: domain },
 } }] });
-const SAVES = ["skipped:below_fit", "held:pending_ae_review"].map((x) => `  "Write to Audiences: ${x}": writes to Audiences. Once live, it writes to real records in Audiences`);
-const heading = (n: number) => `Not proven by a test: ${n} steps that send or write, or that Greenware can't judge. Check each before you approve; after publishing, ops.md says how to try them on a few records first:`;
+const SAVES = 'Writes to real records in Clay\'s own Audiences: "Write to Audiences: skipped:below_fit", "Write to Audiences: held:pending_ae_review". No test ran those writes';
+const ONE = "Not proven by a test: 1 step that sends or writes, or that Greenware can't judge. Check it before you approve; after publishing, ops.md says how to try them on a few records first:";
 const CHANGED = 'Changed since it was tested: "Suppression check" now sends or writes outside Clay. Find out in Clay who changed it and why before you approve';
 const BEGAN = "It didn't send or write outside Clay when it was last tested, and now it does";
 const tested = (ref: Play) => new Set((JSON.parse(readFileSync(join(playDir(t.f, ref), "verification.json"), "utf8")) as { runs: { rowId: string }[] }).runs.map((r) => r.rowId)).size;
 
 test("the sample play: its suppression function was read and stays inside Clay, so Gate B and ops.md list only the gated saves to Audiences, which run once live", async () => {
   const ref = await gateB();
-  expect(stepLines(ref)).toEqual([heading(2), ...SAVES]);
+  expect(stepLines(ref)).toEqual([SAVES]);
+  // Each is in the details in full too.
+  for (const x of ["skipped:below_fit", "held:pending_ae_review"]) expect(lines(ref)).toContain(`  "Write to Audiences: ${x}": writes to Audiences. Once live, it writes to real records in Audiences`);
   approveSeen(ref);
   const ops = await documented(ref);
   expect(ops).toContain("## First live check\n\nGreenware's tests don't prove these 2 steps");
@@ -110,7 +112,7 @@ test("the sample play: its suppression function was read and stays inside Clay, 
 test("a function that posts to Slack from right after Verify: Gate B and ops.md say so first, though tests ran the step as it was", async () => {
   const ref = await gateB({ before: { audit: () => addColumn("Post it", "slack-send-message") } });
   const step = `${SLACK}. ${BEGAN}. Tests ran it for ${tested(ref)} test rows, but the function behind it (t_suppress) has changed since`;
-  expect(stepLines(ref)).toEqual([CHANGED, heading(3), `  "Suppression check": ${step}. Once live, it acts on real people`, ...SAVES]);
+  expect(stepLines(ref)).toEqual([CHANGED, ONE, `"Suppression check": ${step}. Once live, it acts on real people`, SAVES]);
   // Nobody has opened the review, and it holds news: approving stops once to show it.
   expect(() => approve(ref)).toThrow("because you haven't been shown this review yet.");
   approve(ref);
@@ -122,14 +124,14 @@ test("a function that posts to Slack from right after Verify: Gate B and ops.md 
 
 test("a function that starts to post while the play waits at Gate B: approving stops once and shows it, and one that starts after Gate B is in ops.md", async () => {
   const ref = await gateB();
-  expect(stepLines(ref)).toEqual([heading(2), ...SAVES]);
+  expect(stepLines(ref)).toEqual([SAVES]);
   addColumn("Post it", "slack-send-message");
   expect(() => approve(ref)).toThrow(`Gate B: nothing was approved, because you haven't been shown this review yet. Since the play reached Gate B:\n- "Suppression check" wasn't there: ${SLACK}. ${BEGAN}`);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
   expect(stepLines(ref)[0]).toBe(CHANGED);
   // It is taken out again, which is one more review to read, and it comes back once the gate is behind us.
   suppress.columns = [...asShipped];
-  expect(opened(ref)).toEqual([heading(2), ...SAVES]);
+  expect(opened(ref)).toEqual([SAVES]);
   approve(ref);
   addColumn("Post it", "slack-send-message");
   expect(await documented(ref)).toContain(`- "Suppression check": ${SLACK}. ${BEGAN}`);
@@ -146,7 +148,7 @@ test("a saved Claygent that gains a tool after Verify is said first too, and the
   const ref = await gateB({ build: (add) => void (id = add("Label it", { nodeType: "agent", agentName: "Labeller", agentPrompt: "Is this company a partner?" })), before: { audit: gain } });
   const all = stepLines(ref);
   expect(all[0]).toBe('Changed since it was tested: "Label it" now sends or writes outside Clay. Find out in Clay who changed it and why before you approve');
-  expect(all[2]).toStartWith('  "Label it": ');
+  expect(all[2]).toStartWith('"Label it": ');
   expect(all[2]).toEndWith(`. ${BEGAN}. Tests ran it for ${tested(ref)} test rows, but the agent behind it (c_${id}) has changed since. Once live, it acts on real people`);
 });
 
@@ -167,25 +169,25 @@ test("a play whose Claygent has a lookup tool reaches Gate B without a person; o
   // gateB takes no answer of a person between Gate A and Gate B.
   const first = await gateB({ build: label(has(lookup)) });
   expect(loadPlay(t.f, first).attempts.filter((a) => a.stage === "build")).toHaveLength(1);
-  expect(stepLines(first)).toEqual([heading(2), ...SAVES]);
+  expect(stepLines(first)).toEqual([SAVES]);
   t.cleanup();
   // The sample Verify always runs the whole draft, which is refused with the server in it. So the server is away while it does.
   const second = await gateB({ build: label(has(lookup, server)), before: { verify: has(lookup), audit: has(lookup, server) } });
   expect(loadPlay(t.f, second).attempts.filter((a) => a.stage === "build")).toHaveLength(1);
-  expect(stepLines(second).find((l) => l.startsWith('  "Label it": '))).toContain('that can use the MCP server "notion-mcp", and Greenware can\'t tell what that does');
+  expect(stepLines(second).find((l) => l.startsWith('"Label it": '))).toContain('that can use the MCP server "notion-mcp", and Greenware can\'t tell what that does');
 });
 
 test("a save to Audiences a test ran as it is now needs no look; once it changes, it is listed again", async () => {
   let id = "";
   const ref = await gateB({ build: (add) => void (id = add("Save it", SAVE("{{domain}}"))) });
-  expect(stepLines(ref)).toEqual([heading(2), ...SAVES]);
+  expect(stepLines(ref)).toEqual([SAVES]);
   clay("workflows", "nodes", "update", snapshotOf(t.f, loadPlay(t.f, ref))!.workflowId, id, "--input", JSON.stringify(SAVE("www.{{domain}}")));
-  expect(opened(ref)).toContain(`  "Save it": writes to Audiences. Tests ran it for ${tested(ref)} test rows, but the step itself has changed since. Once live, it writes to real records in Audiences`);
+  expect(opened(ref)).toContain(`"Save it": writes to Audiences. Tests ran it for ${tested(ref)} test rows, but the step itself has changed since. Once live, it writes to real records in Audiences`);
 });
 
 test("something live that starts from Audiences after the tests: every save there is listed with it, and approving stops once to show it", async () => {
   const ref = await gateB({ build: (add) => void add("Save it", SAVE("{{domain}}")) });
-  expect(stepLines(ref)).toEqual([heading(2), ...SAVES]);
+  expect(stepLines(ref)).toEqual([SAVES]);
   const other = clay("workflows", "create", "--name", "Welcome").id as string;
   const from = clay("workflows", "triggers", "create", other, "--input", '{"triggerType":"audience_segment","audienceSegmentId":"audseg_x"}').workflowNodeId as string;
   clay("workflows", "nodes", "create", other, "--input", JSON.stringify({ name: "Greet", nodeType: "code", code: "def handler(context):\n    return {}\n", incomingEdges: [{ sourceNode: from }] }));
@@ -195,7 +197,7 @@ test("something live that starts from Audiences after the tests: every save ther
   const found = `writes to Audiences, and the live workflow ${other} starts from Audiences (audience_segment trigger)`;
   const why = `${found}${tables}`;
   expect(() => approve(ref)).toThrow(`\n- "Save it": now ${why}. Before: writes to Audiences\n`);
-  expect(stepLines(ref)).toContain(`  "Save it": ${why}. Tests ran it for ${tested(ref)} test rows. Once live, it writes to real records in Audiences`);
+  expect(stepLines(ref)).toContain(`"Save it": ${why}. Tests ran it for ${tested(ref)} test rows. Once live, it writes to real records in Audiences`);
   expect(stepLines(ref)).toHaveLength(4);
   // Something of another kind that starts from there is new to the person too: the first find isn't all of it.
   clay("signals", "create", "--type", "JobChange", "--name", "Role changes", "--activate", "--input", '{"entityType":"CONTACT","segmentIds":["audseg_closedwon45d"]}');
@@ -219,9 +221,9 @@ test("a play an older gw brought to Gate B: a harmless function it couldn't judg
   });
   // It kept no reading of the draft either.
   rmSync(join(playDir(t.f, ref), ".greenware", "gate-review.json"));
-  expect(opened(ref)).toEqual([heading(2), ...SAVES]);
+  expect(opened(ref)).toEqual([SAVES]);
   addColumn("Post it", "slack-send-message");
-  expect(opened(ref).find((l) => l.startsWith('  "Suppression check"'))).toBe(`  "Suppression check": ${SLACK}. Already ran in tests, for ${tested(ref)} test rows: if it sends or changes anything, that has already happened. As it was then, it calls a function whose columns Greenware doesn't read. Once live, it acts on real people`);
+  expect(opened(ref).find((l) => l.startsWith('"Suppression check"'))).toBe(`"Suppression check": ${SLACK}. Already ran in tests, for ${tested(ref)} test rows: if it sends or changes anything, that has already happened. As it was then, it calls a function whose columns Greenware doesn't read. Once live, it acts on real people`);
 });
 
 test("an agent that first shows up in Build, and that Clay doesn't show: Gate A can't ask, nothing stops, and Gate B says why and how", async () => {
@@ -233,5 +235,5 @@ test("an agent that first shows up in Build, and that Clay doesn't show: Gate A 
     add("Partner skipped", { nodeType: "code", code: "def handler(context):\n    return {}\n" }, check, { isDefaultRoute: true });
   } });
   // The switch isn't one golive.md turns. Greenware can't judge the agent, so it comes after what is known to write.
-  expect(stepLines(ref).at(-1)).toBe('  "Partner check": is an agent (c_partner) whose tools Clay didn\'t show, so it counts as a write. If it only reads, say so with gw client read-only acme c_partner --play gates. Nothing turns it on at go-live, so it won\'t act on real people');
+  expect(stepLines(ref).at(-2)).toBe('"Partner check": is an agent (c_partner) whose tools Clay didn\'t show, so it counts as a write. If it only reads, say so with gw client read-only acme c_partner --play gates. Nothing turns it on at go-live, so it won\'t act on real people');
 });
