@@ -3,11 +3,11 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { acceptFindings, advance, recoverInterrupted, resetForRetry } from "../src/core/engine.ts";
-import { decideGate, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { loadApproval, reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, factoryAt, tempFactory, type TempFactory, wsFacts } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, factoryAt, tempFactory, type TempFactory, wsFacts } from "./helpers.ts";
 
 // ORCHID-770, part 2: Clay's own validation of the draft comes before the question at Gate B.
 

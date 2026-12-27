@@ -27,10 +27,10 @@ import { type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
 import { type WriteSaid, writesSaid } from "../core/write-lines.ts";
 import { quotedSaid } from "../core/advice.ts";
-import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, questionPrint, questionsPrint } from "../core/questions.ts";
+import { acceptedDefaults, assumedAnswers, changeAssumed, loadQuestions, openQuestions, questionPrint, questionsPrint } from "../core/questions.ts";
 import { waitingSince } from "../core/waits.ts";
 import type { AttemptStamp, PlayEvent, PlayState } from "../core/schemas.ts";
-import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap } from "./format.ts";
+import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap, wrapHanging } from "./format.ts";
 
 export const ARTIFACTS = ["breakdown.md", "questions.md", "research.md", "spec.md", "contract.json", "requirements.json", "needs-ruling.md", "segment.json", "segment-count.json", "segment-saved.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md", "build.json", "snapshot.json", "verification.md", "verification.json", "audit.md", "audit.json", "published.json", "deliverables/README.md"];
 
@@ -205,6 +205,7 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
       replan: replanJson(f, play),
     };
   }
+  const took = acceptedDefaults(f, play);
   return {
     ref: refString(play),
     stage: play.stage,
@@ -219,7 +220,7 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
     artifacts: ARTIFACTS.filter((x) => existsSync(join(dir, x))),
     openQuestions: openQuestions(loadQuestions(f, play)).map((q) => q.id),
     questionsPrint: questionsPrint(loadQuestions(f, play)),
-    assumed: assumedAnswers(loadQuestions(f, play)).map((x) => ({ id: x.id, priority: x.priority, question: x.question, answer: x.answer ?? null, by: x.answeredBy === "agent" ? "agent" : "default", change: changeAssumed(f, play, x.id) })),
+    assumed: assumedAnswers(loadQuestions(f, play)).map((x) => ({ id: x.id, priority: x.priority, question: x.question, answer: x.answer ?? null, by: x.answeredBy === "agent" ? "agent" : "default", ...(took.has(x.id) ? { accepted: true } : {}), change: changeAssumed(f, play, x.id) })),
     stoppedOn: stoppedOn(f, play),
     ...rulingsJson(f, play),
     ...(gateJson ? { gate: gateJson } : {}),
@@ -436,6 +437,12 @@ export function humanNext(play: PlayState, step: Next, view: "board" | "show" | 
 export function fittedNext(next: { command: string; hint?: string }, width = termWidth()): string {
   const full = nextLine(next.command, next.hint);
   return visibleLength(full) <= width ? full : nextLine(next.command);
+}
+
+/** Every way on, when gw recommends none: what each leads to, then its whole command on a line of its own, so it pastes. */
+export function waysLines(ways: readonly Next[], width = termWidth(), lead = "next:"): string[] {
+  const does = (text: string) => wrapHanging(`- ${text}`, width - 2, "  ").map((l) => `  ${l}`);
+  return [`${lead} ${ways.length === 2 ? "two" : ways.length} ways, and which one is your choice`, ...ways.flatMap((w) => [...does(w.reason), `    ${forPerson(w.command!)}`])];
 }
 
 /** The first line of `gw show`: where the play is and what it needs, in plain words. */

@@ -35,6 +35,9 @@ export const pauseCommand = (play: PlayState): string => `gw pause ${refString(p
 /** What a stop says when it names the version live itself, and what comes after unpublishing it. */
 export const NO_RECORD = "this play has no record of that: somebody published it in Clay";
 
+/** How a stop says that Clay may still show less of a function it has just made than there is (same-stop.ts reads it). */
+export const NOT_YET = "a moment ago and doesn't";
+
 /** How a stop says that the workflow is gone (next.ts reads it). */
 export const DELETED = "was deleted in Clay, so there is nothing to publish";
 export const buildAgain = (play: PlayState): string => `gw reopen ${refString(play)} --gate B --comment "The workflow was deleted in Clay: build it again"`;

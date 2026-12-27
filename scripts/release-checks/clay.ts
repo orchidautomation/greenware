@@ -114,7 +114,7 @@ function saved(args: readonly string[]): string {
   return shown(args.map((a, i) => {
     if (args[i - 1] === "list-values") return "<field>";
     if (args[i - 1] === "--filter" && a.startsWith("{")) return JSON.stringify(shape(JSON.parse(a), { filter: true }));
-    if (args[i - 1] === "--query") return a.replace(/\b(?!(?:is_won|is_closed)\b)\w+(?= (?:is_null\b|is_not_null\b|not in\b|!?=))/g, "<field>");
+    if (args[i - 1] === "--query") return a.replace(/\b(?!(?:is_won|is_closed)\b)\w+(?= (?:is_null\b|is_not_null\b|not_in\b|!?=))/g, "<field>");
     return /^\d+(,\d+)*$/.test(a) && args[i - 1] !== "--limit" ? "<ids>" : a;
   }));
 }
@@ -161,6 +161,8 @@ export class Clay {
   /** How many commands were sent for a check, answered or not. */
   sends = 0;
   beforeSend = () => {};
+  /** Every answer to a command of a check, with what was sent. */
+  answered = (_args: readonly string[], _a: Answer): void => {};
 
   constructor(
     readonly factory: Factory,
@@ -207,6 +209,7 @@ export class Clay {
     this.sends++;
     this.beforeSend();
     const a = this.send(args);
+    this.answered(args, a);
     if (!o.quiet) {
       const answer = kept(a, this.known, { ...o, screen: true });
       ran.push({ command: saved(args), exitCode: a.exitCode, answer: kept(a, this.known, o) });

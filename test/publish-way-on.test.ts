@@ -13,6 +13,7 @@ import { nextStep, pausedStep } from "../src/core/next.ts";
 import { pausePlay, previewResume, resumePlay } from "../src/core/pause.ts";
 import { dropPause, loadPause, provenPause, standingPause } from "../src/core/pause-record.ts";
 import { playDir, readEvents } from "../src/core/play.ts";
+import { forReader } from "../src/cli/next-words.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
@@ -286,10 +287,46 @@ describe("Clay shows less of a function it has just made than there is", () => {
       expect({ status: w.play.status, published: w.published() }).toEqual({ status: "blocked", published: false });
       expect(w.play.statusMessage).not.toMatch(/delete|gw stop|can't finish/);
       expect(nextStep(w.f, w.play)).toMatchObject({ action: "retry", command: "gw retry acme/function-01" });
+      // Still not there a moment later: that is no reason to give up.
+      resetForRetry(w.f, w.ref);
+      await publishing(w, hide);
+      expect(JSON.stringify(nextStep(w.f, w.play))).not.toMatch(/same stop|gw stop/);
+      expect(nextStep(w.f, w.play)).toMatchObject({ action: "retry", command: "gw retry acme/function-01" });
       await retry(w);
       expect({ status: w.play.status, functions: w.functions().length }).toEqual({ status: "done", functions: 1 });
     }, 60_000);
   }
+});
+
+describe("the same stop at Publish again after a gw retry", () => {
+  const stops = (n: ReturnType<typeof nextStep>) => [n, ...(n.alternatives ?? [])].filter((x) => x.action === "stop").length;
+
+  test("a version nobody approved: gw says it is the same stop, in words for the person, and offers one way to end the play", async () => {
+    const w = new World(await approved("workflow"), "workflow");
+    w.publish();
+    await retry(w);
+    await retry(w);
+    const next = forReader(nextStep(w.f, w.play));
+    expect(next).toMatchObject({ action: "pause", command: "gw pause acme/p-01" });
+    expect(next.reason).toMatch(/so pause it first\. This play ended in the same stop as last time/);
+    expect(JSON.stringify(next)).not.toMatch(/the user|they /);
+    expect(stops(next)).toBe(1);
+  }, 60_000);
+
+  test("a play that can't finish: ending it stays the step, and trying again isn't one", async () => {
+    const w = new World(await approved("function"), "function");
+    const lose = losing(CONVERT, true);
+    await publishing(w, (n, call, run) => {
+      if (call.startsWith(CONVERT)) w.edit();
+      return lose(n, call, run);
+    });
+    await retry(w);
+    const first = nextStep(w.f, w.play);
+    expect(first).toMatchObject({ action: "stop", needsHuman: true, command: expect.stringMatching(/^gw stop acme\//) });
+    await retry(w);
+    expect(nextStep(w.f, w.play)).toEqual(first);
+    expect(stops(first)).toBe(1);
+  }, 60_000);
 });
 
 describe("what gw prints about an answer that can't be followed any more is accepted", () => {

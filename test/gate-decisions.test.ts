@@ -7,7 +7,8 @@ import { settledItems, settledPrompt } from "../src/core/blocked-build.ts";
 import { showJson } from "../src/cli/views.ts";
 import { advance } from "../src/core/engine.ts";
 import { DECISION_ACTIONS, decisionErrors, decisionsText, gateDecisions, plannerText, renderDecisions } from "../src/core/gate-decisions.ts";
-import { decideGate, gateHash, isGateApproved, openDecisions, pendingRulings } from "../src/core/gates.ts";
+import { gateAList, rulingsFor } from "../src/core/gate-asks.ts";
+import { gateHash, isGateApproved, openDecisions, pendingRulings } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { personsWords } from "../src/core/open-decisions.ts";
@@ -16,7 +17,7 @@ import { gateReviewLines, laterLines } from "../src/core/review.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { decideShown, factoryAtGateA, readBy, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, factoryAtGateA, readBy, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory | undefined;
@@ -221,6 +222,24 @@ describe("an option whose text could mean a no (ORCHID-775)", () => {
     for (const [i, what] of DONT_BUILD.entries()) if (i % 2 === 0) expect([what, all]).toEqual([what, expect.stringContaining(`${i + 1}. Which one? → as recommended: `)]);
     say("all as recommended", true);
     expect(loadPlay(t!.f, REF).stage).toBe("build");
+  });
+
+  test("the command printed under the list takes such a recommendation at once, because the list shows its whole text", async () => {
+    const what = "The owner is read from the account in the CRM, then checked against the client's rep list and the territory the account belongs to, which the CRM holds too. Hold it, and tell nobody until an owner is set";
+    await atGateA(scope, against(what));
+    const list = gateAList(t!.f, loadPlay(t!.f, REF));
+    expect(list.asks.map((a) => a.text)).toContain(`2. What happens to a personal email? (recommended: ${what})`);
+    expect(rulingsFor(list.asks)).toBe("all as recommended");
+    const reviewed = gateHash(t!.f, REF, "A");
+    const decide = (comment: string, expectedArtifactHash?: string) => decideGate(t!.f, REF, { gate: "A", decision: "approved", comment, expectedArtifactHash });
+    // Without the review it is for, or in other words, it is shown back. That says nothing of past results, which nobody mentioned.
+    for (const said of [refusal(() => decide("all as recommended")), refusal(() => decide("yes to all", reviewed)), refusal(() => decide("1: everyone; 2: hold-them", reviewed))]) {
+      expect(said).toContain("this builds this version, whatever its text says");
+      expect(said).not.toContain("past results");
+    }
+    expect(refusal(() => decide("all as recommended", "0".repeat(64)))).toContain("Nothing was approved");
+    decide("all as recommended", reviewed);
+    expect(settled("decision.personal-email")).toBe(`What happens to a personal email?: as recommended: ${what}`);
   });
 
   test("the list says it builds, whatever its text says, and it is never out of reach", async () => {

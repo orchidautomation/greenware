@@ -12,7 +12,7 @@ import { isOpen, MAY_LAND, notLiveCommand, type PublishCall, UNDECIDED } from ".
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
 import { readSnapshot } from "./snapshot.ts";
 import { lostLines } from "./spent-record.ts";
-import { cantFinish, deletedInClay, endPlay } from "./way-on.ts";
+import { cantFinish, deletedInClay, endPlay, NOT_YET } from "./way-on.ts";
 
 /**
  * What became of turning a function play's tested group into a published function, when Clay's answer was lost
@@ -103,11 +103,11 @@ export function lookForFunction(f: Factory, play: PlayState, snap: SnapshotRecor
   const id = made[0]!;
   const calls = conversionsSent(f, play).filter((c) => ofGroup(snap)(c) && !refused(c));
   const got = read(["workflows", "get", id]);
-  const early = (what: string) => ({ unread: `it named function ${id} a moment ago and ${what}`, soon: true as const });
-  if (notFound(got)) return justMade(read, calls) ? early("doesn't show it yet") : { other: `function ${id} was deleted in Clay` };
+  const early = (what: string) => ({ unread: `it named function ${id} ${NOT_YET} ${what}`, soon: true as const });
+  if (notFound(got)) return justMade(read, calls) ? early("show it yet") : { other: `function ${id} was deleted in Clay` };
   const live = z.object({ id: z.literal(id), name: z.string().optional(), type: z.literal("subworkflow"), publishedSnapshotId: z.string().min(1), createdAt: z.string().optional() }).safeParse(got.json);
   if (got.exitCode !== 0) return { unread: `it didn't show function ${id} (workflows get exit ${got.exitCode})` };
-  if (!live.success) return justMade(read, calls) ? early("doesn't show it published yet") : { other: `${id} isn't a published function` };
+  if (!live.success) return justMade(read, calls) ? early("show it published yet") : { other: `${id} isn't a published function` };
   if (summary.nodeGroups?.some((g) => g.id === target.groupId) || left(nodes).length) return { other: `${wf} calls function ${id}, and still holds the tested group's steps` };
   const list = read(["workflows", "snapshots", "list", wf]);
   if (notFound(list)) return { deleted: true };
@@ -118,7 +118,7 @@ export function lookForFunction(f: Factory, play: PlayState, snap: SnapshotRecor
   const could = madeByOne(read, calls, live.data);
   if (could.why && !confirmable(could.why)) return { other: `${wf} calls function ${id}, which was there before the conversion was sent` };
   const edited = notAsMade(read, id, publishedSnapshotId);
-  if (edited) return "gone" in edited && justMade(read, calls) ? early("doesn't list its versions yet") : edited;
+  if (edited) return "gone" in edited && justMade(read, calls) ? early("list its versions yet") : edited;
   const fn = { id, name: known?.name ?? live.data.name ?? id };
   // Clay's own answer named it, or a person said that the conversion happened: nobody has to be asked whose it is.
   const said = known || calls.some((c) => c.resolution?.outcome === "happened");

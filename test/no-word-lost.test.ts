@@ -15,7 +15,7 @@ import { canFollow, onlyShows, ownComments } from "../src/core/comments.ts";
 import { advance, moveHeld, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { addClient, clientDir, type Factory, initFactory, loadClient } from "../src/core/factory.ts";
 import { retirePlay } from "../src/core/actions.ts";
-import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { reopenGate } from "../src/core/gates.ts";
 import { heldPlay, heldPlays, isHeld, releaseHold, settleLines, unfinishedMove, waysOn } from "../src/core/hold.ts";
 import { playItems } from "../src/core/inbox.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -30,6 +30,7 @@ import { isPlaceholder, numberedBlank } from "../src/core/reasons.ts";
 import { renderPlay } from "../src/herdr/watch.ts";
 import { nowLines } from "../src/tui/now.ts";
 import { WORKSPACES, WORKSPACES_MAIN_TOOK } from "./workspace-names.ts";
+import { decideConfirmed as decideGate } from "./helpers.ts";
 
 setDefaultTimeout(90_000); // some tests here run gw itself, and CI machines are busy
 
