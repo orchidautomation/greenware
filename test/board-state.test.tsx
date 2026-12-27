@@ -197,16 +197,19 @@ describe("the Now panel shows what the play's state needs, then the action", () 
   });
 });
 
-test("the board renders within 100×30: the Now panel's state and its next line show, nothing runs off", async () => {
+test.each([30, 38])("the board renders within 100×%i: the Now panel's state shows, nothing runs off, and its next line is whole or a scroll away", async (height) => {
   t = tempFactory({ gold: true });
-  await atGateA();
-  setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 100, height: 30 });
+  const ref = await atGateA();
+  setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 100, height });
   await setup.renderOnce();
   const frame = setup.captureCharFrame();
   const rows = frame.replace(/\n$/, "").split("\n");
-  expect(rows.length).toBeLessThanOrEqual(30);
+  expect(rows.length).toBeLessThanOrEqual(height);
   for (const r of rows) expect(r.length).toBeLessThanOrEqual(100);
   expect(frame).toContain(" Now ");
+  const panel = rows.map((r) => r.split("││")[1]?.replace(/[█▀▄]?│$/, "").trim() ?? "").join("");
+  if (height === 30) expect(frame).toMatch(/[█▀▄]│$/m);
+  else expect(panel).toContain(`next: gw approve acme/la-01 --gate A --expect${reviewGate(t.f, ref, "A").hash}`);
   expect(frame).toContain("Gate A: review the plan");
   expect(frame).toContain("acme/la-01");
   // The hash of what was shown is this run's own.

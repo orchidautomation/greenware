@@ -59,6 +59,15 @@ test("an address only this network can reach, and one with a field named like a 
   for (const name of ["keyword", "monkey", "author", "domain", "signal", "company_name"]) expect([name, lookupAddress(`${HOST}?${name}={row}`)]).toEqual([name, `${HOST}?${name}={row}`]);
 });
 
+test("a path's ordinary names and ids are no key, whatever word stands beside them; a key's own shape is one anywhere", () => {
+  for (const path of [
+    "/v1/companyProfiles/lookup2", "/companies/12345678", "/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/export", "/files/reportQ32025Final.json", "/x/550e8400-e29b-41d4-a716-446655440000",
+    "/v1/key=companyProfiles2024Q3", "/v1/token:companyProfiles2024Q3", "/key/companyProfiles2024Q3", "/user:acme/pass:Profiles2024x",
+  ]) expect([path, lookupAddress(`https://api.example.com${path}`)]).toEqual([path, `https://api.example.com${path}`]);
+  const key = `sk_live_${"51H8xYzAbCdEfGhIjKlMnOpQr"}`;
+  for (const at of [`/${key}/x`, `/hooks/${key}`, `/hooks/${key.replaceAll("_", "%5F")}`, `/x?view=${key}`, `/x [accept: ${key}]`]) expect([at, lookupAddress(`https://api.example.com${at}`)]).toEqual([at, null]);
+});
+
 test("what a person vouches for says plainly what is sent, and where", () => {
   expect(vouchForAddress(`${HOST}?email={row}`)).toContain("Each record's `email` is sent to api.example.com.");
   expect(vouchForAddress(`${HOST}?domain={row}&email={row}`)).toContain("Each record's `domain` and `email` are sent to api.example.com.");

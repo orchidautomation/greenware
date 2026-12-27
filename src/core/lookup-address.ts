@@ -1,4 +1,4 @@
-import { secretKinds } from "./secrets.ts";
+import { findSecrets, secretKinds } from "./secrets.ts";
 
 /**
  * The web address a step only looks something up at (ORCHID-739), as a person vouches for it: `https://host/path`, with
@@ -40,6 +40,16 @@ function isPrivateHost(hostname: string): boolean {
 }
 
 /**
+ * Whether an address holds a key. A path is made of names and ids (`companyProfiles2024`, a sheet's id), so each part of
+ * it is judged by itself and only a key's own shape (`sk_live_…`) counts, whatever word stands beside it. In a query
+ * value or a header, what stands beside it counts too.
+ */
+function holdsKey(path: string, rest: string): boolean {
+  const shaped = (text: string) => findSecrets(text).some((x) => x.certain);
+  return shaped(path) || new URL(path).pathname.split("/").some((part) => shaped(decodeURIComponent(part))) || secretKinds(rest).length > 0;
+}
+
+/**
  * An address as it is compared and shown, with these query fields added (null for a record's value) and these headers.
  * Null when it can't be vouched for.
  */
@@ -68,7 +78,8 @@ export function lookupAddress(given: string, more: readonly (readonly [string, s
     if (sent.some(([name], i) => asksOtherwise(name) || namesSecret(name) || sent[i + 1]?.[0] === name) || head.some((x) => new RegExp(`^ ${HEADER.source}$`).exec(x) === null)) return null;
     const address = `${url.origin}${url.pathname}${fields.length ? `?${fields.map(([name, value]) => `${encodeURIComponent(name)}=${value === null ? ROW : encodeURIComponent(value)}`).join("&")}` : ""}${head.join("")}`;
     // One that holds a key would put it in a record, a command and a message.
-    return address.length <= LONGEST && !secretKinds(address).length ? address : null;
+    const path = `${url.origin}${url.pathname}`;
+    return address.length <= LONGEST && !holdsKey(path, address.slice(path.length)) ? address : null;
   } catch {
     return null; // not an address, or not written as one
   }

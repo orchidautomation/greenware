@@ -510,8 +510,9 @@ test("a new plan says what its risks are, or that it has none; one that says nei
 
 test("Gate A says whether the plan names no risk or doesn't say, and a plan that doesn't say can still be approved", async () => {
   t = await factoryAtGateA();
-  const top = () => gateReviewLines(t.f, now(), "A").map((l) => l.text)[0]!;
-  expect(top()).toBe("The plan names no risk that Build stops, or that nothing is sent or found.");
+  const top = (at = 0) => gateReviewLines(t.f, now(), "A").map((l) => l.text)[at]!;
+  // Under the workspace: it is no warning. A plan that names a risk or doesn't say starts with that.
+  expect(top(1)).toBe("The plan names no risk that Build stops, or that nothing is sent or found.");
   edit("prereqs.json", ({ risks: _, ...p }) => p);
   expect(top()).toBe(`This plan doesn't say whether Build may stop, or whether nothing may be sent or found. Read "## Risks" in plan.md before you approve.`);
   approveShown(t.f, REF);
