@@ -241,7 +241,7 @@ function togetherIn(b: Block): Sentence[][] {
     const before = b.lines[i - 1];
     const labelled = /^[^:]{1,40}:/.test(bare(line.text));
     const list = isBullet(line.text) && !labelled ? line.under.join("\n") : null;
-    const runsOn = before && !isBullet(line.text) && !isRow(line.text) && !isRow(before.text) && !labelled && !/[.!?:]["”')\]]*\s*$/.test(before.text);
+    const runsOn = before && !line.apart && !isBullet(line.text) && !isRow(line.text) && !isRow(before.text) && !labelled && !/[.!?:]["”')\]]*\s*$/.test(before.text);
     const unit = list !== null ? lists.get(list) : runsOn ? units.at(-1) : undefined;
     for (const [k, x] of own.entries()) {
       if (k || !unit) units.push([x]);

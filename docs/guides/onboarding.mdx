@@ -166,7 +166,7 @@ Research ends with one page: the client's ideal customer beside its own wins, wh
 
 ```txt
 $ gw client sheet acme
-Acme: 2 known, 7 guesses, 12 gaps (read 2026-12-27)
+Acme: 2 known, 7 guesses, 11 gaps (read 2026-12-27)
 Not approved yet. Fix what is wrong and approve it once; every later play uses
 it.
 
@@ -178,7 +178,7 @@ it.
     riley@acme.example, active"
 
 Ideal customer profile
-  gap    There is no profile to approve yet.
+  guess  Who it sells to: not known yet. No play targets by a customer profile.
   …
 
 Who must never be contacted
@@ -199,7 +199,11 @@ What the client's fields mean
          fields.customer; audf_customer, boolean; on for 0 of 3 companies
   gap    New business: not known yet.
          fields.new_business; no value of "Opportunity Type" reads as new
-         business: it holds "0125g000000QkXtAAK" (2), "0125g000000QkXyAAK" (1)
+         business: it holds "0125g000000QkXtAAK" (2), "0125g000000QkXyAAK" (1).
+         Those are Salesforce record type ids. Their names are in Salesforce
+         Setup, under Object Manager, Opportunity, Record Types: open one, and
+         its id is in the page's address. To say so, correct fields.new_business
+         to the id that means new business
   known  Closed-won means the deal field "Stage" is "Closed Won".
   known  Closed-lost means the deal field "Stage" is "Rejected".
 
@@ -240,7 +244,7 @@ next: gw client approve acme --expect 55fd02aac545
 - When every deal at a stage you approved as lost or open has since been won, or every one at an open stage has been closed, the next refresh asks how that stage counts now.
 - A deal stage means one thing: closed-won, closed-lost, open, or none of these. When you count one as won, gw takes it out of the others and prints that under `Changed with it:`.
 - Every line is shown whole, however long, and no rule is ever left off the page. When a field holds more values than fit in a sentence, the line says how many more, and `--all` lists each one with its count.
-- An ideal customer gw can't turn into limits it can count ("founders we like") is shown as a rule instead, and plays follow the words as they stand. Give the limits to replace it: `--correct "icp.size=50-1,000"`.
+- An ideal customer gw can't turn into limits it can count ("founders we like") is a question. Approving without an answer saves "not known yet": no play targets by those words, and each asks whom to target. Give the limits to answer it: `--correct "icp.size=50-1,000"`.
 - A yes/no field for customers or do-not-contact has a line that says which of the two counts: `In the person field "OK to contact", yes means do not contact.`, with how many records say yes and how many say no. gw starts from yes and never guesses from the field's name, so check this line. If it is the other way round: `--correct "fields.do_not_contact_value=no"`. When the counts disagree with yes, the page asks instead: when yes is on for more than half of all people in a do-not-contact field, or when a customer field is yes less often among the companies with a closed-won deal than among the others. That question has no recommended answer, and nothing is approved until you give one. In `gw start`, type `1` or `2`. The command on the page has a blank for it: `--correct "fields.do_not_contact_value=<1 or 2>"`.
 - What gw counted that speaks against a line is always under it, also after you approved it: `off for 12 of 40 companies with a closed-won deal` under a customer field, or `of 5 "Rejected" deals, 5 marked won` under closed-lost. A play that keeps customers out by that field reaches those 12.
 - A **gap** is something nobody could read or tell. Here the deal type holds Salesforce ids, which don't say what they mean. It counts as nothing, and doesn't hold up the rest. If you know the answer, give it with `--correct`. If Clay couldn't be read, the page is read again the next time you open it. Approving while a rule is not set says so, because plays then leave nobody out by it.
@@ -519,13 +523,14 @@ To save exactly this:  gw client icp acme --accept --expect a7144341dfd9 --set s
 A stated profile that fits fewer than one in five of the past wins may be old, wrong or a plan. Only a person knows, so gw never offers it for a plain yes. It asks, with the facts beside it:
 
 ```txt
-Acme: is what it stated who it sells to? Few of its past wins fit.
+Acme: none of its 260 past wins fits what was stated (Entertainment or Music),
+so no play targets by it until a person says who the client sells to.
 
-Stated in Clay's business context: Entertainment or Music. 1 of its 91 past wins
-(1%) fit.
-Counted: 91 won and 45 lost companies in the last 12 months. The wins, most
-first: industries Software (60), Retail (30), Music (1); countries United States
-(61), Canada (30); employees 51–200 (61), 201–500 (30).
+Stated in Clay's business context.
+Counted: 260 won and 223 lost companies in the last 12 months. The wins, most
+first: industries Software (80), Retail (60), Construction (50); countries
+United States (210), Canada (50); employees 51–200 (170), 201–500 (60),
+1,001–5,000 (30).
 
 1. Not known yet (what a plain yes approves)
    Plays target: nothing by a customer profile, until somebody says who the
@@ -533,12 +538,29 @@ first: industries Software (60), Retail (30), Music (1); countries United States
    Every play asks whom to target instead.
 
 2. Target what was stated
-   Plays target: any size; any country; Entertainment or Music (6 companies in
+   Plays target: any size; any country; Entertainment or Music (3 companies in
    Clay).
-   1 of its 91 past wins (1%) fit.
+   0 of its 260 past wins (0%) fit.
+
+Which industries does the client sell to?
+  Software (80 of 260 past wins)
+  Retail (60 of 260 past wins)
+  Construction (50 of 260 past wins)
+  Hospital and Health Care (40 of 260 past wins)
+  Field Services (30 of 260 past wins)
 ```
 
-A plain yes approves "not known yet". The `icp.company.default` standard then says so in those words, every play asks whom to target, and what the client rules out stays ruled out. The question stays open: answer it whenever you know, with `--set rule=stated` if the client means it, or with the sizes, countries and industries it does sell to.
+Answer with as many as are right, in one command. It shows what that saves before it saves anything:
+
+```bash
+gw client icp acme --set "industries=Software, Retail"
+```
+
+On the client sheet it is the same one question, with the same choices by number: `--correct "icp.industries=2"`, or `--correct "icp.industries=Software, Retail"` for several. When it is the size or the country that leaves the wins out, gw asks about that instead.
+
+A plain yes approves "not known yet". The `icp.company.default` standard then says so in those words, in place of what it said before, every play asks whom to target, and what the client rules out stays ruled out. Answer whenever you know, or with `--set rule=stated` if the client means what it stated.
+
+A text that only describes the client ("Acme helps ambitious teams run repeatable marketing, revenue, event, or global programs") gets the same question. It is shown once, whole, as background, and you are never asked what a piece of it rules out.
 
 #### How the client's words are read
 

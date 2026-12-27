@@ -107,7 +107,7 @@ for (const c of CLIENTS) {
     setStandard(t.f, "acme", { key: ICP_STANDARD, rule: c.stated });
     await icpPart.collect(t.f, loadClient(t.f, "acme"));
     const d = icpDecision(t.f, "acme")!;
-    expect(d.title).toEqual(c.asks === "few" ? expect.stringMatching(/^Acme: is what it stated who it sells to\? (?:Few|None) of its past wins fit\.$/) : c.asks === "unread" ? "Acme: what does its stated profile limit?" : c.asks ? `Acme: should plays ${c.asks}?` : "Acme: should every play follow the profile it stated?");
+    expect(d.title).toEqual(c.asks === "few" ? expect.stringMatching(/^Acme: (?:only \d+ of its \d+ past wins(?: gw can place)? fits?|none of its \d+ past wins(?: gw can place)? fits) what was stated \(.+\), so no play targets by it until a person says who the client sells to\.$/) : c.asks === "unread" ? "Acme: what does its stated profile limit?" : c.asks ? `Acme: should plays ${c.asks}?` : "Acme: should every play follow the profile it stated?");
     if (c.asks === "few") expect([d.options[0]?.label, d.options.slice(1).map((o) => [o.choice, o.recommended]), d.checks.some((x) => x.startsWith("What was stated can't be kept"))]).toEqual(["Not known yet", d.options.length > 1 ? [["stated", false]] : [], d.options.length < 2]);
     else if (c.asks === "unread") expect(d.options).toEqual([]);
     else expect([d.options.length, d.options[0]?.choice, d.options.map((o) => o.recommended)]).toEqual(c.asks ? [2, c.recommends!, [true, false]] : [0, undefined, []]);

@@ -239,6 +239,8 @@ export interface Line {
   text: string;
   /** The bullets it is nested under, outermost first. */
   under: string[];
+  /** An empty line stands before it, so it goes on with nothing. */
+  apart?: true;
 }
 export interface Block {
   /** The headings it is under, for a person to read. */
@@ -328,7 +330,9 @@ export function blocksOf(text: string, industries: readonly string[]): Block[] {
   }
   const open: Open[] = [{ rank: 0, mode: "wants", market: false, heading: null, lines: [], above: [], loose: null }];
   let nested: Array<{ indent: number; text: string }> = [];
+  let gap = false;
   for (const line of text.replace(/\*\*\(confirm\)\*\*:?|\(confirm\):?/gi, "").split("\n")) {
+    if (!line.trim()) gap = true;
     if (!line.trim() || /^\s*([-=*_])\1{2,}\s*$/.test(line) || /^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$/.test(line)) continue;
     const now = open.at(-1)!;
     const h = headingOf(line);
@@ -343,7 +347,8 @@ export function blocksOf(text: string, industries: readonly string[]): Block[] {
     }
     const indent = /^\s*/.exec(line)![0].replace(/\t/g, "    ").length;
     nested = nested.filter((x) => x.indent < indent);
-    now.lines.push({ text: line.trim(), under: nested.map((x) => x.text) });
+    now.lines.push({ text: line.trim(), under: nested.map((x) => x.text), ...(gap ? { apart: true } : {}) });
+    gap = false;
     nested.push({ indent, text: line.trim() });
   }
 

@@ -8,7 +8,7 @@ import { buildSheet } from "./client-sheet.ts";
 import { workspaceDoubt } from "./onboard.ts";
 import { workspaceFileProblem } from "./workspace.ts";
 import { listPlays } from "./play.ts";
-import { onlyProfileWaits } from "./icp.ts";
+import { notKnown, onlyProfileWaits } from "./icp.ts";
 import { loadStandards } from "./standards.ts";
 import { unsavedStandardsLists } from "./suppression.ts";
 
@@ -188,22 +188,25 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
   });
   const standards = loadStandards(f, clientId);
   // Only the customer profile still waits: accepting the proposals leaves it there, because it is a question (icp.ts).
-  const profileWaits = has("standards.proposed.json") && onlyProfileWaits(f, clientId);
+  const waits = has("standards.proposed.json") && onlyProfileWaits(f, clientId);
+  // "Not known yet" is an answer: research's guess goes on waiting, and nothing else does.
+  const answered = waits && notKnown(f, clientId) !== null;
+  const profileWaits = waits && !answered;
   const missingCore = CORE_STANDARDS.filter((k) => !standards.some((s) => s.key === k));
   add({
     key: "standards",
     label: "Standards",
     title: "Client standards (always-on rules: customers, who to exclude, personas, ICP)",
     required: true,
-    state: has("standards.proposed.json") ? "pending" : missingCore.length ? "missing" : "done",
+    state: has("standards.proposed.json") && !answered ? "pending" : missingCore.length ? "missing" : "done",
     detail: profileWaits
       ? "who the client sells to is a question for you"
-      : has("standards.proposed.json")
+      : has("standards.proposed.json") && !answered
         ? "onboarding proposed standards; review and accept them"
         : missingCore.length
           ? `${standards.length} set; missing core: ${missingCore.join(", ")}`
-          : `${standards.length} set`,
-    next: profileWaits ? `gw client icp ${clientId}` : has("standards.proposed.json") ? `gw client sheet ${clientId}` : missingCore.length ? (first ?? `gw client standard ${clientId} ${missingCore[0]} --rule "…"`) : undefined,
+          : `${standards.length} set${answered ? "; who the client sells to is not known yet" : ""}`,
+    next: profileWaits ? `gw client icp ${clientId}` : has("standards.proposed.json") && !answered ? `gw client sheet ${clientId}` : missingCore.length ? (first ?? `gw client standard ${clientId} ${missingCore[0]} --rule "…"`) : undefined,
   });
   const sheet = buildSheet(f, clientId);
   add({

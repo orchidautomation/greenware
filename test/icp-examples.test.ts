@@ -6,7 +6,7 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { approveSheet, buildSheet, collectSheet } from "../src/core/client-sheet.ts";
+import { approveSheet, buildSheet, collectSheet, recordShown } from "../src/core/client-sheet.ts";
 import { clientDir, type Factory, loadClient } from "../src/core/factory.ts";
 import { approvedProfile, ICP_STANDARD, icpDecision, icpPart, keepAgentReading, notKnown, previewCorrections, profileLine } from "../src/core/icp.ts";
 import { AgentReading, readTogether } from "../src/core/icp-reading.ts";
@@ -173,8 +173,9 @@ function stated(context: string, clauses?: Entry[], groups = WINS, more: Partial
   return { f: t.f, page, yes, file: (name: string) => join(clientDir(t.f, "acme"), name), rule: () => loadStandards(t.f, "acme").find((x) => x.key === ICP_STANDARD)?.rule };
 }
 /** What `gw client icp acme …` prints. */
-const printed = (f: Factory, ...args: string[]): string => {
-  const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "client", ...args], { env: { ...process.env, HOME: f.root, GW_HOME: f.root, COLUMNS: "4000", NO_COLOR: "1", USER: "dana" } });
+const printed = (f: Factory, ...args: string[]): string => printedAt(f, "4000", ...args);
+const printedAt = (f: Factory, columns: string, ...args: string[]): string => {
+  const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "client", ...args], { env: { ...process.env, HOME: f.root, GW_HOME: f.root, COLUMNS: columns, NO_COLOR: "1", USER: "dana", GW_CLAY: "live" } });
   return `${r.stdout}${r.stderr}`;
 };
 
@@ -183,8 +184,8 @@ test("Clay's prose about who a client sells to is one question, whole, and a pla
     const c = stated(ACME, clauses);
     const d = await c.page();
     // One question, with the client's words in one piece, and nothing of them anywhere else.
-    expect([d.question!.lines.flatMap((x) => x.lines), d.lines, d.words, d.options, d.targets]).toEqual([[ACME], [], [], [], "any size; any country; any industry"]);
-    expect(d.checks.filter((x) => x.includes("?"))).toEqual([]);
+    expect([d.which!.asks, d.background, d.question, d.lines, d.words, d.checks, d.options.map((o) => o.choice)]).toEqual(["Which industries does the client sell to?", [ACME], null, [], [], [], ["unknown"]]);
+    expect(d.which!.choices).toEqual(["Software (60 of 91 past wins)", "Retail (30 of 91 past wins)", "Music (1 of 91 past wins)"]);
     expect(d.evidence.join(" ")).toContain("The wins, most first: industries Software (60), Retail (30), Music (1); countries United States (61), Canada (30); employees 51–200 (61), 201–500 (30).");
     expect(printed(c.f, "icp", "acme")).toContain('To approve "not known yet", so no play targets by a customer profile until you answer:\n  gw client icp acme --accept --expect ');
     c.yes();
@@ -192,25 +193,26 @@ test("Clay's prose about who a client sells to is one question, whole, and a pla
     expect(c.rule()).not.toMatch(/music|entertainment|event|revenue/i);
     // It is said, it is kept, and the question stays open.
     const after = await c.page();
-    expect([after.state, after.accept, after.notKnown!.by, after.question!.lines.flatMap((x) => x.lines)]).toEqual(["confirmed", null, expect.stringMatching(/^dana on /), [ACME]]);
+    expect([after.state, after.accept, after.notKnown!.by, after.which!.asks, after.background]).toEqual(["confirmed", null, expect.stringMatching(/^dana on /), d.which!.asks, [ACME]]);
     expect(printed(c.f, "icp", "acme")).toContain("✓ Acme: who it sells to is not known yet, so no play targets by a customer profile.");
     // An answer ends it.
-    const set = { size: "any", countries: "any", industries: "Software, Retail", never: "none" };
+    const set = { industries: "Software, Retail" };
     icpPart.accept(c.f, "acme", { ...set, expect: previewCorrections(c.f, "acme", set).hash }, "dana");
     expect([approvedProfile(c.f, "acme")!.rule.industries, notKnown(c.f, "acme")]).toEqual([["software", "retail"], null]);
   }
 });
 
 test("a stated profile that few of the past wins fit is a question, and only a person's own choice puts it in force", async () => {
-  const c = client("Music or Entertainment\n\n## Never\n- Construction", WINS);
+  // It won in Construction too, which it rules out: that is never offered as an answer.
+  const c = client("Music or Entertainment\n\n## Never\n- Construction", [...WINS, g(20, 5, 120, "United States", "Construction")]);
   const d = await c.page();
   expect([d.title, d.options.map((o) => [o.label, o.recommended]), d.evidence]).toEqual([
-    "Acme: is what it stated who it sells to? Few of its past wins fit.", [["Not known yet", true], ["Target what was stated", false]],
-    ["Stated in the icp.company.default standard (v1): Entertainment or Music. 1 of its 91 past wins (1%) fit.", expect.stringContaining("The wins, most first: industries Software (60), Retail (30), Music (1); countries United States (61), Canada (30)")],
+    "Acme: only 1 of its 111 past wins fits what was stated (Entertainment or Music), so no play targets by it until a person says who the client sells to.", [["Not known yet", true], ["Target what was stated", false]],
+    ["Stated in the icp.company.default standard (v1).", expect.stringContaining("The wins, most first: industries Software (60), Retail (30), Construction (20); countries United States (81), Canada (30)")],
   ]);
-  const rule = icpPart.section(c.f, "acme")!.facts.find((x) => x.key === "rule")!;
-  expect([rule.says, rule.ask!.recommended, rule.ask!.options.length]).toEqual([d.title, expect.stringMatching(/^Not known yet\. /), 2]);
-  expect(printed(c.f, "icp", "acme")).toContain('gw client icp acme --set size="<a range>" --set countries="<names>" --set industries="<names>"');
+  expect(printed(c.f, "icp", "acme")).toContain('Which industries does the client sell to?\n  Software (60 of 111 past wins)\n  Retail (30 of 111 past wins)\n  Music (1 of 111 past wins)\n');
+  expect(printed(c.f, "icp", "acme")).toContain('and see what that saves:\n  gw client icp acme --set "industries=Software, Retail"');
+  expect(d.which!.choices.join()).not.toContain("Construction");
   // The yes is on the page's own command, and what is ruled out is kept.
   const [, yes] = /Option 1: {2}gw client (icp acme --accept --expect \w+)/.exec(printed(c.f, "icp", "acme"))!;
   expect(printed(c.f, ...yes!.split(" "))).toContain("Approved: who acme sells to is not known yet. No play targets by a customer profile until somebody answers.");
@@ -266,34 +268,88 @@ test("on the client page a plain yes saves \"not known yet\" too, and leaves res
   const c = stated(ACME, MUSIC);
   await collectSheet(c.f, "acme");
   writeFileSync(c.file("standards.proposed.json"), JSON.stringify({ standards: [GUESS, { key: "persona.default", rule: "VP Sales", implementation: "" }] }));
-  expect(line(c.f, "icp.rule")).toMatchObject({ state: "proposed", says: "Who it sells to: not known yet. No play targets by a customer profile." });
-  expect(line(c.f, "icp.question")!.says).toContain(ACME);
+  expect(line(c.f, "icp.rule")).toMatchObject({ state: "proposed", says: "What was stated describes the client and limits nothing, so no play targets by it until a person says who the client sells to." });
+  // The whole text once, as background, and no piece of it in any line.
+  expect(line(c.f, "icp.background")!.says).toBe(`Background, in the client's own words: "${ACME}"`);
+  expect(page(c.f).sections.find((x) => x.id === "icp")!.facts.filter((x) => /global programs|revenue teams/.test(`${x.says} ${x.evidence}`)).map((x) => x.key)).toEqual(["background"]);
   // The guess is on the page nowhere, so nobody says yes to it unseen.
   expect([line(c.f, `rules.${ICP_STANDARD}`), JSON.stringify(page(c.f)).includes(GUESS.rule)]).toEqual([undefined, false]);
   expect(approve(c.f).kind).toBe("approved");
   expect(c.rule()).toStartWith("Not known yet:");
   expect(loadStandards(c.f, "acme").find((x) => x.key === "persona.default")?.rule).toBe("VP Sales");
   expect(JSON.parse(readFileSync(c.file("standards.proposed.json"), "utf8")).standards).toEqual([GUESS]);
+  // That is an answer, so the guess that waits holds no play back.
+  expect(clientReadiness(c.f, "acme").items.find((x) => x.key === "standards")!.state).not.toBe("pending");
   expect(line(c.f, "icp.rule")).toMatchObject({ state: "confirmed", says: "Who it sells to: not known yet. No play targets by a customer profile." });
-  // Another yes to the same page changes nothing.
+  // Nobody is asked again, and whoever knows can still say it.
+  expect(line(c.f, "icp.industries")).toMatchObject({ state: "confirmed", says: "Industry: not known yet.", evidence: expect.stringContaining('To answer, correct this line, for example to "Software, Retail".') });
+  expect(line(c.f, "icp.industries")!.ask).toBeUndefined();
   expect(approve(c.f)).toMatchObject({ kind: "approved", saves: false });
 });
 
-test("on the client page a profile few wins fit is a question with the facts, and only its own answer targets by it", async () => {
-  const c = stated("Music or Entertainment");
+/** A client whose stated rule no win fits, with five strong industries outside it and one sentence of marketing. */
+const MARKETING = "Acme helps ambitious teams run repeatable marketing, revenue, event, or global programs.";
+const FIVE: Group[] = [g(80, 60, 120, "United States", "Software"), g(60, 50, 400, "United States", "Retail"), g(50, 40, 120, "Canada", "Construction"), g(40, 40, 120, "United States", "Hospital and Health Care"), g(30, 30, 1500, "United States", "Field Services"), g(0, 2, 120, "United States", "Music"), g(0, 1, 120, "United States", "Entertainment")];
+const strayed = async (clauses?: Entry[]) => {
+  const c = stated(`Music or Entertainment\n\n${MARKETING}`, clauses, FIVE);
   await collectSheet(c.f, "acme");
-  const rule = line(c.f, "icp.rule")!;
-  expect([rule.ask!.question, rule.ask!.recommended, rule.ask!.options.length]).toEqual(["Acme: is what it stated who it sells to? Few of its past wins fit.", rule.ask!.options[0], 2]);
-  expect(rule.ask!.options.map((x) => x.split(".")[0])).toEqual(["Not known yet", "Target what was stated"]);
-  expect(rule.evidence).toContain("1 of its 91 past wins (1%) fit. Counted: 91 won and 45 lost companies in the last 12 months. The wins, most first: industries Software (60), Retail (30), Music (1); countries United States (61), Canada (30); employees 51–200 (61), 201–500 (30).");
+  return c;
+};
+const READS: Entry[] = [{ quote: "Music or Entertainment", means: "target", industries: ["Music", "Entertainment"] }];
+
+test("a client none of whose wins fit its rule gets one question, in about 15 lines, and a yes without an answer targets nothing", async () => {
+  const c = await strayed(READS);
+  const icp = page(c.f).sections.find((x) => x.id === "icp")!;
+  expect(icp.facts[0]!.says).toBe("None of its 260 past wins fits what was stated (Music or Entertainment), so no play targets by it until a person says who the client sells to.");
+  const asks = icp.facts.flatMap((x) => (x.ask ? [[x.key, x.ask.question, x.ask.recommended === x.ask.options[0], x.ask.options.map((o) => o.split(". ")[0])]] : []));
+  expect(asks).toEqual([["industries", "Which industries does the client sell to?", true, [
+    "Not known yet", "Software (80 of 260 past wins)", "Retail (60 of 260 past wins)", "Construction (50 of 260 past wins)", "Hospital and Health Care (40 of 260 past wins)", "Field Services (30 of 260 past wins)", "Target what was stated",
+  ]]]);
+  expect(icp.facts.filter((x) => x.state === "gap")).toEqual([]);
+  expect(icp.facts.filter((x) => `${x.says} ${x.evidence}`.includes("global programs") && !x.detail).map((x) => x.key)).toEqual(["background"]);
+  const shown = printedAt(c.f, "100", "sheet", "acme").split("\n");
+  const from = shown.indexOf("Ideal customer profile");
+  expect(shown.indexOf("", from) - from).toBeLessThanOrEqual(16);
   approve(c.f);
-  expect(c.rule()).toStartWith("Not known yet:");
-  expect(approvedProfile(c.f, "acme")).toBeNull();
-  // Whoever knows answers it there later.
-  const other = stated("Music or Entertainment");
-  await collectSheet(other.f, "acme");
-  expect(approve(other.f, "icp.rule=2").kind).toBe("approved");
-  expect(approvedProfile(other.f, "acme")!.rule.industries).toEqual(["entertainment", "music"]);
+  expect([c.rule()!.startsWith("Not known yet:"), approvedProfile(c.f, "acme")]).toEqual([true, null]);
+});
+
+test("the question is answered by number, with several industries, or by keeping what was stated, and each is read back first", async () => {
+  // Nothing in the page's own reading decides which: the same question comes with or without the onboarding agent's.
+  for (const clauses of [undefined, READS]) {
+    const c = await strayed(clauses);
+    const read = approve(c.f, "icp.industries=2");
+    if (read.kind !== "read") throw new Error(read.kind);
+    expect(read.reads.flatMap((x) => x.lines).join("\n")).toContain("Plays target: any size; any country; Software.");
+    expect(c.rule()).toBeUndefined();
+    recordShown(c.f, read.sheet, read.hash); // as the command does when it prints the reading
+    expect(approveSheet(c.f, "acme", { expect: read.hash, corrections: read.corrections, by: "dana" }).kind).toBe("approved");
+    expect(approvedProfile(c.f, "acme")!.rule).toMatchObject({ size: null, countries: null, industries: ["software"] });
+  }
+  const c = await strayed(READS);
+  expect(previewCorrections(c.f, "acme", { industries: "Software, Retail, Construction" }).targets).toBe("any size; any country; Software, Retail or Construction");
+  // A client that means it keeps what it stated.
+  expect(approve(c.f, "icp.industries=7").kind).toBe("approved");
+  expect(approvedProfile(c.f, "acme")!.rule.industries).toEqual(["music", "entertainment"]);
+});
+
+test("every market it also wins in is one line, with one command that adds them all", async () => {
+  // "Agencies" is no name in Clay, so nothing tells whether one of these is ruled out.
+  const all: Group[] = [g(60, 60, 120, "United States", "Construction"), g(50, 20, 120, "United States", "Software"), g(45, 20, 120, "United States", "Retail"), g(40, 20, 120, "United States", "Hospital and Health Care"), g(35, 20, 120, "United States", "Field Services")];
+  const c = client("Construction in the United States, 51-500 employees\n\n## Never\n- agencies", all);
+  const found = (await c.page()).checks.filter((x) => x.startsWith("It also wins"));
+  expect(found).toHaveLength(1);
+  const [, set] = /: gw client icp acme --set "industries=(Construction, [^"]*)"$/.exec(found[0]!)!;
+  expect(set!.split(", ").sort()).toEqual(["Construction", "Field Services", "Hospital and Health Care", "Retail", "Software"]);
+  expect(previewCorrections(c.f, "acme", { industries: set! }).targets).toMatch(/^51–500 employees; United States; Construction, .* or /);
+});
+
+test("the part that leaves the wins out is the one asked about", async () => {
+  const c = stated("Software companies in Canada", undefined, [g(60, 40, 120, "United States", "Software"), g(2, 2, 120, "Canada", "Software"), g(5, 5, 120, "United States", "Retail")]);
+  await collectSheet(c.f, "acme");
+  expect(page(c.f).sections.find((x) => x.id === "icp")!.facts.flatMap((x) => (x.ask ? [[x.key, x.ask.question, x.ask.options[1]]] : []))).toEqual([["countries", "Which countries does the client sell to?", "United States (65 of 67 past wins)"]]);
+  // The rest of what was stated holds, and the answer changes that part alone.
+  expect(previewCorrections(c.f, "acme", { countries: "United States" }).targets).toBe("any size; United States; Software");
 });
 
 test("deal types that are Salesforce record type ids are said to be that, with where their names are, and an id answers", async () => {
@@ -304,7 +360,8 @@ test("deal types that are Salesforce record type ids are said to be that, with w
   const where = "Those are Salesforce record type ids. Their names are in Salesforce Setup, under Object Manager, Opportunity, Record Types: open one, and its id is in the page's address.";
   // Wherever the types are named: the page's own line for them, the profile's, and the command.
   expect(line(c.f, "fields.new_business")).toMatchObject({ state: "gap", evidence: expect.stringContaining(`"${mine}"`) });
-  for (const key of ["fields.new_business", "icp.deal_type"]) expect(line(c.f, key)!.evidence).toContain(`${where} To say so, correct `);
+  expect(line(c.f, "fields.new_business")!.evidence).toContain(`${where} To say so, correct fields.new_business to the id that means new business`);
+  expect(line(c.f, "icp.deal_type")!.evidence).toContain("correct the line fields.new_business, which says what these ids are");
   expect(icpDecision(c.f, "acme")!.nameTypes).toEqual([mine, renewals]);
   expect(printed(c.f, "icp", "acme")).toContain(`${where}\nTo say which deal types are new business ("${mine}", "${renewals}"), correct fields.new_business on the client sheet to the id that means it:  gw client sheet acme`);
   // As the page's address shows it, three characters short.

@@ -2828,7 +2828,7 @@ Nothing is wrong. A correction is shown before it is saved. Copy the command und
 
 ### `gw client icp`: "Which of these are targets, and which never?"
 
-Those lines are more than a bare list of markets and sizes: "We are based in Canada and sell to retail companies", "Canada is a stretch", "We avoid retail", `Canada: none`, a ❌, "strong fits include music companies", or a list with something in it that no company in Clay is named after. gw can't tell which of the markets are wanted, or whether they are all of them, so it targets none and recommends nothing. A plain yes approves `not known yet`. Read the client's lines and answer with the command under the question, with `any` where there is no limit and `none` where nothing is ruled out:
+Those lines are more than a bare list of markets and sizes: "We are based in Canada and sell to retail companies", "Canada is a stretch", "We avoid retail", `Canada: none`, a ❌, or a list of sizes and markets with something in it that no company in Clay is named after. gw can't tell which of the markets are wanted, or whether they are all of them, so it targets none and recommends nothing. A plain yes approves `not known yet`. Read the client's lines and answer with the command under the question, with `any` where there is no limit and `none` where nothing is ruled out:
 
 ```bash
 gw client icp acme --set size=20-200 --set countries="United States" --set industries=Construction --set never="residential-only shops"
@@ -2836,9 +2836,9 @@ gw client icp acme --set size=20-200 --set countries="United States" --set indus
 
 It saves nothing yet. It shows the profile that makes, and `Neither a target nor ruled out, though the client's lines name …` lists the markets your answer leaves out. To avoid the question next time, state the profile under plain headings (`## Target`, `## Never`) with one market or size in each bullet and no other words, then run `gw client icp <id> --refresh`.
 
-### `gw client icp`: "is what it stated who it sells to?"
+### "Which industries does the client sell to?"
 
-Few or none of the companies the client won in the last 12 months fit the profile it states. The page says how many do, and which industries, countries and sizes the wins are in. If the client means it (it is moving to a new market), run the command for `Target what was stated`. If the profile is old or was only an example, give the real one with the command under `To say who it sells to`. If nobody knows, approve `Not known yet`.
+Two things lead to this question, on the client sheet and in `gw client icp`. Either few or none of the companies the client won in the last 12 months fit the profile it states, or what it states only describes the client and limits nothing. The first line says which. Answer with the industries it does sell to: `gw client icp <id> --set "industries=Software, Retail"`, or `--correct "icp.industries=2"` on the sheet. gw lists where the wins are and picks none for you. If the client means what it stated (it is moving to a new market), choose `Target what was stated`. If nobody knows, a plain yes approves `Not known yet`. When the size or the country leaves the wins out, the question is about that.
 
 ### "The customer profile is not known yet"
 

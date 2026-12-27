@@ -118,7 +118,7 @@ test("a standard changed by hand after the approval ends it, drops the filter co
   expect(approvalEnded(f, "acme")).toContain("sam changed the icp.company.default standard's rule (v3, ");
   expect(() => yes(f)).toThrow('the profile stated for acme changed since you read it.\nYou read: "200-2,000 employees"\nNow the icp.company.default standard (v3) says: "1,000+ employees"');
   await collect(f);
-  expect(fact(f, "rule").ask!.options.at(-1)).toContain("Target what was stated. Plays target: 1,000 or more employees");
+  expect(fact(f, "size").ask!.options.at(-1)).toContain("Target what was stated. Plays target: 1,000 or more employees");
   // The same rule with another filter is another profile too.
   yes(f, { rule: "stated" });
   setStandard(f, "acme", { key: ICP_STANDARD, rule: standard(f)!.rule, implementation: "Filter: employees >= 1", by: "sam" });
@@ -736,8 +736,8 @@ test("a market it also wins in is named with a command that adds it, and never r
   await collect(f);
   const d = icpDecision(f, "acme")!;
   expect([d.options, d.targets, d.never]).toEqual([[], "51–500 employees; United States; Construction", "only what is in words, below"]);
-  const line = d.checks.find((x) => x.startsWith("It also wins in Canada"))!;
-  expect(line).toBe('It also wins in Canada (45 of 75). If that isn\'t ruled out: gw client icp acme --set "countries=United States, Canada"');
+  // One line and one command for all of them.
+  expect(d.checks.filter((x) => x.startsWith("It also wins"))).toEqual(['It also wins in Hospital and Health Care (45 of 75) and in Canada (45 of 75). Leave out what is ruled out, or not a target: gw client icp acme --set "countries=United States, Canada" --set "industries=Construction, Hospital and Health Care"']);
   // Each command does what it says, a name with "and" in it too.
   expect(previewCorrections(f, "acme", { countries: "United States, Canada" }).targets).toBe("51–500 employees; United States or Canada; Construction");
   expect(previewCorrections(f, "acme", { industries: "Construction, Hospital and Health Care" }).targets).toBe("51–500 employees; United States; Construction or Hospital and Health Care");

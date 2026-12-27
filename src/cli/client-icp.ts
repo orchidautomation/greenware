@@ -81,7 +81,7 @@ function showDecision(d: IcpDecision): void {
   say(`${d.state === "confirmed" ? "✓ " : ""}${d.title}`, "", heading);
   console.log("");
   for (const x of d.evidence) say(x);
-  d.options.forEach((o, i) => {
+  d.options.filter((o) => !(d.notKnown?.by && o.choice === "unknown")).forEach((o, i) => {
     console.log("");
     wrapHanging(printable(`${o.label}${o.choice === "unknown" ? " (what a plain yes approves)" : o.suggested ? " (suggested)" : o.recommended ? " (recommended)" : ""}`), termWidth() - 3).forEach((line, k) => console.log(bold(`${k ? "  " : `${i + 1}.`} ${line}`)));
     say(`Plays target: ${o.targets}.`, "   ");
@@ -89,7 +89,13 @@ function showDecision(d: IcpDecision): void {
   });
   console.log("");
   // Every limit, the missing ones too: "140 companies match" doesn't say which.
-  if (d.targets) say(`${(d.accept && !d.notKnown) || d.state === "confirmed" ? "Plays target" : "Read so far"}: ${d.targets}.`);
+  if (d.which) {
+    say(d.which.asks, "", bold);
+    for (const x of d.which.choices) say(x, "  ");
+    console.log("");
+  }
+  for (const [i, x] of d.background.entries()) say(`${i ? "" : "Background, in the client's own words, which limits nothing: "}"${x}"`);
+  if (d.targets && !d.which) say(`${(d.accept && !d.notKnown) || d.state === "confirmed" ? "Plays target" : "Read so far"}: ${d.targets}.`);
   if (d.across) say(d.across);
   say(`Never: ${d.never}.`);
   showWords(d, "", d.lines.length > 0 && !d.question, d.lines.some((x) => x.says.some((y) => /^in words only|^left out, and/.test(y))));
@@ -134,7 +140,7 @@ function show(f: Factory, cid: string, d: IcpDecision, s: SheetSection, read: st
   console.log("");
   // Whole commands on their own lines: each names what was read, so a yes saves exactly that.
   if (d.notKnown?.by) console.log(`"Not known yet" was approved by ${printable(d.notKnown.by)}. It holds until you answer.`);
-  if (d.accept && d.notKnown && !d.options.length) {
+  if (d.accept && d.notKnown && d.options.length < 2) {
     say('To approve "not known yet", so no play targets by a customer profile until you answer:');
     console.log(`  ${d.accept}`);
   }
@@ -145,8 +151,8 @@ function show(f: Factory, cid: string, d: IcpDecision, s: SheetSection, read: st
   if (d.nameTypes && d.typesAre) say(d.typesAre);
   if (d.nameTypes) console.log(`To say which deal types are new business (${d.nameTypes.slice(0, 6).map((x) => `"${printable(x)}"`).join(", ")}), correct fields.new_business on the client sheet${d.typesAre ? " to the id that means it" : ""}:  gw client sheet ${cid}`);
   if (d.notKnown && d.options.length) {
-    say('To say who it sells to ("any" where there is no limit), and see what that saves:');
-    console.log(`  ${d.notKnown.answer}`);
+    say(d.which ? "To answer with one or more of them, or others, and see what that saves:" : 'To say who it sells to ("any" where there is no limit), and see what that saves:');
+    console.log(`  ${d.which ? `gw client icp ${cid} --set ${shellArg(`${d.which.part}=${d.which.example}`)}` : d.notKnown.answer}`);
   }
   const counts = d.state !== "confirmed" && !details;
   if (d.state !== "confirmed" && !d.restated && !d.nameTypes && !d.question && !d.notKnown) console.log(`${d.accept || d.options.length ? "To correct a part and see what that saves" : "To give the profile yourself"}:  gw client icp ${cid} --set ${d.accept || d.options.length ? "size=50-1,000" : shellArg("rule=50-1,000 employees in the United States")}`);
