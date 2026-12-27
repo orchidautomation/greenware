@@ -8,6 +8,7 @@ import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { readRep, saveReps } from "../src/core/reps.ts";
+import { confirmedOpening } from "../src/core/confirmed.ts";
 import { gateReviewLines, gateSummary, type ReviewLine } from "../src/core/review.ts";
 import { planSendErrors } from "../src/core/send-to.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -136,7 +137,7 @@ test("a Salesforce record with no owner is refused, unless the plan says whose i
 test("a row counts for a rep only when it got to them: a later check that stops it is named", async () => {
   const { lines, built } = await toGateB({ big: true });
   expect(lines).toContain('Nobody gets any of the 3 real rows tested (3: stopped by a later step, "Big enough?"), so no check shows that a rep gets anything. To test rows that get as far as the rep: gw reject acme/p-01 --gate B --to verify --comment "run rows that pass every step before the rep gets them"');
-  expect(gateSummary(t.f, built, "B")).toStartWith("nothing would be handed off");
+  expect(gateSummary(t.f, built, "B")).toStartWith(`${confirmedOpening(t.f, built).join(" ").replace(/\.$/, "")} · nothing would be handed off`);
   expect(JSON.stringify(readEvents(t.f, REF))).toContain('"stopped":{"Big enough?":3}');
 });
 

@@ -28,6 +28,7 @@ import { nextStep } from "../src/core/next.ts";
 import { testableCommand } from "../src/core/made-events.ts";
 import { readOnlyCommand } from "../src/core/read-only-functions.ts";
 import { quotedName } from "../src/core/fields.ts";
+import { confirmedLines, confirmedOpening } from "../src/core/confirmed.ts";
 import { gateReviewLines, gateSummary } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -762,8 +763,9 @@ test("when nobody gets anything, Gate B leads with it; and it never claims what 
   approveRead("1: as recommended");
   const built = await toGateB();
   const none = `Nobody gets any of the 3 real rows tested (3: the CRM says the rep isn't active), so no check shows that a rep gets anything. To test rows whose owner is on the rep list: gw reject acme/p-01 --gate B --to verify --comment "run rows whose owner is on the rep list"`;
-  expect(gateReviewLines(t.f, built, "B")[0]).toEqual({ text: none, tone: "bad" });
-  expect(gateSummary(t.f, built, "B")).toStartWith("nothing would be handed off");
+  // Right after what was confirmed on real records.
+  expect(gateReviewLines(t.f, built, "B")[confirmedLines(t.f, built).length]).toEqual({ text: none, tone: "bad" });
+  expect(gateSummary(t.f, built, "B")).toStartWith(`${confirmedOpening(t.f, built).join(" ").replace(/\.$/, "")} · nothing would be handed off`);
 
   const snap = snapshotOf(t.f, REF)!;
   const draft = clayx(["workflows", "graph", "get", snap.workflowId, "--mode", "full"], { factory: t.f, client: loadClient(t.f, "acme"), play: built, mode: "twin", stage: "verify" }).json as { nodes: { id: string; name: string }[] };

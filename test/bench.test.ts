@@ -127,7 +127,7 @@ test("bench run writes one row per configuration and measured stage, scored from
     expect(byStage.build!.buildLoops).toEqual({ total: 0, mean: 0 });
     expect(byStage.build!.credits!.meanPerRun).not.toBeNull();
     // fixtures/scripted/lookalikes/verify/script.ts: A1, A3, A4 pass; A2 is unverified without gold holdouts.
-    expect(byStage.verify!.verdicts).toEqual({ passed: 3, failed: 0, unverified: 1 });
+    expect(byStage.verify!.verdicts).toEqual({ passed: 3, stepTested: 0, failed: 0, unverified: 1 });
     expect(byStage.spec!.buildLoops).toBeNull();
     expect(byStage.spec!.verdicts).toBeNull();
   }
@@ -157,6 +157,16 @@ test("two scripted bench runs give identical numbers, whatever the environment s
   expect(readdirSync(join(t.f.root, "benchmarks", "lookalikes-bench", "results"))).toHaveLength(2);
   expect(process.env.GW_SCENARIO).toBe("blocked-build");
 });
+
+test("a workflow with gold data doesn't stop at Gate B for want of a reason (ORCHID-782)", async () => {
+  // Gold data that matches no test row: the holdout stays unverified, and Gate B asks why to publish. (A function's
+  // measured stages end at Verify, so no suite takes one through its Gate B.)
+  writeSuite("flow", SUITE({ start: "verify", end: "document", plays: "  - { name: flow, recording: recordings/r }", configurations: "  default: {}" }), {
+    "recordings/r": { "recording.yaml": RECORDING(), "gold/closed_won.csv": "domain,close_date\nnomatch.example,2026-11-01\n" },
+  });
+  const { results } = await runBench(t.f, "flow");
+  expect(results.configurations[0]!).toMatchObject({ trials: 1, completed: 1, failed: 0, setupFailed: 0 });
+}, 60_000);
 
 test("bench refuses a live factory before creating anything", async () => {
   install("lookalikes-bench");

@@ -161,7 +161,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     const lines = nowLines(t.f, loadPlay(t.f, ref));
     expect(lines[0]!.text).toBe("⛨ Gate B: review what was built and verified, then approve or reject.");
     expect(text(lines)).toContain("Verification (verification.json)");
-    expect(text(lines)).toMatch(/passed/);
+    expect(text(lines)).toContain("confirmed on real records");
     expect(last(lines)).toBe("next: gw show acme/la-01 (prints the approve command with its hash)");
     // An approval without the hash of a review is about whichever was opened last, so no command without one is shown.
     expect(text(lines)).not.toMatch(/gw approve \S+ --gate/);
