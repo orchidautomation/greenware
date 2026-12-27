@@ -30,6 +30,7 @@ import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { WENT_LIVE } from "./live-version.ts";
+import { readLedger } from "./ledger.ts";
 import { ALREADY_DECIDED, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
 import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
 
@@ -159,6 +160,15 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
   };
 }
 
+const SAID_IT = "what became of the publish that got no answer is on record now: this reads Clay first, then goes on";
+/** The play's message names a call to record, and a person has since said it did not happen: saying so again is refused, so the next step is a retry. */
+function saidWhatClayShows(f: Factory, play: PlayState): boolean {
+  const id = /gw client resolve-call \S+ (\S+)/.exec(play.statusMessage ?? "")?.[1];
+  if (!id) return false;
+  const { calls, resolved } = readLedger(f, play.client);
+  return [...calls, ...resolved].some((c) => c.callId === id && c.resolution?.outcome === "did-not-happen");
+}
+
 /** The step of a play that waits by itself, or for a login (wait-out.ts). */
 function waitStep(f: Factory, play: PlayState): Next | null {
   const w = pendingWait(play);
@@ -166,6 +176,7 @@ function waitStep(f: Factory, play: PlayState): Next | null {
   // gw was killed while it asked Clay to publish: a retry alone stops here again until a person has said what Clay shows.
   if (play.status === "blocked" && play.stage === "publish" && play.statusMessage?.includes(CUT_OFF)) {
     const call = /gw client resolve-call \S+ \S+/.exec(play.statusMessage)?.[0];
+    if (saidWhatClayShows(f, play)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: SAID_IT };
     return {
       action: "resolve_call",
       command: call ? `${call} did-not-happen` : null,
@@ -667,6 +678,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       }
       // While a publish may still go live, Build doesn't get the draft: a person says what Clay shows.
       if (atPublish && msg.includes(MAY_LAND)) {
+        if (saidWhatClayShows(f, play)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: SAID_IT };
         return {
           ...lookFirst,
           reason: `${cut(said.split(". If no version of it went live")[0]!, 400)}. Only the user records that nothing went live, once they have looked; then gw retry goes on`,

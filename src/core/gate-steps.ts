@@ -10,6 +10,7 @@ import { goLiveEdits, nodeReach, runModeErrors } from "./golive.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { type JudgedStep, type LeavingStep, readLedger } from "./ledger.ts";
 import { type LiveStep, liveSteps, type Off } from "./made-guard.ts";
+import { lostLines } from "./spent-record.ts";
 import { oneLineOf } from "./open-settings.ts";
 import { clayPassing, type Passing } from "./passing.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -116,7 +117,7 @@ interface TestRun { rowId: string | null; leaves?: LeavingStep[]; judged?: Judge
 
 /** Every test run this play started, whoever asked for it; `unnamed` holds the calls that never said which runs they started, and `last` what each step was when a test was last asked for. */
 function testsOf(f: Factory, play: PlayState): { runs: Map<string, TestRun>; unnamed: { leaves?: LeavingStep[] }[]; last: Map<string, JudgedStep> } {
-  const ledger = readLedger(f, play.client);
+  const ledger = readLedger(f, play.client, undefined, lostLines(f, play));
   const mine = (c: { play: string | null; mode: string }) => c.play === refString(play) && c.mode === f.config.clay;
   const runs = new Map<string, TestRun>();
   const unnamed: { leaves?: LeavingStep[] }[] = [];

@@ -298,7 +298,7 @@ type UnknownCall = { callId?: string; args: string[] };
  */
 export function unknownWrite(f: Factory, play: PlayState, from: LedgerMark | undefined, startsOver = true): UnknownCall | "ledger" | null {
   const ref = refString(play);
-  const ledger = ledgerSince(f, play.client, from);
+  const ledger = ledgerSince(f, play.client, from, play);
   if (!ledger) return "ledger";
   const { calls, interrupted, inFlight } = ledger;
   const ours = (c: LedgerCall | LedgerStart) => {
@@ -321,7 +321,7 @@ const unknownWords = (play: PlayState, c: UnknownCall, unanswered: boolean): str
 function heldPublish(f: Factory, play: PlayState, from: LedgerMark | undefined): boolean {
   if (play.stage !== "publish") return false;
   const ref = refString(play);
-  const ours = ledgerSince(f, play.client, from)?.calls.filter((c) => c.play === ref && c.stage === "publish" && !classify(c.args).help) ?? [];
+  const ours = ledgerSince(f, play.client, from, play)?.calls.filter((c) => c.play === ref && c.stage === "publish" && !classify(c.args).help) ?? [];
   const held = ours.map((c) => c.code).lastIndexOf("approval_required");
   return held >= 0 && !ours.slice(held + 1).some((c) => c.exitCode === 0 && c.args[0] === "approvals" && c.args[1] === "approve");
 }
@@ -347,13 +347,13 @@ export function workBegan(f: Factory, play: PlayState): LedgerMark | undefined {
 /** Whether the play's agent started test runs since `from`: an agent that starts over may run them again. Ones with no clear answer are unknownWrite's. */
 function paidTests(f: Factory, play: PlayState, from: LedgerMark | undefined): boolean {
   const ref = refString(play);
-  return ledgerSince(f, play.client, from)?.calls.some((c) => c.play === ref && c.stage !== "human" && c.stage !== "publish" && startsRuns(c.args) && (c.exitCode === 0 || Boolean(c.started?.length))) ?? false;
+  return ledgerSince(f, play.client, from, play)?.calls.some((c) => c.play === ref && c.stage !== "human" && c.stage !== "publish" && startsRuns(c.args) && (c.exitCode === 0 || Boolean(c.started?.length))) ?? false;
 }
 
 /** What the play's last Clay call since `from` failed on, when that passes with time. A later call that worked means it has passed. */
 export function clayTrouble(f: Factory, play: PlayState, from: LedgerMark | undefined): Passing | null {
   const ref = refString(play);
-  return ledgerSince(f, play.client, from)?.calls.filter((c) => c.play === ref && c.stage !== "human").at(-1)?.passing ?? null;
+  return ledgerSince(f, play.client, from, play)?.calls.filter((c) => c.play === ref && c.stage !== "human").at(-1)?.passing ?? null;
 }
 
 /** The stage ended with a result of its own: nothing is left of the waits and deaths before it. */

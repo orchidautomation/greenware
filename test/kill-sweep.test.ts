@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { killedAt, sentToClay } from "./kill.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
+import { loadTwinConfig } from "../src/clay/twin-faults.ts";
 import { carryOn } from "../src/cli/drive.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
@@ -17,11 +18,13 @@ import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { approvalPath, decideGate, isGateApproved, loadApproval, NEEDS_RULING, reopenGate, reviewGate } from "../src/core/gates.ts";
 import { draftSteps } from "../src/core/gate-steps.ts";
 import { inspectRun } from "../src/core/lease.ts";
+import { resolveInterruptedCall } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
 import { goesOn } from "../src/core/pick-up.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions, openQuestions } from "../src/core/questions.ts";
 import type { PlayState } from "../src/core/schemas.ts";
+import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { decideShown, tempFactory } from "./helpers.ts";
 
@@ -93,6 +96,13 @@ async function take(f: Factory): Promise<string> {
   else if (verb === "approve") decideShown(f, ref, gate === "A" ? A : B);
   else if (verb === "reject") decideGate(f, ref, { gate, decision: "rejected", comment: words, to });
   else if (verb === "reopen") reopenGate(f, ref, { gate, comment: words! });
+  else if (verb === "client") {
+    // gw was killed between putting the publish on record and sending it, so a look in Clay shows nothing live and nothing held.
+    const callId = /^gw client resolve-call acme (\S+) /.exec(next.command!)![1]!;
+    const published = (JSON.parse(new ClayTwin(f.root).exec(["workflows", "get", snapshotOf(f, play)!.workflowId], f.root, undefined as never)!.stdout) as { publishedSnapshotId: string | null }).publishedSnapshotId;
+    expect([published, loadTwinConfig(f.root).requests ?? {}]).toEqual([null, {}]);
+    resolveInterruptedCall(f, "acme", callId, "did-not-happen", { by: "pat" });
+  }
   return verb;
 }
 
