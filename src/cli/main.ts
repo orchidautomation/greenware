@@ -13,10 +13,11 @@ import { cutLine, loadCounts, utc } from "../core/cuts.ts";
 import { type ApprovalComment, decideGate, gateACommand, isGateApproved, pendingRulings, tryReview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits, unknownCost } from "../core/credits.ts";
+import { creditLimit } from "../core/meter.ts";
 import { printable } from "../core/printable.ts";
 import { readinessWarning } from "../core/readiness.ts";
 import { takeOffNeeded } from "../core/play-reps.ts";
-import { gateReviewLines, laterLines, repsChangedLines } from "../core/review.ts";
+import { gateReviewLines, laterLines, repsChangedLines, underLead } from "../core/review.ts";
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
@@ -47,7 +48,7 @@ import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { commandOf, type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageError, withoutOwnComment } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
-import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
+import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, wrapReflow, yellow } from "./format.ts";
 import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
 import { clientArg, ideaCommand } from "./idea-input.ts";
 import { forReader } from "./next-words.ts";
@@ -263,6 +264,11 @@ Decide
       Back to the revision stage with your rulings as feedback. --approve
       (workflow A): your ruling approves an in-scope replan only, never a
       validation retry; --as-is as for gw reject. --looked as for gw retry
+  gw test-more <client>/<play> [--credits <n>] [--no-run | --detach] [--json]
+      go on testing the draft that waits at Gate B, or that Verify stopped on
+      What is proven stays proven, and no build loop is used. --credits adds
+      that many to what this play's tests may use (maxCreditsPerPlay), for this
+      play only. A person's command, refused in a stage session
   gw retry <client>/<play> [--from <stage>] [--fresh-budget] [--clear-rows]
         [--looked <code>] [--detach] [--json]
       re-run a blocked or manual play, or resume one
@@ -746,7 +752,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
         ["idea", play.idea],
         ["blueprint", play.blueprint ?? "(none yet)"],
         ...(stamp ? [["identity", formatStamp(stamp, play.attempts.some((a) => a.stage === "build" && a.outcome === "success" && a.stamp === stamp) ? "built by" : "ran on")] as [string, string]] : []),
-        ["credits", `${estimate} · ${spent.total} of ${f.config.maxCreditsPerPlay} spent in tests (hard cap)${spent.assumed ? `, ${spent.assumed} of them assumed for ${spent.runs} run${spent.runs === 1 ? "" : "s"} whose cost Clay hasn't shown` : ""} · build loops ${play.buildLoops}/${f.config.maxBuildLoops}`],
+        ["credits", `${estimate} · ${spent.total} of ${creditLimit(f, play)} spent in tests (hard cap)${spent.assumed ? `, ${spent.assumed} of them assumed for ${spent.runs} run${spent.runs === 1 ? "" : "s"} whose cost Clay hasn't shown` : ""} · build loops ${play.buildLoops}/${f.config.maxBuildLoops}`],
         ...(others ? [["not counted", others] as [string, string]] : []),
         ...runLines(play, run).map((l): [string, string] => ["run", l.replace(/^run: /, "")]),
         ["folder", playDir(f, ref)],
@@ -818,7 +824,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
       if (!replan && approval) say(dim(`approve with: ${forPerson(approval)}`));
       if (!replan && ways.length) for (const l of waysLines(ways, width, "to approve:")) say(dim(l));
     }
-    for (const l of gateReviewLines(f, play, "B", gateB)) say(block(l.text, "  "));
+    for (const l of gateReviewLines(f, play, "B", gateB, { planLines: Infinity })) say(l.lead ? wrapReflow(`  ${l.text}`, width, underLead(l)).join("\n") : block(l.text, "  "));
   } else if (existsSync(join(playDir(f, ref), "published.json"))) {
     for (const l of [...(play.liveNotes?.lines ?? []), ...(play.liveNotes?.unsure ?? [])]) say(`\n${play.liveNotes!.wrong ? red(block(l, "")) : yellow(block(l, ""))}`);
     const owed = [...owedLines(f, play), ...laterLines(f, play)];
@@ -1906,6 +1912,21 @@ async function main(argv: string[], io: Io): Promise<number> {
       const kept = savedWords(f, ref, "note", (d) => (d.accepted ? { comment: (d.accepted as { comment?: unknown }).comment } : null));
       const ruling = { accepted: r.accepted, sent: r.sent, buildFixable: r.buildFixable, pending: r.pending };
       return carryOn(f, io, { command: "accept", ref, from: playState(before), t0, extra: { ruling, ...wordsJson(kept) }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [...rulingLines(refString(ref), r), ...wordLines(kept)] });
+    }
+    case "test-more": {
+      const ref = refArg(need(p.positional[0], "play"), f);
+      const go = runFlags(p);
+      const before = loadPlay(f, ref);
+      const t0 = nowIso();
+      const { testMore, testMoreSpend } = await import("../core/test-more.ts");
+      try {
+        testMore(f, ref, { credits: p.int("credits") });
+      } catch (e) {
+        return refused(f, io, ref, e, p.typed);
+      }
+      const said = done(`${refString(ref)}: ${loadPlay(f, ref).statusMessage}`);
+      const maySpend = testMoreSpend(f, ref);
+      return carryOn(f, io, { command: "test-more", ref, from: playState(before), t0, extra: { maySpend }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said, `These tests may spend up to ${maySpend.credits} more credits in the Clay workspace ${maySpend.workspace}.`] });
     }
     case "reopen": {
       const ref = refArg(need(p.positional[0], "play"), f);

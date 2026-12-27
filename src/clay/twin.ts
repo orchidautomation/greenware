@@ -6,6 +6,7 @@ import { loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
 import { RUN_STATUSES } from "../core/meter.ts";
 import { parseCsv } from "../core/suppression.ts";
 import { readJson, sha256, writeJson } from "../core/fsutil.ts";
+import { toolTypeProblem } from "../core/step-fields.ts";
 import { z } from "zod";
 import { commandPath } from "./classes.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL } from "./triggers.ts";
@@ -540,6 +541,10 @@ export function validateGraph(wf: Wf): { errors: Issue[]; warnings: Issue[] } {
           const fn = twinCatalog().functions.find((x) => x.id === tool.tableId);
           if (!fn) errors.push({ code: "unknown_function", message: `Tool node "${n.name}" calls function ${tool.tableId}, which does not exist`, nodeId: n.id });
           else required = fn.inputSchema.required ?? [];
+        } else {
+          // Clay's documentation: "before validate/test/publish, set exactly one tools entry", of one of these two types.
+          // ASSUMED: that Clay's own validation refuses any other. Its answer to one isn't recorded.
+          errors.push({ code: "tool_not_configured", message: `Tool node "${n.name}" ${toolTypeProblem(tool) ?? "has a tools entry of an unknown type"}`, nodeId: n.id });
         }
         for (const r of required) {
           if (!mapped.includes(r)) errors.push({ code: "missing_required_input", message: `Tool node "${n.name}" does not map required input "${r}" (tools[0].inputMappingConfig)`, nodeId: n.id });

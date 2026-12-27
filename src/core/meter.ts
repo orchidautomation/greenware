@@ -108,6 +108,8 @@ export interface MeteredRun {
 
 /** A spend call that Clay hasn't named every run of (killed, timed out, a partial answer, or a command that returns no run ids). */
 export interface UnlistedCall extends SpendStart {
+  /** The call's own id in the ledger. */
+  id?: string;
   ids: string[];
   /** Rows that started nothing: Clay refused them. */
   notStarted: number;
@@ -134,6 +136,10 @@ export interface PlayMeter {
   /** Build's own test calls, in order: the run Clay named for each, or `lost` when it may have run and named none. */
   buildTests?: { ts: number; runId?: string; lost?: true }[];
 }
+
+/** The most the play's tests may cost: the factory's limit, and what a person added to this play with `gw test-more --credits`. */
+export const creditLimit = (f: Factory, play: Pick<PlayState, "testCredits">): number =>
+  f.config.maxCreditsPerPlay + (play.testCredits ?? []).reduce((n, x) => n + x.credits, 0);
 
 export const costOf = (c: RunCost | null): number => (c ? c.data + (c.action ?? 0) : 0);
 
@@ -448,13 +454,13 @@ export function unknownCost(r: MeteredRun): boolean {
 const measured = (r: MeteredRun): boolean => r.kind !== undefined && SETTLED_RUN.includes(r.status) && r.cost !== null && !unknownCost(r);
 
 /**
- * What a run with no known cost counts as: the costliest measured run of the play, or a tenth of the limit while no run
+ * What a run with no known cost counts as: the costliest measured run of the play, or a tenth of `maxCreditsPerPlay` while no run
  * of its own kind and draft is measured (so at most ten such runs), and never less than Clay already reports for it.
  */
-function assumedCost(meter: Pick<PlayMeter, "runs">, run: Pick<MeteredRun, "kind" | "shape" | "cost">, cap: number): number {
+function assumedCost(meter: Pick<PlayMeter, "runs">, run: Pick<MeteredRun, "kind" | "shape" | "cost">, base: number): number {
   const known = [...meter.runs.values()].filter(measured);
   const alike = known.some((r) => r.kind === run.kind && r.shape === run.shape);
-  return Math.max(costOf(run.cost), ...known.map((r) => costOf(r.cost)), alike ? 0 : cap / 10);
+  return Math.max(costOf(run.cost), ...known.map((r) => costOf(r.cost)), alike ? 0 : base / 10);
 }
 
 export interface PlaySpend {
@@ -462,6 +468,8 @@ export interface PlaySpend {
   total: number;
   /** The part of `total` Clay hasn't reported. */
   assumed: number;
+  /** The same by what it is assumed for: a run's id, or the id of a call whose runs Clay never named. */
+  assumedFor: Map<string, number>;
   /** The runs it is assumed for, and how many more rows whose runs Clay never named. */
   runs: MeteredRun[];
   unnamed: number;
@@ -475,21 +483,27 @@ export interface PlaySpend {
  * Everything the play has spent, summed anew from the ledger: what Clay says each of its runs cost, what its seeds
  * charged, and an assumed cost for each run whose cost isn't known and each row whose run Clay never named. No total is
  * kept, so none can be overwritten. `spend` is what v0.20.1 had counted in the play's state; nothing adds to it now.
+ * `base` is the factory's `maxCreditsPerPlay`, which an assumed cost is a tenth of. Credits a person adds to one play
+ * never raise it: more room would then make every unknown run cost more, and nothing would be gained.
  */
-export function creditsSpent(meter: Pick<PlayMeter, "runs" | "unlisted" | "charged">, spend: { actualCredits: number; countedRuns: string[] }, cap: number): PlaySpend {
+export function creditsSpent(meter: Pick<PlayMeter, "runs" | "unlisted" | "charged">, spend: { actualCredits: number; countedRuns: string[] }, base: number): PlaySpend {
   const counted = new Set(spend.countedRuns);
   const all = [...meter.runs.values()];
   const others = all.filter((r) => !r.kind);
   const sum = (list: MeteredRun[]) => list.reduce((n, r) => n + costOf(r.cost), 0);
   const open = all.filter((r) => r.kind && !counted.has(r.runId));
   const reported = spend.actualCredits + (meter.charged ?? 0) - sum(others.filter((r) => counted.has(r.runId))) + sum(open);
-  const extra = (r: MeteredRun) => assumedCost(meter, r, cap) - costOf(r.cost);
+  const extra = (r: MeteredRun) => assumedCost(meter, r, base) - costOf(r.cost);
   const runs = open.filter(unknownCost);
   const late = meter.unlisted.filter((c) => !c.holds);
-  const assumed = runs.reduce((n, r) => n + extra(r), 0) + late.reduce((n, c) => n + c.missing * assumedCost(meter, { ...c, cost: null }, cap), 0);
+  const assumedFor = new Map([
+    ...runs.map((r) => [r.runId, extra(r)] as const),
+    ...late.map((c, i) => [c.id ?? `call ${i}`, c.missing * assumedCost(meter, { ...c, cost: null }, base)] as const),
+  ]);
+  const assumed = [...assumedFor.values()].reduce((a, b) => a + b, 0);
   const found = all.filter((r) => r.found);
   return {
-    total: reported + assumed, assumed, runs, unnamed: late.reduce((n, c) => n + c.missing, 0),
+    total: reported + assumed, assumed, assumedFor, runs, unnamed: late.reduce((n, c) => n + c.missing, 0),
     found: { runs: found, credits: sum(found) + runs.filter((r) => r.found).reduce((n, r) => n + extra(r), 0) },
     others: { runs: others.length, credits: sum(others) },
   };
@@ -537,6 +551,22 @@ export function runsThatFit(meter: Pick<PlayMeter, "runs" | "unlisted">, shape: 
   const highest = Math.max(...same.concat(all.filter((r) => r.found && (r.shape ?? shape) === shape)).map((r) => costOf(r.cost)));
   return { fit: Math.min(Math.floor(room / Math.max(1, highest)), completed * RUNS_PER_FINISHED), highest, completed };
 }
+
+/** What the next whole run of this draft counts as before Clay shows its cost: the costliest finished one, else the assumed cost. */
+export function nextRunCost(meter: Pick<PlayMeter, "runs" | "unlisted">, shape: string | null, base: number): number {
+  return Math.max(1, runsThatFit(meter, shape, 0).highest ?? assumedCost(meter, { kind: "full", shape, cost: null }, base));
+}
+
+/** The shape of the draft that ran last; null when none did, or it couldn't be read. */
+export const lastShape = (meter: Pick<PlayMeter, "runs">): string | null => [...meter.runs.values()].filter((r) => r.kind === "full").at(-1)?.shape ?? null;
+
+/** Seconds until Clay's figure for a run that just finished at 0 credits stands; 0 when none is waiting for that. */
+export function settlesIn(runs: readonly MeteredRun[]): number {
+  return Math.max(0, ...runs.filter(settling).map((r) => Math.ceil((SETTLE_MS - since(r.settledAt!)) / 1000)));
+}
+
+/** It just finished at 0 credits, which Clay may still correct. */
+export const settling = (r: MeteredRun): boolean => !!r.cost && r.settledAt !== undefined && SETTLED_RUN.includes(r.status) && since(r.settledAt) < SETTLE_MS;
 
 export interface MeasuredCredits {
   /** Completed whole runs of the latest draft that ran. Every figure below is their mean, except `highest`. */

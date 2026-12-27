@@ -144,12 +144,12 @@ gw answer acme/csv-01 --defaults
 gw show acme/csv-01
 gw approve acme/csv-01 --gate A
 gw show acme/csv-01                       # the Gate B review; the approval covers what you read here
-gw approve acme/csv-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2' --ack-no-standards
+gw approve acme/csv-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2, A3' --ack-no-standards
 ```
 
 The CSVs above are the sample files; use your own exports for a real client. Then look at the two flags at the end of the Gate B line:
 
-- `--accept-unverified` is there because six sample wins are too few to test against. With your own holdout, leave it out: if Gate B still asks for it, a test didn't pass, so read which one first.
+- `--accept-unverified` names two checks: A2, because six sample wins are too few to test against, and A3, which passed only on the sample file, and Greenware can't show that a file like that is the client's own. With your own holdout, use the command `gw show` prints: it leaves out what your data confirms, so read each check it still names first.
 - `--ack-no-standards` says you know this client has no standing rules yet (who counts as a customer, who never to contact), so nothing checked the workflow against any; Gate B refuses without it until you set some.
 
 Each week, after you run the CSV trigger in Clay, pull the results:

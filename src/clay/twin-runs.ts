@@ -1,6 +1,7 @@
 import { type CodeBudget, type HandlerCall, type HandlerOptions, type HandlerResult, runHandlers } from "./twin-code.ts";
 import { fill, holds, mapped, namesIn, namesOf, readPath, type Variables } from "./twin-paths.ts";
 import { nodeFacts } from "../core/golive.ts";
+import { toolTypeProblem } from "../core/step-fields.ts";
 import { actionReach, writesAudiences } from "./action-reach.ts";
 import { handoffAnswer } from "./twin-crm.ts";
 import { directoryAnswer } from "./twin-directory.ts";
@@ -667,6 +668,8 @@ function tool(world: World, n: Node, c: Call): Outcome {
     }
     return { ...done(simulate(fn.outputSchema, [fn.name, c.inputs]), "simulated result: the function did not run"), simulated: true };
   }
+  // ASSUMED: Clay runs only the two types its documentation names (its answer to another isn't recorded).
+  if (t.toolType !== "clay_action") return { error: `the tool node ${toolTypeProblem(t) ?? "has a tools entry of an unknown type"}` };
   const action = world.action(String(t.actionPackageId), String(t.actionKey));
   if (!action) return { error: `${String(t.actionPackageId)}/${String(t.actionKey)} is not in the workspace catalog` };
   if (/^(?:upsert|update)-audiences-record$/.test(action.actionKey)) return audienceWrite(world, c.inputs, done);
