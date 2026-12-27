@@ -9,6 +9,7 @@ import { snapshotOf } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { approvalPath, decideGate, gateHash, isGateApproved, reopenGate } from "../src/core/gates.ts";
+import { RUN_MODE_REPLAN } from "../src/core/gate-steps.ts";
 import { type DoorSwitch, type DraftView, checkedPlanTriggers, editDoor, goLiveClaims, nodeFacts, parseGoLive, resolve, runModeErrors, signedTriggerNames, stepsBefore } from "../src/core/golive.ts";
 import { gateReplan, inFlightReplans } from "../src/core/gate-replan.ts";
 import { declaredWriteSwitches } from "../src/core/standard-constraints.ts";
@@ -285,7 +286,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       writeFileSync(join(playDir(t.f, ref), "golive.md"), PRODUCTION);
       // The file changed under the gate, so the first yes only shows the review again.
       expect(() => approveB(ref)).toThrow(/Gate B: nothing was approved/);
-      expect(() => approveB(ref)).toThrow(/Gate B: nothing was approved\. golive\.md line 1 sets the run mode to "production".* That is "[^"]+".*gw reject acme\/lookalikes-01 --gate B --to plan --comment "set the run mode to live at go-live"/);
+      expect(() => approveB(ref)).toThrow(/Gate B: nothing was approved\. golive\.md line 1 sets the run mode to "production".* That is "[^"]+".*gw reject acme\/lookalikes-01 --gate B --to plan --comment "set the run mode to live at go-live in the step the live-run checks read it from, and have each of them ask for live"/);
       expect(gateReplan(t.f, loadPlay(t.f, ref))).toMatchObject({ gate: "B", to: "plan" });
       expect(isGateApproved(t.f, ref, "B")).toBe(false);
     }, 60_000);
@@ -305,7 +306,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       expect(isGateApproved(t.f, ref, "B")).toBe(true);
       return { ref, snap };
     };
-    const REOPEN = 'gw reopen acme/lookalikes-01 --gate A --comment "set the run mode to live at go-live"';
+    const REOPEN = `gw reopen acme/lookalikes-01 --gate A --comment "${RUN_MODE_REPLAN}"`;
 
     test("past Gate B: Publish changes and sends nothing, and its command has the play planned again", async () => {
       const { ref, snap } = await approvedByOldGw();
@@ -316,7 +317,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       expect(publishedId(ref, snap.workflowId)).toBeNull();
       expect(goLiveCalls()).toEqual([]);
       expect(nextStep(t.f, play).command).toBe(REOPEN);
-      reopenGate(t.f, ref, { gate: "A", comment: "set the run mode to live at go-live" });
+      reopenGate(t.f, ref, { gate: "A", comment: RUN_MODE_REPLAN });
       expect(loadPlay(t.f, ref)).toMatchObject({ stage: "plan", status: "ready" });
     }, 60_000);
 
@@ -354,8 +355,32 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       const { ref } = await toGateB(LIVE_EDIT);
       rmSync(join(playDir(t.f, ref), "golive.md"));
       expect(() => approveB(ref)).toThrow(/Gate B: nothing was approved/); // the review changed
-      expect(() => approveB(ref)).toThrow(`Gate B: nothing was approved. ${SHUT}. Reject to Plan so it is rewritten: gw reject acme/lookalikes-01 --gate B --to plan --comment "set the run mode to live at go-live"`);
+      expect(() => approveB(ref)).toThrow(`Gate B: nothing was approved. ${SHUT}. Reject to Plan so it is rewritten: gw reject acme/lookalikes-01 --gate B --to plan --comment "${RUN_MODE_REPLAN}"`);
       expect(gateReplan(t.f, loadPlay(t.f, ref))).toMatchObject({ gate: "B", to: "plan", checks: [SHUT] });
+    }, 60_000);
+
+    test.each(["Gate B", "Publish"])("a run mode that never goes live, refused at %s: the command it prints, followed, gets the play published", async (where) => {
+      let ref: PlayRef;
+      if (where === "Publish") {
+        ({ ref } = await approvedByOldGw(null));
+        const command = nextStep(t.f, await next(ref)).command!;
+        reopenGate(t.f, ref, { gate: "A", comment: /--comment "([^"]+)"$/.exec(command)![1]! });
+      } else {
+        t = tempFactory();
+        ({ ref } = await toGateB(LIVE_EDIT));
+        rmSync(join(playDir(t.f, ref), "golive.md"));
+        expect(() => approveB(ref)).toThrow(/Gate B: nothing was approved/); // the review changed
+        const said = (() => { try { approveB(ref); } catch (e) { return (e as Error).message; } })()!;
+        decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "plan", comment: /--gate B --to plan --comment "([^"]+)"$/.exec(said)![1]! });
+      }
+      const plans = runner({ plan: async (ctx) => writeFileSync(join(ctx.dir, "golive.md"), LIVE_EDIT) });
+      expect(await advance(t.f, ref, { runner: plans })).toMatchObject({ stage: "gate_a", status: "gate" });
+      decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+      expect(await advance(t.f, ref, { runner: plans })).toMatchObject({ stage: "gate_b", status: "gate" });
+      approveB(ref);
+      const done = await advance(t.f, ref, { runner: plans });
+      expect(done).toMatchObject({ stage: "document", status: "done" });
+      expect(done.liveNotes).toBeUndefined();
     }, 60_000);
 
     /** Build adds a switch step, a check on it and a step behind that check. */
@@ -400,6 +425,9 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       ["pilot_mode", "on", "off", ""],
       ["phase_2_enabled", "off", "on", ""],
       ["segment", "smb", "enterprise", ""],
+      // Not even one that asks for the word "live": golive.md sets the run mode, and a person turns this on.
+      ["outreach", "off", "live", ""],
+      ["campaign_status", "paused", "live", ""],
       // golive.md turns it, but to a word the check doesn't ask for.
       ["kill_switch", "enabled", "on", '- node "Switches" mergeInputMappingConfig.kill_switch.value: "off" → "enabled"\n'],
     ])("a step waits for %s: Gate B shows it first, the approval records it, and it is published and still told", async (input, held, wanted, edit) => {
@@ -427,6 +455,8 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
     describe.each([
       ["a true/false go_live", behindSwitch("go_live", TASK, false, true), '`go_live` is false and the step needs true. To turn it on later, in Clay set `go_live` to true in "Switches", then ' + LATER],
       ['send_mode = "draft" with the step on the default route', behindSwitch("send_mode", TASK, "draft", "send", true), '`send_mode` is "draft" and the step needs anything but "draft". To turn it on later, in Clay set `send_mode` to anything but "draft" in "Switches", then ' + LATER],
+      ['outreach = "off" that needs "live"', behindSwitch("outreach", TASK, "off", "live"), '`outreach` is "off" and the step needs "live". To turn it on later, in Clay set `outreach` to "live" in "Switches", then ' + LATER],
+      ['campaign_status = "paused" that needs "live"', behindSwitch("campaign_status", TASK, "paused", "live"), '`campaign_status` is "paused" and the step needs "live". To turn it on later, in Clay set `campaign_status` to "live" in "Switches", then ' + LATER],
     ])("a play an older gw built with %s", (_, build, why) => {
       const line = `"Tell the account owner" stays off after publishing: ${why}`;
       /** What v0.20.1 kept of it: no reading of the draft, and no steps in the approval. */
@@ -466,6 +496,25 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
         await published(ref, snap.workflowId);
       }, 60_000);
     });
+
+    test("a check reads a run mode golive.md doesn't set: Build is told which step to read it from, and that passes", async () => {
+      t = tempFactory();
+      let tries = 0;
+      const { ref, play } = await toGateB(LIVE_EDIT, async (ctx) => {
+        await behindSwitch("run_mode", TASK, "test", "live")(ctx);
+        if (!tries++) return;
+        const wf = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")).workflowId as string;
+        const [check, settings] = [nodeNamed(ctx.play, wf, "Is it on?"), nodeNamed(ctx.play, wf, "Play settings")];
+        const run_mode = { ...check.inputSchema.properties.run_mode, sourceNodeId: settings.id };
+        expect(buildEdit(ctx.play, ["workflows", "nodes", "update", wf, check.id, "--input", JSON.stringify({ inputSchema: { ...check.inputSchema, properties: { run_mode } } })]).exitCode).toBe(0);
+        buildEdit(ctx.play, ["workflows", "graph", "get", wf, "--mode", "full"]);
+      });
+      const builds = play.attempts.filter((a) => a.stage === "build");
+      expect(builds.map((a) => a.outcome)).toEqual(["flawed", "success"]);
+      expect(builds[0]!.errors.join()).toContain('"Tell the account owner": have "Is it on?" read run_mode from "Play settings", which golive.md changes from "test" to "live"');
+      approveB(ref);
+      expect(await advance(t.f, ref, { runner: scripted })).toMatchObject({ stage: "document", status: "done" });
+    }, 60_000);
 
     test("a step for a run mode of its own, beside the live ones: Build passes, and no line says to change the mode", async () => {
       t = tempFactory();
@@ -700,7 +749,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       expect(new ClayTwin(t.f.root).exec(["workflows", "publish", snap.workflowId, "--no-launch-sequences"], t.f.root)!.exitCode).toBe(0);
       const play = await advance(t.f, ref, { runner: scripted });
       expect(play).toMatchObject({ stage: "document", status: "done" });
-      expect(play.liveNotes).toEqual({ wrong: true, lines: [`This workflow is live, but not all of it runs. ${SHUT}. In Clay, set what holds it off to its live value and publish there. From then on it acts on real people, so try it on a few records first. Or start a new play: gw idea acme "change acme/lookalikes-01: set the run mode to live at go-live"`] });
+      expect(play.liveNotes).toEqual({ wrong: true, lines: [`This workflow is live, but not all of it runs. ${SHUT}. In Clay, set what holds it off to its live value and publish there. From then on it acts on real people, so try it on a few records first. Or start a new play: gw idea acme "change acme/lookalikes-01: ${RUN_MODE_REPLAN}"`] });
       const shown = shownBy(ref);
       expect(shown).toContain("This workflow is live, but not all of it runs.");
       expect(shown).toContain("Or start a new play: gw idea acme");

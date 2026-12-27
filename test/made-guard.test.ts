@@ -399,6 +399,10 @@ describe("what Build must hold off", () => {
       expect(more).toEqual([]);
       expect(error).toContain('run_mode is "live" and "Gate" asks for "production". "Step": have "Gate" lead there when run_mode is Equal "live", the value golive.md sets');
       expect(newPlanCommand("acme/play", [error!])).toBeNull();
+      // golive.md also turns another switch to "live": nobody is told to have the run mode read that one.
+      const other = neverLiveErrors(behindGate(TASK), factsOf(), golive('"Other settings" mergeInputMappingConfig.outreach.value: "off" → "live"'))[0]!;
+      expect(other).toContain("gw reopen acme/");
+      expect(other).not.toContain("outreach");
       // golive.md is wrong too: the new plan says live, whatever this gate asks for.
       const [both] = neverLiveErrors(behindGate(TASK, "run_mode", "production"), factsOf(), run('"prod"'));
       expect(both).toContain('golive.md sets run_mode to "prod", and "Gate" asks for "production"');
@@ -499,14 +503,20 @@ describe("what Build must hold off", () => {
       expect(neverLiveErrors(call, factsOf([], functions({ wf_fn: { graph: mode } })), [])).toEqual([]);
     });
 
-    test("only a run mode or a live-run gate that nothing opens is never meant", () => {
+    test("only a run mode that nothing opens is never meant", () => {
       const never = (g: unknown, edits: GoLiveEdit[] = []) => stepIn(g, edits)?.never;
       for (const value of ["live", "production", "go"]) {
         expect(never(behindGate(TASK, "run_mode", value))).toBe(`run_mode is "test" and "Gate" asks for "${value}"`);
         // Build finds it first, so nobody pays for Verify and Audit.
         expect(neverLiveErrors(behindGate(TASK, "run_mode", value), factsOf(), [])).toEqual([expect.stringContaining(`"Step" would never run live: run_mode is "test" and "Gate" asks for "${value}"`)]);
       }
-      expect(never(heldAt("release", "test", rulesOn("release", "live")))).toBe('release is "test" and "Gate" asks for "live"');
+      // The same words on any other switch are a person's to turn.
+      for (const [key, held] of [["release", "test"], ["outreach", "off"], ["campaign_status", "paused"]] as const) {
+        const g = heldAt(key, held, rulesOn(key, "live"));
+        expect(neverLiveErrors(g, factsOf(), RUN_MODE)).toEqual([]);
+        expect(stepIn(g)).toMatchObject({ live: false, off: { why: `\`${key}\` is "${held}" and the step needs "live"` } });
+        expect(never(g, RUN_MODE)).toBeUndefined();
+      }
       expect(never(behindGate(TASK), RUN_MODE)).toBeUndefined();
       // Behind a kill switch and behind a run mode nobody sets: turning the switch on wouldn't start it.
       const both = draft({ "Play settings": SETTINGS, Mode: gate("run_mode", "live"), Kill: { ...gate("kill_switch", "on"), from: { sourceNode: "Mode", ruleId: "go" } }, Step: { from: { sourceNode: "Kill", ruleId: "go" }, ...TASK } });

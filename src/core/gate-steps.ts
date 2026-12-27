@@ -435,7 +435,8 @@ export const draftSteps = (f: Factory, play: PlayState): DraftSteps => kept(f, p
 
 /** Why a draft isn't published, and what the new plan is told. */
 export interface NeverOn { why: string; replan: string }
-export const RUN_MODE_REPLAN = "set the run mode to live at go-live";
+/** True of every such draft: golive.md may set no run mode, set it in another step than the check reads, or the check may ask for another word. */
+export const RUN_MODE_REPLAN = "set the run mode to live at go-live in the step the live-run checks read it from, and have each of them ask for live";
 
 /**
  * Why publishing this draft makes no sense whatever the person wants: the run mode keeps a step that sends or writes off

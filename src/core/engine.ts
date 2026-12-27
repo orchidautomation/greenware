@@ -65,6 +65,7 @@ import { capReasons, changedSinceRefused, type DraftRefusal, GO_LIVE_REFUSED, re
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
 import { overlapNote, publishInTurn } from "./overlap.ts";
 import { answered as clarifyAnswered, endUnapplied, pickUp, voidApproval } from "./pick-up.ts";
+import { decidedSinceApproval } from "./shown.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { VERSION } from "../version.ts";
@@ -570,7 +571,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     return setStatus(f, play, "done", owedSummary(f, play) || undefined);
   }
   const def = stageDef(next);
-  const moved: PlayState = { ...play, stage: next };
+  const moved: PlayState = { ...play, stage: next, askAgain: undefined };
   // The stage and its status in one write. A gate is `ready` until its summary is worked out, so a run killed in between works it out again.
   if (def.gate) return openGate(f, savePlay(f, { ...moved, status: "ready", statusMessage: `Getting ${def.title} ready` }));
   if (!def.implemented) return setStatus(f, moved, "blocked", `${def.title} is not implemented yet`);
@@ -686,7 +687,9 @@ function openGate(f: Factory, moved: PlayState): PlayState {
       free.length && `once ${free.length === 1 ? "it's" : "they're"} done, ${free.map((x) => `gw todo done ${ref} ${x.key}`).join(" && ")}, or approve with ${free.map((x) => `--ack-todo ${x.key}`).join(" ")} to publish anyway`,
     ].filter(Boolean).join("; ")}` : "";
     const overlap = overlapNote(f, moved);
-    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${askedAgain(f, moved)}${tested ? ` · ${tested}` : ""}${waits}${audience}${under ? ` · ${under} finding${plural(under)} under your earlier rulings (gw show)` : ""}${accepted}${fixed}${live}${overlap ? ` · ${overlap}` : ""}${warning ? ` · ${warning}` : ""}`);
+    const decided = moved.askAgain ? decidedSinceApproval(f, moved, loadApproval(f, moved, "B")?.shown) : [];
+    const again = moved.askAgain ? `${moved.askAgain} · ${decided.length ? `Changed since you approved: ${decided.join("; ")} · ` : ""}` : "";
+    return setStatus(f, { ...moved, askAgain: undefined }, "gate", `${again}${gateBMessage(f, moved)}${askedAgain(f, moved)}${tested ? ` · ${tested}` : ""}${waits}${audience}${under ? ` · ${under} finding${plural(under)} under your earlier rulings (gw show)` : ""}${accepted}${fixed}${live}${overlap ? ` · ${overlap}` : ""}${warning ? ` · ${warning}` : ""}`);
   }
   throw new Error(`${def.title} is no gate`);
 }
@@ -937,13 +940,11 @@ function afterAuditPassed(f: Factory, play: PlayState): PlayState {
 
 /** Gate B's approval doesn't cover what Publish would put live now: the person is asked again, on the same draft and with nothing published. */
 function backToGateB(f: Factory, play: PlayState, why: string): PlayState {
-  // The gate first and the approval after it: killed in between, the approval is checked again there, and refused.
-  const back = savePlay(f, { ...play, stage: "gate_b", status: "ready", statusMessage: why });
+  // The gate and the reason first, the approval after them: a gw killed in between comes back here (runStageHeld).
+  const back = savePlay(f, { ...play, stage: "gate_b", status: "ready", statusMessage: why, askAgain: why });
   voidApproval(f, back, "B", why);
   noteDraftSteps(f, back);
-  const opened = openGate(f, back);
-  // Clay may refuse the draft on the way there, and then the play is Build's.
-  return opened.stage === "gate_b" && opened.status === "gate" ? setStatus(f, opened, "gate", `${why} · ${opened.statusMessage}`) : opened;
+  return openGate(f, back);
 }
 
 /** What one `gw accept` recorded: finding ids by what happened to them. */
@@ -1362,7 +1363,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (held) return held;
   if (play.goLive === "applying") play = leaveOldGoLivePass(f, play);
   const def = stageDef(play.stage, play.deliverable);
-  if (def.gate) return openGate(f, play);
+  if (def.gate) return play.askAgain ? backToGateB(f, play, play.askAgain) : openGate(f, play);
   if (!def.implemented) return setStatus(f, play, "blocked", `${def.title} is not implemented yet`);
   // Everything after Gate A runs only on an engine-signed approval of the unchanged spec, contract and plan.
   const order = pipelineFor(play.deliverable).map((p) => p.id);

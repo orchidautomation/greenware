@@ -22,6 +22,7 @@ import { loadReps } from "./reps.ts";
 import { gateReviewFiles, gateReviewLines } from "./review.ts";
 import type { PlayState } from "./schemas.ts";
 
+const DECISION = "the client decision ";
 /**
  * Every client decision in force (`gw client decide`), field mappings included. A stage reads all of them and a new one
  * can rule out what the play does without a word in common with it, so any that is added, changed or gone counts.
@@ -30,7 +31,7 @@ function clientDecisions(f: Factory, client: string): [string, unknown][] {
   return [
     ...currentDecisions(f, client).map((d): [string, unknown] => [d.key, [d.value, d.note ?? null]]),
     ...fieldMapFingerprint(loadFieldMap(f, client)).map((e): [string, unknown] => [`fields.${String(e.concept)}`, e]),
-  ].map(([key, value]) => [`the client decision ${key}`, value]);
+  ].map(([key, value]) => [`${DECISION}${key}`, value]);
 }
 
 const records = (n: number | null): string => (n === null ? "not known" : `${n} record${n === 1 ? "" : "s"}`);
@@ -69,6 +70,13 @@ const HASH = /^[0-9a-f]{64}$/;
 /** The parts that differ, in words: a number with what it was and what it is. */
 export const changedParts = (then: Record<string, string>, now: Record<string, string>): string[] =>
   Object.keys({ ...then, ...now }).filter((k) => then[k] !== now[k]).map((k) => (HASH.test(then[k] ?? now[k]!) ? k : `${k}: ${then[k] ?? "not listed"} → ${now[k] ?? "not listed"}`));
+
+/** The client's decisions that were added, changed or taken back since an approval, by name. Gate B shows them nowhere else. */
+export function decidedSinceApproval(f: Factory, play: PlayState, then: Record<string, string> | undefined): string[] {
+  if (!then) return [];
+  const now = shownAtGate(f, play, "B");
+  return changedParts(then, now).filter((name) => name.startsWith(DECISION));
+}
 
 /** What differs now from what the approval was given on, in words, or null when nothing does. */
 export function shownChanged(then: Record<string, string> | undefined, now: Record<string, string>): string | null {

@@ -2268,7 +2268,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (shut) throw new FactoryError(`Gate B: nothing was approved. ${shut.why}. Reject to Plan so it is rewritten: gw reject ${refString(ref)} --gate B --to plan${goOnWords(d.vouched?.typed)} --comment "${shut.replan}"`);
   // Publish sends a play back here before it ends the approval: one a kill left standing in between is never finished.
   const now = d.recorded && d.gate === "B" && state.deliverable === "workflow" ? neverOnAtPublish(f, state) : null;
-  const unseen = now && "off" in now ? offUnseen(now, d.recorded!.staysOff) : null;
+  const unseen = !now ? null : "off" in now ? offUnseen(now, d.recorded!.staysOff) : "shut" in now ? now.shut.why : now.unread;
   if (unseen) throw new FactoryError(`Gate B: your approval doesn't cover this: ${unseen}`);
   /** Taken last, once setup has changed what the gate lists. Not worth refusing an approval for: without it, one cut short is asked again. */
   const shownNow = () => {
@@ -2298,7 +2298,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     acknowledgedNoStandards: d.ackNoStandards ? true : undefined,
     tableConsent,
     review: covers?.at || covers?.hash ? covers : undefined,
-    staysOff: d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow" ? (draftSteps(f, state).off ?? []).map(({ id, name, why }) => ({ id, name, why })) : undefined,
+    // One being finished keeps what the person was shown, never what is there now.
+    staysOff: d.recorded ? d.recorded.staysOff : d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow" ? (draftSteps(f, state).off ?? []).map(({ id, name, why }) => ({ id, name, why })) : undefined,
     acknowledgedTodos: acknowledgedTodos?.length ? acknowledgedTodos : undefined,
     ...(d.decision === "approved" ? { shown: d.recorded ? d.recorded.shown : shownNow() } : { sentBack: { to: d.to, rows: rows.length ? rows : undefined, approve: d.approveReplan || undefined, asIs: d.asIs === true || undefined } }),
   });
