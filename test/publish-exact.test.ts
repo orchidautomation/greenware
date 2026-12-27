@@ -21,16 +21,18 @@ for (const kind of KINDS) {
       }
     }
 
-    test("any answer lost, or gw killed, before or after any call: published once, with the tests that were paid for", async () => {
+    const parts = kind === "workflow" ? 3 : 1;
+    for (let part = 0; part < parts; part++) test(`any answer lost, or gw killed, before or after any call${parts > 1 ? ` (${part + 1} of ${parts})` : ""}: published once, with the tests that were paid for`, async () => {
       const calls = await undisturbed(kind);
       const followed = new Set<string>();
-      for (let at = 0; at < calls.length; at++) {
+      for (let at = part; at < calls.length; at += parts) {
         for (const how of ["lost", "killed"] as const) {
           for (const reached of sends(calls[at]!.split(" ")) ? [true, false] : [false]) {
             const w = new World(await approved(kind), kind);
             const tests = w.tests();
             let killed: Factory | undefined;
             w.onCall = (n, _args, run) => {
+              if (killed) throw new Error("killed"); // a dead process sends nothing more
               if (n !== at) return run();
               if (reached) run();
               if (how === "lost") return LOST;
