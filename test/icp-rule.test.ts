@@ -36,8 +36,8 @@ test("a rule is one normal sentence, whatever it limits", () => {
   const all = { size: { min: 50, max: 500 }, countries: [US, "Canada"], industries: ["construction"], also: ["never France"] };
   const labels = { construction: "Construction" };
   expect([all, { ...all, size: null }, { ...all, size: null, countries: null, also: [] }, { ...rule, countries: ["Netherlands"] }, { ...rule, size: { min: null, max: 500 } }, rule].map((r) => ruleSentence(r, labels))).toEqual([
-    'Companies with 50–500 employees, based in the United States or Canada, whose industry is "Construction". Also, as stated and not checked against deals: never France.',
-    'Companies based in the United States or Canada, whose industry is "Construction". Also, as stated and not checked against deals: never France.',
+    'Companies with 50–500 employees, based in the United States or Canada, whose industry is "Construction". Also, as stated and not checked against deals (the limits above win over any other target or number here; whatever is ruled out here stays ruled out): never France.',
+    'Companies based in the United States or Canada, whose industry is "Construction". Also, as stated and not checked against deals (the limits above win over any other target or number here; whatever is ruled out here stays ruled out): never France.',
     'Companies whose industry is "Construction".',
     "Companies based in the Netherlands.",
     "Companies with up to 500 employees.",

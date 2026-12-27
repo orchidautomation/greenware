@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  bare, barsIn, type Block, covers, denies, doubtfulSign, type Got, isBare, isFiller, isListHeading, isMarket, type Item, kept, leaveOut, type Line, Masked, namesSomething, NEGATION, ONLY, type Part, PARTS, parsedBlocks, readBlock, type Settled, sizesOf, type Stated, together, tokens, wordsOf as keptWords,
+  bare, barsIn, type Block, covers, denies, doubtfulSign, type Got, isAboutBuyers, isBare, isFiller, isListHeading, isMarket, type Item, kept, leaveOut, type Line, Masked, namesSomething, NEGATION, ONLY, type Part, PARTS, parsedBlocks, readBlock, type Settled, sizesOf, type Stated, together, tokens, wordsOf as keptWords,
 } from "./icp-read.ts";
 import { andList, countryKey, crmLabel, isCountry, type Labels, orList, parseSize, type SizeRange, sizeWords, valueKey } from "./icp-rule.ts";
 
@@ -163,6 +163,8 @@ export function linesAlone(blocks: readonly Block[], industries: readonly string
   })));
 }
 
+/** "Roofing contractors" is a name. A longer line, or one that adds words to a market, says something and is checked by itself. */
+const NAME_WORDS = 3;
 /** What the agent made of one line. */
 interface Made {
   line: ReadLine;
@@ -173,6 +175,8 @@ interface Made {
   missed: string[];
   /** It says more than gw can read. */
   more: boolean;
+  /** It is one short name, all of which the agent took as a target: "Plumbers". */
+  name: boolean;
 }
 const isBullet = (text: string) => /^\s*(?:[-•*–]|\d+[.)])\s/.test(text);
 /**
@@ -181,7 +185,7 @@ const isBullet = (text: string) => /^\s*(?:[-•*–]|\d+[.)])\s/.test(text);
  */
 function checked(b: Block, made: readonly Made[], industries: readonly string[]): ReadLine[] {
   const owns = new Map<Made, Made[]>(made.filter((x) => x.targets.length).map((x) => [x, [x]]));
-  const head = made[0]?.l.text === b.over.at(-1) ? made[0] : undefined;
+  const head = made[0] && bare(made[0].l.text).replace(/\s*:$/, "") === b.over.at(-1) ? made[0] : undefined;
   const checkOf = new Map<Made, string>();
   for (const [i, x] of made.entries()) {
     if (x.targets.length || !x.more) continue;
@@ -189,6 +193,7 @@ function checked(b: Block, made: readonly Made[], industries: readonly string[])
     if (made.some((y) => y.targets.length && y.l.under.includes(x.l.text))) continue;
     const before = made.slice(0, i).reverse();
     const next = made[i + 1];
+    if (isAboutBuyers(x.l.text, industries) && !x.l.under.length) continue;
     const runsOn = !x.nevers.length && !isBullet(x.l.text);
     const to = before.find((y) => owns.has(y) && x.l.under.includes(y.l.text)) ?? (runsOn ? before.find((y) => owns.has(y)) ?? (next && owns.has(next) && !isBullet(next.l.text) ? next : undefined) : undefined) ?? (head && owns.has(head) ? head : undefined);
     if (to) owns.get(to)!.push(x);
@@ -198,10 +203,10 @@ function checked(b: Block, made: readonly Made[], industries: readonly string[])
   const because = (xs: readonly Made[], heading: string | null): string => {
     const targets = [...new Set(xs.flatMap((x) => x.targets))];
     const [nevers, missed] = [xs.flatMap((x) => x.nevers), xs.flatMap((x) => x.missed)];
-    return `${andList(targets)} ${targets.length === 1 ? "is a target" : "are targets"} only because the agent read ${xs.length === 1 ? "this line" : "these lines"}${heading ? ` under "${heading}"` : ""} so: ${xs.map((x) => `"${kept(bare(x.l.text))}"`).join(" / ")}${nevers.length ? `. It took this for a "never": ${quoted(nevers)}` : ""}${missed.length ? `. It left out ${quoted(missed)}` : ""}.`;
+    return `${andList(targets)} ${targets.length === 1 ? "is a target" : "are targets"} only because the agent read ${xs.length === 1 ? "this line" : "these lines"}${heading ? ` under "${heading}"` : ""} so: ${xs.map((x) => `"${kept(bare(x.l.text))}"${xs.length > 1 && x.name && x.more ? ` as ${andList(x.targets)}` : ""}`).join(" / ")}${nevers.length ? `. It took this for a "never": ${quoted(nevers)}` : ""}${missed.length ? `. It left out ${quoted(missed)}` : ""}.`;
   };
-  // Where only the heading is unread, its lines are one thing to check.
-  const quiet = [...owns].filter(([x, own]) => !x.more && !x.nevers.length && own.length === 1 && under(x)).map(([x]) => x);
+  // Bare names under one unread heading are one thing to check, each with what the agent made of it.
+  const quiet = [...owns].filter(([x, own]) => (!x.more || x.name) && !x.nevers.length && own.length === 1 && under(x)).map(([x]) => x);
   for (const [x, own] of owns) {
     const why = quiet.includes(x) ? because(quiet.filter((y) => under(y) === under(x)), under(x)) : x.more || x.nevers.length || own.length > 1 ? because(own, under(x)) : null;
     if (why) for (const y of own) checkOf.set(y, why);
@@ -284,6 +289,7 @@ function readWith(b: Block, its: readonly Placed[], industries: readonly string[
       l, targets: [...new Set(targets)], nevers: own.filter((p) => p.e.means === "never").map((p) => p.quote), missed,
       // A name the agent worked out itself is no word of the client's.
       more: !isBare(l.text, industries) || own.some((p) => p.e.means === "target" && [...p.countries, ...p.industries].some((v) => !seen.some((i) => i.values.includes(v)))),
+      name: own.length === 1 && own[0]!.e.means === "target" && kept(own[0]!.quote) === kept(bare(l.text)) && !seen.length && tokens(bare(l.text)).length <= NAME_WORDS && !denies(l.text),
       line: { heading: headingOver(b, l), line: l.text, says: says.length ? says : ["no limit in it"], by: "agent", check: null },
     };
   });

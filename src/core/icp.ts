@@ -23,6 +23,7 @@ import { loadRequirements } from "./requirements.ts";
 import type { ClientConfig, PlayState } from "./schemas.ts";
 import { stageDef } from "./pipeline.ts";
 import { refuseSecrets, secretKinds } from "./secrets.ts";
+import { departureOf } from "./icp-aim.ts";
 import { ClientFileError, howToApply, ICP_FILTER, ICP_HOW, loadStandards, parseClientJson, ProposedStandards, setStandard, shownRule, type Standard, standardMapping, standardsIn, withClientLock } from "./standards.ts";
 import { section as markdownSection } from "./validate.ts";
 
@@ -160,8 +161,8 @@ const Approved = z.object({
   labels: z.record(z.string(), z.string()),
   /** What the person agreed the rule's own words mean, where gw can't tell from them alone, so it isn't asked again. */
   settled: z.array(SettledSchema).default([]),
-  /** The company field each limit reads, so a play's own filter can be compared with it. */
-  sizeField: z.string().nullable(),
+  /** The company field each part is read from, so a play's own filter can be compared with it. */
+  fields: z.object({ size: z.string(), countries: z.string(), industries: z.string() }).partial(),
   cut: CheckedCut,
   /** The reading it was approved on, and how many won and lost companies it held there. Null once corrected: that rule was never measured. */
   readAt: z.string(),
@@ -1553,7 +1554,7 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
     const approved: ApprovedProfile = {
       rule, sentence, how, labels: Object.fromEntries([...(rule.countries ?? []), ...(rule.industries ?? [])].map((k) => [k, r.labels[k] ?? k])),
       settled: [...settled, ...v.settled].filter((x, i, all) => rule.also.includes(x.words) && all.findIndex((y) => y.words === x.words) === i),
-      sizeField: r.fields.size?.id ?? null,
+      fields: Object.fromEntries(PARTS.flatMap((p) => (r.fields[p] ? [[p, r.fields[p].id]] : []))),
       cut: saved,
       readAt: r.readAt,
       held: measured(r, rule)?.held ?? null,
@@ -1619,44 +1620,18 @@ export const icpPart: ClientPart = { id: "icp", collect, section, accept, reread
 
 // Gate A.
 
-/** The size limits a filter sets on one field, whichever way it is nested. */
-function filterSize(node: unknown, field: string): SizeRange | null {
-  const x = node as { items?: unknown[]; combinationMode?: unknown; key?: unknown; operator?: unknown; value?: unknown } | null;
-  if (!x || typeof x !== "object") return null;
-  if (Array.isArray(x.items)) {
-    if (x.combinationMode === "Or") return null;
-    const inner = x.items.flatMap((i) => filterSize(i, field) ?? []);
-    if (!inner.length) return null;
-    const edge = (key: "min" | "max") => inner.map((i) => i[key]).find((e) => e !== null) ?? null;
-    return { min: edge("min"), max: edge("max") };
-  }
-  if (x.key !== field || typeof x.value !== "number") return null;
-  if (/^GreaterThan/.test(String(x.operator))) return { min: x.value, max: null };
-  return /^LessThan/.test(String(x.operator)) ? { min: null, max: x.value } : null;
-}
-
-function readJsonFile(path: string): Record<string, unknown> | null {
+function readJsonFile(path: string): unknown {
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    return JSON.parse(readFileSync(path, "utf8"));
   } catch {
     return null; // missing, or reported by its own check
   }
 }
 
-/** What the play aims at, from the files its stages wrote: its own answer to the profile requirement, else its filter. */
-function playAim(dir: string, a: ApprovedProfile): Pick<Rule, "size" | "countries"> {
-  const answer = loadRequirements(dir)?.requirements.find((x) => x.key === ICP_STANDARD)?.answer ?? "";
-  const { rule } = parseStated(answer);
-  if (rule.size || rule.countries || !a.sizeField) return rule;
-  const prereqs = readJsonFile(join(dir, "prereqs.json"))?.audiences;
-  const filters = [readJsonFile(join(dir, "segment.json"))?.filter, ...(Array.isArray(prereqs) ? prereqs.filter((x: { role?: unknown }) => x?.role === "source").map((x: { filter?: unknown }) => x.filter) : [])];
-  return { size: filters.flatMap((x) => filterSize(x, a.sizeField!) ?? [])[0] ?? null, countries: null };
-}
-
 /**
  * One line for Gate A when a play leaves the approved profile: its own reason when its plan maps the standard as n/a, or
- * what it aims at when that reaches outside. Null when it stays inside, says nothing, or no profile is approved. It reads
- * the snapshot the play was planned from.
+ * what it aims at when that reaches outside (icp-aim.ts), or that nothing tells what it aims at. Null when it stays
+ * inside, or no profile is approved. It reads the snapshot the play was planned from.
  */
 export function profileDeparture(f: Factory, play: PlayState): string | null {
   const dir = playDir(f, play);
@@ -1667,13 +1642,14 @@ export function profileDeparture(f: Factory, play: PlayState): string | null {
   if (!read.success) return `Nobody can say whether this play departs from ${play.client}'s approved customer profile, because its copy is damaged: ${join(refString(play), copy)}. A replan writes it again`;
   const a = inForce(read.data, standardsIn(dir));
   if (!a) return null;
-  const head = `This play departs from ${play.client}'s approved customer profile (${limitWords(a.rule, a.labels)})`;
+  const profile = `${play.client}'s approved customer profile (${limitWords(a.rule, a.labels)})`;
   const planFile = join(dir, play.deliverable === "workflow" ? "plan.md" : "spec.md");
   const mapping = existsSync(planFile) ? standardMapping(readFileSync(planFile, "utf8"), ICP_STANDARD) : undefined;
-  if (mapping?.notApplicable) return `${head}: ${mapping.reason.trim() || "its plan gives no reason"}`;
-  const aim = playAim(dir, a);
-  const wider = aim.size && a.rule.size && ((a.rule.size.min ?? 0) > (aim.size.min ?? 0) || (a.rule.size.max ?? Infinity) < (aim.size.max ?? Infinity));
-  const elsewhere = a.rule.countries ? (aim.countries ?? []).filter((c) => !a.rule.countries!.includes(c)) : [];
-  if (!wider && !elsewhere.length) return null;
-  return `${head}: it aims at ${[wider ? sizeWords(aim.size!) : "", elsewhere.length ? orList(elsewhere) : ""].filter(Boolean).join(", and at ")}`;
+  if (mapping?.notApplicable) return `This play departs from ${profile}: ${mapping.reason.trim() || "its plan gives no reason"}`;
+  const answer = loadRequirements(dir)?.requirements.find((x) => x.key === ICP_STANDARD)?.answer ?? "";
+  const { aims, may, unread } = departureOf(dir, planFile, answer, a.rule, a.fields);
+  if (aims.length) return `This play departs from ${profile}: ${[`it aims at ${aims.join(", and at ")}`, ...may].join("; ")}`;
+  if (may.length) return `This play may depart from ${profile}: ${may.join("; ")}`;
+  if (unread.length) return `Look at who this play reaches: gw couldn't check this play against the approved profile (${limitWords(a.rule, a.labels)}), because neither its source filter nor its answer gives ${orList(unread.map((x) => `${x === "industry" ? "an" : "a"} ${x}`))}`;
+  return null;
 }

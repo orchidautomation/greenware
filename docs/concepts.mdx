@@ -201,7 +201,7 @@ Sizes are one scale, so neighbouring bands are judged together, and a size is cu
 
 A block in doubt is in doubt as a whole: none of its markets is a target, nothing in it is dropped, and its lines are shown in full with one question, which are targets and which never. While it stands, gw recommends nothing, and a plain yes is refused. A "no" that points at nothing in its own block ("We don't sell to these.") puts the whole profile in doubt.
 
-**Check first.** The agent can still be wrong with confidence. When a line says more than gw can read ("Canada was a push for us through 2024 and we have since handed it to a reseller"), each target taken from it is listed just above the yes, beside the whole line. A line with a "never" in it is listed too, and so is one whose heading gw can't read. Whatever no filter checks is saved with the profile as whole lines, never as pieces of them.
+**Check first.** The agent can still be wrong with confidence. When a line says more than gw can read ("Canada was a push for us through 2024 and we have since handed it to a reseller"), each target taken from it is listed just above the yes, beside the whole line. A line with a "never" in it is listed too, and so is one whose heading gw can't read; bare names under such a heading ("Canada", "Roofers") are listed together. Whatever no filter checks is saved with the profile as whole lines, never as pieces of them.
 
 **When the counts are too thin.** The change is still shown, but keeping what was stated is recommended when more than 5% of the companies couldn't be read; renewals can't be told from new business; deals have no close date; fewer than five losses are recorded, or nearly all of them come from the part it would drop, so other teams may not log theirs; more than one won company in five is blank on the part that would change; or too little would be left.
 
@@ -223,15 +223,23 @@ A block in doubt is in doubt as a whole: none of its markets is a target, nothin
 
 **What the CRM says is data.** A company size counts only when the whole value is a size. An industry or country counts only when it is one short line with no control characters, quotes, backticks, web or email addresses, and the saved rule quotes it. Everything else is left out and counted as blank, because every stage's agent reads the rule.
 
-**What is saved.** The rule in a sentence, and as a filter a play can run, with its count and date. What no filter can check is kept in the client's own words, in full; past 4,000 characters gw refuses rather than shorten it. An exclusion the filter doesn't keep out is listed as something gw can't check. What the standard already said about applying the rule follows the filter. Clay counts the filter twice, as a filter and as a query, and gw proposes it only when both agree. `clients/<id>/icp.proposed.json` holds the last reading and no stage sees it; `icp.json` holds the approved profile. Both hold counts, never a company or a person. The approval lasts until someone changes the `icp.company.default` standard's rule, its filter or how it is applied by hand, and gw says when that ended it. Adopting research's proposed standards later keeps it.
+**What is saved.** The rule in a sentence, and as a filter a play can run, with its count and date. What no filter can check is kept in the client's own words, in full; past 4,000 characters gw refuses rather than shorten it. Those words can still hold a number you corrected, so the rule says that its limits win over any other target or number in them, and that whatever they rule out stays ruled out. An exclusion the filter doesn't keep out is listed as something gw can't check. What the standard already said about applying the rule follows the filter. Clay counts the filter twice, as a filter and as a query, and gw proposes it only when both agree. `clients/<id>/icp.proposed.json` holds the last reading and no stage sees it; `icp.json` holds the approved profile. Both hold counts, never a company or a person. The approval lasts until someone changes the `icp.company.default` standard's rule, its filter or how it is applied by hand, and gw says when that ended it. Adopting research's proposed standards later keeps it.
 
-**What plays do with it.** Every stage reads it with the client's other standards, and every plan already has to map each standard. A play that aims at other sizes or countries, or that marks the profile as not applying, shows one line at Gate A:
+**What plays do with it.** Every stage reads it with the client's other standards, and every plan already has to map each standard. A play that leaves the approved profile, or whose plan marks it as not applying, shows one line at Gate A:
 
 ```text
-This play departs from acme's approved customer profile (51–2,000 employees; United States): it aims at 10–1,000 employees
+This play departs from acme's approved customer profile (51–2,000 employees; United States): it aims at 10–1,000 employees, and at Germany
 ```
 
-It is a line to read, not a refusal. Industries aren't compared there, because plays name them in too many ways to match.
+gw compares the filters and searches the play's records come from: the source audience in `prereqs.json` or its saved filter in Clay, `segment.json`, `search.json`, and any search query the plan quotes. They decide who the play reaches. It reads their sizes, countries and industries. What the play says it aims at only adds to that: gw picks out every size and country it names, whatever the sentence, so a country it says it leaves out is listed too:
+
+```text
+This play may depart from acme's approved customer profile (51–2,000 employees; United States): its answer names Germany
+```
+
+The same line says when the source filter sets no size, country or industry limit that gw can read, though the profile has one. When neither the filter nor the answer tells, the line says that gw couldn't check this play against the approved profile. No line means what gw read stays inside.
+
+It is a line to read, not a refusal.
 
 ## Inbox
 

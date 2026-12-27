@@ -160,6 +160,8 @@ export function sizeInside(size: { lo: number; hi: number }, range: SizeRange): 
 }
 
 export const ALSO_PREFIX = "Also, as stated and not checked against deals";
+/** The words are kept whole, so a line can still hold the number a person corrected. A "no" in them still counts. */
+export const LIMITS_WIN = "(the limits above win over any other target or number here; whatever is ruled out here stays ruled out)";
 export const overlaps = (a: SizeRange, b: SizeRange): boolean => (a.min ?? 0) <= (b.max ?? Infinity) && (b.min ?? 0) <= (a.max ?? Infinity);
 
 // A rule in words.
@@ -195,7 +197,7 @@ export function ruleSentence(r: Rule, labels: Labels = {}): string {
   const data = (key: string) => `"${label(labels)(key)}"`;
   const country = (key: string) => (COUNTRIES.has(key.toLowerCase()) ? `${THE.test(key) ? "the " : ""}${key}` : data(key));
   const parts = [r.size ? `with ${sizeWords(r.size)}` : "", r.countries ? `based in ${orList(r.countries.map(country))}` : "", r.industries ? `whose industry is ${orList(r.industries.map(data))}` : ""].filter(Boolean);
-  return `${parts.length ? `Companies ${parts.join(", ")}` : "Any company"}.${r.also.length ? ` ${ALSO_PREFIX}: ${r.also.join("; ")}.` : ""}`;
+  return `${parts.length ? `Companies ${parts.join(", ")}` : "Any company"}.${r.also.length ? ` ${ALSO_PREFIX} ${LIMITS_WIN}: ${r.also.join("; ")}.` : ""}`;
 }
 
 // A rule as a cut.

@@ -102,6 +102,12 @@ test("a block is what stands between two headings, and doubt in one takes nothin
   expect(is("## Never\n- Retail\n\n## Countries\n- Canada")).toEqual(["Never: never", "Countries: plain"]);
   expect(is("## Graveyard\n- Retail")).toEqual(["Graveyard: doubt"]);
   expect(is("## Target\n- Retail\n\n## Never")).toEqual(["Target: doubt", "null: doubt"]);
+  // A heading that may be about the client itself asks, and one that says who is wanted, or which part it lists, doesn't.
+  for (const h of ["Company", "Companies", "Business", "Our business", "Staff", "Employees", "Customer", "Core customer", "Organisation"]) expect([h, is(`## ${h}\n- Canada`)]).toEqual([h, [`${h}: doubt`]]);
+  for (const h of ["Target companies", "Ideal customer", "Company size", "Countries", "Industry", "Target", "Primary markets"]) expect([h, is(`## ${h}\n- Canada`)]).toEqual([h, [`${h}: plain`]]);
+  // A lone dash, however it is marked, may be the answer to what it stands beside.
+  for (const dash of ["**-**", "__-__", "*-*", "-", "**–**", "## -"]) for (const text of [`Canada\n${dash}`, `${dash}\nCanada`, `## Never\nretail\n\n${dash}\n- Canada`]) expect([text, read(text).rule.countries]).toEqual([text, null]);
+  expect(is("Construction\n\n---\n\nCanada\n***")).toEqual(["null: plain"]);
   // Under a "no", one more "no" or a wish may turn a line round.
   for (const line of ["Not in the US", "We also sell to Canada", "Everything but retail"]) expect([line, is(`## Never\n- ${line}`)]).toEqual([line, ["Never: doubt"]]);
 });

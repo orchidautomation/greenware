@@ -1,4 +1,4 @@
-import { ALSO_PREFIX, COUNTRY_FORMS, exclusionSizes, industryForm, overlaps, type Rule, ruleSentence, SIZE_FORMS, type SizeRange } from "./icp-rule.ts";
+import { ALSO_PREFIX, COUNTRY_FORMS, exclusionSizes, industryForm, LIMITS_WIN, overlaps, type Rule, ruleSentence, SIZE_FORMS, type SizeRange } from "./icp-rule.ts";
 
 /**
  * How gw reads a customer profile a client states in its own words (ORCHID-745). Code can't read free text safely: a "no"
@@ -64,6 +64,8 @@ const LISTING = set(
 /** What the heading of such a list may add. "Company profile" and "Customers" are about the client. */
 const WANTED = set("core customer customers fit fits good icp icps ideal inclusion inclusions include includes market markets primary profile profiles prospect prospects segment segments target targeted targeting targets");
 const ABOUT_CLIENT = /^(?!.*\b(?:ideal|target\w*|icps?)\b)(?=.*\b(?:customers|profiles?|fits?)\b)(?!.*\b(?:customer profiles?|good fits?)\b)/i;
+/** A heading of these words alone may be about the client as well: "Company", "Staff", "Core business". */
+const MAY_BE_CLIENT = set("a all an any the core primary business businesses companies company customer customers employee employees firm firms fte ftes organisation organisations organization organizations people staff");
 /** Words that say nothing of which companies a line is about, so a line made of them is kept nowhere. They relate a market to something, so none may stand in a list. */
 const FILLER = set(
   "a about all also an and any approximately are around as at based be being best billing business businesses by client clients companies company countries country customer customers each either employee employees etc firm firms fit focus focused focuses focusing for from fte ftes full geography good have having headcount headquartered hq icp ideal ideally in include included includes including industries industry is it its key like located location mainly market markets mostly of on operating or organisation organisations organization organizations our people perfect primarily primary profile prospect prospects region regions roughly sector sectors sell selling sells serve serves serving size sized sizes staff such target targeting targets that the their them these they this time to typically usually vertical verticals want we which who whose with within work working works across between those",
@@ -77,6 +79,15 @@ const NARROWING = set("b2b b2c saas commercial residential independent private p
 const PERSONA = set(
   "vp vps svp evp vice president presidents director directors head heads chief officer officers manager managers owner owners founder founders ceo coo cfo cto cio cro cmo lead leads leader leaders executive executives buyer buyers persona personas title titles contact contacts decision maker makers champion champions user users operations ops revops marketing sales finance engineering procurement hr senior seniority",
 );
+/** "Champion is normally the ops lead", "Buyers: founders": who to reach there, by title alone. */
+const TITLES = /^(?:(?:the|our|main|typical|usual|key|economic|primary)\s+)*(?:champions?|buyers?|personas?|contacts?|users?|titles?|decision[- ]makers?)\b/i;
+/** Whether a line is only about whom to reach, so it is no reason to doubt a market beside it. One that points back ("buyers there"), or says no, may be. */
+export const isAboutBuyers = (line: string, industries: readonly string[]): boolean => {
+  const text = bare(line);
+  const said = TITLES.exec(text);
+  const m = new Masked(text, industries);
+  return said !== null && !m.items.length && !denies(text) && !doubtfulSign(text) && !/\b(?:there|here|these|those|this|that|them|they|their|it|its)\b/i.test(text) && tokens(text.slice(said[0].length)).some((w) => PERSONA.has(w));
+};
 /** What a block under one of these is about: how to reach a company, never which one. */
 const REACH = set("signal signals trigger triggers tech technology technographic technographics stack tools pain pains points challenges need needs budget cycle");
 /** Whether a line can be left out of the rule without losing anything. */
@@ -232,6 +243,7 @@ function headingMode(text: string): Mode {
     return said.size === 1 && left.every((w) => isKnownWord(w) || POINTING.has(w)) ? "never" : "unknown";
   }
   const words = tokens(text);
+  if (words.every((w) => MAY_BE_CLIENT.has(w))) return "unknown";
   if (words.every((w) => LISTING.has(w) || WANTED.has(w))) return ABOUT_CLIENT.test(words.join(" ")) ? "unknown" : "wants";
   return words.every((w) => isKnownWord(w) || REACH.has(w)) && words.some((w) => PERSONA.has(w) || REACH.has(w)) ? "reach" : "unknown";
 }
@@ -291,7 +303,7 @@ export function blocksOf(text: string, industries: readonly string[]): Block[] {
   const open: Open[] = [{ rank: 0, mode: "wants", market: false, heading: null, lines: [], above: [], loose: null }];
   let nested: Array<{ indent: number; text: string }> = [];
   for (const line of text.replace(/\*\*\(confirm\)\*\*:?|\(confirm\):?/gi, "").split("\n")) {
-    if (!line.trim() || /^\s*[-=*_]{3,}\s*$/.test(line) || /^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$/.test(line)) continue;
+    if (!line.trim() || /^\s*([-=*_])\1{2,}\s*$/.test(line) || /^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$/.test(line)) continue;
     const now = open.at(-1)!;
     const h = headingOf(line);
     if (h && !(now.market && h.rank > now.rank)) {
@@ -404,9 +416,10 @@ const BLANK = /\n?^- (?:Disqualifiers|Firmographics \(industry, headcount, geogr
 export function statedIn(text: string): { text: string; also: string[] } {
   let rest = text;
   while (BLANK.test(rest)) rest = rest.replace(BLANK, "");
-  const at = rest.indexOf(`${ALSO_PREFIX}:`);
+  const start = `${ALSO_PREFIX} ${LIMITS_WIN}:`;
+  const at = rest.indexOf(start);
   if (at < 0) return { text: rest, also: [] };
-  return { text: rest.slice(0, at), also: rest.slice(at + ALSO_PREFIX.length + 1).split(";").map(kept).filter(Boolean) };
+  return { text: rest.slice(0, at), also: rest.slice(at + start.length).split(";").map(kept).filter(Boolean) };
 }
 /** Whether words gw kept in a rule can be read as they are: all but the ones that may be about its limits. */
 const stands = (w: string, industries: readonly string[]) => !barsIn([w], industries).unsettled.length || (/^exclude /i.test(w) && !denies(w.slice(8)) && !new Masked(w, industries).items.some(isMarket));

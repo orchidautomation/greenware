@@ -1685,6 +1685,10 @@ Someone changed the rule, the filter or the "how to apply it" text of the `icp.c
 
 The play's own copy of the approved profile, which the line names, is damaged. The client's profile is fine, and the rest of the Gate A review stands. A replan (`gw reject <client>/<play> --gate A --comment "…"`) writes the copy again.
 
+### "gw couldn't check this play against the approved profile"
+
+A line at Gate A. The client's approved customer profile limits size, country or industry, and neither the play's source filter or search nor its own answer gives one that gw can read. Most often the source is a list such as past customers, or the plan names the profile without saying which companies it takes. The play isn't refused: open `plan.md` and see who it reaches. To have the plan say it, reject with what to change: `gw reject <client>/<play> --gate A --comment "source only companies inside the approved profile"`.
+
 ### `gw client icp`: "Not saved: a play couldn't run this profile"
 
 The message says why.

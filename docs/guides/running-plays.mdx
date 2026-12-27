@@ -223,6 +223,14 @@ acme/lookalikes-01  Gate A · gate · Gate A: review spec, contract and plan, th
 next: Review plays/acme/lookalikes-01/plan.md, then: gw approve acme/lookalikes-01 --gate A
 ```
 
+When the client has an [approved customer profile](/guides/onboarding), `gw show` also says when the play leaves it. gw compares the plan's own source filter or search first, then every size and country the play's answer names:
+
+```txt
+This play departs from acme's approved customer profile (51–2,000 employees; United States): it aims at Germany; its source filter sets no size limit that gw can read
+```
+
+It never blocks the approval. "gw couldn't check this play against the approved profile" means neither the filter nor the answer says which companies the play takes, so look at the plan's source yourself.
+
 Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming both hashes and the changed files; the Herdr popup passes the hash it displayed for you. Approving without `--expect` still works.
 
 ```txt

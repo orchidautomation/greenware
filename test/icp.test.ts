@@ -60,7 +60,7 @@ test("wins that contradict the stated size are one question, with the evidence a
   expect(asks[0]!.evidence).toBe("Of what was stated, only 46 of its 100 past wins (46%) fit. 51–199 employees: won 44 of 134 (33%). What was stated: 46 of 136 (34%). Never: only what is in words, below.");
   // Share inside, win rate inside and outside, and the samples behind both.
   expect(fact(f, "size").evidence).toContain("46 of its 100 past wins (46%) fit. Won 46 of 136 (34%) inside and 54 of 164 (33%) outside.");
-  expect(asks[0]!.says).toBe('Companies with 51–2,000 employees, based in the United States, whose industry is "Field Services". Also, as stated and not checked against deals: exclude competitors.');
+  expect(asks[0]!.says).toBe('Companies with 51–2,000 employees, based in the United States, whose industry is "Field Services". Also, as stated and not checked against deals (the limits above win over any other target or number here; whatever is ruled out here stays ruled out): exclude competitors.');
   expect(evidenceTables(f, "acme")[0]!.rows[0]).toEqual({ label: "51–200", won: 44, lost: 90, rate: "33%" });
   // The filter was counted by Clay before it was proposed, and every call was a read.
   expect(calls().some((c) => c.startsWith("audiences records search-count --entity-type companies --filter"))).toBe(true);
@@ -276,7 +276,7 @@ test("a profile stated in Clay is checked again before a yes", async () => {
   expect(() => yes(f)).toThrow('Now Clay\'s business context says: "200-2,000 employees ## Never - union contractors"');
   await collect(f);
   yes(f);
-  expect(standard(f)!.rule).toBe("Companies with 200–2,000 employees. Also, as stated and not checked against deals: exclude union contractors.");
+  expect(standard(f)!.rule).toBe("Companies with 200–2,000 employees. Also, as stated and not checked against deals (the limits above win over any other target or number here; whatever is ruled out here stays ruled out): exclude union contractors.");
 });
 
 test("a profile that may be stated where gw couldn't read is no reason to recommend one of its own", async () => {
@@ -431,8 +431,7 @@ test("Gate A says in one line that a play leaves the approved profile, with its 
   const { f } = client("smaller", "200-2,000 employees in the United States", t);
   const ref = { client: "acme", id: "p-01" };
   const dir = playDir(f, ref);
-  const lines = () => gateReviewLines(f, loadPlay(f, ref), "A").filter((l) => l.text.includes("approved customer profile")).map((l) => l.text);
-  expect(lines()).toEqual([]);
+  expect(profileDeparture(f, loadPlay(f, ref))).toBeNull();
   await collect(f);
   yes(f);
   for (const name of ["icp.json", "standards.json"]) cpSync(join(f.root, "clients", "acme", name), join(dir, ".greenware", "context", "client", name));
@@ -442,15 +441,25 @@ test("Gate A says in one line that a play leaves the approved profile, with its 
     file.requirements.find((r) => r.key === ICP_STANDARD)!.answer = text;
     writeFileSync(path, JSON.stringify(file));
   };
-  answer("100-1,000 employees, US");
-  expect(lines()).toEqual([]);
-  answer("10-1,000 employees, US and Germany");
-  expect(lines()).toEqual(["This play departs from acme's approved customer profile (51–2,000 employees; United States): it aims at 10–1,000 employees, and at Germany"]);
-  // With no size in its answer, what counts is the filter it would run on.
-  answer("see Q1");
+  const PROFILE = "acme's approved customer profile (51–2,000 employees; United States)";
   const prereqs = JSON.parse(readFileSync(join(dir, "prereqs.json"), "utf8")) as { audiences: unknown[] };
-  writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ ...prereqs, audiences: [{ role: "source", filter: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "employees", operator: "GreaterThanOrEqual", value: 5000 }] } }] }));
-  expect(profileDeparture(f, loadPlay(f, ref))).toContain("it aims at 5,000 or more employees");
+  /** The play as its answer and its source filter say it, by the field ids of the client's own Clay. */
+  const line = (said: string, ...items: Array<[string, string, unknown]>) => {
+    answer(said);
+    const filter = { type: "GroupOp", combinationMode: "And", items: items.map(([key, operator, value]) => ({ type: "BinOp", key, dataPath: ["account_entity_field_values", "field", key], operator, value, entityType: "ACCOUNT" })) };
+    writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ ...prereqs, audiences: items.length ? [{ role: "source", filter }] : [] }));
+    return gateReviewLines(f, loadPlay(f, ref), "A").filter((l) => /approved (?:customer )?profile/.test(l.text)).map((l) => l.text);
+  };
+  // Inside, by its words or by its filter: no line.
+  expect(line("100-1,000 employees, US")).toEqual([]);
+  expect(line("see the filter", ["employees", "GreaterThanOrEqual", 100], ["employees", "LessThanOrEqual", 1000], ["country", "Equal", "USA"])).toEqual([]);
+  // Whatever the sentence, each size and country it names counts.
+  for (const said of ["10-1,000 employees, US and Germany", "Construction companies in Germany with 10-1,000 employees", 'Companies with 10–1,000 employees, based in Germany, whose industry is "Construction".']) expect([said, line(said)]).toEqual([said, [`This play may depart from ${PROFILE}: its answer names 10–1,000 employees and Germany`]]);
+  // The filter decides who the play reaches, whatever is said beside it.
+  expect(line("Construction companies in Germany", ["country", "Equal", "Germany"])).toEqual([`This play departs from ${PROFILE}: it aims at Germany; its source filter sets no size limit that gw can read`]);
+  expect(line("100-1,000 employees, US", ["employees", "GreaterThanOrEqual", 5000], ["country", "Equal", "Germany"])).toEqual([`This play departs from ${PROFILE}: it aims at 5,000 or more employees, and at Germany`]);
+  // Nothing to compare is no "inside".
+  expect(line("Companies like our best customers", ["is_customer", "True", null])).toEqual(["Look at who this play reaches: gw couldn't check this play against the approved profile (51–2,000 employees; United States), because neither its source filter nor its answer gives a size or a country"]);
   const plan = readFileSync(join(dir, "plan.md"), "utf8");
   writeFileSync(join(dir, "plan.md"), `${plan.replace(/^## Standards[\s\S]*?(?=^## |(?![\s\S]))/m, "")}\n## Standards\n\n| Standard | Implementation | Notes |\n|---|---|---|\n| \`${ICP_STANDARD}\` | n/a: enterprise-only event list | |\n`);
   expect(profileDeparture(f, loadPlay(f, ref))).toBe("This play departs from acme's approved customer profile (51–2,000 employees; United States): enterprise-only event list");
@@ -594,7 +603,7 @@ test("a correction is saved only as it was shown", async () => {
   const { f } = client("smaller", "200-2,000 employees\n\n## Never\n- agencies");
   await collect(f);
   const p = previewCorrections(f, "acme", { size: "100-900" });
-  expect(p).toMatchObject({ sentence: "Companies with 100–900 employees. Also, as stated and not checked against deals: exclude agencies.", count: 270, unchecked: ["exclude agencies"] });
+  expect(p).toMatchObject({ sentence: "Companies with 100–900 employees. Also, as stated and not checked against deals (the limits above win over any other target or number here; whatever is ruled out here stays ruled out): exclude agencies.", count: 270, unchecked: ["exclude agencies"] });
   expect(p.hash).toMatch(/^[0-9a-f]{12}$/);
   expect(approvedProfile(f, "acme")).toBeNull();
   const accept = (expect_: string, corrections: Record<string, string>) => () => icpPart.accept(f, "acme", { ...corrections, expect: expect_ }, "dana");
@@ -622,7 +631,7 @@ test("a profile that contradicts itself is never offered, and one that only leav
   await collect(f);
   expect(icpDecision(f, "acme")!.unchecked).toEqual(["exclude 500-600 employees"]);
   yes(f);
-  expect(standard(f)!.rule).toBe("Companies with 200–2,000 employees. Also, as stated and not checked against deals: exclude 500-600 employees.");
+  expect(standard(f)!.rule).toBe("Companies with 200–2,000 employees. Also, as stated and not checked against deals (the limits above win over any other target or number here; whatever is ruled out here stays ruled out): exclude 500-600 employees.");
 });
 
 test("lines in doubt are one question, answered in one command, and never saved as \"any\" in silence", async () => {

@@ -184,6 +184,16 @@ test("a target whose line says more than gw can read is checked first, beside th
   expect(checks("Construction\nCanada\nhanded to a reseller", [{ quote: "Construction", means: "target", industries: [CO] }, { quote: "Canada", means: "target", countries: [CA] }])).toEqual([because(`${CA} is a target`, 'these lines so: "Canada" / "handed to a reseller"')]);
   // So is the heading: where only that is unread, its lines are one check.
   expect(checks("## With a reseller\n- Canada\n- Retail", [{ quote: "Canada", means: "target", countries: [CA] }, { quote: "Retail", means: "target", industries: [RE] }])).toEqual([because(`${CA} and retail are targets`, 'these lines under "With a reseller" so: "Canada" / "Retail"')]);
+  // So are names gw doesn't know, each with what the agent made of it. One that adds words to a market is a line of its own.
+  expect(checks("## Our patch\n- Canada\n- 50-200\n- Shops\n- France via reseller", [{ quote: "Canada", means: "target", countries: [CA] }, { quote: "50-200", means: "target", size: "50-200" }, { quote: "Shops", means: "target", industries: [RE] }, { quote: "France via reseller", means: "target", countries: ["France"] }])).toEqual([
+    because(`${CA}, 50–200 employees and retail are targets`, 'these lines under "Our patch" so: "Canada" / "50-200" as 50–200 employees / "Shops" as retail'),
+    because("France is a target", 'this line under "Our patch" so: "France via reseller"'),
+  ]);
+  // Whom to reach there is no reason to doubt a market, unless it points back at it or says no.
+  const UK: Entry = { quote: "United Kingdom", means: "target", countries: ["United Kingdom"] };
+  expect(checks("United Kingdom\nChampion is normally the ops lead", [UK])).toEqual([]);
+  expect(checks("## United Kingdom\n- Our main buyers: founders and owners\n- Handed to a reseller", [UK])).toEqual([because("United Kingdom is a target", 'these lines so: "United Kingdom" / "Handed to a reseller"')]);
+  for (const about of ["Buyers there go to our sales partner", "Buyers are handled by a reseller"]) expect(checks(`United Kingdom\n${about}`, [UK])).toEqual([because("United Kingdom is a target", `these lines so: "United Kingdom" / "${about}"`)]);
   // A name the client never wrote is the agent's own.
   expect(checks("## Where\n- Retail, Canada", [{ quote: "Retail", means: "target", industries: [RE] }, { quote: "Canada", means: "target", countries: [CA] }])[0]).toContain('under "Where" so: ');
   const mixed = "- We like these\n- Retail, Canada";
@@ -205,6 +215,18 @@ test("a target whose line says more than gw can read is checked first, beside th
   process.env.GW_CLAY_BIN = clay;
   // A person agreed: now it is a fact.
   expect((await c.page()).never).toBe("nothing is ruled out");
+});
+
+test("a corrected size wins over the old number in the words that are kept, and the rule every stage reads says so", async () => {
+  const c = client("- Construction firms with 50-500 employees running Procore\n- Canada, but no agencies", [g(20, 20, 120, CA, "Construction")], [
+    { quote: "Construction firms", means: "target", industries: [CO] }, { quote: "50-500 employees", means: "target", size: "50-500" }, { quote: "Canada", means: "target", countries: [CA] }, { quote: "but no agencies", means: "never" },
+  ]);
+  await c.page();
+  const { hash } = previewCorrections(c.f, "acme", { size: "100-900" });
+  icpPart.accept(c.f, "acme", { size: "100-900", expect: hash }, "dana");
+  const { rule } = loadStandards(c.f, "acme").find((s) => s.key === ICP_STANDARD)!;
+  expect(rule).toMatch(/^Companies with 100–900 employees, .*\(the limits above win over any other target or number here; whatever is ruled out here stays ruled out\): Construction firms with 50-500 employees running Procore; no agencies\.$/);
+  expect(approvedProfile(c.f, "acme")).toMatchObject({ sentence: rule, rule: { size: { min: 100, max: 900 } } });
 });
 
 test("the wordiest line is the first of the checks, and a heading several lines share is printed once", async () => {
