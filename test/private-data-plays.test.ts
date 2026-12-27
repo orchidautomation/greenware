@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
@@ -17,7 +17,9 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { ignoreLinesCheck } from "../src/cli/ignore-lines.ts";
+import { decideShown, factoryAtGateA, fakeClayBin, type TempFactory } from "./helpers.ts";
+import { OTHER_NAMES, SECRET_NAMES, SHAPES } from "./private-data-tables.ts";
 
 /** Whole plays on the twin: nothing private is staged, nothing gw decides changes because something was hidden (ORCHID-765). */
 setDefaultTimeout(120_000);
@@ -186,6 +188,56 @@ test("fake private values planted everywhere, a play run to the end, git add -A:
     return planted.filter((value) => text.includes(value)).map((value) => `${path}: ${value}`);
   });
   expect(found).toEqual([]);
+});
+
+test("every shape with every name through gw clay-read and a whole play to Gate B: the folder has none of the keys, and doctor finds none", async () => {
+  const PLAIN = "Winter-horses";
+  const isWord = (name: string) => /^[A-Za-z_]\w*$/.test(name);
+  const inputs = Object.fromEntries(SECRET_NAMES.flatMap((name, i) => [[name, i % 2 ? KEY : PLAIN], [`${name} ${i}`, { type: "static", value: i % 2 ? PLAIN : KEY }]]));
+  // Services that take the key as `api`, `apiId` or a name of their own.
+  const URLS = ["api", "apiId", "api_id", "zone"].map((name) => `https://api.example.com/v1?q=1&${name}=${KEY}`);
+  const code = ["cfg = {}", ...SECRET_NAMES.filter(isWord).map((name) => `${name} = "${PLAIN}"`), ...SECRET_NAMES.map((name) => `cfg[${JSON.stringify(name)}] = "${KEY}"`), `zone = "${KEY}"`, ...URLS.map((url, i) => `u${i} = "${url}"`)].join("\n");
+  await toGateB((wf) => {
+    setTrigger(wf, { inputs: { ...inputs, api_key: { type: "static", value: KEY }, zone: KEY, ...Object.fromEntries(URLS.map((url, i) => [`url_${i}`, url])) } });
+    const node = graphOf(wf).nodes.find((n) => n.code)!;
+    clay("build", "workflows", "nodes", "update", wf, node.id, "--input", JSON.stringify({ code: `${code}\n${node.code}` }));
+    clay("build", "workflows", "nodes", "get", wf, node.id);
+  });
+  expect(draftDrift(t.f, ref, "human")).toEqual([]);
+
+  // As a stage and a person read a table, through the command itself.
+  const columns = SHAPES.flatMap(([, make]) => [...SECRET_NAMES.flatMap((name) => [make(name, PLAIN), make(name, KEY)]), ...OTHER_NAMES.map((name) => make(name, KEY))]).concat(URLS.map((url) => ({ url, formulaText: `"${url}&d=" + {{f_1}}` }))).filter((x) => x !== null);
+  const answer = join(t.f.root, "..", `columns-${process.pid}.json`);
+  writeFileSync(answer, JSON.stringify({ data: columns, workspace: { id: "ws_demo" } }));
+  const bin = fakeClayBin(t.f.root, `  "tables columns") cat "${answer}";;`);
+  const gw = (...args: string[]) => Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], { env: { ...process.env, GW_HOME: t.f.root, GW_CLAY: "live", GW_CLAY_BIN: bin, GW_NO_UPDATE_CHECK: "1" } });
+  const read = gw("clay-read", "acme/p-01", "--", "tables", "columns", "get", "t_1", "f_1");
+  rmSync(answer);
+  const shown = read.stdout.toString();
+  expect((JSON.parse(shown) as { data: unknown[] }).data).toHaveLength(columns.length);
+  for (const key of [KEY, PLAIN]) expect(shown + read.stderr.toString()).not.toContain(key);
+
+  Bun.spawnSync(["git", "init", "-q"], { cwd: t.f.root });
+  const files = Bun.spawnSync(["git", "ls-files", "--others", "--exclude-standard", "-z"], { cwd: t.f.root }).stdout.toString().split("\0").filter(Boolean);
+  for (const name of ["snapshot.json", BUILT_GRAPH, "events.jsonl"]) expect(files).toContain(`plays/acme/p-01/${name}`);
+  expect(files.filter((path) => [KEY, PLAIN].some((key) => readFileSync(join(t.f.root, path), "utf8").includes(key)))).toEqual([]);
+  // The hashes beside `inputs.api_key.value` are gw's own, and nobody has to revoke one.
+  expect(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8")).toMatch(/"inputs\.api_key\.value":\s*"[0-9a-f]{64}"/);
+  Bun.spawnSync(["git", "add", "-A"], { cwd: t.f.root });
+  expect(ignoreLinesCheck(t.f)?.detail ?? "").not.toContain("key");
+  // A play's own record is still read: only the hashes gw put under its names are passed over.
+  const approval = `plays/acme/p-01/approvals/A.json`;
+  const was = readFileSync(join(t.f.root, approval), "utf8");
+  for (const more of [{ shown: { "plan.md": KEY } }, { zone: "9f".repeat(32) }]) {
+    write(approval, JSON.stringify({ ...JSON.parse(was), ...more }));
+    expect(ignoreLinesCheck(t.f)!.detail).toContain(`check whether it's a key: ${approval}`);
+  }
+  write(approval, was);
+  // One that is there is found: by its name it is a key; for its looks alone it is only to be checked.
+  write("plays/acme/p-01/notes.md", `Zone ${KEY}\n`);
+  write("clients/acme/crm.json", JSON.stringify({ "Apollo Key": PLAIN }));
+  expect(ignoreLinesCheck(t.f)!.detail).toStartWith("a file holds a key git has or would commit: clients/acme/crm.json. ");
+  expect(ignoreLinesCheck(t.f)!.detail).toContain("a file has a value that looks generated: check whether it's a key: plays/acme/p-01/notes.md");
 });
 
 test("a play with awkward ordinary names runs to the end, and its records read as Clay has them", async () => {
