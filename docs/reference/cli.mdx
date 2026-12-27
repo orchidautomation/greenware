@@ -422,7 +422,7 @@ gw client standard <id> <key> --rule '...' [--impl '...'] [--golden 'companies:1
   [--precedes "<first> before <then>"] [--write-switch '<function id>:<input>=<true|false>,…'] [--uses <function id>] [--clear-constraints] [--branch] [--not-a-secret]
 ```
 
-Sets an always-on client standard. Each change is a new version; every plan must map it. Nothing is saved when one of its texts holds a password, key or login ([`--not-a-secret`](#gw-answer)), and one with a rep's email address is saved only after [your yes at the terminal](#an-email-address-in-your-words). `--golden` adds golden records as `<entity>:<record id>=<expected>`, separated by `;`. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
+Sets an always-on client standard. Each change is a new version; every plan must map it. Nothing is saved when one of its texts holds a password, key or login ([`--not-a-secret`](#gw-answer)), and an email address in any of its flags is [refused](#an-email-address-in-your-words). `--golden` adds golden records as `<entity>:<record id>=<expected>`, separated by `;`. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ```bash
 gw client standard acme reach.company.exclude --rule 'Never reach current customers or open opportunities' \
@@ -1075,13 +1075,15 @@ The comment is kept in the play's files, which go to git, so who a rep is doesn'
 
 An address broken in two at its `@`, by a line's end or a `;`, counts as one. After Gate A, only an address on the client's rep list, or one on the same line as an owner ID, is asked about. A command `gw` prints never repeats such an address: it has `<the same address>` there, which `gw` refuses until you fill it in. See [the refusal and both ways on](/reference/troubleshooting#nothing-was-rejected-and-nothing-was-saved--has-an-email-address).
 
-The client's own settings go to git too, and every stage reads them. So [`gw client decide`](#gw-client-decide) and [`gw client standard`](#gw-client-standard) ask the same question of what you type there, while one of the client's plays waits at Gate A with its question about the reps open, and at any time about an address on the rep list or beside an owner ID:
+The client's own settings go to git too, and every stage reads them. So [`gw client decide`](#gw-client-decide), [`gw client standard`](#gw-client-standard) and [`gw client standards --accept`](#gw-client-standards) ask the same question of what goes in there, while one of the client's plays waits at Gate A with its question about the reps open, and at any time about an address on the rep list or beside an owner ID:
 
 ```text
 alerts.to wasn't decided, and nothing was saved: "Send them to riley@acme.example" has an email address, and it names one of acme's deal owners. A rep's details belong on the client's own rep list, not in acme's settings, which every stage reads and which go to git.
 Does the address belong there, and in git with acme's settings? [y/N] › y
 acme: alerts.to = Send them to riley@acme.example (dana, 2026-12-27). Every stage reads it from decisions.md.
 ```
+
+Every flag of these commands that takes text is read, `--requires-input`, `--entity` and `--allow-table` as much as `--comment`. A standard is stricter: `gw client standard` and `gw client standards --accept` refuse an address in its usual form outright, because [a client's rules never hold one](/reference/troubleshooting#an-email-address-in-the-clients-rules), and ask only about what may be one, such as `riley @ acme.example`.
 
 ### gw test-more
 

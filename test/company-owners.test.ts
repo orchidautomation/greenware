@@ -652,7 +652,15 @@ test("Gate B says first that owners come from another field now, with one comman
   expect(gate("B")).not.toContain("your yes at Gate A was to");
   // Build couldn't tell from the draft where it reads the owner: said beside who gets the rows.
   expect(gate("B")).not.toContain("can't tell from the draft");
-  writeSignedRecord(t.f, join(dir(), "snapshot.json"), "snapshot.json", snapshotRecord({ ...snapshotOf(t.f, loadPlay(t.f, REF))!, ownerFieldUnseen: ["the company field sfdc_owner_id"] }));
+  const snap = snapshotOf(t.f, loadPlay(t.f, REF))!;
+  const sends = [...snap.sends!, { id: "x", step: "Set coverage", says: "a system: Salesforce", uses: ['`Coverage__c` = the record\'s owner (`$.owner_id` of "Account owner")'], owner: true as const }];
+  const write = (more: object) => writeSignedRecord(t.f, join(dir(), "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, sends, ...more }));
+  const coverage = () => gateReviewLines(t.f, loadPlay(t.f, REF), "B").map((l) => l.text.trim()).filter((l) => l.startsWith("Set coverage"));
+  write({});
+  expect(coverage()).toEqual(['Set coverage → a system: Salesforce, `Coverage__c` = the record\'s owner (`$.owner_id` of "Account owner"). Not checked against your rep list.']);
+  write({ ownerFieldUnseen: ["the company field sfdc_owner_id"] });
+  // Then no other line there says that a value is the owner.
+  expect(coverage()).toEqual(['Set coverage → a system: Salesforce, `Coverage__c` = `$.owner_id` of "Account owner". Not checked against your rep list.']);
   expect(gateReviewLines(t.f, loadPlay(t.f, REF), "B").find((l) => l.text.includes("can't tell from the draft that it reads a record's owner from the company field sfdc_owner_id"))?.tone).toBe("warn");
   movedTo("audf_owner", "Account Owner");
   const lines = gate("B").split("\n").map((l) => l.trim());
