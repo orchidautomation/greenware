@@ -157,10 +157,16 @@ In Clay a person can belong to several companies. The workflow collects the owne
 
 A trigger on an audience of people gives the person's own fields, and in `accounts` only Clay's own record ID of each company (sometimes its name): no owner and no domain. So the workflow looks each company up in Audiences by that ID and reads the owner there. Build refuses a draft that takes `accounts` itself for the owner. A company whose owner couldn't be read holds the person: it may be anybody's.
 
-Nobody has seen yet whether Clay puts **all** companies of a person into `accounts`. If it gives only one, that company's owner gets the person, and nothing shows it. Both gates say so. Gate B also says how many companies Clay gave with each tested person, and warns until one of them had two:
+Nobody has seen yet whether Clay puts **all** companies of a person into `accounts`. If it gives only one, that company's owner gets the person, and nothing shows it. Both gates say so. Gate B also says how many companies Clay gave with each tested person.
+
+Verify compares each tested person with Clay's own records, which is free: the companies Clay lists for them, and the owner on those companies. When Clay lists a company that the run didn't get, or the run used another owner, Verify fails and names the step. When Clay's answer isn't clear, or the companies have different owners, Gate B says that it can't tell. The warning goes once a tested person with several companies got all of them, with the owner Clay has on them:
 
 ```text
 Clay gave 2 tested people 1 company each. Not proven: Clay may give the workflow only one of a person's companies. Then that company's owner gets them. To find out, test a person who you know has two companies in Clay: gw reject acme/p-01 --gate B --to verify --comment "test a person who has two companies in Clay"
+```
+
+```text
+Clay gave 1 tested person 1 company and 1 tested person 2 companies. 1 tested person with several companies got all of them, with the owner Clay has on them
 ```
 
 After Publish the same check stands in `ops.md`, under "Check a person with two companies".
