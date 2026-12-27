@@ -102,7 +102,7 @@ export function recipesHere(f: Factory, clientId: string): ReadRecipes {
   return { ...read, recipes: read.recipes.map((r) => {
     const live = r.cutHash ? liveAudience(r, facts) : null;
     if (!live?.filter) return r;
-    if (!sameFilter(hideFilter(live.filter, f.root), r.filter)) return r.status === "superseded" ? r : { ...r, status: "superseded" as const, supersededWhy: `the saved filter of ${r.audienceId} changed since ${r.play} recorded it` };
+    if (![false, true].some((older) => sameFilter(hideFilter(live.filter, f.root, older), r.filter))) return r.status === "superseded" ? r : { ...r, status: "superseded" as const, supersededWhy: `the saved filter of ${r.audienceId} changed since ${r.play} recorded it` };
     const { cutHash: _, ...recipe } = r;
     return { ...recipe, filter: live.filter as AudienceRecipe["filter"], dsl: r.dsl && holdsMarker(r.dsl) ? null : r.dsl };
   }) };

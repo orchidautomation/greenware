@@ -2,7 +2,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
-import { completeAudienceResolution, renderAudienceResolution, resolveRole, validateAudienceResolution } from "../src/core/audience-resolution.ts";
+import { completeAudienceResolution, predicateDiff, renderAudienceResolution, resolveRole, validateAudienceResolution } from "../src/core/audience-resolution.ts";
 import { loadRecipes, lostRecipes, recipesHere, recipesPath, saveRecipes } from "../src/core/audience-recipes.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
@@ -10,6 +10,7 @@ import { clayConfigHome, clientDir, FACTORY_GITIGNORE, loadClient } from "../src
 import { draftDrift } from "../src/core/freeze.ts";
 import { decideGate, isGateApproved } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
+import { hideFilter } from "../src/core/kept-filter.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadSetup } from "../src/core/setup.ts";
@@ -177,6 +178,40 @@ describe("Research's target cut", () => {
     writeFileSync(join(dir, "research.md"), `# Research\n\n## Existing data\n\n${renderAudienceResolution(older, "before")}\n`);
     expect(validateAudienceResolution(dir, facts, standardsIn(dir))).toEqual([]);
   });
+});
+
+test("records an older gw wrote, which hid by a field's name, still count as the same filter (ORCHID-798)", async () => {
+  t = tempFactory();
+  signRecord(t.f.root, {}); // the factory's secret, which hashes what is hidden
+  const industry = { ...leaf("industry", "NotEqual", "Retail"), dataPath: ["account_entity_field_values", "field", "industry"] };
+  const cut = and(leaf("employees", "GreaterThan", 100), leaf("domain", "NotEqual", STOP), leaf("audf_status", "NotEqual", "Northwind"), industry);
+  const less = and(leaf("employees", "GreaterThan", 100));
+  // Then the industry was hidden and the customer's name wasn't. Now it is the other way round.
+  const [then, now] = [true, false].map((older) => JSON.stringify(hideFilter(cut, t.f.root, older)));
+  expect([then!.includes("Northwind"), then!.includes("Retail"), now!.includes("Northwind"), now!.includes("Retail")]).toEqual([true, false, false, true]);
+  const [id, near] = [saved("ICP", cut), saved("Everyone over 100", less)];
+  await refreshWorkspace(t.f, "acme");
+
+  saveRecipes(t.f, "acme", [{ key: "audience.source.fit", name: "ICP", audienceId: id, entityType: "companies", filter: cut, dsl: null, countAt: null, countOn: null, role: "source", standards: [], functions: [], why: "x", play: "acme/p-00", at: "2026-12-01", status: "active" } as unknown as Parameters<typeof saveRecipes>[2][number]]);
+  const file = recipesPath(t.f, "acme");
+  const wrote = JSON.parse(readFileSync(file, "utf8")) as { recipes: Array<{ filter: unknown }> };
+  expect(JSON.stringify(wrote.recipes[0]!.filter)).toBe(now!);
+  writeFileSync(file, JSON.stringify({ ...wrote, recipes: wrote.recipes.map((r) => ({ ...r, filter: JSON.parse(then!) as unknown })) }));
+  rmSync(join(t.f.root, ".greenware", "filters"), { recursive: true });
+  expect(recipesHere(t.f, "acme").recipes[0]).toMatchObject({ filter: cut, status: "active" });
+
+  const play = createPlay(t.f, "acme", "route accounts", { id: "p-01" });
+  prepareStageContext(t.f, loadPlay(t.f, play));
+  const dir = playDir(t.f, play);
+  const facts = readWorkspaceFacts(join(dir, ".greenware", "context", "client", "workspace.json"))!;
+  const role = { role: "source", entityType: "companies", target: cut, expected: null };
+  const candidates = resolveRole(facts, standardsIn(dir), role).map((c) => (c.id === near ? { ...c, ...(({ missing, extra }) => ({ missing, extra }))(predicateDiff(cut, less, "older")) } : c));
+  expect(candidates.find((c) => c.id === near)!.missing.join()).toContain("Northwind");
+  const roles = (target: unknown) => ({ roles: [{ ...role, target, candidates, chosen: id }] });
+  writeFileSync(join(dir, "audiences.json"), JSON.stringify(roles(JSON.parse(then!))));
+  writeFileSync(join(dir, ".greenware", "audience-targets.json"), JSON.stringify({ source: cut }));
+  writeFileSync(join(dir, "research.md"), `# Research\n\n## Existing data\n\n${renderAudienceResolution(roles(cut) as Parameters<typeof renderAudienceResolution>[0], "older")}\n`);
+  expect(validateAudienceResolution(dir, facts, standardsIn(dir))).toEqual([]);
 });
 
 test("the raw filters are kept where git doesn't look and nobody else can read", async () => {

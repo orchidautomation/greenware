@@ -22,7 +22,7 @@ export interface TriggerRecord {
 }
 
 /** Settings a person may read, with nothing private in them. */
-export const shownSettings = (raw: Settings, root: string): Settings => hideFilter(hideClay(raw), root);
+export const shownSettings = (raw: Settings, root: string, older = false): Settings => hideFilter(hideClay(raw), root, older);
 
 /** Every path under `raw` whose value `shown` changed, as deep as both still have the same shape. */
 function hiddenPaths(raw: unknown, shown: unknown, path: string[] = []): Array<[path: string, value: unknown]> {
@@ -44,8 +44,9 @@ const hashAt = (root: string, id: string, path: string, value: unknown): string 
   return hash;
 };
 
-export function recordTrigger(root: string, id: string, raw: Settings): Required<TriggerRecord> {
-  const settings = shownSettings(raw, root);
+/** `older`: as gw recorded it while it hid less of what a filter leaves out. */
+export function recordTrigger(root: string, id: string, raw: Settings, older = false): Required<TriggerRecord> {
+  const settings = shownSettings(raw, root, older);
   const at = (path: string, value: unknown) => [path, hashAt(root, id, path, value)] as const;
   return { settings, hashes: Object.fromEntries([...hiddenPaths(raw, settings).filter(([path]) => !isKey(path)).map(([path, value]) => at(path, value)), ...Object.entries(raw).map(([key, value]) => at(step(key), value))]) };
 }
@@ -71,8 +72,9 @@ export function changedSettings(root: string, id: string, was: TriggerRecord, no
   return keys
     .filter((key) => (recorded ? recorded[step(key)] !== live.hashes[step(key)] : !isDeepStrictEqual(was.settings[key], now[key])))
     .map((key) => {
-      const old = recorded ?? recordTrigger(root, id, was.settings).hashes;
-      const under = [...new Set([...Object.keys(old), ...Object.keys(live.hashes)])].filter((path) => path.startsWith(`${step(key)}.`) && old[path] !== live.hashes[path]).sort();
+      // What one gw hid and another shows is no change: each hidden place is compared as both would have kept it.
+      const [old, is] = [{ ...recordTrigger(root, id, was.settings).hashes, ...recorded }, { ...recordTrigger(root, id, now, true).hashes, ...live.hashes }];
+      const under = [...new Set([...Object.keys(recorded ?? old), ...Object.keys(live.hashes)])].filter((path) => path.startsWith(`${step(key)}.`) && old[path] !== is[path]).sort();
       const hidden = under.map((path) => `a hidden value in \`${path}\` changed`);
       const seen = !isDeepStrictEqual(before[key], live.settings[key]);
       // The markers can read alike while the values behind them don't.
