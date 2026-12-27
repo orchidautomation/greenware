@@ -1640,8 +1640,10 @@ async function main(argv: string[], io: Io): Promise<number> {
       io.print("");
       if (open.length && soundStep(f, play).action !== "repair") {
         // The command that settles the visit; one question at a time is the other way (ORCHID-793).
-        io.print(dim(`  or answer ${open.length === 1 ? "it" : "each"} in your own words: gw answer ${r} ${open.length === 1 ? open[0]!.id : "<Qn>"} "<your answer>"`));
-        io.print(fittedNext({ command: `gw answer ${r} --defaults`, hint: open.length === 1 ? "takes its default" : `takes all ${open.length} defaults` }, width));
+        const [each, id] = open.length === 1 ? ["it", open[0]!.id] : ["each", "<Qn>"];
+        io.print(dim(`  answer ${each} in your own words: gw answer ${r} ${id} "<your answer>"`));
+        io.print(dim("  or take every default:"));
+        io.print(fittedNext({ command: `gw answer ${r} --defaults` }, width));
       } else {
         const step = humanNext(play, soundStep(f, play));
         if (step) io.print(fittedNext(step, width));

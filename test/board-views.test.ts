@@ -94,8 +94,9 @@ test("gw questions: how many wait on you, each question wrapped, and the answer 
   expect(r.out).toContain("Q1 [P0, open] ");
   expect(r.out).toContain("    why:     ");
   expectFits(r.out);
-  expect(out.at(-2)).toBe("  or answer each in your own words: gw answer acme/la-01 <Qn> \"<your answer>\"");
-  expect(out.at(-1)).toBe('next: gw answer acme/la-01 --defaults   # takes all 2 defaults');
+  expect(out.at(-2)).toBe("  or take every default:");
+  expect(out.at(-3)).toBe("  answer each in your own words: gw answer acme/la-01 <Qn> \"<your answer>\"");
+  expect(out.at(-1)).toBe('next: gw answer acme/la-01 --defaults');
   expect(lines(gw("questions", "acme/route-01").out)).toEqual(["No questions yet for acme/route-01.", "next: gw run acme/route-01 --detach   # starts it in the background"]);
 });
 

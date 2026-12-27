@@ -117,8 +117,9 @@ Q3 [P0, answered by agent] What marks an opportunity as closed-won?
     default: Opportunity stage = Closed Won
     answer:  Opportunity stage = Closed Won (client CLAUDE.md, Systems)
 …
-  or answer each in your own words: gw answer acme/lookalikes-01 <Qn> "<your answer>"
-next: gw answer acme/lookalikes-01 --defaults   # takes all 2 defaults
+  answer each in your own words: gw answer acme/lookalikes-01 <Qn> "<your answer>"
+  or take every default:
+next: gw answer acme/lookalikes-01 --defaults
 ```
 
 The `next:` command settles every open question with the default printed under it. Answer one at a time, take a default, or take them all:
