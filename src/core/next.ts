@@ -574,7 +574,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           action: "approve_gate",
           command: `gw reopen ${ref} --gate A --comment "approve again, setup.json was damaged"`,
           needsHuman: true,
-          reason: "setup.json, Gate A's record of what it made, is cut short, so Gate A no longer counts: the user approves it again, which finds what was made and writes the record again, or restores the file from git and then retries. To-dos recorded with gw todo done need recording again",
+          reason: "setup.json, Gate A's record of what it made, is cut short, so Gate A no longer counts: approving it again finds what was made and writes the record again; or restore the file from git, then retry. To-dos recorded with gw todo done need recording again",
           review: existing(f, play, GATE_A_FILES),
           alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: "after the file is restored from git" }],
         };
@@ -604,7 +604,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           action: "reopen",
           command: `gw reopen ${ref} --gate ${notApproved} --comment "approve again, approvals/${notApproved}.json was damaged"`,
           needsHuman: true,
-          reason: `approvals/${notApproved}.json is cut short, so Gate ${notApproved} counts as not approved: the user reviews and approves it again, or restores the file from git and then retries`,
+          reason: `approvals/${notApproved}.json is cut short, so Gate ${notApproved} counts as not approved: reopening it leads back to its review, to approve again; or restore the file from git, then retry`,
           review: existing(f, play, notApproved === "A" ? GATE_A_FILES : GATE_B_FILES),
           alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: "after the file is restored from git" }],
         };
