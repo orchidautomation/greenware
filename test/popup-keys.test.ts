@@ -376,6 +376,21 @@ test("gates at 40x12: the cost cap, the checks that didn't pass and the cost are
   expect(loadPlay(t.f, REF).stage).toBe("gate_b");
 });
 
+test("gates: one Enter too many at the end of the review closes nothing, and approve still counts", async () => {
+  t = await factoryAtGateA();
+  const p = popup("gates", 80, 24);
+  await toApprove(p);
+  p.type("\r");
+  await p.says("Nothing was decided. Type approve, or r to reject, or s to leave it at the gate.");
+  p.type("\r");
+  await Bun.sleep(200);
+  expect(loadPlay(t.f, REF).status).toBe("gate");
+  p.type("approve\r");
+  await p.says("Approved Gate A");
+  p.type("\u001b");
+  expect(await p.ended()).toBe(0);
+});
+
 test("gates: a window made small while a review is open shows what is approved again, with what was typed", async () => {
   await warnedAtGateB();
   const p = popup("gates", 200, 200);

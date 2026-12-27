@@ -12,7 +12,7 @@ import { approvalSteps, takeStep } from "../core/approval-steps.ts";
 import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
 import { gateReviewFiles, plainText } from "../core/review.ts";
 import { gateBlock, inShort } from "../core/gate-block.ts";
-import { gateLines, painted } from "../cli/gate-view.ts";
+import { gateLines, painted, problemRow } from "../cli/gate-view.ts";
 import { isHeld } from "../core/hold.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { findSecrets, holdsSecret, refuseSecrets, SecretError, type Vouched, whatAndWhere } from "../core/secrets.ts";
@@ -532,12 +532,13 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       const details: Drawn = () => rowsAsRead(gateLines(block, "details").map(painted), termWidth());
       /** What stays beside a prompt that approves. */
       const about: Drawn = () => {
-        const { says, costs, does, warnings } = inShort(block);
+        const { says, costs, does } = inShort(block);
+        const problem = problemRow(block, termWidth());
         const of = (text: string, style: (s: string) => string) => wrapReflow(text, termWidth(), 2).map(style);
         return [
           ...of(`Gate ${gate} · ${refString(play)} · ${truncate(plainText(loadClient(f, play.client).name), 40)}`, bold),
           ...[says, ...costs, does].filter((x) => x !== null).map((x) => truncate(x, termWidth())),
-          ...(warnings ? [bold(truncate(warnings, termWidth()))] : []),
+          ...(problem ? [bold(problem)] : []),
         ];
       };
       /** Words of this play that a person said hold no secret: they go into the decision that way. */
@@ -684,12 +685,17 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       // One key never approves: approving takes the whole word, as on the board.
       let asked = 0;
       const ask = async (text?: string) => {
-        const raw = (early ?? (await askAtGate(r, seen ? "type approve · [d]etails · [r]eject · [s]kip › " : "[d]etails · [r]eject · [s]kip › ", about, details, asked++ > 0, text)) ?? "s").trim();
-        early = undefined;
+        let raw = "";
+        // Enter is what turned the pages above it, so one too many decides nothing and closes nothing.
+        for (let blank = false; !raw; blank = true) {
+          if (blank) say(`Nothing was decided. ${seen ? "Type approve, or r to reject" : "Type r to reject"}, or s to leave it at the gate.`);
+          raw = (early ?? (await askAtGate(r, seen ? "type approve · [d]etails · [r]eject · [s]kip › " : "[d]etails · [r]eject · [s]kip › ", about, details, asked++ > 0, text)) ?? "s").trim();
+          early = undefined;
+        }
         const w = word(raw);
         // "reject: only US" already says why.
         const why = /^reject\s*[:,]?\s+(\S[\s\S]*)$/i.exec(raw)?.[1] ?? "";
-        const d = w === "approve" ? "approve" : why || ["r", "reject", "no", "n"].includes(w) ? "r" : !w || isSkip(raw) ? "s" : "?";
+        const d = w === "approve" ? "approve" : why || ["r", "reject", "no", "n"].includes(w) ? "r" : isSkip(raw) ? "s" : "?";
         return { d, raw, why };
       };
       let reply = await ask();

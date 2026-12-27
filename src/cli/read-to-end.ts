@@ -35,7 +35,7 @@ export interface Screen {
 }
 
 /** Rows a page leaves free: a header above the first one, and the question under each. */
-const KEPT_FREE = 4;
+export const KEPT_FREE = 4;
 
 /** Print the lines, a screenful at a time. Whether the end was shown: false when the person stopped before it, or the terminal is too small. */
 export async function showToEnd(lines: readonly ReadLine[], screen: Screen): Promise<boolean> {

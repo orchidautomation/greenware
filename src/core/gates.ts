@@ -207,6 +207,9 @@ function previews(f: Factory, ref: PlayRef, gate: "A" | "B"): GatePreview[] {
   }
 }
 
+/** Whether a review of this play's Gate A that a person was shown had this file. */
+export const wasReviewed = (f: Factory, ref: PlayRef, file: string): boolean => previews(f, ref, "A").some((x) => file in x.files);
+
 const UNSEEN = "Gate B: nothing was approved, because you haven't been shown this review yet.";
 const utc = (at: string) => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`;
 /** Which review an approval without a hash was about. */

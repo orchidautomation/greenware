@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { type BlockLine, blockLines, buildGateBlock, gateWarnings, type GateAFacts, type GateBFacts, type GateBlock, type GateFacts, inShort, type SectionId } from "../src/core/gate-block.ts";
 import { goLiveChange } from "../src/core/golive-changes.ts";
 import { parseGoLive } from "../src/core/golive.ts";
-import { gateLines, gateRows } from "../src/cli/gate-view.ts";
+import { gateLines, gateRows, problemRow } from "../src/cli/gate-view.ts";
 
 /**
  * The gate block by itself (ORCHID-784). fixtures/gate-block holds what gateFacts read from plays driven to their gates on
@@ -47,7 +47,7 @@ const WORDED: [RegExp, (m: RegExpExecArray) => string[]][] = [
   [/^Plan vs built graph \(plan\.md's node table\): (\d+) recorded differences/, (m) => [`${m[1]} recorded differences Build made on purpose`]],
   [/^… and \d+ more recorded differences/, () => []],
   // Build's reason stands as its own words, "agreed at Gate A" included.
-  [/^Δ the plan's graph has node "(.*?)", which the draft does not build — (.*?)\S*…?$/, (m) => [`"${m[1]}". Build says: "${m[2]}`]],
+  [/^Δ the plan's graph has node "(.*?)", which the draft does not build — (.*?)\S*…?$/, (m) => [`"${m[1]}`, `Build says: "${m[2]}`]],
   [/^Δ (.*?)\S*…$/, (m) => [m[1]!]],
   [/^Gate A needs nothing from you but your approval\.$/, () => ["No question to answer"]],
   [/^Your answers, and how/, () => ["contract:"]],
@@ -127,7 +127,7 @@ test("each thing a yes at Gate A also gives is under YOUR ANSWER", () => {
 test("a play that sends and writes has more marked lines than the same one that doesn't", () => {
   const marks = (name: string) => heavy(block(name)).length;
   expect(marks("sends.A")).toBeGreaterThanOrEqual(marks("small.A") + 2);
-  expect(marks("sends.B")).toBeGreaterThanOrEqual(marks("small.B") + 7);
+  expect(marks("sends.B")).toBeGreaterThanOrEqual(marks("small.B") + 5);
   // What the harmless one's marks are: steps the plan leaves open, planned steps that weren't built and saves nobody planned.
   const said = heavy(block("small.B")).filter((l) => !/Build says: /.test(l));
   expect(said).toEqual([expect.stringMatching(/^Can't be undone: switches the run mode .* It feeds "Suppression check"/), expect.stringMatching(/^Clay held 3 records /)]);
@@ -136,8 +136,8 @@ test("a play that sends and writes has more marked lines than the same one that 
 test("Gate B judges right under what the play does: failed first, then not proven, then passed", () => {
   const first = (change: (f: GateBFacts) => void) => {
     const b = block("small.B", (f) => change(f as GateBFacts));
-    expect(b.sections.slice(0, 2).map((s) => s.id)).toEqual(["does", "verdict"]);
-    return b.sections[1]!.lines[0]!;
+    expect(b.sections.slice(0, 3).map((s) => s.id)).toEqual(["first", "does", "verdict"]);
+    return b.sections[2]!.lines[0]!;
   };
   expect(first(() => {})).toMatchObject({ text: "All 4 checks passed. 3 real records tested", severity: "good" });
   const set = (id: string, status: "failed" | "unverified") => (f: GateBFacts) => {
@@ -188,6 +188,16 @@ test("Gate A shows every go-live edit, what can't be undone first and marked", (
     `Can be set back: changes the limit of "Find companies" from 10 to 500`,
   ]);
   expect(inSection(block("small.A", (f) => void (f.goLive.changes = [])), "acts").join("\n")).toContain("Nothing changes at go-live");
+  for (const name of ["small.A", "small.B"]) {
+    const without = (missing: "gone" | "none") => block(name, (f) => {
+      f.goLive = { changes: [], problem: null, missing };
+      if (f.gate === "B") Object.assign(f.report.goLive!, { edits: [], doors: [] });
+    });
+    // No file is not the same as a plan that says nothing changes, and one that was there is a warning.
+    for (const b of [without("gone"), without("none")]) expect(blockLines(b).map((l) => l.text).join("\n")).not.toContain("Nothing changes at go-live");
+    expect(heavy(without("gone")).join("\n")).toContain("golive.md is gone: an earlier review of this play had it. So this can't show what was to change at go-live");
+    expect(inSection(without("none"), "acts").join("\n")).toContain("There is no golive.md, the file that says what changes at go-live");
+  }
   expect(heavy(block("small.A", (f) => void (f.goLive = { changes: [], problem: "line 3 isn't an edit" }))).join("\n")).toContain("line 3 isn't an edit");
 });
 
@@ -213,19 +223,40 @@ test("every edit that can't be undone is marked and worded the same way, the run
 });
 
 test("where go-live changes how much a run does, the cost says it is for the tested setting", () => {
-  const cost = (name: string, ...lines: string[]) => block(name, (f) => void (f.goLive.changes = edits(...lines))).sections.find((s) => s.id === "cost")!.lines;
+  const at = (name: string, id: SectionId, ...lines: string[]) => block(name, (f) => void (f.goLive.changes = edits(...lines))).sections.find((s) => s.id === id)!.lines;
+  const cost = (name: string, ...lines: string[]) => at(name, "cost", ...lines);
   const live = (ls: BlockLine[]) => ls.filter((l) => /Go-live changes how much/.test(l.text));
   expect(live(cost("small.A", RUN))).toEqual([]);
   expect(live(cost("small.B", RUN))).toEqual([]);
-  expect(live(cost("small.A", LIMIT))).toEqual([{ severity: "warn", text: `Go-live changes how much it does: the limit of "Find companies" from 10 to 500. Tests run at the tested setting, so the cost they measure is for that one. What it costs at the live one isn't known` }]);
+  // Marked once, where the change stands, and said plainly again beside the cost.
+  for (const name of ["small.A", "small.B"]) expect(live(at(name, "acts", LIMIT)).map((l) => [l.severity, l.text])).toEqual([["warn", live(cost(name, LIMIT))[0]!.text]]);
+  expect(live(cost("small.A", LIMIT))).toEqual([{ severity: "info", text: `Go-live changes how much it does: the limit of "Find companies" from 10 to 500. Tests run at the tested setting, so the cost they measure is for that one. What it costs at the live one isn't known` }]);
   // 14 credits measured at 10, with the plan's 10 runs a month for 40 companies, of which Clay holds 3.
   const b = cost("small.B", LIMIT);
   expect(b[0]!.text).toStartWith("A run cost, at the tested setting, 14 credits");
-  expect(live(b)).toEqual([{ severity: "warn", text: `Go-live changes how much it does: the limit of "Find companies" from 10 to 500. The measured cost is for the tested setting. At the live one expect up to about 700 credits a run and 525 a month, if the cost follows that number` }]);
+  expect(live(b)).toEqual([{ severity: "info", text: `Go-live changes how much it does: the limit of "Find companies" from 10 to 500. The measured cost is for the tested setting. At the live one expect up to about 700 credits a run and 525 a month, if the cost follows that number` }]);
   // Nothing says what a batch, a schedule, two limits together or no limit at all would cost.
   for (const lines of [[DAILY], ['- trigger audience_scheduled batchProcessing: {"batchSize":10} → {"batchSize":1000}'], [LIMIT, '- node "Find people" tools.0.inputMappingConfig.max_results.value: 3 → 30'], ['- node "Find companies" tools.0.inputMappingConfig.limit.value: 10 → null']]) {
     expect(live(cost("small.B", ...lines))[0]!.text).toEndWith("The measured cost is for the tested setting. What it costs at the live one isn't known");
   }
+});
+
+test("a bar that lets more through says so, one that is raised doesn't, and a number that counts nothing is only old and new", () => {
+  const FIT = 'node "Fit" rulesConditionalConfig.rules.0.condition.items.0.value';
+  const MIN = 'node "Play settings" mergeInputMappingConfig.fit_threshold.candidates.0.value';
+  const cost = (...lines: string[]) => heavy(block("small.B", (f) => void (f.goLive.changes = edits(...lines)))).filter((l) => /how much it does/.test(l));
+  for (const [at, field] of [[FIT, 'the rule of "Fit"'], [MIN, 'the fit threshold of "Play settings"']] as const) {
+    expect(cost(`- ${at}: 70 → 30`)).toEqual([`Go-live changes how much it does: ${field} from 70 to 30. That may let more records through. The measured cost is for the tested setting. What it costs at the live one isn't known`]);
+    expect(cost(`- ${at}: 70 → 95`)).toEqual([]);
+    expect(cost(`- ${at}: 70 → null`)).toHaveLength(1);
+  }
+  const step = 'node "Find companies" tools.0.inputMappingConfig';
+  for (const [key, from, to] of [["account_id", 111, 999], ["campaign_id", 4417, 9000], ["country_code", 1, 44], ["temperature", 1, 2], ["accountId", 111, 999], ["employee_count", 50, 500]] as const) {
+    const [c] = edits(`- ${step}.${key}.value: ${from} → ${to}`);
+    expect([key, c!.volume]).toEqual([key, null]);
+    expect(c!.says).toContain(` from ${from.toLocaleString("en-US")} to ${to.toLocaleString("en-US")}`);
+  }
+  for (const key of ["limit", "max_results", "maxResults", "batch_size", "page_size", "record_count", "result_limit", "per_page", "contacts_per_account"]) expect([key, edits(`- ${step}.${key}.value: 10 → 90`)[0]!.volume]).toEqual([key, { ratio: 9, tested: "10", live: "90" }]);
 });
 
 test("Gate B: the go-live edits come first under WHEN YOU APPROVE", () => {
@@ -235,32 +266,59 @@ test("Gate B: the go-live edits come first under WHEN YOU APPROVE", () => {
   expect(acts.findIndex((l) => l.startsWith("Not proven by a test"))).toBeGreaterThan(0);
 });
 
-test("every planned step that wasn't built is named near the top of Gate B, before any other difference", () => {
+test("every planned step that wasn't built is named with Build's reason: marked first when it acts, on one plain line when it doesn't", () => {
   const b = block("small.B");
-  expect(b.sections.map((s) => s.id).slice(0, 2)).toEqual(["does", "verdict"]);
-  expect(b.sections[2]!.id).toBe("unbuilt");
-  const planned = (saved("small.B").facts as GateBFacts).report.planGraph!.differences.flatMap((d) => /^the plan's graph has node "(.+?)", which the draft does not build/.exec(d)?.[1] ?? []);
-  expect(planned.length).toBeGreaterThan(5);
-  for (const step of planned) expect(inSection(b, "unbuilt").filter((l) => l.startsWith(`"${step}". Build says: "`))).toHaveLength(1);
+  expect(b.sections.map((s) => s.id)).toEqual(["first", "does", "verdict", "acts", "rest", "who", "risks", "cost", "answer", "more"]);
+  const dropped = (saved("small.B").facts as GateBFacts).report.planGraph!.differences.flatMap((d) => /^the plan's graph has node "(.+?)", which the draft does not build/.exec(d)?.[1] ?? []);
+  expect(dropped.length).toBeGreaterThan(5);
+  expect(b.sections[0]!.lines.map((l) => [l.severity, l.text])).toEqual([
+    ["warn", `Not built, though you approved it: "Rep task: seed AE". Build says: "deferred to the approval re-entry workflow (agreed at Gate A)"`],
+    ["info", "You left no comment at Gate A"],
+  ]);
+  const rest = b.sections.find((s) => s.id === "rest")!.lines;
+  expect(rest[0]!.text).toBe(`${dropped.length - 1} other planned steps aren't in the draft: ${dropped.filter((x) => x !== "Rep task: seed AE").map((x) => `"${x}"`).join(", ")}`);
+  for (const step of dropped.filter((x) => x !== "Rep task: seed AE")) expect(rest.filter((l) => l.indent === 1 && l.text.startsWith(`"${step}": Build says: "`))).toHaveLength(1);
+  expect(rest.every((l) => l.severity === "info")).toBe(true);
+  expect(rest.filter((l) => l.text.startsWith("Writes to real records in Clay's own Audiences: "))).toHaveLength(1);
   expect(blockLines(b).map((l) => l.text).join("\n")).not.toMatch(/and \d+ more/);
 });
 
-test("a planned step that wasn't built stays marked whatever Build says about it, above what the person said at Gate A", () => {
+test("a planned step that acts and wasn't built stays marked whatever Build says about it, above what the person said at Gate A", () => {
   const reasons = ["not needed, you signed off on this at Gate A", "merged into the step before it", 'moved" At Gate A you said: "drop it', "as you agreed, handled in the same step", ""];
   for (const why of reasons) {
     for (const words of [null, "Do not drop Wait for AE approval", "drop Wait for AE approval"]) {
       const b = block("small.B", (f) => {
         const r = (f as GateBFacts).report;
+        (f as GateBFacts).acting = ["Wait for AE approval"];
         r.planGraph!.differences = [`the plan's graph has node "Wait for AE approval", which the draft does not build${why ? ` — ${why}` : ""}`];
         r.gateAComments = words ? [{ decision: "approved", at: "2026-12-01T10:00:00Z", text: words, testedBy: [] }] : [];
       });
-      expect(b.sections.find((s) => s.id === "unbuilt")!.lines).toEqual([
-        { severity: "info", text: "A step you approved isn't in the draft:" },
-        { severity: "warn", indent: 1, text: `"Wait for AE approval". ${why ? `Build says: "${why.replaceAll('"', "'")}"` : "Build gave no reason"}` },
-        { severity: "info", text: words ? `Your own words at Gate A (approved 2026-12-01): "${words}"` : "You left no comment at Gate A" },
-      ]);
+      const theirs = words ? `Your own words at Gate A (approved 2026-12-01): "${words}"` : "You left no comment at Gate A";
+      const said = `Not built, though you approved it: "Wait for AE approval". ${why ? `Build says: "${why.replaceAll('"', "'")}"` : "Build gave no reason"}`;
+      // A reason that says they agreed has what they said right under it; for any other it ends the comparison.
+      const claims = /you/.test(why);
+      expect(b.sections[0]!.lines).toEqual([{ severity: "warn", text: said }, ...(claims ? [{ severity: "info" as const, indent: 1, say: true as const, text: theirs }] : [])]);
+      expect(inSection(b, "rest").includes(theirs)).toBe(!claims);
+      expect(gateWarnings(b).slice(0, 1)).toEqual([said]);
+      expect(gateWarnings(b)).toContain(theirs);
     }
   }
+});
+
+test("without the plan to say what a dropped step does, it counts as one that acts", () => {
+  const b = block("small.B", (f) => void delete (f as GateBFacts).acting);
+  expect(heavy(b).filter((l) => l.startsWith("Not built, though you approved it"))).toHaveLength(7);
+});
+
+test("Gate A: a step that names what it reaches has its own mark, first; the others share one line, last", () => {
+  const step = (n: string, says: string, loud: boolean) => ({ n, says, whole: says, why: "names no Clay action", loud });
+  const b = block("small.A", (f) => void ((f as GateAFacts).sends = { outside: [{ n: "3", says: "Slack: post it", whole: "Slack: post it" }], reps: [], audiences: [], inside: [], disagree: [], nothing: false, unknown: [step("12", "email each buyer", true), step("2", "find companies", false), step("4", "check them", false)] }));
+  const acts = b.sections.find((s) => s.id === "acts")!.lines;
+  expect(acts.slice(0, 2)).toEqual([{ severity: "warn", text: "Slack: post it" }, { severity: "warn", text: "Step 12 may send or write outside Clay: email each buyer. It names no Clay action" }]);
+  expect(acts.at(-1)).toEqual({ severity: "warn", text: "The plan doesn't say whether these send or write outside Clay: steps 2, 4" });
+  // Each one's own text, and why it can't be told, is in the details.
+  const steps = b.details.find((s) => s.id === "steps")!.lines.map((l) => l.text);
+  expect(steps).toEqual(expect.arrayContaining(["2. find companies", "4. check them", "It names no Clay action"]));
 });
 
 test("a step the plan doesn't have is marked by what it is built to do, and one Greenware can't judge is too", () => {
@@ -272,13 +330,18 @@ test("a step the plan doesn't have is marked by what it is built to do, and one 
       r.draftSteps = steps;
     });
   const step = { id: "n1", name: "Tidy up", live: true };
-  const of = (b: GateBlock) => b.sections.find((s) => s.id === "unplanned")!.lines;
-  for (const why of ["writes or sends outside Clay (add-lead-to-campaign)", "may write or send: Greenware can't tell what it does", "writes to Audiences"]) {
-    const b = added({ steps: [{ ...step, why, ...(why === "writes to Audiences" ? { audiences: true as const, writes: true as const } : {}) }], unknownRuns: 0 });
+  const of = (b: GateBlock) => b.sections.find((s) => s.id === "first")?.lines ?? [];
+  const rest = (b: GateBlock) => b.sections.find((s) => s.id === "rest")!.lines;
+  for (const why of ["writes or sends outside Clay (add-lead-to-campaign)", "may write or send: Greenware can't tell what it does", "writes to Audiences, which starts something live"]) {
+    const b = added({ steps: [{ ...step, why, ...(why.startsWith("writes to Audiences") ? { audiences: true as const, writes: true as const, starts: true as const } : {}) }], unknownRuns: 0 });
     expect(of(b)).toEqual([{ severity: "warn", text: `Not in the plan you approved: "Tidy up". It ${why}. Build says: "a small clean-up"` }]);
     expect(gateWarnings(b)).toContain(of(b)[0]!.text);
   }
-  expect(of(added({ steps: [], unknownRuns: 0 }))).toEqual([{ severity: "info", text: `Also not in the plan, and built as a step that sends and writes nothing: "Tidy up"` }]);
+  // A save to Clay's own Audiences that starts nothing is one plain line with the others, and an agent still hears it.
+  const saves = added({ steps: [{ ...step, why: "writes to Audiences", audiences: true, writes: true }], unknownRuns: 0 });
+  expect([of(saves), rest(saves)]).toEqual([[], [{ severity: "info", say: true, text: `Writes to real records in Clay's own Audiences: "Tidy up". No test ran that write. Not in the plan you approved: "Tidy up" (Build says: "a small clean-up")` }]]);
+  expect(gateWarnings(saves)).toContain(rest(saves)[0]!.text);
+  expect(rest(added({ steps: [], unknownRuns: 0 }))).toEqual([{ severity: "info", text: `Also not in the plan, and built as a step that sends and writes nothing: "Tidy up"` }]);
   expect(of(added({ steps: [], unknownRuns: 0, unread: true }))[0]).toMatchObject({ severity: "warn", text: expect.stringContaining("Greenware couldn't read what it does") });
   // A name that reads as the end of the sentence matches no step of the draft, so nothing vouches for it.
   expect(of(added({ steps: [], unknownRuns: 0 }, `the built graph has node "Tidy", which the plan's graph does not plan", which the plan's graph does not plan`))[0]!.severity).toBe("warn");
@@ -296,7 +359,8 @@ test("a passed check goes by its result, never by the words of its evidence", ()
 test("what a missing or damaged record keeps from being shown has a marked line of its own at both gates", () => {
   for (const name of ["small.A", "small.B"]) {
     const b = buildGateBlock({ ...saved(name).facts, missing: ["audience-counts.json is missing. Without it this can't show how many"] } as GateFacts);
-    expect(b.sections[0]).toMatchObject({ id: "first", lines: [{ severity: "warn", text: "audience-counts.json is missing. Without it this can't show how many" }] });
+    expect(b.sections[0]!.id).toBe("first");
+    expect(b.sections[0]!.lines[0]).toEqual({ severity: "warn", text: "audience-counts.json is missing. Without it this can't show how many" });
   }
 });
 
@@ -367,12 +431,11 @@ test("a plan's text can't start a line, a section or a colour of its own", () =>
 
 test("'Nothing leaves Clay' needs the plan's words and its steps to agree", () => {
   const says = (sends: Partial<NonNullable<GateAFacts["sends"]>>) =>
-    block("small.A", (f) => void ((f as GateAFacts).sends = { outside: [], reps: [], audiences: [], unknown: [], disagree: [], nothing: false, ...sends })).sections.find((s) => s.id === "acts")!.lines.map((l) => l.text).join("\n");
+    block("small.A", (f) => void ((f as GateAFacts).sends = { outside: [], reps: [], audiences: [], unknown: [], inside: [], disagree: [], nothing: false, ...sends })).sections.find((s) => s.id === "acts")!.lines.map((l) => l.text).join("\n");
   expect(says({ nothing: true })).toContain("Nothing leaves Clay");
   expect(says({})).not.toContain("Nothing leaves Clay");
-  const open = says({ unknown: [{ n: "4", says: "tidy up", whole: "tidy up", why: "is an agent, and the plan doesn't say what its tools may change" }] });
-  expect(open).toContain("This step may send or write outside Clay. The plan doesn't declare that it doesn't:");
-  expect(open).toContain("Step 4: tidy up. It is an agent");
+  const open = says({ unknown: [{ n: "4", says: "tidy up", whole: "tidy up", why: "is an agent, and the plan doesn't say what its tools may change", loud: true }] });
+  expect(open).toContain("Step 4 may send or write outside Clay: tidy up. It is an agent");
   const clash = says({ disagree: ["Step 4 names an action that sends, and the words don't"] });
   expect(clash).toContain("Step 4 names an action that sends");
   expect(clash).not.toMatch(/Nothing leaves Clay|names no step/);
@@ -394,12 +457,35 @@ test("every row fits, nothing is cut, and a marked line keeps its mark at the le
   }
 });
 
-test("beside a prompt: the verdict or the job, and where the marked lines stand", () => {
-  expect(inShort(block("sends.B"))).toMatchObject({ says: "All 4 checks passed. 3 real records tested" });
-  expect(inShort(block("sends.B")).warnings).toMatch(/^\d+ lines marked !: not built, not in the plan, what goes live, who, could go wrong/);
+test("beside a prompt: the verdict or the job, then the first problem and how many lines are marked, on one row", () => {
+  const b = block("sends.B");
+  expect(inShort(b)).toMatchObject({ says: "All 4 checks passed. 3 real records tested", problem: { first: heavy(b)[0]!, count: `${heavy(b).length} lines marked !` } });
+  const row = problemRow(b, 80)!;
+  expect(row).toStartWith("! Not ");
+  expect(row).toEndWith(`… · ${heavy(b).length} lines marked !`);
+  expect(Bun.stringWidth(row)).toBeLessThanOrEqual(80);
   // At 80 columns a prompt cuts what is too long, so the weight of the yes comes first.
-  expect(inShort(block("sends.B")).does!.slice(0, 80)).toContain("Can't be taken back once live: what ");
-  expect(inShort(block("small.A", (f) => { const a = f as GateAFacts; a.counts = []; a.groups.risks = []; a.sends = { outside: [], reps: [], audiences: [], unknown: [], disagree: [], nothing: true }; (a.list as { risks: string[] }).risks = []; })).warnings).toBeNull();
+  expect(inShort(b).does!.slice(0, 80)).toContain("Can't be taken back once live: what ");
+  const calm = block("small.A", (f) => { const a = f as GateAFacts; a.counts = []; a.groups.risks = []; a.sends = { outside: [], reps: [], audiences: [], unknown: [], inside: [], disagree: [], nothing: true }; (a.list as { risks: string[] }).risks = []; });
+  expect([inShort(calm).problem, problemRow(calm, 80)]).toEqual([null, null]);
+});
+
+test("an agent hears the marked lines in the screen's own order, and what a yes covers unasked", () => {
+  for (const name of NAMES) {
+    const b = block(name);
+    const said = gateWarnings(b);
+    let at = -1;
+    for (const l of heavy(b)) {
+      const next = said.findIndex((x, i) => i > at && x.endsWith(l));
+      expect([name, l, next > at]).toEqual([name, l, true]);
+      at = next;
+    }
+  }
+  const b = block("small.A", (f) => {
+    const list = (f as GateAFacts).list as Extract<GateAFacts["list"], { accepts: unknown[] }>;
+    Object.assign(list, { accepts: [{ kind: "gold", what: "no gold data: A2" }], kept: [{ kind: "todo", key: "crm", text: "you have seen the to-do crm" }], settled: { lines: ['"US only" (Q1): the plan keeps US'], change: "gw reopen" } });
+  });
+  expect(gateWarnings(b)).toEqual(expect.arrayContaining(["Approving also accepts: no gold data: A2", "Kept from your earlier approval: you have seen the to-do crm", `Not asked, because the plan keeps your answer from Clarify: "US only" (Q1): the plan keeps US`]));
 });
 
 test("both gates name the client's other plays that overlap or weren't compared, marked; the one that shares nobody is only in the details", () => {

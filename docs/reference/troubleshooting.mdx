@@ -1204,17 +1204,21 @@ Clay refused the call: the client's workspace is out of credits or over a quota,
 
 A stage tried to pause, bulk pause or resume a run that no test call of its play named: yours, the client's own automation's, or one of a call whose answer never named its runs. Stages may stop only their own runs, by run ID (`workflows runs bulk pause` with `--status` or `--query` is refused too). Pause or resume the run yourself in Clay if it should stop.
 
-### Gate A says a step "may send or write outside Clay"
+### Gate A says a step "may send or write outside Clay", or that the plan doesn't say whether steps do
 
-The plan doesn't declare what that step does: it is an agent, it calls a function Greenware can't see into, or it names no Clay action. Greenware doesn't go by the step's sentence, so "only reads the page" doesn't settle it. If you know the function only reads, record that with the `gw client read-only` command the review prints. To have the plan name each action, send it back: `gw reject <client>/<play> --gate A --to plan --comment "Name the Clay action of every tool step"`. Or approve as it is: Gate B judges the steps that were built.
+The plan doesn't declare what that step does: it is an agent, it calls a function Greenware can't see into, it names no Clay action, or it is a loop, a map or a condition with something in it that isn't a declared step of the plan. One that names an app, a message or an agent's tools has a line of its own; the others share one, by number, and `gw show <client>/<play> --details` gives each one's text and why. Greenware doesn't go by the step's sentence, so "only reads the page" doesn't settle it. If you know the function only reads, record that with the `gw client read-only` command the review prints. To have the plan name each action, send it back: `gw reject <client>/<play> --gate A --to plan --comment 'Name the Clay action of every tool step'`. Or approve as it is: Gate B judges the steps that were built.
 
 ### Gate B says "Not in the plan you approved"
 
-Build added that step, and it sends, writes or can't be judged. The line says what it does and gives Build's reason. If you want it, nothing more is needed. If not: `gw reject <client>/<play> --gate B --to build --comment "Remove <step>"`. A step marked under `PLANNED, BUT NOT BUILT` is the other way round: the plan you approved has it and the draft doesn't. A reason such as "you agreed to this" is Build's own claim. What you typed at Gate A stands under the list.
+Build added that step, and it sends, writes or can't be judged. The line says what it does and gives Build's reason. If you want it, nothing more is needed. If not: `gw reject <client>/<play> --gate B --to build --comment 'Remove <step>'`. "Not built, though you approved it" is the other way round: the plan has the step and the draft doesn't. A reason such as "you agreed to this" is Build's own claim. What you typed at Gate A stands right under it.
+
+### A gate says `golive.md` is gone, or that there is none
+
+`golive.md` in the play's folder says what Publish changes after Gate B, and Publish changes nothing without it. A plan that changes nothing may leave it out. If this plan had it, put the file back as it was, or have it written again: `gw reject <client>/<play> --gate A --comment 'write golive.md again'` (at Gate B, `--gate B --to plan`).
 
 ### A gate says `snapshot.json` or `audience-counts.json` is missing or can't be read
 
-A record in the play's folder was deleted, moved or changed, and the line says what the gate can't show without it. `audience-counts.json` holds how many records each audience of the plan has. Read them yourself in Clay before you approve. `snapshot.json` is the signed record of the draft that goes live. Have Build make it again: `gw reject <client>/<play> --gate B --to build --comment "Record the draft again"`.
+A record in the play's folder was deleted, moved or changed, and the line says what the gate can't show without it. `audience-counts.json` holds how many records each audience of the plan has. Read them yourself in Clay before you approve. `snapshot.json` is the signed record of the draft that goes live. Have Build make it again: `gw reject <client>/<play> --gate B --to build --comment 'Record the draft again'`.
 
 ### Gate B warns "over a cost cap"
 
@@ -2203,7 +2207,7 @@ The filter in Clay isn't the one Gate A's list showed, so it was left as it is a
 
 ### "Not approved yet: what approving does goes on below what you see"
 
-On the board, `approve` counts once the end of the list has been on screen. Press `↓` or PgDn to its end and type `approve` again. The Herdr popup works the same way: Enter shows the next part. When the window is too small to show the list at all, make it larger, or read it with `gw show <client>/<play>` and run the command it ends with.
+On the board, `approve` counts once the end of the list has been on screen. Press `↓` or PgDn to its end, then type what the board asks for: `approve`, or `as is` or a ruling when words you typed wait for one. It keeps those words. The Herdr popup works the same way: Enter shows the next part. When the window is too small to show the list at all, make it larger, or read it with `gw show <client>/<play>` and run the command it ends with.
 
 ### "Gate A needs your yes to one more thing"
 

@@ -172,7 +172,7 @@ This idea names Globex, another client here.
 Which client is the play for: acme or globex? [acme] ›
 ```
 
-In the inbox popup Enter accepts a question's default and `s` skips it. The gates popup shows each play at Gate A or B with [the review `gw show` prints](/guides/running-plays#how-to-read-a-gate), then asks `type approve · [d]etails · [r]eject · [s]kip`. `d` shows every check, setting and id under it. What the play does, its cost, what approving does and how many lines are marked `!` stay beside the question. A review longer than the popup comes a screenful at a time (`17 of 92 lines shown · enter for more · [r]eject · [s]kip`), and `approve` is asked for only after its end: your yes covers all of it. A key only opens the review: nothing is decided until you type it, and approving takes the whole word `approve` (as on the board), never one key, and approving then asks for anything the gate still needs, one step at a time ([what an approval can ask for](/guides/running-plays#what-an-approval-can-ask-for)). Leave an answer blank and the play stays at its gate:
+In the inbox popup Enter accepts a question's default and `s` skips it. The gates popup shows each play at Gate A or B with [the review `gw show` prints](/guides/running-plays#how-to-read-a-gate), then asks `type approve · [d]etails · [r]eject · [s]kip`. `d` shows every check, setting and id under it. What the play does, its cost, what approving does, the first line marked `!` and how many there are stay beside the question. A review longer than the popup comes a screenful at a time (`17 of 92 lines shown · enter for more · [r]eject · [s]kip`), and `approve` is asked for only after its end: your yes covers all of it. A key only opens the review: nothing is decided until you type it, and approving takes the whole word `approve` (as on the board), never one key, and approving then asks for anything the gate still needs, one step at a time ([what an approval can ask for](/guides/running-plays#what-an-approval-can-ask-for)). A blank Enter at that question decides nothing and asks again; `s` leaves the play at its gate. So does a blank answer to one of the steps after `approve`:
 
 ```txt
 type approve · [d]etails · [r]eject · [s]kip › approve
@@ -183,14 +183,14 @@ Type no standards to publish without them (blank = wait) ›
 
 A plan that has to be planned again can't be approved, so the popup says that first, lists the failed checks and offers only `[r]eject · [s]kip`. Your words go back with it to the stage that has to run again.
 
-When the review is taller than the popup, the play and its client, the verdict, the cost, what approving does and where the marked lines stand stay beside the prompt. The line above the prompt says how much is out of sight. `u` and Enter page up, Enter pages down again, and `d` and Enter show the details:
+When the review is taller than the popup, the play and its client, the verdict, the cost, what approving does, the first problem and how many lines are marked stay beside the prompt. The line above the prompt says how much is out of sight. `u` and Enter page up, Enter pages down again, and `d` and Enter show the details:
 
 ```
 Gate B · acme/outreach · Acme
 All 4 checks passed. 3 real records tested
 A run costs 14 credits (5 data + 9 action), the mean of 3 completed…
 Can't be taken back once live: what "Add buyers to the email campai…
-20 lines marked !: not built, not in the plan, what goes live, who,…
+! Not in the plan you approved: "Enroll buyer i… · 7 lines marked !
 ↑ 76 more lines above: u, then Enter
 type approve · [d]etails · [r]eject · [s]kip ›
 ```

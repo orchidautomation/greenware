@@ -276,17 +276,19 @@ READ THIS FIRST
 DOES  You asked for: "email buyers at lookalikes of our recent wins and tell the AE in Slack"
       The plan starts by: audience_scheduled, weekly, segment "Closed-won last 45d"
       Its steps: Find similar companies · Suppression check · Hard ICP filters · Find buyers by
-      persona (max 3) · Rep task: seed AE · Add buyers to the email campaign · Tell the AE in Slack
+      persona (max 3) · Rep task: seed AE · Add buyers to the email campaign · Tell the AE in Slack ·
+      Email each buyer
 ONCE LIVE, IT ACTS OUTSIDE CLAY (the plan's words)
   ! Smartlead: add every buyer to the 4-email campaign "Q1 lookalikes", from the CEO's mailbox. Live
     runs only (add-lead-to-campaign)
   ! Slack: post each new account to #ae-lookalikes. Live runs only (send-message-to-channel-botname)
+  ! Step 14 may send or write outside Clay: Loop: for each buyer, send a personal email through
+    Gmail. It is a loop step, and the plan doesn't declare everything in it
   Reaches your own team: Rep task to seed AE.
-  This step may send or write outside Clay. The plan doesn't declare that it doesn't:
-    ! Step 4: suppression_check. It calls a function, and Greenware can't see all it does
   After Gate B, Publish changes 1 setting:
     ! Can't be undone: switches the run mode of "Play settings" from "test" to "live". What it lets
       out stays out
+  ! The plan doesn't say whether these send or write outside Clay: steps 2, 4, 8, 10
 WHO   ! Clay has 3 records in audseg_closedwon45d (source); the plan expected ~40 seeds
 COST  About 40 credits a run and 480,000 a month, by the plan. An estimate: Greenware won't stop the
       play if it costs more
@@ -318,22 +320,22 @@ every check, setting and id: gw show acme/outreach --details · the files: …
 next: gw approve acme/outreach --gate A --comment "all as recommended" --expect 1a56bb3a…
 ```
 
-A `!` marks what you should weigh before a yes: what acts outside Clay or may, what can't be undone, a planned step that wasn't built, a step nobody planned, a number that doesn't fit, a check nothing proved, a record that is missing. If you read only some lines, read those. Greenware puts the mark by what is declared or built: a step's type, its action, a result, a number. A step's name, a sentence in the plan or Build's reason never takes a mark away.
+A `!` marks what you should weigh before a yes: what acts outside Clay or may, what can't be undone, a planned step that acts and wasn't built, a step nobody planned, a number that doesn't fit, a check nothing proved, a record that is missing. If you read only some lines, read those, from the top: in each part the heaviest stands first. A play with nothing unusual in it still has two or three. Greenware puts the mark by what is declared or built: a step's type, its action, a result, a number. A step's name, a sentence in the plan or Build's reason never takes a mark away.
 
 | Part | What it answers |
 |---|---|
 | `READ THIS FIRST` | A line of the spending record that can't be read (at both gates), what stops every row, what the plan itself warns of, a saved suppression list the plan doesn't use, a record that is missing or damaged with what can't be shown for it, and why a plan came back to you |
 | `DOES` | Your idea as you typed it, right above what the plan does: what starts it, and its steps by name. Compare the two: a part of your idea that got lost shows only there |
-| `ONCE LIVE` | Every step that sends or writes outside Clay, every step that may because the plan doesn't declare that it doesn't, and every setting Publish changes after Gate B with its old and new value, the ones that can't be undone first |
+| `ONCE LIVE` | Every step that sends or writes outside Clay, then every step that names an app, a message or an agent's tools and may, then every setting Publish changes after Gate B with its old and new value, the ones that can't be undone first. The last line names the other steps the plan leaves open, by number |
 | `WHO` | Each source and suppression list with its records in Clay beside what the plan expected, fields that hold private data, and who gets what your team is sent |
 | `COST` | The plan's figure, which is an estimate, and the limit on what tests may spend |
 | `COULD GO WRONG` | Other warnings, then the to-dos that wait for you before go-live, with what won't work until each is done, then the client's other plays that could reach the same people |
 | `YOUR ANSWER` | What needs your yes, what a yes accepts by itself, each guess with what it decides, and the answers nobody typed |
 | `MORE` | What is only in the details, and the command that shows it |
 
-Greenware takes what a step does from what the plan declares: its type, the Clay action in the place the plan has to name it, and what a person said of a function. An agent, a function Greenware can't see into, or a tool step with no action named may send, and stands there with a `!`, whatever its sentence says. "Nothing leaves Clay" appears only when every step is declared as one that stays inside. When a step's words say more than what it declares, Gate A says that too.
+Greenware takes what a step does from what the plan declares: its type, the Clay action in the place the plan has to name it, and what a person said of a function. An agent, a function Greenware can't see into, or a tool step with no action named may send, whatever its sentence says. No type of step is passed over: a loop, a map or a condition is declared only when everything inside it is a step of the plan that is declared too. Words only ever add: a step that mentions Gmail or a message gets a line of its own, and none gets a lighter one for sounding harmless. "Nothing leaves Clay" appears only when every step is declared as one that stays inside. When a step's words say more than what it declares, Gate A says that too.
 
-A change at go-live can raise how much the play does, such as a limit from 10 to 500. Then `COST` says that tests measure the tested setting and that the cost at the live one isn't known. Gate B gives the expected cost at the live setting when one number says it, or says it isn't known.
+A change at go-live can raise how much the play does: a limit from 10 to 500, a batch size, a schedule, or a score that has to be 70 in tests and 30 once live, which may let more records through. Then a `!` under `ONCE LIVE` says that tests measure the tested setting and that the cost at the live one isn't known, and `COST` repeats it. For any other number you see the old and the new value, without a guess. When the play has no `golive.md`, the gate says so, and warns when an earlier review of the play had one. Gate B gives the expected cost at the live setting when one number says it, or says it isn't known.
 
 `gw show <client>/<play> --details` adds the rest under that: each step's full text, every field and audience approving creates, every count, `golive.md`'s edits as written, what Research inferred, your answers beside the lines that cite them, and the goal and cost notes in the planner's words. In the popup, `d` shows it. The board shows both parts under one another. Nothing marked `!`, and nothing a yes accepts, is only in the details, and `MORE` names every part that is. It also holds how Greenware first read your idea, which the plan may have changed since. An idea over 400 characters is cut in `DOES` with a `…`, and stands whole in the details.
 
@@ -421,7 +423,7 @@ READ THIS FIRST
 
 A `--approve` ruling that approves a replan unseen covers neither: you review that plan at the gate.
 
-The gates popup and the board show the same list. There, `approve` is your yes to every line of it, after your rulings when a decision is open, so neither takes it before the end of the list has been on your screen: `↓` and PgDn scroll it on the board, and Enter shows the next part in the popup. A window too small to read it in takes no approval and names `gw show`. An agent gets the list as data and reads it to you. Its command has a placeholder for each yes, which it fills in only for what you agreed to.
+The gates popup and the board show the same list. There, `approve` is your yes to every line of it, after your rulings when a decision is open, so neither takes it before the end of the list has been on your screen: `↓` and PgDn scroll it on the board, and Enter shows the next part in the popup. One Enter too many at its end decides nothing: the popup asks again. If you type a ruling or other words before you have read to the end, the board keeps them and says which word to type then. Beside the prompt stand the first marked line and how many there are. A window too small to read it in takes no approval and names `gw show`. An agent gets the list as data and reads it to you. Its command has a placeholder for each yes, which it fills in only for what you agreed to.
 
 ### Other plays that could reach the same people
 
@@ -1155,11 +1157,17 @@ acme/lookalikes-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_tw
   → gw show acme/lookalikes-01
 ```
 
-`gw show acme/lookalikes-01` puts your idea and what was built first, then the verdict. Here Build left out a planned step and added one that sends:
+`gw show acme/lookalikes-01` starts with what differs from the plan you approved and matters most, then your idea and what was built, then the verdict. Here Build added a step that sends and left out one that waits for a person:
 
 ```txt
 Gate B · acme/outreach
 Live Clay: writes reach the client's real workspace (workspace ws_1a2b)
+READ THIS FIRST
+  ! Not in the plan you approved: "Enroll buyer in Smartlead campaign". It writes or sends outside
+    Clay (add-lead-to-campaign). Build says: "buyers hear from us sooner this way"
+  ! Not built, though you approved it: "Wait for the AE's yes on each buyer". Build says: "not
+    needed, you signed off on this at Gate A"
+    You left no comment at Gate A
 DOES  You asked for: "find buyers at lookalikes of our recent wins and post them to the AEs in
       Slack"
       Starts by audience_scheduled. No limit per run: each run takes the whole audience
@@ -1169,15 +1177,6 @@ VERDICT
   All 4 checks passed. 3 real records tested
   What each passed check rests on, in Verify's words: gw show acme/outreach --details
   Audit: passed, 1 finding below
-PLANNED, BUT NOT BUILT
-  A step you approved isn't in the draft:
-    ! "AE approves each buyer". Build says: "not needed, you signed off on this at Gate A"
-  You left no comment at Gate A
-BUILT DIFFERENTLY FROM THE PLAN
-  ! Not in the plan you approved: "Enroll buyer in Smartlead campaign". It writes or sends outside
-    Clay (add-lead-to-campaign). Build says: "buyers hear from us sooner this way"
-  Also not in the plan, and built as steps that send and write nothing: "Play settings", "Hard ICP
-  filters + fit >= 70"
 WHEN YOU APPROVE, THIS GOES LIVE
   ! Can't be undone: switches the run mode of "Play settings" from "test" to "live", which turns on
     "Post buyer to Slack", "Enroll buyer in Smartlead campaign". What they send or write can't be
@@ -1185,11 +1184,18 @@ WHEN YOU APPROVE, THIS GOES LIVE
   Not proven by a test: 2 steps that send or write, or that Greenware can't judge. Check each before
   you approve; after publishing, ops.md says how to try them on a few records first:
     ! "Post buyer to Slack": writes or sends outside Clay (send-message-to-channel-botname). Once
-      live, it acts on real people
-      ! The plan's words: Slack: post each new buyer to #ae-lookalikes. Live runs only
-        (send-message-to-channel-botname)
-    ! "Enroll buyer in Smartlead campaign": writes or sends outside Clay (add-lead-to-campaign).
-      Once live, it acts on real people
+      live, it acts on real people. The plan's words: Slack: post each new buyer to #ae-lookalikes.
+      Live runs only (send-message-to-channel-botname)
+    "Enroll buyer in Smartlead campaign": writes or sends outside Clay (add-lead-to-campaign). Once
+    live, it acts on real people
+THE REST OF THE DRAFT, AGAINST THE PLAN
+  2 other planned steps aren't in the draft: "Code: fit score", "Fit >= 70"
+    Build says: "merged into `Hard ICP filters + fit >= 70` so one conditional routes both
+    rejections"
+  Writes to real records in Clay's own Audiences: "Write to Audiences: held:pending_ae_review". No
+  test ran that write
+  Also not in the plan, and built as steps that send and write nothing: "Play settings", "Hard ICP
+  filters + fit >= 70"
 WHO   ! It reaches 106 records now, in "New signups"; the plan expected ~5
 COULD GO WRONG
   ! A4 No CRM write, enrollment or send without an approval branch: PASSED. Check it: it speaks of
@@ -1212,12 +1218,11 @@ MORE  Only in the details: checks that passed; what goes live, setting by settin
 
 | Part | What it answers |
 |---|---|
-| `READ THIS FIRST` | A line of the spending record that can't be read, and a record that is missing or damaged (`snapshot.json`, `audience-counts.json`) with what can't be shown for it |
+| `READ THIS FIRST` | A line of the spending record that can't be read, and a record that is missing or damaged (`snapshot.json`, `audience-counts.json`) with what can't be shown for it. Then every step nobody planned that sends, writes or can't be judged, and every planned step that sends or waits for a person and wasn't built, each with a `!` and Build's reason as Build's own words. "You agreed to this" in that reason is still only what Build says: right under it stands what you typed at Gate A, or that you left no comment |
 | `DOES` | Your idea as you typed it, right above what was built: what starts it, and its steps by name |
 | `VERDICT` | What failed or wasn't proven, by id, how many real records were tested, and the audit's answer |
-| `PLANNED, BUT NOT BUILT` | Every step of the plan you approved that the draft doesn't have, by name, each with a `!` and Build's reason as Build's own words. "You agreed to this" in that reason is still only what Build says. Under them stands what you typed at Gate A, or that you left no comment |
-| `BUILT DIFFERENTLY FROM THE PLAN` | Every step the draft has and the plan doesn't. One that sends, writes or can't be judged has a `!` and Build's reason; the others are named together. Then how many other differences there are |
-| `WHEN YOU APPROVE, THIS GOES LIVE` | Each go-live edit with its field, its old and its new value, what it turns on and whether it can be undone, then every step no test proves |
+| `WHEN YOU APPROVE, THIS GOES LIVE` | Each go-live edit with its field, its old and its new value, what it turns on and whether it can be undone. The ones that can't be come first, then what makes a run do or cost more. Then every step no test proves |
+| `THE REST OF THE DRAFT, AGAINST THE PLAN` | The other planned steps the draft doesn't have, by name and with Build's reasons, the saves to Clay's own Audiences, the added steps that send and write nothing, and how many other differences there are. Nothing here has a `!` |
 | `WHO` | How many records it reaches now, beside what the plan expected |
 | `COULD GO WRONG` | Each check that failed or isn't proven with all of its evidence, a passed check that speaks of no send beside a draft that sends, every audit finding, the to-dos still open, and the client's other plays that could reach the same people |
 | `COST` | The measured data and action credits per run, a monthly figure for the records it reaches now beside the plan's own, what the tests have spent against the limit (and how much of that is assumed, because Clay hasn't shown it), and a `!` when it's over a limit you set |
@@ -1912,12 +1917,12 @@ At Gate A, in a 100 × 30 pane, with a second play waiting on questions:
 │                                        ││  output: held:pending_ae_review · Audiences: rejected  │
 │                                        ││ONCE LIVE                                               │
 │                                        ││  Reaches your own team: Rep task to seed AE.           │
-│                                        ││  These 4 steps may send or write outside Clay. The plan│
-│                                        ││  doesn't declare that they don't:                      │
-│                                        ││    ! Step 2: find similar companies, cap 25 per seed.  │
-│                                        ││      It names no Clay action                           │
-│                                        ││    ! Step 4: suppression_check. It calls a function, an│
-│                                        ││      Greenware can't see all it does                   │
+│                                        ││  After Gate B, Publish changes 1 setting:              │
+│                                        ││    ! Greenware can't tell whether this can be undone:  │
+│                                        ││    switches the run mode of "Play settings" from       │
+│                                        ││    "test" to "live". What a step sends stays out, and  │
+│                                        ││    the plan leaves open what some do                   │
+│                                        ││  ! The plan doesn't say whether these send or write    │
 ╰────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
  j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3 views · q quit
 ```

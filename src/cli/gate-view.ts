@@ -1,6 +1,6 @@
-import { blockLines, type GateBlock, marked } from "../core/gate-block.ts";
+import { blockLines, type GateBlock, inShort, marked } from "../core/gate-block.ts";
 import type { ReviewLine } from "../core/review.ts";
-import { bold, dim, green, red, yellow } from "./format.ts";
+import { bold, dim, green, red, truncate, yellow } from "./format.ts";
 import { type ReadLine, rowsOf } from "./read-to-end.ts";
 
 /**
@@ -32,6 +32,14 @@ export function gateLines(block: GateBlock, part: "decide" | "details" | "all" =
     label = null;
   }
   return out;
+}
+
+/** Beside a prompt that approves, on one row: the first thing that is wrong, cut where the row ends, then how many lines are marked. */
+export function problemRow(block: GateBlock, width: number): string | null {
+  const { problem } = inShort(block);
+  if (!problem) return null;
+  const tail = ` · ${problem.count}`;
+  return `${truncate(`! ${problem.first}`, Math.max(10, width - tail.length))}${tail}`;
 }
 
 /** The rows of a screen this wide, each with its tone. */
