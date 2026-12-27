@@ -1,6 +1,6 @@
 import { CopyError } from "../core/client-copy.ts";
 import { emailsIn } from "../core/contact-details.ts";
-import { type ClientSheet, collectSheet, approveSheet, type AskedPage, buildSheet, inWords, openQuestions, pageShown, parseCorrections, previewSheet, questionsLeft, readAgainFirst, readCorrections, recordShown, saidStillThere, type SheetChange, type SheetRead, type SheetGap, type SheetOutcome, stillAnswers, UnansweredError, withoutNumbers } from "../core/client-sheet.ts";
+import { type ClientSheet, collectSheet, approveSheet, type AskedPage, buildSheet, inWords, notReadWhole, openQuestions, pageShown, parseCorrections, previewSheet, questionsLeft, readAgainFirst, readCorrections, recordShown, saidStillThere, type SheetChange, type SheetRead, type SheetGap, type SheetOutcome, stillAnswers, UnansweredError, withoutNumbers } from "../core/client-sheet.ts";
 import type { ClientPart, SheetFact } from "../core/client-facts.ts";
 import { type Factory, FactoryError } from "../core/factory.ts";
 import { gateBStandardsProblem } from "../core/gates.ts";
@@ -354,7 +354,8 @@ export async function approve(f: Factory, client: string, a: { expect: string; c
   if (readAgainFirst(f, client, a)) {
     const sheet = await showSheet(f, client, { parts: a.parts });
     const { kept, dropped } = stillAnswers(page, sheet, a.corrections);
-    const why = `Nothing was approved yet: what gw had read of ${client} came from another Clay workspace, or from before gw noted which one. It has read ${client} again. Approve this page instead:`;
+    const failed = notReadWhole(f, client, a.parts);
+    const why = `Nothing was approved yet: what gw had read of ${client} came from another Clay workspace, or from before gw noted which one. ${failed.length ? `It tried to read ${client} again, and couldn't read all of it (${failed.map((x) => `"${x}"`).join(", ")}): the page says what is missing. To try once more: gw client sheet ${client}. Or approve this page as it is:` : `It has read ${client} again. Approve this page instead:`}`;
     return { outcome: { kind: "changed", sheet, changes: null, kept, dropped }, lines: [...wrap(why, width).map((l) => yellow(l)), "", ...pageLines(sheet, width, false, !!a.prompt), "", ...notKept(dropped), ...yesLines(f, sheet, kept, width, a)], next: again(sheet, kept) };
   }
   /** Words that were refused, to fix: a number that is no answer of its question is a blank again. */

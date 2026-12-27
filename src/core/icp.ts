@@ -180,6 +180,15 @@ const Approved = z.object({
 });
 export type ApprovedProfile = z.infer<typeof Approved>;
 
+/** The approved profile as a stage's context has it: what was counted for it is of the Clay workspace it was counted in. */
+const ForStage = Approved.extend({ cut: CheckedCut.pick({ filter: true, query: true }) });
+type ForStage = z.infer<typeof ForStage>;
+export function writeProfileContext(dir: string): void {
+  const file = join(dir, APPROVED_FILE);
+  const copy = existsSync(file) ? ForStage.safeParse(readJsonFile(file)) : null;
+  if (copy?.success) writeJson(file, { ...copy.data, held: null });
+}
+
 function load<S extends z.ZodType>(f: Factory, clientId: string, file: string, schema: S): z.infer<S> | null {
   const p = join(clientDir(f, clientId), file);
   return existsSync(p) ? parseClientJson(readFile(p), schema, clientId, file) : null;
@@ -192,10 +201,10 @@ const lastReading = (f: Factory, clientId: string): Reading | null => {
 };
 
 /** How the standard names the filter: what every stage reads beside the rule. */
-const filterWords = (cut: CheckedCut, how: string): string => `${ICP_FILTER}${JSON.stringify(cut.filter)}\`; the same as a query: \`${cut.query}\`. ${count(cut.count, "company", "companies")} on ${day(cut.countedAt)}.${how ? ` ${ICP_HOW}${how}` : ""}`;
+const filterWords = (cut: Pick<CheckedCut, "filter" | "query">, how: string): string => `${ICP_FILTER}${JSON.stringify(cut.filter)}\`; the same as a query: \`${cut.query}\`.${how ? ` ${ICP_HOW}${how}` : ""}`;
 
 /** The approval stands while the standard still holds the rule and the filter that were approved. Changing either restates the profile. */
-const inForce = (a: ApprovedProfile | null, standards: Standard[]): ApprovedProfile | null => {
+const inForce = <A extends ForStage>(a: A | null, standards: Standard[]): A | null => {
   const s = standards.find((x) => x.key === ICP_STANDARD);
   return a && s?.rule === a.sentence && s.implementation === filterWords(a.cut, a.how) ? a : null;
 };
@@ -1674,8 +1683,8 @@ export function profileLine(f: Factory, play: PlayState): { text: string; warn: 
   const planFile = join(dir, play.deliverable === "workflow" ? "plan.md" : "spec.md");
   const where = `clients/${play.client}/standards.md`;
   /** What the profile says in words, with what it rules out first. */
-  const beyond = (x: ApprovedProfile) => ((all: string[], no: (w: string) => boolean) => [...all.filter(no), ...all.filter((w) => !no(w))])([...new Set([...x.rule.also, ...exclusionsIn(x.how)])], (w) => saysNo(w, x.settled));
-  const uncompared = (why: string, by: ApprovedProfile | null) => ({ text: withRest(`Not fully checked against the approved profile: ${why}.`, by && beyond(by), findsMore(dir, planFile, play.deliverable), where), warn: false });
+  const beyond = (x: ForStage) => ((all: string[], no: (w: string) => boolean) => [...all.filter(no), ...all.filter((w) => !no(w))])([...new Set([...x.rule.also, ...exclusionsIn(x.how)])], (w) => saysNo(w, x.settled));
+  const uncompared = (why: string, by: ForStage | null) => ({ text: withRest(`Not fully checked against the approved profile: ${why}.`, by && beyond(by), findsMore(dir, planFile, play.deliverable), where), warn: false });
   let now: ApprovedProfile | null;
   try {
     now = approvedProfile(f, play.client);
@@ -1683,7 +1692,7 @@ export function profileLine(f: Factory, play: PlayState): { text: string; warn: 
     if (!(e instanceof ClientFileError)) throw e;
     return uncompared(`clients/${play.client}/${e.file} can't be read: line ${e.line} ${e.problem}`.replace(/\.$/, ""), null);
   }
-  const read = existsSync(join(dir, copy)) ? Approved.safeParse(readJsonFile(join(dir, copy))) : null;
+  const read = existsSync(join(dir, copy)) ? ForStage.safeParse(readJsonFile(join(dir, copy))) : null;
   if (read && !read.success) return uncompared(`this play's copy of it can't be read (${join(refString(play), copy)}), so ${now ? "have this play replanned" : again}`, now);
   if (!now) return null;
   const a = inForce(read?.data ?? null, standardsIn(dir));

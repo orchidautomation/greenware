@@ -555,6 +555,11 @@ export function readAgainFirst(f: Factory, clientId: string, a: Pick<Yes, "corre
   const [client, { read }] = [loadClient(f, clientId), loadNotes(f, clientId)];
   return (a.parts ?? clientParts()).some((p) => p.id !== "rules" && !!read[p.id] && !readHere(client, read[p.id]!.workspace));
 }
+/** The parts whose last reading failed, or left something unread. */
+export function notReadWhole(f: Factory, clientId: string, parts: readonly ClientPart[] = clientParts()): string[] {
+  const read = lastRead(f, clientId);
+  return parts.filter((p) => read[p.id]?.stopped || read[p.id]?.problems.length).map((p) => PART_NAMES[p.id]);
+}
 /** The files a yes writes are committed, all but a private part's: a client's rep has a work email. */
 function refuseContacts(f: Factory, clientId: string, sheet: ClientSheet, typed: readonly string[], parts: readonly ClientPart[]): void {
   const { domain } = loadClient(f, clientId);
