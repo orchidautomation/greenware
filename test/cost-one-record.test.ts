@@ -7,7 +7,8 @@ import { BRIEF_ROLES, renderBrief } from "../src/core/briefs.ts";
 import { checkClient } from "../src/core/check.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { gateCreditWarning } from "../src/core/checks.ts";
-import { costDrivers, creditEstimate, measuredCredits, spentCredits } from "../src/core/credits.ts";
+import { costFigureErrors } from "../src/core/cost-figures.ts";
+import { costDrivers, creditEstimate, measuredCredits, measuredLine, spentCredits } from "../src/core/credits.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { loadApproval } from "../src/core/gates.ts";
@@ -60,7 +61,14 @@ beforeAll(async () => {
   await advance(t.f, ref, { runner, maxSteps: 20 });
   builtAgain = [`${play().stage} ${play().status}`, ...costAtB()];
   decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No holdout", ackNoStandards: true });
-  await advance(t.f, ref, { runner: scripted, maxSteps: 10 });
+  // An agent writes the briefs. Its first one gives the plan's guess as what a month costs.
+  const guessed: Runner = { name: "one", runStage: async (ctx: StageContext) => {
+    const r = await scripted.runStage(ctx);
+    const brief = join(ctx.dir, "deliverables", "briefs", "decision-maker.md");
+    if (ctx.stage === "document" && ctx.attempt === 1) writeFileSync(brief, readFileSync(brief, "utf8").replace(/## Cost\n[\s\S]*?(?=\n## )/, "## Cost\nAbout 14 to 16 credits a deal, and 1,300 credits a month.\n"));
+    return r;
+  } };
+  await advance(t.f, ref, { runner: guessed, maxSteps: 10 });
   addRuns(t.f, JSON.parse(read("published.json")).workflowId, Array.from({ length: 40 }, () => ({ status: "completed" as const, credits: 700 })));
 }, 120_000);
 afterAll(() => t?.cleanup());
@@ -140,6 +148,22 @@ test("no text gw writes about a play's cost has a figure that isn't in the one r
   expect([measured!.perRun, measured!.perMonth, live!.month]).toEqual([14, 2781, expect.objectContaining({ average: 2433.3, most: 2781, atLeast: [] })]);
 });
 
+test("a brief whose cost isn't in ops.md goes back to the agent with the figure and ops.md's own line, and the next one passes", () => {
+  const tries = play().attempts.filter((a) => a.stage === "document");
+  expect(tries.map((a) => a.outcome)).toEqual(["flawed", "success"]);
+  expect(tries[0]!.errors).toEqual([expect.stringMatching(/^deliverables\/briefs\/decision-maker\.md: "About 14 to 16 credits a deal, and 1,300 credits a month" says 1,300 credits, and ops\.md has no such figure\. It has "A month, once it is on: about 2,433 to 2,781 credits/)]);
+  expect(read("deliverables/briefs/decision-maker.md")).toContain("- A month, once it is on: about 2,433 to 2,781 credits");
+  expect(play().status).toBe("done");
+});
+
+/** ops.md's cost lines as publish would write them now. */
+const opsNow = () => `- Measured credits per run: ${measuredLine(t.f, ref)}\n- What it costs once live:\n${liveCostLinesOf(t.f, play()).map((l) => `  - ${l.text}\n`).join("")}`;
+const refused = () => BRIEF_ROLES.flatMap((role) => costFigureErrors(role, renderBrief(t.f, play(), role), opsNow()));
+test("the briefs gw writes itself pass the check an agent's are held to", () => {
+  expect(costFigureErrors("x", renderBrief(t.f, play(), "decision-maker"), read("ops.md"))).toEqual([]);
+  expect(refused()).toEqual([]);
+});
+
 test("with one thing unsure, every text of a month, a pass or a record says at least", () => {
   // A waterfall inside a function that the draft calls: Clay's estimate takes the average of its providers.
   const was = read("snapshot.json");
@@ -151,6 +175,7 @@ test("with one thing unsure, every text of a month, a pass or a record says at l
       expect([where, text]).toEqual([where, expect.not.stringMatching(/about (?:2,433|560|14 to)/i)]);
     }
     expect(liveCostLinesOf(t.f, play())[0]!.short).toBe("At least 16 credits a record. Clay's estimate of the whole draft, 16 a record, takes the average of a waterfall's providers, in the function t_suppress it calls, so a record can cost more");
+    expect(refused()).toEqual([]);
     expect(showJson(t.f, play()).credits.measured).toMatchObject({ perMonth: 2781, perMonthAtLeast: true });
     expect(listInbox(t.f)[0]!.title).toContain("what its tests come to: at least 16 credits a run");
     // An older Build didn't look inside the functions, so that is said.
@@ -190,6 +215,7 @@ test("a month that isn't known is said so in the brief and in ops.md, with what 
     expect(brief).toContain(`What one scheduled pass costs isn't known, because ${why}.`);
     expect(brief).toContain("What a month costs isn't known, because ");
     expect(brief).not.toMatch(/credits a month/);
+    expect(refused()).toEqual([]);
   } finally {
     putBack();
     writeFileSync(join(playDir(t.f, ref), "snapshot.json"), was);

@@ -1374,7 +1374,7 @@ The last `n` events (default 40) from `events.jsonl`: date and time, stage, type
 gw brief <client>/<play> --for decision-maker|crm-admin|reps [--flow] [--refresh] [--json]
 ```
 
-Prints one reader's brief of a play from `deliverables/briefs/<role>.md`, which Document writes at publish: `decision-maker` (the outcome, cost, safeguards and how success is measured, on one page), `crm-admin` (every object and field read or written, sync, permissions, rollback) and `reps` (what lands in their queue and what to do with it). Each opens with an ASCII flow at that reader's level. `--flow` prints only the flow.
+Prints one reader's brief of a play from `deliverables/briefs/<role>.md`, which Document writes at publish: `decision-maker` (the outcome, cost, safeguards and how success is measured, on one page), `crm-admin` (every object and field read or written, sync, permissions, rollback) and `reps` (what lands in their queue and what to do with it). Each opens with an ASCII flow at that reader's level. `--flow` prints only the flow. What a brief says of the cost was [checked against `ops.md`](/guides/running-plays#explain-a-play-to-the-client).
 
 Each brief records what it was written from: the published version, the client's standards and decisions, and the plan. When one of them changes, `gw brief` says the brief is out of date (and `gw inbox` lists it). `--refresh` rewrites it from the play's current files, without an agent, and records the new inputs; without `--for` it rewrites all three. A play that isn't published yet has no briefs: `gw brief` draws one from its plan and says so, and `--refresh` is refused. `--json`: `{play, role, published, path, stale, changed, flow, text}`.
 
