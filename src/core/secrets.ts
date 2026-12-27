@@ -496,6 +496,12 @@ export function withoutTypedSecrets(message: string, args: readonly string[]): s
   return all.length ? message.replace(new RegExp(all.join("|"), "gi"), "…") : message;
 }
 
+/** An error as it may be saved and shown: Clay may quote the call it answers, and what looks like a secret is never kept. */
+export const errorShown = (text: string): string => {
+  const line = text.replace(/\s+/g, " ").trim();
+  return hideSecrets([line])[0] ?? "its error holds what looks like a secret, so it isn't shown here";
+};
+
 /**
  * The arguments of a command to show back, null for each that may hold a secret. Once there is one, which words belong
  * to it is a guess: only flag names, a gate, a question id, and the command with the client or play it starts with are kept.

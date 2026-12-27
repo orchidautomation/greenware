@@ -681,12 +681,23 @@ Nothing was confirmed on real records: 0 of 10 checks, and no real record was te
 It stopped at "Find recent wins", the first step: all 3 real records that were run failed there (SOQL query can't be read near ":45 LIMIT 200"). Build was sent this error once and changed nothing: the query is right for Salesforce; simulated Clay can't read it.
 ```
 
-The play is finished as far as the agents could take it, but no check passed on a real record of the client's. The lines after the first say what else was confirmed, which step stopped the records and what publishing turns on. You decide:
+The play is finished as far as the agents could take it, but no check passed on a real record of the client's. The lines after the first say what else was confirmed, which step stopped the records and what publishing turns on. When the first line ends with `checks passed on a file Greenware can't show is the client's own`, the rows came from a CSV file an agent uploaded: save your own list as `test-rows/<trigger>.csv` in the play folder, or add rows you know with `gw test-data <client>/<play> add --rows '[…]'`, and have it verified again. You decide:
 
-- **Have it tested first.** Fix what stopped it (a field, a connection, a list, records to test on), then `gw reject <client>/<play> --gate B --to verify --comment "<what you fixed>"`. When the step itself is wrong, use `--to build`.
+- **Have it tested first.** Fix what stopped it (a field, a connection, a list, records to test on), then `gw reject <client>/<play> --gate B --to verify --comment "<what you fixed>"`. A play from an older Greenware may run Build again first, because that version didn't record all that Verify needs. When the step itself is wrong, use `--to build`.
 - **Publish anyway.** `gw approve <client>/<play> --gate B --accept-unverified "<your reason>"`. Your reason stays on record, and `deliverables/README.md` opens with the same line.
 
 A play that reached Gate B under an older Greenware shows the line too, worked out from its files. It can't name the step that stopped the records, because older versions didn't record it, so it quotes what Verify wrote.
+
+### Gate B: "It stopped at …", or "Greenware couldn't read 2 test runs"
+
+```txt
+3 of 3 checks were confirmed on real records.
+It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner). Greenware couldn't read 2 test runs on this draft, so it can't say how they ended.
+```
+
+Enough records passed for every check, and at least one test run on the same draft failed. Greenware reads every test run its own ledger names, not only the ones Verify's report cites, and a record that failed once is counted even if a later run of it passed. It doesn't stop you from publishing. Find out whether live records can fail the same way: `gw clay --client <client> workflows runs list <workflowId> --status failed` lists the runs. Then approve, or send it back with `gw reject <client>/<play> --gate B --comment "<what to fix>"`.
+
+A run Greenware couldn't read was deleted in Clay, hadn't finished, or was started by a call whose answer never named it.
 
 ### "Back to Build": the first step failed on every real record
 
@@ -1823,9 +1834,13 @@ Gate B: 1/6 assertions unverified (A5); A1, A3 are confirmed only by step tests 
 
 Nothing confirmed A5, and A1 and A3 were confirmed by testing one step alone. That shows how the step decides, never that a record gets there. Approve with `--accept-unverified "<reason>"`, or reject with `--to verify` once there are real records to test on. A play started by a webhook or by hand, which has no real records of its own, stops here as well. Older versions showed its step tests as passes, and asked for no reason while few checks were unverified.
 
+### Gate B: "A2 passed only on a file Greenware can't show is the client's own"
+
+The rows that carried A2 came from a CSV file an agent uploaded, or were copied from earlier runs, so nothing shows that they are the client's records. If you know the rows, approve with `--accept-unverified "<reason>"`. To have them count, save the list yourself as `test-rows/<trigger>.csv` in the play folder, or add rows with `gw test-data <client>/<play> add`, then reject with `--to verify`.
+
 ### Gate B: "what A4 rests on couldn't be read"
 
-A4 passed, but its report doesn't say on what: an older Greenware verified the play before that was kept, or simulated Clay couldn't show the steps of one of its runs. The line under the check says which. Reject with `--to verify` to have it checked again, or approve with `--accept-unverified "<reason>"`.
+A4 passed, but its report doesn't say on what: an older Greenware verified the play before that was kept, or simulated Clay couldn't show the steps of one of its runs. The line under the check says which. Reject with `--to verify` to have it checked again (an older play may run Build again first), or approve with `--accept-unverified "<reason>"`.
 
 ### `Gate B: no client standards apply — approve with --ack-no-standards`
 

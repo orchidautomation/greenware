@@ -72,7 +72,7 @@ import { closePersonRows, notePersonRows } from "./person-rows.ts";
 import { guardPersonRows, inventedRows, personRowFiles, rememberedInvented, rememberInvented, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
 import { createApprovedSignals, keptSignalsPrompt, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
-import { confirmGuide, needsSignalEvents, reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
+import { confirmGuide, needsSignalEvents, reportHash, verifyRows, verifySources, verifyRunEvidence } from "./verify-evidence.ts";
 import { noteDraftSteps } from "./gate-steps.ts";
 import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteEvidence, noteMadeInOps } from "./made-events.ts";
 import { checkDeclarations, openDeclarations } from "./declarations.ts";
@@ -732,12 +732,12 @@ function firstStepFinding(f: Factory, play: PlayState): { finding: string; note:
   if (play.deliverable !== "workflow" || noBuildLoopLeft(f, play)) return null;
   const dir = playDir(f, play);
   const { stopped } = readJson(join(dir, "verification.json"), Verification);
-  if (!stopped?.first) return null;
+  if (!stopped?.first || !stopped.step) return null;
   const plan = planHash(f, play);
   if (play.firstStepSent?.plan === plan) return null;
   return {
     sent: { plan, step: stopped.step, ...(stopped.error ? { error: stopped.error } : {}) },
-    finding: `"${stopped.step}", the first step, failed on ${stopped.of === 1 ? "the only real record" : `every one of the ${stopped.of} real records`} Verify ran${stopped.error ? `: ${stopped.error}` : ""}. Nothing after it was tested`,
+    finding: `"${stopped.step}", the first step, failed on ${stopped.of === 1 ? `the only ${stopped.kind ? "test row" : "real record"}` : `every one of the ${stopped.of} ${stopped.kind ? "test rows" : "real records"}`} Verify ran${stopped.error ? `: ${stopped.error}` : ""}. Nothing after it was tested`,
     note: `If the step is wrong, fix it. If it is right for the client's own systems${f.config.clay === "twin" ? " and only simulated Clay can't run it" : ""}, change nothing for it: set "retestOnly" in build.json to the reason, in words a person at Gate B can read. Never bend a correct query or call so that a test gets past it. This is sent once: if the step still fails, Gate B says that nothing was tested on real records, with this error and your reason.`,
   };
 }
@@ -1563,7 +1563,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       try {
         errors = await verifyRunEvidence(f, play);
         if (!errors.length) errors = inventedRowErrors(f, play);
-        if (!errors.length) noteEvidence(f, play, verifyRows(f, play));
+        if (!errors.length) noteEvidence(f, play, verifySources(f, play));
       } catch (e) {
         if (e instanceof ClayUnavailableError) throw e;
         errors = [(e as Error).message];

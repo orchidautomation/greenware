@@ -6,8 +6,8 @@ import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
 import { sleepSync } from "../clay/twin-store.ts";
 import { signalCreateArgs, signalNow } from "./engine-signals.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
-import { confirmedChecks, confirmedLine } from "./confirmed.ts";
-import { isRealOrigin } from "./coverage.ts";
+import { confirmedOpening } from "./confirmed.ts";
+import type { RowSource } from "./row-source.ts";
 import { nowIso, readJson, writeAtomic } from "./fsutil.ts";
 import { inventedRecord, inventor } from "./invented.ts";
 import { signalEventRowIds } from "./ledger.ts";
@@ -507,9 +507,9 @@ function onlyOnMade(f: Factory, play: PlayState): { id: string; statement: strin
 
 /**
  * What the evidence was, counted from Clay and Greenware's own records, for every workflow's report: a report that calls
- * made events real ones is answered on its first line. `rows` gives each test row's origin.
+ * made events real ones is answered on its first line. `rows` says who supplied each test row.
  */
-export function evidenceSection(f: Factory, play: PlayState, rows: ReadonlyMap<string, string>): string {
+export function evidenceSection(f: Factory, play: PlayState, rows: ReadonlyMap<string, RowSource>): string {
   const { runs } = readJson(join(playDir(f, play), "verification.json"), Verification);
   const tested = [...new Set(runs.map((r) => r.rowId))];
   const made = madeEventRows(f, play);
@@ -517,11 +517,15 @@ export function evidenceSection(f: Factory, play: PlayState, rows: ReadonlyMap<s
   const madeTested = tested.filter((id) => made.has(id));
   const sample = madeTested.filter((id) => made.get(id)!.recordId === null).length;
   const person = tested.filter((id) => !made.has(id) && theirs.has(id)).length;
-  const real = tested.filter((id) => !made.has(id) && !theirs.has(id) && isRealOrigin(rows.get(id) ?? "")).length;
-  const typed = tested.length - madeTested.length - person - real;
+  const from = (source: RowSource) => tested.filter((id) => !made.has(id) && !theirs.has(id) && rows.get(id) === source).length;
+  const [real, own, file, copied] = [from("real"), from("person"), from("csv"), from("run")];
+  const typed = tested.length - madeTested.length - person - real - own - file - copied;
   const n = (count: number, one: string, many: string) => (count ? [`${count} ${count === 1 ? one : many}`] : []);
   const parts = [
     ...n(real, "real record", "real records"),
+    ...n(own, "row a person supplied", "rows a person supplied"),
+    ...n(file, "row of a file Greenware can't show is the client's own", "rows of a file Greenware can't show is the client's own"),
+    ...n(copied, "row copied from an earlier run", "rows copied from earlier runs"),
     ...n(person, "signal event a person added", "signal events a person added"),
     ...n(madeTested.length - sample, "signal event Greenware made from a real record", "signal events Greenware made from real records"),
     ...n(sample, "signal event Greenware made up, on a made-up record", "signal events Greenware made up, on a made-up record"),
@@ -529,9 +533,9 @@ export function evidenceSection(f: Factory, play: PlayState, rows: ReadonlyMap<s
   ];
   const note = madeEventsNote(f, play);
   const only = onlyOnMade(f, play);
-  const confirmed = confirmedChecks(f, play);
+  const opening = confirmedOpening(f, play);
   return [
-    ...(confirmed ? [confirmedLine(confirmed)] : []),
+    ...(opening.length ? [opening.join(" ")] : []),
     `${tested.length ? `${tested.length} test row${tested.length === 1 ? " was" : "s were"} run: ${parts.join(", ")}.` : "No test row was run."}${madeTested.length ? " Nobody observed the events Greenware made." : ""} Greenware counted this itself; where the report below says otherwise, this is right.`,
     ...(only.length ? [`Proven only on events Greenware made: ${only.map((a) => a.id).join(", ")}.`] : []),
     ...(note ? [note] : []),
@@ -544,7 +548,7 @@ const REPORT = /\n*<!-- greenware:evidence -->[\s\S]*?<!-- \/greenware:evidence 
 const block = (heading: string, body: string) => `${REPORT_OPEN}\n## ${heading}\n\n${body}\n${REPORT_CLOSE}`;
 
 /** Put what the evidence was at the top of Verify's report, under its title, whatever the agent wrote. */
-export function noteEvidence(f: Factory, play: PlayState, rows: ReadonlyMap<string, string>): void {
+export function noteEvidence(f: Factory, play: PlayState, rows: ReadonlyMap<string, RowSource>): void {
   const file = join(playDir(f, play), "verification.md");
   if (play.deliverable !== "workflow" || !existsSync(file)) return;
   const report = readFileSync(file, "utf8").replace(REPORT, "\n\n");

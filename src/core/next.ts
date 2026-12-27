@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
-import { confirmedLines } from "./confirmed.ts";
+import { confirmedOpening } from "./confirmed.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
 import { isNumberName } from "./open-decisions.ts";
 import { gateBCoverage, gateBStandards, hasPendingRulings, keptTables, keptTodos, keptWaiver, missingGold, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
@@ -353,7 +353,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         };
       }
       const coverage = existsSync(join(playDir(f, play), "verification.json")) ? gateBCoverage(f, play) : null;
-      const opening = confirmedLines(f, play)[0];
+      const opening = confirmedOpening(f, play).join(" ");
       const live = recordedLiveSiblings(f, play);
       const noStd = gateBStandards(f, play).requiresAck;
       const owed = play.deliverable === "workflow" ? owedTodos(f, play).filter((x) => x.holds) : [];

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
-import { confirmedLines } from "../core/confirmed.ts";
+import { confirmedLines, confirmedOpening } from "../core/confirmed.ts";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
@@ -592,8 +592,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const replan = gateReplan(f, play);
   say(bold(oneLine(showHeadline(play, width, replan, run))));
   // What was confirmed on real records, before anything else about a play at Gate B (ORCHID-782).
-  const confirmed = play.stage === "gate_b" ? confirmedLines(f, play) : [];
-  if (confirmed.length) say(yellow(block(confirmed[0]!, "")));
+  const confirmed = play.stage === "gate_b" ? confirmedOpening(f, play) : [];
+  if (confirmed.length) say(yellow(block(confirmed.join(" "), "")));
   say("");
   // The next step's own approval, with every flag this gate asks for: a bare one would be refused as pasted.
   let reviewed: string | undefined;
@@ -695,8 +695,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   }
   // The detail: the engine's full words (status, validator errors, why this next step), for reading, not scanning.
   const detail: string[] = [];
-  // The credit warning already printed above; the rest of the engine's message is here whole.
-  const message = oneLine([creditWarning ?? "\u0000", ...confirmed.map((l) => `${l} · `)].reduce((m, said) => m.replace(said, ""), play.statusMessage ?? "")).replace(/\s*·\s*$/, "").trim();
+  // The credit warning and Gate B's opening are already printed above; the rest of the engine's message is here whole.
+  const message = oneLine([creditWarning ?? "\u0000", ...(confirmed.length ? confirmedLines(f, play) : []).map((l) => `${l} · `)].reduce((m, said) => m.replace(said, ""), play.statusMessage ?? "")).replace(/\s*·\s*$/, "").trim();
   if (message) detail.push(...wrap(message, width, "  "));
   const last = play.attempts.at(-1);
   if (last?.errors.length && last.outcome !== "success") {

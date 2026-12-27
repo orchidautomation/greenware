@@ -1,24 +1,28 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayx } from "../src/clay/clayx.ts";
+import { clayx, extractTestRuns } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { playLine, showJson } from "../src/cli/views.ts";
 import { landedText } from "../src/cli/decide.ts";
-import { confirmedChecks, confirmedLine, confirmedLines, planHash, playNow } from "../src/core/confirmed.ts";
+import { confirmedChecks, confirmedLine, confirmedLines, confirmedOpening, noteConfirmed, planHash, playNow } from "../src/core/confirmed.ts";
 import { isRealOrigin } from "../src/core/coverage.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { acceptanceIds, acceptanceWhy, decideGate, gateBCoverage } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
+import { ledgerPath } from "../src/core/ledger.ts";
+import { evidenceSection } from "../src/core/made-events.ts";
 import { saveMadeEvents } from "../src/core/made-guard.ts";
+import { notePersonRows } from "../src/core/person-rows.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, refString, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBReport, gateReviewLines, gateSummary } from "../src/core/review.ts";
-import type { Verification } from "../src/core/schemas.ts";
+import type { PlayState, Verification } from "../src/core/schemas.ts";
+import { personRowFiles } from "../src/core/test-rows.ts";
 import { stepTestRefusal } from "../src/core/trigger-plan.ts";
-import { confirmGuide, verifyRunEvidence, whereStopped } from "../src/core/verify-evidence.ts";
+import { confirmGuide, reportHash, restsOn, verifyRunEvidence, verifySources, whereStopped } from "../src/core/verify-evidence.ts";
 import { maestroMessage } from "../src/herdr/maestro.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
@@ -41,12 +45,30 @@ const ASSUMES = "def handler(context):\n    return {\"items\": [{\"simulatorAssu
 const ONLY_MADE = "def handler(context):\n    if not context.get_input(\"made\"):\n        raise ValueError(\"no owner\")\n    return {\"ok\": True}\n";
 const NODE_TEST = "gw clay workflows nodes test";
 
+type Answer = { exitCode: number; stdout: string; stderr: string };
+/** Simulated Clay's answers, changed by `change` for as long as `then` runs. */
+async function answering<T>(change: (args: readonly string[], r: Answer) => Answer, then: () => Promise<T>): Promise<T> {
+  const exec = ClayTwin.prototype.exec;
+  ClayTwin.prototype.exec = function (this: ClayTwin, ...call: Parameters<ClayTwin["exec"]>) {
+    const r = exec.call(this, ...call);
+    return r && { ...r, ...change(call[0], r) };
+  } as typeof exec;
+  try {
+    return await then();
+  } finally {
+    ClayTwin.prototype.exec = exec;
+  }
+}
+
 /**
  * A play at the end of Verify on a weekly audience trigger → "Find wins" → "Rank", its real rows run through the draft,
  * and one verdict for each of `checks`. `ranked` is whether Verify tested "Rank" alone. `made`: "Rank" fails the real rows
  * and passes three events Greenware made, and a check that cites rows cites all six. `then` runs before the engine reads it.
+ * `csv`: the rows are three invented companies in a file the agent uploads. `copied`: Clay lists the rows as copies of a run.
+ * `failed`: the runs that end failed at "Rank", with this error, by place; `extra` adds a first run of row 1 that the
+ * report leaves out, and `unreadable` makes that one's read fail.
  */
-async function verified(o: { first?: string; ranked?: boolean; checks: Check[]; citeRuns?: boolean; made?: boolean; then?: (dir: string) => void }) {
+async function verified(o: { first?: string; ranked?: boolean; checks: Check[]; citeRuns?: boolean; made?: boolean; csv?: boolean; copied?: boolean; failed?: number[]; error?: string; extra?: boolean; unreadable?: boolean; then?: (dir: string, f: TempFactory["f"], ref: PlayRef) => void }) {
   const t = tempFactory();
   temps.push(t);
   const { f } = t;
@@ -58,7 +80,11 @@ async function verified(o: { first?: string; ranked?: boolean; checks: Check[]; 
     return r.json as T;
   };
   const wf = run<{ id: string }>("build", "workflows", "create", "--name", "Weekly wins").id;
-  const trigger = run<{ resourceId: string }>("build", "workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: "audience_scheduled" })).resourceId;
+  const trigger = run<{ resourceId: string }>("build", "workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: o.csv ? "csv_upload" : "audience_scheduled" })).resourceId;
+  if (o.csv) {
+    writeFileSync(join(playDir(f, ref), "leads.csv"), "domain,name\nmadeup-one.io,One\nmadeup-two.io,Two\nmadeup-three.io,Three\n");
+    run("build", "workflows", "triggers", "csv", "upload", trigger, "--file", "leads.csv");
+  }
   run("verify", "workflows", "test-data", "seed", wf, "--trigger", trigger);
   const start = run<{ summary: { triggers: { nodeId: string }[] } }>("build", "workflows", "graph", "get", wf).summary.triggers[0]!.nodeId;
   const node = (name: string, code: string, after: string, more: object = {}) => run<{ nodeId: string }>("build", "workflows", "nodes", "create", wf, "--input", JSON.stringify({ name, nodeType: "code", code, incomingEdges: [{ sourceNode: after }], ...more })).nodeId;
@@ -73,9 +99,29 @@ async function verified(o: { first?: string; ranked?: boolean; checks: Check[]; 
   })));
   const real = run<{ data: { id: string; origin: string }[] }>("verify", "workflows", "test-data", "list", wf, "--trigger", trigger).data.filter((r) => isRealOrigin(r.origin)).map((r) => r.id).slice(0, 3);
   expect(real).toHaveLength(3);
+  const ran = (row: string) => extractTestRuns(run("verify", "workflows", "test-data", "run", wf, "--trigger", trigger, "--rows", row)).map((r) => ({ runId: r.runId, rowId: r.rowId! }));
   // One at a time: a run that failed at once cost nothing, so it measures nothing for a bigger call.
   const runs = real.flatMap((row) =>
-    run<{ runs: { rowId: string; workflowRunId: string }[] }>("verify", "workflows", "test-data", "run", wf, "--trigger", trigger, "--rows", row).runs.map((r) => ({ runId: r.workflowRunId, rowId: r.rowId })));
+    ran(row));
+  // Clay's answers, changed on the way: the simulator fails a step for every row or none, and copies no row of a run.
+  const failing = new Set((o.failed ?? []).map((i) => runs[i]!.runId));
+  const [skipped] = o.extra ? runs.splice(0, 1, ...ran(real[0]!)) : [];
+  const answer = (args: readonly string[], r: { exitCode: number; stdout: string; stderr: string }) => {
+    const command = args.slice(0, 3).join(" ");
+    if (command === "workflows runs get" && o.unreadable && args.includes(skipped!.runId)) return { exitCode: 6, stdout: "", stderr: JSON.stringify({ error: { code: "not_found", message: "no such run" } }) };
+    if (command === "workflows runs get" && args.some((a) => failing.has(a))) {
+      const json = JSON.parse(r.stdout);
+      Object.assign(json, { status: "failed", error: o.error ?? "no owner" });
+      for (const n of json.nodes ?? []) if (n.nodeId === rank) Object.assign(n, { status: "failed", errors: [o.error ?? "no owner"] });
+      return { ...r, stdout: JSON.stringify(json) };
+    }
+    if (command === "workflows test-data list" && o.copied) {
+      const json = JSON.parse(r.stdout);
+      for (const row of json.data) row.origin = "run";
+      return { ...r, stdout: JSON.stringify(json) };
+    }
+    return r;
+  };
   const made: string[] = [];
   if (o.made) {
     const before = new Set(run<{ data: { id: string }[] }>("verify", "workflows", "test-data", "list", wf, "--trigger", trigger).data.map((r) => r.id));
@@ -83,7 +129,7 @@ async function verified(o: { first?: string; ranked?: boolean; checks: Check[]; 
     made.push(...run<{ data: { id: string }[] }>("verify", "workflows", "test-data", "list", wf, "--trigger", trigger).data.map((r) => r.id).filter((id) => !before.has(id)));
     expect(made).toHaveLength(3);
     saveMadeEvents(f, ref, { at: new Date().toISOString(), workflowId: wf, source: "records", key: "k", events: made.map((rowId) => ({ triggerId: trigger, branch: "b", recordId: 1, label: "made", digest: "d", rowId })), earlier: [] });
-    for (const row of made) runs.push(...run<{ runs: { rowId: string; workflowRunId: string }[] }>("verify", "workflows", "test-data", "run", wf, "--trigger", trigger, "--rows", row).runs.map((r) => ({ runId: r.workflowRunId, rowId: r.rowId })));
+    for (const row of made) runs.push(...ran(row));
   }
   if (o.ranked) run("verify", "workflows", "nodes", "test", wf, rank, "--inputs", "{}");
   writeFileSync(join(dir, "plan.md"), "# Plan\n\n## Graph\n| Node | Type | Goes to |\n|---|---|---|\n| audience_scheduled | trigger | Find wins |\n| Find wins | code | Rank |\n| Rank | code | — |\n");
@@ -96,10 +142,10 @@ async function verified(o: { first?: string; ranked?: boolean; checks: Check[]; 
     { id: `A${i + 1}`, status: c.status ?? "passed", nodeId: c.pathNode === "Find wins" ? first : rank, rowIds: c.cite ? [...real, ...made] : [], evidence: c.evidence ?? "seen" }
   )) }));
   const play = savePlay(f, { ...loadPlay(f, ref), stage: "verify" });
-  o.then?.(dir);
-  const errors = (await verifyRunEvidence(f, play)).join("\n");
+  o.then?.(dir, f, ref);
+  const errors = (await answering(answer, () => verifyRunEvidence(f, play))).join("\n");
   const report = JSON.parse(readFileSync(join(dir, "verification.json"), "utf8")) as Verification;
-  return { f, ref, play, dir, errors, report };
+  return { f, ref, play, dir, errors, report, trigger, rows: real };
 }
 
 describe("a step test is its own result (ORCHID-782)", () => {
@@ -140,7 +186,7 @@ describe("a step test is its own result (ORCHID-782)", () => {
     const v = await verified({ ranked: true, checks: [...statements.map((statement) => ({ tool: NODE_TEST, statement })), { tool: "gw clay workflows graph get", status: "unverified" as const }, { cite: true }] });
     expect(v.errors).toBe("");
     const coverage = gateBCoverage(v.f, v.play);
-    expect(coverage).toMatchObject({ stepTestedIds: ["A1", "A2", "A3", "A4", "A5"], unverifiedIds: ["A6"], requiresAcceptance: true });
+    expect(coverage).toMatchObject({ weak: { step_test: ["A1", "A2", "A3", "A4", "A5"] }, unverifiedIds: ["A6"], requiresAcceptance: true });
     expect(acceptanceWhy(coverage).join("; ")).toBe("1/7 assertions unverified (A6); A1, A2, A3, A4, A5 are confirmed only by step tests on made-up inputs");
     // One reason covers all of them, named at Gate B, and the command already asks for it.
     expect(acceptanceIds(coverage)).toEqual(["A6", "A1", "A2", "A3", "A4", "A5"]);
@@ -171,7 +217,7 @@ describe("a real record confirms only what it reached (ORCHID-782)", () => {
     const v = await verified({ made: true, checks: [{ cite: true }, { cite: true }, { cite: true }] });
     expect(v.errors).toBe("");
     expect(v.report.verdicts.map((x) => x.confirmedBy)).toEqual(["made_events", "made_events", "made_events"]);
-    expect(confirmedLines(v.f, v.play).join("\n")).toMatch(/^Nothing was confirmed on real records: 0 of 3 checks, though 3 real records were tested\.\nOf the 3 checks: 3 on events Greenware made\.\nIt stopped at "Rank": all 3 real records that were run failed there \(.*no owner/);
+    expect(confirmedLines(v.f, v.play).join("\n")).toMatch(/^Nothing was confirmed on real records: 0 of 3 checks, though 3 real records were tested\.\nIt stopped at "Rank": all 3 real records that were run failed there \(.*no owner.*\n?Of the 3 checks: 3 on events Greenware made\./);
   }, 60_000);
 
   test("a run whose steps can't be read leaves the check unconfirmed, and Gate B says why and asks for the reason", async () => {
@@ -188,8 +234,156 @@ describe("a real record confirms only what it reached (ORCHID-782)", () => {
     })();
     expect(v.errors).toBe("");
     expect(confirmedChecks(v.f, v.play)!.by).toMatchObject({ records: [], unread: ["A1", "A2", "A3"] });
-    expect(gateBCoverage(v.f, v.play)).toMatchObject({ unreadIds: ["A1", "A2", "A3"], requiresAcceptance: true });
+    expect(gateBCoverage(v.f, v.play)).toMatchObject({ weak: { unread: ["A1", "A2", "A3"] }, requiresAcceptance: true });
     expect(gateReviewLines(v.f, { ...v.play, stage: "gate_b", status: "gate" }, "B").map((l) => l.text).join("\n")).toMatch(/Greenware couldn't read the steps of run \S+, so it can't say what simulated Clay assumed in them/);
+  }, 60_000);
+});
+
+const atGateB = (v: { play: PlayState }): PlayState => ({ ...v.play, stage: "gate_b", status: "gate" });
+const reviewText = (v: { f: TempFactory["f"]; play: PlayState }) => gateReviewLines(v.f, atGateB(v), "B").map((l) => l.text).join("\n");
+const THREE = [{ cite: true }, { cite: true }, { cite: true }];
+
+describe("rows nobody can show are the client's own don't count as real records (ORCHID-782)", () => {
+  const FILE = "on a file Greenware can't show is the client's own";
+  test("three invented companies in a CSV the agent uploaded: the first line says so, and a reason is needed", async () => {
+    const v = await verified({ csv: true, checks: THREE });
+    expect(v.errors).toBe("");
+    expect(v.report).toMatchObject({ realRecordsTested: 0, csvRows: { rows: 3, files: ["leads.csv"] } });
+    expect(v.report.verdicts.map((x) => x.confirmedBy)).toEqual(["file", "file", "file"]);
+    expect(confirmedLines(v.f, v.play)[0]).toBe(`Nothing was confirmed on real records: 0 of 3 checks, and no real record was tested; 3 checks passed ${FILE}.`);
+    expect(gateBCoverage(v.f, v.play)).toMatchObject({ weak: { file: ["A1", "A2", "A3"] }, requiresAcceptance: true });
+    const text = reviewText(v);
+    expect(text).toContain(`A1, A2, A3 passed only ${FILE}: publishing needs --accept-unverified "<reason>"`);
+    expect(text).toContain("3 of the tested rows are from a CSV file that an agent named and uploaded");
+    expect(nextStep(v.f, atGateB(v)).reason).not.toContain("confirmed on real records.");
+    // Verify's own report opens with the same, and calls no such row a real record.
+    expect(evidenceSection(v.f, v.play, verifySources(v.f, v.play))).toContain("3 test rows were run: 3 rows of a file Greenware can't show is the client's own.");
+    // A play verified before the engine wrote what each check rests on, on live Clay: its file rows count no more than now.
+    edit(v, "verification.json", (r) => { for (const x of r.verdicts) delete x.confirmedBy; });
+    v.f.config.clay = "live";
+    expect(confirmedChecks(v.f, v.play)!.by).toMatchObject({ records: [], file: ["A1", "A2", "A3"] });
+  }, 60_000);
+
+  test("rows copied from a run are the same, and a person's own test-rows file counts", async () => {
+    const v = await verified({ copied: true, checks: THREE });
+    expect(v.errors).toBe("");
+    expect(v.report).toMatchObject({ realRecordsTested: 0, runRows: 3 });
+    expect(confirmedLines(v.f, v.play)[0]).toContain("; 3 checks passed on rows copied from earlier runs, which Greenware can't show are the client's own.");
+    expect(gateBCoverage(v.f, v.play)).toMatchObject({ weak: { copied: ["A1", "A2", "A3"] }, requiresAcceptance: true });
+
+    const own = await verified({ csv: true, checks: THREE, then: (dir, f, ref) => {
+      mkdirSync(join(dir, "test-rows"), { recursive: true });
+      writeFileSync(join(dir, "test-rows", "weekly.csv"), readFileSync(join(dir, "leads.csv"), "utf8"));
+      notePersonRows(f, ref, personRowFiles(dir)); // as a stage starts
+    } });
+    expect(own.errors).toBe("");
+    expect(own.report).toMatchObject({ realRecordsTested: 3, ownRows: 3 });
+    expect(confirmedLines(own.f, own.play)).toEqual(["3 of 3 checks were confirmed on real records."]);
+    expect(gateBCoverage(own.f, own.play).requiresAcceptance).toBe(false);
+    // The same file, written by the agent in the person's folder, is nobody's word.
+    const forged = await verified({ csv: true, checks: THREE, then: (dir) => {
+      mkdirSync(join(dir, "test-rows"), { recursive: true });
+      writeFileSync(join(dir, "test-rows", "weekly.csv"), readFileSync(join(dir, "leads.csv"), "utf8"));
+    } });
+    expect(forged.report).toMatchObject({ realRecordsTested: 0, csvRows: { rows: 3 } });
+    // Rows a person added themselves, which Greenware's own receipt names, count too.
+    const added = await verified({ csv: true, checks: THREE, then: (dir, f, ref) => {
+      const rows = [...new Set((JSON.parse(readFileSync(join(dir, "verification.json"), "utf8")) as Verification).runs.map((r) => r.rowId))];
+      appendFileSync(ledgerPath(f, "acme"), `${JSON.stringify({ ts: new Date().toISOString(), play: refString(ref), stage: "human", mode: "twin", operation: "add", args: ["workflows", "test-data", "add", "wf"], class: "write", exitCode: 0, personRows: rows })}\n`);
+    } });
+    expect(added.errors).toBe("");
+    expect(added.report.realRecordsTested).toBe(3);
+    expect(evidenceSection(added.f, added.play, verifySources(added.f, added.play))).toContain("3 rows a person supplied");
+  }, 60_000);
+
+  test("what a pass rests on is the least anybody can vouch for, once too few of its rows are real", () => {
+    expect(restsOn(["real", "real", "real", "file"], 3)).toBe("records");
+    expect(restsOn(["real", "real", "file"], 3)).toBe("file");
+    expect(restsOn(["real", "copied", "other"], 3)).toBe("copied");
+    expect(restsOn(["real", "real", "other"], 3)).toBe("made_events");
+  });
+});
+
+describe("a test run that failed is said straight after the first line (ORCHID-782)", () => {
+  const FIRST = "3 of 3 checks were confirmed on real records.";
+  // "Find wins" finished for all three, so its checks are confirmed; "Rank" after it failed one of them.
+  const reached = THREE.map((c) => ({ ...c, pathNode: "Find wins" }));
+
+  test("one of three real records failed at \"Rank\": everywhere the first line is, the warning is", async () => {
+    const v = await verified({ failed: [0], checks: reached });
+    expect(v.errors).toBe("");
+    expect(v.report.stopped).toMatchObject({ step: "Rank", rows: 1, of: 3, first: false });
+    const WARNING = 'It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner).';
+    expect(confirmedOpening(v.f, v.play)).toEqual([FIRST, WARNING]);
+    expect(confirmedLines(v.f, v.play)).toEqual([FIRST, WARNING]);
+    const play = atGateB(v);
+    expect(gateReviewLines(v.f, play, "B").slice(0, 2)).toMatchObject([{ text: FIRST, tone: "heading" }, { text: WARNING, tone: "warn" }]);
+    expect(gateSummary(v.f, play, "B")).toStartWith(`${FIRST} ${WARNING.slice(0, -1)}`);
+    expect(nextStep(v.f, savePlay(v.f, { ...play, verifiedReportHash: reportHash(v.f, v.play) })).reason).toContain(`word for word: "${FIRST} ${WARNING}"`);
+    // A message kept with the first line alone, or with neither, is shown with both.
+    for (const statusMessage of [`Gate B: ${FIRST} · approve publishing wf_1`, "Gate B: approve publishing wf_1"]) {
+      const old = { ...play, statusMessage };
+      expect(playNow(v.f, old).statusMessage).toBe(`Gate B: ${FIRST} · ${WARNING} · approve publishing wf_1`);
+      expect(maestroMessage(v.f, old, 0)!.text).toContain(WARNING);
+      expect(showJson(v.f, old).statusMessage).toContain(WARNING);
+    }
+    expect(evidenceSection(v.f, v.play, verifySources(v.f, v.play))).toStartWith(`${FIRST} ${WARNING}`);
+    mkdirSync(join(v.dir, "deliverables"), { recursive: true });
+    writeFileSync(join(v.dir, "deliverables", "README.md"), "# Weekly wins\n");
+    noteConfirmed(v.f, v.play);
+    expect(readFileSync(join(v.dir, "deliverables", "README.md"), "utf8")).toContain(`**${FIRST}**\n\n${WARNING}`);
+  }, 60_000);
+
+  test("a failed run Verify left out of its report is counted, though the same record passed later", async () => {
+    const v = await verified({ failed: [0], extra: true, checks: reached });
+    expect(v.errors).toBe("");
+    expect(v.report.runs).toHaveLength(3);
+    expect(v.report.stopped).toMatchObject({ step: "Rank", rows: 1, of: 3 });
+    expect(confirmedOpening(v.f, v.play)[1]).toStartWith('It stopped at "Rank": 1 of the 3 real records');
+  }, 60_000);
+
+  test("a run that can't be read is counted as unread, and so is one Clay never named", async () => {
+    const v = await verified({ extra: true, unreadable: true, checks: reached });
+    expect(v.errors).toBe("");
+    expect(v.report.stopped).toBeUndefined();
+    expect(confirmedOpening(v.f, v.play)).toEqual([FIRST, "Greenware couldn't read 1 test run on this draft, so it can't say how it ended."]);
+    const u = await verified({ checks: reached, then: (_, f, ref) => {
+      const call = (over: object) => appendFileSync(ledgerPath(f, "acme"), `${JSON.stringify({ ts: new Date().toISOString(), play: refString(ref), stage: "verify", mode: "twin", args: ["workflows", "test-data", "run", "wf", "--rows", "r1,r2"], class: "spend", exitCode: 1, started: null, ...over })}\n`);
+      call({});
+      // Another play's, a refused one and a step test aren't test runs of this draft.
+      call({ play: "acme/other" });
+      call({ started: undefined, denied: "refused" });
+      call({ args: ["workflows", "nodes", "test", "wf", "n1"] });
+      call({ ts: "2020-01-01T00:00:00.000Z" });
+    } });
+    expect(u.errors).toBe("");
+    expect(u.report.runsUnread).toBe(2);
+    expect(confirmedOpening(u.f, u.play)[1]).toBe("Greenware couldn't read 2 test runs on this draft, so it can't say how they ended.");
+  }, 60_000);
+
+  test("an error that holds a secret is neither saved nor shown", async () => {
+    const secret = ["sk", "ant", "api03", "x7Qm2".repeat(8)].join("-");
+    const v = await verified({ failed: [0], error: `401 for key ${secret}`, checks: reached });
+    expect(v.errors).toBe("");
+    expect(readFileSync(join(v.dir, "verification.json"), "utf8")).not.toContain(secret);
+    expect(confirmedOpening(v.f, v.play)[1]).toContain('failed there (its error holds what looks like a secret, so it isn\'t shown here)');
+    // One an earlier Greenware saved as it was.
+    edit(v, "verification.json", (r) => { r.stopped.error = `401 for key ${secret}`; });
+    expect(confirmedLines(v.f, v.play).join("\n")).not.toContain(secret);
+  }, 60_000);
+
+  test("a saved play whose firstStepSent is in its old text form still loads", async () => {
+    const v = await verified({ checks: reached });
+    savePlay(v.f, { ...v.play, firstStepSent: "Find wins: the query can't be read" as never });
+    expect(loadPlay(v.f, v.ref).firstStepSent).toBeUndefined();
+  }, 60_000);
+
+  test("the popup's reason names every unconfirmed check before a holdout's long evidence, inside its 600 characters", async () => {
+    const v = await verified({ ranked: true, checks: [{ kind: "holdout", status: "unverified", evidence: "long ".repeat(200) }, { tool: NODE_TEST }, { cite: true }] });
+    expect(v.errors).toBe("");
+    const why = acceptanceWhy(gateBCoverage(v.f, v.play)).join("; ").slice(0, 600);
+    expect(why).toContain("A2 is confirmed only by a step test on made-up inputs");
+    expect(why.indexOf("A2 is")).toBeLessThan(why.indexOf("long long"));
   }, 60_000);
 });
 
@@ -210,11 +404,19 @@ describe("a real record whose first step failed was not tested (ORCHID-782)", ()
     expect(v.report.stopped).toBeUndefined();
   }, 60_000);
 
-  test("where most rows failed is named, and it is the first step only when none got past it", () => {
+  test("where most rows failed is named, a failure counts once and for good, and it is the first step only when none got past it", () => {
     const at = (step: string, first: boolean, error?: string) => ({ step, first, ...(error ? { error } : {}) });
-    expect(whereStopped(new Map([["r1", at("Rank", false)], ["r2", at("Find wins", true, "x")], ["r3", at("Rank", false, "y")]]), 4, 3)).toEqual({ step: "Rank", rows: 2, of: 4, first: false, error: "y" });
-    expect(whereStopped(new Map([["r1", at("Find wins", true)]]), 2, 1)).toMatchObject({ first: false });
-    expect(whereStopped(new Map(), 3, 3)).toBeUndefined();
+    const end = (rowId: string, stop: ReturnType<typeof at> | null, supply: "real" | "file" | "copied" | "other" = "real") => ({ rowId, supply, stop });
+    expect(whereStopped([end("r1", at("Rank", false)), end("r2", at("Find wins", true, "x")), end("r3", at("Rank", false, "y")), end("r4", null)], 3)).toEqual({ step: "Rank", rows: 2, of: 4, first: false, failed: 3, error: "y" });
+    expect(whereStopped([end("r1", at("Find wins", true)), end("r2", null)], 1)).toEqual({ step: "Find wins", rows: 1, of: 2, first: false });
+    expect(whereStopped([end("r1", at("Find wins", true))], 0)).toMatchObject({ first: true });
+    // A later run of the same record that passed doesn't take the failure back.
+    expect(whereStopped([end("r1", at("Rank", false)), end("r1", null)], 1)).toEqual({ step: "Rank", rows: 1, of: 1, first: false });
+    // Rows that aren't real records are never called that, and never hidden behind them.
+    expect(whereStopped([end("r1", null), end("m1", at("Rank", false), "other")], 1)).toEqual({ step: "Rank", rows: 1, of: 1, first: false, kind: "other" });
+    expect(whereStopped([end("r1", at("Rank", false)), end("m1", at("Rank", false), "file"), end("m2", null, "other")], 1)).toEqual({ step: "Rank", rows: 1, of: 1, first: false, others: { rows: 1, of: 2 } });
+    expect(whereStopped([end("r1", at("", false))], 1)).toMatchObject({ step: "", rows: 1 });
+    expect(whereStopped([end("r1", null)], 1)).toBeUndefined();
   });
 });
 
@@ -304,7 +506,7 @@ describe("Gate B opens with what was confirmed (ORCHID-782)", () => {
     const play = await advance(f, ref, { runner: scripted, maxSteps: 30 });
     const c = confirmedChecks(f, play)!;
     expect(play.statusMessage).toStartWith(`Gate B: ${confirmedLine(c)} · approve publishing`);
-    expect(confirmedLine({ total: 10, realRecords: 3, by: { records: ["A1", "A2", "A3"], assumed: [], made_events: [], graph: [], step_test: ["A4", "A5", "A6", "A7"], unread: [], failed: [], unverified: ["A8", "A9", "A10"] } }))
+    expect(confirmedLine({ total: 10, realRecords: 3, runsUnread: 0, by: { records: ["A1", "A2", "A3"], assumed: [], file: [], copied: [], made_events: [], graph: [], step_test: ["A4", "A5", "A6", "A7"], unread: [], failed: [], unverified: ["A8", "A9", "A10"] } }))
       .toBe("3 of 10 checks were confirmed on real records, 4 by step tests on made-up inputs, 3 not confirmed.");
   }, 60_000);
 
@@ -316,7 +518,7 @@ describe("Gate B opens with what was confirmed (ORCHID-782)", () => {
     edit({ dir: playDir(f, ref) }, "verification.json", (v) => { v.verdicts = v.verdicts.map((x: { id: string }) => ({ id: x.id, status: "step_tested", evidence: "nodes test" })); });
     edit({ dir: playDir(f, ref) }, "contract.json", (c) => { for (const a of c.assertions) if (a.kind === "holdout") Object.assign(a, { kind: "deterministic" }); });
     play = loadPlay(f, ref);
-    expect(gateBCoverage(f, play)).toMatchObject({ unverifiedIds: [], stepTestedIds: ["A1", "A2", "A3", "A4"], requiresAcceptance: true });
+    expect(gateBCoverage(f, play)).toMatchObject({ unverifiedIds: [], weak: { step_test: ["A1", "A2", "A3", "A4"] }, requiresAcceptance: true });
     const text = gateReviewLines(f, play, "B").map((l) => l.text).join("\n");
     expect(text).toContain("Of the 4 checks: 4 by step tests on made-up inputs.");
     expect(text).toContain("STEP-TESTED (that step alone, on made-up inputs, not on real records)");
@@ -324,7 +526,7 @@ describe("Gate B opens with what was confirmed (ORCHID-782)", () => {
     expect(nextStep(f, { ...play, verifiedReportHash: undefined }).command).toContain("gw reject");
     // A check that rests on something simulated Clay assumed doesn't switch the reason off.
     edit({ dir: playDir(f, ref) }, "verification.json", (v) => { Object.assign(v.verdicts[0], { status: "passed", confirmedBy: "records", assumptions: ["ASSUMED: x"] }); });
-    expect(gateBCoverage(f, play)).toMatchObject({ stepTestedIds: ["A2", "A3", "A4"], requiresAcceptance: true });
+    expect(gateBCoverage(f, play)).toMatchObject({ weak: { step_test: ["A2", "A3", "A4"] }, requiresAcceptance: true });
   }, 60_000);
 
   test("a report from an older Greenware is counted from its files, and what it doesn't say is never read as confirmed", async () => {
@@ -333,7 +535,7 @@ describe("Gate B opens with what was confirmed (ORCHID-782)", () => {
     edit(v, "verification.json", (r) => { for (const x of r.verdicts) for (const k of ["confirmedBy", "assumptions"]) delete x[k]; delete r.suppliersRead; });
     // A step test may cite a row somebody typed, as a webhook play's does; and nobody read simulated Clay's assumptions.
     expect(confirmedChecks(v.f, v.play)!.by).toMatchObject({ graph: ["A1"], step_test: ["A2", "A3"], records: [], unread: ["A4"] });
-    expect(gateBCoverage(v.f, v.play)).toMatchObject({ stepTestedIds: ["A2", "A3"], unreadIds: ["A4"], requiresAcceptance: true });
+    expect(gateBCoverage(v.f, v.play)).toMatchObject({ weak: { step_test: ["A2", "A3"], unread: ["A4"] }, requiresAcceptance: true });
     expect(gateReviewLines(v.f, { ...v.play, stage: "gate_b", status: "gate" }, "B").map((l) => l.text).join("\n")).toContain("An older Greenware didn't keep what this check rests on. To have it checked again before you publish, reject Gate B with --to verify");
     // On live Clay nothing is assumed, so its rows are records, and the line says nobody checked who supplied them.
     v.f.config.clay = "live";

@@ -3,6 +3,7 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
+import { confirmedOpening } from "../src/core/confirmed.ts";
 import { advance, resetForRetry, runCurrentStage } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
@@ -291,6 +292,63 @@ test("a dataset-backed function passes a graph check on the graph, and any other
   expect(errors).not.toContain("A2");
   writeFileSync(file(ref, "contract.json"), contract);
   expect((await runCurrentStage(t.f, ref, { runner: verify })).stage).toBe("gate_b");
+}, 60_000);
+
+test("a function's rows from a file nobody can vouch for aren't real records, and a failed run its report leaves out is said (ORCHID-782)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  expect((await runCurrentStage(t.f, ref, { runner })).stage).toBe("verify");
+  const call = (...args: string[]) => {
+    const r = clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin", stage: "verify", play: ref });
+    expect(r.stderr).toBe("");
+    return r.json as any;
+  };
+  const exec = ClayTwin.prototype.exec;
+  let failed = "";
+  ClayTwin.prototype.exec = function (this: ClayTwin, ...a: Parameters<ClayTwin["exec"]>) {
+    const r = exec.call(this, ...a);
+    const command = a[0].slice(0, 3).join(" ");
+    if (!r || r.exitCode || !(command === "workflows test-data list" || (command === "workflows runs get" && a[0].includes(failed)))) return r;
+    const json = JSON.parse(r.stdout);
+    if (command === "workflows test-data list") for (const row of json.data) row.origin = "csv";
+    else {
+      Object.assign(json, { status: "failed", error: "no owner" });
+      Object.assign(json.nodes[0], { status: "failed", errors: ["no owner"] });
+    }
+    return { ...r, stdout: JSON.stringify(json) };
+  } as typeof exec;
+  try {
+    const onRows: Runner = { name: "three rows", async runStage() {
+      const snap = json(ref, "snapshot.json");
+      call("workflows", "graph", "get", snap.workflowId, "--mode", "full");
+      const held = call("workflows", "test-data", "list", snap.workflowId).data as { id: string }[];
+      const rows = (held.length ? held : call("workflows", "test-data", "seed", snap.workflowId).data as { id: string }[]).slice(0, 3).map((r) => r.id);
+      const runs = (ids: string[]) => call("workflows", "test-data", "run", snap.workflowId, "--rows", ids.join(","));
+      failed = JSON.stringify(runs([rows[0]!])).match(/wfr_\w+/)![0];
+      runs(rows);
+      writeFileSync(file(ref, "verification.json"), JSON.stringify({ snapshotId: snap.snapshotId, realRecordsTested: 3, verdicts: [
+        { id: "A1", status: "passed", nodeId: snap.functionTarget.nodeIds[0], rowIds: rows, evidence: "three rows" },
+        { id: "A2", status: "passed", nodeId: snap.functionTarget.nodeIds[0], evidence: "graph read-back" },
+        { id: "A3", status: "unverified", evidence: "No holdout" },
+      ] }));
+      writeFileSync(file(ref, "verification.md"), "## Summary\nx\n## Assertions\nx\n## Real records tested\nx\n## Cost observed\nx\n## Fix list\nnone\n");
+      const contract = json(ref, "contract.json");
+      contract.assertions.find((a: { id: string }) => a.id === "A1").tool = "gw clay workflows runs entries";
+      writeFileSync(file(ref, "contract.json"), JSON.stringify(contract));
+      return { ok: true };
+    } };
+    const play = await runCurrentStage(t.f, ref, { runner: onRows });
+    expect(play.attempts.at(-1)!.errors).toEqual([]);
+    expect(play.stage).toBe("gate_b");
+    const report = json(ref, "verification.json");
+    expect(report).toMatchObject({ realRecordsTested: 0, csvRows: { rows: 3 }, stopped: { rows: 1, of: 3, kind: "other", error: "no owner" } });
+    expect(report.verdicts[0]).toMatchObject({ id: "A1", status: "passed", confirmedBy: "file" });
+    const [first, warning] = confirmedOpening(t.f, play);
+    expect(first).toContain("1 check passed on a file Greenware can't show is the client's own");
+    expect(warning).toContain("1 of the 3 test rows that were run failed there (no owner).");
+  } finally {
+    ClayTwin.prototype.exec = exec;
+  }
 }, 60_000);
 
 for (const [name, byHand, flags, nodeId, error] of [

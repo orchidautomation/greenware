@@ -170,7 +170,7 @@ export const PlayState = z.object({
    * The first step that failed on every real row and went back to Build for it, once for each plan (a hash of plan.md): the
    * step, its error, and Build's answer when it changed nothing. Gate B says so while plan, step and error are the same (ORCHID-782).
    */
-  firstStepSent: z.object({ plan: z.string(), step: z.string(), error: z.string().optional(), answer: z.string().optional() }).optional(),
+  firstStepSent: z.object({ plan: z.string(), step: z.string(), error: z.string().optional(), answer: z.string().optional() }).optional().catch(undefined),
   /** Keys of requirements.json that were blocked when Research finished: leaving blocked takes a person's ruling that names the key. */
   blockedAtResearch: z.array(z.string()).optional(),
   /**
@@ -805,8 +805,8 @@ export const Verification = z.object({
         evidence: z.string().min(1),
         nodeId: z.string().min(1).optional(),
         rowIds: z.array(z.string().min(1)).default([]),
-        /** Written by the engine: what a pass rests on. A report from before this was kept has none (confirmed.ts works it out). */
-        confirmedBy: z.enum(["records", "made_events", "graph"]).optional().catch(undefined),
+        /** Written by the engine: what a pass rests on; `file` and `copied` are rows nobody can show are the client's own (row-source.ts). A report from before this was kept has none (confirmed.ts works it out). */
+        confirmedBy: z.enum(["records", "made_events", "graph", "file", "copied"]).optional().catch(undefined),
         /** Written by the engine: what simulated Clay assumed in the steps this verdict's rows went through (`simulatorAssumption`). */
         assumptions: z.array(z.string()).optional().catch(undefined),
         /** Written by the engine: why it couldn't tell what the runs behind this verdict rest on, so it isn't counted as confirmed. */
@@ -825,8 +825,17 @@ export const Verification = z.object({
   /** Written by the engine: the ones of a person's own test-rows file, and the ones copied from an earlier run. */
   ownRows: z.number().int().positive().optional().catch(undefined),
   runRows: z.number().int().positive().optional().catch(undefined),
-  /** Written by the engine: the step where the most real rows failed. `first` when every one of them failed before any step finished, so none was tested. */
-  stopped: z.object({ step: z.string(), rows: z.number().int().positive(), of: z.number().int().positive(), first: z.boolean(), error: z.string().optional() }).optional().catch(undefined),
+  /**
+   * Written by the engine from every test run it has a receipt for on this draft, cited by Verify or not: the step where the
+   * most rows failed (empty when Clay named none), and `failed` when more failed elsewhere. `kind: other`: not real records.
+   * `others`: the other test rows, when real records failed. `first`: no row got past the first step, so none was tested.
+   */
+  stopped: z.object({
+    step: z.string(), rows: z.number().int().positive(), of: z.number().int().positive(), first: z.boolean(), error: z.string().optional(),
+    failed: z.number().int().positive().optional(), kind: z.literal("other").optional(), others: z.object({ rows: z.number().int().positive(), of: z.number().int().positive() }).optional(),
+  }).optional().catch(undefined),
+  /** Written by the engine: how many of those runs it couldn't read, or hadn't finished. */
+  runsUnread: z.number().int().positive().optional().catch(undefined),
   /** Written by the engine: it read who supplied each row it counted. Missing when an older gw counted them by Clay's label alone. */
   suppliersRead: z.literal(true).optional().catch(undefined),
 });

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Confirmed, confirmedChecks, confirmedCounts, confirmedLine, confirmedLines, type Proof } from "./confirmed.ts";
+import { type Confirmed, confirmedChecks, confirmedCounts, confirmedLines, confirmedOpening, type Proof, type Weak } from "./confirmed.ts";
 import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { acceptanceWhy, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, keptTables, keptTodos, keptWaiver, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
@@ -344,7 +344,8 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", st
   }
   const report = gateBReport(f, play, steps);
   // What was confirmed comes before everything else a person reads here (ORCHID-782).
-  const confirmed = confirmedLines(f, play).map((text, i): ReviewLine => ({ text, tone: i ? undefined : report.confirmed?.by.records.length ? "heading" : "warn" }));
+  const opening = confirmedOpening(f, play).length;
+  const confirmed = confirmedLines(f, play).map((text, i): ReviewLine => ({ text, tone: i ? (i < opening ? "warn" : undefined) : report.confirmed?.by.records.length ? "heading" : "warn" }));
   return [...plainLines([...confirmed, ...owedLines(f, play), target, ...cost]), ...gateBLines(report)];
 }
 
@@ -364,7 +365,7 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B", steps?
   }
   const r = gateBReport(f, play, steps);
   if (r.publishesSnapshotId) parts.push(`publishes snapshot ${r.publishesSnapshotId}`);
-  if (r.confirmed) parts.unshift(confirmedLine(r.confirmed).replace(/\.$/, ""));
+  if (r.confirmed) parts.unshift(confirmedOpening(f, play).join(" ").replace(/\.$/, ""));
   const open = r.assertions.filter((a) => a.status !== "passed" && a.status !== "step_tested").map((a) => a.id);
   if (open.length) parts.push(`not passed: ${open.join(", ")}`);
   if (r.audit) parts.push(`audit: ${r.audit.verdict === "pass" ? "pass" : "changes requested"}`);
@@ -468,7 +469,7 @@ export interface GateBReport {
   builtSteps: string[];
   /** Rulings made about earlier drafts, no longer shown as applying. */
   otherRulings: number;
-  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; unverifiedHoldouts: Array<{ id: string; evidence: string }>; stepTestedIds: string[]; unreadIds: string[]; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
+  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; unverifiedHoldouts: Array<{ id: string; evidence: string }>; weak: Weak; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
   /** Where the agent's prose (verification.md, audit.md) or contract.json disagrees with the engine's records. */
   mismatches: string[];
   /** Records that are missing or unreadable. */
@@ -489,9 +490,9 @@ const fileNamed = (name: string): string => {
 const MAX_FILE_NAME = 60;
 
 const csvRowsLine = ({ rows, files }: { rows: number; files: string[] }): string =>
-  `${rows} of the real records ${rows === 1 ? "is a row" : "are rows"} of ${files.length ? `${files.length === 1 ? "a CSV file" : `${files.length} CSV files`} that an agent named and uploaded (${files.slice(0, 3).map(fileNamed).join(", ")}${files.length > 3 ? `, and ${files.length - 3} more` : ""})` : "a CSV file that Greenware has no receipt for"}. Greenware can't show that it is a person's own list: check that you know ${rows === 1 ? "that row" : "those rows"}`;
+  `${rows} of the tested rows ${rows === 1 ? "is" : "are"} from ${files.length ? `${files.length === 1 ? "a CSV file" : `${files.length} CSV files`} that an agent named and uploaded (${files.slice(0, 3).map(fileNamed).join(", ")}${files.length > 3 ? `, and ${files.length - 3} more` : ""})` : "a CSV file that Greenware has no receipt for"}. Greenware can't show that it is a person's own list, so ${rows === 1 ? "it isn't counted as a real record: check that you know that row" : "they aren't counted as real records: check that you know those rows"}`;
 const ownRowsLine = (rows: number): string => `${rows} of the real records ${rows === 1 ? "is a row" : "are rows"} of your own ${TEST_ROWS_DIR}/ CSV file, as you saved it`;
-const runRowsLine = (rows: number): string => `${rows} of the real records ${rows === 1 ? "is a copy of an earlier run" : "are copies of earlier runs"}. Clay doesn't say what ${rows === 1 ? "that run was" : "those runs were"} started on, so ${rows === 1 ? "it" : "they"} may hold data somebody typed: check that you know ${rows === 1 ? "that row" : "those rows"}`;
+const runRowsLine = (rows: number): string => `${rows} of the tested rows ${rows === 1 ? "is a copy of an earlier run" : "are copies of earlier runs"}. Clay doesn't say what ${rows === 1 ? "that run was" : "those runs were"} started on, so ${rows === 1 ? "it" : "they"} may hold data somebody typed and ${rows === 1 ? "isn't counted as a real record" : "aren't counted as real records"}: check that you know ${rows === 1 ? "that row" : "those rows"}`;
 
 const STATUS_WORDS = /\b(passed|step[-_ ]tested|failed|unverified)\b/gi;
 
@@ -542,7 +543,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   if (verification.value && play && (play.deliverable === "workflow" || buildsFunction(play.deliverable))) {
     try {
       const c = gateBCoverage(f, ref);
-      coverage = { requiresAcceptance: c.requiresAcceptance, requiresFailedAcceptance: c.requiresFailedAcceptance, unverifiedIds: c.unverifiedIds, failedIds: c.failedIds, waivedHoldoutIds: c.waivedHoldoutIds, unverifiedHoldouts: c.unverifiedHoldouts, stepTestedIds: c.stepTestedIds, unreadIds: c.unreadIds, total: c.total, excusedHoldoutIds: c.excusedHoldoutIds, holdoutsDecision: c.holdoutsDecision ? holdoutsDecisionLine(c.holdoutsDecision) : null };
+      coverage = { requiresAcceptance: c.requiresAcceptance, requiresFailedAcceptance: c.requiresFailedAcceptance, unverifiedIds: c.unverifiedIds, failedIds: c.failedIds, waivedHoldoutIds: c.waivedHoldoutIds, unverifiedHoldouts: c.unverifiedHoldouts, weak: c.weak, total: c.total, excusedHoldoutIds: c.excusedHoldoutIds, holdoutsDecision: c.holdoutsDecision ? holdoutsDecisionLine(c.holdoutsDecision) : null };
     } catch {
       coverage = null;
     }
@@ -616,6 +617,8 @@ const MARK = { passed: "✓", step_tested: "◇", failed: "✗", unverified: "?"
 /** What a check that isn't on real records says next to its status. */
 const BY: Partial<Record<Proof, string>> = {
   assumed: " (rests on something simulated Clay assumed, so not counted as confirmed on real records)",
+  file: " (on rows of a file Greenware can't show is the client's own, not on real records)",
+  copied: " (on rows copied from earlier runs, which Greenware can't show are the client's own, not on real records)",
   made_events: " (on events Greenware made)",
   graph: " (by reading the workflow)",
   unread: " (what it rests on couldn't be read, so not counted as confirmed on real records)",
@@ -639,7 +642,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {
     lines.push({ text: `Verification (verification.json): ${r.confirmed ? confirmedCounts(r.confirmed) : `${r.counts.passed} passed, ${r.counts.failed} failed, ${r.counts.unverified} not confirmed`}${r.realRecordsTested !== null ? ` · ${r.realRecordsTested} real record${r.realRecordsTested === 1 ? "" : "s"} tested` : ""}`, tone: "heading" });
-    if (r.uncheckedRows) lines.push({ text: `  An older Greenware counted these real records by Clay's label alone. Nothing checked whether an agent typed or uploaded them. To have them checked before you publish: ${r.uncheckedRows.fix}`, tone: "warn" });
+    if (r.uncheckedRows) lines.push({ text: `  An older Greenware counted these real records by Clay's label alone. Nothing checked whether an agent typed or uploaded them. To have them checked before you publish (an older play may run Build again first): ${r.uncheckedRows.fix}`, tone: "warn" });
     if (r.csvRows) lines.push({ text: `  ${csvRowsLine(r.csvRows)}`, tone: "warn" });
     if (r.runRows) lines.push({ text: `  ${runRowsLine(r.runRows)}`, tone: "warn" });
     if (r.ownRows) lines.push({ text: `  ${ownRowsLine(r.ownRows)}` });
@@ -658,7 +661,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
       const on = a.by === "records" && a.rowIds.some((id) => r.madeEvents?.rowIds.includes(id)) ? " (some of its rows are events Greenware made)" : (a.by && BY[a.by]) || "";
       lines.push({ text: `  ${MARK[a.status]} ${a.id}${a.kind ? ` [${a.kind}]` : ""}${a.statement ? ` ${cut(a.statement, 100)}` : ""}: ${a.status.toUpperCase().replace("_", "-")}${on}${yours}${disposition}`, tone: a.by === "assumed" ? "warn" : TONE[a.status] });
       lines.push({ text: `      ${cut(a.evidence)}${a.rowIds.length ? ` [rows: ${a.rowIds.join(", ")}]` : ""}`, tone: "dim" });
-      if (a.by === "unread") lines.push({ text: `      ${cut(a.unread ?? "An older Greenware didn't keep what this check rests on", 300)}. To have it checked again before you publish, reject Gate B with --to verify`, tone: "warn" });
+      if (a.by === "unread") lines.push({ text: `      ${cut(a.unread ?? "An older Greenware didn't keep what this check rests on", 300)}. To have it checked again before you publish, reject Gate B with --to verify (an older play may run Build again first)`, tone: "warn" });
       for (const x of a.assumptions ?? []) lines.push({ text: `      simulated Clay assumed: ${cut(x, 300)}`, tone: "warn" });
       if (a.status === "failed" && a.fix) lines.push({ text: `      fix: ${cut(a.fix)}`, tone: "dim" });
     }

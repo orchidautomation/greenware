@@ -371,17 +371,17 @@ A write is held off when its route can't be taken in the tested draft: a rule on
 
 That goes for a run of the whole draft. A test of one step takes no route and may bring its own inputs, so nothing in the draft holds a write off there: a step that writes or sends outside Clay is never tested on its own, and one that writes to Audiences never on something invented. A finished run that the test reuses (`--source-run`) counts as invented when an agent typed its row or its inputs, or when Greenware has no record of what it ran on.
 
-Who added a row decides whether it is real, not the origin Clay shows for it. Rows of a CSV file are tested like any others, but an agent uploads the file, so Greenware can't show that the list is yours. It never sends those rows through a step that writes with nothing holding it off, and Gate B names the file:
+Who added a row decides whether it is real, not the origin Clay shows for it. Rows of a CSV file are tested like any others, but an agent uploads the file, so Greenware can't show that the list is yours. It never sends those rows through a step that writes with nothing holding it off, never counts them as real records, and asks for [your reason](#what-each-check-was-confirmed-by) before a check that rests on them is published. Gate B names the file:
 
 ```txt
-3 of the real records are rows of a CSV file that an agent named and uploaded ("leads.csv"). Greenware can't show that it is a person's own list: check that you know those rows
+3 of the tested rows are from a CSV file that an agent named and uploaded ("leads.csv"). Greenware can't show that it is a person's own list, so they aren't counted as real records: check that you know those rows
 ```
 
-The name in quotes is the agent's, not a statement of Greenware's. Rows of your own `test-rows/` file, and rows copied from an earlier run, each get a line of their own:
+The name in quotes is the agent's, not a statement of Greenware's. Rows copied from an earlier run are treated the same. Rows of your own `test-rows/` file, and rows you add with `gw test-data add`, do count as real records, because you are on record for them. Each gets a line of its own:
 
 ```txt
 2 of the real records are rows of your own test-rows/ CSV file, as you saved it
-1 of the real records is a copy of an earlier run. Clay doesn't say what that run was started on, so it may hold data somebody typed: check that you know that row
+1 of the tested rows is a copy of an earlier run. Clay doesn't say what that run was started on, so it may hold data somebody typed and isn't counted as a real record: check that you know that row
 ```
 
 To have such a write tested, add a few rows you know yourself: `gw test-data acme/lookalikes-csv add --rows '[{"inputs":{"domain":"northbeam.io"}}]'` ([more](/reference/troubleshooting#a-test-is-refused-made_event_write)).
@@ -389,7 +389,7 @@ To have such a write tested, add a few rows you know yourself: `gw test-data acm
 A play that an older `gw` had verified carries that version's count, which took Clay's label for each row. Gate B's first line ends with `an older Greenware counted those records without checking who supplied them`, and the review gives the command that has the rows checked:
 
 ```txt
-An older Greenware counted these real records by Clay's label alone. Nothing checked whether an agent typed or uploaded them. To have them checked before you publish: gw reject acme/lookalikes-01 --gate B --to verify --comment "Check who supplied the test rows"
+An older Greenware counted these real records by Clay's label alone. Nothing checked whether an agent typed or uploaded them. To have them checked before you publish (an older play may run Build again first): gw reject acme/lookalikes-01 --gate B --to verify --comment "Check who supplied the test rows"
 ```
 
 A row an agent types is held to the same rule on every play, because what it says may never have happened.
@@ -855,6 +855,8 @@ Gate B's first line says how many of the contract's checks were confirmed on rea
 | Words | What it means |
 | --- | --- |
 | on real records | enough of the client's real records went through the step the check names |
+| passed on a file Greenware can't show is the client's own | the rows came from a CSV file an agent uploaded, or one nobody can vouch for. They may be real, but nothing shows it |
+| passed on rows copied from earlier runs | Clay doesn't say what those runs were started on, so nothing shows the rows are the client's own |
 | on real records but resting on something simulated Clay assumed | the same, but simulated Clay had to assume something on the way, such as how a blank ID is treated. The assumption is printed under the check |
 | on events Greenware made | the check passed on a [signal event](#real-events-for-a-signal-trigger) Greenware made |
 | by step tests on made-up inputs | one code or conditional step was tested alone. It shows how that step decides, never that a record gets there |
@@ -862,19 +864,29 @@ Gate B's first line says how many of the contract's checks were confirmed on rea
 | by reading the workflow | the draft itself shows it, like the order of two steps |
 | not confirmed, failed | nothing showed it, or it didn't hold |
 
-When nothing was confirmed on real records, that is the first thing you read, then what stopped it and what publishing turns on:
+When a test row failed anywhere on this draft, the next line says so, on every one of those screens. Greenware reads every test run its own ledger names, so it counts a failed one whether or not Verify's report mentions it, and whether or not the same record passed later. A run it can't read is counted too:
+
+```txt
+3 of 3 checks were confirmed on real records.
+It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner). Greenware couldn't read 2
+test runs on this draft, so it can't say how they ended.
+```
+
+An error that looks like it holds a key or a password is neither saved nor shown.
+
+When nothing was confirmed on real records, that is the first thing you read, then what stopped it, what else was confirmed and what publishing turns on:
 
 ```txt
 Nothing was confirmed on real records: 0 of 10 checks, and no real record was tested.
-Of the 10 checks: 4 by step tests on made-up inputs, 2 by reading the workflow, 4 not confirmed.
 It stopped at "Find recent wins", the first step: all 3 real records that were run failed there (SOQL query
 can't be read near ":45 LIMIT 200"). Build was sent this error once and changed nothing: the query is right
 for Salesforce; simulated Clay can't read it.
+Of the 10 checks: 4 by step tests on made-up inputs, 2 by reading the workflow, 4 not confirmed.
 Publishing turns on its trigger (audience_scheduled on closed-won-45d (seg_1), every 1 week) and changes node
 "Live run?" rulesConditionalConfig.rules.0.condition.items.0.value: "off" → "live".
 ```
 
-A check that nothing confirmed, or only a step test, or something Greenware couldn't read, needs your reason to publish, whatever the check says and however many others were confirmed. One `--accept-unverified "<reason>"` covers all of them: Gate B lists them by name, and the approve command it prints already has the flag:
+A check that nothing confirmed, or only a step test, rows nobody can show are the client's own, or something Greenware couldn't read, needs your reason to publish, whatever the check says and however many others were confirmed. One `--accept-unverified "<reason>"` covers all of them: Gate B lists them by name, and the approve command it prints already has the flag:
 
 ```txt
 3/10 assertions unverified (A2, A6, A7); A9, A10 are confirmed only by step tests on made-up inputs: publishing needs --accept-unverified "<reason>"

@@ -16,7 +16,7 @@ import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
 import { planSuppressionHashes } from "./suppression.ts";
-import { type LedgerCall, readLedger } from "./ledger.ts";
+import { type LedgerCall, personRowIds, readLedger } from "./ledger.ts";
 import { canonical } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
@@ -27,7 +27,8 @@ import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, Rout
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { rowlessCheck, stepTestRefusal } from "./trigger-plan.ts";
-import { assumptionReader, draftTriggerTypes, type Earned, isCommand, recordRealRows, rowlessPassErrors, toldRows, verifyCalls } from "./verify-evidence.ts";
+import { SETTINGS_NODE } from "./open-settings.ts";
+import { assumptionReader, draftTriggerTypes, type Earned, isCommand, recordRealRows, restsOn, rowlessPassErrors, type RunRead, runsOnSnapshot, stopOf, type Supply, testRunsOf, toldRows, verifyCalls, whereStopped } from "./verify-evidence.ts";
 import { type RowSource, rowSources } from "./row-source.ts";
 import { runSearch } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
@@ -408,6 +409,9 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const byNode = new Map<string, Set<string>>();
   const runIds = new Set<string>();
   const realRows = new Set<string>();
+  /** Who supplied each row listed, for a pass that rests on it and for the runs that failed. */
+  const supplies = new Map<string, Supply>();
+  const theirs = personRowIds(f, play.client, refString(play), f.config.clay);
   const sourceOf = rowSources(f, play, wf);
   /** Of each real row that ran: its trigger, and who supplied it. */
   const counted = new Map<string, { source: RowSource; trigger: string }>();
@@ -416,6 +420,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
     const dataset = z.object({ data: z.array(z.looseObject({ id: z.string(), origin: z.string() })) }).safeParse(rows.json);
     if (rows.exitCode || !dataset.success) return ["Could not read the test rows' origins from Clay"];
     const sourceRows = new Map(dataset.data.data.flatMap((row) => (isRealOrigin(row.origin) && sourceOf(row) !== "typed" ? [[row.id, sourceOf(row)] as const] : [])));
+    for (const [id, source] of sourceRows) supplies.set(id, theirs.has(id) ? "real" : source === "csv" ? "file" : source === "run" ? "copied" : "real");
     for (const { rowId, runId, triggerId } of receipts) {
       const real = sourceRows.has(rowId);
       if (triggerId !== trigger || !validRuns.has(runId) || (!real && !rowless) || runIds.has(runId)) continue;
@@ -428,8 +433,8 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
         if (real) byNode.set(n.nodeId, (byNode.get(n.nodeId) ?? new Set<string>()).add(rowId));
       }
       runIds.add(runId);
-      if (real) realRows.add(rowId);
-      if (real) counted.set(rowId, { source: sourceRows.get(rowId)!, trigger });
+      if (supplies.get(rowId) === "real") realRows.add(rowId);
+      if (real && !theirs.has(rowId)) counted.set(rowId, { source: sourceRows.get(rowId)!, trigger });
     }
   }
   // A node test's run has no ledger receipt, so a routine tested only node by node is bound to the snapshot's completed runs.
@@ -471,9 +476,21 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const assumed = assumptionReader(f, play, wf, snap.draftNodes ?? {});
   for (const a of passed.filter((x) => !earned.has(x.id))) {
     const verdict = report.verdicts.find((v) => v.id === a.id)!;
-    earned.set(a.id, { status: "passed", confirmedBy: "records", ...assumed(receipts.filter((r) => runIds.has(r.runId) && verdict.rowIds.includes(r.rowId)).map((r) => r.runId), verdict.nodeId ? [verdict.nodeId] : []) });
+    const rested = verdict.rowIds.filter((id) => byNode.get(verdict.nodeId ?? "")?.has(id)).map((id) => supplies.get(id) ?? "other");
+    earned.set(a.id, { status: "passed", confirmedBy: restsOn(rested, f.config.minRealRowsPerAssertion), ...assumed(receipts.filter((r) => runIds.has(r.runId) && verdict.rowIds.includes(r.rowId)).map((r) => r.runId), verdict.nodeId ? [verdict.nodeId] : []) });
   }
-  recordRealRows(dir, realRows.size, toldRows(f, play, [...counted.values()]), { earned });
+  // Every test run on this draft that Greenware has a receipt for, the failed ones the report leaves out included.
+  const onDraft = runsOnSnapshot(f, play, wf, snap.snapshotId);
+  const { runs, unnamed } = testRunsOf(f, play, Date.parse(snap.takenAt));
+  const startedRuns = new Map([...runs.filter((x) => onDraft.has(x.runId) || x.at >= Date.parse(snap.takenAt)), ...receipts].map((x) => [x.runId, x.rowId]));
+  const ends: Parameters<typeof whereStopped>[0][number][] = [];
+  const setup = new Set(Object.entries(snap.draftNodes ?? {}).filter(([, n]) => n.nodeType === "merge" || n.name === SETTINGS_NODE).map(([id]) => id));
+  for (const [runId, rowId] of startedRuns) {
+    const read = clay(f, play, "verify", ["workflows", "runs", "get", runId, "--nodes"]);
+    const run = read.exitCode === 0 ? (read.json as RunRead | undefined) : undefined;
+    if (run?.runId === runId && ["completed", "failed"].includes(run.status ?? "")) ends.push({ rowId, supply: supplies.get(rowId) ?? "other", stop: stopOf(run, setup) });
+  }
+  recordRealRows(dir, realRows.size, toldRows(f, play, [...counted.values()]), { earned, stopped: whereStopped(ends, byNode.size), runsUnread: unnamed + startedRuns.size - ends.length });
   const artifactsHash = functionEvidenceHash(dir);
   if (!artifactsHash) return ["The function build or verification evidence disappeared during Verify"];
   writeSignedRecord(f, join(dir, "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, functionTarget: { ...target, tested: { runIds: tested, artifactsHash } } }));
