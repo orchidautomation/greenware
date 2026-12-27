@@ -1,12 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { detailLines, nextFor } from "../src/cli/decide.ts";
 import { boundTo, nextStep, renderNext, showFirst } from "../src/core/next.ts";
 import { reportHash } from "../src/core/verify-evidence.ts";
 import { createPlay, loadPlay, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import type { PlayState, StageId } from "../src/core/schemas.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { approvedAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory | null = null;
 afterEach(() => {
@@ -83,12 +84,15 @@ test("gates are the user's decision: review files, approve or reject; rulings go
   const unverified = play("gate_b", "gate", "Gate B");
   expect(nextStep(t!.f, unverified)).toMatchObject({ action: "reject_gate", command: `gw reject acme/${unverified.id} --gate B --to verify --comment "<why>"`, needsHuman: true });
   const b = play("gate_b", "gate", "Gate B");
-  writeFileSync(join(playDir(t!.f, b), "verification.json"), JSON.stringify({ snapshotId: "snap_1", realRecordsTested: 0, runs: [], verdicts: [{ id: "A1", status: "passed", confirmedBy: "records", evidence: "x" }] }));
-  writeFileSync(join(playDir(t!.f, b), "snapshot.json"), "{}");
+  const checks = ["A1", "A2", "A3"];
+  writeFileSync(join(playDir(t!.f, b), "contract.json"), JSON.stringify({ schema: "greenware.contract/v1", play: `acme/${b.id}`, assertions: checks.map((id) => ({ id, statement: "Customers go to their CSM", kind: "deterministic", evidence: "run", tool: "gw clay workflows test-data run", pathNode: "Rep task", status: "pending" })) }));
+  approvedAtGateA(t!.f, b);
+  writeFileSync(join(playDir(t!.f, b), "verification.json"), JSON.stringify({ snapshotId: "snap_1", realRecordsTested: 0, runs: [], verdicts: checks.map((id) => ({ id, status: "passed", confirmedBy: "records", evidence: "x" })) }));
+  writeSignedRecord(t!.f, join(playDir(t!.f, b), "snapshot.json"), "snapshot.json", { play: `acme/${b.id}`, workflowId: "wf_1", snapshotId: "snap_1", takenAt: "2026-12-03T00:00:00.000Z", estimatedCredits: null });
   const verified = savePlay(t!.f, { ...b, verifiedReportHash: reportHash(t!.f, b) });
   const nb = nextStep(t!.f, verified);
   expect(nb).toMatchObject({ action: "approve_gate", command: `gw approve acme/${b.id} --gate B --ack-no-standards`, needsHuman: true });
-  expect(nb.reason).toContain("Gate B is the user's decision (approving publishes snapshot ?)");
+  expect(nb.reason).toContain("Gate B is the user's decision (approving publishes snapshot snap_1)");
   expect(nb.reason).toContain("every assertion that isn't confirmed on real records");
 });
 
