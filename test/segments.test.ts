@@ -3,6 +3,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSyn
 import { dirname, join } from "node:path";
 import { ClayUnavailableError, clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
 import { loadResources } from "../src/clay/resources.ts";
+import { retirePlay } from "../src/core/actions.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { creditLines } from "../src/core/credits.ts";
 import { clientDir, loadClient } from "../src/core/factory.ts";
@@ -506,6 +507,29 @@ test("an audience that a create of this play isn't known to have made is named a
   refused(/there is no record that this play made it/);
   expect(creates()).toBe(0);
 });
+
+for (const [what, made, why] of [
+  ["made after this play's own create had ended", () => madeAt(-600), /it was created after this call had ended/],
+  ["without a creation date in Clay", () => writeFileSync(join(t.f.root, "made"), ""), /Clay doesn't say when it was created/],
+] as const) {
+  test(`a person's audience of the same name and filter, ${what}: approving again refuses it, and gw retire archives nothing and asks`, () => {
+    fake(lostCreate(5, "none"));
+    expect(checkSegmentCount(t.f, ref)).toEqual([]);
+    gate();
+    expect(() => saveSegment(t.f, ref)).toThrow(/creation failed.*no audience named .* yet/);
+    made();
+    expect(() => saveSegment(t.f, ref, undefined, 0)).toThrow(why);
+    savePlay(t.f, { ...loadPlay(t.f, ref), status: "stopped" });
+    for (const confirm of [false, true]) {
+      const said = retirePlay(t.f, ref, confirm).join("\n");
+      expect(said).toMatch(/Unconfirmed audience create named .*audseg_lost.*Nothing was done to it\./);
+      expect(said).not.toContain("Archive audience");
+    }
+    expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).not.toContain("audiences archive");
+    expect(loadResources(t.f, loadClient(t.f, "acme")).filter((r) => !r.pending)).toEqual([]);
+    expect(creates()).toBe(1);
+  });
+}
 
 test("once Clay confirmed the audience, only that id is this play's: a person's of the same name and filter is left alone", () => {
   fake(lostCreate(5, "exact").replace('"audiences get")', `"audiences get") if [[ "$3" == audseg_mine ]]; then echo '{"error":{"code":"not_found","message":"x"}}' >&2; exit 6; fi;`));
