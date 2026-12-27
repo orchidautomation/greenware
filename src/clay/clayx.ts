@@ -15,7 +15,7 @@ import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-o
 import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { currentApproval, isGateApproved } from "../core/gates.ts";
-import { acquireLease, clearingHint, holderName, hostName, identityFields, newRunId } from "../core/lease.ts";
+import { acquireLease, clearingHint, holderName, hostName, identityFields, newRunId, refreshHeld } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { draftFacts, type ReadJson } from "../core/draft-reach.ts";
 import { type HeldCall as HeldReceipt, heldCall, isHeldTest, typedInputNames } from "./held.ts";
@@ -484,6 +484,7 @@ function startRefusal(o: ClayCallOptions): { exitCode: number; stdout: string; s
 }
 
 function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args), stdin?: string): { exitCode: number; stdout: string; stderr: string } {
+  refreshHeld();
   if (o.mode === "twin") {
     const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
     const simulated = new ClayTwin(o.factory.root, {

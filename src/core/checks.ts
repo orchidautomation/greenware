@@ -40,6 +40,8 @@ import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished, revert
 import { clayPassing, type Passing } from "./passing.ts";
 import { CUT_OFF, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, NO_ACCESS, type Refused, reopenForDraft, settleSeenLive, UNCLEAR } from "./publish-refusal.ts";
 import { approvalDecision, HeldRequest, liveWaysOn, type MayLand, stillOut, WENT_LIVE } from "./live-version.ts";
+import { describeSibling } from "./live-workflows.ts";
+import { liveBesides } from "./overlap.ts";
 import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from "./credits.ts";
 import { keptSignals } from "./engine-signals.ts";
 import { type AtPublish, firstLiveCheck, liveNotes, neverOnAtPublish, neverOnReopen, offUnseen } from "./gate-steps.ts";
@@ -631,10 +633,10 @@ const FunctionSubmission = z.object({ review: z.string(), approvedAt: z.string()
  * retry. `unclear`: Clay's reasons, when they don't show whether the draft is at fault; a person decides. `waits`: the
  * refusal, while an earlier publish may still put the draft live; the next Publish goes on from it. `final`: running
  * Publish again would not continue this, whatever failed, so the play never tries again by itself (wait-out.ts). `passing`:
- * what the publish itself failed on, when that passes with time, whatever Clay answered since. `askAgain`: another step
- * stays off than Gate B's approval shows, so the person is asked again, and this is what they are told.
+ * what the publish itself failed on, when that passes with time, whatever Clay answered since. `backToGateB`: Gate
+ * B's approval doesn't cover what would go live now, so the person is asked again, and `error` is what they are told.
  */
-type PublishResult = { ok: true; versionNumber: number | null; notes?: PlayState["liveNotes"] } | { ok: false; error: string; draft?: DraftRefusal; unclear?: string[]; waits?: NonNullable<PlayState["refusalWaits"]>; final?: true; passing?: Passing | null; askAgain?: string };
+type PublishResult = { ok: true; versionNumber: number | null; notes?: PlayState["liveNotes"] } | { ok: false; error: string; draft?: DraftRefusal; unclear?: string[]; waits?: NonNullable<PlayState["refusalWaits"]>; backToGateB?: true; final?: true; passing?: Passing | null };
 
 /**
  * Clay's own validation of the play's draft: what it finds wrong, [] when it passes. Throws ClayUnavailableError when
@@ -815,9 +817,9 @@ function stillLive(approval: Approval | null): string {
   return `
 ## Still live; unpublish in Clay
 
-These published workflows share this play's name or trigger and were still live when ${approval?.by ?? "a person"} approved Gate B (\`--ack-live\`). Greenware has no unpublish command and this play did not touch them: until a person unpublishes them in Clay, they keep running next to this one (double credits, duplicate CRM writes). \`gw clay workflows get <id>\` shows \`publishedSnapshotId: null\` once one is unpublished.
+These published workflows share this play's name, trigger or source audience and were still live when ${approval?.by ?? "a person"} approved Gate B (\`--ack-live\`). Greenware has no unpublish command and this play did not touch them: until a person unpublishes them in Clay, they keep running next to this one (double credits, duplicate CRM writes). \`gw clay workflows get <id>\` shows \`publishedSnapshotId: null\` once one is unpublished.
 
-${kept.map((x) => `- ${x.id} "${x.name}" (same ${x.reasons.join(" and ")}): still live; unpublish in Clay`).join("\n")}\n`;
+${kept.map((x) => `- ${describeSibling(x)}: still live; unpublish in Clay`).join("\n")}\n`;
 }
 
 
@@ -996,8 +998,11 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
     if (live) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. ${live}. Then gw retry ${refString(play)} takes the play back to Gate B` };
     const why = edits.length ? revertGoLive(f, play, snap, approval!.artifactHash, edits) : null;
     if (why) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. golive.md's edits are still in the draft, and putting the tested values back failed: ${why}. gw retry ${refString(play)} tries again, and then takes the play back to Gate B` };
-    return { ok: false, error: unseen, askAgain: unseen };
+    return { ok: false, backToGateB: true, error: `Publish came back and published nothing, because your approval doesn't cover this: ${unseen}` };
   }
+  // Last of all, so it is as new as it can be: a play approved beside this one may have gone live since.
+  const beside = liveBesides(f, play, snap.workflowId, approval);
+  if (beside) return { ok: false, ...beside, ...(journal ? { error: `${beside.error}. Its go-live edits are already in the draft, so unpublish it in Clay and gw retry ${refString(play)}, or gw reopen ${refString(play)} --gate B to decide again`, backToGateB: undefined } : {}) };
   // Exactly the tested draft: no drift, and its latest snapshot is the one Gate B approved.
   const tested = (): string | null => {
     const drift = draftDrift(f, play, "publish", snap);

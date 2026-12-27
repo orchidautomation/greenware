@@ -947,7 +947,7 @@ export const Approval = z.object({
   /** Gate A: the person-owned to-dos Build needs that were still pending when the person approved, each named in --ack-todo. Gate B: the ones they published without. Not a claim they're done. */
   acknowledgedTodos: z.array(z.string()).optional(),
   /** Other published workflows of the client that stayed live when this was approved at Gate B. */
-  acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger"])) })).optional(),
+  acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger", "audience", "unreadable"])) })).optional(),
   /** Gate B: the person explicitly acknowledged publishing a workflow with zero applied client standards (--ack-no-standards, ORCHID-439). */
   acknowledgedNoStandards: z.boolean().optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),
@@ -966,6 +966,12 @@ export const Approval = z.object({
   fieldBudgetWaiver: z.object({ limit: z.number().int(), newFields: z.array(z.string()), playFields: z.array(z.string()), token: z.string() }).optional(),
   /** The new fields that duplicate mapped client fields, which a person allowed at Gate A (ORCHID-286). */
   fieldMapWaiver: z.object({ token: z.string(), fields: z.array(z.object({ field: z.string(), concept: z.string(), reason: z.string() })) }).optional(),
+  /** An approval: sha256 of each part the gate showed besides the files in artifactHash (shown.ts). Only one that still matches is finished after a kill. */
+  shown: z.record(z.string(), z.string()).optional(),
+  /** A rejection or a reopening: the rest of what was typed with it, to suggest the same command again after a kill. */
+  sentBack: z.object({ to: z.string().optional(), rows: z.array(z.string()).optional(), approve: z.boolean().optional(), asIs: z.boolean().optional() }).optional(),
+  /** An approval that was never applied and no longer counts. `by`, `comment` and the reasons stay the person's own. */
+  voided: z.object({ at: z.string(), why: z.string() }).optional(),
   mac: z.string().optional(),
 });
 export type Approval = z.infer<typeof Approval>;

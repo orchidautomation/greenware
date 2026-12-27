@@ -12,6 +12,7 @@ import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { newPlanCommand } from "./made-guard.ts";
 import { reportHash } from "./verify-evidence.ts";
+import { pickUpStep } from "./pick-up.ts";
 import { gateReviewFiles } from "./review.ts";
 import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
 import { unconfirmedGate } from "./journal.ts";
@@ -197,6 +198,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       review: existing(f, play, ["contract.json"]),
     };
   }
+
+  // A kill between a decision's record and the play's move left it half-way (pick-up.ts).
+  const pick = pickUpStep(f, play, run);
+  if (pick) return pick;
 
   // A golive.md planned as notes (before v0.15.0) stops the play before any stage runs; only a new plan fixes it.
   if ((play.status === "blocked" || play.status === "manual") && goLiveNeedsReplan(f, play)) {
@@ -536,6 +541,15 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           reason: `the draft no longer matches what was reviewed (${cut(msg, 200)}); a retry repeats the same failure, so the user reopens Gate B: Build restores or re-records it, Verify and Audit run again, and they approve again`,
           review: existing(f, play, GATE_B_FILES),
         };
+      }
+      // The Gate B approval is gone (a stop of a play v0.20.1 left half-way ended it): a retry finds it ended again.
+      if (play.status === "blocked" && play.stage === "publish" && loadApproval(f, play, "B")?.decision === "rejected") {
+        return { action: "reopen", command: `gw reopen ${ref} --gate B --comment "<what to re-check>"`, needsHuman: true, reason: "no Gate B approval stands for this play, so nothing publishes and a retry stops here again: the user reopens Gate B, and Build, Verify and Audit lead back to it", review: existing(f, play, GATE_B_FILES) };
+      }
+      // Another machine's publish lock (overlap.ts): the person needs the whole path to delete it.
+      const lock = play.status === "blocked" && play.stage === "publish" ? /has been publishing since .*, delete (\S+\.lock), then gw retry/.exec(msg)?.[1] : undefined;
+      if (lock) {
+        return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `another machine was publishing for ${play.client} and stopped answering: once the user knows it no longer runs, they delete ${lock}, then retry publishes`, alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }] };
       }
       const unconfirmed = play.status === "blocked" && play.stage === "publish" ? unconfirmedGate(msg) : null;
       if (unconfirmed) {
