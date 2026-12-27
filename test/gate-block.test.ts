@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type BlockLine, blockLines, buildGateBlock, type GateAFacts, type GateBFacts, type GateBlock, type GateFacts, inShort, type SectionId } from "../src/core/gate-block.ts";
+import { type BlockLine, blockLines, buildGateBlock, gateWarnings, type GateAFacts, type GateBFacts, type GateBlock, type GateFacts, inShort, type SectionId } from "../src/core/gate-block.ts";
 import { goLiveChange } from "../src/core/golive-changes.ts";
 import { parseGoLive } from "../src/core/golive.ts";
 import { gateLines, gateRows } from "../src/cli/gate-view.ts";
@@ -308,4 +308,32 @@ test("beside a prompt: the verdict or the job, and where the marked lines stand"
   expect(inShort(block("sends.B"))).toMatchObject({ says: "All 4 checks passed. 3 real records tested" });
   expect(inShort(block("sends.B")).warnings).toMatch(/^\d+ lines marked !: not built, what goes live, could go wrong/);
   expect(inShort(block("small.A", (f) => { const a = f as GateAFacts; a.counts = []; a.groups.risks = []; (a.list as { risks: string[] }).risks = []; })).warnings).toBeNull();
+});
+
+test("both gates name the client's other plays that overlap or weren't compared, marked; the one that shares nobody is only in the details", () => {
+  const others = [
+    { text: "acme's other plays, unfinished or live, and whether they could reach the same people:", tone: "heading" as const },
+    { text: "  acme/east (live: wf_1): same source audience aud_1; 3 records in both source audiences", tone: "warn" as const },
+    { text: "  acme/west (Plan, ready): 0 records in both source audiences", tone: "dim" as const },
+  ];
+  for (const name of ["small.A", "small.B"]) {
+    const block = buildGateBlock({ ...saved(name).facts, others } as GateFacts);
+    const [risks, all] = [block.sections.find((s) => s.id === "risks")!, block.details.find((s) => s.id === "others")!];
+    expect(risks.lines.slice(-2)).toEqual([{ text: others[0]!.text, severity: "info" }, { text: others[1]!.text.trim(), severity: "warn", indent: 1 }]);
+    expect(all.lines.map((l) => l.text)).toEqual(others.slice(1).map((l) => l.text.trim()));
+    expect(gateWarnings(block).at(-1)).toBe(`${others[0]!.text.replace(/:$/, "")}: ${others[1]!.text.trim()}`);
+  }
+});
+
+test("what moved since the plan stands first of what could go wrong at both gates, whole, and an agent hears it", () => {
+  const moved = [
+    { text: `A client decision is newer than the plan: contacts.do_not_contact is new: "${"northwind.example, ".repeat(30)}"`, tone: "warn" as const },
+    { text: "The plan's audience aud_1: 5,003 records now, 3 at Gate A (plan expected ~40)", tone: "warn" as const },
+  ];
+  for (const name of ["small.A", "small.B"]) {
+    const block = buildGateBlock({ ...saved(name).facts, moved } as GateFacts);
+    const said = moved.map((l) => l.text.trim());
+    expect(block.sections.find((s) => s.id === "risks")!.lines.slice(0, 2)).toEqual(said.map((text) => ({ text, severity: "warn" })));
+    expect(gateWarnings(block)).toEqual(expect.arrayContaining(said));
+  }
 });

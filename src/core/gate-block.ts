@@ -13,6 +13,7 @@ import { holdoutsCoveredByDecision, openDecisions, ownNumbers, pendingRulings, t
 import { type GoLiveView, goLiveLines, loadGoLive, RUN_MODE } from "./golive.ts";
 import { type GoLiveChange, goLiveChange } from "./golive-changes.ts";
 import { profileDeparture } from "./icp.ts";
+import { overlapLines } from "./overlap.ts";
 import { type OwedTodo, owedLines, owedTodos } from "./owed.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { NAMES_NO_RISK, planRisks } from "./plan-risks.ts";
@@ -57,7 +58,7 @@ export interface BlockLine {
 
 export type SectionId =
   | "first" | "does" | "acts" | "who" | "cost" | "risks" | "answer" | "verdict" | "unbuilt"
-  | "creates" | "signals" | "steps" | "answers" | "done" | "declarations" | "assumptions" | "counts" | "rulings" | "checks" | "live" | "graph" | "said" | "golive" | "words" | "record";
+  | "creates" | "signals" | "steps" | "answers" | "done" | "declarations" | "assumptions" | "counts" | "rulings" | "checks" | "live" | "graph" | "said" | "golive" | "words" | "record" | "others";
 
 export interface GateSection {
   id: SectionId;
@@ -122,6 +123,10 @@ export interface GateAFacts {
   where: { simulated: boolean; workspace: string | null; name?: string; confirmed: boolean };
   /** That part of the record of what was spent can't be read. */
   ledger?: string[];
+  /** The client's other plays that are unfinished or live, and what each has in common with this one (overlap.ts). */
+  others?: ReviewLine[];
+  /** What moved under the play since its plan or its last gate, one line each with its own tone: first of what could go wrong. */
+  moved?: ReviewLine[];
   idea: string;
   reading: Reading | null;
   workflow: boolean;
@@ -297,6 +302,14 @@ function answersAtA(x: GateAFacts): BlockLine[] {
   return [...lines, ...says];
 }
 
+/** The other plays that share people with this one, or can't be compared with it. The whole list is in the details. */
+function otherPlays(x: { others?: ReviewLine[] }): BlockLine[] {
+  const over = (x.others ?? []).filter((l) => l.tone === "warn");
+  const head = x.others?.find((l) => l.tone === "heading");
+  return over.length ? [...(head ? [line(head.text)] : []), ...over.map((l) => line(l.text.trim(), "warn", head ? 1 : 0))] : [];
+}
+const allOthers = (x: { others?: ReviewLine[] }): GateSection[] => section("others", "The client's other plays, unfinished or live", (x.others ?? []).filter((l) => l.tone !== "heading").map((l) => line(l.text.trim(), l.tone === "dim" ? "dim" : "info")));
+
 const unreadLedger = (x: { ledger?: string[] }): BlockLine[] => (x.ledger ?? []).map((l) => line(l, "bad"));
 
 function blockA(x: GateAFacts): GateBlock {
@@ -330,7 +343,7 @@ function blockA(x: GateAFacts): GateBlock {
         ...taken(g.reps),
       ]),
       ...section("cost", "COST", costAtA(x.cost, costAtLive(x.goLive.changes, "not yet"))),
-      ...section("risks", "COULD GO WRONG", loudFirst([
+      ...section("risks", "COULD GO WRONG", [...taken(x.moved ?? []), ...loudFirst([
         ...clashes(x.decisions, steps),
         ...(list?.risksSaid === "none" ? [line(NAMES_NO_RISK)] : named ? [] : g.risks.map((r) => line(r, "warn"))),
         ...flagged.flatMap((a) => taken(a, -1)).map((l) => ({ ...l, text: l.text.trim().replace(/^(Q\d+) you: /, "Check what became of your answer to $1: ") })),
@@ -340,11 +353,12 @@ function blockA(x: GateAFacts): GateBlock {
         ...open.flatMap(needsDone),
         ...taken(g.creates.rows.filter((l) => l.tone === "warn")),
         ...(g.notOnboarded ? [line(g.notOnboarded, "warn")] : []),
-      ])),
+      ]), ...otherPlays(x)]),
       ...section("answer", "YOUR ANSWER", answersAtA(x)),
     ],
     details: [
       ...section("steps", "The plan's steps that act, or that Greenware can't judge, in full", steps.map((s) => line(`${s.n}. ${s.whole}`))),
+      ...allOthers(x),
       ...section("creates", "What approving creates", taken(g.creates.creates)),
       ...section("signals", "Signals", [...taken(g.creates.signals), ...taken(g.signalEvents)]),
       ...section("counts", "Every count read in Clay", x.counts.map((c) => line(cutLine(c)))),
@@ -366,6 +380,8 @@ export interface GateBFacts {
   ref: string;
   where: GateAFacts["where"] | null;
   ledger?: string[];
+  others?: ReviewLine[];
+  moved?: ReviewLine[];
   /** What it does, in Decompose's words. */
   job?: string | null;
   isFunction?: boolean;
@@ -563,7 +579,7 @@ function blockB(x: GateBFacts): GateBlock {
       ...section("verdict", "VERDICT", verdict(x)),
       ...section("unbuilt", "PLANNED, BUT NOT BUILT", unbuilt(r, dropped)),
       ...section("acts", "WHEN YOU APPROVE, THIS GOES LIVE", live ? actsAtB(x) : []),
-      ...section("risks", "COULD GO WRONG", risksAtB(x, questioned)),
+      ...section("risks", "COULD GO WRONG", [...taken(x.moved ?? []), ...risksAtB(x, questioned), ...otherPlays(x)]),
       ...section("cost", "COST", x.cost ? [line(/^not /.test(x.cost.measured) ? x.cost.measured.replace(/^n/, "N") : `A run ${x.goLive.changes.some((c) => c.volume) ? "cost, at the tested setting," : "costs"} ${x.cost.measured}`), ...(x.cost.estimate ? [line(`Clay's estimate, which no test checked: ${x.cost.estimate}`)] : []), ...costAtLive(x.goLive.changes, x.measured), line(`Tests used ${x.cost.spent}`), ...(x.cost.others ? [line(`Not counted: ${x.cost.others}`)] : []), ...x.overCap.map((s) => line(`Over a cost limit a person set: ${s}`, "warn")), ...x.cost.signals.map((s) => line(s, "warn"))] : []),
       ...section("answer", "YOUR ANSWER", answersAtB(r, x.owed.some((l) => /approve with --ack-todo/.test(l.text)), x.siblings ?? [])),
     ],
@@ -577,6 +593,7 @@ function blockB(x: GateBFacts): GateBlock {
         ...(r.goLive ? taken(goLiveLines(r.goLive).map((text) => ({ text }))) : []),
         ...(r.draftSteps?.steps ?? []).filter((s) => s.audiences).map((s) => line(stepLine(r.draftSteps!, s))),
       ]),
+      ...allOthers(x),
       ...section("signals", "Signals, approved at Gate A", x.signals.map((s) => line(s))),
       ...section("graph", "The plan's steps against the draft's", r.planGraph ? [
         line(differences.length ? `${plural(differences.length, "recorded difference")} Build made on purpose${dropped.length ? `; the ${plural(dropped.length, "step")} it left out stand above` : ""}` : "the draft builds the approved graph"),
@@ -653,16 +670,18 @@ function partOf(dir: string, file: string, heading: string, title: string): { ti
 }
 
 /** What the review a screen prints was opened with (reviewGate): Gate A's list and Gate B's steps, read once with its hash. */
-export interface Opened { list?: GateAList | null; steps?: DraftSteps }
+/** `others`: false leaves out the client's other plays, which change without this one. */
+export interface Opened { list?: GateAList | null; steps?: DraftSteps; others?: boolean }
 
 export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?: Opened | null): GateFacts {
   const dir = playDir(f, play);
   const ref = refString(play);
+  const others = opened?.others === false ? [] : overlapLines(f, play);
   if (gate === "B") {
     const plan = readPlanSends(f, play);
     const estimated = creditEstimate(f, play);
     return {
-      gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play.client), job: currentReading(f, play)?.job ?? null, isFunction: buildsFunction(play.deliverable), report: gateBReport(f, play, opened?.steps), goLive: goLiveOf(dir), measured: measuredCredits(f, play), planned: plan?.outside ?? [],
+      gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play.client), others, job: currentReading(f, play)?.job ?? null, isFunction: buildsFunction(play.deliverable), report: gateBReport(f, play, opened?.steps), goLive: goLiveOf(dir), measured: measuredCredits(f, play), planned: plan?.outside ?? [],
       cost: { measured: measuredLine(f, play), spent: spentLine(f, play), others: othersLine(f, play), signals: signalPrices(f, play, "B"), estimate: estimated && estimated.source === "draft" ? creditsShort(estimated) : null },
       siblings: play.deliverable === "workflow" ? recordedLiveSiblings(f, play) : [],
       overCap: costCapWarnings(f, play),
@@ -697,7 +716,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     // gateACreates says that prereqs.json can't be read
   }
   return {
-    gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play.client), idea: play.idea, reading: currentReading(f, play), workflow: play.deliverable === "workflow", runs: runsOf(play),
+    gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play.client), others, idea: play.idea, reading: currentReading(f, play), workflow: play.deliverable === "workflow", runs: runsOf(play),
     sends: readPlanSends(f, play), counts: play.deliverable === "workflow" ? loadCutCounts(dir) : [],
     cost: estimate ? { ...estimate, ...base } : { perRun: null, ...base },
     goLive: goLiveOf(dir), words: [...partOf(dir, "spec.md", "Goal", "The goal, as spec.md writes it"), ...partOf(dir, "plan.md", "Cost estimate", "The planner's notes on cost (plan.md)")],
@@ -760,7 +779,8 @@ export function inShort(b: GateBlock): { says: string; costs: string[]; does: st
 }
 
 /** Every line of a gate, details included, without marks: for a reader that looks for a fact. */
-export const gateReviewLines = (f: Factory, play: PlayState, gate: "A" | "B", opened?: Opened | null): ReviewLine[] => blockLines(gateBlock(f, play, gate, opened));
+export const gateReviewLines = (f: Factory, play: PlayState, gate: "A" | "B", opened?: Opened | null, { others = true } = {}): ReviewLine[] =>
+  blockLines(gateBlock(f, play, gate, others ? opened : { ...opened, others }));
 
 /** Gate B's lines from a report alone. */
 export const gateBLines = (report: GateBReport): ReviewLine[] =>
