@@ -26,6 +26,7 @@ import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswer
 import { z } from "zod";
 import { BuildRecord, BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
+import { planListErrors } from "./saved-lists.ts";
 import { planListsMissing, refreshListCode } from "./suppression.ts";
 import { audienceResolutionInputs, markedPlanErrors, validateStage } from "./validate.ts";
 import { lostRecipes } from "./audience-recipes.ts";
@@ -938,8 +939,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
 }
 
 /**
- * A plan whose `## Audiences` table describes data (planDescribesData) applies factory suppression lists. One
- * the client hasn't saved is for a person to supply, not for the planner to retry: the play waits, naming each `gw client suppression` command, and
+ * A list the plan applies and the client hasn't saved is for a person to supply, not for the planner to retry: the play waits, naming each `gw client suppression` command, and
  * goes on to Gate A once they all exist (no re-plan). Null when nothing is missing.
  */
 function awaitSuppressionLists(f: Factory, play: PlayState): PlayState | null {
@@ -1801,7 +1801,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       if (!existsSync(join(ctx.dir, "requirements.json"))) errors = ["requirements.json is missing: Plan may update it, never delete it"];
       else errors = keysLeftBlockedWithoutRuling(f, play).map((k) => `requirements.json: ${k} was blocked after Research and isn't now, but no ruling of the person names it. Only the person rules on a blocked requirement: keep it blocked, with your recommendation`);
     }
-    if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...decisionErrors(ctx.dir, play.deliverable), ...riskErrors(ctx.dir), ...testCaseErrors(ctx.dir), ...repsPlanErrors(f, play)];
+    if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...decisionErrors(ctx.dir, play.deliverable), ...riskErrors(ctx.dir), ...testCaseErrors(ctx.dir), ...repsPlanErrors(f, play), ...planListErrors(f, play)];
     if (!errors.length && play.stage === "spec" && buildsFunction(play.deliverable)) errors = decisionErrors(ctx.dir, play.deliverable);
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = untrueReasons(f, play);
     // Beside whatever else is wrong, so one more attempt can settle all of it. Sent back once, while an attempt is left: a

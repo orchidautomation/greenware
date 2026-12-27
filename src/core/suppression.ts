@@ -4,11 +4,11 @@ import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts"
 import { nowIso, sha256, writeAtomic } from "./fsutil.ts";
 import { fingerprintOf, isKeyed } from "./integrity.ts";
 import { type PlayRef, playDir } from "./play.ts";
-import { planDescribesData, planSuppressionLists } from "./validate.ts";
+import { planSuppressionLists } from "./validate.ts";
 
 /**
- * Suppression lists (`gw client suppression`): who a play must never reach, kept in the factory as a
- * normalized CSV, for workspaces whose plan has no Audiences to hold a suppression segment. Build turns each
+ * Suppression lists (`gw client suppression`): who a play must not reach, kept in the factory as a normalized CSV. A
+ * workflow that reaches people applies each saved list, with or without Audiences (saved-lists.ts). Build turns each
  * list into a `[GREENWARE] suppress: <name>` code node, generated here, so the list reaches Clay through a
  * workflow primitive and nobody builds a table by hand. Lists are client data: the factory's .gitignore
  * keeps them out of git.
@@ -149,30 +149,67 @@ export function readSuppressionCsv(name: string, file: string, opts: { column?: 
 
 /** The reasons a list step gives for whoever it doesn't clear. Fixed words: they say nothing about the person. */
 export const ON_THE_LIST = "on the list";
-export const noValue = (kind: SuppressionKind) => `no ${kind}`;
-export const unreadable = (kind: SuppressionKind) => `not one readable ${kind}`;
+/** What a list step looks up, as its reasons say it: a list of companies also finds the company of a work email. */
+const LOOKED_UP: Record<SuppressionKind, string> = { domain: "domain or work email", email: "email" };
+export const noValue = (kind: SuppressionKind) => `no ${LOOKED_UP[kind]}`;
+export const unreadable = (kind: SuppressionKind) => `not one readable ${LOOKED_UP[kind]}`;
+
+/** The inputs a list step looks somebody up by, its own kind first. A list of companies takes either, and looks up both when it is given both. */
+export const LIST_INPUTS: Readonly<Record<SuppressionKind, readonly string[]>> = { domain: ["domain", "email"], email: ["email"] };
+
+/** Mail providers anybody has an address at: such an address says nothing of the company somebody works for. */
+export const FREE_MAIL: readonly string[] = ["126.com", "163.com", "aol.com", "fastmail.com", "free.fr", "gmail.com", "gmx.com", "gmx.de", "gmx.net", "googlemail.com", "hey.com", "hotmail.co.uk", "hotmail.com", "hotmail.fr", "icloud.com", "laposte.net", "libero.it", "live.com", "mac.com", "mail.com", "mail.ru", "me.com", "msn.com", "orange.fr", "outlook.com", "pm.me", "proton.me", "protonmail.com", "qq.com", "t-online.de", "web.de", "yahoo.co.in", "yahoo.co.jp", "yahoo.co.uk", "yahoo.com", "yahoo.de", "yahoo.fr", "yandex.com", "yandex.ru", "ymail.com", "zoho.com"];
+
+/** Python that reads one input as gw does (readValue): its value, or why there is none. */
+const reader = (name: string, reads: SuppressionKind, list: SuppressionKind): string[] => [
+  `def ${name}(value):`,
+  "    if value is None or not str(value).strip():",
+  `        return "", "${noValue(list)}"`,
+  `    v = value.strip().lower() if isinstance(value, str) else ""`,
+  ...READS[reads].map(([p, keep]) => `    v = re.sub(r"${p}", ${keep ? 'r"\\1"' : '""'}, v)`),
+  `    if not re.fullmatch(r"${SHAPE[reads]}", v):`,
+  `        return "", "${unreadable(list)}"`,
+  `    return v, ""`,
+  "",
+];
 
 /** Everything of a list step's code after its entries. */
 const handler = (kind: SuppressionKind): string =>
-  [
-    "",
-    "import re",
-    "",
-    "def _read(value):",
-    "    if value is None or not str(value).strip():",
-    `        return "", "${noValue(kind)}"`,
-    `    v = value.strip().lower() if isinstance(value, str) else ""`,
-    ...READS[kind].map(([p, keep]) => `    v = re.sub(r"${p}", ${keep ? 'r"\\1"' : '""'}, v)`),
-    `    if not re.fullmatch(r"${SHAPE[kind]}", v):`,
-    `        return "", "${unreadable(kind)}"`,
-    `    return v, ""`,
-    "",
-    "def handler(context):",
-    `    key, why = _read(context.get_input("${kind}"))`,
-    "    listed = key in SUPPRESSED",
-    `    return {"clear": bool(key) and not listed, "suppressed": listed, "reason": "${ON_THE_LIST}" if listed else why, "key": key}`,
-    "",
-  ].join("\n");
+  (kind === "email"
+    ? [
+        "",
+        "import re",
+        "",
+        ...reader("_read", "email", kind),
+        "def handler(context):",
+        `    key, why = _read(context.get_input("email"))`,
+        "    listed = key in SUPPRESSED",
+        `    return {"clear": bool(key) and not listed, "suppressed": listed, "reason": "${ON_THE_LIST}" if listed else why, "key": key}`,
+        "",
+      ]
+    : [
+        "",
+        "import re",
+        "",
+        `FREE_MAIL = frozenset(${JSON.stringify(FREE_MAIL)})`,
+        "",
+        ...reader("_domain", "domain", kind),
+        ...reader("_email", "email", kind),
+        "def handler(context):",
+        `    own, why = _domain(context.get_input("domain"))`,
+        `    mail, bad = _email(context.get_input("email"))`,
+        `    work = mail.split("@")[-1]`,
+        "    on = [x for x in (own, work) if x in SUPPRESSED]",
+        "    if on:",
+        `        return {"clear": False, "suppressed": True, "reason": "${ON_THE_LIST}", "key": on[0]}`,
+        "    # Anything it was given and couldn't read may be the one on the list.",
+        `    if "${unreadable(kind)}" in (why, bad):`,
+        `        return {"clear": False, "suppressed": False, "reason": "${unreadable(kind)}", "key": ""}`,
+        `    key = own or ("" if work in FREE_MAIL else work)`,
+        `    return {"clear": bool(key), "suppressed": False, "reason": "" if key else "${noValue(kind)}", "key": key}`,
+        "",
+      ]
+  ).join("\n");
 /** The same as gw wrote it up to v0.20: it answers only `suppressed`, and somebody it couldn't look up isn't on the list. */
 const olderHandler = (kind: SuppressionKind): string =>
   [
@@ -189,9 +226,11 @@ const olderHandler = (kind: SuppressionKind): string =>
   ].join("\n");
 
 /**
- * The `[GREENWARE] suppress: <name>` code node's handler: set membership, no network, well inside the 1 s limit. Input
- * `domain` (or `email`). `clear` is true only for somebody it looked up and didn't find: a missing, blank or unreadable
- * value is neither `clear` nor `suppressed`, and `reason` says which. `key` is the value it looked up.
+ * The `[GREENWARE] suppress: <name>` code node's handler: set membership, no network, well inside the 1 s limit. A list
+ * of emails takes the input `email`. A list of companies takes `domain`, `email` or both: it finds the company's own
+ * domain and the one of a work email, and a personal address says nothing of a company. `clear` is true only for somebody
+ * it looked up and didn't find: nothing to look up, or anything it was given and can't read, is neither `clear` nor
+ * `suppressed`, and `reason` says which. `key` is the value it looked up.
  */
 export function suppressionCode(list: SuppressionList): string {
   return [
@@ -259,29 +298,40 @@ export function saveSuppressionList(f: Factory, clientId: string, list: Suppress
   return { csv, code };
 }
 
+/** What saving a list does, for whoever is asked to confirm it: only what gw enforces. */
+export const SAVED_LIST_DOES = "From now on gw refuses a workflow plan that reaches people without a step that checks this list first, unless a person decides at Gate A that it doesn't apply. Gate B says what the built step does. A segment or search is never checked against it, and a function only when its spec names it. Plays already planned or live change only when you have them changed.";
+
+/** What a saved list holds, by the heading saveSuppressionList writes. */
+export const savedKind = (f: Factory, clientId: string, name: string): SuppressionKind =>
+  readFileSync(join(clientDir(f, clientId), "suppression", `${name}.csv`), "utf8").startsWith("email") ? "email" : "domain";
+
 /** The client's saved suppression lists, by name. */
 export function suppressionLists(f: Factory, clientId: string): string[] {
   const dir = join(clientDir(f, clientId), "suppression");
   return existsSync(dir) ? readdirSync(dir).filter((x) => x.endsWith(".csv")).map((x) => x.slice(0, -4)).sort() : [];
 }
 
-/**
- * Suppression lists the client's standards name (`suppression: <name>` or `suppression/<name>`) that no one has
- * saved yet. Plans without Audiences can only apply saved lists, so Clarify asks for them up front instead of Plan
- * stopping on them later. Empty when the client's plan has Audiences (a saved audience holds them there).
- */
-export function unsavedStandardsLists(f: Factory, clientId: string, clientFolder = clientDir(f, clientId)): string[] {
+/** Suppression lists the client's standards name (`suppression: <name>` or `suppression/<name>`) that no one has saved yet, and whether its Clay plan has Audiences, which may hold them instead. */
+export function standardsLists(f: Factory, clientId: string, clientFolder = clientDir(f, clientId)): { named: string[]; audiences: boolean } {
   let audiences = true;
   try {
     audiences = (JSON.parse(readFileSync(join(clientFolder, "workspace.json"), "utf8")) as { audiencesAvailable?: unknown }).audiencesAvailable !== false;
   } catch {
     /* no workspace facts yet */
   }
-  if (audiences) return [];
   const file = join(clientFolder, "standards.md");
-  if (!existsSync(file)) return [];
+  if (!existsSync(file)) return { named: [], audiences };
   const saved = new Set(suppressionLists(f, clientId));
-  return namedLists(readFileSync(file, "utf8")).filter((n) => !saved.has(n));
+  return { named: namedLists(readFileSync(file, "utf8")).filter((n) => !saved.has(n)), audiences };
+}
+
+/**
+ * The ones nobody can stand in for: a plan without Audiences can only apply saved lists, so Clarify asks for them up
+ * front instead of Plan stopping on them later. Empty when the client's plan has Audiences.
+ */
+export function unsavedStandardsLists(f: Factory, clientId: string, clientFolder = clientDir(f, clientId)): string[] {
+  const { named, audiences } = standardsLists(f, clientId, clientFolder);
+  return audiences ? [] : named;
 }
 
 /** The list a step's name says it holds, in the only form a list's name has: "Reseller Partners" is `reseller-partners`. */
@@ -299,14 +349,11 @@ export function namedLists(text: string, step = false): string[] {
   return [...named].filter((n) => NAME.test(n)).sort();
 }
 
-/**
- * The suppression lists a play's plan applies (`needed`) and the ones the client hasn't saved (`missing`), in the
- * plan's order. Only a plan whose `## Audiences` table describes data applies factory lists; any other has none.
- */
+/** The suppression lists a play's plan applies (`needed`) and the ones the client hasn't saved (`missing`), in the plan's order. */
 export function planListsMissing(f: Factory, play: PlayRef): { needed: string[]; missing: string[] } {
   const dir = playDir(f, play);
   const plan = join(dir, "plan.md");
-  if (!existsSync(plan) || !planDescribesData(dir)) return { needed: [], missing: [] };
+  if (!existsSync(plan)) return { needed: [], missing: [] };
   const saved = join(clientDir(f, play.client), "suppression");
   const needed = planSuppressionLists(readFileSync(plan, "utf8"));
   return { needed, missing: needed.filter((n) => !existsSync(join(saved, `${n}.csv`))) };
@@ -341,7 +388,7 @@ export function suppressionListSince(f: Factory, clientId: string, name: string)
 export function planSuppressionHashes(f: Factory, play: PlayRef, recorded?: Record<string, string>): Record<string, string> {
   const dir = playDir(f, play);
   const plan = join(dir, "plan.md");
-  if (!existsSync(plan) || !planDescribesData(dir)) return {};
+  if (!existsSync(plan)) return {};
   const names = planSuppressionLists(readFileSync(plan, "utf8")).sort();
   const out: Record<string, string> = {};
   for (const name of names) out[name] = suppressionListHash(f, play.client, name, recorded && (recorded[name] ?? "")) ?? "missing";

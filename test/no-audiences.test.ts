@@ -407,24 +407,24 @@ test("ORCHID-249: validateStage(build) fails when a planned suppression list nod
   expect(validateStage("build", dir, t.f.config)).toContainEqual(expect.stringContaining('[GREENWARE] suppress: customers'));
 });
 
-test("ORCHID-249: postBuildChecks refuses altered suppression code and Gate A flags unused saved suppression lists", async () => {
+test("ORCHID-249: postBuildChecks refuses altered suppression code and Gate A asks about a saved list the plan leaves out", async () => {
   t = tempFactory();
   process.env.GW_SCENARIO = "no-audiences";
   await refreshWorkspace(t.f, "acme");
   writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\n");
   writeFileSync(join(t.f.root, "open-opps.csv"), "domain\nprospect.io\n");
   saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
-  saveSuppressionList(t.f, "acme", readSuppressionCsv("open-opps", join(t.f.root, "open-opps.csv")));
   const runner = new ScriptedRunner("no-audiences");
   const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "sup-check" });
   await advance(t.f, ref, { runner });
   acceptAllDefaults(t.f, ref);
   let play = await advance(t.f, ref, { runner });
   expect(play.stage).toBe("gate_a");
-  // Gate A warns about saved suppression list `open-opps` not used by plan.md.
+  // Saved after Plan, so plan.md has no step for it: Gate A asks about it by name.
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("open-opps", join(t.f.root, "open-opps.csv")));
   const reviewA = gateReviewLines(t.f, play, "A").map((l) => l.text).join("\n");
   expect(reviewA).toContain("open-opps");
-  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts", withoutLists: ["open-opps"] });
   play = await advance(t.f, ref, { runner });
   expect(play.stage).toBe("gate_b");
   // Reject Gate B back to Build, alter the suppression node's code in Clay, and verify postBuildChecks refuses it.

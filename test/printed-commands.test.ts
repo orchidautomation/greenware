@@ -11,6 +11,7 @@ import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/co
 import { gateHash } from "../src/core/gates.ts";
 import { acceptAllDefaults, loadQuestions, questionsPrint } from "../src/core/questions.ts";
 import { loadSetup } from "../src/core/setup.ts";
+import { saveSuppressionList } from "../src/core/suppression.ts";
 import { canVouch, type TypedFlag } from "../src/core/typed-flags.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -106,7 +107,8 @@ test("the approval a refusal prints keeps every flag gw approve takes, one added
   expect(paste(`gw reopen ${REF} --gate A --comment "Cap the list at 10 companies" --no-run`).code).toBe(0);
   await advance(t.f, ref, { runner });
   expect(where(ref)).toBe("gate_a gate");
-  check("A", "--reuse-waive-gold --no-run", (typed) => typed.map((x): TypedFlag => (x[0] === "reuse-waive-gold" ? ["waive-gold", "The twin has no holdout data"] : x)));
+  saveSuppressionList(t.f, "acme", { name: "dnc", kind: "domain", values: ["listed.example"], skipped: 0, source: "dnc.csv" });
+  check("A", "--reuse-waive-gold --no-run --without-list dnc", (typed) => typed.map((x): TypedFlag => (x[0] === "reuse-waive-gold" ? ["waive-gold", "The twin has no holdout data"] : x)));
   expect([...seen].sort()).toEqual(flagNames(SPECS.approve!).sort());
 });
 
@@ -196,7 +198,9 @@ test("a rejection or reopening gw prints in place of the refused one keeps its f
   const same: TypedFlag[] = [["gate", "A"], ["no-run"], ["not-a-secret"]];
   expect(flagsOf(between(beside, /To pre-approve the limit alone: /, ". To send"))).toEqual(sorted([...same, ["approve"], ["comment", limit]]));
   expect(flagsOf(between(beside, /To send everything back and review the replan yourself: /, ". To keep"))).toEqual(sorted([...same, ["comment", `${limit}; only US`]]));
-  expect(paste(`gw approve ${REF} --gate A --no-run`).code).toBe(0);
+  saveSuppressionList(t.f, "acme", { name: "dnc", kind: "domain", values: ["listed.example"], skipped: 0, source: "dnc.csv" });
+  vague("reject", "A", "--no-run --without-list dnc");
+  expect(paste(`gw approve ${REF} --gate A --no-run --without-list dnc`).code).toBe(0);
   await advance(t.f, ref, { runner });
   // A draft that no longer matches is named by a deeper check, and its command holds back too.
   const [cut] = Object.values(loadSetup(t.f, ref)!.audiences);

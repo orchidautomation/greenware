@@ -16,7 +16,7 @@ import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "./play.ts";
 import { clientDir } from "./factory.ts";
-import { planDescribesData, planSuppressionLists } from "./validate.ts";
+import { planSuppressionLists } from "./validate.ts";
 import { onRepList, repsGraphErrors } from "./play-reps.ts";
 import { draftSends, planned } from "./send-to.ts";
 import { draftFacts } from "./draft-reach.ts";
@@ -263,7 +263,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     const reasons = deltaReasons(differences, build.planDeltas);
     planDiff = { source: plan.source, differences: differences.map((d) => differenceLine(d, reasons.get(`${d.kind}:${d.key}`))) };
     // ORCHID-249: every planned factory suppression list must sit in the built workflow with its generated code verbatim and wired downstream.
-    if (planDescribesData(dir) && existsSync(join(dir, "plan.md"))) {
+    if (existsSync(join(dir, "plan.md"))) {
       const lists = planSuppressionLists(readFileSync(join(dir, "plan.md"), "utf8"));
       if (lists.length) {
         // Node and edge reads go through builtGraph, the one parser of Clay's graph shapes; only `code` comes from the raw node.

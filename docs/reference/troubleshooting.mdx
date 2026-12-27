@@ -1250,13 +1250,25 @@ A Gate B approval whose recipes couldn't be recorded (for example, Clay didn't a
 
 ### A play waits at Plan: "needs 1 suppression list"
 
-On a workspace without Audiences, the planner named a suppression list the client hasn't saved. Save it and the play moves on by itself:
+The planner named a suppression list the client hasn't saved. Save it and the play moves on by itself:
 
 ```bash
 gw client suppression acme customers --csv customers.csv
 ```
 
 The save prints which plays still need which lists, so with several plays waiting you can save them one after another. An older note told you to approve with `--ack-todo suppression.save`: that to-do is done once its lists are saved, so `gw approve` now refuses the flag as "isn't a pending to-do". Drop it.
+
+### "has no step for the saved opt-out list" or "can run without" a list step (Plan)
+
+The client saved an opt-out list, and the plan has a step that contacts somebody, hands a record over or writes outside Clay without checking that list first. The message names the list, the steps, and the node to add (`[GREENWARE] suppress: <name>`). `no rule acts on what … finds` means the list step is there and nothing stops the people on it. Plan gets one retry with the message and normally puts it right.
+
+If it stops twice, retry with what to change: `gw retry <client>/<play>`. If the list shouldn't apply to this play, let Plan put the step in, then decide it yourself at Gate A: [When a saved list doesn't apply to a play](/guides/running-plays#when-a-saved-list-doesnt-apply-to-a-play).
+
+### "this plan has no step for the saved opt-out list" (Gate A)
+
+You saved an opt-out list after this play was planned, so its plan has no step for it. Have it planned with the list (the message has the `gw reject` command), or approve with `--without-list <name>` when the list doesn't apply to this play.
+
+`--without-list` is refused when the plan does have a step for the list, since the workflow would apply it anyway: send the plan back with `gw reject … --without-list <name>` instead. It is refused for a list nobody saved, and for a segment, search, function or routine.
 
 ### `budget_exhausted` (exit 79)
 
@@ -2805,7 +2817,7 @@ A step only people an opt-out list stops get to isn't asked for, since ordinary 
 
 ### "this may do nothing for anybody" or "No test row got to the step of the opt-out list" (Gate B)
 
-No test row got past the opt-out list. Read the counts in the line above it. `no email` or `no domain` on every row means that the list step takes its address from a field the rows don't have: reject with the step that has it. When every row is on the list, the test rows are people who opted out: reject to Verify with rows that aren't. When no row got to the step, an earlier step ended every run.
+No test row got past the opt-out list. Read the counts in the line above it. `no email` or `no domain or work email` on every row means that the list step takes its address from a field the rows don't have, or, for a list of companies, that the rows have only personal addresses: reject with the step that has a company domain or a work email. When every row is on the list, the test rows are people who opted out: reject to Verify with rows that aren't. When no row got to the step, an earlier step ended every run.
 
 ### "which doesn't give that, so it clears nobody" (Build), "an opt-out list step, reads … no earlier node gives that" (Plan)
 

@@ -50,9 +50,10 @@ import { decidedSincePlan, sincePlanLines } from "./decided.ts";
 import { audienceText, heldAudienceLines, planAudiencesSinceGateA } from "./plan-audiences.ts";
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
-import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists, section } from "./validate.ts";
+import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, section } from "./validate.ts";
 import { keptRepsLine, leftSinceBuild, nothingHandedOff, repsChangedLine, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
 import { namedLines } from "./live-workflows.ts";
+import { savedListLines } from "./saved-lists.ts";
 import { sendLines } from "./send-to.ts";
 import { listTestText, nobodyCleared } from "./list-tests.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
@@ -353,20 +354,6 @@ function audienceReview(f: Factory, play: PlayState, prereqs: NonNullable<Return
   return lines;
 }
 
-/** Saved suppression lists the client has on disk that this no-Audiences plan didn't include (ORCHID-249). */
-function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
-  if (play.deliverable !== "workflow") return [];
-  const dir = playDir(f, play);
-  const plan = join(dir, "plan.md");
-  if (!existsSync(plan) || !planDescribesData(dir)) return [];
-  const saved = suppressionLists(f, play.client);
-  if (!saved.length) return [];
-  const used = planSuppressionLists(readFileSync(plan, "utf8"));
-  const unused = saved.filter((n) => !used.includes(n));
-  if (!unused.length) return [];
-  return [{ text: `Saved suppression list${unused.length === 1 ? "" : "s"} not used by this plan: ${unused.join(", ")}${used.length ? ` (plan uses: ${used.join(", ")})` : ""}. Reject to Plan if this play should exclude them.`, tone: "warn" }];
-}
-
 /**
  * Which opt-out lists a play applies: by its spec at Gate A, and by what its steps hold and do at Gate B. Always said of a
  * function or routine; of a workflow, whose plan has them, at Gate B when it holds any. "Applies" is for a draft with no
@@ -398,7 +385,7 @@ function optOutListLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLi
   }));
   const applied = lists.filter((x) => !loose.has(x));
   const others = saved.filter((x) => !lists.includes(x));
-  const note = lists.length ? (others.length ? ` (also saved: ${others.join(", ")})` : "") : ` (${saved.length ? `saved: ${saved.join(", ")}` : "none saved"})`;
+  const note = lists.length ? (others.length && fn ? ` (saved, and not applied here: ${others.join(", ")})` : "") : ` (${saved.length ? `saved, and not applied here: ${saved.join(", ")}` : "none saved"})`;
   const missing = lists.filter((x) => !saved.includes(x)).map((x) => `"${x}" isn't saved yet: gw client suppression ${play.client} ${x} --csv <file>`);
   const start = `Opt-out lists this ${fn ? "function" : "workflow"}`;
   const more = [...missing, ...hidden];
@@ -498,7 +485,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
     const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
     const queries = queryLines(f, play);
     const profile = profileLine(f, play);
-    return plainLines([...ledger, ...late, ...lead, ...replannedLines(play), ...named("A"), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...optOutListLines(f, play, "A"), ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...queries.answered, ...(profile ? [{ text: profile.text, tone: profile.warn ? ("warn" as const) : undefined }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
+    return plainLines([...ledger, ...late, ...lead, ...replannedLines(play), ...named("A"), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...optOutListLines(f, play, "A"), ...savedListLines(f, play, "A"), ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...queries.answered, ...(profile ? [{ text: profile.text, tone: profile.warn ? ("warn" as const) : undefined }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
   }
   const report = gateBReport(f, play, opened?.steps);
   const trusts = trustsListLine(f, play);
@@ -511,7 +498,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
   const listed = listedAfterGateA(f, play);
   const replan: ReviewLine[] = listed ? [{ text: `Can't be published as planned: the plan compares with a list. To plan it again: ${listed.command}`, tone: "bad" }] : [];
   const gotLine: ReviewLine[] = got ? [{ text: got.text, ...(got.tone ? { tone: got.tone } : {}) }] : [];
-  return [...plainLines([...ledger, ...confirmed, ...(got?.tone === "bad" ? gotLine : []), ...late, ...replan, ...(got?.tone === "bad" ? [] : gotLine), ...owedLines(f, play), ...laterLines(f, play), ...named("B"), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...optOutListLines(f, play, "B"), ...sendLines(f, play, "B"), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
+  return [...plainLines([...ledger, ...confirmed, ...(got?.tone === "bad" ? gotLine : []), ...late, ...replan, ...(got?.tone === "bad" ? [] : gotLine), ...owedLines(f, play), ...laterLines(f, play), ...named("B"), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...optOutListLines(f, play, "B"), ...savedListLines(f, play, "B"), ...sendLines(f, play, "B"), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
 }
 
 /** That the client's rep list changed after this play was built, and which files stay out of git because they name a rep, for Gate B and wherever a published play is shown. */

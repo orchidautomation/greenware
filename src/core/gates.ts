@@ -56,7 +56,8 @@ import { changedDecisions, changedParts, mostAtGate, numbersAtGate, shownAtGate,
 import { decidedChanges, decidedKeys, decidedNow, decidedSinceLines, decidedSincePlan, howToCount } from "./decided.ts";
 import { numbersAtGateB } from "./plan-audiences.ts";
 import { CUT_COUNTS, type CutCount, cutLine, emptyCuts, expectsNone, loadCutCounts, missingAudiences, previewCuts, utc } from "./cuts.ts";
-import { planSuppressionHashes, suppressionListDrift } from "./suppression.ts";
+import { planLists } from "./saved-lists.ts";
+import { planSuppressionHashes, suppressionListDrift, suppressionLists } from "./suppression.ts";
 import { readSnapshot, snapshotMismatch, snapshotOf } from "./snapshot.ts";
 import { refuseSecrets, type Vouched, shownBack } from "./secrets.ts";
 import { flagWords, goOnWords, keptFlags, type TypedFlag } from "./typed-flags.ts";
@@ -537,6 +538,8 @@ export interface GateDecision {
   ackTodos?: string[];
   /** Gate A workflow approval only: saved audiences the person lets this approval change to the reviewed filter. */
   updateAudiences?: string[];
+  /** Gate A of a workflow, approved or rejected: saved opt-out lists the person says don't apply to this play. */
+  withoutLists?: string[];
   /**
    * `--as-is`: approve exactly what the gate shows; the words that aren't a yes or a ruling go on record and change
    * nothing. The only way free text sits on an approval, and only ever the person's own say. A list, from the popup and
@@ -853,7 +856,7 @@ function approveCommand(state: PlayState, gate: "A" | "B", d: ApprovalFlags, wor
     // A reason taken again with --reuse-waive-gold is written out.
     "waive-gold": text(d.waiveGold), "reuse-waive-gold": [], "accept-unverified": text(d.acceptUnverified), "accept-failed": text(d.acceptFailed),
     "ack-no-standards": d.ackNoStandards ? [""] : [], ...Object.fromEntries(Object.entries({
-      "ack-live": d.ackLive, "ack-todo": d.ackTodos, "allow-table": d.allowTables, "update-audience": d.updateAudiences,
+      "ack-live": d.ackLive, "ack-todo": d.ackTodos, "allow-table": d.allowTables, "update-audience": d.updateAudiences, "without-list": d.withoutLists,
       "waive-field-budget": d.waiveFieldBudget ? [d.waiveFieldBudget] : [], "waive-field-map": d.waiveFieldMap ? [d.waiveFieldMap] : [], expect: d.expectedArtifactHash ? [d.expectedArtifactHash] : [],
     }).map(([flag, values]) => [flag, (values ?? []).map((v) => (/^[\w.:/-]+$/.test(v) ? v : quoteArg(oneLine(v))))])),
   };
@@ -871,10 +874,13 @@ function sayWhatIsWrong(command: "reject" | "reopen", ref: PlayRef, gate: "A" | 
   return `gw ${command} ${refString(ref)} --gate ${gate}${flagWords(keptFlags(typed.filter(([flag]) => !["gate", "comment"].includes(flag)), comment))} ${comment}`;
 }
 
+/** The lists a rejection of Gate A leaves out, as typed. */
+const leavingOut = (lists: readonly string[] | undefined) => flagWords((lists ?? []).map((x) => ["without-list", x] as const));
+
 /** The same `gw reject` or `gw reopen` of Gate A, with these words: for a refusal that needs one thing more. The board and the popup type no flags, so what they chose is written out. */
-function sameAgain(command: "reject" | "reopen", ref: PlayRef, d: { vouched?: Vouched; asIs?: boolean | string[] }, words: string, chose: { to?: string; approve?: boolean }): string {
+function sameAgain(command: "reject" | "reopen", ref: PlayRef, d: { vouched?: Vouched; asIs?: boolean | string[]; withoutLists?: string[] }, words: string, chose: { to?: string; approve?: boolean }): string {
   const typed: TypedFlag[] = [...(chose.to ? [["to", chose.to] as const] : []), ...(chose.approve ? [["approve"] as const] : []), ...(d.asIs === true ? [["as-is"] as const] : [])];
-  return `gw ${command} ${refString(ref)} --gate A${flagWords(typed)}${goOnWords(d.vouched?.typed, words)} --comment ${words}`;
+  return `gw ${command} ${refString(ref)} --gate A${flagWords(typed)}${command === "reject" ? leavingOut(d.withoutLists) : ""}${goOnWords(d.vouched?.typed, words)} --comment ${words}`;
 }
 
 /** What a person typed, for a one-line message or command: its lines, clean, joined so the command reads them apart again. */
@@ -887,7 +893,7 @@ function rejectCommand(f: Factory, state: PlayState, gate: "A" | "B", comment: s
   const who = changesWho(comment);
   // Gate B can go back as far as Plan; before Gate A, who the play targets is settled by Research.
   const to = state.deliverable !== "workflow" || asksToWait(comment) ? "" : gate === "A" ? ` --to ${who ? "research" : "plan"}` : who ? " --to plan" : "";
-  return `gw reject ${refString(state)} --gate ${gate}${to}${goOnWords(d.vouched?.typed, words)}${gate === "A" ? again.expect : ""} --comment ${words}`;
+  return `gw reject ${refString(state)} --gate ${gate}${to}${gate === "A" ? leavingOut(d.withoutLists) : ""}${goOnWords(d.vouched?.typed, words)}${gate === "A" ? again.expect : ""} --comment ${words}`;
 }
 /** What is asked now, after a printed command whose answers are left to write again (wordsAgain). */
 const asksBeside = (f: Factory, state: PlayState, words: string): string => {
@@ -2238,7 +2244,28 @@ function refuseDamaged(f: Factory, play: PlayState, gate: "A" | "B"): void {
 /** Puts a signed decision in the play's history, once: gw may have been stopped between recording it and saying so. */
 export function tellDecision(f: Factory, ref: PlayRef, a: Approval, said: { ledger?: string[]; asIs?: boolean; to?: string; rows?: string[] } = {}): void {
   if (readEvents(f, ref).some((e) => e.type === "gate.decided" && e.ts >= a.at && e.data.gate === a.gate && e.data.decision === a.decision)) return;
-  appendEvent(f, ref, "gate.decided", { gate: a.gate, decision: a.decision, comment: a.comment, ...said, waiveGold: a.waiveGold, acceptedByYes: a.acceptedByYes, holdoutsDecision: a.holdoutsDecision, acceptUnverified: a.acceptUnverified, acceptFailed: a.acceptFailed, acknowledgedLive: a.acknowledgedLive?.map((x) => x.id), uncheckedCalls: a.uncheckedCalls?.map((x) => x.id), acknowledgedNoStandards: a.acknowledgedNoStandards, acknowledgedTodos: a.acknowledgedTodos }, a.gate === "A" ? "gate_a" : "gate_b");
+  appendEvent(f, ref, "gate.decided", { gate: a.gate, decision: a.decision, comment: a.comment, ...said, waiveGold: a.waiveGold, acceptedByYes: a.acceptedByYes, holdoutsDecision: a.holdoutsDecision, acceptUnverified: a.acceptUnverified, acceptFailed: a.acceptFailed, acknowledgedLive: a.acknowledgedLive?.map((x) => x.id), uncheckedCalls: a.uncheckedCalls?.map((x) => x.id), acknowledgedNoStandards: a.acknowledgedNoStandards, acknowledgedTodos: a.acknowledgedTodos, withoutLists: a.withoutLists }, a.gate === "A" ? "gate_a" : "gate_b");
+}
+
+/** `--without-list` names lists the client saved, and approves only a plan that has no step for them: a planned step is taken out by a new plan. */
+function refuseWithoutLists(f: Factory, state: PlayState, d: GateDecision): void {
+  const flag = "--without-list";
+  if (d.gate !== "A" || state.deliverable !== "workflow" || d.approveReplan) throw new FactoryError(`${flag} says which saved opt-out lists don't apply to a workflow. It goes with approving or rejecting its plan at Gate A, never with --approve on a rejection.`);
+  const saved = suppressionLists(f, state.client);
+  const unknown = d.withoutLists!.filter((x) => !saved.includes(x));
+  if (unknown.length) throw new FactoryError(`${flag} names ${unknown.map((x) => JSON.stringify(x)).join(", ")}, and ${state.client} has no saved opt-out list by that name (${saved.length ? `saved: ${saved.join(", ")}` : "none saved"}).`);
+  if (d.decision === "rejected") return;
+  const { planned } = planLists(f, state);
+  const has = d.withoutLists!.filter((x) => planned.includes(x));
+  if (has.length) throw new FactoryError(`This plan applies ${has.join(", ")}, so approving it can't leave ${has.length === 1 ? "that list" : "those lists"} out, and nothing was approved. To have it planned without ${has.length === 1 ? "it" : "them"}: gw reject ${refString(state)} --gate A${has.map((x) => ` ${flag} ${x}`).join("")}${goOnWords(d.vouched?.typed)} --comment "plan it without the opt-out list${has.length === 1 ? "" : "s"} ${has.join(", ")}"`);
+}
+
+/** The lists a person decided don't apply to this play, once `a` is recorded. Approving a plan that applies one after all takes that decision back. */
+function decidedLists(f: Factory, state: PlayState, a: Approval): PlayState["withoutLists"] {
+  const all = { ...state.withoutLists, ...Object.fromEntries((a.withoutLists ?? []).map((x) => [x, { by: a.by, at: a.at }])) };
+  const planned = a.gate === "A" && a.decision === "approved" && state.deliverable === "workflow" ? planLists(f, state).planned : [];
+  const left = Object.entries(all).filter(([x]) => !planned.includes(x));
+  return left.length ? Object.fromEntries(left) : undefined;
 }
 
 /** The same for an approval that ended before it was applied: that it was given, then why it no longer counts. */
@@ -2354,6 +2381,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (d.gate !== "A" || d.decision !== "approved" || state.deliverable !== "workflow") throw new FactoryError("--update-audience applies only to approving a workflow at Gate A.");
     if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF) throw new FactoryError("--update-audience changes a saved audience in the client's Clay: it requires a person at the terminal, outside a play stage.");
   }
+  if (d.withoutLists?.length) refuseWithoutLists(f, state, d);
   if (d.asIs === true && d.decision === "rejected" && !d.approveReplan) throw new FactoryError("--as-is approves what the gate shows, so it goes with gw approve, or with --approve on a rejection. A rejection takes your words as they are.");
   // What the person typed is read before anything below reads Clay, which records counts: a refusal writes nothing.
   if (d.decision === "rejected") {
@@ -2657,8 +2685,10 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     // One being finished keeps what the person was shown, never what is there now.
     staysOff: d.recorded ? d.recorded.staysOff : d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow" ? (draftSteps(f, state).off ?? []).map(({ id, name, why }) => ({ id, name, why })) : undefined,
     acknowledgedTodos: acknowledgedTodos?.length ? acknowledgedTodos : undefined,
+    withoutLists: d.withoutLists?.length ? [...new Set(d.withoutLists)] : undefined,
     ...(d.decision === "approved" ? { shown: d.recorded ? d.recorded.shown : shownNow() } : { sentBack: { to: d.to, rows: rows.length ? rows : undefined, approve: d.approveReplan || undefined, asIs: d.asIs === true || undefined } }),
   });
+  const listsLeftOut = () => ({ withoutLists: decidedLists(f, state, approval) });
   tellVoided(f, ref, loadApproval(f, ref, d.gate)); // the new decision takes its place
   let approval: Approval;
   try {
@@ -2771,6 +2801,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     setStatus(f, {
       ...state,
       ...decidedSince(state),
+      ...listsLeftOut(),
       stage: back,
       autoApprove,
       goLive: undefined,
@@ -2803,7 +2834,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     return answered();
   }
   // One write, as for a rejection: an approved play is never left at the next stage with the gate's status.
-  const moved: PlayState = { ...state, ...decidedSince(state), stage: next, autoApprove: undefined, gateFeedback: hasPendingRulings(pending) ? feedbackCheckpoint(state, approval) : state.gateFeedback };
+  const moved: PlayState = { ...state, ...decidedSince(state), ...listsLeftOut(), stage: next, autoApprove: undefined, gateFeedback: hasPendingRulings(pending) ? feedbackCheckpoint(state, approval) : state.gateFeedback };
   if (!stageDef(next, state.deliverable).implemented) {
     setStatus(f, moved, "blocked", `Gate ${d.gate} approved. The ${stageDef(next, state.deliverable).title} stage is not implemented yet.`);
   } else {
@@ -3153,6 +3184,9 @@ function autoApproveBlocker(f: Factory, ref: PlayRef, answersRulings: boolean): 
   if (prereqs?.fieldBudgetRequest) return "prereqs.json asks for a field budget waiver, which needs your explicit approval";
   if (prereqs?.fieldMapRequest?.length) return "prereqs.json asks for a field-map exception, which needs your explicit approval";
   if (prereqs?.existingTables.length) return "prereqs.json uses existing tables, which need your explicit --allow-table consent";
+  const state = loadPlay(f, ref);
+  const lists = state.deliverable === "workflow" ? planLists(f, state).missing : [];
+  if (lists.length) return `the plan has no step for the saved opt-out list${lists.length === 1 ? "" : "s"} ${lists.join(", ")}, and only you can decide that ${lists.length === 1 ? "it doesn't" : "they don't"} apply`;
   // Approving a plan with signals has the engine create them in Clay: only the person's own approval of that plan does.
   if (prereqs?.signals.length) return `prereqs.json has the engine create ${prereqs.signals.length === 1 ? "a signal" : `${prereqs.signals.length} signals`} (${prereqs.signals.map((s) => s.key).join(", ")}), paused, which needs your explicit approval`;
   const todos = pendingBuildTodos(f, ref);
