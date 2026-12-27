@@ -20,8 +20,10 @@ import { parseCsv, readSuppressionCsv, saveSuppressionList } from "../src/core/s
 import { planDescribesData, validateStage } from "../src/core/validate.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
+import { snapshotOf } from "../src/core/snapshot.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { callRecord, decideShown, fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { agreeing, callRecord, decideShown, fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { editTwin } from "./twin-post-publish.ts";
 
 let t: TempFactory;
 afterEach(() => {
@@ -171,6 +173,12 @@ test("a play on a twin workspace without Audiences runs idea → done: CSV sourc
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
   play = await advance(t.f, ref, { runner });
   expect(play.stage).toBe("gate_b");
+  // Its conditional leads whoever is on the list past the paid steps.
+  const lines = gateReviewLines(t.f, play, "B").map((x) => x.text);
+  expect(lines).toEqual(expect.arrayContaining([
+    'Opt-out lists this workflow applies: customers, by $.domain of "Closest company"', "Rows with no domain, or one that can't be read, are stopped too",
+    "Opt-out list customers in 3 test rows: 3 cleared, 0 on the list, 0 it couldn't check", 'No test ran "[GREENWARE] stopped by the opt-out list": only people an opt-out list stops get to it',
+  ]));
   decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   play = await advance(t.f, ref, { runner });
   expect(play.status).toBe("done");
@@ -252,6 +260,42 @@ test("a CSV an agent uploads takes a play from idea to Gate B with no new stop, 
   expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
   expect(shown()).toEqual([]);
   expect(JSON.parse(readFileSync(file, "utf8")).csvRows).toEqual({ rows: 3, files: ["leads.csv"] });
+}, 60_000);
+
+test("Build records an opt-out step whose code Clay doesn't show as not known, and Gate B asks about it at a terminal", async () => {
+  t = tempFactory();
+  process.env.GW_SCENARIO = "no-audiences";
+  await refreshWorkspace(t.f, "acme");
+  writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
+  const scripted = new ScriptedRunner("no-audiences");
+  // Clay runs the step's code all the same: it only doesn't show it.
+  let code: unknown;
+  const step = (edit: (n: Record<string, unknown>) => void) => editTwin(t.f, (s) => {
+    for (const w of Object.values(s.workflows)) for (const n of w.nodes) if (n.name === "[GREENWARE] suppress: customers") edit(n);
+  });
+  const runner: Runner = { name: "scripted", async runStage(ctx) {
+    if (ctx.stage === "verify") step((n) => void (n.code = code));
+    const r = await scripted.runStage(ctx);
+    if (ctx.stage === "build" || ctx.stage === "verify") step((n) => {
+      code = n.code;
+      delete n.code;
+    });
+    return r;
+  } };
+  const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "lookalikes-csv" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
+  expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
+  const why = `Clay doesn't show the code of its step "[GREENWARE] suppress: customers", so nobody can tell whether it holds an opt-out list, or which version`;
+  const snap = snapshotOf(t.f, ref)!;
+  expect([snap.uncheckedLists, snap.suppressionHashes]).toEqual([[why], {}]);
+  const approve = (agreed?: string) => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true, agreed });
+  expect(() => approve()).toThrow(why);
+  expect(agreeing(approve).uncheckedCalls).toMatchObject([{ id: "lists:acme/lookalikes-csv", why: `acme/lookalikes-csv: ${why}` }]);
+  expect((await advance(t.f, ref, { runner })).status).toBe("done");
 }, 60_000);
 
 /** A built play with a result step, whose Clay lists these runs and answers `export` with the rest of the shell case. */
@@ -517,7 +561,7 @@ test("ORCHID-249: postBuildChecks refuses altered suppression code and Gate A fl
   const buildPlay = loadPlay(t.f, ref);
   const dir = playDir(t.f, ref);
   const built = JSON.parse(readFileSync(join(dir, "build.json"), "utf8")) as { workflowId: string; nodes: Array<{ id: string; name: string }> };
-  const simNode = built.nodes.find((n) => n.name === "Find similar companies")!;
+  const simNode = built.nodes.find((n) => n.name === "Closest company")!;
   const supNode = built.nodes.find((n) => n.name === "[GREENWARE] suppress: customers")!;
   const patchFile = join(dir, "tamper-sup.json");
   writeFileSync(patchFile, JSON.stringify({ nodeType: "code", name: "[GREENWARE] suppress: customers", code: "def handler(context):\n    return {'suppressed': False, 'key': ''}\n", incomingEdges: [{ sourceNode: simNode.id }] }));

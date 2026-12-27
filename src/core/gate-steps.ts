@@ -18,7 +18,7 @@ import { changeCommand } from "./questions.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import { answered } from "./read-only-functions.ts";
 import type { PlayState } from "./schemas.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { shownSnapshot, snapshotOf } from "./snapshot.ts";
 import { passingOf } from "./wait-out.ts";
 
 /**
@@ -402,7 +402,8 @@ export const GateReview = z.object({ play: z.string(), mode: z.string(), draft: 
 interface Kept { list: DraftSteps; runs: Record<string, SeenRun>; arrival?: Review; reviews: Review[] }
 
 const listsSteps = (play: PlayState): boolean => play.deliverable === "workflow" || buildsFunction(play.deliverable);
-const draftOf = (f: Factory, play: PlayState) => (listsSteps(play) ? snapshotOf(f, play) : null);
+/** Null too for a snapshot.json that isn't the play's own: every view names that itself, and no approval gets past it (gates.ts). */
+const draftOf = (f: Factory, play: PlayState) => (listsSteps(play) ? shownSnapshot(f, play) : null);
 
 /** What was kept for the draft Build left. Anything unreadable, unsigned or of another draft is nothing. */
 function kept(f: Factory, play: PlayState): Kept | null {
