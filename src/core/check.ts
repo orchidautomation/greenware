@@ -36,6 +36,8 @@ const RECENT = 5;
 export const SPEND_RATIO = 1.5;
 /** A schedule is quiet when nothing ran for this many periods. */
 const QUIET_PERIODS = 2;
+/** Days ahead from which a schedule's start date is named: it may be a typing mistake. */
+const FAR_START = 30;
 const HOUR = 3_600_000;
 
 /** One play's result: the items it raised, or why it could not be checked (never read as "all clear"). */
@@ -354,7 +356,13 @@ function quietItem(live: LivePlay, state: LiveState, runs: Run[], now: Date): Pi
     const starts = start !== null && start > Date.parse(from);
     return { period, from: starts ? new Date(start).toISOString() : from, starts };
   }).filter((x) => now.getTime() - Date.parse(x.from) > x.period * HOUR * QUIET_PERIODS + HOUR).sort((x, y) => x.period - y.period);
-  if (!late) return null;
+  if (!late) {
+    // Nothing is late before a schedule starts, so a mistyped year would never be said: a far start is, with its date.
+    const far = scheduled.map((t) => scheduleStart(t.settings.scheduleConfig)).filter((x) => x !== null && x > now.getTime() + FAR_START * DAY).sort((x, y) => x! - y!).at(-1);
+    if (!far) return null;
+    const on = new Date(far).toISOString();
+    return { since: live.publishedAt, facts: `starts:${on}`, title: `its schedule starts only on ${day(on)}, in ${Math.round((far - now.getTime()) / DAY)} days; until then nothing starts it on time` };
+  }
   const { period, from, starts } = late;
   return {
     since: from, facts: runs[0]?.runId ?? "none",

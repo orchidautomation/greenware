@@ -173,6 +173,12 @@ test("quiet: a schedule counts from its start date, and nothing is said before i
   schedule(t.f, wf, "hourly", { startDate: at(30).toISOString().slice(0, 10), timezone: "Pacific/Honolulu" });
   checkClient(t.f, "acme", { now: new Date(`${at(30).toISOString().slice(0, 10)}T09:00:00Z`) });
   expect(kinds()).toEqual([]);
+  // One more than 30 days ahead is named, as it may be mistyped, and only until it is near.
+  schedule(t.f, wf, "weekly", { startDate: at(400).toISOString().slice(0, 10) });
+  checkClient(t.f, "acme", { now: at(0) });
+  expect(listInbox(t.f)[0]).toMatchObject({ kind: "quiet", title: expect.stringMatching(new RegExp(`^its schedule starts only on ${at(400).toISOString().slice(0, 10)}, in (400|401) days`)) });
+  checkClient(t.f, "acme", { now: at(371) });
+  expect(kinds()).toEqual([]);
   // A run of its own counts from then on, as before.
   schedule(t.f, wf, "weekly", { startDate: "2026-11-01" });
   checkClient(t.f, "acme", { now: at(15) });
