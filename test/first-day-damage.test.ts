@@ -364,3 +364,13 @@ test("gw idea stopped after its first write: the same words finish that play, an
   expect(createPlay(t.f, "acme", "a play with a history").id).not.toBe("kept");
   expect(damagedPlays(t.f)).toMatchObject([{ ref: "acme/kept" }]);
 });
+
+test("a setup.json that isn't JSON: gw doctor says how to put it back, and that a person looks in Clay first when there is no copy", async () => {
+  const ref = await twoClients();
+  writeFileSync(join(playDir(t.f, ref), "setup.json"), "{ not json");
+  const found = doctor().filter((c) => c.detail.includes("setup.json"));
+  expect(found).toHaveLength(1);
+  expect(found[0]).toMatchObject({ name: "play acme/gated", ok: false });
+  expect(found[0]!.detail).toContain("gw can't know any more which signals acme/gated already has in Clay");
+  expect(found[0]!.fix).toMatch(/^restore plays\/acme\/gated\/setup\.json from git, then run gw doctor again\. Without a copy, a person first looks in Clay/);
+});

@@ -22,7 +22,7 @@ import { holderName, inspectRun, openAttempt, type RunInspection, unsure } from 
 import { clockTime, diedLongAgo, gaveUp, longDead, loginCommand, waiterAlive, pendingWait } from "./wait-out.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
-import { playDir, refString } from "./play.ts";
+import { playDir, readEvents, refString } from "./play.ts";
 import { assumedAnswers, loadQuestions, openQuestions } from "./questions.ts";
 import { BuildRecord, type PlayState } from "./schemas.ts";
 import { PERSON_LOOKS, SEARCH_ENDED } from "./searches.ts";
@@ -116,6 +116,10 @@ function firstError(play: PlayState): string {
   const last = [...play.attempts].reverse().find((a) => a.stage === play.stage && a.outcome && a.outcome !== "interrupted" && a.outcome !== "success");
   return cut(last?.errors[0] ?? play.statusMessage ?? `${stageDef(play.stage).title} stopped`);
 }
+
+/** Whether Gate A was approved, by its record or, when that file is gone, by the play's history. */
+const hadGateA = (f: Factory, play: PlayState): boolean =>
+  existsSync(join(playDir(f, play), "approvals", "A.json")) || readEvents(f, play).some((e) => e.type === "gate.decided" && e.data.gate === "A" && e.data.decision === "approved");
 
 /** When the stage stopped on a call gw holds back for a known time (an earlier test run Clay hasn't listed yet): until when. Null for any other stop. */
 function heldUntil(play: PlayState, now = Date.now()): string | null {
@@ -345,7 +349,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         };
       }
       // Publish goes by Gate A too: once a rule or a mapped field changed, approving Gate B would only stop the play there.
-      if (gate === "B" && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) && !isGateApproved(f, play, "A")) {
+      if (gate === "B" && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) && hadGateA(f, play) && !isGateApproved(f, play, "A")) {
         return {
           action: "reject_gate",
           command: backToGateA(play),

@@ -23,7 +23,7 @@ import { workspaceDoubt } from "../core/onboard.ts";
 import { printable } from "../core/printable.ts";
 import { listPlays, listPlaysWithProblems, playDir, playDirs, refString } from "../core/play.ts";
 import { workspaceFileProblem } from "../core/workspace.ts";
-import { loadPrereqs, loadSetup } from "../core/setup.ts";
+import { loadPrereqs, loadSetup, SETUP_WITHOUT_COPY } from "../core/setup.ts";
 import { Herdr } from "../herdr/cli.ts";
 import { HERDR_RESTART_FIX, HERDR_UPDATE_FIX, herdrServerTooOldMessage, herdrTooOld, herdrTooOldMessage, parseHerdrVersion } from "../herdr/version.ts";
 import { folderTrusted } from "../runner/claude-trust.ts";
@@ -360,6 +360,8 @@ function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
     detail: `${d.file ? join(f.root, d.file) : "one of its files"} can't be read, so gw can't show or run this play: ${d.problem.replace(`${d.file}: `, "")}`,
     fix: openAgain(f, d, inPlay ? `plays/${d.ref}` : `clients/${d.client}`) ?? (inPlay && d.problem.includes("only its idea was saved")
       ? `give gw idea the words in plays/${d.ref}/idea.md again and it finishes this play, or restore ${d.file} from git if it was there; then run gw doctor again`
+      : inPlay && d.file?.endsWith("/setup.json")
+      ? `restore ${d.file} from git, then run gw doctor again. ${SETUP_WITHOUT_COPY}`
       : inPlay
       ? `restore ${d.file} from git, or move plays/${d.ref} out of plays/, then run gw doctor again`
       // Not existsSync, which says a link whose file is gone isn't there: the client's folder is, and git can't bring its ledger back.
