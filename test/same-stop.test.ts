@@ -148,6 +148,37 @@ test("a stage that quotes a call recorded long ago doesn't hide that it stops th
   expect(await retry()).toBe("3");
 });
 
+for (const recorded of ["before Plan"] as const) {
+  test(`a to-do that quotes a call recorded ${recorded} doesn't hide that Build stops on it again before its agent starts`, async () => {
+    const sample = new ScriptedRunner("blocked-build");
+    const record = () => resolveInterruptedCall(t.f, "acme", "old", "did-not-happen", { by: "pat" });
+    const runner: Runner = {
+      name: "a to-do that quotes a call",
+      runStage: async (ctx) => {
+        if (ctx.stage === "research") lostCall("old");
+        if (ctx.stage === "research" && recorded === "before Plan") record();
+        const r = await sample.runStage(ctx);
+        const file = join(ctx.dir, "prereqs.json");
+        if (ctx.stage === "plan") writeFileSync(file, readFileSync(file, "utf8").replace("Connect Attio in Clay", "Run gw client resolve-call acme old did-not-happen and connect Attio in Clay"));
+        return r;
+      },
+    };
+    const ref = await start(runner);
+    approveShown(t.f, ref, { ackTodos: ["crm.attio"] });
+    const seen: unknown[] = [];
+    for (let i = 0; i < 4; i++) {
+      if (i) resetForRetry(t.f, ref);
+      await advance(t.f, ref, { runner });
+      const stopped = loadPlay(t.f, ref);
+      expect(stopped).toMatchObject({ stage: "build", status: "blocked", statusMessage: expect.stringContaining("your to-do crm.attio. · do this: Run gw client resolve-call acme old did-not-happen") });
+      expect(stopped.attempts.at(-1)!.stage).toBe("plan"); // Build's agent never started
+      const n = next(ref);
+      seen.push([SAME.exec(n.reason)?.[1], i ? n.needsHuman : undefined, others(n)?.includes('gw stop acme/p --comment "<why>"') ?? false]);
+    }
+    expect(seen).toEqual([[undefined, undefined, false], ["2", true, true], ["3", true, true], ["4", true, true]]);
+  });
+}
+
 for (const recorded of ["before Build", "during the last Build", "after the stop"] as const) {
   test(`so does a stop before the stage's agent starts: a step's name quotes a call recorded ${recorded}, and Clay refuses the draft before Verify`, async () => {
     t = await factoryAtGateA();
