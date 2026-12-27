@@ -280,6 +280,17 @@ Read each line before you run it. A decision takes the plan's recommendation (`-
 
 Your approval also accepts three things without a flag, once the list has shown them: missing gold data, more new fields than the factory's limit, and an audience cut with no records when the plan expected exactly `0`. The signed decision records them as accepted by your approval, not as something you said. Gate B still asks why there is no gold data, and its command has the place for the reason.
 
+**No past results?** Gold data is a list of past results the play can check itself against, such as closed-won deals. Most clients don't have one. Say so in your own words, in the popup, on the board or in `--comment`:
+
+```txt
+$ gw approve acme/lookalikes-01 --gate A --comment "We have no checked list of past results"
+Goes ahead without past results, in your words: "We have no checked list of past results". Gate B shows this and asks you for a reason before it publishes.
+```
+
+Greenware takes a few plain sentences this way: "We have no past results", "We don't have any past results", "No historical data yet", each with or without "yes", "approve" or "go ahead". Your sentence is kept as you typed it, and Gate B shows `Not checked against past results, because "We have no checked list of past results" (A2)` for the checks that had no data. It is a yes to the missing data only: a risk or anything else on the list that you weren't shown is still shown first, and the command it prints keeps your sentence.
+
+Anything else ("go ahead without it", "we can't share this", "I don't want this") approves nothing, because it could be about something else or an objection. The message says what to type, and ends in the command that goes ahead without the data.
+
 If something is missing, nothing is approved, and one message names all of it:
 
 ```txt
@@ -788,7 +799,7 @@ Approved as shown. These words are on record and change nothing: "Bob in finance
 ✓ Approved Gate A for acme/lookalikes-01
 ```
 
-**Reasons** (`--accept-unverified`, `--accept-failed`) are free text, so they can't be on a list of yeses. One that could mean a wait, a limit or a no ("once Sam is back", "only the US accounts") is refused the same way. Give a plain reason ("Pilot without a backtest"), or add `--as-is` if that reason is what you mean. A `--waive-gold` reason ("No past closed-won list to hand") is taken as you type it and kept word for word: Gate A goes ahead without gold data either way, and Gate B asks again.
+**Reasons** (`--accept-unverified`, `--accept-failed`) are free text, so they can't be on a list of yeses. One that could mean a wait, a limit or a no ("once Sam is back", "only the US accounts") is refused the same way. Give a plain reason ("Pilot without a backtest"), or add `--as-is` if that reason is what you mean. A `--waive-gold` reason ("No past closed-won list to hand") is taken as you type it and kept word for word, unless it asks something or says no or wait: Gate A goes ahead without gold data either way, and Gate B asks again.
 
 **In the board and the gates popup** only the word `approve` approves. If you type anything else, your words stay on screen and you choose: `as is` approves what the gate shows with your words on record, `reject` sends it back with them, and `cancel` leaves the gate open. If you type `approve` instead, the record says your words were set aside. The popup asks again when you type anything else, `yes` included. Words that leave a decision open can only be sent back or cancelled.
 
@@ -1630,7 +1641,7 @@ gw approve acme/lookalikes-01 --gate A --detach
 gw wait acme/lookalikes-01 --timeout 540     # blocks until the play stops moving
 ```
 
-`gw wait` prints where the play landed and the next step. It exits `124` if the timeout passes first: the play is still running, so wait again. The background run's own output is in `.greenware/logs/<client>--<play>.log`. While a play runs, every other command that would drive it exits `4` and names the process; `gw stop <client>/<play> --force --comment "<why>"` stops it.
+`gw wait` prints where the play landed and the next step. It exits `124` if the timeout passes first: the play is still running, so wait again. The background run's own output is in `.greenware/logs/<client>--<play>.log`. While a play runs, every other command that would drive it exits `4` and names the process (`gw run` without a play says so and exits `0`); `gw stop <client>/<play> --force --comment "<why>"` stops it.
 
 ### Script it: JSON and exit codes
 

@@ -1,6 +1,6 @@
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 import type { Factory } from "./factory.ts";
-import { gateBCoverage, gateBStandards } from "./gates.ts";
+import { gateBCoverage, gateBStandards, notCheckedLine } from "./gates.ts";
 import { ackableTodos } from "./owed.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { requireSubstance } from "./reasons.ts";
@@ -26,7 +26,7 @@ export function approvalSteps(f: Factory, play: PlayState, gate: "A" | "B"): App
   }
   if (coverage.requiresAcceptance) {
     const ids = [...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds, ...coverage.unverifiedHoldoutIds])].join(", ");
-    steps.push({ key: "unverified", lines: [`Not verified: ${ids}.`], ask: `Reason to publish with ${ids} unverified`, word: null, gives: (acceptUnverified) => ({ acceptUnverified }) });
+    steps.push({ key: "unverified", lines: [`Not verified: ${ids}.`, ...(coverage.notChecked ? [`${notCheckedLine(coverage.notChecked)}.`] : [])], ask: `Reason to publish with ${ids} unverified`, word: null, gives: (acceptUnverified) => ({ acceptUnverified }) });
   }
   if (!workflow) return steps;
   const live = liveSiblingsAtGateB(f, play);
