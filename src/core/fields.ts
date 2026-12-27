@@ -10,7 +10,7 @@ import { canonical } from "./integrity.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { FieldConcept, type Prereqs } from "./schemas.ts";
 import { conflictLine, confirmSaved, withClientLock } from "./standards.ts";
-import { readWorkspaceFacts } from "./workspace.ts";
+import { readElsewhere, readWorkspaceFacts } from "./workspace.ts";
 
 /**
  * A client's field map (ORCHID-286): which of the client's own Audiences fields holds each concept, recorded once
@@ -156,7 +156,10 @@ function decideFieldLocked(f: Factory, clientId: string, d: FieldDecision): { co
     return save({ none: d.note?.trim() || "no field in this workspace", ...stamp });
   }
   if (d.entity !== undefined && !(FIELD_ENTITIES as readonly string[]).includes(d.entity)) throw new FactoryError(`--entity must be one of ${FIELD_ENTITIES.join(", ")}`);
-  const facts = readWorkspaceFacts(join(clientDir(f, clientId), "workspace.json"));
+  const file = join(clientDir(f, clientId), "workspace.json");
+  const facts = readWorkspaceFacts(file);
+  const elsewhere = readElsewhere(f, clientId, file);
+  if (elsewhere) throw new FactoryError(`gw can't look up a field for ${clientId} in its workspace.json: ${elsewhere}. Run gw client refresh ${clientId}, then decide again.`);
   if (!facts) throw new FactoryError(`${clientId} has no readable workspace facts. Run gw client refresh ${clientId}, then decide again.`);
   const all = FIELD_ENTITIES.filter((t) => !d.entity || t === d.entity).flatMap((entityType) => (facts.fields[entityType] ?? []).map((field) => ({ entityType, ...field })));
   const byId = all.filter((x) => x.id === value);

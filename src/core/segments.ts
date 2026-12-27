@@ -11,7 +11,7 @@ import { listConditions, listError } from "./filter-lists.ts";
 import { badFileError, nowIso, readFile, readJson, sha256, writeJson } from "./fsutil.ts";
 import { canonical, signRecord, verifyRecord } from "./integrity.ts";
 import { acquireLease, createExclusive, holderName, newRunId } from "./lease.ts";
-import { readLedger, unanswered } from "./ledger.ts";
+import { type LedgerResolution, type LedgerStart, readLedger, unanswered } from "./ledger.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { SegmentContract, SegmentCount } from "./schemas.ts";
 import { verifyDslAstCut } from "./setup.ts";
@@ -191,29 +191,33 @@ function readClaim(path: string): z.infer<typeof Claim> | null {
   }
 }
 
-/** A create under a name that Clay may have acted on. It was sent at `since` and had ended by `until`: when its answer came, or its deadline when none did. */
-interface SentCreate { play: string | null; since?: string; until: string }
+/**
+ * A create under a name that Clay may have acted on. It was sent at `since` and had ended by `until`: when its answer came,
+ * or its deadline when none did. `use`: what it made, as a person named it (`gw client resolve-call … happened --use`).
+ */
+interface SentCreate { play: string | null; since?: string; until: string; use?: string }
 
-/** Those the ledger has. One Clay refused, or a person recorded as did-not-happen, made nothing. */
+/** Those the ledger has, the latest last. One Clay refused, or a person recorded as did-not-happen, made nothing. */
 function sentCreates(f: Factory, options: ClayCallOptions, nameKey: string): SentCreate[] {
   const { calls, interrupted, inFlight, resolved } = readLedger(f, options.client.id);
   const same = (c: { mode: string; args: string[] }) => c.mode === options.mode && c.args?.[0] === "audiences" && c.args[1] === "create" &&
     c.args[c.args.indexOf("--name") + 1]?.trim().toLowerCase() === nameKey;
   return [
     ...calls.filter((c) => same(c) && !c.denied && (c.exitCode === 0 || unanswered(c)) && c.resolution?.outcome !== "did-not-happen")
-      .map((c) => ({ play: c.play, since: c.began, until: c.ts })),
+      .map((c) => ({ play: c.play, since: c.began, until: c.ts, use: c.resolution?.use })),
     // The `clay` process outlives a gw that was killed, so only the call's own deadline says when it is over.
     ...[...interrupted, ...inFlight, ...resolved.filter((c) => c.resolution.outcome === "happened")].filter(same)
-      .map((c) => ({ play: c.play, since: c.ts, until: c.deadline })),
-  ];
+      .map((c: LedgerStart & { resolution?: LedgerResolution }) => ({ play: c.play, since: c.ts, until: c.deadline, use: c.resolution?.use })),
+  ].sort((a, b) => Date.parse(a.since ?? a.until) - Date.parse(b.since ?? b.until));
 }
 
 /**
  * Save the approved segment as an audience, once. The claim is written before Clay is asked to create anything and stays
  * until Clay's answer is known, so an approval after a kill, a timeout or an unreadable answer looks the name up first.
  * Only an audience gw's own record shows to be this play's is used: the id Clay confirmed, or, when no answer came, the
- * exact approved segment made while a create of this play could have been running. Every other audience of that name is
- * named and left alone. A create is sent only when no audience has the name and no earlier one can still arrive.
+ * one a person named as what the create made, else the exact approved segment made while a create of this play could have
+ * been running. Every other audience of that name is named and left alone. A create is sent only when no audience has the
+ * name and no earlier one can still arrive.
  * `settleMs`: how long after a call is over what it made may take to show in Clay.
  */
 export function saveSegment(f: Factory, ref: PlayRef, report?: (line: string) => void, settleMs = SETTLE_S * 1000): string {
@@ -262,6 +266,7 @@ function createOrFind(
     writeJson(path, { ...reservation, id: a.id });
     return a;
   };
+  const sentByPlay = () => sentCreates(f, options, nameKey).filter((c) => c.play === binding.play);
   /** The audience a create of this play left under the name, or null when there is none. Throws when what is there isn't known to be it. */
   const ownAudience = (found: { id: string }[], confirmed?: string, before = ""): SavedAudience | null => {
     if (!found.length) return null;
@@ -271,7 +276,8 @@ function createOrFind(
     if (!audience || !isCountedAudience(audience, contract)) throw new FactoryError(`${before}An audience named "${contract.name}" (${found[0]!.id}) exists in Clay but isn't the approved segment; it wasn't changed. ${newName}`);
     if (confirmed) return audience;
     // Whether a create of this play can have made it is the shared rule's to say. Anything but a clear yes is the person's to settle.
-    const mine = sentCreates(f, options, nameKey).filter((c) => c.play === binding.play);
+    // A create whose audience a person has named made that one and no other.
+    const mine = sentByPlay().filter((c) => !c.use);
     const judged = (mine.length ? mine : [{ since: undefined, until: undefined }]).map(({ since, until }) =>
       canBeMadeBy({ kind: "audience", row: audience, since, until, read: (args) => { const r = clayx(args, options); return r.exitCode === 0 ? r.json : undefined; } }));
     if (judged.some((j) => "found" in j && !j.found.why)) return audience;
@@ -281,20 +287,23 @@ function createOrFind(
   };
 
   const claim = readClaim(path);
-  const ours = claim?.play === binding.play;
+  // A person's word on the last create comes before what gw took for it. After it, only that one is this play's.
+  const named = sentByPlay().at(-1)?.use;
+  const id = named ?? claim?.id;
+  const ours = claim?.play === binding.play || (named !== undefined && !claim?.play);
   let found = look();
-  if (ours && claim.id && !found.some((a) => a.id === claim.id)) {
-    const r = clayx(["audiences", "get", claim.id], options);
+  if (ours && id && !found.some((a) => a.id === id)) {
+    const r = clayx(["audiences", "get", id], options);
     if (r.exitCode === 0) {
       const audience = SavedAudience.safeParse(r.json).data;
-      if (!found.length && audience?.id === claim.id && isCountedAudience(audience, contract)) return keep(audience);
-      throw new FactoryError(`The audience this play saved (${claim.id}) was changed in Clay and is no longer "${contract.name}" as approved. No other was created. Change it back in Clay and approve again, or save another. ${newName}`);
+      if (!found.length && audience?.id === id && isCountedAudience(audience, contract)) return keep(audience);
+      throw new FactoryError(`The audience this play saved (${id}) was changed in Clay and is no longer "${contract.name}" as approved. No other was created. Change it back in Clay and approve again, or save another. ${newName}`);
     }
-    if (!notFound(r)) call(options, ["audiences", "get", claim.id]);
-    if (found.length) throw new FactoryError(`The audience this play saved (${claim.id}) is no longer in Clay, and another one named "${contract.name}" already exists (${found.map((a) => a.id).join(", ")}). It isn't this play's, so it wasn't changed. ${newName}`);
+    if (!notFound(r)) call(options, ["audiences", "get", id]);
+    if (found.length) throw new FactoryError(`The audience this play saved (${id}) is no longer in Clay, and another one named "${contract.name}" already exists (${found.map((a) => a.id).join(", ")}). It isn't this play's, so it wasn't changed. ${newName}`);
   }
   // A create that got no answer may still be on its way.
-  if (!found.length && claim && !claim.id) {
+  if (!found.length && claim && !id) {
     // The claim is written just before its create is sent. Without the ledger's line for it, it counts as sent then.
     const claimed = statSync(path).mtimeMs;
     const sent = sentCreates(f, options, nameKey).flatMap((c) => (Date.parse(c.since ?? "") >= Math.floor(claimed) && Number.isFinite(Date.parse(c.until)) ? [Date.parse(c.until)] : []));
@@ -309,7 +318,7 @@ function createOrFind(
     }
   }
   if (found.length && !ours) throw new FactoryError(`An audience named "${contract.name}" already exists (${found.map((a) => a.id).join(", ")}); it wasn't changed. ${newName}`);
-  const left = ownAudience(found, claim?.id);
+  const left = ownAudience(found, id);
   if (left) {
     report?.(`Clay already has "${contract.name}" (${left.id}) exactly as approved, from an earlier save of this play: used as it is, and no other was created.`);
     return keep(left);

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { ClayUnavailableError, clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
 import { loadResources } from "../src/clay/resources.ts";
 import { retirePlay } from "../src/core/actions.ts";
+import { recordAnswer } from "../src/core/said-done.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { creditLines } from "../src/core/credits.ts";
 import { clientDir, loadClient } from "../src/core/factory.ts";
@@ -12,6 +13,7 @@ import { gateReplan } from "../src/core/gate-replan.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { keyedHash } from "../src/core/integrity.ts";
 import { acquireLease, type Lease } from "../src/core/lease.ts";
+import { readLedger } from "../src/core/ledger.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { SegmentContract } from "../src/core/schemas.ts";
@@ -26,7 +28,8 @@ let t: TempFactory;
 let dir: string;
 let contract: SegmentContract;
 const ref = { client: "acme", id: "approved-companies" };
-beforeEach(() => {
+beforeEach(() => fresh());
+function fresh() {
   t = tempFactory();
   process.env.GW_SCENARIO = "segment";
   const play = createPlay(t.f, ref.client, "Save companies from the approved source.", ref);
@@ -37,7 +40,7 @@ beforeEach(() => {
   dir = playDir(t.f, ref);
   cpSync(join(SCRIPTED_DIR, "segment", "spec"), dir, { recursive: true });
   contract = SegmentContract.parse(JSON.parse(readFileSync(join(dir, "segment.json"), "utf8")));
-});
+}
 afterEach(() => {
   if (oldScenario === undefined) delete process.env.GW_SCENARIO; else process.env.GW_SCENARIO = oldScenario;
   if (oldBin === undefined) delete process.env.GW_CLAY_BIN; else process.env.GW_CLAY_BIN = oldBin;
@@ -530,6 +533,51 @@ for (const [what, made, why] of [
     expect(creates()).toBe(1);
   });
 }
+
+/** The person's answer to this play's create that got none: `gw client resolve-call acme <call-id> happened --use <id>`. */
+function saidMade(use: string) {
+  const { calls } = readLedger(t.f, ref.client);
+  const { callId } = calls.filter((c) => c.args[0] === "audiences" && c.args[1] === "create").at(-1)!;
+  return recordAnswer(t.f, ref.client, callId!, "happened", { by: "ana", use }).tells;
+}
+
+test("the audience a person named as what the create made is used at the next approval, and nothing is created", () => {
+  for (const claim of [() => {}, () => claimLeft({}, '{"play":"acme/appr')]) {
+    fake(lostCreate(5, "none"));
+    expect(checkSegmentCount(t.f, ref)).toEqual([]);
+    gate();
+    expect(() => saveSegment(t.f, ref)).toThrow(/creation failed/);
+    writeFileSync(join(t.f.root, "made"), "");
+    expect(() => saveSegment(t.f, ref, undefined, 0)).toThrow(/Clay doesn't say when it was created/);
+    expect(saidMade("audseg_lost")).toContain(`Greenware will use the audience ${JSON.stringify(contract.name)} (audseg_lost)`);
+    claim();
+    expect(saveSegment(t.f, ref, undefined, 0)).toBe("audseg_lost");
+    expect(creates()).toBe(1);
+    expect(loadResources(t.f, loadClient(t.f, "acme")).map((r) => [r.id, r.play, r.pending ?? false])).toEqual([["audseg_lost", "acme/approved-companies", false]]);
+    t.cleanup();
+    fresh();
+  }
+});
+
+test("a person named the audience the create made: another one of that name and filter is never used, and a changed one neither", () => {
+  fake(lostCreate(5, "none"));
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  expect(() => saveSegment(t.f, ref)).toThrow(/creation failed/);
+  writeFileSync(join(t.f.root, "made"), "");
+  saidMade("audseg_lost");
+  const gone = `"audiences get") if [[ "$3" == audseg_lost ]]; then echo '{"error":{"code":"not_found","message":"x"}}' >&2; exit 6; fi;`;
+  // Made while the create ran, so by its time alone it could be this play's.
+  madeAt(0);
+  fake(lostCreate(5, "exact").replaceAll("audseg_lost", "audseg_other").replace('"audiences get")', gone));
+  expect(() => saveSegment(t.f, ref, undefined, 0)).toThrow(/\(audseg_lost\) is no longer in Clay, and another one named .* already exists \(audseg_other\)/);
+  // Beside the named one, another of that name changes nothing.
+  fake(lostCreate(5, "two").replaceAll("audseg_a", "audseg_other").replaceAll("audseg_b", "audseg_lost"));
+  expect(saveSegment(t.f, ref, undefined, 0)).toBe("audseg_lost");
+  fake(lostCreate(5, "other"));
+  expect(() => saveSegment(t.f, ref, undefined, 0)).toThrow(/\(audseg_lost\) exists in Clay but isn't the approved segment/);
+  expect(creates()).toBe(1);
+});
 
 test("once Clay confirmed the audience, only that id is this play's: a person's of the same name and filter is left alone", () => {
   fake(lostCreate(5, "exact").replace('"audiences get")', `"audiences get") if [[ "$3" == audseg_mine ]]; then echo '{"error":{"code":"not_found","message":"x"}}' >&2; exit 6; fi;`));

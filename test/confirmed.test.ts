@@ -19,7 +19,8 @@ import { saveMadeEvents } from "../src/core/made-guard.ts";
 import { notePersonRows } from "../src/core/person-rows.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, refString, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { gateBReport, gateInShort, gateReviewLines, gateSummary } from "../src/core/review.ts";
+import { gateBlock, inShort } from "../src/core/gate-block.ts";
+import { gateBReport, gateReviewLines } from "../src/core/review.ts";
 import type { PlayState, Verification } from "../src/core/schemas.ts";
 import { personRowFiles } from "../src/core/test-rows.ts";
 import { stepTestRefusal } from "../src/core/trigger-plan.ts";
@@ -208,7 +209,7 @@ describe("a step test is its own result (ORCHID-782)", () => {
     // One reason covers all of them, named at Gate B, and the command already asks for it.
     expect(acceptanceIds(coverage)).toEqual(["A6", "A1", "A2", "A3", "A4", "A5"]);
     const text = gateReviewLines(v.f, { ...v.play, stage: "gate_b", status: "gate" }, "B").map((l) => l.text).join("\n");
-    expect(text).toContain('A1, A2, A3, A4, A5 are confirmed only by step tests on made-up inputs: publishing needs --accept-unverified "Accepted without confirmation on real records: A6, A1, A2, A3, A4, A5"');
+    expect(text).toContain('A1, A2, A3, A4, A5 are confirmed only by step tests on made-up inputs: --accept-unverified "Accepted without confirmation on real records: A6, A1, A2, A3, A4, A5"');
   }, 60_000);
 
   test("a single unverified check needs the reason, whatever its share; a play with every check confirmed needs none", async () => {
@@ -257,6 +258,13 @@ describe("a real record confirms only what it reached (ORCHID-782)", () => {
 });
 
 const atGateB = (v: { play: PlayState }): PlayState => ({ ...v.play, stage: "gate_b", status: "gate" });
+/** What stands beside the prompt that approves it. */
+const beside = (v: { f: TempFactory["f"]; play: PlayState }) => gateBlock(v.f, atGateB(v), "B").beside ?? [];
+/** What Gate B says under VERDICT, right after what stands to be read first. */
+const verdict = (f: TempFactory["f"], play: PlayState) => {
+  const all = gateReviewLines(f, play, "B").map((l) => ({ ...l, text: l.text.trim() }));
+  return all.slice(all.findIndex((l) => l.text === "VERDICT") + 1);
+};
 const reviewText = (v: { f: TempFactory["f"]; play: PlayState }) => gateReviewLines(v.f, atGateB(v), "B").map((l) => l.text).join("\n");
 const THREE = [{ cite: true }, { cite: true }, { cite: true }];
 
@@ -270,7 +278,7 @@ describe("rows nobody can show are the client's own don't count as real records 
     expect(confirmedLines(v.f, v.play)[0]).toBe(`Nothing was confirmed on real records: 0 of 3 checks, and no real record was tested; 3 checks passed ${FILE}.`);
     expect(gateBCoverage(v.f, v.play)).toMatchObject({ weak: { file: ["A1", "A2", "A3"] }, requiresAcceptance: true });
     const text = reviewText(v);
-    expect(text).toContain(`A1, A2, A3 passed only ${FILE}: publishing needs --accept-unverified "Accepted without confirmation on real records: A1, A2, A3"`);
+    expect(text).toContain(`A1, A2, A3 passed only ${FILE}: --accept-unverified "Accepted without confirmation on real records: A1, A2, A3"`);
     expect(text).toContain("3 of the tested rows are from a CSV file that an agent named and uploaded");
     expect(nextStep(v.f, atGateB(v)).reason).not.toContain("confirmed on real records.");
     // Verify's own report opens with the same, and calls no such row a real record.
@@ -334,8 +342,7 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
     expect(confirmedOpening(v.f, v.play)).toEqual([FIRST, WARNING]);
     expect(confirmedLines(v.f, v.play)).toEqual([FIRST, WARNING]);
     const play = atGateB(v);
-    expect(gateReviewLines(v.f, play, "B").slice(0, 2)).toMatchObject([{ text: FIRST, tone: "heading" }, { text: WARNING, tone: "warn" }]);
-    expect(gateSummary(v.f, play, "B")).toStartWith(`${FIRST} ${WARNING.slice(0, -1)}`);
+    expect(verdict(v.f, play).slice(0, 2)).toMatchObject([{ text: FIRST, tone: "good" }, { text: WARNING, tone: "warn" }]);
     expect(nextStep(v.f, savePlay(v.f, { ...play, verifiedReportHash: reportHash(v.f, v.play) })).reason).toContain(`word for word: "${FIRST} ${WARNING.replaceAll('"', '\\"')}" Then `);
     // A message kept with the first line alone, or with neither, is shown with both.
     for (const statusMessage of [`Gate B: ${FIRST} · approve publishing wf_1`, "Gate B: approve publishing wf_1"]) {
@@ -364,13 +371,13 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
     const fixed = await verified({ failed: [0, 1, 2], again: true, checks: THREE });
     expect(fixed.errors).toBe("");
     expect(confirmedOpening(fixed.f, fixed.play)).toEqual([FIRST, 'It stopped at "Rank": all 3 real records that were run failed there (no owner). All 3 of them passed in a later run.']);
-    expect(gateInShort(fixed.f, atGateB(fixed), "B").warnings).toContain("3 of 3 real records failed in testing, and passed in a later run");
+    expect(beside(fixed)).toContain("3 of 3 real records failed in testing, and passed in a later run");
 
     const part = await verified({ failed: [0, 1, 2], again: true, failedAgain: [2], checks: reached });
     expect(part.errors).toBe("");
     expect(part.report.stopped).toMatchObject({ rows: 3, of: 3, passedLater: 2 });
     expect(confirmedOpening(part.f, part.play)[1]).toBe('It stopped at "Rank": all 3 real records that were run failed there (no owner). 2 of them passed in a later run; 1 has not passed since.');
-    expect(gateInShort(part.f, atGateB(part), "B").warnings).toContain("3 of 3 real records failed in testing, and 1 has not passed since");
+    expect(beside(part)).toContain("3 of 3 real records failed in testing, and 1 has not passed since");
   }, 60_000);
 
   test("a later run that finished without completing the step the record failed at is no pass", async () => {
@@ -379,7 +386,7 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
       const v = await verified({ failed: [0], again: true, rank: [rank], checks: [{ status: "unverified" }] });
       expect(v.errors).toBe("");
       // Still open: no short form says it passed, and publishing asks for the person's reason.
-      expect(gateInShort(v.f, atGateB(v), "B").warnings).toContain("1 of 3 real records failed in testing");
+      expect(beside(v)).toContain("1 of 3 real records failed in testing");
       expect(gateBCoverage(v.f, v.play).requiresAcceptance).toBe(true);
       return confirmedOpening(v.f, v.play)[1];
     };
@@ -395,7 +402,7 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
   }, 90_000);
 
   test("the popup's short warnings name failed records, unread runs, and checks nobody can vouch for", async () => {
-    const short = (v: Awaited<ReturnType<typeof verified>>) => gateInShort(v.f, atGateB(v), "B").warnings;
+    const short = beside;
     const v = await verified({ failed: [0], checks: reached });
     expect(short(v)).toContain("1 of 3 real records failed in testing");
     expect(short(v)).not.toContain("nothing was confirmed on real records");
@@ -411,7 +418,7 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
     expect(short(v)).toContain("1 check passed on something Greenware couldn't read");
     expect(short(v).join()).not.toContain("in testing");
     // Three of three rest on something else than a real record, and the first of the short warnings says so.
-    expect(short(v)).toContain("nothing was confirmed on real records");
+    expect(inShort(gateBlock(v.f, atGateB(v), "B")).says).toStartWith("Nothing was confirmed on real records");
   }, 60_000);
 
   test("a quote in Clay's error stays part of the line to say word for word", async () => {
@@ -636,14 +643,14 @@ describe("Gate B opens with what was confirmed (ORCHID-782)", () => {
     const lines = confirmedLines(f, play);
     expect(lines[0]).toBe(NOTHING);
     expect(lines.at(-1)).toStartWith("Publishing turns on ");
-    expect(gateReviewLines(f, play, "B").map((l) => l.text).slice(0, lines.length)).toEqual(lines);
-    expect(gateSummary(f, play, "B")).toStartWith(NOTHING.slice(0, -1));
+    // The verdict's first line; what publishing turns on stands with the other go-live edits.
+    expect(verdict(f, play)[0]).toMatchObject({ text: NOTHING, tone: "warn" });
     expect(gateBReport(f, play).confirmed).toMatchObject({ total: 4, by: { unverified: ["A1", "A2", "A3", "A4"] } });
     expect(showJson(f, play).statusMessage).toContain(NOTHING);
     expect(nextStep(f, play).reason).toContain(`tell the user this before anything else, word for word: "${NOTHING}"`);
     expect(maestroMessage(f, play, 0)!.text).toContain(NOTHING);
     expect(landedText(play, nextStep(f, play), { width: 60 }).join(" ").replace(/\x1b\[\d+m/g, "").replace(/\s+/g, " ")).toContain(`acme/la-01 is at Gate B: ${NOTHING}`);
-    expect(detailLines(f, play, "Review").map((l) => l.text)).toContain(NOTHING);
+    expect(detailLines(f, play, "Review").map((l) => l.text.replace(/^[ !]*/, ""))).toContain(NOTHING);
 
     // A person upgrading with the play already here: the old message says nothing of it, and every view still does.
     const before = "Gate B: approve publishing wf_1 at snapshot snap_1 · 4 assertions unverified";
@@ -683,8 +690,8 @@ describe("Gate B opens with what was confirmed (ORCHID-782)", () => {
     expect(gateBCoverage(f, play)).toMatchObject({ unverifiedIds: [], weak: { step_test: ["A1", "A2", "A3", "A4"] }, requiresAcceptance: true });
     const text = gateReviewLines(f, play, "B").map((l) => l.text).join("\n");
     expect(text).toContain("Of the 4 checks: 4 by step tests on made-up inputs.");
-    expect(text).toContain("STEP-TESTED (that step alone, on made-up inputs, not on real records)");
-    expect(text).toContain('confirmed only by step tests on made-up inputs: publishing needs --accept-unverified "Accepted without confirmation on real records: A1, A2, A3, A4"');
+    expect(text).toContain("STEP-TESTED (one step alone, on made-up inputs, not on real records)");
+    expect(text).toContain('confirmed only by step tests on made-up inputs: --accept-unverified "Accepted without confirmation on real records: A1, A2, A3, A4"');
     // A check that rests on something simulated Clay assumed doesn't switch the reason off.
     edit({ dir: playDir(f, ref) }, "verification.json", (v) => { Object.assign(v.verdicts[0], { status: "passed", confirmedBy: "records", assumptions: ["ASSUMED: x"] }); });
     expect(gateBCoverage(f, play)).toMatchObject({ weak: { step_test: ["A2", "A3", "A4"] }, requiresAcceptance: true });
@@ -697,7 +704,7 @@ describe("Gate B opens with what was confirmed (ORCHID-782)", () => {
     // A step test may cite a row somebody typed, as a webhook play's does; and nobody read simulated Clay's assumptions.
     expect(confirmedChecks(v.f, v.play)!.by).toMatchObject({ graph: ["A1"], step_test: ["A2", "A3"], records: [], unread: ["A4"] });
     expect(gateBCoverage(v.f, v.play)).toMatchObject({ weak: { step_test: ["A2", "A3"], unread: ["A4"] }, requiresAcceptance: true });
-    expect(gateReviewLines(v.f, { ...v.play, stage: "gate_b", status: "gate" }, "B").map((l) => l.text).join("\n")).toContain("An older Greenware didn't keep what this check rests on. To have it checked again before you publish, reject Gate B with --to verify");
+    expect(gateReviewLines(v.f, { ...v.play, stage: "gate_b", status: "gate" }, "B").map((l) => l.text).join("\n")).toContain("What A4 rests on: an older Greenware didn't keep it. To have it checked again before you publish, reject Gate B with --to verify");
     // On live Clay nothing is assumed, so its rows are records, and the line says nobody checked who supplied them.
     v.f.config.clay = "live";
     expect(confirmedLine(confirmedChecks(v.f, v.play)!)).toMatch(/^1 of 4 checks was confirmed on real records, .*; an older Greenware counted those records without checking who supplied them\.$/);

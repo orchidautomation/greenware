@@ -3,6 +3,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
 import { resolveInterruptedCall } from "../src/core/ledger.ts";
@@ -12,12 +13,14 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { approveShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, decideConfirmed, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;
 const workspace = process.env.GW_TWIN_WORKSPACE;
+const realExec = ClayTwin.prototype.exec;
 afterEach(() => {
+  ClayTwin.prototype.exec = realExec;
   t?.cleanup();
   if (workspace === undefined) delete process.env.GW_TWIN_WORKSPACE;
   else process.env.GW_TWIN_WORKSPACE = workspace;
@@ -144,6 +147,42 @@ test("a stage that quotes a call recorded long ago doesn't hide that it stops th
   expect(counted()).toBeUndefined();
   expect(await retry()).toBe("3");
 });
+
+for (const recorded of ["before Build", "during the last Build", "after the stop"] as const) {
+  test(`so does a stop before the stage's agent starts: a step's name quotes a call recorded ${recorded}, and Clay refuses the draft before Verify`, async () => {
+    t = await factoryAtGateA();
+    const ref = { client: "acme", id: "p-01" };
+    const record = () => resolveInterruptedCall(t.f, "acme", "old", "did-not-happen", { by: "pat" });
+    const sample = new ScriptedRunner("lookalikes");
+    const runner: Runner = {
+      name: "records a call",
+      runStage: async (ctx) => {
+        if (ctx.stage === "build" && recorded === "during the last Build") record();
+        return sample.runStage(ctx);
+      },
+    };
+    lostCall("old");
+    if (recorded === "before Build") record();
+    decideConfirmed(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The sample has no holdout data" });
+    expect(await advance(t.f, ref, { runner, maxSteps: 1 })).toMatchObject({ stage: "verify", status: "ready" });
+    savePlay(t.f, { ...loadPlay(t.f, ref), buildLoops: t.f.config.maxBuildLoops });
+    ClayTwin.prototype.exec = function (args, cwd, scenario) {
+      if (args.slice(0, 3).join(" ") !== "workflows graph validate") return realExec.call(this, args, cwd, scenario);
+      return { exitCode: 0, stdout: JSON.stringify({ valid: false, errors: [{ message: 'Node "Send (gw client resolve-call acme old did-not-happen)" lost its input' }] }), stderr: "" };
+    };
+    const seen: unknown[] = [];
+    for (let i = 0; i < 4; i++) {
+      if (i) resetForRetry(t.f, ref);
+      const stopped = await advance(t.f, ref, { runner, maxSteps: 1 });
+      expect(stopped).toMatchObject({ stage: "verify", status: "manual", statusMessage: expect.stringContaining("resolve-call acme old did-not-happen") });
+      expect(stopped.attempts.at(-1)!.stage).toBe("build"); // no attempt of Verify is on record
+      if (!i && recorded === "after the stop") record();
+      const n = next(ref);
+      seen.push([SAME.exec(n.reason)?.[1], i ? n.needsHuman : undefined, others(n)?.includes('gw stop acme/p-01 --comment "<why>"') ?? false]);
+    }
+    expect(seen).toEqual([[undefined, undefined, false], ["2", true, true], ["3", true, true], ["4", true, true]]);
+  });
+}
 
 test("a reopening that leads back to the same Build stop asks for other words than the ones gw wrote", async () => {
   // A plan that never says how the workflow is switched on, whatever it is told.
