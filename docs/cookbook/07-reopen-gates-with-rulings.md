@@ -25,14 +25,10 @@ When the planner hits a decision that's yours, it asks instead of guessing. Requ
 ```text
 $ gw show acme/rule-01
 …
-the planner needs your ruling (needs-ruling.md):
-  # Decisions at Gate A
-
-  Answer each by its number, with an option's name or your own words, like `1: seed-ae`. `1: as recommended` takes the recommendation. Greenware shows you some answers once more before they count: your own words, a plain yes the plan doesn't tie to its recommendation, and an option whose text could mean a no or a wait. The questions and options are the planner's words.
-
-  1. Who approves a candidate? (`approver`)
-     - Recommended (builds this version): `seed-ae` The AE of the seed account
-     - Or (builds this version): `territory-owner` The owner of the candidate's territory
+YOUR ANSWER
+  Gate A needs your yes to this:
+    1. Who approves a candidate? (recommended: The AE of the seed account)
+      Or (builds this version): territory-owner: The owner of the candidate's territory
 …
 next: gw approve acme/rule-01 --gate A --comment "<your rulings>"
 ```

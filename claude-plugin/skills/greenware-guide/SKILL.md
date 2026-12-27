@@ -43,7 +43,7 @@ Verify tests on real records and the golden companies, one row first, within the
 - Accept a finding and keep going: `gw accept <client>/<play> --comment "…"` (the user's words).
 - Send findings back to Build with the user's ruling: `gw accept <client>/<play> --fix all|<ids> --comment "…"` (ids from `gw show`, needs-a-human or Build-fixable; a needs-a-human finding it doesn't name stays unruled and stops the stage again).
 - Give a ruling that changes the plan: `gw reopen <client>/<play> --gate A --comment "…"`. The play replans and stops at Gate A for the user's review. `--approve` is for a one-line `Plan limit: cap 25 -> 10` ruling only; a prose ruling can't approve a plan unseen.
-The tested draft keeps its test values. The plan's `golive.md` edits (such as production mode or a schedule window) wait for Gate B, which shows them as "Will go live as"; Publish applies them after approval and reads each one back.
+The tested draft keeps its test values. The plan's `golive.md` edits (such as production mode or a schedule window) wait for Gate B, which shows each one and whether it can be undone; Publish applies them after approval and reads each one back.
 
 ## 5. Gate B, publish, switch ON
 The user approves the exact production version. Approving Gate B also records the verified client-level answers and any `--standing` answers (never a play's seeds or cuts) as client precedent. Greenware publishes it (never launching sequences) and writes the deliverables and runbook. Outbound plays go live with the kill switch **OFF**: the first runs hold drafts for review. Turning sending on is a follow-up change described in the runbook.

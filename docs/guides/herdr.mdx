@@ -109,7 +109,7 @@ The board, in the client's `board` tab and on `prefix+m`, keeps the pane's own b
 
 A stage you've passed shows `✓`. The current stage shows the play's state: `◐` running, `?` questions waiting for you, `⛨` at a gate, `✗` needs a manual fix, `⊘` blocked. A `·` is a stage still to do. The legend above the list repeats this. The inbox (`2`) groups the questions under each play, with what each holds up and its default.
 
-In the Spec, Plan and Cost tabs, the play's documents read as formatted text with their tables drawn. The Graph tab shows the planned graph (approved at Gate A) and, once Build has run, the built draft, each labelled, and fits the pane: drawn when it fits, otherwise an outline of each step and where it goes. Pick a play and the board's **Now** panel shows what its state needs, in the same colors as the chrome below: its open questions with their defaults (amber; beside the inbox, a count and the assumed answers instead), the Gate A cost and what approving creates (amber), what the working stage is doing and the checks filling in (blue), why it stopped and the fix, or who stopped it and which play is running instead (red), or what was published and anything `gw check` found since (green). Each ends with the key that acts on it and the command. Play refs on the board are links: Ctrl-click one to focus that play's tab. See [the board](/guides/running-plays#the-board) for every panel.
+In the Spec, Plan and Cost tabs, the play's documents read as formatted text with their tables drawn. The Graph tab shows the planned graph (approved at Gate A) and, once Build has run, the built draft, each labelled, and fits the pane: drawn when it fits, otherwise an outline of each step and where it goes. Pick a play and the board's **Now** panel shows what its state needs, in the same colors as the chrome below: its open questions with their defaults (amber; beside the inbox, a count and the assumed answers instead), the gate's review, [the same as `gw show` prints](/guides/running-plays#how-to-read-a-gate) (amber), what the working stage is doing and the checks filling in (blue), why it stopped and the fix, or who stopped it and which play is running instead (red), or what was published and anything `gw check` found since (green). Each ends with the key that acts on it and the command. Play refs on the board are links: Ctrl-click one to focus that play's tab. See [the board](/guides/running-plays#the-board) for every panel.
 
 ### After Herdr restarts
 
@@ -172,10 +172,10 @@ This idea names Globex, another client here.
 Which client is the play for: acme or globex? [acme] ›
 ```
 
-In the inbox popup Enter accepts a question's default and `s` skips it. The gates popup shows each play at Gate A or B with its cost, what approving creates and any warning, then asks `type approve · [r]eject · [s]kip`. A review longer than the popup comes a screenful at a time (`17 of 92 lines shown · enter for more · [r]eject · [s]kip`), and `approve` is asked for only after its end: your yes covers all of it. A key only opens the review: nothing is decided until you type it, and approving takes the whole word `approve` (as on the board), never one key, and approving then asks for anything the gate still needs, one step at a time ([what an approval can ask for](/guides/running-plays#what-an-approval-can-ask-for)). Leave an answer blank and the play stays at its gate:
+In the inbox popup Enter accepts a question's default and `s` skips it. The gates popup shows each play at Gate A or B with [the review `gw show` prints](/guides/running-plays#how-to-read-a-gate), then asks `type approve · [d]etails · [r]eject · [s]kip`. `d` shows every check, setting and id under it. What the play does, its cost, what approving does and how many lines are marked `!` stay beside the question. A review longer than the popup comes a screenful at a time (`17 of 92 lines shown · enter for more · [r]eject · [s]kip`), and `approve` is asked for only after its end: your yes covers all of it. A key only opens the review: nothing is decided until you type it, and approving takes the whole word `approve` (as on the board), never one key, and approving then asks for anything the gate still needs, one step at a time ([what an approval can ask for](/guides/running-plays#what-an-approval-can-ask-for)). Leave an answer blank and the play stays at its gate:
 
 ```txt
-type approve · [r]eject · [s]kip › approve
+type approve · [d]etails · [r]eject · [s]kip › approve
 acme has no standards (who counts as a customer, who never to contact), so nothing checked the
   workflow against any. To add one first: gw client standard acme
 Type no standards to publish without them (blank = wait) ›
@@ -183,14 +183,16 @@ Type no standards to publish without them (blank = wait) ›
 
 A plan that has to be planned again can't be approved, so the popup says that first, lists the failed checks and offers only `[r]eject · [s]kip`. Your words go back with it to the stage that has to run again.
 
-When the review is taller than the popup, the play and its client, what approving does, the cost and the warnings stay beside the prompt. A long list is counted: `u` pages up to it. The line above the prompt says how much is out of sight. `u` and Enter page up, `d` and Enter page down:
+When the review is taller than the popup, the play and its client, the verdict, the cost, what approving does and where the marked lines stand stay beside the prompt. The line above the prompt says how much is out of sight. `u` and Enter page up, Enter pages down again, and `d` and Enter show the details:
 
 ```
-Gate B · acme/lookalikes · Acme
-Approving: 44/run measured · publishes snapshot wfs_twin_1 · twin Clay · ws_demo
-! Over a cost cap: A9 · 12 of 20 checks didn't pass (2 failed)
-↑ 63 more lines above: u, then Enter
-type approve · [r]eject · [s]kip ›
+Gate B · acme/outreach · Acme
+All 4 checks passed. 3 real records tested
+A run costs 14 credits (5 data + 9 action), the mean of 3 completed…
+Switches the workflow from test to live, which turns on "Add buyers…
+10 lines marked !: not built, what goes live, could go wrong, your …
+↑ 76 more lines above: u, then Enter
+type approve · [d]etails · [r]eject · [s]kip ›
 ```
 
 Change the size of the window and the popup draws this again.

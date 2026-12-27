@@ -30,7 +30,7 @@ import {
   type ReviewLine, runRowsLine, signalEventLines, todoText, unusedSuppressionLines,
 } from "./review.ts";
 import type { PlayState } from "./schemas.ts";
-import { loadPrereqs } from "./setup.ts";
+import { loadPrereqs, personTodos } from "./setup.ts";
 import { declaredWriteSwitches, catalogNames } from "./standard-constraints.ts";
 
 /**
@@ -141,7 +141,8 @@ export interface GateAFacts {
   /** needs-ruling.md, when its options aren't the plan's data. */
   rulings: string | null;
   ownNumbers: string | null;
-  owed: OwedTodo[];
+  /** `find`: which value of the workflow it is, and where a person finds it. */
+  owed: (OwedTodo & { find?: string })[];
   groups: {
     lead: ReviewLine[]; replanned: ReviewLine[]; risks: string[]; reps: ReviewLine[]; queries: ReviewLine[]; holdouts: string | null; meanings: ReviewLine[];
     /** That the play leaves the client's approved customer profile. */
@@ -214,7 +215,7 @@ function actsAtA(s: PlanSends): { title: string; lines: BlockLine[] } {
     ...(s.audiences.length ? [line(`Writes to Clay's own Audiences: ${plural(s.audiences.length, "step")} (${s.audiences.map((x) => x.n).join(", ")})`)] : []),
     ...(s.unknown.length ? [line(`Greenware can't tell yet what ${s.unknown.length === 1 ? "this step does" : "these steps do"}, so Gate B shows it from the draft: ${s.unknown.map((x) => stop(x.says)).join("; ")}`)] : []),
   ];
-  if (s.nothing) return { title: "ONCE LIVE", lines: [line("Nothing leaves Clay: the plan's words say so, and so does every step it names"), ...lines] };
+  if (s.nothing) return { title: "ONCE LIVE", lines: [line("Nothing leaves Clay: no step of the plan says that it sends or writes, and none uses an action that does"), ...lines] };
   if (!s.outside.length) return { title: "ONCE LIVE", lines: [...(s.disagree.length ? [] : [line("The plan names no step that sends or writes outside Clay")]), ...lines] };
   return { title: "ONCE LIVE, IT ACTS OUTSIDE CLAY (the plan's words)", lines };
 }
@@ -259,8 +260,8 @@ function costAtLive(changes: readonly GoLiveChange[], measured: { total: number;
   return [line(`${what}. The measured cost is for the tested setting. At the live one expect ${ratio > 1 ? "up to" : "no less than"} about ${of(measured.total)} credits a run${measured.perMonth === null ? "" : ` and ${of(measured.perMonth)} a month`}, if the cost follows that number`, "warn")];
 }
 
-const needsDone = (x: OwedTodo): BlockLine[] => [
-  line(`${x.afterGoLive ? "Only after go-live" : "Before go-live"}, you: ${x.key}: ${stop(x.what)}. Until then: ${x.without}${x.check ? `. ${x.check}` : ""}`, x.afterGoLive ? "warn" : "info"),
+const needsDone = (x: GateAFacts["owed"][number]): BlockLine[] => [
+  line(`${x.afterGoLive ? "Only after go-live" : "Before go-live"}, you: ${x.key}: ${stop(x.what)}${x.find ? ` (${x.find})` : ""}. Until then: ${x.without}${x.check ? `. ${x.check}` : ""}`, x.afterGoLive ? "warn" : "info"),
 ];
 
 function answersAtA(x: GateAFacts): BlockLine[] {
@@ -447,7 +448,7 @@ function actsAtB(x: GateBFacts): BlockLine[] {
   go?.edits.forEach((e, i) => {
     const door = go.doors[i];
     const c = x.goLive.changes.find((y) => y.raw === e);
-    if (c?.runMode ?? RUN_MODE.test(e)) lines.push(line(`Switches the workflow from test to live${outside.length ? `, which turns on ${quotedOnce(outside.map((s) => s.name))}. What ${outside.length === 1 ? "it sends or writes" : "they send or write"} can't be taken back` : ""}`, outside.length ? "warn" : "info"));
+    if (c?.runMode ?? RUN_MODE.test(e)) lines.push(line(`Switches the workflow from test to live${outside.length ? `, which turns on ${quotedOnce(outside.map((s) => s.name))}. What ${outside.length === 1 ? "it sends or writes" : "they send or write"} can't be taken back` : door?.door === "one-way" ? `. It counts as one that can't be undone: ${door.why}` : ""}`, outside.length || (door?.door === "one-way" && !d) ? "warn" : "info"));
     else lines.push(line(`${door?.door === "one-way" ? "Can't be undone" : "Can be set back"}: ${c?.says ?? e}${door ? `. ${door.why.replace(/^./, (l) => l.toUpperCase())}` : ""}`, door?.door === "one-way" ? "warn" : "info"));
   });
   const spoken = d ? draftStepLines({ ...d, steps: loud }) : [];
@@ -679,11 +680,12 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
   const cap = pipelineFor(play.deliverable).some((s) => s.id === "verify") ? f.config.maxCreditsPerPlay : null;
   const base = { volume: planVolume(f, play), cap, signals: signalPrices(f, play, "A") };
   let fields: string[] = [];
-  let owed: OwedTodo[] = [];
+  let owed: GateAFacts["owed"] = [];
   try {
     fields = play.deliverable === "workflow" ? (loadPrereqs(dir)?.fields ?? []).map((x) => x.name) : [];
     const whole = todoText(f, play);
-    owed = play.deliverable === "workflow" ? owedTodos(f, play).map((x) => ({ ...x, what: whole(x.what) })) : [];
+    const settings = new Map(personTodos(f, play).flatMap((x) => (x.setting ? [[x.key, `setting ${x.setting.name}${x.required ? "" : ", optional"}; find it in ${stop(x.setting.where)}`] as const] : [])));
+    owed = play.deliverable === "workflow" ? owedTodos(f, play).map((x) => ({ ...x, what: whole(x.what), ...(settings.has(x.key) ? { find: settings.get(x.key)! } : {}) })) : [];
   } catch {
     // gateACreates says that prereqs.json can't be read
   }
@@ -736,15 +738,18 @@ export function gateWarnings(b: GateBlock): string[] {
   }));
 }
 
+/** Where a marked line stands, short enough to be beside a prompt. */
+const PLACE: Partial<Record<SectionId, string>> = { unbuilt: "not built", acts: "what goes live" };
+
 /** Beside a prompt, once the block has been read: what a yes does or rests on, and where its marked lines stand. */
 export function inShort(b: GateBlock): { says: string; costs: string[]; does: string | null; warnings: string | null } {
-  const heavy = b.sections.flatMap((s) => s.lines.filter((l) => l.severity === "bad" || l.severity === "warn").map(() => s.title.replace(/[,(].*$/, "").trim()));
+  const heavy = b.sections.flatMap((s) => s.lines.filter((l) => l.severity === "bad" || l.severity === "warn").map(() => PLACE[s.id] ?? s.title.toLowerCase()));
   const first = b.sections.find((s) => ["verdict", "does", "acts"].includes(s.id))?.lines[0]?.text ?? b.where.text;
   const cost = b.sections.find((s) => s.id === "cost")?.lines ?? [];
   const costs = cost.filter((l, i) => i === 0 || /^Over a cost limit/.test(l.text)).map((l) => l.text);
   const live = b.sections.find((s) => s.id === "acts")?.lines.find((l) => /^(?:Switches the workflow|Nothing changes at go-live)/.test(l.text))?.text;
   const makes = b.sections.find((s) => s.id === "answer")?.lines.find((l) => /^Approving creates /.test(l.text))?.text;
-  return { says: first, costs, does: (b.gate === "B" ? live : makes) ?? null, warnings: heavy.length ? `${plural(heavy.length, "line")} marked !: ${[...new Set(heavy)].join(", ")}` : null };
+  return { says: first, costs, does: (b.gate === "B" ? live?.replace(/\. It counts as one that can't be undone: .*$/, "") : makes) ?? null, warnings: heavy.length ? `${plural(heavy.length, "line")} marked !: ${[...new Set(heavy)].join(", ")}` : null };
 }
 
 /** Every line of a gate, details included, without marks: for a reader that looks for a fact. */

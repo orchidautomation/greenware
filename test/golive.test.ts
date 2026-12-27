@@ -587,7 +587,8 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337, ORCHID
     // The board's approve confirm line says it too.
     const said = gateBLines(report).filter((l) => l.tone === "warn").map((l) => l.text.trim());
     expect(said.filter((l) => l.startsWith("Can't be undone: "))).toHaveLength(4);
-    expect(said.filter((l) => l.startsWith("Switches the workflow from test to live"))).toHaveLength(1);
+    // Every play has this one. No step was found that it turns on, so it says why it counts, without a mark.
+    expect(gateBLines(report).map((l) => l.text.trim()).filter((l) => l.startsWith("Switches the workflow from test to live"))).toEqual([expect.stringMatching(/^Switches the workflow from test to live\. It counts as one that can't be undone: .*"Suppression check": calls clay_function/)]);
   }, 60_000);
 
   test("a play that only enriches: its edits are all two-way, and the approve line says nothing about one-way edits", async () => {

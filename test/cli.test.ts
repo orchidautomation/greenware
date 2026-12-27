@@ -796,7 +796,7 @@ test("gw init keeps the remembered factory unless --remember (test runs used to 
 test("unknown flags and extra arguments are usage errors (exit 2) that change nothing", () => {
   const ref = twinPlay();
   gw("answer", ref, "--defaults");
-  expect(gw("show", ref).out).toContain("Gate A · gate");
+  expect(gw("show", ref).out).toContain("is at Gate A: review and decide");
   const typo = gw("approve", ref, "--gate", "A", "--commnet", "ok");
   expect(typo.code).toBe(2);
   expect(oneLine(typo.err)).toBe("gw: unknown flag --commnet for gw approve (did you mean --comment?)");
@@ -807,7 +807,7 @@ test("unknown flags and extra arguments are usage errors (exit 2) that change no
   const dry = gw("run", "--dry-run", ref);
   expect(dry.code).toBe(2);
   expect(gw("status", "--jsno").code).toBe(2);
-  expect(gw("show", ref).out).toContain("Gate A · gate"); // still waiting: nothing was approved or run
+  expect(gw("show", ref).out).toContain("is at Gate A: review and decide"); // still waiting: nothing was approved or run
   expect(gw("status", "--plain").code).toBe(2);
   expect(gw("board", "--plain").code).toBe(0);
   // A value that starts with -- is still the value.
@@ -835,7 +835,7 @@ test("an empty flag value is a usage error that writes nothing (--workspace-id \
   const waiver = gw("approve", ref, "--gate", "A", "--waive-gold", "  ", "--no-run", "--json");
   expect(waiver.code).toBe(2);
   expect(JSON.parse(waiver.out).error).toEqual({ code: "usage", message: "--waive-gold needs a value, got an empty one (gw approve)", docs: "https://docs.greenware.sh/reference/troubleshooting#a-mistyped-command-or-flag" });
-  expect(gw("show", ref).out).toContain("Gate A · gate");
+  expect(gw("show", ref).out).toContain("is at Gate A: review and decide");
 }, 60_000);
 
 test("gw answer: -- for dash-leading text, -n kept inside free text, --defaults refuses a question id", () => {

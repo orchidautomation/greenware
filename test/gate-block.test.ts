@@ -192,6 +192,19 @@ test("Gate A shows every go-live edit, what can't be undone first and marked", (
   expect(heavy(block("small.A", (f) => void (f.goLive = { changes: [], problem: "line 3 isn't an edit" }))).join("\n")).toContain("line 3 isn't an edit");
 });
 
+test("a whole schedule reads as its parts, never as the text of an object", () => {
+  const [set] = edits('- trigger audience_scheduled scheduleConfig: null → {"type":"simple","value":{"frequency":"daily","endDate":"2027-01-31"}}');
+  const [moved] = edits('- trigger audience_scheduled scheduleConfig: {"value":{"frequency":"weekly"}} → {"value":{"frequency":"daily"}}');
+  expect(set!.says).toBe("sets the schedule of the audience scheduled trigger to type simple, frequency daily, end date 2027-01-31, tested with none");
+  expect(moved!.says).toBe("changes the schedule of the audience scheduled trigger from frequency weekly to frequency daily");
+  expect([set!.volume, moved!.volume].every(Boolean)).toBe(true);
+});
+
+test("a run mode that counts as one that can't be undone says why, also when no step in the draft acts outside Clay", () => {
+  const acts = inSection(block("small.B", (f) => void ((f as GateBFacts).report.goLive!.doors[0] = { door: "one-way", why: 'it feeds "Suppression check": calls a function' })), "acts");
+  expect(acts).toContain(`Switches the workflow from test to live. It counts as one that can't be undone: it feeds "Suppression check": calls a function`);
+});
+
 test("where go-live changes how much a run does, the cost says it is for the tested setting", () => {
   const cost = (name: string, ...lines: string[]) => block(name, (f) => void (f.goLive.changes = edits(...lines))).sections.find((s) => s.id === "cost")!.lines;
   const live = (ls: BlockLine[]) => ls.filter((l) => /Go-live changes how much/.test(l.text));
@@ -293,6 +306,6 @@ test("every row fits, nothing is cut, and a marked line keeps its mark at the le
 
 test("beside a prompt: the verdict or the job, and where the marked lines stand", () => {
   expect(inShort(block("sends.B"))).toMatchObject({ says: "All 4 checks passed. 3 real records tested" });
-  expect(inShort(block("sends.B")).warnings).toMatch(/^\d+ lines marked !: .*WHEN YOU APPROVE/);
+  expect(inShort(block("sends.B")).warnings).toMatch(/^\d+ lines marked !: not built, what goes live, could go wrong/);
   expect(inShort(block("small.A", (f) => { const a = f as GateAFacts; a.counts = []; a.groups.risks = []; (a.list as { risks: string[] }).risks = []; })).warnings).toBeNull();
 });

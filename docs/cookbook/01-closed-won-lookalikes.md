@@ -114,8 +114,8 @@ A2 is the one that matters. It asks a question you can't fake: if you had run th
 
 **The counts and the cost.** `gw show` prints both before you approve. In a practice run:
 
-- `source audseg_closedwon45d: 3 records (plan expected ~40 seeds)`: the source audience is smaller than the plan assumed. With a real client, find out why before you approve.
-- `credits    ~40/run planned · 0 of 500 spent in tests (hard cap)`: the price is the planner's guess, and nothing is refused on it. The 500 is `maxCreditsPerPlay`, the most the play's test runs may spend as Clay meters them. Verify runs one row first, and Gate B shows what a run really cost.
+- `! Clay has 3 records in audseg_closedwon45d (source); the plan expected ~40 seeds`: the source audience is smaller than the plan assumed. With a real client, find out why before you approve.
+- `About 40 credits a run and 1,300 a month, by the plan. An estimate: …`: the price is the planner's guess, and nothing is refused on it. `Tests try one row first and stop at 500 metered credits`: the 500 is `maxCreditsPerPlay`, the most the play's test runs may spend as Clay meters them. Verify runs one row first, and Gate B shows what a run really cost.
 
 Approve:
 
@@ -142,7 +142,7 @@ Snapshot snap_twin25 verified on 3 real-origin rows.
 45 combined data and action credits.
 ```
 
-A2 came back **unverified** because the holdout was waived at Gate A. Gate B shows this (`1 assertion unverified · holdout A2 waived at Gate A · --accept-unverified "<reason>" required`), and a bare `gw approve --gate B` is refused. With a real holdout, A2 passes or fails. An unverified assertion is not a pass. Don't approve Gate B over one you care about: add the holdout and send the play back for fresh tests (`gw reject acme/lookalikes-01 --gate B --to verify --comment "closed_won holdout added; run A2"`). In a practice run A2 stays unverified even after that, because the practice agents replay a recording. If you accept it anyway, say why: `gw approve acme/lookalikes-01 --gate B --accept-unverified "<reason>"`.
+A2 came back **unverified** because the holdout was waived at Gate A. Gate B's verdict says so (`NOT PROVEN: 3 of 4 checks passed, 1 not proven (A2)`), `YOUR ANSWER` asks for your reason (`--accept-unverified "<reason>"`), and a bare `gw approve --gate B` is refused. With a real holdout, A2 passes or fails. An unverified assertion is not a pass. Don't approve Gate B over one you care about: add the holdout and send the play back for fresh tests (`gw reject acme/lookalikes-01 --gate B --to verify --comment "closed_won holdout added; run A2"`). In a practice run A2 stays unverified even after that, because the practice agents replay a recording. If you accept it anyway, say why: `gw approve acme/lookalikes-01 --gate B --accept-unverified "<reason>"`.
 
 ## The commands, in order
 

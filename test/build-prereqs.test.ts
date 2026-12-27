@@ -65,6 +65,14 @@ test("Gate A's list asks about a pending to-do Build needs, and a launch one is 
   expect(heading).toBeGreaterThan(-1);
   expect(lines[heading + 1]).toBe(`crm.attio: Build stops until you do this: ${TODO}`);
   expect(lines).toContain("Before go-live, you: slack.channel: Create the #ae-lookalikes Slack channel. Until then: the plan doesn't say what depends on it");
+  // One that asks for a value says which, and where to find it.
+  const asked = join(playDir(t.f, ref), "prereqs.json");
+  const was = readFileSync(asked, "utf8");
+  const plan = JSON.parse(was);
+  const setting = { name: "review_channel", where: "Slack > the channel > About", kind: "text" };
+  writeFileSync(asked, JSON.stringify({ ...plan, external: plan.external.map((x: { key: string }) => (x.key === "slack.channel" ? { ...x, setting } : x)) }));
+  expect(gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text.trim()).join("\n")).toContain("Create the #ae-lookalikes Slack channel (setting review_channel; find it in Slack > the channel > About). Until then: ");
+  writeFileSync(asked, was);
   // A long to-do is shown to a generous limit, with where the rest is. Blank-looking letters and a line break in it write nothing of their own.
   const file = join(playDir(t.f, ref), "prereqs.json");
   const p = JSON.parse(readFileSync(file, "utf8"));
