@@ -65,13 +65,16 @@ export class PlayBusyError extends FactoryError {
     super(
       stuck
         ? `${refString(ref)} can't be taken yet: ${holderName(lease)} began to clear an earlier run's lock at ${lease.startedAt} and hasn't finished${unsure(lease)}. ${stuck}`
-        : `${refString(ref)} is being run by pid ${lease.pid} on ${lease.host} since ${lease.startedAt} (heartbeat ${lease.heartbeatAt})${unsure(lease)}; ${hint}`,
+        : `${refString(ref)} is being run by ${holderName(lease)} since ${lease.startedAt} (heartbeat ${lease.heartbeatAt})${unsure(lease)}; ${hint}`,
     );
   }
 }
 
-/** Who has a lock, for a message. A process whose claim was cut short, or is still being written, is not known. */
-export const holderName = (lease: LeaseInfo): string => (lease.clearing && !lease.pid ? "another gw process" : `pid ${lease.pid} on ${lease.host}`);
+/** Who has a lock, for a message. A process whose claim or lease was cut short, or is still being written, is not known. */
+export const holderName = (lease: LeaseInfo): string => (lease.pid ? `pid ${lease.pid} on ${lease.host}` : "another gw process");
+
+/** A process id for --json: null when it isn't known, never 0, which `kill` takes for the caller's own process group. */
+export const knownPid = (pid: number | null | undefined): number | null => pid || null;
 
 /** What a person does about a process that stopped part way through clearing a lock, or null when it is not that. */
 export function clearingHint(lease: LeaseInfo): string | null {
@@ -773,7 +776,7 @@ export function inspectRun(f: Factory, play: PlayState, { ps = true }: { ps?: bo
   const lease = readLease(f, play) ?? undefined;
   const expiry = lease ? leaseExpiry(lease, Date.now(), ps) : null;
   if (play.status !== "running") {
-    if (lease && !expiry) return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is advancing it${unsure(lease, ps)}` };
+    if (lease && !expiry) return { state: "live", lease, reason: `${holderName(lease)} is advancing it${unsure(lease, ps)}` };
     // A play that waits by itself (wait-out.ts) has no run to miss: what a gw killed right after planning the wait left behind says nothing.
     const waits = play.status === "ready" && play.wait?.until;
     return { state: "idle", ...(waits ? {} : { lease }), reason: `${play.status}; no run in progress` };
@@ -784,7 +787,7 @@ export function inspectRun(f: Factory, play: PlayState, { ps = true }: { ps?: bo
   if (open?.runId && open.runId !== lease.runId) {
     return { state: "stale", lease, reason: `its open attempt belongs to run ${open.runId}, but the lease is ${lease.runId}` };
   }
-  return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is running it${unsure(lease, ps)}` };
+  return { state: "live", lease, reason: `${holderName(lease)} is running it${unsure(lease, ps)}` };
 }
 
 /**

@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Factory, FactoryError } from "../core/factory.ts";
 import { nowIso } from "../core/fsutil.ts";
-import { PlayBusyError } from "../core/lease.ts";
+import { knownPid, PlayBusyError } from "../core/lease.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadPlay, refString } from "../core/play.ts";
 import { refuseInStage } from "../core/questions.ts";
@@ -29,14 +29,14 @@ export async function resumeCommand(f: Factory, io: Io, detach: boolean): Promis
   const resumed: Record<string, unknown>[] = [];
   // A play gw can't read may be one whose run died: that is never a clean finish.
   let code = damaged.length ? 1 : 0;
-  let background: { pid: number; log: string } | undefined;
+  let background: { pid: number | null; log: string } | undefined;
   if (detach && dead.length && !usingHerdr(f)) {
     background = await inBackground(f);
     dead.forEach((x, i) => {
       say(`${i ? "queued" : "resuming"} ${where(x)}: ${x.why}${i ? "; it stays as it is until the ones before it have run" : ""}`);
       resumed.push({ command: "resume", ref: refString(x.play), ok: true, queued: i > 0, why: x.why });
     });
-    say(`one at a time in the background (pid ${background.pid}); follow it in ${background.log}`);
+    say(`one at a time in the background${background.pid ? ` (pid ${background.pid})` : ""}; follow it in ${background.log}`);
   } else {
     for (const x of dead) {
       say(`resuming ${where(x)}: ${x.why}`);
@@ -82,7 +82,7 @@ async function goOn(f: Factory, x: ResumeItem): Promise<Result> {
 }
 
 /** One `gw resume` in the background: it takes the plays one after another, as this one would. */
-async function inBackground(f: Factory): Promise<{ pid: number; log: string }> {
+async function inBackground(f: Factory): Promise<{ pid: number | null; log: string }> {
   const log = join(f.root, ".greenware", "logs", "resume.log");
   const child = startGw(f, ["resume"], log);
   // A short run can be over already, with the exit code of a play that needs a fix: what it said tells whether it started.
@@ -93,7 +93,7 @@ async function inBackground(f: Factory): Promise<{ pid: number; log: string }> {
     setTimeout(() => done(null), 1_000);
   });
   if (failed) throw new FactoryError(`the background gw resume didn't start (${failed}); see ${log}`);
-  return { pid: child.pid ?? 0, log };
+  return { pid: knownPid(child.pid), log };
 }
 
 /** A failure, then a play that needs a fix, then fine, as in `gw run`. */

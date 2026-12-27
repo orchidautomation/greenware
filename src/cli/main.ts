@@ -17,7 +17,7 @@ import { gateReviewLines, laterLines, repsChangedLines } from "../core/review.ts
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
-import { inspectRun } from "../core/lease.ts";
+import { inspectRun, knownPid } from "../core/lease.ts";
 import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
 import { boundTo, nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
@@ -2755,7 +2755,7 @@ const NOT_FOUND = /^(No play|Unknown client|No factory|no client|No questions)/i
  */
 function classify(e: unknown): { exit: number; code: string; message: string; details?: Record<string, unknown> } {
   if (e instanceof UsageError) return { exit: 2, code: "usage", message: e.message };
-  if (e instanceof PlayBusyError) return { exit: 4, code: e.code, message: e.message, details: { lease: e.lease } };
+  if (e instanceof PlayBusyError) return { exit: 4, code: e.code, message: e.message, details: { lease: { ...e.lease, pid: knownPid(e.lease.pid) } } };
   if (e instanceof FactoryError) {
     const code = (e as { code?: unknown }).code;
     return { exit: 1, code: typeof code === "string" ? code : NOT_FOUND.test(e.message) ? "not_found" : "refused", message: e.message };

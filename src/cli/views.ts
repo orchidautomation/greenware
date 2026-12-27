@@ -14,7 +14,7 @@ import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../c
 import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
 import { isHeld } from "../core/hold.ts";
-import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
+import { holderName, inspectRun, knownPid, openAttempt, type RunInspection } from "../core/lease.ts";
 import { boundTo, type Next, nextStep, showFirst } from "../core/next.ts";
 import { playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -50,15 +50,15 @@ export function playExitCode(f: Factory, play: PlayState, run?: RunInspection): 
 }
 
 /** The run, as JSON: who runs it and since when (live), or why nobody does (stale). */
-export function runJson(play: PlayState, r: RunInspection): { state: RunInspection["state"]; pid?: number; host?: string; since?: string; reason: string } {
+export function runJson(play: PlayState, r: RunInspection): { state: RunInspection["state"]; pid?: number | null; host?: string; since?: string; reason: string } {
   const since = r.lease?.startedAt ?? openAttempt(play)?.startedAt;
-  return { state: r.state, ...(r.state === "live" && r.lease ? { pid: r.lease.pid, host: r.lease.host } : {}), ...(since && r.state !== "idle" ? { since } : {}), reason: r.reason };
+  return { state: r.state, ...(r.state === "live" && r.lease ? { pid: knownPid(r.lease.pid), host: r.lease.host } : {}), ...(since && r.state !== "idle" ? { since } : {}), reason: r.reason };
 }
 
 /** The text lines for a play's run state (only when something runs it, or should). */
 export function runLines(play: PlayState, r: RunInspection): string[] {
   const ref = refString(play);
-  if (r.state === "live" && r.lease) return [`run: live · pid ${r.lease.pid} on ${r.lease.host} since ${r.lease.startedAt} (heartbeat ${r.lease.heartbeatAt})`];
+  if (r.state === "live" && r.lease) return [`run: live · ${holderName(r.lease)} since ${r.lease.startedAt} (heartbeat ${r.lease.heartbeatAt})`];
   if (r.state === "stale") return [`run: interrupted · ${r.reason} (gw retry ${ref} recovers it)`];
   return [];
 }
