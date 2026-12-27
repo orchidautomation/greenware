@@ -60,7 +60,8 @@ const didNotHappen = ({ calls, resolved }: Ledger, id: string): boolean => [...c
  */
 function onRecord(f: Factory, play: PlayState): boolean {
   const said = play.statusMessage ?? "";
-  if (said.startsWith(BUILD_BLOCKED) && loadSetup(f, play)?.external.some((x) => x.status === "done" && said.startsWith(`${BUILD_BLOCKED}your to-do ${x.key}.`))) return true;
+  // Build stops on a to-do, a connection or a login, never on a call, even when the to-do's words name one.
+  if (said.startsWith(BUILD_BLOCKED)) return loadSetup(f, play)?.external.some((x) => x.status === "done" && said.startsWith(`${BUILD_BLOCKED}your to-do ${x.key}.`)) ?? false;
   const call = /gw client resolve-call \S+ (\S+)/.exec(said)?.[1];
   // gw asks for one only where it leaves the play blocked. In any other stop the words come from elsewhere, such as a step's name.
   if (play.status !== "blocked" || !call || !didNotHappen(readLedger(f, play.client), call)) return false;

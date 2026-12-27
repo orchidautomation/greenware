@@ -148,7 +148,7 @@ test("a stage that quotes a call recorded long ago doesn't hide that it stops th
   expect(await retry()).toBe("3");
 });
 
-for (const recorded of ["before Plan"] as const) {
+for (const recorded of ["before Plan", "after the stop"] as const) {
   test(`a to-do that quotes a call recorded ${recorded} doesn't hide that Build stops on it again before its agent starts`, async () => {
     const sample = new ScriptedRunner("blocked-build");
     const record = () => resolveInterruptedCall(t.f, "acme", "old", "did-not-happen", { by: "pat" });
@@ -172,6 +172,7 @@ for (const recorded of ["before Plan"] as const) {
       const stopped = loadPlay(t.f, ref);
       expect(stopped).toMatchObject({ stage: "build", status: "blocked", statusMessage: expect.stringContaining("your to-do crm.attio. · do this: Run gw client resolve-call acme old did-not-happen") });
       expect(stopped.attempts.at(-1)!.stage).toBe("plan"); // Build's agent never started
+      if (!i && recorded === "after the stop") record();
       const n = next(ref);
       seen.push([SAME.exec(n.reason)?.[1], i ? n.needsHuman : undefined, others(n)?.includes('gw stop acme/p --comment "<why>"') ?? false]);
     }
