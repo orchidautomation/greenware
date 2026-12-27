@@ -182,7 +182,7 @@ test("an email to somebody else than the plan says is shown with that address, a
   expect(lines).toContain('Greenware can\'t tell who gets the 3 real rows tested (3: Greenware can\'t tell whether "Email the rep" sends to the rep). To settle it, change the plan: gw reject acme/p-01 --gate B --to plan --comment \'name the field of "Email the rep" that holds who gets it, under Who gets it\'');
 });
 
-test("an honest play that emails its own rep has no warning at either gate, once the plan names the field", async () => {
+test("an honest play that emails its own rep has no warning about it at either gate, once the plan names the field", async () => {
   const { atA, atB, lines } = await toGateB({ slack: false, task: false, extra: [{ name: "Email the rep", gets: "rep, in to", spec: tool("send-email", MAIL, `w: pin(who, "$.send_to_email"), n: pin(who, "$.rep_name"), ${DOMAIN}`, `to: ref("{{w}}"), subject: ref("New account: {{domain}}"), body: ref("Hi {{n}}, {{domain}} looks like your recent wins. Please review it this week.")`) }] });
   expect(atA).toEqual([{ text: "Email the rep → rep (in `to`), as the client's rep list says, or nobody" }, LOOKS]);
   // What else changes by row is said, and is no warning.

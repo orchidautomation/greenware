@@ -193,6 +193,9 @@ test("the yes says which plays a changed rep touches, as the list tells it, and 
   const command = 'gw idea acme "change acme/p-02: use the current rep list, whatever else it does"';
   const live: ClientPart = { ...part("reps", fact("own1")), accept: () => ({ plays: [{ play: "acme/p-02", state: "published", sendsToEarlier: true, says: "acme/p-02 is published, and still sends to the earlier rep until it's updated", command }] }) };
   expect((await approve(t.f, "acme", { expect: buildSheet(t.f, "acme", [live]).hash, corrections: [], parts: [live], width: 80 })).lines).toContain(`  ${command}`);
+  // One whose Publish never finished says how to find out.
+  const cut: ClientPart = { ...live, accept: () => ({ plays: [{ play: "acme/p-03", state: "unknown", sendsToEarlier: false, says: "It isn't known whether acme/p-03 is published: Publish didn't finish", command: "gw retry acme/p-03" }] }) };
+  expect((await approve(t.f, "acme", { expect: buildSheet(t.f, "acme", [cut]).hash, corrections: [], parts: [cut], width: 80 })).lines).toContain("  gw retry acme/p-03");
 });
 
 test("stopping before the end approves nothing, and keeps what was typed for the code at the end", async () => {

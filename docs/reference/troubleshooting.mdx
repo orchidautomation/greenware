@@ -2448,13 +2448,15 @@ This computer has no rep list for acme (git ignores clients/acme/reps/), so Gree
 
 The plan hands work to the client's reps, and a fresh clone doesn't have the list. Copied from another computer, it also needs that factory's secret (`.greenware/secret`). `Nobody on acme's rep list on this computer is confirmed` means that the deal owners were read again here and nobody has said who they are yet: every row would be held, so the play stops first.
 
-### "… holds the work email of owner …", or "… holds the name of owner …"
+### "Greenware keeps 2 files of this play out of git, because they name the client's reps"
 
 ```txt
-build/who.json holds the work email of owner 005SIM000000001AAA. Git takes that file, and whoever clones the factory would read it. Move it to .greenware/reps/, which git ignores, or name reps by owner ID in it
+Greenware keeps 2 files of this play out of git, because they name the client's reps: build/who.json (riley@acme.example); build/notes.md ("Will" beside owner 005SIM000000002AAA). Nothing else changes. To commit one anyway, delete its line in plays/acme/p-01/.gitignore
 ```
 
-Build, Verify, Audit and Document each look through the play's files for the client's reps: a work email, or a name next to that person's owner ID. The stage tries once more with this message. If it stops again, move the file named into the play's `.greenware/reps/` yourself, then `gw retry <client>/<play>`. Your own words are left alone: the idea, your answers and your comments. So is a file that names a rep without their owner ID.
+Nothing is wrong, and nothing stopped. After each stage from Build on, gw looks through the files its agent just wrote for the client's reps: a work email, or a name close to that person's owner ID. It lists each such file in the play folder's own `.gitignore`, and never moves or changes the file. The words in brackets are the ones it means. "Will" may just be a word: delete the file's line, and it stays off the list until an agent writes the file again.
+
+It isn't exact. A name without an owner ID nearby isn't noticed. Files that you or Greenware wrote aren't looked at: your idea, answers and test rows, `settings.py`, `setup.json`, `ops.md` and the approvals. When git had the file before, an ignore line doesn't take it out, so the line ends with the `git … rm --cached` command that does. It keeps the file on disk.
 
 ### "reps.json was edited by hand or isn't this factory's"
 
@@ -2495,7 +2497,8 @@ Both gates list each step that sends or writes outside Clay. Gate A shows what t
 | `nobody, says the plan, … Greenware can't tell whether it only reads` | The step holds somebody's address or the record's owner, and Clay doesn't show what it does with it. Check that it sends nothing |
 | `nobody, says the plan, and the plan's own words for it say that it may send` | Gate A: the step's name or type talks of sending, or two rows have its name. Open the plan and check what it does, or reject and ask for who gets it |
 | `nobody itself, says the plan` | Nothing to do. A loop, map or fork sends nothing by itself, and the steps in it have lines of their own |
-| `nobody: the plan says these only read or save in Clay` | Nothing to do. Build refuses a step it can see sending. At Gate B, `unchecked` marks one whose inside Clay doesn't show, such as a table function |
+| `nobody: the plan says these only read or save in Clay` | Nothing to do. Gate A says it, and Build refuses a step it can see sending |
+| `NOT CHECKED: … → nobody, says the plan` | Gate B: only the plan says that these steps send nothing. Greenware can't see inside them, for example a table function or a tool it has no record of, whatever they are called. Open each one in Clay and look before you approve |
 
 ### Plan is `flawed`: "doesn't say who gets what this step sends or writes outside Clay"
 

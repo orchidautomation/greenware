@@ -22,7 +22,8 @@ gh repo create "<you>/<agency>-factory" --private --source . --push
 | `clients/*/reps/` | the [client's sales reps](/cookbook/route-to-reps#the-clients-rep-list): names and work emails. A clone without it stops before Build and says so |
 | `clients/*/ledger.jsonl` | the spend and call ledger: large and operational |
 | `.greenware/` | the engine's signing secret, cache, locks and shim, and the twin's simulated workspace |
-| `plays/*/*/.greenware/` | per-stage context snapshots (copies), and in `reps/` the build files and test results that name [the client's sales reps](/cookbook/route-to-reps#the-clients-rep-list) |
+| `plays/*/*/.greenware/` | per-stage context snapshots (copies) |
+| the files listed in `plays/<client>/<play>/.gitignore` | files a stage's agent wrote that name [one of the client's sales reps](/cookbook/route-to-reps#the-clients-rep-list), such as the code of the step that decides who gets a row. gw writes that list, the gates and `gw show` say which files and which words, and deleting a line commits that file |
 | `plays/*/*/deliverables/*.csv`, `plays/*/*/deliverables/results.json`, `plays/*/*/results.json`, `plays/*/*/.table-export-*/` | the people and companies a play found: client data. The rest of `deliverables/` is committed |
 | `plays/*/*/test-rows/`, `plays/*/*/evidence/` | the rows you gave to test with, and what Verify read back |
 | `plays/*/*/build/*`, except `build/graph.json` | the payloads Build sent to Clay. They can hold a whole suppression list, and Build sends them again when it runs again, so nothing can be taken out of them. `graph.json` is the committed record of what was built |

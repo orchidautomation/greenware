@@ -839,9 +839,9 @@ function stillLive(approval: Approval | null): string {
   return `
 ## Still live; unpublish in Clay
 
-These published workflows share this play's name, trigger or source audience, or are what its idea changes, and were still live when ${approval?.by ?? "a person"} approved Gate B (\`--ack-live\`). Greenware has no unpublish command and this play did not touch them: until a person unpublishes them in Clay, they keep running next to this one (double credits, duplicate CRM writes). \`gw clay workflows get <id>\` shows \`publishedSnapshotId: null\` once one is unpublished.
+These published workflows share this play's name, trigger or source audience, or are named in its idea, and were still live when ${approval?.by ?? "a person"} approved Gate B (\`--ack-live\`). Greenware has no unpublish command and this play did not touch them: until a person unpublishes them in Clay, they keep running next to this one (double credits, duplicate CRM writes). \`gw clay workflows get <id>\` shows \`publishedSnapshotId: null\` once one is unpublished.
 
-${kept.map((x) => `- ${describeSibling(x)}: still live; unpublish in Clay`).join("\n")}\n`;
+${kept.map((x) => `- ${describeSibling(x)}: still live; unpublish in Clay${x.reasons.every((r) => r === "named") ? " if this play replaces it" : ""}`).join("\n")}\n`;
 }
 
 
@@ -1106,5 +1106,7 @@ function wentLiveWrong(workflowId: string, snapshotId: string, back: string | { 
 function driftError(drift: string[]): string {
   return onlyCutDrift(drift)
     ? `a Gate A cut changed in Clay after Gate B (${drift.join("; ")}); restore it as shown, then gw retry`
+    // Some already say the command that reopens it, with why; a second one without a comment would only be refused.
+    : drift.some((d) => /gw reopen \S+ --gate B --comment /.test(d)) ? `the reviewed draft can't go live as it is. That builds and tests it again, and you approve it again. Why: ${drift.join("; ")}`
     : `the reviewed draft changed after Gate B (${drift.join("; ")}); gw reopen --gate B, then re-verify and re-approve`;
 }

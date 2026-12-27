@@ -582,7 +582,10 @@ export function linesOf(known: readonly Known[]): SendLine[] {
   const [these, only] = silent.length === 1 ? ["this", "reads or saves"] : ["these", "read or save"];
   return [
     ...known.filter((x) => !silent.includes(x)).map(lineOf),
-    ...(silent.length ? [{ text: `${silent.map((x) => x.step).join(", ")} → nobody: the plan says ${these} only ${only} in Clay${silent.some((x) => x.built) ? ", unchecked" : "; Build refuses any it can see sending"}.` }] : []),
+    // At Gate B only the steps Greenware can't see into are left here, and only the plan says that they send nothing.
+    ...(silent.length ? [silent.some((x) => x.built)
+      ? { text: `NOT CHECKED: ${silent.map((x) => x.step).join(", ")} → nobody, says the plan. Greenware can't see whether ${these === "this" ? "it sends" : "they send"} anything. Look in Clay before you approve.`, tone: "warn" as const }
+      : { text: `${silent.map((x) => x.step).join(", ")} → nobody: the plan says ${these} only ${only} in Clay; Build refuses any it can see sending.` }] : []),
   ];
 }
 

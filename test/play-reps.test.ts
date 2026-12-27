@@ -1,7 +1,7 @@
 /** A client's rep list inside one play (ORCHID-772): Plan, the question at Gate A, Build, Verify, and a list that changes later. */
 import { spawnSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
@@ -12,14 +12,16 @@ import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
 import { askLines, gateAList } from "../src/core/gate-asks.ts";
 import { decisionErrors } from "../src/core/gate-decisions.ts";
-import { approvalWords, approveWith, decideGate, holdRulings, holdWords, loadApproval, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
+import { approvalWords, approveWith, decideGate, holdRulings, holdWords, loadApproval, reopenGate, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
 import { appendEvent, createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
-import { askForReps, nothingHandedOff, readRepAnswer, repsUnread, repsChangedLine, repsDecision, repsGraphErrors, repsFileErrors, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION, noteHandoffs, whoGotRows } from "../src/core/play-reps.ts";
+import { askForReps, nothingHandedOff, readRepAnswer, repsUnread, repsChangedLine, repsDecision, repsGraphErrors, keepRepsOut, keptRepsLine, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION, noteHandoffs, whoGotRows } from "../src/core/play-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { scrubTerms } from "../src/core/promote.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { FIND_NODE, loadReps, readRep, repsPart, type RepsRecord, repOf, saveReps, WHO_NODE, whoCode } from "../src/core/reps.ts";
-import { changesPlays } from "../src/core/live-workflows.ts";
+import { beforeRun, keptOutOfGit } from "../src/core/kept-out.ts";
+import { namedPlays } from "../src/core/live-workflows.ts";
+import { recordPersonTodoDone } from "../src/core/setup.ts";
 import { draftFacts } from "../src/core/draft-reach.ts";
 import { draftSends, sendReplan } from "../src/core/send-to.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -386,7 +388,7 @@ test("a factory without the list, like a fresh clone, stops before Build spends 
 
 // ------------------------------------------------------------------------------------------------------- a whole run, and a list that changes
 
-const publish = () => decideGate(t.f, REF, { gate: "B", decision: "approved", by: "dana", ackNoStandards: true });
+const publish = () => decideShown(t.f, REF, { gate: "B", decision: "approved", by: "dana", ackNoStandards: true });
 /** Build and Verify, which have to pass the first time. */
 async function toGateB() {
   const built = await advance(t.f, REF, { runner: runner() });
@@ -475,41 +477,139 @@ test("a published workflow still sends to the earlier rep, and saving the change
   expect(confirm([SAM, "left"]).plays).toMatchObject([{ state: "building", command: null }]);
 });
 
-test("what names a rep stays out of every file git takes, and Build says which file doesn't", async () => {
-  process.env.TEST_OWNER = RILEY;
-  approve(`1: Riley Novak, ${EMAIL}, active`);
-  const git = (...args: string[]) => spawnSync("git", args, { cwd: t.f.root, encoding: "utf8" }).stdout;
-  git("init", "-q", ".");
-  const held = () => git("ls-files", "-o", "-z", "--exclude-standard").split("\0").filter((x) => x && /Riley Novak|riley\.novak@acme/i.test(readFileSync(join(t.f.root, x), "utf8")));
-  // The run ends the same, with the two steps' files where git doesn't look.
-  const built = await toGateB();
-  expect(held()).toEqual([]);
-  expect(existsSync(join(dir(), ".greenware", "reps", "who.json"))).toBe(true);
-  expect(repsFileErrors(t.f, built)).toEqual([]);
+const git = (...args: string[]) => spawnSync("git", args, { cwd: t.f.root, encoding: "utf8" }).stdout;
+const atGateB = (more: object = {}) => decideShown(t.f, REF, { gate: "B", decision: "approved", by: "dana", ackNoStandards: true, ...more });
 
-  const write = (file: string, text: string) => { mkdirSync(join(dir(), file, ".."), { recursive: true }); writeFileSync(join(dir(), file), text); const errors = repsFileErrors(t.f, built); rmSync(join(dir(), file)); return errors; };
-  const where = "Git takes that file, and whoever clones the factory would read it. Move it to .greenware/reps/, which git ignores, or name reps by owner ID in it";
-  expect(write("build/runs.csv", `id,to\n1,${EMAIL.toUpperCase()}\n`)).toEqual([`build/runs.csv holds the work email of owner ${RILEY}. ${where}`]);
-  expect(write("build/graph.json", JSON.stringify({ code: whoCode(loadReps(t.f, "acme").reps).replaceAll(EMAIL, "") }))).toEqual([`build/graph.json holds the name of owner ${RILEY}. ${where}`]);
-  expect(write("evidence/rows.json", JSON.stringify([{ owner: RILEY.slice(0, 15), rep: "riley novak" }]))).toHaveLength(1);
-  // A name alone, another owner's ID beside it, one far from it, and what git ignores.
-  for (const [file, text] of [["build/a.md", "Routes Riley Novak's accounts"], ["build/b.md", `Riley Novak covers for ${PAT}`], ["build/c.md", `Riley Novak${" x".repeat(300)} ${RILEY}`], ["deliverables/rows.csv", EMAIL], [".greenware/reps/x.json", EMAIL], ["feedback/gate-B-1.md", `${EMAIL} said so`]] as const) expect([file, write(file, text)]).toEqual([file, []]);
-  // The client's own words about a rep are theirs, wherever a stage repeats them.
-  const idea = readFileSync(join(dir(), "idea.md"), "utf8");
-  writeFileSync(join(dir(), "idea.md"), `${idea}\nSend them to Riley Novak, ${EMAIL}.\n`);
-  expect(repsFileErrors(t.f, built)).toEqual([]);
-  expect(write("build.txt", `As asked, it goes to ${EMAIL}`)).toEqual([]);
+test("a file an agent wrote that names a rep stays out of git, and the play goes on to done with every file as it was", async () => {
+  process.env.TEST_OWNER = RILEY;
+  // Words that are names too: nobody can tell for sure, so gw says which it means and stops nothing.
+  const GRANT = "005SIM000000004AAA";
+  confirm([SAM, "Will, will@acme.example"], [PAT, "May, may@acme.example"], [GRANT, "Grant Thornton, grant@acme.example"]);
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  git("init", "-q", ".");
+  const files = {
+    "build/build/will.md": `Rows of ${SAM} will be held.`,
+    "build/build/may.md": `Rows of ${PAT} may be held.`,
+    "build/build/our #1 [auditor].md": `Grant Thornton is an account of ${GRANT}.`,
+    "build/notes/by-id.md": `Rows of ${RILEY} go to the rep.`,
+    "verify/evidence/run.json": JSON.stringify({ send_to_email: EMAIL }),
+    "document/deliverables/handover.md": `Ask Riley Novak (${RILEY}).`,
+  };
+  const naming = handoffPlay({ files });
+  roots.push(naming);
+  const run = () => advance(t.f, REF, { runner: new ScriptedRunner("lookalikes", { overlay: naming }) });
+  const built = await run();
+  expect([built.stage, built.attempts.filter((a) => a.stage === "build").length]).toEqual(["gate_b", 1]);
+  const said = gateB(built).find((l) => l.startsWith("Greenware keeps"))!;
+  for (const x of ["build/find.json (will@acme.example, may@acme.example, grant@acme.example and 1 more)", "build/who.json (", `build/will.md ("Will" beside owner ${SAM})`, `build/may.md ("May" beside owner ${PAT})`, `build/our #1 [auditor].md ("Grant Thornton" beside owner ${GRANT})`]) expect(said).toContain(x);
+  expect(said).toEndWith("Nothing else changes. To commit one anyway, delete its line in plays/acme/p-01/.gitignore");
+  atGateB();
+  const done = await run();
+  expect([done.stage, done.status, done.attempts.every((a) => ["success", "needs_clarification"].includes(a.outcome!))]).toEqual(["document", "done", true]);
+  const kept = ["build/find.json", "build/may.md", "build/our #1 [auditor].md", "build/who.json", "build/will.md", "deliverables/handover.md", "evidence/run.json"];
+  expect(keptOutOfGit(dir()).sort()).toEqual(kept);
+  // Git goes by it, with everything else of the play in: nothing it takes names a rep.
+  git("add", "-A");
+  const taken = git("ls-files", "-z").split("\0").filter(Boolean);
+  for (const x of kept) expect([x, taken.includes(`plays/acme/p-01/${x}`)]).toEqual([x, false]);
+  for (const x of ["notes/by-id.md", "build.json", "snapshot.json", "verification.json", "events.jsonl", "ops.md", "published.json", "deliverables/README.md"]) expect([x, taken.includes(`plays/acme/p-01/${x}`)]).toEqual([x, true]);
+  expect(taken.filter((x) => /Riley Novak|riley\.novak@acme/i.test(readFileSync(join(t.f.root, x), "utf8")))).toEqual([]);
+  // Nothing was moved, changed or emptied.
+  for (const [x, text] of Object.entries(files)) expect(readFileSync(join(dir(), x.slice(x.indexOf("/") + 1)), "utf8")).toBe(text);
+  // The person can have one back, and a file git already had is said to be there still.
+  edit(".gitignore", (x) => x.replace("/build/will.md\n", ""));
+  expect(keptOutOfGit(dir())).not.toContain("build/will.md");
+  git("add", "-f", "plays/acme/p-01/build/who.json");
+  expect(keptRepsLine(t.f, done)).toContain(`Git has build/who.json already, and keeps taking it until you run: git -C "${dir()}" rm --cached -- "build/who.json"`);
 });
 
-test("a Build that leaves the rep's name where git takes it is sent back, with the files", async () => {
+test("a rep who leaves between Gate B and Publish stops it with one command, and that command works", async () => {
   process.env.TEST_OWNER = RILEY;
   approve(`1: Riley Novak, ${EMAIL}, active`);
-  const leaky = handoffPlay({ leak: true });
-  roots.push(leaky);
-  const b = await advance(t.f, REF, { runner: new ScriptedRunner("lookalikes", { overlay: leaky }) });
-  expect([b.stage, b.status]).toEqual(["build", "manual"]);
-  const said = b.attempts.at(-1)!.errors!.join("\n");
-  for (const file of ["build/find.json", "build/who.json"]) expect(said).toContain(`${file} holds the work email of owner ${RILEY}`);
+  await toGateB();
+  atGateB();
+  confirm([RILEY, "left"]);
+  const { stage, statusMessage } = await advance(t.f, REF, { runner: runner() });
+  expect(stage).toBe("publish");
+  expect(statusMessage!.match(/gw reopen/g)).toHaveLength(1);
+  expect(statusMessage).toEndWith('gw reopen acme/p-01 --gate B --comment "use the current rep list"');
+  reopenGate(t.f, REF, { gate: "B", comment: "use the current rep list", by: "dana" });
+  expect(loadPlay(t.f, REF)).toMatchObject({ stage: "build", status: "ready" });
+});
+
+test("an agent that writes a Clay answer where only gw writes is told where it can", async () => {
+  const play = { ...loadPlay(t.f, REF), stage: "build" as const };
+  const r = clayx(["workflows", "list", "--output", ".greenware/reps/x"], { factory: t.f, client: loadClient(t.f, "acme"), play, mode: "twin", stage: "build" });
+  expect(r.stderr + r.stdout).toContain("--output build/runs.csv. A file that names a sales rep can go there too: gw keeps it out of git by itself");
+});
+
+test("what the person or the engine wrote names whom it likes: the play gets to done, with all of it in git but the rows", async () => {
+  process.env.TEST_OWNER = RILEY;
+  // A to-do answered with a rep's address, the person's own rows with one, and an approver who is one.
+  const todo = { key: "slack.reviewer", what: "Who reviews the held rows", neededBy: "launch", required: false, setting: { name: "reviewer", where: "Slack", kind: "email" } };
+  const owing = handoffPlay({
+    extra: [{ name: "[GREENWARE] settings", gets: "—", type: "code", spec: 'code: readFileSync("settings.py", "utf8"), inputSchema: { type: "object", properties: {} }, outputSchema: { reviewer: "string", reviewer_missing: "string" }' }],
+    swaps: [["plan/prereqs.json", '"external": []', `"external": [${JSON.stringify(todo)}]`]],
+  });
+  roots.push(owing);
+  const ref = createPlay(t.f, "acme", "hand lookalikes of our last wins to the AEs", { id: "p-02" });
+  const at = playDir(t.f, ref);
+  const go = () => advance(t.f, ref, { runner: new ScriptedRunner("lookalikes", { overlay: owing }) });
+  await go();
+  acceptAllDefaults(t.f, ref);
+  expect(await go()).toMatchObject({ stage: "gate_a" });
+  const rows = `domain,name,owner_email\nnorthwind.example,Northwind,${EMAIL}\n`;
+  mkdirSync(join(at, "test-rows"), { recursive: true });
+  writeFileSync(join(at, "test-rows", "closed-won.csv"), rows);
+  decideGate(t.f, ref, { gate: "A", decision: "approved", by: EMAIL, comment: `1: Riley Novak, ${EMAIL}, active`, asIs: true });
+  recordPersonTodoDone(t.f, ref, "slack.reviewer", { by: EMAIL, value: EMAIL });
+  const built = await go();
+  expect([built.stage, built.statusMessage && built.status, built.attempts.at(-1)!.errors ?? []]).toEqual(["gate_b", "gate", []]);
+  decideShown(t.f, ref, { gate: "B", decision: "approved", by: EMAIL, ackNoStandards: true });
+  const done = await go();
+  expect([done.stage, done.status, done.attempts.filter((a) => !["success", "needs_clarification"].includes(a.outcome!))]).toEqual(["document", "done", []]);
+  git("init", "-q", ".");
+  git("add", "-A");
+  const taken = git("ls-files", "-z").split("\0");
+  for (const x of ["test-rows/closed-won.csv", "setup.json", "settings.py", "ops.md", "approvals/B.json"]) {
+    expect([x, readFileSync(join(at, x), "utf8").includes(EMAIL)]).toEqual([x, true]);
+    // Every factory's own .gitignore leaves the rows a person gave out.
+    expect([x, taken.includes(`plays/acme/p-02/${x}`)]).toEqual([x, !x.startsWith("test-rows/")]);
+  }
+  expect(readFileSync(join(at, "test-rows", "closed-won.csv"), "utf8")).toBe(rows);
+});
+
+test("which files stay out of git: only what the agent just wrote, whatever it does to the list", async () => {
+  process.env.TEST_OWNER = RILEY;
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  const play = { ...loadPlay(t.f, REF), stage: "build" as const };
+  const put = (file: string, text: string) => { mkdirSync(join(dir(), file, ".."), { recursive: true }); writeFileSync(join(dir(), file), text); };
+  const agent = (write: () => void, from?: number) => { const before = beforeRun(dir()); write(); keepRepsOut(t.f, play, before, from); return keptOutOfGit(dir()).sort(); };
+  put("notes/mine.md", EMAIL);
+  put(".gitignore", "/scratch/\n!/build/a.json\n");
+  expect(agent(() => put("build/a.json", EMAIL))).toEqual(["build/a.json"]);
+  git("init", "-q", ".");
+  expect(git("status", "--porcelain", "-uall", "--", "plays/acme/p-01/build", "plays/acme/p-01/notes")).toBe("?? plays/acme/p-01/notes/mine.md\n");
+  expect(readFileSync(join(dir(), ".gitignore"), "utf8")).toStartWith("/scratch/\n!/build/a.json\n# Files gw keeps out");
+  // The same bounds as before: whole words, an owner ID nearby, and nothing the idea says itself.
+  const x = (text: string) => agent(() => put("build/x.md", text)).includes("build/x.md");
+  expect(x(`id,to\n1,${EMAIL.toUpperCase()}\n`)).toBe(true);
+  expect(x(JSON.stringify([{ owner: RILEY.slice(0, 15), rep: "riley novak" }]))).toBe(true);
+  for (const text of ["Routes Riley Novak's accounts", `Riley Novak covers for ${PAT}`, `Riley Novak${" x".repeat(300)} ${RILEY}`]) expect([text, x(text)]).toEqual([text, false]);
+  // An agent can't take one off, by the line, the file or a link in its place, without writing the file itself.
+  expect(agent(() => rmSync(join(dir(), ".gitignore")))).toEqual(["build/a.json"]);
+  expect(agent(() => { rmSync(join(dir(), ".gitignore")); symlinkSync(join(t.f.root, "factory.yaml"), join(dir(), ".gitignore")); })).toEqual(["build/a.json"]);
+  expect(readFileSync(join(t.f.root, "factory.yaml"), "utf8")).not.toContain("build/a.json");
+  // A run that was killed: what it left is looked at after the next one.
+  const since = Date.now() - 1000;
+  put("build/left.json", EMAIL);
+  expect(agent(() => {}, since)).toContain("build/left.json");
+  // The log is committed, so it names the files and nobody.
+  expect(everything().includes("Greenware keeps build/a.json out of git: it names the client's reps")).toBe(true);
+  expect(readFileSync(join(dir(), "events.jsonl"), "utf8")).not.toContain(EMAIL);
+  // With no list on this computer there is nothing to look for, and nothing stops.
+  rmSync(join(clientDir(t.f, "acme"), "reps"), { recursive: true });
+  expect(agent(() => put("build/b.json", EMAIL))).not.toContain("build/b.json");
 });
 
 test("on another computer, without the list, nothing is built or published for nobody, and it says how to get the list", async () => {
@@ -548,14 +648,14 @@ test("a play that is stopped, or whose publish never finished, is said to be jus
   expect(change({ stage: "gate_a", status: "stopped" })).toMatchObject({ state: "waiting", says: "acme/p-01 is stopped. If it goes on, it will be built with the new one" });
   expect(change({ stage: "verify", status: "stopped" })).toMatchObject({ state: "built", command: null, says: expect.stringContaining("acme/p-01 is built and not published. It is stopped. It still sends to the earlier rep until it's built again, which Gate B offers.") });
   const stuck = change({ stage: "publish", status: "manual" });
-  expect(stuck).toMatchObject({ state: "unknown", command: null, says: expect.stringContaining("It isn't known whether acme/p-01 is published: Publish didn't finish. gw retry acme/p-01 looks in Clay first, and never publishes twice. It still sends to the earlier rep.") });
-  expect(stuck.line).toEndWith("It isn't known whether it's published: gw retry acme/p-01 looks in Clay first, and never publishes twice");
-  expect(change({ stage: "publish", status: "running" })).toMatchObject({ state: "unknown", says: expect.stringContaining("Publish is running") });
+  expect(stuck).toMatchObject({ state: "unknown", command: "gw retry acme/p-01", says: expect.stringMatching(/^It isn't known whether acme\/p-01 is published: Publish didn't finish\. It still sends to the earlier rep\..* To finish Publish, which looks in Clay first and never publishes twice$/) });
+  expect(stuck.line).toEndWith("It isn't known whether it's published. To finish Publish, which looks in Clay first and never publishes twice: gw retry acme/p-01");
+  expect(change({ stage: "publish", status: "running" })).toMatchObject({ state: "unknown", command: null, says: expect.stringContaining("Publish is running") });
   writeFileSync(join(dir(), "published.json"), "{}");
   expect(change({ stage: "publish", status: "manual" })).toMatchObject({ state: "published" });
 });
 
-test("a play that is to change a published one says at both gates that the first stays live, and its approval names it", async () => {
+test("a play whose idea names a published one says at both gates that the first stays live, and its approval names it", async () => {
   process.env.TEST_OWNER = RILEY;
   approve(`1: Riley Novak, ${EMAIL}, active`);
   await toGateB();
@@ -566,24 +666,26 @@ test("a play that is to change a published one says at both gates that the first
   // Another name and trigger settings of its own: nothing but the idea ties the two together.
   const other = handoffPlay({ swaps: [["build/script.ts", "Closed-won lookalikes", "Lookalikes with the current reps"]] });
   roots.push(other);
-  const second = createPlay(t.f, "acme", "change acme/p-01: use the current rep list", { id: "p-02" });
+  const second = createPlay(t.f, "acme", "Add Slack to acme/p-01", { id: "p-02" });
   const go = () => advance(t.f, second, { runner: new ScriptedRunner("lookalikes", { overlay: other }) });
   await go();
   acceptAllDefaults(t.f, second);
   expect(await go()).toMatchObject({ stage: "gate_a" });
   const said = (at: "A" | "B") => gateReviewLines(t.f, loadPlay(t.f, second), at).map((l) => l.text);
-  const rest = `(workflow ${old}), and this play doesn't replace it: it builds a second workflow. acme/p-01 keeps running until you unpublish it in Clay. Do that before this one goes live, or both run`;
+  const rest = `(workflow ${old}), and this play doesn't change or replace it: it builds a second workflow. acme/p-01 keeps running until you unpublish it in Clay. If this one is to replace it, do that before this one goes live, or both run`;
   expect(said("A")).toContain(`acme/p-01 was published ${rest}`);
   decideGate(t.f, second, { gate: "A", decision: "approved", by: "dana" });
   expect(await go()).toMatchObject({ stage: "gate_b", statusMessage: expect.stringContaining(`${old} "Closed-won lookalikes" (`) });
   expect(said("B")).toContain(`acme/p-01 is still live ${rest}`);
-  expect(() => gate(second)).toThrow("this play's idea is to change it");
+  expect(() => gate(second)).toThrow("this play's idea names it");
   gate(second, { ackLive: [old] });
   await go();
-  expect(readFileSync(join(playDir(t.f, second), "ops.md"), "utf8")).toMatch(new RegExp(`- ${old} "Closed-won lookalikes" \\(.*this play's idea is to change it\\): still live; unpublish in Clay`));
-  // An idea that only mentions one changes nothing about it.
-  const third = createPlay(t.f, "acme", "like acme/p-01, but for Canada", { id: "p-03" });
-  expect(changesPlays(t.f, third)).toEqual([]);
+  expect(readFileSync(join(playDir(t.f, second), "ops.md"), "utf8")).toMatch(new RegExp(`- ${old} "Closed-won lookalikes" \\(.*this play's idea names it\\): still live; unpublish in Clay`));
+  // However it says so, and none that is another client's, another play's or not published.
+  let n = 3;
+  const named = (idea: string) => namedPlays(t.f, createPlay(t.f, "acme", idea, { id: `q-${n++}` })).map((x) => x.ref);
+  for (const idea of ["change acme/p-01: use the current rep list", "like acme/p-01, but for Canada", "Make p-01 post to Slack too", "The same as ACME/P-01."]) expect([idea, named(idea)]).toEqual([idea, ["acme/p-01"]]);
+  for (const idea of ["like beta/p-01", "like acme/p-010", "like acme/p-01-b", "like acme/p-77", "lookalikes of our wins"]) expect([idea, named(idea)]).toEqual([idea, []]);
 });
 
 /** What a real shell makes of a text it is given as a command: the words of each gw call in it, and whatever else it ran. */
