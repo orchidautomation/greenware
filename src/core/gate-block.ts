@@ -1,27 +1,29 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { creditLines, measuredLine, othersLine, planEstimate, planVolume, spentLine } from "./credits.ts";
+import { costCapWarnings, creditLines, measuredLine, othersLine, planEstimate, planVolume, spentLine } from "./credits.ts";
 import { type CutCount, cutLine, loadCutCounts } from "./cuts.ts";
 import { openDeclarations } from "./declarations.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
+import { engineSignalLines } from "./engine-signals.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { type GateAList, gateAList } from "./gate-asks.ts";
 import { optionLabel } from "./gate-decisions.ts";
 import { type DraftSteps, draftStepLines, stepLine } from "./gate-steps.ts";
 import { holdoutsCoveredByDecision, openDecisions, ownNumbers, pendingRulings, type OpenDecision } from "./gates.ts";
 import { type GoLiveView, goLiveLines } from "./golive.ts";
+import { profileDeparture } from "./icp.ts";
 import { type OwedTodo, owedLines, owedTodos } from "./owed.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { planRisks } from "./plan-risks.ts";
 import { planSends, type PlanSends, type PlanStep } from "./plan-sends.ts";
 import { loadReading, playDir, refString, type Reading } from "./play.ts";
-import { nothingHandedOff, nothingReachedARep, repsGateLines, trustsListLine } from "./play-reps.ts";
+import { nothingHandedOff, nothingReachedARep, repsGateLines, someHeld, trustsListLine } from "./play-reps.ts";
 import { assumedAnswers, changeAssumed, loadQuestions } from "./questions.ts";
 import { readinessWarning } from "./readiness.ts";
 import { oneLine } from "./reasons.ts";
 import { loadRequirements, type RequirementsFile } from "./requirements.ts";
 import {
-  answerLines, csvRowsLine, cut, type GateACreates, gateACreates, type GateBAssertion, type GateBReport, gateBReport, laterLines, ownRowsLine, plainLine, queryLines, replannedLines, repsChangedLines,
+  answerLines, csvRowsLine, cut, fieldMeaningLines, type GateACreates, gateACreates, type GateBAssertion, type GateBReport, gateBReport, laterLines, ownRowsLine, plainLine, queryLines, replannedLines, repsChangedLines,
   type ReviewLine, runRowsLine, signalEventLines, unusedSuppressionLines,
 } from "./review.ts";
 import type { PlayState } from "./schemas.ts";
@@ -121,7 +123,9 @@ export interface GateAFacts {
   ownNumbers: string | null;
   owed: OwedTodo[];
   groups: {
-    lead: ReviewLine[]; replanned: ReviewLine[]; risks: string[]; reps: ReviewLine[]; queries: ReviewLine[]; holdouts: string | null;
+    lead: ReviewLine[]; replanned: ReviewLine[]; risks: string[]; reps: ReviewLine[]; queries: ReviewLine[]; holdouts: string | null; meanings: ReviewLine[];
+    /** That the play leaves the client's approved customer profile. */
+    departs: string | null;
     answers: ReturnType<typeof answerLines>; creates: GateACreates; suppression: ReviewLine[]; signalEvents: ReviewLine[]; notOnboarded: string | null; unreadable: string | null;
   };
 }
@@ -259,6 +263,7 @@ function blockA(x: GateAFacts): GateBlock {
       ...section("does", "DOES", x.reading ? [line(x.reading.job), line(`Starts: ${stop(x.reading.trigger)}. Results: ${x.reading.destinations.join("; ")}`)] : [line(x.idea)]),
       ...section("acts", acts?.title ?? "WHEN YOU APPROVE", [...(x.runs ? [line(x.runs)] : []), ...(acts?.lines ?? [])]),
       ...section("who", "WHO", [
+        ...(g.departs ? [line(g.departs, "warn")] : []),
         ...x.counts.filter(inFront).map(countLine),
         ...(x.privateFields.length ? [line(`Keeps private data about people in Clay: ${quoted(x.privateFields)}`, "warn")] : []),
         ...taken(g.suppression), ...taken(g.reps),
@@ -268,7 +273,7 @@ function blockA(x: GateAFacts): GateBlock {
         ...clashes(x.decisions, steps),
         ...g.risks.map((r) => line(r, "warn")),
         ...flagged.flatMap((a) => taken(a, -1)),
-        ...taken(g.queries),
+        ...taken(g.queries), ...taken(g.meanings),
         ...(g.holdouts ? [line(g.holdouts, "warn")] : []),
         ...taken(g.creates.leftover), ...taken(g.creates.reopened.filter((l) => l.tone !== "dim")),
         ...open.flatMap(needsDone),
@@ -306,10 +311,16 @@ export interface GateBFacts {
   /** The words of Gate A's plan for the actions the draft holds, by action. */
   planned?: PlanStep[];
   cost: { measured: string; spent: string; others: string | null; signals: string[] } | null;
+  /** What the measured cost is above, of the caps a person set. */
+  overCap: string[];
   nobody: string | null;
+  /** That only some rows were handed off. */
+  some: string | null;
   owed: ReviewLine[];
   later: ReviewLine[];
   repsChanged: ReviewLine[];
+  /** The signals approved at Gate A, and where each stands. */
+  signals: string[];
   trusts: string | null;
 }
 
@@ -344,7 +355,7 @@ function verdict(x: GateBFacts): BlockLine[] {
   const all = passed + failed + unverified;
   const real = r.realRecordsTested === null ? "" : ` ${plural(r.realRecordsTested, "real record")} tested`;
   const ids = (s: GateBAssertion["status"]) => r.assertions.filter((a) => a.status === s).map((a) => a.id).join(", ");
-  const lines: BlockLine[] = x.nobody ? [line(x.nobody, "bad")] : [];
+  const lines: BlockLine[] = [...(x.nobody ? [line(x.nobody, "bad")] : []), ...(x.some ? [line(x.some, "warn")] : [])];
   if (failed) lines.push(line(`FAILED: ${failed} of ${plural(all, "check")} (${ids("failed")}). ${passed} passed${unverified ? `, ${unverified} not proven (${ids("unverified")})` : ""}.${real}`, "bad"));
   else if (unverified) lines.push(line(`NOT PROVEN: ${passed} of ${plural(all, "check")} passed, ${unverified} not proven (${ids("unverified")}).${real}`, "warn"));
   else if (all) lines.push(line(`All ${plural(all, "check")} passed.${real}`, "good"));
@@ -461,7 +472,7 @@ function blockB(x: GateBFacts): GateBlock {
       ...section("verdict", "VERDICT", verdict(x)),
       ...section("acts", "WHEN YOU APPROVE, THIS GOES LIVE", live ? actsAtB(x) : []),
       ...section("risks", "COULD GO WRONG", risksAtB(x, questioned, dropped)),
-      ...section("cost", "COST", x.cost ? [line(/^not /.test(x.cost.measured) ? x.cost.measured.replace(/^n/, "N") : `A run costs ${x.cost.measured}`), line(`Tests used ${x.cost.spent}`), ...(x.cost.others ? [line(`Not counted: ${x.cost.others}`)] : []), ...x.cost.signals.map((s) => line(s, "warn"))] : []),
+      ...section("cost", "COST", x.cost ? [line(/^not /.test(x.cost.measured) ? x.cost.measured.replace(/^n/, "N") : `A run costs ${x.cost.measured}`), line(`Tests used ${x.cost.spent}`), ...(x.cost.others ? [line(`Not counted: ${x.cost.others}`)] : []), ...x.overCap.map((s) => line(`Over a cost limit a person set: ${s}`, "warn")), ...x.cost.signals.map((s) => line(s, "warn"))] : []),
       ...section("answer", "YOUR ANSWER", answersAtB(r, x.owed.some((l) => /approve with --ack-todo/.test(l.text)))),
     ],
     details: [
@@ -474,6 +485,7 @@ function blockB(x: GateBFacts): GateBlock {
         ...(r.goLive ? taken(goLiveLines(r.goLive).map((text) => ({ text }))) : []),
         ...(r.draftSteps?.steps ?? []).filter((s) => s.audiences).map((s) => line(stepLine(r.draftSteps!, s))),
       ]),
+      ...section("signals", "Signals, approved at Gate A", x.signals.map((s) => line(s))),
       ...section("graph", "The plan's steps against the draft's", r.planGraph ? [
         line(differences.length ? `${plural(differences.length, "recorded difference")} Build made on purpose${dropped.length ? `; the ${plural(dropped.length, "step")} it left out stand above` : ""}` : "the draft builds the approved graph"),
         ...rest.map((d) => line(`Δ ${d}`)),
@@ -543,8 +555,9 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", steps?: 
     return {
       gate, ref, where: whereOf(f, play), job: loadReading(f, play)?.job ?? null, isFunction: buildsFunction(play.deliverable), report: gateBReport(f, play, steps), planned: plan?.outside ?? [],
       cost: { measured: measuredLine(f, play), spent: spentLine(f, play), others: othersLine(f, play), signals: signalPrices(f, play, "B") },
-      nobody: play.deliverable === "workflow" ? nothingReachedARep(f, play) : null,
-      owed: owedLines(f, play), later: laterLines(f, play), repsChanged: repsChangedLines(f, play), trusts: trustsListLine(f, play),
+      overCap: costCapWarnings(f, play),
+      nobody: play.deliverable === "workflow" ? nothingReachedARep(f, play) : null, some: play.deliverable === "workflow" ? someHeld(f, play) : null,
+      owed: owedLines(f, play), later: laterLines(f, play), repsChanged: repsChangedLines(f, play), signals: engineSignalLines(f, play), trusts: trustsListLine(f, play),
     };
   }
   let list: GateAFacts["list"];
@@ -582,7 +595,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", steps?: 
     rulings: decisions.some((d) => d.options?.length) ? null : pending.needsRuling, ownNumbers: ownNumbers(decisions)?.why ?? null, owed,
     groups: {
       lead: nothingHandedOff(f, play).map(({ text }) => ({ text, tone: "bad" as const })), replanned: replannedLines(f, play), risks: planRisks(dir), reps: repsGateLines(f, play).map((text) => ({ text, tone: "warn" as const })),
-      queries: [...queries.answered, ...queries.rest], holdouts: noHoldouts ? holdoutsDecisionLine(noHoldouts) : null, answers: answerLines(f, play), creates: gateACreates(f, play),
+      queries: [...queries.answered, ...queries.rest], holdouts: noHoldouts ? holdoutsDecisionLine(noHoldouts) : null, meanings: fieldMeaningLines(f, play), departs: profileDeparture(f, play), answers: answerLines(f, play), creates: gateACreates(f, play),
       suppression: unusedSuppressionLines(f, play), signalEvents: signalEventLines(f, play), notOnboarded: readinessWarning(f, play.client) || null, unreadable: pending.unreadable ?? null,
     },
   };
@@ -612,4 +625,4 @@ export const gateReviewLines = (f: Factory, play: PlayState, gate: "A" | "B", st
 
 /** Gate B's lines from a report alone. */
 export const gateBLines = (report: GateBReport): ReviewLine[] =>
-  blockLines(buildGateBlock({ gate: "B", ref: "", where: null, report, cost: null, nobody: null, owed: [], later: [], repsChanged: [], trusts: null })).slice(1);
+  blockLines(buildGateBlock({ gate: "B", ref: "", where: null, report, cost: null, overCap: [], nobody: null, some: null, owed: [], later: [], repsChanged: [], signals: [], trusts: null })).slice(1);

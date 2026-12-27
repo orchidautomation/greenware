@@ -75,6 +75,7 @@ Save it as initech's "customers" suppression list? Plays will never reach these 
 - A list holds at most 10,000 entries (one code node). Split a bigger list.
 - Build turns each list into a `[GREENWARE] suppress: <name>` code node. The engine generates its handler (saved beside the CSV as `<name>.py`), so no agent rewrites the list.
 - `gw client suppression initech` lists the saved lists.
+- A play that is already live keeps the list it was built with. Saving a new one names those plays and offers to pause the ones that send ([When someone opts out](/guides/live-plays#when-someone-opts-out)).
 
 Lists live in `clients/<id>/suppression/` (`.csv`, `.py`, `.json`), which the factory `.gitignore` keeps out of git, like holdouts.
 

@@ -5,7 +5,7 @@ import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
 import { type GateAList, gateAList } from "./gate-asks.ts";
 import { isNumberName } from "./open-decisions.ts";
-import { gateBCoverage, gateBStandards, hasPendingRulings, keptTables, keptTodos, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
+import { gateAArtifactProblem, gateApprovalProblem, gateBCoverage, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, loadApproval, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { newPlanCommand } from "./made-guard.ts";
@@ -14,6 +14,7 @@ import { gateReviewFiles } from "./review.ts";
 import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
 import { unconfirmedGate } from "./journal.ts";
 import { inspectRun, openAttempt, type RunInspection, unsure } from "./lease.ts";
+import { diedLongAgo, gaveUp, longDead, loginCommand, waiterAlive, pendingWait } from "./wait-out.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
@@ -26,7 +27,7 @@ import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { WENT_LIVE } from "./live-version.ts";
-import { GO_LIVE_REFUSED, NO_ACCESS, NO_ANSWER, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
+import { ALREADY_DECIDED, GO_LIVE_REFUSED, MAY_LAND, NO_ACCESS, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
 import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
 
 /**
@@ -153,6 +154,18 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
   };
 }
 
+/** The step of a play that waits by itself, or for a login (wait-out.ts). */
+function waitStep(f: Factory, play: PlayState): Next | null {
+  const w = pendingWait(play);
+  const ref = refString(play);
+  if (gaveUp(play)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: cut(play.statusMessage ?? "", 400), alternatives: [{ action: "logs", command: `gw logs ${ref}`, needsHuman: false, reason: "what it was doing" }] };
+  if (!w) return null;
+  const reason = play.statusMessage ?? "";
+  if (w.kind === "login") return { action: "login", command: loginCommand(play, w.source), needsHuman: true, reason, alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "tries now, once you've signed in" }] };
+  if (waiterAlive(w) || f.config.runner === "herdr") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason };
+  return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: `${reason}. Nothing sits this wait out now: this tries at once, and the next gw run or the board goes on with it when it is due` };
+}
+
 function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
   const ref = refString(play);
   const title = stageDef(play.stage).title;
@@ -187,6 +200,8 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     return { action: "reopen", command: newPlan, needsHuman: true, reason: `${msg} The user reopens Gate A so Plan writes it, then approves again`, review: existing(f, play, ["golive.md", "plan.md"]) };
   }
 
+  const waiting = waitStep(f, play);
+  if (waiting) return waiting;
   switch (play.status) {
     case "ready": {
       const r = run ?? inspectRun(f, play);
@@ -197,6 +212,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     }
     case "running": {
       const r = run ?? inspectRun(f, play);
+      if (diedLongAgo(play, r)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: longDead(play, r) };
       if (r.state === "stale") {
         return { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: `the gw process running ${title} is gone (${r.reason}); retry recovers it` };
       }
@@ -259,6 +275,16 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           replan: true,
           reason: `${replanSummary(replan)}: Gate ${replan.gate} can't be approved, because it fails today's checks: ${shown}${more}. Rejecting sends it back to ${stageDef(replan.to).title} to write it again under this gw; tell the user before they review it, and pass any rulings they've already given in --comment`,
           review: gateReviewFiles(f, play, replan.gate),
+        };
+      }
+      // Publish goes by Gate A too: once a rule or a mapped field changed, approving Gate B would only stop the play there.
+      if (gate === "B" && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) && loadApproval(f, play, "A") && !isGateApproved(f, play, "A")) {
+        return {
+          action: "reopen",
+          command: `gw reopen ${ref} --gate A --comment "<what changed>"`,
+          needsHuman: true,
+          reason: `what Gate A approved no longer holds, so nothing publishes on it (${cut(gateAArtifactProblem(f, play, play)?.checks.join("; ") ?? gateApprovalProblem(f, play, "A"), 300)}). The user reopens Gate A, and the play is planned, built and checked again under what is true now`,
+          review: gateReviewFiles(f, play, "B"),
         };
       }
       if (play.deliverable !== "workflow") {
@@ -579,28 +605,41 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         };
       }
       const said = msg.replace(/^Publish: /, "");
-      // While a publish may still go live, Build doesn't get the draft: a person says what Clay shows.
-      if (play.status === "blocked" && play.stage === "publish" && msg.includes(NO_ANSWER)) {
-        return {
-          action: "resolve_call",
-          command: /gw client resolve-call \S+ \S+ did-not-happen/.exec(msg)?.[0] ?? null,
-          needsHuman: true,
-          reason: `${cut(said.split(". If no version of it went live")[0]!, 400)}. Only the user records that nothing went live, once they have looked; then gw retry goes on`,
-          alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "when a version is live, or once every such publish is recorded: it reads Clay first" }],
-        };
-      }
-      if (play.status === "blocked" && play.stage === "publish" && (msg.includes(UNDECIDED) || /^Publish: Clay approval \S+ is pending/.test(msg))) {
-        return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `${cut(said.split(", so the play stays here")[0]!, 400)}${msg.includes(UNDECIDED) ? ", so it has to be denied" : ""}. Only the user can decide it, in Clay: once they have, retry goes on` };
-      }
-      if (play.status === "blocked" && play.stage === "publish" && msg.includes(NO_ACCESS)) {
+      const record = /gw client resolve-call \S+ \S+ did-not-happen/.exec(msg)?.[0] ?? null;
+      const atPublish = play.status === "blocked" && play.stage === "publish";
+      const lookFirst = { action: "resolve_call" as const, command: record, needsHuman: true };
+      // Something outside the draft: that comes first, and an earlier publish only matters when it's the draft after all.
+      if (atPublish && msg.includes(NO_ACCESS)) {
+        const deny = /Deny (\S+) in Clay/.exec(msg)?.[1];
         return {
           action: "retry",
           command: `gw retry ${ref}`,
           needsHuman: true,
-          reason: `${cut(said.split(`. ${NO_ACCESS}`)[0]!, 400)}. ${NO_ACCESS}: the user fixes that in Clay first, then retry publishes the same draft`,
-          // Not offered while an earlier publish may still land: reopening is refused then.
-          ...(msg.includes("gw reopen ") ? { alternatives: [{ action: "reopen" as const, command: reopenForDraft(play), needsHuman: true, reason: "when it's the draft after all" }] } : {}),
+          reason: `${cut(said.split(/\. Clay shows no published version|\. This looks like/)[0]!, 400)}. ${NO_ACCESS}: the user fixes that in Clay first, then retry publishes the same draft`,
+          alternatives: [
+            ...(record ? [{ ...lookFirst, reason: "before reopening, when an earlier publish of it never went live in Clay" }] : []),
+            { action: "reopen", command: reopenForDraft(play), needsHuman: true, reason: `when it's the draft after all${deny ? `, once ${deny} is denied in Clay` : record ? ", once every such publish is recorded" : ""}` },
+          ],
         };
+      }
+      // Clay keeps answering with a request that was decided: publishing the same draft again only ends here again.
+      if (atPublish && msg.includes(ALREADY_DECIDED)) {
+        const reopen = { action: "reopen" as const, command: reopenForDraft(play), needsHuman: true };
+        const what = `${cut(said.split(/, so approving it does nothing/)[0]!, 300)}, and publishing this draft again only asks for that one`;
+        return record
+          ? { ...lookFirst, reason: `${what}. Only the user records that nothing went live, once they have looked; then they reopen Gate B`, alternatives: [{ ...reopen, reason: "once every such publish is recorded" }] }
+          : { ...reopen, reason: `${what}, so the user reopens Gate B: Build changes it as the comment says, and they approve again` };
+      }
+      // While a publish may still go live, Build doesn't get the draft: a person says what Clay shows.
+      if (atPublish && msg.includes(MAY_LAND)) {
+        return {
+          ...lookFirst,
+          reason: `${cut(said.split(". If no version of it went live")[0]!, 400)}. Only the user records that nothing went live, once they have looked; then gw retry goes on`,
+          alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "when a version is live, or once every such publish is recorded: it reads Clay first" }],
+        };
+      }
+      if (atPublish && (msg.includes(UNDECIDED) || /^Publish: Clay approval \S+ is pending/.test(msg))) {
+        return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `${cut(said.split(", so the play stays here")[0]!, 400)}${msg.includes(UNDECIDED) ? ", so it has to be denied" : ""}. Only the user can decide it, in Clay: once they have, retry goes on` };
       }
       // A function's request somebody denied: only a new Gate B approval sends another.
       if (play.status === "blocked" && play.stage === "publish" && /^Publish: Clay approval \S+ was denied/.test(msg)) {

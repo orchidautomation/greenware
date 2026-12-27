@@ -87,6 +87,16 @@ test("a personal workspace is pinned only after a person confirms it, and the co
   expect(clientReadiness(t.f, "initech").items.find((i) => i.key === "login")!.state).toBe("done");
 });
 
+test("a yes pins the workspace the question named, not one signed in to while it was open (ORCHID-757)", async () => {
+  signedIn({ ws_me: "Brandon's Personal Workspace" });
+  const ask = async () => {
+    signedIn({ ws_other: "Globex Corporation" });
+    return "y";
+  };
+  await expect(clientLogin(t.f, "initech", { log: () => {}, ask })).rejects.toThrow("signed in to another Clay workspace while this question was open, so nothing was pinned");
+  expect(loadClient(t.f, "initech").clayWorkspaceId).toBeNull();
+});
+
 test("gw client pin and the first research run apply login's name check: a mismatched workspace is never pinned", async () => {
   signedIn({ ws_other: "Globex Corporation" });
   const { pinWorkspace } = await import("../src/core/onboard.ts");

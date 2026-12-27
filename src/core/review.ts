@@ -1,19 +1,16 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
+import { adviseOnCredits } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { askLines, gateAList, riskLines } from "./gate-asks.ts";
-import { planRisks } from "./plan-risks.ts";
-import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, keptTables, keptTodos, keptWaiver, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
+import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, keptTables, keptTodos, keptWaiver, loadApproval } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
-import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
+import { meaningLines } from "./field-meaning-checks.ts";
 import { humanAnswered } from "./requirements.ts";
-import { owedLines } from "./owed.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
 import { loadPrereqs, pendingBuildTodos, personTodos, reopenedTodos } from "./setup.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
@@ -22,7 +19,7 @@ import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings, ruledOnFailure } from "./rulings.ts";
 import { underRuling } from "./blocked-build.ts";
-import { type DraftSteps, draftStepLines, draftSteps } from "./gate-steps.ts";
+import { type DraftSteps, draftSteps } from "./gate-steps.ts";
 import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
 import { personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
@@ -30,13 +27,13 @@ import { snapshotOf } from "./snapshot.ts";
 import { openDeclarations } from "./declarations.ts";
 import { isAddress } from "./lookup-address.ts";
 import { readOnlyCommand, WRONG_DECLARATION } from "./read-only-functions.ts";
-import { declaredWriteSwitches } from "./standard-constraints.ts";
-import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
+import { declaredWriteSwitches, lateUses } from "./standard-constraints.ts";
+import { goLiveClaims, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
-import { leftSinceBuild, nothingHandedOff, nothingReachedARep, repsChangedLine, repsGateLines, trustsListLine } from "./play-reps.ts";
+import { leftSinceBuild, repsChangedLine } from "./play-reps.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
@@ -297,7 +294,7 @@ export function answerLines(f: Factory, play: PlayState): { heading: string; ans
  */
 function contractAnswerLines(contract: Contract, untested: string[], id: string): ReviewLine[] {
   const bound = contract.assertions.filter((a) => a.answers?.includes(id));
-  if (bound.length) return bound.map((a): ReviewLine => ({ text: `     contract: ${a.id} [${a.kind}] ${oneLine(a.statement, 120)}`, tone: "dim" }));
+  if (bound.length) return bound.map((a): ReviewLine => ({ text: `     contract: ${a.id} [${a.kind}] ${oneLine(a.statement)}`, tone: "dim" }));
   const reason = untested.find((l) => new RegExp(`\\b${id}\\b`).test(l));
   if (reason) return [{ text: `     contract: not tested: ${oneLine(reason.trim().replace(/^[-*]\s*/, ""))}  (Verify won't check this answer: accept that, or reject to have it tested)`, tone: "warn" }];
   return [{ text: "     contract: no assertion tests it", tone: "bad" }];
@@ -349,6 +346,16 @@ export function queryLines(f: Factory, play: PlayState): { answered: ReviewLine[
   return { answered: lines(answered ? [answered] : []), rest: lines(Object.values(rest)) };
 }
 
+/** What the plan checks on the client's rules and field meanings leave to a person: a departure, or something gw can't tell (ORCHID-763). */
+export function fieldMeaningLines(f: Factory, play: PlayState): ReviewLine[] {
+  try {
+    const dir = playDir(f, play);
+    return [...meaningLines(dir), ...lateUses(dir)].map((text): ReviewLine => ({ text, tone: "warn" }));
+  } catch (e) {
+    return [{ text: `The client's rules and field meanings can't be read for this play: ${(e as Error).message}`, tone: "warn" }];
+  }
+}
+
 /** What the person chose at Gate A for after go-live, so it isn't forgotten once this version works. */
 export function laterLines(f: Factory, play: PlayState): ReviewLine[] {
   const later = chosenForLater(f, play);
@@ -371,39 +378,6 @@ export function replannedLines(f: Factory, play: PlayState): ReviewLine[] {
 export function repsChangedLines(f: Factory, play: PlayState): ReviewLine[] {
   const text = repsChangedLine(f, play);
   return text ? [{ text, tone: "warn" }] : [];
-}
-
-/** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */
-export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B", steps?: DraftSteps): string {
-  const parts: string[] = [`${f.config.clay} Clay`, loadClient(f, play.client).clayWorkspaceId ?? "no workspace"];
-  const e = creditEstimate(f, play);
-  if (e) parts.push(creditsShort(e));
-  if (gate === "A") {
-    const lead = nothingHandedOff(f, play);
-    if (lead.length) parts.unshift(`nothing is handed off without: ${lead.map((x) => x.key).join(", ")}`);
-    try {
-      const p = play.deliverable === "workflow" ? loadPrereqs(playDir(f, play)) : null;
-      if (p) parts.push(`creates ${p.fields.length} field${p.fields.length === 1 ? "" : "s"} and ${p.audiences.length} audience${p.audiences.length === 1 ? "" : "s"}${p.signals.length ? `, then ${p.signals.map((s) => s.key).join(" and ")} paused` : ""}${p.existingTables.length ? `, uses ${p.existingTables.join(" and ")}` : ""}`);
-    } catch {
-      parts.push("prereqs.json is unreadable");
-    }
-    return plainLine(parts.join(" · "));
-  }
-  if (play.deliverable === "workflow" && nothingReachedARep(f, play)) parts.unshift("nothing was handed off in testing");
-  const r = gateBReport(f, play, steps);
-  if (r.publishesSnapshotId) parts.push(`publishes snapshot ${r.publishesSnapshotId}`);
-  if (r.assertions.length) parts.push(`${r.counts.passed} passed, ${r.counts.failed} failed, ${r.counts.unverified} unverified`);
-  const open = r.assertions.filter((a) => a.status !== "passed").map((a) => a.id);
-  if (open.length) parts.push(`not passed: ${open.join(", ")}`);
-  if (r.audit) parts.push(`audit: ${r.audit.verdict === "pass" ? "pass" : "changes requested"}`);
-  const oneWay = r.goLive?.doors.filter((d) => d.door === "one-way").length ?? 0;
-  if (oneWay) parts.push(`${oneWay} one-way go-live edit${oneWay === 1 ? "" : "s"} (can't be taken back)`);
-  const listed = r.draftSteps;
-  // Read from Clay a moment ago, so what is new since the pane was drawn is said here, next to the word to type.
-  if (listed?.steps.length) parts.push(`${listed.steps.length} step${listed.steps.length === 1 ? "" : "s"} not proven by a test${listed.steps.some((s) => s.began || s.moved || s.changed) ? ", CHANGED since tested" : ""} (see the Review tab)`);
-  if (listed?.missing?.length) parts.push(`Clay gave no answer about ${listed.missing.join(", ")}`);
-  if (r.mismatches.length || r.problems.length) parts.push(`${r.mismatches.length + r.problems.length} record problem${r.mismatches.length + r.problems.length === 1 ? "" : "s"} (see the Review tab)`);
-  return plainLine(parts.join(" · "));
 }
 
 export interface GateBAssertion {

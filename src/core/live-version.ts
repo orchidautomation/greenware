@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { ClayUnavailableError, clayx } from "../clay/clayx.ts";
+import { ClayUnavailableError, clayx, refusedOnApproval } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { refString } from "./play.ts";
+import { earlierPublishes, openPublishes, UNDECIDED } from "./publish-refusal.ts";
 import type { PlayState } from "./schemas.ts";
 
 /**
@@ -36,3 +37,64 @@ export function liveAfterRefusal(f: Factory, play: PlayState): { live: string } 
 
 /** The two ways on from a live version nobody recorded. The Clay CLI has no unpublish, so taking it down is done in Clay. */
 export const liveWaysOn = (play: PlayState, then: string): string => `Unpublish it in Clay, then ${then}. To keep that version instead, end this play: gw stop ${refString(play)} --comment "<why it stays live>"`;
+
+/** A request Clay holds a publish on, as `approvals get` shows it. */
+export const HeldRequest = z.object({ decision: z.enum(["approved", "denied"]).nullable(), result: z.unknown() });
+
+/** What Clay shows of a held publish: undecided (null), approved, denied, approved and then refused, or that it couldn't be read. */
+export function approvalDecision(f: Factory, play: PlayState, id: string, stage: "human" | "publish"): "approved" | "denied" | "unread" | "refused" | null {
+  let read: ReturnType<typeof clayx>;
+  try {
+    read = clayx(["approvals", "get", id], { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay });
+  } catch (e) {
+    if (e instanceof ClayUnavailableError) return "unread";
+    throw e;
+  }
+  const request = HeldRequest.extend({ id: z.literal(id) }).safeParse(read.json);
+  if (read.exitCode !== 0 || !request.success) return "unread";
+  return request.data.decision === "approved" && refusedOnApproval(request.data.result) ? "refused" : request.data.decision;
+}
+
+/** An earlier publish that may still put a version live: what it is, and what a person does about it. */
+export interface MayLand {
+  what: string;
+  todo: string;
+  /** Nobody knows what became of a call, so the draft waits for an answer about it. */
+  answer?: true;
+}
+
+/**
+ * Why a version may still go live although Clay shows none, or null: an earlier publish of this play that waits for a
+ * decision in Clay, or one whose answer never came. No wait ends that, however long: only seeing the version live, the
+ * request denied, or a person who looked in Clay and recorded that it didn't happen.
+ */
+export function stillOut(f: Factory, play: PlayState, stage: "human" | "publish"): MayLand | null {
+  const { running, open, held, workflowId } = earlierPublishes(f, play);
+  if (running) return { what: "Another gw process is still publishing it", todo: "Wait until that has ended" };
+  // What became of an approval is read from its request.
+  const ask = open.filter((c) => c.args[0] !== "approvals");
+  for (const h of held) {
+    const decision = approvalDecision(f, play, h.id, stage);
+    if (decision === "unread") return { what: `Clay approval ${h.id} couldn't be read, and it may still publish this draft`, todo: "Wait until Clay answers" };
+    if (!decision) return { what: `Clay approval ${h.id} ${UNDECIDED}`, todo: `Deny ${h.id} in Clay` };
+    if (decision === "approved" && !h.settled) ask.push(...h.ask.filter((c) => !ask.includes(c)));
+  }
+  return ask.length ? { ...openPublishes(play, ask, workflowId ?? "the workflow"), answer: true } : null;
+}
+
+/**
+ * What a play stopped at Publish leaves in Clay, or null when nothing it sent is live or can still go live. Asked by
+ * whoever takes the play out of Publish: `gw reopen`, which gives the draft to Build or Plan, and `gw stop`.
+ */
+export function leftByPublish(f: Factory, play: PlayState): (Omit<MayLand, "todo"> & { todo?: string }) | null {
+  if (play.stage !== "publish" || play.deliverable !== "workflow") return null;
+  const wf = earlierPublishes(f, play).workflowId;
+  if (!wf) return null;
+  const live = (): { what: string; todo?: string } | null => {
+    const now = liveSnapshot(f, play, wf);
+    if ("unread" in now) return { what: `Clay didn't say whether a version is live (${now.unread})`, todo: `Look at ${wf} in Clay` };
+    return now.snapshotId ? { what: `${wf} is live in Clay at snapshot ${now.snapshotId}` } : null;
+  };
+  // Read again last of all: a publish can land while its request is being read.
+  return live() ?? stillOut(f, play, "human") ?? live();
+}

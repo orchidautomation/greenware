@@ -516,12 +516,15 @@ test("an answer in a shape Clay doesn't declare says so in the step's output; a 
     const got = one(key, values);
     expect([key, got.status, got.error]).toEqual([key, "completed", ""]);
     const declared = recording.actions.find((a) => a.actionKey === key)!.outputParameters.map((o: Json) => o.outputPath.replace(/\[\d*\]/g, "")) as string[];
-    expect([key, typeof got.output.simulatorAssumption]).toEqual([key, declared.length ? "undefined" : "string"]);
+    // A search or enrichment says it is simulated either way; only a shape Clay doesn't declare is called the simulator's own.
+    const assumption = got.output.simulatorAssumption as string | undefined;
+    expect([key, assumption?.startsWith("Simulated: ") ?? false]).toEqual([key, /^(?:cpj-|find-company)/.test(key)]);
+    expect([key, assumption?.includes("Clay declares no output") ?? false]).toEqual([key, !declared.length]);
     const paths = (v: unknown, at: string): string[] => (Array.isArray(v) ? v.flatMap((x) => paths(x, at)) : typeof v === "object" && v !== null ? Object.entries(v).flatMap(([k, x]) => [at ? `${at}.${k}` : k, ...paths(x, at ? `${at}.${k}` : k)]) : []);
     if (declared.length) expect(paths(got.result, "").filter((p) => !declared.some((d) => d === p || d.startsWith(`${p}.`)))).toEqual([]);
   }
-  expect(one("cpj-find-lists-of-people-v2", { company_identifier: "northwind.example", limit: 2 }).result).toMatchObject({ people: { length: 2 }, peopleCount: 2 });
-  expect(one("cpj-enrich-company-v2", { company_identifier: "northwind.example" }).result.domain).toBe("northwind.example");
+  expect(one("cpj-find-lists-of-people-v2", { company_identifier: "northwind.example", limit: 2 }).result).toMatchObject({ people: [{ name: "Ada Park" }], peopleCount: 1 });
+  expect(one("cpj-enrich-company-v2", { company_identifier: "northwind.example" }).result).toMatchObject({ name: "Northwind", domain: "northwind.example", employee_count: 180 });
 });
 
 test("SOQL answers what a routing play needs, reads names in any case, and refuses the rest", () => {

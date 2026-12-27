@@ -14,7 +14,7 @@ import { loadPlay, refString } from "../core/play.ts";
 import { refuseInStage } from "../core/questions.ts";
 import { type ResumeItem, survey } from "../core/resume.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
-import { type Io, landing, type Result, runHere, startGw } from "./drive.ts";
+import { type Io, landing, leaveWaiting, type Result, runHere, startGw } from "./drive.ts";
 
 export async function resumeCommand(f: Factory, io: Io, detach: boolean): Promise<number> {
   refuseInStage("Resuming plays");
@@ -59,6 +59,8 @@ export async function resumeCommand(f: Factory, io: Io, detach: boolean): Promis
       }
     }
   }
+  // The others didn't sit out the wait of one that has to: that is left to the background, as in `gw run`.
+  for (const x of dead) leaveWaiting(f, x.play);
   for (const x of left) say(`left ${where(x)}: ${x.why}`);
   for (const x of damaged) say(`damaged ${refString(x.ref)}: ${x.why}`);
   if (io.json) {
@@ -76,7 +78,7 @@ async function goOn(f: Factory, x: ResumeItem): Promise<Result> {
   const l = { command: "resume", ref: x.play, from: { stage: x.play.stage, status: x.play.status }, t0: nowIso() };
   // Under Herdr the play's viewer pane recovers the dead run and drives it.
   if (usingHerdr(f)) openPlay(f, x.play);
-  return landing(f, { ...l, play: usingHerdr(f) ? loadPlay(f, x.play) : await runHere(f, x.play) });
+  return landing(f, { ...l, play: usingHerdr(f) ? loadPlay(f, x.play) : await runHere(f, x.play, { onWait: "return" }) });
 }
 
 /** One `gw resume` in the background: it takes the plays one after another, as this one would. */

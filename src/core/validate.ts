@@ -11,6 +11,7 @@ import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGN
 import { realRowTriggerErrors, triggerOriginErrors } from "./coverage.ts";
 import { triggerPlanErrors } from "./trigger-plan.ts";
 import { planQueryErrors } from "./plan-queries.ts";
+import { checkFieldMeanings, checkSettledQuestions } from "./field-meaning-checks.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
 import { fieldFilterErrors } from "./field-filter.ts";
 import { checkFieldMap } from "./fields.ts";
@@ -999,6 +1000,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       const q = checkJson(dir, "questions.json", QuestionsFile, errors);
       if (q) {
         checkUnknownQuestions(dir, q, errors);
+        errors.push(...checkSettledQuestions(dir, q));
         const ids = q.questions.map((x) => x.id);
         if (new Set(ids).size !== ids.length) errors.push("questions.json: question ids must be unique");
         // Every P0 is asked; the per-round limit applies to the P1/P2 questions only.
@@ -1041,12 +1043,12 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         errors.push(...checkStandards(dir, readFileSync(join(dir, "spec.md"), "utf8"), "spec.md", kind === "segment" ? "segment" : kind === "one_off_search" ? "search" : "assertion"));
       }
       if (kind === "segment") {
-        errors.push(...validateSegmentContract(dir));
+        errors.push(...validateSegmentContract(dir), ...checkFieldMeanings(dir));
         checkUnknownAssumptions(dir, errors);
         break;
       }
       if (kind === "one_off_search") {
-        errors.push(...validateSearchContract(dir, config));
+        errors.push(...validateSearchContract(dir, config), ...checkFieldMeanings(dir));
         checkUnknownAssumptions(dir, errors);
         break;
       }
@@ -1113,6 +1115,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       errors.push(...checkStandardConstraints(dir));
       // Client decisions with the same machine-checked shapes (ORCHID-430).
       errors.push(...checkDecisionConstraints(dir));
+      // What the client's fields mean, as a person approved it: every cut uses the same closed-won (ORCHID-763).
+      errors.push(...checkFieldMeanings(dir));
       const mmd = join(dir, "workflow.mmd");
       if (!existsSync(mmd)) errors.push("workflow.mmd is missing");
       else if (!/^\s*(flowchart|graph)\s+(LR|TD|TB|RL|BT)\b/m.test(readFileSync(mmd, "utf8"))) {

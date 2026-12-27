@@ -105,6 +105,8 @@ export async function pinClientWorkspace(f: Factory, id: string, opts: LoginOpti
       );
     }
   }
+  // The yes was for the workspace named in the question, and another sign-in may have replaced it since.
+  if (doubt && loginWorkspaces(f, id).active.id !== active.id) throw new FactoryError(`${id} signed in to another Clay workspace while this question was open, so nothing was pinned. Run gw client login ${id} again.`);
   const { workspace } = pinWorkspace(f, id, { confirmed: true });
   log(`✓ ${id} → Clay workspace ${workspace.id}${workspace.name ? ` (${workspace.name})` : ""}${doubt ? ", confirmed as theirs" : ""}`);
   return workspace;

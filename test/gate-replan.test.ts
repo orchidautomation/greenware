@@ -11,6 +11,7 @@ import { playItems } from "../src/core/inbox.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
+import { loadStandards, setStandard, standardsIn } from "../src/core/standards.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { VERSION } from "../src/version.ts";
 import { tempFactory, type TempFactory } from "./helpers.ts";
@@ -155,3 +156,28 @@ test("at Gate B, a golive.md Publish can't apply says replan needed and sends it
   expect(nextStep(t.f, play)).toMatchObject({ action: "reject_gate", command: r.command });
   expect(statusCell(play, r)).toStartWith("at Gate B · replan needed");
 });
+
+test("at Gate B, standards that changed since Gate A say replan needed everywhere, and a yes that Publish would stop is refused", async () => {
+  const ref = await gateA();
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  await advance(t.f, ref, { runner: scripted, maxSteps: 20 });
+  expect(gateReplan(t.f, loadPlay(t.f, ref))).toBeNull();
+  const before = loadStandards(t.f, "acme");
+  setStandard(t.f, "acme", { key: "icp.company.default", rule: "Companies with 50–500 employees.", by: "dana" });
+  const play = loadPlay(t.f, ref);
+  const r = gateReplan(t.f, play)!;
+  expect(r).toMatchObject({ gate: "B", to: "plan", plannedUnder: null, olderUnknown: false });
+  expect(r.checks).toEqual(["the client's standards changed since Gate A was approved (icp.company.default), so its approval no longer counts and Publish would stop"]);
+  expect(r.command).toBe('gw reject acme/old-plan --gate B --to plan --comment "plan it again under the changed icp.company.default"');
+  expect(statusCell(play, r)).toBe("at Gate B · replan needed");
+  expect(playItems(t.f, play)[0]!).toMatchObject({ title: "Gate B: replan needed", next: r.command });
+  expect(nextStep(t.f, play)).toMatchObject({ action: "reject_gate", command: r.command });
+  // Refused as that whatever else the yes lacks, and nothing is recorded.
+  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow(`Gate B: ${r.checks[0]}. Have it planned again: ${r.command}`);
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
+  // The printed command is taken, and Plan writes it under the new standards.
+  decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "plan", comment: "plan it again under the changed icp.company.default" });
+  await advance(t.f, ref, { runner: scripted, maxSteps: 3 });
+  expect(standardsIn(playDir(t.f, ref))).toEqual(loadStandards(t.f, "acme"));
+  expect(loadStandards(t.f, "acme")).not.toEqual(before);
+}, 20_000);
