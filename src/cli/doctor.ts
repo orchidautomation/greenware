@@ -364,7 +364,7 @@ function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
     fix: openAgain(f, d, inPlay ? `plays/${d.ref}` : `clients/${d.client}`) ?? (inPlay && d.problem.includes("only its idea was saved")
       ? `give gw idea the words in plays/${d.ref}/idea.md again and it finishes this play, or restore ${d.file} from git if it was there; then run gw doctor again`
       : inPlay && d.file?.endsWith("/setup.json")
-      ? `restore ${d.file} from git, then run gw doctor again. ${SETUP_WITHOUT_COPY}`
+      ? `restore ${d.file} from git${d.problem.includes("failed signature") ? " or undo the edit" : ""}, then run gw doctor again. ${SETUP_WITHOUT_COPY}`
       : inPlay && mayBeLive
       ? `restore ${d.file} from git or a backup, then run gw doctor again. Leave plays/${d.ref} where it is: its workflow may be live, and gw knows of it only from there`
       : inPlay

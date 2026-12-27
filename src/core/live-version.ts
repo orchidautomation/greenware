@@ -55,6 +55,8 @@ export function approvalDecision(f: Factory, play: PlayState, id: string, stage:
   return request.data.decision === "approved" && refusedOnApproval(request.data.result) ? "refused" : request.data.decision;
 }
 
+export const STILL_PUBLISHING = "Another gw process is still publishing it";
+
 /** An earlier publish that may still put a version live: what it is, and what a person does about it. */
 export interface MayLand {
   what: string;
@@ -70,7 +72,7 @@ export interface MayLand {
  */
 export function stillOut(f: Factory, play: PlayState, stage: "human" | "publish"): MayLand | null {
   const { running, open, held, workflowId } = earlierPublishes(f, play);
-  if (running) return { what: "Another gw process is still publishing it", todo: "Wait until that has ended" };
+  if (running) return { what: STILL_PUBLISHING, todo: "Wait until that has ended" };
   // What became of an approval is read from its request.
   const ask = open.filter((c) => c.args[0] !== "approvals");
   for (const h of held) {
