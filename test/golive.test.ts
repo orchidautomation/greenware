@@ -24,7 +24,7 @@ import { validateStage } from "../src/core/validate.ts";
 import { systemClock } from "../src/core/wait-out.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { approveShown, callRecord, decideShown, type TempFactory, tempFactory, planRow } from "./helpers.ts";
+import { agreeing, approveShown, callRecord, decideShown, type TempFactory, tempFactory, planRow } from "./helpers.ts";
 
 let t: TempFactory;
 const realExec = ClayTwin.prototype.exec;
@@ -87,7 +87,7 @@ const shownBy = (ref: PlayRef): string => {
   const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "show", `${ref.client}/${ref.id}`], { env: { ...process.env, GW_HOME: t.f.root, GW_NO_UPDATE_CHECK: "1", HOME: t.f.root, NO_COLOR: "1", COLUMNS: "200" } });
   return r.stdout.toString().replace(/\s+/g, " ");
 };
-const approveB = (ref: PlayRef) => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
+const approveB = (ref: PlayRef, agreed?: string) => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, agreed });
 
 const read = (ref: PlayRef, args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", play: ref, mode: "twin" }).json as Record<string, any>;
 const buildEdit = (ref: PlayRef, args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", play: ref, mode: "twin" });
@@ -604,7 +604,8 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       expect(notes(ref)[0]).toBe(line(" after publishing"));
       expect(marked(ref)[0]).toBe('Not in the plan you approved: "Alert the team". It calls a function with a step that may send or write: "Post the alert". Build says: "the test adds it"');
       expect(gateLines(ref).filter((l) => l.text.startsWith('  "Alert the team"'))).toEqual([]);
-      approveB(ref);
+      // Nobody here made that function, so approving asks about its opt-out lists too.
+      agreeing((agreed) => approveB(ref, agreed));
       expect(signed(ref).staysOff).toMatchObject([{ name: "Post the alert" }]);
       const play = await advance(t.f, ref, { runner: scripted });
       expect(play).toMatchObject({ status: "done", liveNotes: { lines: [line("")] } });
@@ -968,6 +969,9 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     expect(published.publishedSnapshotId).not.toBe(snap.snapshotId); // the node edit took a new snapshot
     expect(publishedId(ref, snap.workflowId)).toBe(published.publishedSnapshotId);
     expect(published.goLive.testedSnapshotId).toBe(snap.snapshotId);
+    // Signed too, so what Build recorded of the tested draft still answers for the version made of it.
+    expect(loadPlay(t.f, ref).wentLive).toEqual({ workflowId: snap.workflowId, snapshotId: published.publishedSnapshotId, builtSnapshotId: snap.snapshotId });
+    expect(published.publishedSnapshotId).not.toBe(snap.snapshotId);
     expect(published.goLive.edits.map((e: { readBack: unknown }) => e.readBack)).toEqual([50, { batchSize: 50 }, SCHEDULE, "live"]);
     expect(limitOf(ref, snap.workflowId)).toBe(50);
     expect(triggerOf(ref, snap)).toMatchObject({ batchProcessing: { batchSize: 50 }, scheduleConfig: SCHEDULE });

@@ -9,7 +9,7 @@ import { isWho, WHO_NODE } from "./reps.ts";
 import type { DraftSend } from "./schemas.ts";
 import { oneLine, quoteArg } from "./reasons.ts";
 import { holdsSecret } from "./secrets.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { shownSnapshot } from "./snapshot.ts";
 
 /**
  * Who gets what a workflow sends or writes outside Clay (ORCHID-772). The plan says it for each step, in the column
@@ -553,7 +553,7 @@ type Known = Pick<DraftSend, "step" | "says" | "task"> & { /** The field the pla
 
 /** Each step that acts outside Clay once the play is live, with who gets it: as planned at Gate A, and as built at Gate B. */
 export function sendLines(f: Factory, play: PlayRef, gate: "A" | "B"): SendLine[] {
-  const known = gate === "A" ? plannedSends(playDir(f, play)) : builtSends(snapshotOf(f, play));
+  const known = gate === "A" ? plannedSends(playDir(f, play)) : builtSends(shownSnapshot(f, play));
   const lines = linesOf(known);
   return lines.length ? [{ text: "Once live, this acts outside Clay:", tone: "heading" }, ...lines.map((x) => ({ ...x, text: `  ${x.text}` }))] : [];
 }
@@ -570,7 +570,7 @@ function plannedSends(dir: string): Known[] {
   });
 }
 
-function builtSends(snap: ReturnType<typeof snapshotOf>): Known[] {
+function builtSends(snap: ReturnType<typeof shownSnapshot>): Known[] {
   if (snap?.sends) return snap.sends.map((x) => ({ ...x, built: x }));
   // Built by a gw that didn't record it: the steps are known, and what they use isn't.
   return Object.entries(snap?.draftNodes ?? {}).filter(([id, n]) => id !== "(edges)" && n.nodeType !== "trigger" && !nodeReach(n.nodeType ?? "", n.tools).inside).map(([, n]) => ({ step: n.name, says: null }));

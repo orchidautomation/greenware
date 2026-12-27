@@ -2,7 +2,7 @@ import type { Factory } from "./factory.ts";
 import { goLiveEdits, goLiveTriggers, signedTriggerNames } from "./golive.ts";
 import type { PlayRef } from "./play.ts";
 import { oneLine } from "./reasons.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { shownSnapshot } from "./snapshot.ts";
 import { TRIGGER_BY_NEED } from "./trigger-plan.ts";
 
 /**
@@ -60,7 +60,7 @@ export function firstRun(type: string, schedule: unknown, now: Date): FirstRun {
 
 /** Of the draft that goes live. Null when golive.md or the snapshot can't say. */
 export function firstRuns(f: Factory, play: PlayRef, now = new Date()): FirstRun[] | null {
-  const snap = snapshotOf(f, play);
+  const snap = shownSnapshot(f, play);
   const edits = goLiveEdits(f, play);
   if (!snap || typeof edits === "string") return null;
   return goLiveTriggers(snap, edits, signedTriggerNames(snap)).map((t) => firstRun(t.type, t.settings.scheduleConfig, now));

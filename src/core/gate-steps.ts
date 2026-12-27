@@ -22,7 +22,7 @@ import { type BuiltStep, type BuiltSteps, ELSEWHERE, placeSort } from "./plan-ma
 import { answered } from "./read-only-functions.ts";
 import { secretsIn } from "./secrets.ts";
 import type { PlayState } from "./schemas.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { shownSnapshot, snapshotOf } from "./snapshot.ts";
 import { passingOf } from "./wait-out.ts";
 
 /**
@@ -302,7 +302,7 @@ export function builtNow(graph: { nodes: Raw[] }, live: readonly LiveStep[]): Bu
 export function builtSteps(f: Factory, play: PlayState): BuiltSteps | null {
   const last = kept(f, play);
   if (last?.built && !last.list.unread) return last.built;
-  const recorded = snapshotOf(f, play)?.draftNodes;
+  const recorded = shownSnapshot(f, play)?.draftNodes;
   if (!recorded) return null;
   const nodes = Object.entries(recorded).filter(([id, n]) => !id.startsWith("(") && n.nodeType !== "trigger");
   const read = !!last && !last.list.unread;
@@ -485,7 +485,8 @@ export const GateReview = z.object({ play: z.string(), mode: z.string(), draft: 
 interface Kept { list: DraftSteps; built?: BuiltSteps; runs: Record<string, SeenRun>; arrival?: Review; reviews: Review[] }
 
 const listsSteps = (play: PlayState): boolean => play.deliverable === "workflow" || buildsFunction(play.deliverable);
-const draftOf = (f: Factory, play: PlayState) => (listsSteps(play) ? snapshotOf(f, play) : null);
+/** Null too for a snapshot.json that isn't the play's own: every view names that itself, and no approval gets past it (gates.ts). */
+const draftOf = (f: Factory, play: PlayState) => (listsSteps(play) ? shownSnapshot(f, play) : null);
 
 /** What was kept for the draft Build left. Anything unreadable, unsigned or of another draft is nothing. */
 function kept(f: Factory, play: PlayState): Kept | null {

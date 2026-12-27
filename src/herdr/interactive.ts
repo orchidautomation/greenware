@@ -14,6 +14,7 @@ import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-
 import { gateReviewFiles, plainText } from "../core/review.ts";
 import { gateBlock, inShort } from "../core/gate-block.ts";
 import { gateLines, painted, problemRows } from "../cli/gate-view.ts";
+import { PersonNeeded } from "../core/live-lists.ts";
 import { isHeld } from "../core/hold.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { findSecrets, holdsSecret, refuseSecrets, SecretError, type Vouched, whatAndWhere } from "../core/secrets.ts";
@@ -614,6 +615,11 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           if (e instanceof StepNeeded && e.step) {
             const given = await askStep(e.step);
             return given ? decide({ ...d, ...given }, before) : undefined;
+          }
+          if (e instanceof PersonNeeded && d.agreed === undefined) {
+            for (const line of e.lines) say(line);
+            for (const q of e.questions) if (!isYes(await r.question(`${q} [y/N] › `))) return leave();
+            return decide({ ...d, agreed: e.shown });
           }
           say(`Nothing decided: ${e.message}`, red);
           refusalPrinted(e);

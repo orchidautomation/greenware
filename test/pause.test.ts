@@ -458,19 +458,36 @@ test("resume refuses, --yes included, while an opt-out list changed since the pl
   expect((await resumeYes(ref)).code).toBe(0);
 });
 
-test("resume refuses when nobody can tell which lists a play holds", async () => {
+test("resume asks when nobody can tell which lists a play holds: a yes at a terminal starts it, --yes alone doesn't", async () => {
   await pausePlay(f, ref);
   const path = join(playDir(f, ref), "snapshot.json");
   const good = readFileSync(path, "utf8");
+  const resume = async (answer: string) => {
+    const [out, asked]: [string[], string[]] = [[], []];
+    const r = await resumeCommand(f, { json: false, print: (l) => void out.push(l), emit: () => {} }, ref, { yes: true, tty: true, ask: () => ({ question: async (q) => (asked.push(q), answer), close: () => {} }) });
+    return { code: r, out: out.join(" ").replace(/\s+/g, " "), asked: asked.join("\n") };
+  };
+  const question = expect.stringContaining("Did you check those opt-out lists yourself, and start it again?");
   writeFileSync(path, good.replace("trg_twin", "trg_other"));
-  expect(await resumeYes(ref)).toMatchObject({ code: 1, out: expect.stringContaining("isn't as this factory signed it") });
-  // Built before lists were recorded, and its plan names one.
+  expect(await resume("n")).toMatchObject({ code: 1, out: expect.stringContaining("isn't as this factory signed it"), asked: question });
+  // Built before lists were recorded, and its plan names one no step holds.
   writeFileSync(path, good);
   signSnapshot(f, ref, (s) => void delete s.suppressionHashes);
   cpSync(join(import.meta.dir, "..", "fixtures", "scripted", "no-audiences", "plan", "plan.md"), join(playDir(f, ref), "plan.md"));
   saveList(["a@old.example"]);
-  expect(await resumeYes(ref)).toMatchObject({ code: 1, out: expect.stringContaining('no record says which version of "customers" it holds') });
+  expect(await resume("")).toMatchObject({ code: 1, out: expect.stringContaining('the step for "customers" is gone, so people on it can be contacted'), asked: question });
   expect(status(trigger)).toBe("paused");
+  expect(await resume("y")).toMatchObject({ code: 0, asked: question });
+  // The same version on the same lists: said, and not asked again.
+  const again = async () => (await pausePlay(f, ref), resume("n"));
+  expect(await again()).toMatchObject({ code: 0, asked: "", out: expect.stringMatching(/checked before, with nothing changed since: - acme\/lookalikes \(.+, \d{4}-/) });
+  // A list saved again, or another version published in Clay, asks again.
+  saveList(["b@optedout.example"]);
+  expect(await again()).toMatchObject({ code: 1, asked: question });
+  saveList(["a@old.example"]);
+  expect(await resume("n")).toMatchObject({ code: 0, asked: "" });
+  republishWith(f, wf, () => {});
+  expect(await again()).toMatchObject({ code: 1, asked: question });
 });
 
 test("resume checks every play that would start: a caller that holds an old list, and one that can't be read", async () => {

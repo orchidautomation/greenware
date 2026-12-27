@@ -5,7 +5,9 @@ import { adviseOnCredits } from "./credits.ts";
 import { clientDir, type Factory, loadClient } from "./factory.ts";
 import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, loadApproval } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
+import { specLists, uncheckedNow } from "./held-lists.ts";
 import { buildsFunction } from "./pipeline.ts";
+import { quoted } from "./printable.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { ADVISED, splitAdvice } from "./advice.ts";
 import { saysNoPastResults } from "./no-data.ts";
@@ -27,7 +29,8 @@ import { type DraftSteps, draftSteps } from "./gate-steps.ts";
 import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
 import { personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { rebuildCommand } from "./freeze.ts";
+import { readSnapshot, snapshotMismatch, snapshotOf } from "./snapshot.ts";
 import { openDeclarations } from "./declarations.ts";
 import { isAddress } from "./lookup-address.ts";
 import { readOnlyCommand, WRONG_DECLARATION } from "./read-only-functions.ts";
@@ -41,6 +44,7 @@ import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
 import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists, section } from "./validate.ts";
 import { keptRepsLine, leftSinceBuild, repsChangedLine } from "./play-reps.ts";
+import { listTestText, nobodyCleared } from "./list-tests.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
@@ -378,6 +382,71 @@ export function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[
   return [{ text: `Saved suppression list${unused.length === 1 ? "" : "s"} not used by this plan: ${unused.join(", ")}${used.length ? ` (plan uses: ${used.join(", ")})` : ""}. Reject to Plan if this play should exclude them.`, tone: "warn" }];
 }
 
+/**
+ * Which opt-out lists a play applies: by its spec at Gate A, and by what its steps hold and do at Gate B. Always said of a
+ * function or routine; of a workflow, whose plan has them, at Gate B when it holds any. "Applies" is for a draft with no
+ * path that lets anybody through whom the list didn't clear, and that contacts nobody at an address it didn't look up
+ * (list-use.ts); each names the field that was looked up. Anything else "checks" it, with the step to
+ * look at. Then what the test rows showed, with the ones it couldn't check apart: those are stopped too.
+ */
+export function optOutListLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
+  const fn = buildsFunction(play.deliverable);
+  if (!fn && (gate === "A" || play.deliverable !== "workflow")) return [];
+  const { snap } = gate === "B" ? readSnapshot(f, play) : { snap: null };
+  const recorded = snap?.suppressionFrom === "steps";
+  const saved = suppressionLists(f, play.client);
+  const spec = fn ? specLists(f, play) : { lists: [], callers: [] };
+  const lists = recorded || !fn ? Object.keys(snap?.suppressionHashes ?? {}).sort() : spec.lists;
+  const unknown = recorded ? uncheckedNow(f, play.client, snap!) : [];
+  if (!fn && !lists.length) return [];
+  // Said also when nothing is asked about it: hidden steps with no saved list to compare them with are still not known.
+  const hidden = recorded && !lists.length ? snap!.uncheckedLists ?? [] : unknown;
+  const applies = (x: string) => (recorded && snap!.appliedLists && Object.hasOwn(snap!.appliedLists, x) ? snap!.appliedLists[x] : undefined);
+  const still = (x: { reaches?: string[] }) => (x.reaches?.length ? [`people it stops still reach: ${x.reaches.map(quoted).join(", ")}`] : []);
+  const loose = new Map(lists.flatMap((x): Array<[string, { why: string; node?: string; caller?: true; checked?: string[] }]> => {
+    const kept = recorded ? snap!.onlyCheckedLists?.[x] : undefined;
+    if (kept) return [[x, { ...kept, why: [kept.why, ...still(kept)].join("; ") }]];
+    if (applies(x)) return [];
+    if (!recorded && spec.callers.includes(x)) return [[x, { why: "The caller must stop everyone it isn't `clear` for: the function itself won't stop anyone", caller: true }]];
+    // Built by an earlier gw: its spec or plan names the list, and nothing says what its steps do with it.
+    return gate === "B" ? [[x, { why: `An earlier gw built it. Its list step lets people on when it has no email or domain to look up, and no record says what the later steps do. To build it so that it stops them: ${rebuildCommand(f, play, "human", "rebuild it with the current opt-out list step")}` }]] : [];
+  }));
+  const applied = lists.filter((x) => !loose.has(x));
+  const others = saved.filter((x) => !lists.includes(x));
+  const note = lists.length ? (others.length ? ` (also saved: ${others.join(", ")})` : "") : ` (${saved.length ? `saved: ${saved.join(", ")}` : "none saved"})`;
+  const missing = lists.filter((x) => !saved.includes(x)).map((x) => `"${x}" isn't saved yet: gw client suppression ${play.client} ${x} --csv <file>`);
+  const start = `Opt-out lists this ${fn ? "function" : "workflow"}`;
+  const more = [...missing, ...hidden];
+  const byField = (x?: { checked?: string[] }) => (x?.checked?.length ? `, by ${x.checked.join(" and ")}` : "");
+  const said = (x: string) => [`${x}${byField(applies(x))}`, ...still(applies(x) ?? {})].join("; ");
+  const plain = applied.filter((x) => said(x) === x);
+  const named = applied.filter((x) => said(x) !== x);
+  const first = plain.length ? [plain.join(", ")] : named.length ? [said(named.shift()!)] : [];
+  const by = [...new Set(applied.flatMap((x) => applies(x)?.by ?? []))].sort().join(" or ");
+  const tests = snap?.listTests;
+  const counts = lists.flatMap((x): ReviewLine[] => {
+    const text = listTestText(x, tests?.lists[x]);
+    const none = tests && snap.listSteps?.[x] ? nobodyCleared(x, tests) : null;
+    return [...(text ? [{ text }] : []), ...(none ? [{ text: none, tone: "warn" as const }] : [])];
+  });
+  const untested = (snap?.listTests?.untested ?? []).map((id) => quoted(snap!.draftNodes?.[id]?.name || id));
+  return [
+    ...(applied.length || !loose.size ? [{
+      text: [`${start} applies: ${first[0] ?? (hidden.length ? "not known" : "none")}${note}`, ...more].join("; "),
+      ...((saved.length && !lists.length) || more.length ? { tone: "warn" as const } : {}),
+    }] : []),
+    ...named.map((x) => ({ text: `${start} applies: ${said(x)}` })),
+    ...(by ? [{ text: `Rows with no ${by}, or one that can't be read, are stopped too` }] : []),
+    ...counts,
+    ...(untested.length ? [{ text: `No test ran ${untested.join(" or ")}: only people an opt-out list stops get to ${untested.length === 1 ? "it" : "them"}` }] : []),
+    ...[...loose].map(([name, x], i) => ({
+      // The first line says the rest too, when no list is applied; the command is always last.
+      text: [`${start} checks: ${name}${byField(x)}${i || applied.length ? "" : note}`, x.why, ...(i || applied.length ? [] : more), ...(x.node && !x.caller ? [`Look at it: gw clay --client ${play.client} workflows nodes get ${snap!.workflowId} ${x.node}`] : [])].join(". "),
+      tone: "warn" as const,
+    })),
+  ];
+}
+
 /** What Build or a live run could find out late about the plan's CRM queries (ORCHID-776), one line each. */
 /** `answered` is a person's answer the query goes against, which stands near the top. */
 export function queryLines(f: Factory, play: PlayState): { answered: ReviewLine[]; rest: ReviewLine[] } {
@@ -578,7 +647,8 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   if (verification.problem) problems.push(verification.problem);
   if (contract.problem) problems.push(contract.problem);
   if (audit.problem && "deliverable" in ref && ref.deliverable === "workflow") problems.push(audit.problem);
-  const snap = snapshotOf(f, ref);
+  const { snap, problem: notOwn } = readSnapshot(f, ref);
+  if (notOwn) problems.push(snapshotMismatch(f, ref, notOwn));
   const publishes = snap?.snapshotId ?? null;
   const play = "deliverable" in ref ? ref : null;
   const confirmed = confirmedChecks(f, ref);
@@ -609,17 +679,18 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   }
   if (audiences?.error) problems.push(`could not read the trigger's audience from Clay when the play reached Gate B (${audiences.error})`);
   for (const name of suppressionListDrift(f, ref, snap?.suppressionHashes)) {
-    problems.push(`suppression list "${name}" changed after Build (this draft still holds the earlier list): rebuild with gw reject ${ref.client}/${ref.id} --gate B --to build --comment "rebuild with updated ${name} suppression list"`);
+    problems.push(`suppression list "${name}" changed after Build (this draft still holds the earlier list): rebuild with ${rebuildCommand(f, ref, "human", `rebuild with updated ${name} suppression list`)}`);
   }
   const left = play?.deliverable === "workflow" ? leftSinceBuild(f, ref, snap?.repsHash) : null;
   if (left) problems.push(left);
+  for (const why of snap ? uncheckedNow(f, ref.client, snap) : []) problems.push(`opt-out lists not checked: ${why}. Approving asks you about it at a terminal`);
   const supplied = play ? signalEventRowIds(f, play.client, `${play.client}/${play.id}`, f.config.clay) : new Set<string>();
   const signalEventRows = [...new Set((verification.value?.runs ?? []).map((x) => x.rowId))].filter((id) => supplied.has(id));
   const tested = [...new Set((verification.value?.runs ?? []).map((x) => x.rowId))];
-  const made = play?.deliverable === "workflow" ? madeEventRows(f, play) : new Map<string, unknown>();
+  const made = snap && play?.deliverable === "workflow" ? madeEventRows(f, play) : new Map<string, unknown>();
   const madeRows = tested.filter((id) => made.has(id));
   const madeText = play && madeRows.length ? madeEventsText(f, play, madeRows) : null;
-  const madeNote = play?.deliverable === "workflow" ? madeEventsNote(f, play) : null;
+  const madeNote = snap && play?.deliverable === "workflow" ? madeEventsNote(f, play) : null;
   const auditValue = audit.value;
   if (auditValue?.verdict === "pass" && auditValue.findings.some((x) => x.severity === "blocker")) problems.push("audit.json says pass but lists a blocker: do not treat the audit as clean");
   return {
