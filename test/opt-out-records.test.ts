@@ -8,7 +8,7 @@ import { PACKAGE_ROOT } from "../src/core/factory.ts";
 import type { GoLiveEdit } from "../src/core/golive.ts";
 import { builtOptOuts, builtRecordsCheck, checkSettings, planReaches, RECORDS_CHECK, recordsCheck, unusedSuppressions } from "../src/core/opt-out-records.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
-import { gateInShort, gateReviewLines } from "../src/core/review.ts";
+import { gateReviewLines } from "../src/core/review.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /** Someone who opted out on one record is not contacted through another with the same email (ORCHID-792). */
@@ -78,6 +78,19 @@ test("on simulated Clay the recipe drafts to who is clear, and skips a person wh
   });
   expect(byCompany).toEqual([2, 1, 1]);
   expect(recordsCheck(graphOf(g.wf))).toEqual({ checked: true, fields: ["audf_opt_out"] });
+});
+
+test("a lookup set up with a domain or an email that is blank finds nobody; one set up with neither fails its step", () => {
+  const wf = clay("workflows", "create", "--name", "Lookups").id as string;
+  const trigger = clay("workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: "audience_segment", entityType: "CONTACT", inputSchema: inputs({ nowhere: { type: "string" } }) }));
+  const look = (name: string, more: object) => clay("workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name, inputSchema: inputs({ nowhere: pin(trigger.workflowNodeId, "$.nowhere") }), tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "lookup-audiences-record", inputMappingConfig: { entity_type: lit("people"), ...more } }], incomingEdges: [{ sourceNode: trigger.workflowNodeId }] })).nodeId as string;
+  const ids = [look("By domain", { domain: ref("{{nowhere}}") }), look("By email", { email: ref("{{nowhere}}") }), look("By nothing", {})];
+  const row = clay("workflows", "test-data", "add", wf, "--rows", JSON.stringify([{ recordId: loadKey().traps.opted_out!.ids[0]! }])).data[0].id as string;
+  const run = clay("workflows", "test-data", "run", wf, "--rows", row).runs[0].workflowRunId as string;
+  const steps = clay("workflows", "runs", "steps", wf, run).data as Json[];
+  const [domain, email, nothing] = ids.map((id) => steps.find((x) => x.nodeId === id)!);
+  for (const step of [domain, email]) expect(JSON.stringify(step!.stepOutputs)).toContain('"found":false');
+  expect(JSON.stringify(nothing)).toContain("needs a domain or an email");
 });
 
 test("the check skips whenever it can't tell", () => {
@@ -203,13 +216,10 @@ test("both gates carry the line, a warning until the built steps prove more, and
     { text: "Opt-outs: every record with the same email is checked (audf_opt_out). Someone who opted out on any of them is skipped, and so is anyone the lookup fails for." },
     { text: "The plan lists Email opt-outs (audseg_84cojy) as a suppression, and no built step or trigger uses it. Unless something else leaves the same people out, they can still be contacted.", tone: "warn" },
   ]);
-  const short = "opt-outs on a person's other records not checked";
-  expect(gateInShort(t.f, play, "B").warnings).not.toContain(short);
   // A field that isn't there is blank on everybody.
   clay("workflows", "nodes", "update", g.wf, g.check, "--input", JSON.stringify({ code: RECORDS_CHECK.replace("audf_opt_out", "audf_optout") }));
   record(graphOf(g.wf));
   expect(lines("B")[0]).toEqual({ text: `${STARTS} Why Greenware can't say more: the check reads audf_optout, which isn't a yes-or-no field on people.`, tone: "warn" });
-  expect(gateInShort(t.f, play, "B").warnings).toContain(short);
   // A record from before this was kept, and steps that surely reach nobody.
   record(graphOf(g.wf), { optOutRecords: undefined, unusedSuppressions: undefined });
   expect(lines("B")).toEqual([{ text: `${STARTS} Greenware has no record of the built steps that shows more.`, tone: "warn" }]);

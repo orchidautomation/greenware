@@ -46,7 +46,7 @@ export class Machine {
     writeFileSync(join(this.home, ".local/bin/gw"), `#!/bin/sh\nexec bun "${join(ROOT, "src", "cli", "main.ts")}" "$@"\n`, { mode: 0o755 });
   }
 
-  /** Paste `script` into a new terminal: nothing carries over from an earlier one. The first failing line fails it. */
+  /** Paste `script` into a new terminal: nothing carries over from an earlier one. The first failing line fails it. A page that stops at each screenful is read on with Enter. */
   terminal(script: string, limitMs = 300_000): Promise<string> {
     return slot(() => this.paste(script, limitMs));
   }
@@ -64,7 +64,11 @@ export class Machine {
         // Outside the page's control: never the developer's own Claude Code, Herdr or remembered factory.
         CLAUDE_CONFIG_DIR: join(this.home, "claude"), XDG_CONFIG_HOME: join(this.home, "xdg"), HERDR_BIN_PATH: "/nonexistent/herdr", GREENWARE_STATE_DIR: join(this.home, ".greenware"),
       },
-      terminal: { cols: 200, rows: 50, data: (_tty, chunk) => void (output += Buffer.from(chunk).toString()) },
+      terminal: { cols: 200, rows: 50, data: (tty, chunk) => {
+        const text = Buffer.from(chunk).toString();
+        output += text;
+        if (text.includes("Enter for more")) tty.write("\n");
+      } },
     });
     let stopped = "";
     const timer = setTimeout(() => {

@@ -1,7 +1,7 @@
 import type { SheetSection } from "../core/client-facts.ts";
 import { type Factory, loadClient } from "../core/factory.ts";
 import { UsageError } from "../core/fsutil.ts";
-import { chooseCommand, evidenceTables, ICP_STANDARD, type IcpDecision, icpDecision, icpPart, isPreviewed, needsPreview, playsOnOldProfile, type Preview, previewCorrections, readingProblems } from "../core/icp.ts";
+import { chooseCommand, evidenceTables, ICP_STANDARD, type IcpDecision, icpDecision, icpPart, isPreviewed, needsPreview, noes, playsOnOldProfile, type Preview, previewCorrections, readingProblems } from "../core/icp.ts";
 import { printable, shellArg } from "../core/printable.ts";
 import type { Parsed } from "./args.ts";
 import type { Io } from "./drive.ts";
@@ -21,6 +21,45 @@ function corrections(given: readonly string[]): Record<string, string> {
   return out;
 }
 
+/** The client's own lines, whole: the question about the ones nobody has settled, and what was made of the others. */
+function showLines(d: IcpDecision): void {
+  let last: string | null = null;
+  // A heading several lines share is printed once.
+  const headed = (heading: string | null, lines: readonly string[]) => {
+    if (heading && heading !== last) say(`${heading}:`, "  ", dim);
+    last = heading;
+    for (const x of lines) say(x, heading ? "    " : "  ");
+  };
+  if (d.question) {
+    console.log("");
+    console.log(bold(d.question.asks));
+    for (const x of d.question.lines) headed(x.heading, x.lines);
+    say(`To answer (${d.question.fill}), and see what that saves:`);
+    console.log(`  ${d.question.command}`);
+  }
+  // The ones to check first stand just above the yes, and only there.
+  const read = d.lines.filter((x) => x.by === "agent" && !x.check);
+  if (read.length) {
+    last = null;
+    console.log("");
+    say(`How the onboarding agent read ${d.lines.some((x) => x.check) ? "the other lines" : "the client's lines"}. gw can't confirm it, so compare each:`, "", bold);
+    for (const x of read) {
+      headed(x.heading, [x.line]);
+      for (const y of x.says) say(`→ ${y}`, x.heading ? "      " : "    ");
+    }
+  }
+  const alone = d.lines.filter((x) => x.by === "gw");
+  if (!alone.length) return;
+  console.log("");
+  say("What gw read by itself:", "", bold);
+  const groups = new Map<string, string[]>();
+  for (const x of alone) {
+    const under = `${x.says.join("; ")}${x.heading ? `, under "${x.heading}"` : ""}`;
+    groups.set(under, [...(groups.get(under) ?? []), x.line.replace(/^[-•*–]\s+/, "")]);
+  }
+  for (const [under, lines] of groups) say(`${under}: ${lines.join(" / ")}`, "  ");
+}
+
 const MARKS = { confirmed: "✓", proposed: "?", gap: "–" } as const;
 
 const say = (text: string, indent = "", paint = (x: string) => x) => {
@@ -28,10 +67,11 @@ const say = (text: string, indent = "", paint = (x: string) => x) => {
 };
 
 /** The client's own words beside the limits: which of them nothing checks, and how the standard says to apply the rule. */
-function showWords(d: Pick<IcpDecision, "words" | "unchecked" | "how">, indent = ""): void {
+function showWords(d: Pick<IcpDecision, "words" | "unchecked" | "how">, indent = "", lines = false, more = false): void {
   const quiet = d.words.filter((x) => !d.unchecked.includes(x));
-  if (quiet.length) say(`Kept as stated, and in no filter: ${quiet.join("; ")}.`, indent);
-  if (d.unchecked.length) say(`gw can't check this, so plays may still find such companies: ${d.unchecked.join("; ")}.`, indent);
+  if (lines && (quiet.length || more)) say("What else the lines below say is kept in words, and in no filter.", indent);
+  else if (quiet.length) say(`Kept as stated, and in no filter: ${quiet.join("; ")}.`, indent);
+  if (d.unchecked.length) say(`gw can't check this, so plays may still find such companies: ${noes(d.unchecked).join("; ")}.`, indent);
   if (d.how) say(`How to apply it, as set before and kept: ${d.how}`, indent);
 }
 
@@ -50,8 +90,10 @@ function showDecision(d: IcpDecision): void {
   console.log("");
   // Every limit, the missing ones too: "140 companies match" doesn't say which.
   if (d.targets) say(`${d.accept || d.state === "confirmed" ? "Plays target" : "Read so far"}: ${d.targets}.`);
+  if (d.across) say(d.across);
   say(`Never: ${d.never}.`);
-  showWords(d);
+  showWords(d, "", d.lines.length > 0 && !d.question, d.lines.some((x) => x.says.some((y) => /^in words only|^left out, and/.test(y))));
+  showLines(d);
   if (d.checks.length) {
     console.log("");
     console.log(bold("Check first"));
@@ -67,7 +109,7 @@ function showDecision(d: IcpDecision): void {
 /** Every count behind the decision. */
 function showDetails(f: Factory, cid: string, s: SheetSection, read: string[]): void {
   console.log("");
-  for (const x of s.facts.filter((y) => !y.key.startsWith("check_"))) {
+  for (const x of s.facts.filter((y) => !/^(?:check_|line_|question$)/.test(y.key))) {
     const [first, ...rest] = wrapHanging(printable(x.says), termWidth() - 2);
     console.log(`${MARKS[x.state]} ${bold(first!)}`);
     for (const line of rest) console.log(`  ${bold(line)}`);
@@ -95,10 +137,9 @@ function show(f: Factory, cid: string, d: IcpDecision, s: SheetSection, read: st
     console.log(d.options.length > 1 ? `Option 1:  ${d.accept}` : `To approve:  ${d.accept}`);
     d.options.slice(1).forEach((o, i) => console.log(`Option ${i + 2}:  ${chooseCommand(cid, d.hash, o)}`));
   } else if (d.state === "proposed" || d.options.length) d.options.filter((o) => !o.recommended).forEach((o) => console.log(`${o.label}:  ${chooseCommand(cid, d.hash, o)}`));
-  // Types can hold commas and spaces, so one is quoted for the shell as it is.
-  if (d.nameTypes) console.log(`To name the new-business deal types (${d.nameTypes.slice(0, 6).map((x) => `"${printable(x)}"`).join(", ")}):  gw client icp ${cid} --accept --expect ${d.hash} --set ${shellArg(`deal_type=${d.nameTypes[0]!}`)}`);
+  if (d.nameTypes) console.log(`To say which deal types are new business (${d.nameTypes.slice(0, 6).map((x) => `"${printable(x)}"`).join(", ")}), correct fields.new_business on the client sheet:  gw client sheet ${cid}`);
   const counts = d.state !== "confirmed" && !details;
-  if (d.state !== "confirmed" && !d.restated && !d.nameTypes) console.log(`${d.accept || d.options.length ? "To correct a part and see what that saves" : "To give the profile yourself"}:  gw client icp ${cid} --set ${d.accept || d.options.length ? "size=50-1,000" : shellArg("rule=50-1,000 employees in the United States")}`);
+  if (d.state !== "confirmed" && !d.restated && !d.nameTypes && !d.question) console.log(`${d.accept || d.options.length ? "To correct a part and see what that saves" : "To give the profile yourself"}:  gw client icp ${cid} --set ${d.accept || d.options.length ? "size=50-1,000" : shellArg("rule=50-1,000 employees in the United States")}`);
   console.log(dim(counts ? "Every count behind this:" : "To read the deals again:"));
   console.log(nextCommand(counts ? `gw client icp ${cid} --details` : `gw client icp ${cid} --refresh`));
 }
@@ -109,8 +150,9 @@ function showPreview(cid: string, p: Preview, set: Record<string, string>): void
   console.log("");
   say(p.sentence, "  ");
   say(`${p.count.toLocaleString("en-US")} ${p.count === 1 ? "company in Clay matches" : "companies in Clay match"} it. Its share of the past wins is counted at the next reading.`, "  ", dim);
-  say(`Plays target: ${p.targets}. Never: ${p.never}.`, "  ");
+  say(`Plays target: ${p.targets}.${p.across ? ` ${p.across}` : ""} Never: ${p.never}.`, "  ");
   showWords(p, "  ");
+  if (p.unsaid.length) say(`Neither a target nor ruled out, though the client's lines name ${p.unsaid.length === 1 ? "it" : "them"}: ${p.unsaid.map((x) => `"${x}"`).join(", ")}.`, "  ", yellow);
   if (p.words.length && set.also === undefined) say(`To change what is kept in words, give all of it again with --set also="…".`, "  ", dim);
   console.log("");
   console.log(`To save exactly this:  gw client icp ${cid} --accept --expect ${p.hash} ${Object.entries(set).map(([k, v]) => `--set ${shellArg(`${k}=${v}`)}`).join(" ")}`);
@@ -146,7 +188,7 @@ export async function icpCommand(f: Factory, cid: string, p: Parsed, io: Io): Pr
   const set = corrections(p.list("set"));
   const accepting = p.bool("accept");
   const expect = p.str("expect");
-  if ("deal_type" in set && !accepting) throw new UsageError("--set deal_type changes every count, so it needs --accept");
+  if ("deal_type" in set) throw new UsageError(`which deals are new business is a line of the client sheet: correct fields.new_business there. gw client sheet ${cid} prints it with the command`);
   if (expect !== undefined && !accepting) throw new UsageError("--expect names the profile you approve, so it needs --accept");
   if ("expect" in set) throw new UsageError("--expect is a flag of its own: --accept --expect <hash>");
   if (accepting && p.bool("refresh")) throw new UsageError("--refresh reads new counts to look at first: run it alone, then --accept");
@@ -167,16 +209,14 @@ export async function icpCommand(f: Factory, cid: string, p: Parsed, io: Io): Pr
   }
   if (accepting) {
     icpPart.accept(f, cid, { ...set, ...(expect === undefined ? {} : { expect }) }, process.env.USER ?? "human");
-    // New deal types change every count: read again and show them, for a yes that rests on them.
-    if (set.deal_type !== undefined) failed = await collect();
-    else if (!io.json) {
+    if (!io.json) {
       showSaved(f, cid);
       return 0;
     }
   } else {
     const now = icpDecision(f, cid);
     if (p.bool("refresh") || !now) failed = await collect();
-    else if (now.restated) failed = await collect(", because the stated profile changed");
+    else if (now.restated) failed = await collect(", because what it rests on changed");
   }
   const s = icpPart.section(f, cid);
   const d = icpDecision(f, cid);

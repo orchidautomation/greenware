@@ -14,6 +14,7 @@ import { type ApprovalComment, decideGate, gateACommand, isGateApproved, pending
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { readinessWarning } from "../core/readiness.ts";
+import { takeOffNeeded } from "../core/play-reps.ts";
 import { gateReviewLines, laterLines, repsChangedLines } from "../core/review.ts";
 import { printable } from "../core/printable.ts";
 import { oneLine } from "../core/reasons.ts";
@@ -671,6 +672,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   // What it needs can't be told, and its gate can't be approved.
   const damage = playDamage(f, play);
   if (damage) throw new FactoryError(`${refString(ref)} is damaged: ${damage.problem}. next: gw doctor`);
+  takeOffNeeded(f, play);
   if (io.json) {
     const assumed = assumedAnswers(loadQuestions(f, play));
     const gate = stageDef(play.stage).gate;
@@ -2019,16 +2021,38 @@ function branchChange(sub: string, cid: string, p: Parsed): { slug: string; titl
 }
 
 /**
+ * Print what a yes covers, ending with the command that says it. At a terminal it stops at each screenful, and that
+ * command only comes once the end was shown. `send`: the corrections typed, for somebody who stops before it.
+ */
+async function printToEnd(client: string, lines: readonly string[], send: string | null = null): Promise<void> {
+  const { terminalSize } = await import("./read-to-end.ts");
+  if (!process.stdin.isTTY || terminalSize().rows === null) {
+    for (const line of lines) console.log(line);
+    return;
+  }
+  const { readThrough, unreadLines } = await import("./client-sheet.ts");
+  const { nextCommand } = await import("./format.ts");
+  const { ttyAsker } = await import("./tty.ts");
+  const asker = ttyAsker();
+  try {
+    const end = await readThrough(lines, { ask: (q) => asker.question(q), print: (row) => console.log(row), size: terminalSize });
+    if (end) for (const line of [...unreadLines(end, send), nextCommand(`gw client sheet ${client}`)]) console.log(line);
+  } finally {
+    asker.close();
+  }
+}
+
+/**
  * After `gw client refresh` re-read the workspace: what a person approved and now reads differently, and only that. A
  * client set up before the sheet existed is told about it once.
  */
 async function sheetSince(f: Factory, cid: string): Promise<void> {
-  const { offerSheetOnce, recordShown, refreshSheet } = await import("../core/client-sheet.ts");
+  const { cutShortSays, offerSheetOnce, recordShown, refreshSheet } = await import("../core/client-sheet.ts");
   const { dim, nextCommand, termWidth } = await import("./format.ts");
-  const { sheet, changes } = await refreshSheet(f, cid);
+  const { sheet, changes, grown } = await refreshSheet(f, cid);
   const unread = [...sheet.gaps, ...sheet.unread].filter((g) => g.why.includes("couldn't read"));
   if (sheet.interrupted) {
-    console.log(wrapHanging(`! An approval by ${sheet.interrupted.by} was cut short on ${sheet.interrupted.at.slice(0, 10)}: some of its lines may be saved, and it isn't on record.`, termWidth()).join("\n"));
+    console.log(wrapHanging(`! ${cutShortSays(sheet.interrupted)}`, termWidth()).join("\n"));
     console.log(nextCommand(`gw client sheet ${cid}`));
   }
   if (!sheet.approved) {
@@ -2039,18 +2063,26 @@ async function sheetSince(f: Factory, cid: string): Promise<void> {
     }
     return;
   }
-  const { approveCommand, changeLines } = await import("./client-sheet.ts");
+  const { changeLines, sinceLines, yesCommand, yesLines } = await import("./client-sheet.ts");
   for (const g of unread) console.log(dim(wrapHanging(`${g.title}: ${g.why}. What was approved stands.`, termWidth()).join("\n")));
-  if (!changes?.length) {
+  if (!changes?.length && !grown.length) {
     console.log(wrapHanging(`Nothing changed on the client's sheet since ${sheet.approved!.by} approved it on ${sheet.approved!.at.slice(0, 10)}.`, termWidth()).join("\n"));
     return;
   }
   recordShown(f, sheet);
-  console.log(`${changes.length} ${changes.length === 1 ? "line" : "lines"} of the client's sheet changed since ${sheet.approved!.by} approved it:`);
-  for (const line of changeLines(changes)) console.log(line);
-  console.log(dim(`Counts that moved aren't listed: gw client sheet ${cid} --all`));
-  console.log(dim(`To fix one while approving, add --correct "${changes[0]!.key}=<what is right>"`));
-  console.log(nextCommand(approveCommand(cid, sheet.hash)));
+  const out: string[] = [];
+  if (changes?.length) {
+    out.push(`${changes.length} ${changes.length === 1 ? "line" : "lines"} of the client's sheet changed since ${sheet.approved!.by} approved it:`);
+    for (const line of sinceLines(sheet, changes)) out.push(line);
+  }
+  if (grown.length) {
+    out.push(wrapHanging(`More records speak against ${grown.length} ${grown.length === 1 ? "line" : "lines"} than when ${sheet.approved!.by} approved ${grown.length === 1 ? "it" : "them"}. Plays go on using ${grown.length === 1 ? "it" : "them"}:`, termWidth()).join("\n"));
+    for (const line of changeLines(grown)) out.push(line);
+  }
+  out.push(dim(`Other counts that moved aren't listed: gw client sheet ${cid} --all`));
+  out.push(dim(`To fix one while approving, add --correct "${(changes?.[0] ?? grown[0])!.key}=<what is right>"`));
+  out.push(...yesLines(f, sheet), nextCommand(yesCommand(sheet)));
+  await printToEnd(cid, out);
 }
 
 async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof needFor>, io: Io, onBranch = false): Promise<number> {
@@ -2185,7 +2217,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     await researchClient(f, cid, { domain: p.str("domain"), model: p.str("model"), skipFunctions: p.bool("skip-functions") });
     const { sheetLines, showSheet } = await import("./client-sheet.ts");
     console.log("");
-    for (const line of sheetLines(await showSheet(f, cid, { again: true }))) console.log(line);
+    await printToEnd(cid, sheetLines(f, await showSheet(f, cid, { again: true })));
     return 0;
   }
   if (sub === "login") {
@@ -2221,10 +2253,13 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       : { command: `gw idea ${cid} "<the user's ask>"`, needsHuman: true, reason: `${cid} is ready for plays; the ask is the user's words` };
     const { describeEntry, fieldMapStatus } = await import("../core/fields.ts");
     const fields = fieldMapStatus(f, cid);
+    const { approvalCutShort, cutShortSays } = await import("../core/client-sheet.ts");
+    const cut = approvalCutShort(f, cid);
     if (io.json) {
       io.emit({
         client: cid,
         ready: r.ready,
+        ...(cut ? { approvalCutShort: cut } : {}),
         fieldMap: {
           mapped: Object.fromEntries(fields.mapped),
           none: fields.none,
@@ -2248,6 +2283,10 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     }
     const left = r.items.filter((i) => i.required && i.state !== "done");
     console.log(r.ready ? `${green("✓")} ${cid} is ready for plays.` : `${cid} isn't ready for plays yet: ${left.length} required ${left.length === 1 ? "step" : "steps"} left.`);
+    if (cut) {
+      console.log(yellow(wrapHanging(`! ${cutShortSays(cut)} To see what holds and approve it:`, termWidth(), "  ").join("\n")));
+      console.log(`  gw client sheet ${cid}`);
+    }
     const mark = { done: green("✓"), pending: yellow("~"), missing: red("✗") } as const;
     const shown = new Set<string>(first?.next ? [first.next] : []);
     for (const required of [true, false]) {
@@ -2304,30 +2343,33 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "sheet") {
-    const { approveCommand, sheetLines, showSheet } = await import("./client-sheet.ts");
+    const { sheetLines, showSheet, yesCommand } = await import("./client-sheet.ts");
     const sheet = await showSheet(f, cid);
     // `approve` is always there: correcting an approved page takes its code as well.
-    if (io.json) io.emit({ ...sheet, approve: approveCommand(cid, sheet.hash), next: sheet.approved?.current ? null : approveCommand(cid, sheet.hash) });
-    else for (const line of sheetLines(sheet, termWidth(), p.bool("all"))) console.log(line);
+    if (io.json) io.emit({ ...sheet, approve: yesCommand(sheet), next: sheet.approved?.current ? null : yesCommand(sheet) });
+    else await printToEnd(cid, sheetLines(f, sheet, termWidth(), p.bool("all")));
     return 0;
   }
   if (sub === "approve") {
     const { approve, approveCommand } = await import("./client-sheet.ts");
+    const { withoutNumbers } = await import("../core/client-sheet.ts");
     const corrections = p.list("correct");
     const vouched = vouchedWords(p, argv.slice(2), { subject: cid });
     const expect = p.str("expect");
     if (!expect) {
       for (const c of corrections) refuseSecrets(c, "This correction", vouched);
-      throw new UsageError(`Approving takes the code of the sheet you read, so nobody approves a line they didn't see. gw client sheet ${cid} prints it.\n${corrections.length ? `Then send your words again: ${approveCommand(cid, "<code>", corrections, vouched?.notASecret, onBranch)}\n` : ""}next: gw client sheet ${cid}`);
+      throw new UsageError(`Approving takes the code of the sheet you read, so nobody approves a line they didn't see. gw client sheet ${cid} prints it.\n${corrections.length ? `Then send your words again: ${approveCommand(cid, "<code>", withoutNumbers(corrections), vouched?.notASecret, onBranch)}\n` : ""}next: gw client sheet ${cid}`);
     }
     const done = await approve(f, cid, { expect, corrections, vouched, branch: onBranch });
     const ok = done.outcome.kind === "approved";
     // The saved correction is committed on its own branch, so the page read with it can only be approved from there.
     if (onBranch && done.outcome.kind === "reread") done.next = `git switch ${(await import("../core/git-branch.ts")).branchNow(f.root)} && ${done.next}`;
     if (io.json) io.emit({ ...done.outcome, next: done.next });
+    else if (ok) for (const line of [...done.lines, nextCommand(done.next)]) console.log(line);
     else {
-      for (const line of done.lines) console.log(line);
-      console.log(nextCommand(done.next));
+      const o = done.outcome;
+      const words = o.kind === "read" ? o.corrections : o.kind === "approved" ? [] : o.kept;
+      await printToEnd(cid, [...done.lines, nextCommand(done.next)], words.length ? approveCommand(cid, "<code>", words, vouched?.notASecret, onBranch) : null);
     }
     return ok ? 0 : 1;
   }
@@ -2597,7 +2639,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     console.log(revoke
       ? r.changed ? `${green("✓")} ${called} counts as a write again in every play of ${cid}.` : `${called} wasn't declared read-only for ${cid}. Nothing changed.`
       : r.changed ? `${green("✓")} ${called} counts as read-only ${holds}${isAddress(r.id) ? ", for a step whose draft fixes GET, this address and its headers." : ", until Clay shows a change to it. A column or a tool that Clay shows to write still counts as a write."}` : `${called} is already declared read-only ${holds}${isAddress(r.id) ? "" : ", as it is now"}.`);
-    if (!revoke) note(`You vouch that ${r.vouch}. ${WRONG_DECLARATION[0]!.toUpperCase()}${WRONG_DECLARATION.slice(1)}.${r.play ? " Clay doesn't show everything it does, so the next play asks again." : ""} To take it back: ${readOnlyCommand(cid, r.id)} --revoke`);
+    if (!revoke) note(`You vouch that ${r.vouch}. ${WRONG_DECLARATION[0]!.toUpperCase()}${WRONG_DECLARATION.slice(1)}. What Gate B says of a draft that is already built comes from its last Build, so this counts there from the next one.${r.play ? " Clay doesn't show everything it does, so the next play asks again." : ""} To take it back: ${readOnlyCommand(cid, r.id)} --revoke`);
     return 0;
   }
   if (sub === "reps") {

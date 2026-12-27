@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { packagesWith } from "../clay/action-reach.ts";
 import { rowAudienceIds } from "./audience-recipes.ts";
-import { routesWhen } from "./draft-reach.ts";
+import { draftRoutes } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { type GoLiveEdit, nodeFacts, nodeReach, withValueAt } from "./golive.ts";
 import { playDir, type PlayRef } from "./play.ts";
@@ -180,6 +180,22 @@ function without(condition: unknown, clear: ReadonlySet<string>): boolean | null
   return condition.type === "BinOp" && condition.operator === "True" && Array.isArray(condition.dataPath) && condition.dataPath.length === 1 && clear.has(String(condition.dataPath[0])) ? false : null;
 }
 
+/**
+ * Whether a run takes each connection of a draft, when `is` says what a conditional's rule comes to: true, false, or
+ * null when it can't be told. Null when a connection can't be read.
+ */
+function routesWhen(graph: unknown, nodes: readonly Raw[], is: (gate: Raw, condition: unknown) => boolean | null): { from: string; to: string; taken: boolean | null }[] | null {
+  return draftRoutes(graph)?.map((e) => {
+    const gate = nodes.find((n) => idOf(n) === e.from);
+    const rules = gate?.nodeType === "conditional" && gate.conditionalMode === "rules" && isRecord(gate.rulesConditionalConfig) ? list(gate.rulesConditionalConfig.rules).filter(isRecord) : [];
+    // The default route runs only when no rule is true.
+    const answers = e.isDefault ? rules.map((r) => is(gate!, r.condition)) : [];
+    if (e.isDefault) return { from: e.from, to: e.to, taken: answers.includes(true) ? false : answers.length && answers.every((x) => x === false) ? true : null };
+    const own = e.rule === undefined ? [] : rules.filter((r) => r.id === e.rule);
+    return { from: e.from, to: e.to, taken: own.length === 1 ? is(gate!, own[0]!.condition) : null };
+  }) ?? null;
+}
+
 /** Whether a step may write a draft, send, enroll or contact anybody. What can't be told counts. */
 const reaches = (n: Raw): boolean => {
   const { nodeType = "", tools } = nodeFacts(n);
@@ -206,7 +222,7 @@ export function recordsCheck(graph: unknown): RecordsCheck {
 
   const holding: Check[] = [];
   for (const check of checks) {
-    const routes = routesWhen(graph, (gate, condition) => {
+    const routes = routesWhen(graph, nodes, (gate, condition) => {
       if (gate.nodeType !== "conditional" || gate.conditionalMode !== "rules" || gate.listMode === true) return null;
       const clear = new Set(Object.entries(properties(gate)).flatMap(([name, v]) => { const from = pinned(v); return from && same(from, { id: check.id, path: "clear" }) ? [name] : []; }));
       return without(condition, clear);
