@@ -252,7 +252,7 @@ export const shownRule = (rule: string): string => (findSecrets(rule).length ? "
  * Adopt clients/<id>/standards.proposed.json: each proposal becomes (or updates) a versioned standard. One that looks like
  * it holds a secret stops all of them. A customer profile a person already approved beside the client's wins stays:
  * research's guess would replace it and cancel the approval. While the profile is a question for a person, research's
- * guess would answer it for them, so it goes on waiting in the file.
+ * guess would answer it for them, so it goes on waiting in the file. One already in force, and read beside no win yet, stays too.
  */
 export function acceptProposedStandards(f: Factory, clientId: string, by?: string, vouched: Vouched = { goOn: `gw client standards ${clientId} --accept --not-a-secret` }): Standard[] {
   const p = join(clientDir(f, clientId), "standards.proposed.json");
@@ -262,10 +262,11 @@ export function acceptProposedStandards(f: Factory, clientId: string, by?: strin
     const inFile = `It is still in that file, where research wrote it, and gw doesn't change it. A person has to edit it out of the file, and replace it in the tool it is for if it is a real one; then accept the standards again.`;
     for (const s of proposed.standards) refuseSecrets(`${s.rule}\n${s.implementation}`, `The proposed ${s.key} (clients/${clientId}/standards.proposed.json)`, { ...vouched, inFile });
     // Required here because icp.ts imports this module.
-    const { approvedProfile, ICP_STANDARD, profileIsOpen } = require("./icp.ts") as typeof import("./icp.ts");
+    const { approvedProfile, ICP_STANDARD, isRead, profileIsOpen } = require("./icp.ts") as typeof import("./icp.ts");
     const open = profileIsOpen(f, clientId);
-    const keep = open || approvedProfile(f, clientId) ? ICP_STANDARD : null;
-    const waits = open ? proposed.standards.filter((s) => s.key === keep) : [];
+    const own = !isRead(f, clientId) && loadStandards(f, clientId).some((s) => s.key === ICP_STANDARD && !s.rule.startsWith(NOT_KNOWN));
+    const keep = open || own || approvedProfile(f, clientId) ? ICP_STANDARD : null;
+    const waits = open && !own ? proposed.standards.filter((s) => s.key === keep) : [];
     const out = proposed.standards.filter((s) => s.key !== keep).map((s) => setStandard(f, clientId, { ...s, uses: impliedUses(f, clientId, s.implementation), by, vouched }));
     if (waits.length) writeJson(p, { standards: waits });
     else removeFile(p);

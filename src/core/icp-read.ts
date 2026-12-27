@@ -75,7 +75,7 @@ const FILLER = set(
 /** They name no market either, and say that what they stand by isn't all of it. */
 const NOT_ALL = set("etc ideally include included includes including like mainly mostly primarily such typically usually");
 /** The same inside a quote of the onboarding agent's, which vouches for its other words. */
-export const ONLY_EXAMPLES = /\b(?:includ(?:es?|ed|ing)|such as|like|etc|e\.?g|(?:for|as an) (?:example|instance)|especially|particularly)\b/i;
+export const ONLY_EXAMPLES = /\b(?:includ(?:es?|ed|ing)|such as|like|etc|e\.?g|(?:for|as an) (?:example|instance)|especially|particularly|mostly|mainly|typically)\b/i;
 /** Labels and headings of an ordinary profile. */
 const LABELS = set("account accounts attribute attributes characteristics core criteria criterion definition description details firmographic firmographics geo geographic geographies geos headquarters inclusion inclusions locations overview requirements revenue segment segments stated summary territories territory value values");
 const SIZE_NAMES = set("smb smbs sme smes small midsize midsized mid medium large larger enterprise enterprises");
@@ -111,8 +111,8 @@ const DOUBTING = /\b(?:only|exclusively|solely|strictly|but|instead|despite|mayb
 export const ONLY = /\b(?:only|exclusively|solely|strictly)\b/gi;
 export const denies = (text: string): boolean => NEGATION.test(text) || DOUBTING.test(text);
 const noes = (text: string): string[] => [NEGATION, DOUBTING].flatMap((re) => text.match(new RegExp(re, "gi")) ?? []);
-/** A sign that can say no: any gw doesn't know, a strike-through, a question mark, or a dash or a blank cell where an answer would stand. */
-const signs = (text: string, known: RegExp): boolean => known.test(text) || /\|\s*\|/.test(text) || /[-–—−](?=\s*(?:$|[|)]))/.test(text) || /[\s,(|][-−](?=[\p{L}\uE000-\uF8FF])/u.test(text) || /(?:^|[\s,(|])!\s*(?=[\p{L}\uE000-\uF8FF])/u.test(text) || /[,:|]\s*[-–—−]+\s*(?=[,:|]|$)/.test(text);
+/** A sign that can say no: any gw doesn't know, a strike-through, a question mark, or a dash or a blank cell where an answer would stand. Dots in a row say that there is more, as "…" does. */
+const signs = (text: string, known: RegExp): boolean => known.test(text) || /\.(?:\s*\.)+/.test(text) || /\|\s*\|/.test(text) || /[-–—−](?=\s*(?:$|[|)]))/.test(text) || /[\s,(|][-−](?=[\p{L}\uE000-\uF8FF])/u.test(text) || /(?:^|[\s,(|])!\s*(?=[\p{L}\uE000-\uF8FF])/u.test(text) || /[,:|]\s*[-–—−]+\s*(?=[,:|]|$)/.test(text);
 const PLAIN_SIGNS = /[^\s\p{L}\p{M}\p{N}\uE000-\uF8FF,.;:&/()"“”'‘’\-–—|]/u;
 const TEXT_SIGNS = /~~|<\/?(?:s|del|strike)>|[^\s\p{L}\p{M}\p{N}\uE000-\uF8FF,.;:&/()"“”'‘’\-–—|•*#_`$€£%<>≤≥=@!+~]/iu;
 export const doubtfulSign = (text: string): boolean => signs(text, TEXT_SIGNS);
@@ -257,7 +257,8 @@ const WANTS = /\b(?:we\s+(?:also\s+)?(?:target|sell|want|love|serve|work|focus|l
 const EMPTY = /^(?:none|n\/?a|tbd|unknown|-|–)?\.?$/i;
 
 function headingMode(text: string): Mode {
-  if (signs(text, PLAIN_SIGNS)) return "unknown";
+  // "Or", over a list, joins it to the one before.
+  if (signs(text, PLAIN_SIGNS) || /^\s*(?:and\s*\/\s*)?or\b|\bor\s*$/i.test(text)) return "unknown";
   const said = new Set([...noes(text), ...(text.match(new RegExp(REFUSES, "gi")) ?? [])].map((x) => x.toLowerCase()));
   if (said.size || denies(text)) {
     const left = tokens([...said].reduce((t, x) => t.toLowerCase().replace(x, " "), text));
@@ -283,19 +284,39 @@ function wordsIn(line: string): string | null {
   const cells = line.trim().slice(1, -1).split("|").map(bare);
   return cells.some((c) => !c) ? null : cells.length === 2 ? `${cells[0]}: ${cells[1]}` : cells.join(", ");
 }
-/** Whether a line only lists markets and sizes. "In" may stand before a country and "with" before a size, nowhere else. */
+/** What each part is called: "any size" says that it has no limit. */
+const CALLED: Array<[Kind, string]> = [["size", "sizes?|headcount|employees|staff"], ["countries", "country|countries|regions?|geograph(?:y|ies)"], ["industries", "industry|industries|sectors?|verticals?"], ["money", "revenues?|turnover"]];
+/** Lines read as one list: a joiner that starts one joins it to the line before. */
+const oneList = (lines: readonly string[]): string => lines.join("\n;\n");
+/**
+ * Whether a text is a list of markets and sizes, and nothing else. Every word and sign has a place it may stand in:
+ * - a label with its colon, before what it names; "in" before a country, and "with" before a size
+ * - "or" and "/" between two items of one kind: a filter holds "retail" and "US", and never "retail or US"
+ * - a joiner between two items, never at an end; two items of one kind have one between them
+ * - "any" at the start of a list that is one sentence, or before a part that has no limit in it: "Retail, any company in the US" is two lists
+ * Anything left over makes it a question.
+ */
 function isPlain(text: string, m: Masked): boolean {
-  if (signs(m.text, PLAIN_SIGNS) || denies(m.text) || /:\s*$/.test(text) || /(?:^|[\s,(|])[-–—]|[-–—](?=$|[\s,)|])/.test(m.text) || m.items.some((i) => i.kind === "region")) return false;
-  const rest = m.text.replace(new RegExp(`\\b(in|with)\\s+(?:the\\s+)?(${ITEM})`, "gi"), (all, word: string, item: string) => (m.in(item)[0]?.kind === (word.toLowerCase() === "in" ? "countries" : "size") ? item : all));
-  if (!tokens(rest).every((w) => LISTING.has(w))) return false;
-  // "Retail software companies" is one market, and neither of its two.
-  const between = rest.split(new RegExp(`(${ITEM})`)).slice(1, -1);
-  let last: Partial<Record<Kind, number>> = {};
+  if (signs(m.text, PLAIN_SIGNS) || denies(m.text) || /:\s*$/m.test(text) || /(?:^|[\s,(|])[-–—]|[-–—](?=$|[\s,)|])/.test(m.text) || m.items.some((i) => i.kind === "region")) return false;
+  const placed = m.text.replace(new RegExp(`\\b(in|with)\\s+(?:the\\s+)?(${ITEM})`, "gi"), (all, word: string, item: string) => (m.in(item)[0]?.kind === (word.toLowerCase() === "in" ? "countries" : "size") ? item : all));
+  if (!tokens(placed).every((w) => LISTING.has(w))) return false;
+  const kinds = new Set(m.items.map((i) => i.kind));
+  const unlabelled = placed.replace(/(^|[\n;,.|(])(?!\s*(?:and|or)\b)[^\n;,.|(:\uE000-\uF8FF]*:(?:\s*(?:any|all)(?=\s*(?:[\n;,.|]|$)))?/gi, "$1");
+  const list = CALLED.reduce((x, [kind, names]) => (kinds.has(kind) ? x : x.replace(new RegExp(`\\b(?:any|all)\\s+(?:${names})\\b`, "gi"), "")), unlabelled).trim();
+  const [first, ...between] = list.split(new RegExp(`(${ITEM})`));
+  const last = between.pop() ?? first!;
+  if (/^(?:and|or)\b/i.test(first!) || /(?:\b(?:and|or)|[/&])$/i.test(last) || /\S\s*\b(?:any|all)\b/i.test(list)) return false;
+  if (/^(?:any|all)\b/i.test(list) && kinds.size > 1 && between.some((x) => /[\n;.]/.test(x))) return false;
+  const at: Partial<Record<Kind, number>> = {};
+  let before: Kind | undefined;
   for (const [i, x] of between.entries()) {
-    const kind = i % 2 ? undefined : m.in(x)[0]?.kind;
+    const kind = i % 2 ? undefined : m.in(x)[0]!.kind;
     if (!kind) continue;
-    if (last[kind] !== undefined && !/[,;./&|]|\b(?:and|or)\b/i.test(between.slice(last[kind] + 1, i).join(""))) return false;
-    last = { ...last, [kind]: i };
+    if (before && before !== kind && /\bor\b|\//i.test(between[i - 1]!)) return false;
+    // "Retail software companies" is one market, and neither of its two.
+    if (at[kind] !== undefined && !/[,;./&|]|\b(?:and|or)\b/i.test(between.slice(at[kind] + 1, i).join(""))) return false;
+    at[kind] = i;
+    before = kind;
   }
   return true;
 }
@@ -377,8 +398,9 @@ export function blocksOf(text: string, industries: readonly string[]): Block[] {
       // "US only" is a limit where no other line names a country: beside "Canada", nobody can tell.
       const alone = each.map((x) => (x.words === null ? null : withoutOnly(x.words, industries)));
       const others = (i: number) => each.flatMap((x, j) => (j === i ? [] : (alone[j] ?? x.m).items.map((y) => y.kind)));
-      const clear = alone.every((m, i) => !m || !m.items.some((y) => others(i).includes(y.kind)));
-      return clear && each.every((x, i) => x.words !== null && (alone[i] || isPlain(x.words, x.m))) && sizesOf(each.flatMap((x, i) => (alone[i] ?? x.m).items)).length < 2 ? "plain" : "doubt";
+      const clear = each.every((x) => x.words !== null) && alone.every((m, i) => !m || !m.items.some((y) => others(i).includes(y.kind)));
+      const list = oneList(each.map((x, i) => alone[i]?.words(alone[i].text) ?? x.words ?? ""));
+      return clear && isPlain(list, new Masked(list, industries)) && sizesOf(each.flatMap((x, i) => (alone[i] ?? x.m).items)).length < 2 ? "plain" : "doubt";
     };
     const block: Block = { heading, over, lines: o.lines, is: is() };
     // So is one in a block that names no market: "We no longer sell to these."

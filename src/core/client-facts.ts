@@ -20,6 +20,9 @@ export interface Against {
 /** `confirmed`: a person said yes. `proposed`: a guess with evidence. `gap`: it couldn't be read, and counts as nothing. */
 export type FactState = "confirmed" | "proposed" | "gap";
 
+/** Between the answers a person picked by their numbers, each in its own words. */
+export const PICKED = "; ";
+
 export interface SheetFact {
   /** Stable within its section, so a correction can name it. */
   key: string;
@@ -57,9 +60,10 @@ export interface SheetFact {
    * approved until a person has picked an option. `words`: as above, for an option that isn't shown word for word. `form`:
    * how an answer in a person's own words is written, for a hint that would otherwise show only the option numbers.
    * `meanwhile`: what happens to an owner's work while nobody answers: nobody gets it, or whoever had it keeps it.
+   * `several`: more than one of the options may be picked, by their numbers.
    * `counted`: the question repeats counts of the evidence, which move on their own, so `says` and the options tell it from another.
    */
-  ask?: { question: string; options: string[]; recommended?: string; words?: string; form?: string; meanwhile?: "held" | "kept"; counted?: true };
+  ask?: { question: string; options: string[]; recommended?: string; words?: string; form?: string; meanwhile?: "held" | "kept"; counted?: true; several?: true };
 }
 
 /**

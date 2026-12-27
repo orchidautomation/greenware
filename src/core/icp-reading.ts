@@ -222,6 +222,35 @@ function halfRead(p: Placed, industries: readonly string[]): boolean {
   const own = [...p.countries, ...p.industries].some((v) => !read.includes(v));
   return !own && pieces.some((x) => m.in(x).some(isMarket)) && pieces.some((x) => !m.in(x).length && saysMore(x, industries));
 }
+const OR = /\bor\b|\//i;
+/** Whether an "or" stands between two targets that aren't of one kind: "Retail companies or any company in the US" is two lists, and one filter would hold only what is in both. */
+function mixesKinds(unit: readonly Sentence[], its: readonly Placed[], industries: readonly string[]): boolean {
+  const text = unit.map((x) => {
+    let left = x.line.text.slice(x.from, x.to);
+    const own = its.filter((p) => p.e.means === "target" && p.line === x.line && p.from < x.to && p.to > x.from).sort((a, b) => b.from - a.from);
+    for (const p of own) left = `${left.slice(0, Math.max(0, p.from - x.from))}\u0001${its.indexOf(p)}\u0001${left.slice(Math.max(0, p.to - x.from))}`;
+    return left;
+  }).join("\n");
+  // Each target as the kinds it holds, in its own order: the words around them only say how they are joined.
+  let before: string | null = null;
+  let or = false;
+  const step = (kind: string) => {
+    const mixed = or && before !== null && before !== kind;
+    [before, or] = [kind, false];
+    return mixed;
+  };
+  return text.split("\u0001").some((x, i) => {
+    if (i % 2 === 0) return (or ||= OR.test(x)), false;
+    const p = its[Number(x)]!;
+    const m = new Masked(p.quote, industries);
+    const named = m.text.split(/([\uE000-\uF8FF])/).some((y) => {
+      const item = m.in(y)[0];
+      return item && isMarket(item) ? step(item.kind) : ((or ||= OR.test(y)), false);
+    });
+    if (named || m.items.some(isMarket)) return named;
+    return [...(p.industries.length ? ["industries"] : []), ...(p.countries.length ? ["countries"] : []), ...(p.size ? ["size"] : [])].some(step);
+  });
+}
 interface Sentence {
   line: Line;
   from: number;
@@ -242,7 +271,9 @@ function togetherIn(b: Block): Sentence[][] {
     const labelled = /^[^:]{1,40}:/.test(bare(line.text));
     const list = isBullet(line.text) && !labelled ? line.under.join("\n") : null;
     const runsOn = before && !line.apart && !isBullet(line.text) && !isRow(line.text) && !isRow(before.text) && !labelled && !/[.!?:]["”')\]]*\s*$/.test(before.text);
-    const unit = list !== null ? lists.get(list) : runsOn ? units.at(-1) : undefined;
+    // "or", at the end of a line or the start of the next, ties the two together whatever stands between them.
+    const tied = before && (/^(?:and\s*\/\s*)?or\b/i.test(bare(line.text)) || /\bor$/i.test(bare(before.text)));
+    const unit = tied ? units.at(-1) : list !== null ? lists.get(list) : runsOn ? units.at(-1) : undefined;
     for (const [k, x] of own.entries()) {
       if (k || !unit) units.push([x]);
       else unit.push(x);
@@ -278,7 +309,7 @@ function openIn(b: Block, its: readonly Placed[], industries: readonly string[])
       return { sentence, own, targets, more, vague: targets.some((p) => !kinds(p) || ONLY_EXAMPLES.test(p.quote) || halfRead(p, industries) || headed(p.line)) };
     });
     const wants = read.some((x) => x.targets.length);
-    if (wants && read.some((x) => x.more || x.vague)) open.unread.push(...read.filter((x) => x.targets.length || x.more).map((x) => ({ sentence: x.sentence, its: x.targets })));
+    if (wants && (mixesKinds(unit, its, industries) || read.some((x) => x.more || x.vague))) open.unread.push(...read.filter((x) => x.targets.length || x.more).map((x) => ({ sentence: x.sentence, its: x.targets })));
     else if (!wants) open.loose.push(...read.filter((x) => x.more).map((x) => x.sentence));
   }
   return open;

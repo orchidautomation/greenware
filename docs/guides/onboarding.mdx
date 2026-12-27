@@ -558,7 +558,7 @@ Answer with as many as are right, in one command. It shows what that saves befor
 gw client icp acme --set "industries=Software, Retail"
 ```
 
-On the client sheet it is the same one question, with the same choices by number: `--correct 'icp.industries=2'`, or `--correct 'icp.industries=Software, Retail'` for several. When it is the size or the country that leaves the wins out, gw asks about that instead.
+On the client sheet it is the same one question, with the same choices by number: `--correct 'icp.industries=2'`, or `--correct 'icp.industries=2, 3'` for several. In `gw start`, type `2` or `2, 3`. Names work too: `--correct 'icp.industries=Software, Retail'`. When it is the size or the country that leaves the wins out, gw asks about that instead.
 
 A field that is blank on more than one win in five says how many wins it is known for: `employees 51–200 (20), 201–500 (10), known for 30 of 75 wins`.
 

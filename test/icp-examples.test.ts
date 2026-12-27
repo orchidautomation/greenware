@@ -6,7 +6,8 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { approveSheet, buildSheet, collectSheet, recordShown } from "../src/core/client-sheet.ts";
+import { reviewSheet, sheetLines } from "../src/cli/client-sheet.ts";
+import { approveSheet, buildSheet, clientFactsMarkdown, collectSheet, recordShown } from "../src/core/client-sheet.ts";
 import { clientDir, type Factory, loadClient } from "../src/core/factory.ts";
 import { evidenceTables, approvedProfile, ICP_STANDARD, icpDecision, icpPart, keepAgentReading, notKnown, previewCorrections, profileLine } from "../src/core/icp.ts";
 import { AgentReading, readTogether } from "../src/core/icp-reading.ts";
@@ -89,7 +90,7 @@ test("prose that names a market gives no limit, whoever reads it, and a real lim
     expect([who, text, limits(r.rule), r.doubt.length > 0]).toEqual([who, text, NONE, true]);
   }
   // The word that makes it an example can stand in the agent's own quote.
-  for (const quote of ["Especially music companies", "Music companies, for example", "Music companies, e.g.", "Companies such as music labels", "Customers include music companies"]) {
+  for (const quote of ["Especially music companies", "Music companies, for example", "Music companies, e.g.", "Companies such as music labels", "Customers include music companies", "Mostly music companies", "Mainly music companies", "Typically music companies"]) {
     const r = withAgent(`${quote}.`, [{ quote, means: "target", industries: ["Music"] }]);
     expect([quote, limits(r.rule), r.doubt.length > 0]).toEqual([quote, NONE, true]);
   }
@@ -102,6 +103,42 @@ test("prose that names a market gives no limit, whoever reads it, and a real lim
 test("\"only\" beside a plain list closes what it names, and stays a question when another line names the same", () => {
   expect(parseStated("Only US companies with 200 to 2,000 employees", KEYS).rule.also).toEqual(["Only US companies with 200 to 2,000 employees"]);
   for (const text of ["- US only\n- Canada", "- Retail\n- Software only", "Only retail, not software", "US only, mostly"]) expect([text, limits(parseStated(text, KEYS).rule)]).toEqual([text, NONE]);
+});
+
+test("a list that ends in dots isn't the whole list", () => {
+  for (const text of ["Retail, Software, ...", "Industries: Retail, Software, ...", "United States, Canada, ...", "- Retail\n- Software\n- ...", "Retail, Software, …", "Retail, Software . . .", "Retail, Software ..", "## Industries\n- Retail\n- ..."]) {
+    for (const r of [parseStated(text, KEYS), withAgent(text, eager(text))]) expect([text, limits(r.rule), r.doubt.length]).toEqual([text, NONE, 1]);
+  }
+  // One full stop ends a sentence, and an abbreviation has its own.
+  expect(limits(parseStated("Retail, Software.", KEYS).rule)).toBe(" |  | retail,software");
+});
+
+test("\"or\" joins things of one kind; between two kinds it is a question, wherever it stands", () => {
+  const kinds = { industry: ["Retail companies", "Software companies"], country: ["companies in the US", "companies in Canada"], size: ["50-500 employees"], money: ["$10M+ revenue"] };
+  const join: Array<(a: string, b: string) => string> = [(a, b) => `${a} or ${b}`, (a, b) => `${a} and/or ${b}`, (a, b) => `${a}, or ${b}`, (a, b) => `${a} / ${b}`, (a, b) => `- ${a}\n- or ${b}`, (a, b) => `- ${a} or\n- ${b}`, (a, b) => `${a}\n\nor\n\n${b}`];
+  let tried = 0;
+  for (const [k, xs] of Object.entries(kinds)) for (const [l, ys] of Object.entries(kinds)) for (const put of join) if (k !== l) {
+    const text = put(xs[0]!, ys[0]!);
+    tried++;
+    expect([text, limits(parseStated(text, KEYS).rule)]).toEqual([text, NONE]);
+    if (k !== "money" && l !== "money") expect([text, limits(withAgent(text, eager(text)).rule)]).toEqual([text, NONE]);
+  }
+  expect(tried).toBe(84);
+  // A heading of its own joins two lists the same way: what stands under it is asked about.
+  expect(parseStated("## Target\nRetail\n\n## Or\nCanada", KEYS).doubt.map((d) => d.lines)).toEqual([["Canada"]]);
+  const more = [
+    "Retail companies or any company in the US", "Retail or 50-500 employees", "US or 500+ employees", "Retail and/or US companies", "- Retail\n- or any company in the US", "50-500 employees or $10M+ revenue",
+    "Retail companies, any company in the US", "- Any company in the US\n- Retail companies", "US companies or any company", "Retail in the US or Software in Canada", "Retail, Software or US", "Retail, Software and", "Or retail",
+  ];
+  for (const text of more) expect([text, limits(parseStated(text, KEYS).rule), parseStated(text, KEYS).doubt.length > 0]).toEqual([text, NONE, true]);
+  for (const [text, want] of [
+    ["Retail or Software in the US or Canada", " | United States,Canada | retail,software"], ["- Retail\n- or Software", " |  | retail,software"], ["US/Canada, 50-500 employees", "50-500 | United States,Canada | "],
+    ["Country/region: US\nIndustry or vertical: Retail, Software", " | United States | retail,software"], ["Size: 50-500 employees\nIndustry: any\nCountry: US or Canada", "50-500 | United States,Canada | "],
+    ["Any company in the US with 50-500 employees", "50-500 | United States | "], ["Retail, any size, US", " | United States | retail"], ["50-500 employees and $10M+ revenue", "50-500 |  | "],
+  ] as const) {
+    const r = parseStated(text, KEYS);
+    expect([text, limits({ ...r.rule, industries: r.rule.industries && [...r.rule.industries].sort() }), r.doubt]).toEqual([text, want, []]);
+  }
 });
 
 /** One thing gw can read, with what an agent would say of it. */
@@ -420,4 +457,64 @@ test("deal types that are Salesforce record type ids are said to be that, with w
     const own = stated("Software", undefined, types.map((x, i) => ({ ...x, type: [type, "Other"][i]! })));
     expect((await own.page()).typesAre).toBeNull();
   }
+});
+
+test("a list that ends in dots, or joins two kinds with \"or\", is shown whole and saved as nothing by a plain yes", async () => {
+  for (const says of ["Retail, Software, ...", "Retail companies or any company in the US"]) {
+    const c = stated(says, undefined, FIVE);
+    await collectSheet(c.f, "acme");
+    expect(page(c.f).sections.find((x) => x.id === "icp")!.facts.map((x) => x.says).join("\n")).toContain(says);
+    expect(approve(c.f).kind).toBe("approved");
+    expect([c.rule()?.slice(0, 14), approvedProfile(c.f, "acme")]).toEqual(["Not known yet:", null]);
+  }
+});
+
+test("while who the client sells to isn't known, no play is told a limit, and the page has none either", async () => {
+  // Nothing stated is a limit; and limits that no win fits.
+  for (const says of [ACME, "Music companies, 50-500 employees"]) {
+    const c = stated(says, undefined, FIVE.map((x) => ({ ...x, size: 900 })));
+    await collectSheet(c.f, "acme");
+    const shown = () => ["size", "countries", "industries"].map((p) => line(c.f, `icp.${p}`)!.says);
+    for (const x of shown()) expect(x).toMatch(/^\w+: not known yet/);
+    expect(approve(c.f).kind).toBe("approved");
+    for (const x of shown()) expect(x).toMatch(/^\w+: not known yet/);
+    const told = clientFactsMarkdown(c.f, "acme", "9999")!;
+    expect(told.match(/^- `icp\..*$/gm)).toEqual([expect.stringMatching(/^- `icp\.rule`: Not known yet: who this client sells to\. Target no company by a customer profile/)]);
+    expect(told).not.toMatch(/no limit|50–500/);
+  }
+});
+
+test("more than one market can be picked by its number, in the command and at the page's prompt", async () => {
+  const c = await strayed(READS);
+  const read = approve(c.f, "icp.industries=2, 3");
+  if (read.kind !== "read") throw new Error(read.kind);
+  expect(read.reads.flatMap((x) => x.lines).join("\n")).toContain("Plays target: any size; any country; Software or Retail.");
+  expect(() => approve(c.f, "icp.industries=1, 3")).toThrow('"Not known yet" is an answer by itself');
+  expect(sheetLines(c.f, page(c.f)).join(" ").replace(/\s+/g, " ")).toContain('--correct "icp.industries=<number>" (more than one: "<number>, <number>")');
+  for (const [typed, want] of [["2", ["software"]], ["2, 3", ["retail", "software"]], ["3 and 2", ["retail", "software"]]] as const) {
+    const own = await strayed(READS);
+    const answers = [typed, "", ""];
+    const log: string[] = [];
+    expect([typed, await reviewSheet(own.f, "acme", async () => answers.shift() ?? "", (l) => log.push(l))]).toEqual([typed, true]);
+    expect(log.join("\n")).not.toContain("names a line of the sheet");
+    expect([...approvedProfile(own.f, "acme")!.rule.industries!].sort()).toEqual([...want]);
+  }
+});
+
+test("an answer about the industry leaves the size and the country as they were read", async () => {
+  const c = stated(ACME, undefined, FIVE);
+  await collectSheet(c.f, "acme");
+  const read = approve(c.f, "icp.industries=2");
+  if (read.kind !== "read") throw new Error(read.kind);
+  recordShown(c.f, read.sheet, read.hash);
+  approveSheet(c.f, "acme", { expect: read.hash, corrections: read.corrections, by: "dana" });
+  expect(["size", "countries", "industries"].map((p) => line(c.f, `icp.${p}`)!.says)).toEqual(["Size: no limit", "Country: no limit", "Industry: Software"]);
+});
+
+test("before the wins are read, accepting research's standards leaves the client's own profile alone", () => {
+  const c = stated("", undefined, FIVE);
+  setStandard(c.f, "acme", { key: ICP_STANDARD, rule: "Retail companies in Canada", by: "dana" });
+  writeFileSync(c.file("standards.proposed.json"), JSON.stringify({ standards: [GUESS, { key: "persona.default", rule: "VP Sales", implementation: "" }] }));
+  expect(printed(c.f, "standards", "acme", "--accept")).toContain("Adopted 1 standard for acme.\n  icp.company.default stays as it was: nobody has read it beside the wins yet. To check or change it: gw client icp acme");
+  expect(c.rule()).toBe("Retail companies in Canada");
 });

@@ -5,7 +5,7 @@ import { type ClayCallOptions, type ClayCallResult, clayx, clayxReads } from "..
 import {
   add, type Band, clear, type Company, extend, ICP_LIMITS, judge, type Judged, type Measure, measures, type Part, PARTS, placed, QUARTERS, shareRange, sum, suspects, type Tally, tallyOf, without, zero,
 } from "./icp-evidence.ts";
-import { type ClientPart, MADE_FROM, madeFrom, type ReadBack, type SheetFact, type SheetSection } from "./client-facts.ts";
+import { type ClientPart, MADE_FROM, madeFrom, PICKED, type ReadBack, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clientDir, type Factory, FactoryError, loadClient, normalizeDomain } from "./factory.ts";
 import { collectFieldMeanings, isRecordType, meaningsRead, newBusiness, RECORD_TYPES } from "./field-meanings.ts";
 import { isMapped, loadFieldMap } from "./fields.ts";
@@ -1074,8 +1074,9 @@ function answersOf(v: View, given: Record<string, string>): Record<string, strin
   const { [part]: _, ...rest } = given;
   const option = v.options.find((o) => typed === optionText(o));
   if (option) return { ...rest, rule: option.choice };
-  const choice = v.which!.choices.find((c) => c.says === typed);
-  return choice ? { ...rest, [part]: choice.value } : given;
+  const picked = typed.split(PICKED).map((x) => v.which!.choices.find((c) => c.says === x)?.value);
+  if (picked.length > 1 && v.options.some((o) => typed.split(PICKED).includes(optionText(o)))) throw new FactoryError(`Not saved: "${short(v.options.find((o) => typed.split(PICKED).includes(optionText(o)))!.label)}" is an answer by itself. Pick it alone, or pick only ${part === "size" ? "sizes" : part}.`);
+  return picked.every((x) => x !== undefined) ? { ...rest, [part]: picked.join(", ") } : given;
 }
 
 /** What a plain yes saves while the profile is a question. */
@@ -1372,6 +1373,8 @@ function factsOf(f: Factory, clientId: string, v: View): SheetFact[] {
   const behind = new Set(v.which ? toCheck(r).map(ifKept) : []);
   d.checks.forEach((x, i) => facts.push({ key: `check_${i + 1}`, says: x, evidence: "", asOf: r.readAt, ...(behind.has(x) ? { state, detail: true } : { state: "gap" }) }));
 
+  /** While nobody has said who the client sells to, what was stated is a claim, and no limit. */
+  const unknownPart = (p: Part) => `${WHAT[p].title}: not known yet${r.stated?.rule[p] ? ` (stated: ${partWords(r.stated.rule, p, labels)})` : ""}.`;
   for (const p of PARTS) {
     const { title, blank } = WHAT[p];
     const shown = rule ?? r.stated?.rule ?? null;
@@ -1381,18 +1384,23 @@ function factsOf(f: Factory, clientId: string, v: View): SheetFact[] {
     }
     if (v.which?.part === p) {
       const options = [...v.options.filter((o) => o.choice === "unknown").map(optionText), ...v.which.choices.map((c) => c.says), ...v.options.filter((o) => o.choice === "stated").map(optionText)];
-      const plain = v.unknown!.saved ? undefined : { question: v.which.asks, options, recommended: options[0]!, form: d.which!.example, words: hashOf([r.stated?.rule, filterOf(r.cut)]), counted: true as const };
+      const plain = v.unknown!.saved ? undefined : { question: v.which.asks, options, recommended: options[0]!, form: d.which!.example, words: hashOf([r.stated?.rule, filterOf(r.cut)]), counted: true as const, ...(p === "size" ? {} : { several: true as const }) };
       fact(p, `${title}: not known yet.`, `${topWords(r, p)}${plain ? "" : ` To answer, correct this line, for example to "${d.which!.example}".`}`.trim(), state, plain);
       continue;
     }
     if (v.which) {
       // Nothing to say about it until that is answered; a correction still names it.
-      facts.push({ key: p, says: `${title}: ${partWords(r.stated!.rule, p, labels)}.`, evidence: topWords(r, p), state, asOf: r.readAt, detail: true });
+      facts.push({ key: p, says: unknownPart(p), evidence: topWords(r, p), state, asOf: r.readAt, detail: true });
       continue;
     }
     const unread = r.stated?.unread[p];
-    if (unread && !shown?.[p]) {
+    // Once a person said what plays target, the client's own words no longer stand open.
+    if (unread && !rule) {
       fact(p, `${title}: the stated profile can't be read as a limit, because ${unread}.`, topWords(r, p), "gap");
+      continue;
+    }
+    if (v.unknown) {
+      fact(p, unknownPart(p), topWords(r, p), "gap");
       continue;
     }
     const was = r.stated?.rule[p];
@@ -1783,6 +1791,9 @@ export function profileIsOpen(f: Factory, clientId: string): boolean {
     return true;
   }
 }
+
+/** Whether the client's wins were ever read beside its profile. */
+export const isRead = (f: Factory, clientId: string): boolean => existsSync(join(clientDir(f, clientId), READING_FILE));
 
 /** Whether research's proposals are down to the customer profile, which waits for the answer to that question. */
 export function onlyProfileWaits(f: Factory, clientId: string): boolean {

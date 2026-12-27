@@ -2629,10 +2629,12 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const golden = (key: string) => `gw client standard ${cid} ${key} --rule "…" --golden "companies:<record id>=<expected>"`;
     if (p.bool("accept")) {
       const adopted = acceptProposedStandards(f, cid, undefined, vouchedWords(p, argv.slice(2), { subject: cid, others: [] }));
-      const { approvedProfile, ICP_STANDARD, profileIsOpen } = await import("../core/icp.ts");
+      const { approvedProfile, ICP_STANDARD, isRead, notKnown, profileIsOpen } = await import("../core/icp.ts");
+      const own = !adopted.some((x) => x.key === ICP_STANDARD) && !isRead(f, cid) && !notKnown(f, cid) && loadStandards(f, cid).some((x) => x.key === ICP_STANDARD);
       const kept = !adopted.some((x) => x.key === ICP_STANDARD) && approvedProfile(f, cid) !== null;
       console.log(`${green("✓")} Adopted ${adopted.length} ${adopted.length === 1 ? "standard" : "standards"} for ${cid}.`);
-      if (!adopted.some((x) => x.key === ICP_STANDARD) && profileIsOpen(f, cid)) console.log(`  ${ICP_STANDARD} isn't adopted: who ${cid} sells to is a question for you. Answer it: gw client icp ${cid}`);
+      if (own) console.log(`  ${ICP_STANDARD} stays as it was: nobody has read it beside the wins yet. To check or change it: gw client icp ${cid}`);
+      else if (!adopted.some((x) => x.key === ICP_STANDARD) && profileIsOpen(f, cid)) console.log(`  ${ICP_STANDARD} isn't adopted: who ${cid} sells to is a question for you. Answer it: gw client icp ${cid}`);
       if (kept) console.log(`  ${ICP_STANDARD} stays the customer profile you approved. To change it: gw client icp ${cid}`);
       if (adopted.length) console.log(`\n${standardsTable(adopted)}\n`);
       console.log(nextCommand(golden(adopted.find((x) => !x.golden.length)?.key ?? "<key>")));

@@ -1,5 +1,5 @@
 import { CopyError } from "../core/client-copy.ts";
-import { type ClientSheet, collectSheet, approveSheet, type AskedPage, buildSheet, inWords, openQuestions, pageShown, parseCorrections, previewSheet, readCorrections, recordShown, saidStillThere, type SheetChange, type SheetRead, type SheetGap, type SheetOutcome, stillAnswers, UnansweredError, withoutNumbers } from "../core/client-sheet.ts";
+import { type ClientSheet, collectSheet, approveSheet, type AskedPage, buildSheet, inWords, openQuestions, pageShown, parseCorrections, previewSheet, readCorrections, recordShown, saidStillThere, soleQuestion, type SheetChange, type SheetRead, type SheetGap, type SheetOutcome, stillAnswers, UnansweredError, withoutNumbers } from "../core/client-sheet.ts";
 import type { ClientPart, SheetFact } from "../core/client-facts.ts";
 import { type Factory, FactoryError } from "../core/factory.ts";
 import { gateBStandardsProblem } from "../core/gates.ts";
@@ -98,7 +98,7 @@ const gapLines = (gaps: readonly SheetGap[], width: number) => gaps.flatMap((g) 
 
 /** How a question is answered: by the number of an option, or in a person's own words where the part says how those are written. */
 function answerHint(full: string, ask: NonNullable<SheetFact["ask"]>): string {
-  const number = `${ask.recommended === undefined ? "To answer" : "To pick another"}: --correct "${full}=<number>"`;
+  const number = `${ask.recommended === undefined ? "To answer" : "To pick another"}: --correct "${full}=<number>"${ask.several ? ' (more than one: "<number>, <number>")' : ""}`;
   if (!ask.form) return number;
   const words = `--correct "${full}=${ask.form}"`;
   return ask.options.some((o) => o !== ask.recommended) ? `${number}. In your own words, for example: ${words}` : `To answer, for example: ${words}`;
@@ -497,6 +497,12 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
       }
       if (open && typed && /^\d+$/.test(typed)) {
         keepGood([...corrections, ...inWords(sheet.sections, [`${open.key}=${typed}`])]);
+        await showSaved();
+        continue;
+      }
+      const only = open || !typed ? null : soleQuestion(sheet, typed);
+      if (only) {
+        keepGood([...corrections, ...waiting, ...inWords(sheet.sections, [`${only}=${typed}`])]);
         await showSaved();
         continue;
       }
