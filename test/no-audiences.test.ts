@@ -523,11 +523,16 @@ test("gw export says when live runs failed or are still going, how many and whic
   // Runs that may be tests don't stop an export they aren't part of, and it says so.
   writeFileSync(join(t.f.root, "runs.json"), JSON.stringify({ data: [live("wfr_1"), { ...live("wfr_u", "failed"), createdAt: "2026-12-20T09:00:00.000Z" }], workspace: { id: "ws_demo" } }));
   appendFileSync(ledgerPath(t.f, "acme"), line({ ts: "2026-12-20T09:00:00.000Z", args: TEST_RUN, started: null }));
-  expect(exportResults(t.f, ref)).toMatchObject({ rows: 1, unknown: 0, others: ["1 failed live run, 1 of them maybe a test (wfr_u)"] });
+  expect(exportResults(t.f, ref)).toMatchObject({ rows: 1, unknown: 0, others: ["1 failed run, maybe a test (wfr_u)"] });
   // With none completed there is no file, and the reason is said.
   writeFileSync(join(t.f.root, "runs.json"), JSON.stringify({ data: [live("wfr_f1", "failed")], workspace: { id: "ws_demo" } }));
   expect(() => exportResults(t.f, ref)).toThrow(/has no completed live run yet\. No CSV was written\. It has 1 failed live run \(wfr_f1\)\./);
   expect(() => exportResults(t.f, ref, { status: "done" })).toThrow('--status must be one of pending, running, paused, waiting, completed, failed, cancelled (got "done")');
+  // A refusal gives the reasons for the runs of the file only.
+  writeFileSync(join(t.f.root, "runs.json"), JSON.stringify({ data: [live("wfr_1"), { ...live("wfr_u", "failed"), createdAt: "2026-12-20T09:00:00.000Z" }, { ...live("wfr_v", "failed"), createdAt: "2026-12-15T09:00:00.000Z" }], workspace: { id: "ws_demo" } }));
+  expect(exportResults(t.f, ref).others).toEqual(["2 failed live runs, 1 of them maybe a test (wfr_v, wfr_u)"]);
+  appendFileSync(ledgerPath(t.f, "acme"), line({ args: TEST_RUN, started: null }));
+  expect(() => exportResults(t.f, ref)).toThrow(/for 1 of the 1 completed run since acme\/p1 went live: the answer to a test started around 2026-12-08 09:00 UTC never named its runs\. No CSV/);
 });
 
 test("gw export reads the workflow the engine signed, and refuses when build.json names another one (ORCHID-799)", () => {

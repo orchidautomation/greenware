@@ -33,11 +33,12 @@ const save = (value: unknown, field: string, more: object = {}) => ({ nodeType: 
 
 type Run = (...args: string[]) => Json;
 /** A published workflow function that runs these steps in a row on its inputs, as the spec of a step that calls it with what `given` maps. */
-function asFunction(run: Run, given: Record<string, unknown>, types: Record<string, string>, steps: object[]): Json {
+function asFunction(run: Run, given: Record<string, unknown>, types: Record<string, string>, steps: (object | ((start: string) => object))[]): Json {
   const wf = run("workflows", "create", "--name", "Function").id as string;
   const properties = Object.fromEntries(Object.entries(types).map(([k, type]) => [k, { type }]));
-  let last = run("workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: "manual", inputSchema: { type: "object", properties } })).workflowNodeId as string;
-  for (const s of steps) last = run("workflows", "nodes", "create", wf, "--input", JSON.stringify({ ...s, incomingEdges: [{ sourceNode: last }] })).nodeId;
+  const start = run("workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: "manual", inputSchema: { type: "object", properties } })).workflowNodeId as string;
+  let last = start;
+  for (const s of steps) last = run("workflows", "nodes", "create", wf, "--input", JSON.stringify({ ...(typeof s === "function" ? s(start) : s), incomingEdges: [{ sourceNode: last }] })).nodeId;
   run("workflows", "publish", wf, "--no-launch-sequences");
   return { nodeType: "subworkflow_call", subworkflowId: wf, inputMappingConfig: given };
 }
@@ -99,8 +100,8 @@ test("a Repeat of a function that saves: each save inside is judged over every i
   const item = (path: string) => ({ type: "item", path: `$.${path}` });
   const types = { id: "number", first: "string", second: "string", ok: "string" };
   const pass = Object.fromEntries(Object.keys(types).map((k) => [k, ref(`{{${k}}}`)]));
-  // Real Clay fails this step where it returns nothing for its required output.
-  const check = { nodeType: "code", name: "Check", code: 'def handler(context):\n    return {"v": context.get_input("ok") or None}\n', inputSchema: { type: "object", properties: { ok: { type: "string" } } }, inputMappingConfig: { ok: ref("{{ok}}") }, outputSchema: { v: "string" } };
+  // Without an "ok", real Clay fails this step for its empty required output, and simulated Clay lets it pass.
+  const check = (start: string) => ({ nodeType: "code", name: "Check", code: 'def handler(context):\n    return {"v": context.get_input("ok")}\n', inputSchema: { type: "object", properties: { ok: { type: "string", sourceNodeId: start, sourcePath: "$.ok" } } }, outputSchema: { v: "string" } });
   const steps = [check, { name: "Save first", ...save(ref("{{first}}"), "job_title") }, { name: "Save second", ...save(ref("{{second}}"), "country") }];
   const person = (first: string, second: string, more: object = {}) => ({ id: 101, first, second, ok: "yes", ...more });
   const cases: [string, object[], string[]][] = [
@@ -108,7 +109,7 @@ test("a Repeat of a function that saves: each save inside is judged over every i
     ["one item is blank", [person("CFO", "FR"), person("", "")], []],
     ["one save is blank for every item", [person("CFO", ""), person("COO", "")], ["Save second"]],
     ["both are", [person("", ""), person("", "")], ["Save first", "Save second"]],
-    ["it works only for an item real Clay leaves out", [person("CFO", "FR", { ok: "" }), person("", "FR")], ["Save first"]],
+    ["it works only for an item real Clay leaves out", [person("CFO", "FR", { ok: undefined }), person("", "FR")], ["Save first"]],
     ["one item's save isn't recorded", [person("CFO", "FR"), person("CFO", "FR", { id: 9001 })], ["Save first", "Save second"]],
   ];
   for (const deep of [1, 2]) {

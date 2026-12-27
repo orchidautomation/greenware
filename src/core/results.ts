@@ -100,8 +100,9 @@ function notIn(runs: SortedRuns, withTests: boolean): string[] {
   return [...runs.others].flatMap(([status, r]) => {
     const ids = [...r.live, ...r.unknown, ...(withTests ? r.tests : [])];
     if (!ids.length) return [];
-    const doubt = !withTests && r.unknown.length ? `, ${r.unknown.length} of them maybe ${r.unknown.length === 1 ? "a test" : "tests"}` : "";
-    return [`${ids.length} ${status}${withTests ? "" : " live"} run${ids.length === 1 ? "" : "s"}${doubt} (${ids.slice(0, 5).join(", ")}${ids.length > 5 ? `, and ${ids.length - 5} more` : ""})`];
+    const maybe = withTests ? 0 : r.unknown.length;
+    const doubt = maybe ? `, ${maybe === ids.length ? "" : `${maybe} of them `}maybe ${maybe === 1 ? "a test" : "tests"}` : "";
+    return [`${ids.length} ${status}${withTests || maybe === ids.length ? "" : " live"} run${ids.length === 1 ? "" : "s"}${doubt} (${ids.slice(0, 5).join(", ")}${ids.length > 5 ? `, and ${ids.length - 5} more` : ""})`];
   });
 }
 
