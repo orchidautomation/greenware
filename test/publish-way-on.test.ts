@@ -405,6 +405,23 @@ describe("the same stop at Publish again after a gw retry", () => {
     expect(await w.follow()).toMatchObject({ end: "stopped" });
   }, 60_000);
 
+  test("somebody deleted the step that called the function: gw still names the function, until it is deleted", async () => {
+    const w = new World(await approved("function"), "function");
+    await publishing(w, losing(CONVERT, true));
+    const fn = w.functions()[0]!;
+    w.state((s) => void (s.workflows[w.wf].nodes = s.workflows[w.wf].nodes.filter((n: { nodeType: string }) => n.nodeType !== "subworkflow_call")), true);
+    await retry(w);
+    const next = nextStep(w.f, w.play);
+    expect(w.play.statusMessage).toContain("no step there calls a new function");
+    expect(next).toMatchObject({ action: "stop", alternatives: [{ action: "new_play" }] });
+    expect(next.reason).toStartWith(`Function "Normalize domain" (${fn}), created `);
+    expect(next.reason).toContain("only the user can delete it, in Clay, if it did and shouldn't be used. ");
+    expect(() => reopenGate(w.f, w.ref, { gate: "B", comment: "Make the function trim the domain too" })).toThrow(fn);
+    w.state((s) => void delete s.workflows[fn], true);
+    await retry(w);
+    expect(`${nextStep(w.f, w.play).reason} ${w.play.statusMessage}`).not.toMatch(/delete it|Normalize domain/);
+  }, 60_000);
+
   test("the source was deleted and the conversion recorded as happened: gw names the function there is, until it is deleted", async () => {
     const w = new World(await approved("function"), "function");
     const lose = losing(CONVERT, true);

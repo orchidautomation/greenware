@@ -159,6 +159,8 @@ export function madeSince(f: Factory, play: PlayState, snap: SnapshotRecord, sta
   if ("unread" in could) return `Look in Clay for a function made from ${snap.workflowId}, because Clay couldn't say whether there is one (${could.unread}): delete it in Clay if it shouldn't be used`;
   return perhapsMade(could.filter((x) => !x.why));
 }
+/** What a conversion gw can't confirm left in Clay: the functions it was seen to become, else whichever was made since. */
+export const leftUnconfirmed = (f: Factory, play: PlayState, snap: SnapshotRecord, live: Fn[] | undefined, stage: Stage = "publish"): string | undefined => functionsLeft(live) ?? madeSince(f, play, snap, stage);
 const perhapsMade = (dated: Found[]): string | undefined =>
   !dated.length ? undefined : `${named(dated).replace("function", "Function")} ${dated.length === 1 ? "is there, and gw can't tell whether it came from this play: delete it in Clay if it did and" : "are there, and gw can't tell whether they came from this play: delete them in Clay if they did and"} shouldn't be used`;
 
@@ -369,7 +371,10 @@ export function leftByConversion(f: Factory, play: PlayState, stage: Stage = "hu
     const found = lookForFunction(f, play, snap, undefined, stage);
     if (found !== "none" && "ask" in found) return { what: `Clay shows a function where the tested group was, and ${CANT_TELL}: ${found.ask}`, todo: settledTwice(mine) ? `${STANDS}. ${end}` : `If it did: ${madeItCommand(play, mine)}. Then gw retry ${refString(play)}. If not: ${endPlay(play)}` };
     if (found !== "none" && "fn" in found) return { what: `Clay shows function ${found.fn.id}, made from the tested group`, todo: `To have it recorded: gw retry ${refString(play)}` };
-    if (found !== "none" && "other" in found) return { what: `the tested group was converted, or changed, in Clay: ${found.other}`, todo: end };
+    if (found !== "none" && "other" in found) {
+      const left = leftUnconfirmed(f, play, snap, found.live, stage);
+      return { what: `the tested group was converted, or changed, in Clay: ${found.other}`, todo: `${left ? `${left}. ` : ""}${end}` };
+    }
     if (found !== "none" && "unread" in found) return { what: `Clay couldn't say whether the function was made: ${found.unread}`, todo: "Wait until Clay answers", again: true };
     const gone = found !== "none";
     const open = mine.filter(isOpen);
@@ -435,7 +440,7 @@ export function earlierConversion(f: Factory, play: PlayState, snap: SnapshotRec
   if ("ask" in found && settledTwice(mine)) return { stop: `Clay shows a function where the tested group was, and ${CANT_TELL}: ${found.ask}. ${STANDS}. ${cantFinish(play, askedOf(found.fn))}` };
   if ("ask" in found) return { stop: `Clay shows a function where the tested group was, and ${CANT_TELL}: ${found.ask}. Nothing was recorded, and nothing is sent again. Look at it in Clay. If the conversion made it, record that: ${madeItCommand(play, mine)}. Then ${again} records the function. If not, end the play: ${endPlay(play)}`, asks: true };
   if ("unread" in found) return { stop: `Clay was asked to make a function of the tested group and gave no answer, and Clay couldn't say what came of it: ${found.unread}. ${looksAgain(play, found.soon)}` };
-  if ("other" in found) return { stop: `Clay was asked to make a function of the tested group and gave no answer, and gw can't confirm what came of it: ${found.other}. ${cantFinish(play, functionsLeft(found.live))}` };
+  if ("other" in found) return { stop: `Clay was asked to make a function of the tested group and gave no answer, and gw can't confirm what came of it: ${found.other}. ${cantFinish(play, leftUnconfirmed(f, play, snap, found.live))}` };
   // Whichever was not known: an answer Clay contradicts is taken back.
   const failed = settleConversions(f, play, open.length ? open.filter((c) => !c.resolution) : mine.slice(-1), found.fn.id);
   if (failed) return { stop: `${failed}. Nothing is sent. ${again} tries again` };

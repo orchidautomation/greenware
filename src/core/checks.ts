@@ -48,7 +48,7 @@ import { draftDrift, draftLists, DraftUnread, unknownLists, onlyCutDrift, onlyLi
 import { buildTriggerNames, checkedPlanTriggers, type GoLiveEdit, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { givenValues, loadPrereqs, loadSetup, playSettings } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, movedSince, readBackPublished, revertGoLive } from "./golive-publish.ts";
-import { askedOf, type Converted, earlierConversion, functionLeft, functionsLeft, justConverted, lookForFunction, looksAgain, madeSince, notAsMade } from "./conversion.ts";
+import { askedOf, type Converted, earlierConversion, functionLeft, functionsLeft, justConverted, leftUnconfirmed, lookForFunction, looksAgain, madeSince, notAsMade } from "./conversion.ts";
 import { NO_RECORD, cantFinish, deletedInClay, endPlay, neverShown, notApproved, pauseCommand, settleAccepted, wentLiveSince } from "./way-on.ts";
 import { draftOffApproval, liveOffApproval } from "./live-approved.ts";
 import { clayPassing, type Passing } from "./passing.ts";
@@ -812,7 +812,7 @@ function madeOnApproval(f: Factory, play: PlayState, snap: SnapshotRecord, id: s
   const found = lookForFunction(f, play, snap);
   if (found !== "none" && "publishedSnapshotId" in found) return { operation: "published", workflow: found.fn };
   if (found !== "none" && "ask" in found) return { ok: false, error: `${says}, and gw can't tell whether it made this one: ${found.ask}. ${cantFinish(play, askedOf(found.fn))}` };
-  if (found !== "none" && "other" in found) return { ok: false, error: `${says}, and gw can't confirm what it made: ${found.other}. ${cantFinish(play, functionsLeft(found.live))}` };
+  if (found !== "none" && "other" in found) return { ok: false, error: `${says}, and gw can't confirm what it made: ${found.other}. ${cantFinish(play, leftUnconfirmed(f, play, snap, found.live))}` };
   if (found !== "none" && "deleted" in found) return { ok: false, error: `${says}, and ${snap.workflowId} was deleted in Clay. ${cantFinish(play, madeSince(f, play, snap))}` };
   return { ok: false, error: `${says}, and ${found === "none" ? `${snap.workflowId} still holds the tested group` : found.unread}. ${looksAgain(play, found === "none" ? undefined : found.soon)}` };
 }
