@@ -4,7 +4,7 @@ import { type Factory, FactoryError, loadFactory } from "../core/factory.ts";
 import { type PlayRef, playDirs, refString } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
 import { refuseInStage } from "../core/questions.ts";
-import { answeredOffer, currentSaves, leftLine, newlyStaying, offerAnswered, onlyThereLine, type Differs, readSave, readSent, type SaveRecord, saveLine, saveNow, saveSettings, shownBefore, unsureLine } from "../core/record-git.ts";
+import { answeredOffer, currentSaves, leftLine, mayHoldKeyLine, newlyMayHoldKey, newlyStaying, offerAnswered, onlyThereLine, type Differs, readSave, readSent, type SaveRecord, saveLine, saveNow, savedMayHoldKey, saveSettings, shownBefore, unsureLine } from "../core/record-git.ts";
 import { chooseComputer, chooseGitHub, githubLogin, NoSuchRepository, NotAgreed, originOf, parseRepository, saveAll, saveFactoryFiles, type Sending, sendingLines } from "../core/save-choice.ts";
 import { differences } from "../core/send-save.ts";
 import { UsageError } from "./args.ts";
@@ -35,7 +35,10 @@ function repositoryArg(typed: string): string {
 
 export async function cmdSave(f: Factory, io: Io, o: SaveFlags): Promise<number> {
   const code = await save(f, io, o);
-  if (!io.json) for (const l of newlyStaying(currentSaves(f))) io.print(dim(`· ${l}`));
+  if (io.json) return code;
+  const now = currentSaves(f);
+  for (const l of savedMayHoldKey(now)) io.print(yellow(`! ${l}`));
+  for (const l of newlyStaying(now)) io.print(dim(`· ${l}`));
   return code;
 }
 
@@ -58,9 +61,10 @@ async function save(f: Factory, io: Io, o: SaveFlags): Promise<number> {
   if (o.all) return many(f, io, saveAll(f), "save --all");
   if (o.files) {
     const r = saveFactoryFiles(f);
-    if (io.json) io.emit({ command: "save --files", ok: true, ...r });
+    if (io.json) io.emit({ command: "save --files", ok: true, ...r, ...(r.mayHoldKey ? { mayHoldKey: Object.keys(r.mayHoldKey) } : {}) });
     else if (r.unchanged) say("The factory's own files are in git as they are now");
     else say(`Saved the factory's settings and client files: ${r.pullRequest ? `pull request ${r.pullRequest.url}` : `git branch ${r.branch} on this computer`}`);
+    if (!io.json) sayKeys(f, io, r.mayHoldKey);
     if (!io.json && r.unsure) io.print(yellow(`! ${unsureLine(r.unsure)}`));
     if (!io.json && r.onlyThere) io.print(yellow(`! ${onlyThereLine(r.onlyThere)}`));
     if (!io.json && r.left.length) {
@@ -70,6 +74,12 @@ async function save(f: Factory, io: Io, o: SaveFlags): Promise<number> {
     return 0;
   }
   return show(f, io);
+}
+
+/** The factory's own files among what was saved that may hold a key, each named once per value. */
+function sayKeys(f: Factory, io: Io, held: Record<string, string[]> = {}): void {
+  const files = newlyMayHoldKey(currentSaves(f), held);
+  if (files.length) io.print(yellow(`! ${mayHoldKeyLine(files)}`));
 }
 
 async function askTty(question: string): Promise<boolean> {
@@ -99,6 +109,7 @@ async function useThisComputers(f: Factory, io: Io, o: SaveFlags, say: (l: strin
     if (!o.play) {
       const r = saveFactoryFiles(f, over);
       note(r.unsure);
+      if (!io.json) sayKeys(f, io, r.mayHoldKey);
       return { save: null, differs: r.differs ?? {} };
     }
     const r = saveNow(f, o.play, over);

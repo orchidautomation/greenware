@@ -14,7 +14,8 @@ import { type Next, nextStep, renderNext } from "../core/next.ts";
 import { tellAboutWait } from "../core/notices.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadPlay, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
-import { readSave, saveLine } from "../core/record-git.ts";
+import { readSave, saveLine, willMayHoldKey } from "../core/record-git.ts";
+import { yellow } from "./format.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
 import { forReader } from "./next-words.ts";
@@ -221,6 +222,7 @@ export async function carryOn(
     if (!io.json) for (const x of lines) io.print(x);
   };
   say(opts.lines);
+  if (!io.json) say(willMayHoldKey(f, l.ref).map((x) => yellow(`! ${x}`)));
   const runnable = play.status === "ready" || (play.status === "running" && run.state === "stale");
   if (!opts.noRun && play.status === "running" && run.state === "live" && l.command === "run") throw new PlayBusyError(l.ref, run.lease!);
   if (opts.noRun || !runnable) return emit(io, landing(f, { ...l, play }));

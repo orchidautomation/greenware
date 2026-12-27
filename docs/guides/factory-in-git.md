@@ -38,6 +38,14 @@ In a play's folder that is a fixed list of names: `spec.md`, `plan.md`, `approva
 acme/lookalikes-01  Not saved, because Greenware didn't write it: salary-talk.md. It stays in the play's folder
 ```
 
+A file with a key in it isn't saved. A long mixed value with nothing beside it that says what it is may be a key, and is as often the id of a sheet or a list. That doesn't stop a save, but `gw` names the file. Say an idea ends with "Acme login" and such a value:
+
+```text
+! acme/lookalikes-02  These may hold a key: check them (plays/acme/lookalikes-02/idea.md, plays/acme/lookalikes-02/state.json, plays/acme/lookalikes-02/events.jsonl, index/acme/lookalikes-02.md)
+```
+
+You read it above the question the first time, as "check them before you say yes". After that you read it when a play is created, and with the save of a gate or of `gw save`. `gw` names each file once for each such value, never shows the value, and doesn't wait for an answer: the play goes to GitHub with its next save. If it is a key, revoke it where it was made, because what is saved stays in git's history.
+
 ### What happens at each milestone
 
 `gw` commits the play to its own branch, `greenware/<client>/<play>`:
@@ -175,7 +183,7 @@ Choices, corrections and problems go to `clients/<id>/lessons/<play>.md`, one fi
 ### What it refuses
 
 - **What you type into an idea.** Names, email addresses and phone numbers in an idea go to the private repository with the play's files.
-- **Private data.** Every file is checked before each commit for logins, keys and the signing secret, and for lists of people (emails, phone numbers, LinkedIn profiles) or companies, with the same rules `gw doctor` uses. One bad file stops that save, and `gw` names it. The exceptions are the files that must [name the people a play reaches or leaves out](#what-the-committed-records-leave-out): `plan.md`, `spec.md`, `contract.json`, `prereqs.json`, `golive.md`, `setup.json` and `audiences.json`, and the client's `workspace.json` and `audience-recipes.json`. They are sent with those names in them, which is one more reason to keep the repository private. If git has an older version of that file from an earlier save, `gw` says so.
+- **Private data.** Every file is checked before each commit for logins, keys and the signing secret, and for lists of people (emails, phone numbers, LinkedIn profiles) or companies, with the same rules `gw doctor` uses. One bad file stops that save, and `gw` names it. A value that only looks like a key [is named](#let-gw-save-every-play), and stops nothing. The exceptions are the files that must [name the people a play reaches or leaves out](#what-the-committed-records-leave-out): `plan.md`, `spec.md`, `contract.json`, `prereqs.json`, `golive.md`, `setup.json` and `audiences.json`, and the client's `workspace.json` and `audience-recipes.json`. They are sent with those names in them, which is one more reason to keep the repository private. If git has an older version of that file from an earlier save, `gw` says so.
 - **A name that says too much.** File and folder names go through the same check as what is in the files: a client folder named after an email address or a key stops the save. Rename it.
 - **Files it can't read.** One of Greenware's own files that isn't plain text any more (a PDF saved as `ops.md`, say) can hold a contact list nobody can check, so it stops the save too.
 - **A repository that isn't private.** `gw` asks GitHub when a save starts and again right before the push. If it is public, open to a whole organization, moved to another name, or GitHub doesn't say, nothing is sent.

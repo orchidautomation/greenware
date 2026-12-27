@@ -17,7 +17,7 @@ import { verifyRecord } from "../src/core/integrity.ts";
 import { acquireLease, newRunId, readLease } from "../src/core/lease.ts";
 import { clientLessons, lessonsPath, nextTimeLines, recordNextTime } from "../src/core/next-time.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, playDirs } from "../src/core/play.ts";
-import { newlyNotSent, newlyStaying, offerOnce, playBranch, readSave, readSent, saveLine, saveNow } from "../src/core/record-git.ts";
+import { newlyNotSent, newlyStaying, offerOnce, playBranch, readSave, readSent, savedMayHoldKey, saveLine, saveNow } from "../src/core/record-git.ts";
 import { chooseComputer, chooseGitHub, saveFactoryFiles, type Sending, sendingLines } from "../src/core/save-choice.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { factoryAtGateA, type TempFactory } from "./helpers.ts";
@@ -229,7 +229,92 @@ test("a loose file in a play's folder stays, whatever it holds and whenever it c
   chooseComputer(f, quiet);
   saveNow(reload(f), ref);
   expect(git("ls-tree", "-r", "--name-only", BRANCH)).not.toMatch(/salary|dump|added-later/);
-});
+}, 30_000);
+
+// Two values nobody has named a key, put together here so this file holds none.
+const LOOKS_GENERATED = [["Zq9xT4mK", "p2Lw8Rv6Yb3N"].join(""), ["Hc7vW3nJ", "r5Dk9Qs2Mx8F"].join("")] as const;
+
+test("a value that only looks like a key refuses no save: its files are named before the yes and by a save, once per value", async () => {
+  const [value, other] = LOOKS_GENERATED;
+  put("plays/acme/p-01/idea.md", `${readFileSync(join(playDir(t.f, ref), "idea.md"), "utf8")}\nAcme login ${value} for the partner portal\n`);
+  put("clients/acme/CLAUDE.md", `Portal: ${value}\n`);
+  const lines: string[] = [];
+  const emitted: unknown[] = [];
+  const save = (o: Partial<Parameters<typeof cmdSave>[2]>, json = false) => {
+    lines.length = 0;
+    return cmdSave(reload(t.f), { json, print: (l) => lines.push(l), emit: (x) => emitted.push(x) }, { create: false, confirm: false, all: false, files: false, ...o });
+  };
+  const said = () => lines.filter((l) => l.includes("may hold a key"));
+
+  // Asked and not answered: named, and named again at the next question.
+  const choice = { to: "github", repo: "acme-gtm/factory" };
+  for (const yes of [false, true]) {
+    expect(await save({ ...choice, confirm: yes })).toBe(yes ? 0 : 1);
+    expect(said()).toEqual(["These may hold a key: check them before you say yes (clients/acme/CLAUDE.md, plays/acme/p-01/idea.md)"]);
+  }
+  expect(hub.file("main", "plays/acme/p-01/idea.md")).toContain(value); // named, and sent after the yes
+  const f = reload(t.f);
+  expect(savedMayHoldKey(f)).toEqual([]);
+
+  // The same value isn't named again, at a milestone or by hand; a new one in the same file is.
+  await approved(f);
+  expect((await sent(f, ref)).problem).toBeUndefined();
+  expect(savedMayHoldKey(f)).toEqual([]);
+  put("plays/acme/p-01/idea.md", `Acme login ${value}, and the other one ${other}\n`);
+  expect(await save({ play: ref })).toBe(0);
+  expect(said()).toEqual([expect.stringContaining("acme/p-01  This may hold a key: check it (plays/acme/p-01/idea.md)")]);
+  expect(await save({ play: ref })).toBe(0);
+  expect(said()).toEqual([]);
+
+  // The factory's own files the same way.
+  put("clients/acme/CLAUDE.md", `Portal: ${other}\n`);
+  expect(await save({ files: true })).toBe(0);
+  expect(said()).toEqual([expect.stringContaining("This may hold a key: check it (clients/acme/CLAUDE.md)")]);
+  expect(await save({ files: true })).toBe(0);
+  expect(said()).toEqual([]);
+
+  // An agent gets the names each time. Nobody gets the value, from the screen, the JSON or what gw noted.
+  expect(await save({ play: ref }, true)).toBe(0);
+  expect(await save({ files: true }, true)).toBe(0);
+  expect(emitted).toEqual([expect.objectContaining({ saved: expect.objectContaining({ mayHoldKey: ["plays/acme/p-01/idea.md"] }) }), expect.objectContaining({ mayHoldKey: ["clients/acme/CLAUDE.md"] })]);
+  const noted = readFileSync(join(f.root, ".greenware/saves/told.json"), "utf8") + JSON.stringify(readSave(f, ref));
+  for (const x of LOOKS_GENERATED) expect(JSON.stringify(emitted) + noted).not.toContain(x);
+}, 60_000);
+
+test("a new idea with such a value is saved, and the command that saved it names every file that has it", async () => {
+  const f = await onGitHub(t.f);
+  const [value] = LOOKS_GENERATED;
+  const gw = (...args: string[]) => {
+    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], { cwd: f.root, env: { ...process.env, GW_HOME: f.root, GW_RUNNER: "scripted", GW_CLAY: "twin" } });
+    return r.stdout.toString() + r.stderr.toString();
+  };
+  const named = (out: string) => out.split("\n").filter((l) => l.includes("may hold a key"));
+  const first = gw("idea", "acme", `Lookalikes of our customers. Acme login ${value} for the portal`, "--id", "p-02");
+  const at = { client: "acme", id: "p-02" };
+  const after = gw("status");
+  const lines = [...named(first), ...named(after)];
+  expect(lines).toHaveLength(1);
+  expect(first.indexOf(lines[0]!)).toBeLessThan(first.indexOf("Saved")); // before the first stage starts, and so before the save
+  expect(lines[0]).not.toContain(value);
+  expect((await sent(f, at)).problem).toBeUndefined();
+  // Every file on GitHub that has it is named.
+  const has = hub.files(playBranch(at)).filter((p) => hub.file(playBranch(at), p).includes(value));
+  expect(has).toContain("plays/acme/p-02/idea.md");
+  for (const p of has) expect(lines[0]).toContain(p);
+}, 60_000);
+
+test("a repository that has a factory: what later saves would send is named before the yes", async () => {
+  await onGitHub(t.f);
+  const f = chooseComputer(reload(t.f), quiet);
+  put("plays/acme/p-01/idea.md", `Acme login ${LOOKS_GENERATED[0]}\n`);
+  let shown: Sending | undefined;
+  await onGitHub(f, (s) => ((shown = s), true));
+  expect(shown!.now.files).toBe(0);
+  expect(sendingLines(shown!)).toContain("This may hold a key: check it before you say yes (plays/acme/p-01/idea.md)");
+  // However many there are, none is left out: each counts as told after the yes.
+  const many = Array.from({ length: 40 }, (_, i) => `plays/acme/p-${i}/idea.md`);
+  expect(sendingLines({ ...shown!, mayHoldKey: many }).at(-1)).toContain(many.join(", "));
+}, 30_000);
 
 test("a file name goes through the same check as what is in the file", () => {
   const files = ["plays/acme/dana@acme.example/ops.md", "plays/acme/+14155550134/ops.md", "plays/acme/ghp_abcdefghijklmnopqrstuvwxyz0123456789/ops.md", "plays/acme/p-01/feedback/gate-A-1766835360000.md"].map((path) => ({ path, bytes: Buffer.from("x") }));

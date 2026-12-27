@@ -15,7 +15,7 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFil
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { decided } from "../cli/git-asked.ts";
-import { readyToCommit } from "../cli/private-files.ts";
+import { mayHoldKeys, readyToCommit } from "../cli/private-files.ts";
 import { AUDIENCES_MD, readRecipesFile, RECIPES_FILE, recipesWayOut } from "./audience-recipes.ts";
 import { type Factory, FactoryError, stateDir } from "./factory.ts";
 import { nowIso, readText, writeJson } from "./fsutil.ts";
@@ -66,6 +66,8 @@ interface Kept {
   stays?: string[];
   /** Why the client's audience-recipes.json is left out of the save, when gw can't trust the one here. */
   recipesOut?: string;
+  /** Files of this save that hold a value that only looks like a key, with a hash of each value: `mayHoldKeys`. */
+  mayHoldKey?: Record<string, string[]>;
   problem?: string;
   next?: string;
 }
@@ -112,7 +114,8 @@ export interface Sent extends Known {
 }
 
 /** Both, as a person sees them. */
-export interface SaveRecord extends Omit<Kept, "saving" | "message" | "title" | "body"> {
+export interface SaveRecord extends Omit<Kept, "saving" | "message" | "title" | "body" | "mayHoldKey"> {
+  mayHoldKey?: string[];
   pushed?: string;
   pullRequest?: PullRequest;
   left?: string[];
@@ -222,7 +225,8 @@ const STARTS_MS = 30_000;
 export function readSave(f: Factory, ref: PlayRef): SaveRecord | null {
   const kept = readKept(f, ref);
   if (!kept) return null;
-  const { saving, message: _, title: __, body: ___, ...rec } = kept;
+  const { saving, message: _, title: __, body: ___, mayHoldKey, ...own } = kept;
+  const rec: SaveRecord = { ...own, ...(mayHoldKey ? { mayHoldKey: Object.keys(mayHoldKey) } : {}) };
   const again = `gw save ${refString(ref)}`;
   // Whoever saves holds the play. Only when nobody does was it cut short: a closed terminal, a computer that went off.
   if (saving) return held(f, ref) ? { ...rec, waiting: true } : { ...rec, problem: "the last save was cut short", next: again };
@@ -317,6 +321,42 @@ export function newlyStaying(f: Factory): string[] {
     return files.length ? [`${play}  ${staysLine(files)}`] : [];
   });
 }
+
+/** Which of these files (`mayHoldKeys`) a person hasn't been told of, each once per value. Noted as told from here on; where nothing can be noted, all of them. */
+export function newlyMayHoldKey(f: Factory, all: Readonly<Record<string, string[]>>): string[] {
+  const keys = (path: string) => all[path]!.map((hash) => `key ${path} ${hash}`);
+  const news = untold(f, Object.fromEntries(Object.keys(all).flatMap(keys).map((k) => [k, "named"])));
+  return Object.keys(all).filter((path) => !news || keys(path).some((k) => news.includes(k)));
+}
+
+/** Files saves have put in git that hold what may be a key. Said once, by the command that saved them or the next one. */
+export function savedMayHoldKey(f: Factory): string[] {
+  if (!f.config.saves) return [];
+  return playDirs(f).flatMap((ref) => {
+    const files = newlyMayHoldKey(f, readKept(f, ref)?.mayHoldKey ?? {});
+    return files.length ? [`${refString(ref)}  ${mayHoldKeyLine(files)}`] : [];
+  });
+}
+
+/** The same for one play before its next stage starts, which may take minutes: a new idea is saved, and sent, as soon as it does. */
+export function willMayHoldKey(f: Factory, ref: PlayRef): string[] {
+  if (!currentSaves(f).config.saves) return [];
+  try {
+    const all = { ...readKept(f, ref)?.mayHoldKey };
+    if (!loadPlay(f, ref).attempts.length) {
+      writeIndexEntry(f, ref);
+      const idea = [...["idea.md", "state.json", "events.jsonl"].map((x) => `plays/${refString(ref)}/${x}`), indexPath(ref)];
+      Object.assign(all, mayHoldKeys(readyToCommit(idea.map((path) => ({ path, bytes: readFileSync(join(f.root, path)) }))).files));
+    }
+    const files = newlyMayHoldKey(f, all);
+    return files.length ? [`${refString(ref)}  ${mayHoldKeyLine(files)}`] : [];
+  } catch {
+    return []; // a file that can't be read: the save says so
+  }
+}
+
+/** Names every file, however many: each is noted as told. */
+export const mayHoldKeyLine = (files: readonly string[], beforeYes = false): string => `${files.length === 1 ? "This" : "These"} may hold a key: check ${files.length === 1 ? "it" : "them"}${beforeYes ? " before you say yes" : ""} (${named(files, files.length)})`;
 
 /** Whether a person has been shown exactly these differences before. Noted as shown from here on. */
 export function shownBefore(f: Factory, what: string, all: Record<string, Differs>): boolean {
@@ -544,6 +584,10 @@ function saveHeld(f: Factory, ref: PlayRef, milestone: Milestone, settings: Save
   };
   const write = (r: Kept) => writeJson(keptPath(f, ref), r);
   write({ ...rec, saving: true });
+  const noteKeys = (files: readonly SavedFile[]) => {
+    const held = mayHoldKeys(files);
+    if (Object.keys(held).length) rec.mayHoldKey = held;
+  };
   let git: FactoryGit | null = null;
   try {
     if (loadPlay(f, ref).status === "running") throw new SaveProblem("a stage was running");
@@ -562,16 +606,20 @@ function saveHeld(f: Factory, ref: PlayRef, milestone: Milestone, settings: Save
       rec.message = messageFor(f, ref, milestone);
       const commit = commitTree(g, treeOf(g, files), [], rec.message);
       g.setRef(name, commit, g.ref(name));
+      // GitHub gets the pages made from the shared files too.
+      noteKeys([...files, ...readyToCommit(gather(g, sharedFiles().map(([, page]) => `clients/${ref.client}/${page}`))).files]);
       Object.assign(rec, { commit, title: pullRequestTitle(f, ref), body: pullRequestBody(f, ref) });
     } else {
       const base = g.head();
       const older = (path: string) => [g.ref(`refs/heads/${branch}`), base].some((c) => c !== null && g.own(["cat-file", "-e", `${c}:${path}`]).ok);
+      let files: SavedFile[] = [];
       const saved = commitFiles(g, {
         branch, base,
         message: messageFor(f, ref, milestone),
         owns: `plays/${refString(ref)}`,
-        files: (start) => check(f, [...ownFiles(f, g, ref), ...sharedHere(f, g, ref, start)], older),
+        files: (start) => (files = check(f, [...ownFiles(f, g, ref), ...sharedHere(f, g, ref, start)], older)),
       });
+      noteKeys(files);
       if (saved.commit) rec.commit = saved.commit;
       if (saved.onMain) rec.onMain = true;
     }
@@ -601,8 +649,8 @@ function sharedHere(f: Factory, git: FactoryGit, ref: PlayRef, start: string | n
 }
 
 /** Writes that a play the first commit holds is in the main branch already: that is its first save, of the milestone it had then. */
-export function recordFirst(f: Factory, ref: PlayRef, first: { commit: string; milestone: Milestone; stays: string[] }, repository?: string): void {
-  writeJson(keptPath(f, ref), { play: refString(ref), milestone: first.milestone, at: nowIso(), to: repository ? "github" : "computer", branch: playBranch(ref), commit: first.commit, onMain: true, ...(first.stays.length ? { stays: first.stays } : {}), ...(repository ? { repository } : {}) } satisfies Kept);
+export function recordFirst(f: Factory, ref: PlayRef, first: { commit: string; milestone: Milestone; stays: string[]; mayHoldKey: Record<string, string[]> }, repository?: string): void {
+  writeJson(keptPath(f, ref), { play: refString(ref), milestone: first.milestone, at: nowIso(), to: repository ? "github" : "computer", branch: playBranch(ref), commit: first.commit, onMain: true, ...(first.stays.length ? { stays: first.stays } : {}), ...(Object.keys(first.mayHoldKey).length ? { mayHoldKey: first.mayHoldKey } : {}), ...(repository ? { repository } : {}) } satisfies Kept);
 }
 
 /** A play that passed a milestone while gw asked where to save: what the first commit holds is from before, and says so. */

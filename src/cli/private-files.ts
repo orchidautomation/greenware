@@ -7,10 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FACTORY_GITIGNORE, type Factory } from "../core/factory.ts";
 import { PlayBusyError, withPlayLease } from "../core/lease.ts";
+import { sha256 } from "../core/fsutil.ts";
 import type { PlayRef } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
 import { hideFilter, hideQuery } from "../core/kept-filter.ts";
-import { GENERATED_VALUE, hideClay, hideCredentials, hideEvent, hideKeys, hidePeople, hidePrivate } from "../core/private-data.ts";
+import { GENERATED_VALUE, HIDDEN_MARK, holdsMarker, hideClay, hideCredentials, hideEvent, hideKeys, hidePeople, hidePrivate } from "../core/private-data.ts";
 import { decided, git } from "./git-asked.ts";
 
 export interface PrivateFile {
@@ -158,6 +159,42 @@ function holdsKey(path: string, text: string): "a key" | "generated" | null {
   const hidden = value !== undefined ? JSON.stringify(hideClay(value)) : OURS.test(path) ? hideKeys(read) : read;
   const before = value !== undefined ? JSON.stringify(value) : read;
   return hidden === before ? null : knownKey(before, hidden) ? "a key" : OURS.test(path) ? "generated" : null;
+}
+
+/** What gw saves in git and is about a play or a client: `OURS`, and the pages of the index. */
+const SAVED = /^(?:plays|clients|index)\//;
+const A_MARK = new RegExp(`(\\[${HIDDEN_MARK}: [^\\]\\n]{0,160}\\])`);
+
+/**
+ * The files about to be saved that hold a value that only looks like a key, each with a hash of every such value. The
+ * values themselves go nowhere: the hash is only for naming a file once per value. `files` are as they will be saved.
+ */
+export function mayHoldKeys(files: readonly { path: string; bytes: Buffer }[]): Record<string, string[]> {
+  return Object.fromEntries(files.flatMap(({ path, bytes }): [string, string[]][] => {
+    const text = SAVED.test(path) ? wholeText(path, bytes) : null;
+    if (text === null) return [];
+    const json = ofJson(path, text);
+    const before = json ? JSON.stringify(json.value) : text;
+    const hidden = json ? JSON.stringify(hideClay(json.value)) : hideKeys(text);
+    const values = hidden === before ? [] : takenOut(before, hidden);
+    return values.length ? [[path, [...new Set(values.map((v) => sha256([v]).slice(0, 16)))].sort()]] : [];
+  }));
+}
+
+/** The values that only look like a key, which became marks: what stands between the same words in the text before. */
+function takenOut(before: string, hidden: string): string[] {
+  const parts = hidden.split(A_MARK); // words, mark, words, mark, … words
+  const values: string[] = [];
+  let at = parts[0]!.length;
+  for (let i = 1; i < parts.length; i += 2) {
+    const next = parts[i + 1]!;
+    const end = i + 2 === parts.length ? before.length - next.length : before.indexOf(next, at + 1);
+    const value = before.slice(at, end < at ? undefined : end);
+    if (holdsMarker(parts[i]!, GENERATED_VALUE) || holdsMarker(parts[i]!, GENERATED_VALUE.replace(/^an? /, ""))) if (value !== parts[i]) values.push(value);
+    if (end < at) break;
+    at = end + next.length;
+  }
+  return values;
 }
 
 /** Folders of code and tools a factory's repository may hold too. */
