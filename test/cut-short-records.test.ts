@@ -100,6 +100,29 @@ for (const [name, gate] of [["gateA", "A"], ["gateB", "B"]] as const) {
   });
 }
 
+for (const [what, change] of [
+  ["{}", () => "{}"],
+  ["null", () => "null"],
+  ["a hand-edited record", (text: string) => JSON.stringify({ ...JSON.parse(text), at: "2020-01-01T00:00:00.000Z" })],
+] as const) {
+  test(`a setup.json that is valid JSON and not what gw signed (${what}): Gate A is refused with the same steps, and nothing is created`, () => {
+    from("gateB");
+    const setup = readFileSync(at("setup.json"), "utf8");
+    t.cleanup();
+    from("gateA");
+    writeFileSync(at("setup.json"), change(setup));
+    const made = madeNow();
+    const play = loadPlay(t.f, ref);
+    expect(playDamage(t.f, play)?.problem).toMatch(/^plays\/acme\/la-01\/setup\.json (failed signature verification|isn't a setup record).*can't know any more which signals/);
+    expect(soundStep(t.f, play)).toMatchObject({ action: "repair", command: "gw doctor", needsHuman: true });
+    expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/Gate A: nothing was approved, because acme\/la-01 is damaged .*which signals.*next: gw doctor/);
+    expect(madeNow()).toEqual(made);
+    // Out of the way, as the written steps have a person do it, the gate opens again.
+    rmSync(at("setup.json"));
+    expect(playDamage(t.f, play)).toBeNull();
+  });
+}
+
 for (const [what, damage] of [["cut-short", () => cut(at("approvals/A.json"))], ["missing", () => rmSync(at("approvals/A.json"))]] as const) {
   test(`a ${what} approvals/A.json at Gate B: approving is refused there, and the command it gives leads back to Gate A`, async () => {
     from("gateB");

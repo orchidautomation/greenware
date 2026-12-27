@@ -17,11 +17,12 @@ const oldBin = process.env.GW_CLAY_BIN;
 let t: TempFactory;
 let ref: PlayRef;
 let dir: string;
-beforeEach(() => {
+const fresh = () => {
   t = tempFactory();
   ref = createPlay(t.f, "acme", "Find financial services companies", { id: "search-01" });
   dir = playDir(t.f, ref);
-});
+};
+beforeEach(fresh);
 afterEach(() => {
   if (oldBin === undefined) delete process.env.GW_CLAY_BIN; else process.env.GW_CLAY_BIN = oldBin;
   t.cleanup();
@@ -332,7 +333,7 @@ test("an empty record of the search, as a full disk leaves it, stands for nothin
 test("a record of the search that says nothing never pays for the same records again: it stops, says what was paid for, and leaves the results alone", async () => {
   await killedAfterFirstPage((j) => j);
   const before = readFileSync(join(dir, "deliverables", "results.json"), "utf8");
-  for (const [left, why] of [["", "is empty"], ["{", "can't be read"], [null, "is missing"]] as const) {
+  for (const [left, why] of [["", "is empty"], ["{", "can't be read"], [null, "is missing"], ['{"review":"x"}', "doesn't say which search it is of"]] as const) {
     if (left === null) rmSync(journal());
     else writeFileSync(journal(), left);
     const p = await retry();
@@ -355,6 +356,43 @@ test("a record of the search that says nothing never pays for the same records a
   expect(creates()).toBe(1);
   expect(asked().length).toBeLessThanOrEqual(2);
 }, 30_000);
+
+/** The play as a gw killed right after the search's last page leaves it, with its record of the search lost as well. */
+async function finishedThenLost(left: string | null) {
+  liveSearch(handle, iterator(501, {}));
+  expect(await approvedFor(1000)).toMatchObject({ status: "done" });
+  for (const file of ["published.json", "ops.md"]) rmSync(join(dir, file));
+  if (left === null) rmSync(journal());
+  else writeFileSync(journal(), left);
+  savePlay(t.f, { ...loadPlay(t.f, ref), status: "blocked", statusMessage: "stopped" });
+}
+
+test("the record of the search lost after its last page: all of it is saved, so gw finishes the play and asks Clay for nothing", async () => {
+  for (const left of ["", null, '{"review":"x"}']) {
+    await finishedThenLost(left);
+    const saved = results();
+    expect(await retry()).toMatchObject({ stage: "publish", status: "done" });
+    expect(asked()).toEqual([1, 500]);
+    expect(creates()).toBe(1);
+    expect(results()).toMatchObject({ records: saved.records, count: 501, stoppedBecause: "no_more_results" });
+    expect(JSON.parse(readFileSync(join(dir, "published.json"), "utf8"))).toMatchObject({ count: 501, searchId: "search_live1" });
+    t.cleanup();
+    fresh();
+  }
+}, 60_000);
+
+test("results that say they are complete but aren't of this approved search never finish the play", async () => {
+  await finishedThenLost("");
+  const file = join(dir, "deliverables", "results.json");
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  for (const other of [{ query: "select * from companies" }, { maxResults: 7 }, { searchId: "search_other" }, { stoppedBecause: "unfinished" }]) {
+    writeFileSync(file, JSON.stringify({ ...saved, ...other }));
+    const p = await retry();
+    expect(p).toMatchObject({ status: "blocked" });
+    expect(p.statusMessage).toContain("501 records are saved in deliverables/results.json");
+  }
+  expect(asked()).toEqual([1, 500]);
+}, 60_000);
 
 test("results of another search keep a file of their own when this one saves its first page", async () => {
   liveSearch(handle, `if [[ ! -f ${t.f.root}/slow ]]; then touch ${t.f.root}/slow; ${refuse("rate_limited", 4)}; fi; ${oneRecord}`);

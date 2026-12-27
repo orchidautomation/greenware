@@ -493,8 +493,11 @@ test("a damaged setup.json never leads to a second signal: Gate A refuses, and w
   const { ref, value } = await byHand("sig-cut");
   replanned(ref);
   const p = join(playDir(t.f, ref), "setup.json");
-  writeFileSync(p, readFileSync(p, "utf8").slice(0, 300));
-  expect(() => approve(ref)).toThrow(/nothing was approved, because acme\/sig-cut is damaged .*which signals acme\/sig-cut already has in Clay/);
+  const whole = readFileSync(p, "utf8");
+  for (const left of ["{}", "null", JSON.stringify({ ...JSON.parse(whole), external: [] }), whole.slice(0, 300)]) {
+    writeFileSync(p, left);
+    expect(() => approve(ref)).toThrow(/nothing was approved, because acme\/sig-cut is damaged .*which signals acme\/sig-cut already has in Clay/);
+  }
   expect(() => createApprovedSignals(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage: "build", status: "ready" }))).toThrow("isn't valid JSON");
   expect(sent("signals create")).toHaveLength(1);
   savePlay(t.f, { ...loadPlay(t.f, ref), stage: "gate_a", status: "gate" });

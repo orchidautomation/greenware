@@ -273,9 +273,21 @@ export function loadSetup(f: Factory, ref: PlayRef): SetupRecord | null {
   const p = join(playDir(f, ref), "setup.json");
   if (!existsSync(p)) return null;
   const text = readFile(p);
-  if (!isJson(text)) throw new FactoryError(`${p} ${NO_JSON}, so gw can't know any more which signals ${refString(ref)} already has in Clay, or which of its to-dos are done. Nothing is approved or created until that is settled. Restore it from git`);
+  if (!isJson(text)) throw new FactoryError(unsettledSetup(p, ref, NOT_JSON));
   const raw = JSON.parse(text) as Record<string, unknown>;
   return raw && verifyRecord(f.root, raw) ? SetupRecord.parse(raw) : null;
+}
+
+const unsettledSetup = (path: string, ref: PlayRef, problem: string) =>
+  `${path}${problem.replace(/^setup\.json/, "")}, so gw can't know any more which signals ${refString(ref)} already has in Clay, or which of its to-dos are done. Nothing is approved or created until that is settled. Restore it from git`;
+
+/**
+ * Gate A writes setup.json anew, from what the last one says the play has in Clay. So one the engine won't read stops
+ * the play there, however it was damaged: read as "nothing made", approving would make a second signal.
+ */
+export function requireSetupAtGateA(f: Factory, ref: PlayRef): void {
+  const problem = hasFactorySecret(f.root) ? setupProblem(f, ref) : null; // without the secret no record can be read, and the gate says so
+  if (problem) throw new FactoryError(unsettledSetup(join(playDir(f, ref), "setup.json"), ref, problem));
 }
 
 /**

@@ -141,20 +141,25 @@ export const PERSON_LOOKS = 'A person has to look at that file first: the steps 
 
 /**
  * The record of an earlier start of this search. `at` is null when nothing was started, or nothing was paid for. A record
- * that is missing, empty or unreadable says nothing itself, so that takes the ledger without a page request that Clay may
- * have run, and no saved results. Otherwise `unknown` says what was paid for already: starting over would pay for it again.
+ * that is missing, empty or unreadable, or doesn't say which search it is of, says nothing itself, so that takes the ledger
+ * without a page request that Clay may have run, and no saved results. When all of the search is saved it only has to be
+ * finished. Otherwise `unknown` says what was paid for already: starting over would pay for it again.
  */
 function readJournal(f: Factory, ref: PlayRef): { at: Journal | null; unknown?: string } {
   const path = searchJournal(f, ref);
   const text = existsSync(path) ? readFile(path).trim() : null;
+  let read: Journal | null = null;
   try {
-    if (text) return { at: Journal.parse(JSON.parse(text)) };
+    if (text) read = Journal.parse(JSON.parse(text));
   } catch {
     /* said below */
   }
+  if (read?.searchId || read?.ended) return { at: read };
   const file = join(playDir(f, ref), "deliverables", "results.json");
   const pages = paidPages(f, ref);
-  if (!pages.length && !existsSync(file)) return { at: null };
+  if (!pages.length && !existsSync(file)) return { at: read };
+  const all = allSaved(f, ref, file, pages);
+  if (all) return { at: all };
   let saved = "No results are saved";
   if (existsSync(file)) {
     try {
@@ -166,11 +171,30 @@ function readJournal(f: Factory, ref: PlayRef): { at: Journal | null; unknown?: 
   }
   const up = pages.reduce((sum, c) => sum + (Number(c.args[c.args.indexOf("--limit") + 1]) || PAGE_MAX), 0);
   const paid = pages.length ? `gw's ledger has ${pages.length} page${pages.length === 1 ? "" : "s"} of it, for up to ${up} record${up === 1 ? "" : "s"} already paid for from the workspace's results quota` : "those were already paid for from the workspace's results quota";
-  return { at: null, unknown: `gw's own record of how far it got (${relative(f.root, path)}) ${text === null ? "is missing" : text ? "can't be read" : "is empty"}. ${saved}, and ${paid}` };
+  return { at: null, unknown: `gw's own record of how far it got (${relative(f.root, path)}) ${text === null ? "is missing" : read ? "doesn't say which search it is of" : text ? "can't be read" : "is empty"}. ${saved}, and ${paid}` };
+}
+
+/**
+ * The record of a search whose every page is saved, made again from results.json and the ledger: only when both are of
+ * one search, asked for after this approval, and results.json answers what was approved and says why it was complete.
+ */
+function allSaved(f: Factory, ref: PlayRef, file: string, pages: readonly { args: string[]; ts: string }[]): Journal | null {
+  try {
+    const approval = loadApproval(f, loadPlay(f, ref), "A");
+    const { contract } = readContract(playDir(f, ref));
+    const saved = readJson(file, Results.extend({ query: z.string(), entityType: z.string(), maxResults: z.number(), mayBeMissing: z.number().int().nonnegative().default(0), paidNotHere: z.number().int().nonnegative().default(0) }));
+    const cap = Math.min(contract.maxResults, f.config.maxSearchResultsPerPlay);
+    const same = saved.query === contract.query && saved.entityType === contract.entityType && saved.maxResults === cap;
+    if (!approval || !same || [UNFINISHED, "error"].includes(saved.stoppedBecause)) return null;
+    if (!pages.length || !pages.every((c) => c.args[3] === saved.searchId && c.ts >= approval.at)) return null;
+    return { review: approval.artifactHash, approvedAt: approval.at, searchId: saved.searchId, paged: saved.records.length + saved.paidNotHere, lost: saved.mayBeMissing };
+  } catch {
+    return null; // then what was paid for is said, and nothing is asked for
+  }
 }
 
 /** This play's requests for a page that Clay ran, or may have. One it refused used nothing. */
-function paidPages(f: Factory, ref: PlayRef): { args: string[] }[] {
+function paidPages(f: Factory, ref: PlayRef): { args: string[]; ts: string }[] {
   const { calls, interrupted, inFlight, resolved } = readLedger(f, ref.client, Date.now(), lostOfClient(f, ref.client));
   return [
     ...calls.filter((c) => !c.denied && (c.exitCode === 0 || unanswered(c)) && c.resolution?.outcome !== "did-not-happen"),
