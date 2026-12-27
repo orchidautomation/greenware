@@ -5,6 +5,7 @@ import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
 import { advance } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory, loadFactory } from "../src/core/factory.ts";
+import { gateReviewLines } from "../src/core/gate-block.ts";
 import { decideGate, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { buildTestSpend, costOf, creditsSpent, readMeter, SETTLED_RUN } from "../src/core/meter.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
@@ -226,3 +227,6 @@ export function planRow(dir: string, name: string, gets: string, type = "tool"):
 
 /** The ledger mark of a run that began before the client's first call: every line is its own (src/core/ledger-mark.ts). */
 export const LEDGER_START = { bytes: 0, sha: new Bun.CryptoHasher("sha256").digest("hex") };
+
+/** A gate's lines as every screen draws them, each without the spaces that show where it stands. */
+export const gateText: typeof gateReviewLines = (...given) => gateReviewLines(...given).map((l) => ({ ...l, text: l.text.trim() }));

@@ -221,7 +221,7 @@ export type Shown =
   | { state: "no-trace"; gone?: true };
 
 /** When a recorded call was sent. A line of its answer has only the time of that. */
-const sentAt = (c: SaidCall): string | undefined => ("phase" in c && c.phase === "started" ? c.ts : (c as LedgerCall).began);
+export const sentAt = (c: LedgerCall | LedgerStart): string | undefined => ("phase" in c && c.phase === "started" ? c.ts : (c as LedgerCall).began);
 
 const wordsIn = (note: string | undefined): string[] => note?.match(/[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_-]+/g) ?? [];
 /** The ids a note names of the kind these rows have. */

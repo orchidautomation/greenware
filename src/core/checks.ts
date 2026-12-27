@@ -19,6 +19,7 @@ import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
+import { leavesOutKept } from "./leaves-out.ts";
 import { keepGraphOut, onRepList, repsGraphErrors } from "./play-reps.ts";
 import { draftSends, planned } from "./send-to.ts";
 import { draftFacts, functionsIn, holdsWaterfall } from "./draft-reach.ts";
@@ -702,17 +703,21 @@ export function stoppedOn(f: Factory, play: PlayState): HumanFinding[] {
   }
 }
 
-/** Only the engine writes verdicts into the frozen contract, from the Verify stage's verification.json. */
-export function applyVerification(f: Factory, play: PlayState): VerificationOutcome {
-  const dir = playDir(f, play);
-  const v = readJson(join(dir, "verification.json"), Verification);
-  const contract = readJson(join(dir, "contract.json"), Contract);
+/** The contract with the verdicts of a Verify report in it. */
+export function withVerdicts(contract: Contract, v: Verification): Contract {
   for (const a of contract.assertions) {
     const verdict = v.verdicts.find((x) => x.id === a.id)!;
     a.status = verdict.status;
     a.verdictEvidence = verdict.evidence;
   }
-  writeArtifact(dir, "contract.json", contract);
+  return contract;
+}
+
+/** Only the engine writes verdicts into the frozen contract, from the Verify stage's verification.json. */
+export function applyVerification(f: Factory, play: PlayState): VerificationOutcome {
+  const dir = playDir(f, play);
+  const v = readJson(join(dir, "verification.json"), Verification);
+  writeArtifact(dir, "contract.json", withVerdicts(readJson(join(dir, "contract.json"), Contract), v));
   return { failed: v.verdicts.filter((x) => x.status === "failed"), unverified: v.verdicts.filter((x) => x.status === "unverified") };
 }
 
@@ -1067,6 +1072,8 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
       publishedAt: nowIso(),
       approvedBy: approval?.by ?? null,
       sequencesLaunched: false,
+      // Whom this version leaves out: plan.md can change while it goes on sending (ORCHID-746).
+      ...leavesOutKept(f, play),
       ...(applied.length ? { goLive: { testedSnapshotId: snap.snapshotId, edits: applied } } : {}),
       ...(recovered ? { recoveredAfterInterruption: true } : {}),
     });

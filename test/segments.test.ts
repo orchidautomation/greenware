@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { filterLines } from "../src/core/audience-filter.ts";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ClayUnavailableError, clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
-import { loadResources } from "../src/clay/resources.ts";
+import { addResource, loadResources } from "../src/clay/resources.ts";
 import { retirePlay } from "../src/core/actions.ts";
 import { recordAnswer } from "../src/core/said-done.ts";
 import { prepareStageContext } from "../src/core/context.ts";
@@ -556,6 +557,119 @@ test("the audience a person named as what the create made is used at the next ap
     t.cleanup();
     fresh();
   }
+});
+
+const registered = () => loadResources(t.f, loadClient(t.f, "acme")).map((r) => [r.id, r.fromCall, r.pending ?? false]);
+const answer = (callId: string, outcome: "happened" | "did-not-happen", use?: string) => recordAnswer(t.f, ref.client, callId, outcome, { by: "ana", use });
+
+for (const [what, before] of [
+  ["got no answer", () => {}],
+  ["was cut off with gw", () => { madeAt(490); claimLeft(); createCutShort(500, -320); }],
+  ["was cut off, with an earlier one that could have made it too", () => { madeAt(490); claimLeft(); createCutShort(510, -330); createCutShort(500, -320); }],
+] as const) {
+  test(`a person says that the saved audience isn't this play's, after a create that ${what}: saving again doesn't use it`, () => {
+    fake(lostCreate(5, "exact"));
+    expect(checkSegmentCount(t.f, ref)).toEqual([]);
+    gate();
+    before();
+    expect(saveSegment(t.f, ref, undefined, 0)).toBe("audseg_lost");
+    const sent = creates();
+    const call = registered()[0]![1] as string;
+    expect(answer(call, "did-not-happen").tells).toContain("Greenware no longer counts the audience audseg_lost as this play's");
+    expect(registered()).toEqual([]);
+    for (let i = 0; i < 2; i++) {
+      expect(() => saveSegment(t.f, ref, undefined, 0)).toThrow(/\(audseg_lost\) already exists, and gw doesn't take it for what this play's save made: a person recorded that it isn't this play's\. It wasn't changed\. Choose a new segment name: gw reject acme\/approved-companies --gate A --comment "<the new name>"$/);
+    }
+    expect([registered(), creates()]).toEqual([[], sent]);
+    // Once the person's own has another name, the play makes its own.
+    rmSync(join(t.f.root, "made"));
+    writeFileSync(join(t.f.root, "ok"), "");
+    const claim = join(t.f.root, ".greenware", "segment-saves");
+    for (const file of readdirSync(claim)) utimesSync(join(claim, file), new Date(Date.now() - 600_000), new Date(Date.now() - 600_000));
+    expect(saveSegment(t.f, ref, undefined, 0)).toBe("audseg_new");
+    expect(creates()).toBe(sent + 1);
+  });
+}
+
+test("a create cut off with gw: the refusal prints how to say which audience it made, and that one is then used and retired with the play", () => {
+  for (const first of [() => {}, () => answer("call-500--320", "happened"), () => {
+    // gw was killed after it wrote the answer and before it registered the audience: the same command finishes it.
+    appendFileSync(join(clientDir(t.f, ref.client), "ledger.jsonl"), `${JSON.stringify({ phase: "resolved", callId: "call-500--320", ts: new Date().toISOString(), outcome: "happened", by: "ana", use: "audseg_lost", showed: "audseg_lost" })}\n`);
+  }]) {
+    writeFileSync(join(t.f.root, "made"), "");
+    fake(lostCreate(5, "exact"));
+    expect(checkSegmentCount(t.f, ref)).toEqual([]);
+    gate();
+    claimLeft();
+    createCutShort(500, -320);
+    expect(() => saveSegment(t.f, ref, undefined, 0)).toThrow(/Clay doesn't say when it was created\. .* If you know that this play's save made it, say so, then approve again: gw client resolve-call acme call-500--320 happened --use audseg_lost$/);
+    first();
+    expect(answer("call-500--320", "happened", "audseg_lost").tells).toContain(`Greenware will use the audience ${JSON.stringify(contract.name)} (audseg_lost)`);
+    expect(registered()).toEqual([["audseg_lost", "call-500--320", false]]);
+    expect(saveSegment(t.f, ref, undefined, 0)).toBe("audseg_lost");
+    expect(creates()).toBe(0);
+    savePlay(t.f, { ...loadPlay(t.f, ref), status: "stopped" });
+    expect(retirePlay(t.f, ref, false).join("\n")).toMatch(/audience.*audseg_lost/i);
+    t.cleanup();
+    fresh();
+  }
+});
+
+test("a create cut off with gw: --use never takes an audience it can't have made, and records nothing", () => {
+  fake(lostCreate(5, "exact"));
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  createCutShort(500, -320);
+  createCutShort(400, -220, { args: ["audiences", "create", "--entity-type", "companies", "--name", "Another name"] });
+  madeAt(490);
+  const ledger = () => readFileSync(join(clientDir(t.f, ref.client), "ledger.jsonl"), "utf8").split("\n").filter((l) => l.includes('"resolved"'));
+  expect(() => answer("call-500--320", "happened", "audseg_gone")).toThrow(/Clay lists no audience with the id "audseg_gone"/);
+  expect(() => answer("call-400--220", "happened", "audseg_lost")).toThrow(/the create asked for one named "Another name"/);
+  addResource(t.f, loadClient(t.f, "acme"), { kind: "audience", id: "audseg_lost", name: contract.name, play: "acme/other", stage: "gate_a", createdAt: new Date().toISOString() });
+  expect(() => answer("call-500--320", "happened", "audseg_lost")).toThrow(/it belongs to something else Greenware made/);
+  expect(ledger()).toEqual([]);
+  expect(registered()).toEqual([["audseg_lost", undefined, false]]);
+});
+
+test("a create cut off with gw: --use refuses an audience with another filter than the create asked for, shows both, and records nothing", () => {
+  fake(lostCreate(5, "other"));
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  createCutShort(500, -320);
+  madeAt(490);
+  const ledger = () => readFileSync(join(clientDir(t.f, ref.client), "ledger.jsonl"), "utf8").includes('"resolved"');
+  let said = "";
+  try {
+    answer("call-500--320", "happened", "audseg_lost");
+  } catch (e) {
+    said = (e as Error).message;
+  }
+  expect(said).toMatch(/\(audseg_lost\), created .* UTC, 10 seconds after the call was sent, and its filter isn't the one the create asked for\. Greenware doesn't use it\./);
+  expect(said).toMatch(/\n {2}- any of:\n/);
+  for (const line of filterLines(contract.filter)) expect(said).toContain(`  + ${line}`);
+  expect(said).toContain("Nothing was recorded.");
+  expect([ledger(), registered()]).toEqual([false, []]);
+  savePlay(t.f, { ...loadPlay(t.f, ref), status: "stopped" });
+  expect(retirePlay(t.f, ref, false).join("\n")).not.toContain("Archive audience");
+  // Nor when Clay doesn't show the filter.
+  fake(lostCreate(5, "exact").replace('"audiences get")', '"audiences get") echo "{}"; exit 0;;\n"audiences got")'));
+  expect(() => answer("call-500--320", "happened", "audseg_lost")).toThrow(/couldn't read the filter of the audience audseg_lost in Clay.*Nothing was recorded/);
+  expect([ledger(), registered()]).toEqual([false, []]);
+});
+
+test("what --use takes is told with how long after the call it was made, and with its filter when gw can't compare that", () => {
+  fake(lostCreate(5, "exact"));
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  createCutShort(500, -320);
+  madeAt(-100);
+  claimLeft();
+  expect(() => saveSegment(t.f, ref, undefined, 0)).toThrow(/it was created after this call had ended, 10 minutes after the call was sent\. /);
+  // The segment has another name now, so what the create asked for is nowhere.
+  const path = join(dir, "segment.json");
+  const before = readFileSync(path, "utf8");
+  writeFileSync(path, before.replace(contract.name, "[GREENWARE] Renamed"));
+  expect(answer("call-500--320", "happened", "audseg_lost").tells).toMatch(/\(audseg_lost\), created .* UTC, 10 minutes after the call was sent\. Greenware no longer has the filter the create asked for, so check that this is it: \S/);
 });
 
 test("a person named the audience the create made: another one of that name and filter is never used, and a changed one neither", () => {

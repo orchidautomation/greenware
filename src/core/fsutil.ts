@@ -138,6 +138,14 @@ function requireInside(path: string): void {
   if (at === null || !at.startsWith(onlyIn + sep)) throw new FactoryError(`Not saved: ${path} is outside the copy this was being worked out on. Nothing was written.`);
 }
 
+/** Move a file, link or folder as it is, without reading it. The folder it goes to is made when it isn't there. */
+export function moveAsIs(from: string, to: string): void {
+  requireInside(from);
+  requireInside(to);
+  mkdirSync(dirname(to), { recursive: true });
+  renameSync(from, to);
+}
+
 /** Remove a file. */
 export function removeFile(path: string): void {
   requireInside(path);

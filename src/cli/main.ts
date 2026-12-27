@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
+import { putBackLine } from "../core/approved-files.ts";
 import { confirmedLines } from "../core/confirmed.ts";
-import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
+import { PlayBusyError, putBackFirst, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage, withOtherClients } from "../core/workspace-owner.ts";
@@ -362,6 +363,19 @@ Clients
       the client's audiences and its audience recipes
       from workspace.json: filters, counts, owner, plays and signals; the
       recipes are the cuts approved plays ran on
+  gw client audience map <id> [--refresh] [--details] [--json]
+  gw client audience map <id> --accept --expect <code>
+                         [--set "<entry>=<answer>"]...
+  gw client audience map <id> --values <field> [--json]
+      what each audience a play needs is for this client: customers,
+      open deals, recent wins, lost deals, who fits, who never to
+      contact, who was contacted lately. --refresh reads Clay again;
+      --accept confirms the map you read, which --expect names by
+      the code printed with it: if anything in it changed in Clay
+      since, nothing is saved and it says what. Corrections go in
+      --set: a saved audience's id, "none: <why>", or for a company
+      it shows, example.<record>="leave out: <why>". --values lists
+      every value of a field the map shows only in part
   gw client audience forget <id> <key>
       remove one audience recipe and re-render audiences.md
   gw client standard <id> <key> --rule '...' [--impl "..."]
@@ -1984,12 +1998,14 @@ async function main(argv: string[], io: Io): Promise<number> {
       const waits = before.status === "ready" && (interrupted || (usingHerdr(f) && inspectRun(f, before).state === "idle"));
       try {
         if (!waits || from || p.bool("clear-rows") || p.bool("fresh-budget") || p.str("looked")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget"), looked: p.str("looked") });
+        else putBackFirst(f, ref);
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
       const what = before.status === "stopped" && !from ? "Resumed" : "Retrying";
       const said = done(`${what} ${refString(ref)}${from ? ` from ${stageDef(from).title}` : before.status === "stopped" ? "" : ` at ${stageDef(loadPlay(f, ref).stage).title}`}${p.bool("fresh-budget") ? " with a fresh loop budget" : ""}`);
-      return carryOn(f, io, { command: "retry", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { detach: p.bool("detach"), herdrOpen: true, lines: [said] });
+      const back = putBackLine(readEvents(f, ref).filter((e) => e.ts >= t0 && e.data.putBack).at(-1)?.data);
+      return carryOn(f, io, { command: "retry", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { detach: p.bool("detach"), herdrOpen: true, lines: [said, ...(back ? [back] : [])] });
     }
     case "stop": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -2115,16 +2131,16 @@ async function main(argv: string[], io: Io): Promise<number> {
     case "logs": {
       const ref = existingPlay(f, need(p.positional[0], "play"));
       const n = p.int("n") ?? 40;
-      const events = readEvents(f, ref).filter((e) => !p.bool("errors") || isErrorEvent(e));
+      const events = readEvents(f, ref).filter((e) => !p.bool("errors") || isErrorEvent(e)).slice(-n);
       // --json is JSONL: one whole event per line, long fields capped rather than the line cut.
       if (io.json) {
-        for (const e of events.slice(-n)) io.emit(logEventJson(e));
+        for (const e of events) io.emit(logEventJson(e));
         return 0;
       }
       // Text: a line per event fitted to the terminal; an error's full text wraps under it.
       // --errors with none prints nothing (like grep), so `gw logs <ref> --errors` stays scriptable.
       if (!events.length && !p.bool("errors")) io.print(`Nothing in ${refString(ref)}'s log yet.`);
-      for (const e of events.slice(-n)) for (const l of logEventLines(e)) io.print(l);
+      for (const e of events) for (const l of logEventLines(e)) io.print(l);
       return 0;
     }
     default:
@@ -2486,6 +2502,10 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     }
     await sheetSince(f, cid);
     return 0;
+  }
+  if (sub === "audience map") {
+    const { audienceMapCommand } = await import("./audience-map.ts");
+    return audienceMapCommand(f, cid, { accept: p.bool("accept"), expect: p.str("expect"), values: p.str("values"), refresh: p.bool("refresh"), details: p.bool("details"), json: io.json, set: p.list("set") }, io.emit);
   }
   if (sub === "sheet") {
     const { sheetLines, showSheet, yesCommand } = await import("./client-sheet.ts");

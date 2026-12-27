@@ -31,7 +31,7 @@ const AUDIENCES = {
 };
 const SOURCE = { role: "source", entityType: "companies", target: TARGET, expected: 41, chosen: "audseg_won" };
 
-const NESTED = 'opportunity.field.stage Equal "Closed Won" entityType="CUSTOM"';
+const NESTED = 'opportunity.field.stage equals a value kept on this machine entityType="CUSTOM"';
 /** SOURCE's candidates as the engine computes them, but for the words of what the near miss lacks. */
 const candidates = (missing: string[]) => [
   { id: "audseg_won", name: "US wins", verdict: "reuse", rank: 1, missing: [], extra: [], count: 40, expected: 41, delta: -1, standards: [], usedBy: [], pinnedBy: [] },
@@ -101,9 +101,9 @@ test("failure 5: research.md gets the resolution's rows without the agent pastin
   const { research } = await passes({ roles: [{ ...SOURCE, candidates: candidates([NESTED]) }] });
   const rows = [
     "### Audience resolution: source (companies)",
-    '- target: account_entity_field_values.field.country Equal "United States" entityType="ACCOUNT" AND opportunity.field.stage Equal "Closed Won" entityType="CUSTOM" · expected 41',
+    '- target: account_entity_field_values.field.country equals a value kept on this machine entityType="ACCOUNT" AND opportunity.field.stage equals a value kept on this machine entityType="CUSTOM" · expected 41',
     "- **chosen** 1. reuse US wins (audseg_won) 40 (-1 vs expected)",
-    '- 2. remix US companies (audseg_us) 900 (+859 vs expected) · missing: opportunity.field.stage Equal "Closed Won" entityType="CUSTOM"',
+    '- 2. remix US companies (audseg_us) 900 (+859 vs expected) · missing: opportunity.field.stage equals a value kept on this machine entityType="CUSTOM"',
     "- 3. new: new audience from the target cut · expected 41",
   ].join("\n");
   const agents = readFileSync(join(PACKAGE_ROOT, "fixtures/scripted/lookalikes/research/research.md"), "utf8");
@@ -233,7 +233,7 @@ test("after a rejection, an agent that edits only the target passes on that atte
     writeFileSync(join(dir, "audiences.json"), JSON.stringify(file));
   }) });
   expect(errorsOf(p)).toEqual([]);
-  expect(files(ref)[1]).toContain('- **chosen** 1. remix US wins (audseg_won) 40 (-1 vs expected) · missing: account_entity_field_values.field.industry Equal "Software"');
+  expect(files(ref)[1]).toContain('- **chosen** 1. remix US wins (audseg_won) 40 (-1 vs expected) · missing: account_entity_field_values.field.industry equals a value kept on this machine');
 });
 
 test("when the client's saved filter changed, an agent that leaves audiences.json alone passes on that attempt", async () => {
