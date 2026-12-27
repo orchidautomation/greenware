@@ -22,6 +22,10 @@ export interface FakeWorkspace {
   refuses?: string[];
   /** What Clay answers every call that has `to` in it: its exit code and its words. */
   answers?: { to: string; exit: number; code: string; message: string }[];
+  /** Every call that has `to` in it takes this long. */
+  waits?: { to: string; ms: number }[];
+  /** How many counts Clay takes at once: with more under way each fails, as live Clay did with five. */
+  countsAtOnce?: number;
   /** How Clay takes a condition that asks whether a value "isn't null", where it isn't as "is filled in". */
   notNull?: "refused" | "nobody";
 }

@@ -8,7 +8,8 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { allPages, type ClayCallResult, clayx, clayxReads, notFound } from "../clay/clayx.ts";
+import { allPages, type ClayCallResult, notFound } from "../clay/clayx.ts";
+import { Reads, type Tell } from "./client-reads.ts";
 import { countMoved, loadRecipes, recipeLive } from "./audience-recipes.ts";
 import { type DealTypes, dealTypeFields, readDealTypes } from "./deal-types.ts";
 import { answerExclusion, asides, cutId, exactly, exclusionAsk, exclusionLost, exclusionSays, type Found, isAgreed, keepExclusion, labelOf, LEAVE_OUT, NONE, noneWhy, notKnown, type Now, proposeExclusion, quoted, type Reader, records, sameEmailSays, saysYes, seenAs, type Takes, together, unreadOf, unreadSays, usable } from "./audience-exclusions.ts";
@@ -28,7 +29,7 @@ import { all, asAgreed, asksHalf, audienceItem, bothForms, fieldItem, filledIn, 
 import { oneLine } from "./reasons.ts";
 import { loadStandards, setStandard, standardsIn, withClientLock } from "./standards.ts";
 import { suppressionLists } from "./suppression.ts";
-import { readWorkspaceFacts, refreshWorkspace, rereadAudiences, saveReread } from "./workspace.ts";
+import { audiencesSaid, readWorkspaceFacts, refreshWorkspace, rereadAudiences, saveReread } from "./workspace.ts";
 
 type Entity = "companies" | "people";
 const ENTITIES: readonly Entity[] = ["companies", "people"];
@@ -147,6 +148,15 @@ function fieldNames(f: Factory, clientId: string, facts: WorkspaceFacts | null):
 }
 
 const human = (f: Factory, client: ClientConfig) => ({ factory: f, client, stage: "human" as const, mode: f.config.clay });
+/** What was read for the client in hand: one look for each reading of the map, and for each answer to it. */
+const LOOKS = new WeakMap<ClientConfig, Reads>();
+const lookAt = (client: ClientConfig, tell?: Tell): Reads => {
+  const look = new Reads(tell);
+  LOOKS.set(client, look);
+  return look;
+};
+const lookOf = (client: ClientConfig): Reads => LOOKS.get(client) ?? lookAt(client);
+const ask = (f: Factory, client: ClientConfig, args: string[]): ClayCallResult => lookOf(client).one(args, human(f, client));
 
 // Reading Clay ---------------------------------------------------------------------------------------------------
 
@@ -211,7 +221,7 @@ function liveReads(f: Factory, client: ClientConfig, cuts: AudienceMapCut[]): { 
 /** One after another, for `accept`, which the client sheet calls without waiting on a promise. */
 function readNow(f: Factory, client: ClientConfig, cuts: AudienceMapCut[]): Map<string, Live> {
   const { args, from } = liveReads(f, client, cuts);
-  return from(args.map((a) => clayx(a, human(f, client))));
+  return from(args.map((a) => ask(f, client, a)));
 }
 
 /** The records a cut holds, or null when there are too many to compare or they couldn't be read. */
@@ -219,7 +229,7 @@ function idsOf(f: Factory, client: ClientConfig, cut: AudienceMapCut): Set<numbe
   if (cut.count === null || cut.count > COMPARE_LIMIT || (cut.source.kind !== "audience" && cut.source.kind !== "filter")) return null;
   const scope = cut.source.kind === "audience" ? ["--audience-id", cut.source.id] : ["--filter", JSON.stringify(cut.filter)];
   const ids = allPages<unknown>((cursor) => {
-    const r = clayx(["audiences", "records", "search-ids", "--entity-type", cut.entityType, ...scope, "--limit", "10000", ...cursor], human(f, client));
+    const r = ask(f, client, ["audiences", "records", "search-ids", "--entity-type", cut.entityType, ...scope, "--limit", "10000", ...cursor]);
     return r.exitCode === 0 ? r.json : undefined;
   });
   return ids?.every((x) => typeof x === "number") ? new Set(ids as number[]) : null;
@@ -254,13 +264,13 @@ function sharedEmails(f: Factory, client: ClientConfig, e: AudienceMapEntry, fac
   const ids = [...on];
   const others = new Set<number>();
   for (let i = 0; i < ids.length; i += 100) {
-    const got = clayx(["audiences", "records", "get", "--entity-type", "people", "--ids", ids.slice(i, i + 100).join(",")], human(f, client));
+    const got = ask(f, client, ["audiences", "records", "get", "--entity-type", "people", "--ids", ids.slice(i, i + 100).join(",")]);
     if (got.exitCode !== 0) return lost();
     const rows = (got.json as { data?: Array<{ fields?: Record<string, unknown> }> } | undefined)?.data ?? [];
     const emails = [...new Set(rows.flatMap((r) => (typeof r.fields?.[field.id] === "string" && (r.fields[field.id] as string).trim() ? [r.fields[field.id] as string] : [])))];
     if (!emails.length) continue;
     const filter = { type: "GroupOp", combinationMode: "Or", items: emails.map((value) => leaf("people", field.id, "Equal", { value })) };
-    const same = clayx(["audiences", "records", "search-ids", "--entity-type", "people", "--filter", JSON.stringify(filter), "--limit", "1000"], human(f, client));
+    const same = ask(f, client, ["audiences", "records", "search-ids", "--entity-type", "people", "--filter", JSON.stringify(filter), "--limit", "1000"]);
     const found = (same.json as { data?: unknown } | undefined)?.data;
     if (same.exitCode !== 0 || !Array.isArray(found)) return lost();
     for (const id of found) if (typeof id === "number" && !on.has(id)) others.add(id);
@@ -275,7 +285,7 @@ function sharedEmails(f: Factory, client: ClientConfig, e: AudienceMapEntry, fac
 function namesOf(f: Factory, client: ClientConfig, entity: Entity, ids: number[]): Map<number, string> {
   const out = new Map(ids.map((id) => [id, `record ${id}`]));
   if (!ids.length) return out;
-  const r = clayx(["audiences", "records", "get", "--entity-type", entity, "--ids", ids.join(",")], human(f, client));
+  const r = ask(f, client, ["audiences", "records", "get", "--entity-type", entity, "--ids", ids.join(",")]);
   const rows = (r.exitCode === 0 ? (r.json as { data?: Array<{ recordId?: number; fields?: Record<string, unknown> }> } | undefined)?.data : undefined) ?? [];
   for (const row of rows) {
     const x = row.fields ?? {};
@@ -310,7 +320,7 @@ const VALUES_LISTED = 5_000;
 function newBusinessLeaf(f: Factory, client: ClientConfig, facts: WorkspaceFacts, names: FieldNames, named: DealTypes | null, unread: string[]): Record<string, unknown> | null {
   const fields = dealTypeFields(facts.fields.deals ?? [], (id) => names.concept("deals", id));
   if (!fields.length) return null;
-  const answers = fields.map((x) => clayx(["audiences", "fields", "list-values", x.id, "--entity-type", "deals", "--limit", String(VALUES_LISTED)], human(f, client)));
+  const answers = fields.map((x) => ask(f, client, ["audiences", "fields", "list-values", x.id, "--entity-type", "deals", "--limit", String(VALUES_LISTED)]));
   const lists = answers.flatMap((r, i) => {
     const rows = r.exitCode === 0 ? (r.json as { data?: Array<{ value?: unknown; count?: unknown }> } | undefined)?.data : undefined;
     if (!Array.isArray(rows)) {
@@ -357,7 +367,7 @@ const NOTHING_READ: Answers = new Map();
 const VALUES_MOST = 24_999;
 const valuesArgs = (entity: Entity, id: string, most = VALUES_MOST) => ["audiences", "fields", "list-values", id, "--entity-type", entity, "--limit", String(most)];
 const yesArgs = (entity: Entity, id: string) => ["audiences", "records", "search-count", "--entity-type", entity, "--filter", JSON.stringify(all(leaf(entity, id, "True")))];
-const answerTo = (f: Factory, client: ClientConfig, answers: Answers, args: string[]) => answers.get(args.join(" ")) ?? clayx(args, human(f, client));
+const answerTo = (f: Factory, client: ClientConfig, answers: Answers, args: string[]) => answers.get(args.join(" ")) ?? ask(f, client, args);
 
 /** Clay's answer to a read it never does (its help: "related fields, list fields, and unmapped fields are not supported"), and not to a field that is gone. */
 const unlisted = (r: ClayCallResult) => r.exitCode === 2 && !/unknown|invalid field id|not found/i.test(r.stderr);
@@ -370,7 +380,7 @@ function valuesOf(r: ClayCallResult): { values: OptOutValue[]; failed?: string; 
   for (const x of rows) for (const v of [x.value].flat().map(one)) if ((typeof v === "string" && v.trim()) || typeof v === "number" || typeof v === "boolean") held.set(v, (held.get(v) ?? 0) + (Number(x.count) || 0));
   return { values: [...held].map(([value, count]) => ({ value, count })), cut: (r.json as { truncated?: unknown }).truncated === true || rows.length >= VALUES_MOST };
 }
-const valuesIn = (f: Factory, client: ClientConfig, entity: Entity, id: string) => valuesOf(clayx(valuesArgs(entity, id), human(f, client)));
+const valuesIn = (f: Factory, client: ClientConfig, entity: Entity, id: string) => valuesOf(ask(f, client, valuesArgs(entity, id)));
 
 /** How the line of what `collect` couldn't read starts for opt-outs; the map has a line of its own for them. */
 export const OPT_OUTS_UNREAD = "who opted out, from ";
@@ -393,12 +403,12 @@ function fieldRead(dataType: string, r: ClayCallResult, always: boolean): Parame
 }
 /** How many a filter holds, or why Clay refuses it. Neither when Clay couldn't be asked. */
 function holdsNow(f: Factory, client: ClientConfig, entity: Entity, filter: unknown): { count: number | null; refused?: string; unread?: string; unanswered?: true } {
-  const r = clayx(["audiences", "records", "search-count", "--entity-type", entity, "--filter", JSON.stringify(filter)], human(f, client));
+  const r = ask(f, client, ["audiences", "records", "search-count", "--entity-type", entity, "--filter", JSON.stringify(filter)]);
   return r.exitCode === 0 ? { count: countIn(r.json) } : { count: null, [REFUSED.includes(r.exitCode) ? "refused" : "unread"]: errorText(r.stderr), ...(r.exitCode === 80 ? { unanswered: true as const } : {}) };
 }
 /** Why Clay can't even count every record of a kind, or null when it can: then what it says of a filter isn't about the filter. */
 function noCount(f: Factory, client: ClientConfig, entity: Entity): string | null {
-  const r = clayx(["audiences", "records", "search-count", "--entity-type", entity], human(f, client));
+  const r = ask(f, client, ["audiences", "records", "search-count", "--entity-type", entity]);
   return r.exitCode === 0 && countIn(r.json) !== null ? null : r.exitCode === 0 ? "Clay gave no count" : errorText(r.stderr);
 }
 /** What Clay said of the filters that leave somebody out. `unknown`: conditions it couldn't be asked about now, of which nothing was known either. */
@@ -463,7 +473,7 @@ function askedForLater<T extends OptOutItem>(f: Factory, client: ClientConfig, i
  * change to it is told at the next gate. Undefined reads everything. `others`: the filters of every other group that leaves
  * somebody out, which Clay is asked about in the same breath.
  */
-function readOptOuts(f: Factory, client: ClientConfig, facts: WorkspaceFacts, names: FieldNames, prior: OptOuts | undefined, answers: Answers, unread: string[], others: readonly Asking[], again?: { ids: ReadonlySet<string>; said: string; since: string }): { optOuts: OptOuts; verdict: Verdict } {
+function readOptOuts(f: Factory, client: ClientConfig, facts: WorkspaceFacts, names: FieldNames, prior: OptOuts | undefined, answers: Answers, unread: string[], others: readonly Asking[], countsFrom: string, again?: { ids: ReadonlySet<string>; said: string; since: string }): { optOuts: OptOuts; verdict: Verdict } {
   const items: OptOutItem[] = [];
   const lists: OptOuts["unread"] = [];
   const before = new Map((prior?.items ?? []).map((i) => [itemKey(i), i]));
@@ -478,7 +488,7 @@ function readOptOuts(f: Factory, client: ClientConfig, facts: WorkspaceFacts, na
     for (const a of facts.audiences[entityType] ?? []) {
       const key = itemKey({ entityType, kind: "audience", id: a.id });
       const at = a.countedAt ?? "";
-      const old = conjuncts(a.filter).length > 0 && (typeof a.count !== "number" || (again ? Boolean(before.get(key)?.failed) && at < again.since : at < facts.collectedAt));
+      const old = conjuncts(a.filter).length > 0 && (typeof a.count !== "number" || (again ? Boolean(before.get(key)?.failed) && at < again.since : at < countsFrom));
       const read = audienceItem(a, entityType, names, old);
       // A field whose list couldn't be read keeps the name it had: it isn't gone, and has no other one.
       const had = before.get(key)?.uses ?? {};
@@ -541,11 +551,11 @@ const leavesOf = (f: Factory, client: ClientConfig, o: OptOuts, never: readonly 
   };
   return { people: of("people"), companies: of("companies") };
 };
-/** Every read that list takes, four at a time. */
+/** Every read that list takes, several at a time. */
 async function askedFor(f: Factory, client: ClientConfig, facts: WorkspaceFacts): Promise<Answers> {
   const names = fieldNames(f, client.id, facts);
   const calls = ENTITIES.flatMap((entity) => (facts.fields[entity] ?? []).filter((x) => !ownField(x, entity, names)).map((x) => readsOf(x, entity)));
-  const answers = calls.length ? await clayxReads(calls, human(f, client)) : [];
+  const answers = calls.length ? await lookOf(client).all(calls, human(f, client), `Reading ${count(calls.length, "field")}`) : [];
   return new Map(calls.map((args, i) => [args.join(" "), answers[i]!]));
 }
 
@@ -978,7 +988,7 @@ function pickExamples(f: Factory, client: ClientConfig, entries: AudienceMapEntr
     }
   }
   if (inProfile && fits && (facts.recordCounts.companies ?? 0) > inProfile.size) {
-    const r = clayx(["audiences", "records", "search-ids", "--entity-type", "companies", "--limit", "1000"], human(f, client));
+    const r = ask(f, client, ["audiences", "records", "search-ids", "--entity-type", "companies", "--limit", "1000"]);
     const others = (r.exitCode === 0 ? (r.json as { data?: number[] } | undefined)?.data : undefined) ?? [];
     take(others.find((id) => !inProfile.has(id) && !taken.has(id) && !left.some((l) => l.ids.has(id))), { side: "leave_out", entry: fits.key, why: "doesn't fit the profile" });
   }
@@ -1013,7 +1023,7 @@ interface Tables {
 function clientTables(f: Factory, client: ClientConfig): Omit<Tables, "columns"> {
   const unread: string[] = [];
   const listed = allPages<{ id?: string; name?: string }>((cursor) => {
-    const r = clayx(["tables", "list", "--limit", "100", ...cursor], human(f, client));
+    const r = ask(f, client, ["tables", "list", "--limit", "100", ...cursor]);
     if (r.exitCode !== 0) unread.push(`the client's Clay tables: ${errorText(r.stderr)}`);
     return r.exitCode === 0 ? r.json : undefined;
   });
@@ -1187,10 +1197,11 @@ function merged(f: Factory, client: ClientConfig, prior: AudienceMap | null, fre
 }
 
 /** What couldn't be read, and whether there is a new map at all. */
-async function collect(f: Factory, client: ClientConfig, inputs: AudienceMapInputs): Promise<{ unread: string[]; read: boolean }> {
+async function collect(f: Factory, client: ClientConfig, inputs: AudienceMapInputs, o: { again: boolean; tell?: Tell }): Promise<{ unread: string[]; read: boolean }> {
+  const look = lookAt(client, o.tell);
   let facts: WorkspaceFacts;
   try {
-    facts = await refreshWorkspace(f, client.id);
+    facts = await refreshWorkspace(f, client.id, look);
   } catch (e) {
     // Nothing is written: an older map stays as it was, and a client with none still has none.
     const why = errorText((e as Error).message);
@@ -1198,16 +1209,19 @@ async function collect(f: Factory, client: ClientConfig, inputs: AudienceMapInpu
   }
   let tables: Tables | undefined;
   let answers = NOTHING_READ;
-  if (facts.audiencesAvailable) [facts, answers] = [await countedNow(f, client, facts), await askedFor(f, client, facts)];
+  // A first map takes the counts gw read in the last day. One a person answered, or asked to read again, is counted now.
+  const countsFrom = o.again || loadAudienceMap(f, client.id) ? facts.collectedAt : new Date(Date.parse(facts.collectedAt) - 86_400_000).toISOString();
+  if (facts.audiencesAvailable) [facts, answers] = [await countedNow(f, client, facts, countsFrom), await askedFor(f, client, facts)];
   else {
     const listed = clientTables(f, client);
-    tables = { ...listed, columns: listed.tables.length ? await clayxReads(listed.tables.map(columnsOf), human(f, client)) : [] };
+    tables = { ...listed, columns: listed.tables.length ? await look.all(listed.tables.map(columnsOf), human(f, client), `Reading ${count(listed.tables.length, "table")}`) : [] };
   }
+  look.begin("Comparing who they hold");
   return settle(f, client.id, (prior) => {
     // What a person answered rests on these, so they are read whatever date Clay gives them.
-    const read = prior ? rereadAudiences(f, client, facts, idsIn(prior)) : { facts };
+    const read = prior ? rereadAudiences(f, client, facts, idsIn(prior), undefined, look) : { facts };
     const now = "facts" in read ? read.facts : facts;
-    const next = remade(f, client, prior, now, inputs, { tables, answers });
+    const next = remade(f, client, prior, now, inputs, { tables, answers, countsFrom });
     return { next, facts: now, out: { unread: next.unread, read: true } };
   });
 }
@@ -1216,20 +1230,20 @@ async function collect(f: Factory, client: ClientConfig, inputs: AudienceMapInpu
 const idsIn = (map: AudienceMap): Set<string> => new Set([...map.entries.flatMap((e) => [e.cut, ...partsOf(e), ...(e.ask?.options ?? []).map((o) => o.cut)]).flatMap((c) => (c?.source.kind === "audience" ? [c.source.id] : [])), ...map.entries.flatMap((e) => (e.dropped ?? []).map((d) => d.id)), ...(map.optOuts ? standing(map.optOuts).outs : []).map((x) => (x.item.kind === "field" ? itemKey(x.item) : x.item.id)), ...(map.choices?.audiences ?? []).map((a) => a.id)]);
 
 /** An unedited audience keeps its last count in the inventory, however old. Each is counted again: one that could stand for a role, and one that grew since a person said it isn't an opt-out. */
-async function countedNow(f: Factory, client: ClientConfig, facts: WorkspaceFacts): Promise<WorkspaceFacts> {
-  const old = ENTITIES.flatMap((t) => (facts.audiences[t] ?? []).filter((a) => typeof a.count === "number" && (a.countedAt ?? "") < facts.collectedAt && conjuncts(a.filter).length > 0).map((a) => ({ t, a })));
-  const answers = old.length ? await clayxReads(old.map(({ t, a }) => ["audiences", "records", "search-count", "--entity-type", t, "--audience-id", a.id]), human(f, client)) : [];
+async function countedNow(f: Factory, client: ClientConfig, facts: WorkspaceFacts, since: string): Promise<WorkspaceFacts> {
+  const old = ENTITIES.flatMap((t) => (facts.audiences[t] ?? []).filter((a) => typeof a.count === "number" && (a.countedAt ?? "") < since && conjuncts(a.filter).length > 0).map((a) => ({ t, a })));
+  const answers = old.length ? await lookOf(client).all(old.map(({ t, a }) => ["audiences", "records", "search-count", "--entity-type", t, "--audience-id", a.id]), human(f, client), `Counting ${audiencesSaid(old.length)}`) : [];
   const now = new Map(old.flatMap(({ a }, i) => (answers[i]!.exitCode === 0 && countIn(answers[i]!.json) !== null ? [[a.id, countIn(answers[i]!.json)!]] : [])));
   const at = nowIso();
   return { ...facts, audiences: Object.fromEntries(Object.entries(facts.audiences).map(([t, list]) => [t, list.map((a) => (now.has(a.id) ? { ...a, count: now.get(a.id)!, countedAt: at } : a))])) };
 }
 
 /** The map as it reads from these facts, with what a person already said kept. What `facts` and the proposal just read isn't read twice. */
-function remade(f: Factory, client: ClientConfig, prior: AudienceMap | null, facts: WorkspaceFacts, inputs: AudienceMapInputs, read: { tables?: Tables; answers?: Answers; said?: string }): AudienceMap {
+function remade(f: Factory, client: ClientConfig, prior: AudienceMap | null, facts: WorkspaceFacts, inputs: AudienceMapInputs, read: { tables?: Tables; answers?: Answers; countsFrom?: string; said?: string }): AudienceMap {
   const since = nowIso();
   const listed = (): Tables => {
     const found = clientTables(f, client);
-    return { ...found, columns: found.tables.map((t) => clayx(columnsOf(t), human(f, client))) };
+    return { ...found, columns: found.tables.map((t) => ask(f, client, columnsOf(t))) };
   };
   const unread: string[] = [];
   const keep = prior?.keep ?? [];
@@ -1244,7 +1258,7 @@ function remade(f: Factory, client: ClientConfig, prior: AudienceMap | null, fac
   });
   const other = [...agreed, ...asNow, ...[...finds.values()].flatMap((x) => x.cuts), ...(facts.audiencesAvailable ? activeRecipes(f, client, facts).active : [])].filter((x) => conjuncts(x.filter).length > 0);
   const names = fieldNames(f, client.id, facts);
-  const { optOuts, verdict } = facts.audiencesAvailable ? readOptOuts(f, client, facts, names, prior?.optOuts, read.answers ?? NOTHING_READ, unread, other, again) : { optOuts: undefined, verdict: { refused: prior?.optOuts?.refused, unknown: [] } };
+  const { optOuts, verdict } = facts.audiencesAvailable ? readOptOuts(f, client, facts, names, prior?.optOuts, read.answers ?? NOTHING_READ, unread, other, read.countsFrom ?? facts.collectedAt, again) : { optOuts: undefined, verdict: { refused: prior?.optOuts?.refused, unknown: [] } };
   const takes: Takes = {
     refused: verdict.refused,
     missing: (c) => {
@@ -1270,7 +1284,7 @@ function remade(f: Factory, client: ClientConfig, prior: AudienceMap | null, fac
 export async function recheckAudienceMap(f: Factory, clientId: string, inputs: AudienceMapInputs = INPUTS): Promise<AudienceMap | null> {
   const prior = loadAudienceMap(f, clientId);
   if (!prior) return null;
-  const { unread, read } = await collect(f, loadClient(f, clientId), inputs);
+  const { unread, read } = await collect(f, loadClient(f, clientId), inputs, { again: true });
   if (read) return loadAudienceMap(f, clientId);
   const at = nowIso();
   return settle(f, clientId, (now) => {
@@ -1560,7 +1574,16 @@ export function fieldValues(f: Factory, clientId: string, typed: string): { id: 
   const bad = (why: string) => new FactoryError(`--values: ${why}`);
   const x = exactly(typed, fields.map((y) => ({ ...y, id: fields.some((z) => z !== y && z.id === y.id) ? `${y.entityType}:${y.id}` : y.id, field: y.id })), bad);
   if (!x) throw bad(`${JSON.stringify(typed)} isn't a people or company field of ${clientId}. Use a field's name or id as gw client audience map ${clientId} shows it.`);
-  const read = valuesOf(clayx(valuesArgs(x.entityType, x.field), human(f, loadClient(f, clientId))));
+  const client = loadClient(f, clientId);
+  if (yesNo(x.dataType)) {
+    // Clay counts a "no" and a blank as one, so there are two rows and no third.
+    const every = ["audiences", "records", "search-count", "--entity-type", x.entityType];
+    const [yes, whole] = [yesArgs(x.entityType, x.field), every].map((args) => ask(f, client, args));
+    const [on, of] = [yes!, whole!].map((r) => (r.exitCode === 0 ? countIn(r.json) : null));
+    if (on === null || of === null) throw bad(`Clay couldn't count ${quoted(x.name)} (${errorText((yes!.exitCode ? yes! : whole!).stderr) || "it gave no count"}). Try again in a moment.`);
+    return { id: x.field, name: oneLine(x.name), entityType: x.entityType, values: [{ value: "yes", count: on! }, { value: "no, or not filled in", count: Math.max(0, of! - on!) }].map((v) => ({ ...v, looksLikeOptOut: false })), partly: false };
+  }
+  const read = valuesOf(ask(f, client, valuesArgs(x.entityType, x.field)));
   if (read.unlisted) throw bad(`${NEVER_LISTED}, like ${quoted(x.name)}. If it doesn't say who opted out, answer the map with never_contact="without ${x.name}"; if it does, save an audience in Clay for it.`);
   if (read.failed) throw bad(`Clay couldn't give the values of ${quoted(x.name)} (${read.failed}). Try again in a moment.`);
   return { id: x.field, name: oneLine(x.name), entityType: x.entityType, values: read.values.sort((a, b) => b.count - a.count).map((v) => ({ ...v, looksLikeOptOut: looks(v.value) })), partly: read.cut };
@@ -1664,7 +1687,7 @@ function settledNow({ f, client, names }: Asked, map: AudienceMap, answer: strin
   const reread = new Map<string, OptOutItem>();
   // A field that was too long to list: its values are read when a person names it.
   const whole = (i: OptOutItem): OptOutItem => {
-    const read = valuesOf(clayx(valuesArgs(i.entityType, i.id), human(f, client)));
+    const read = valuesOf(ask(f, client, valuesArgs(i.entityType, i.id)));
     if (read.failed) throw bad(`${quoted(i.name)} couldn't be read (${read.failed})`);
     const item = (kept: Partial<OptOutItem>) => fieldItem({ id: i.id, name: i.name, dataType: i.dataType ?? "unknown" }, i.entityType, { ...kept, count: read.values.reduce((k, v) => k + v.count, 0), ...(read.cut ? { partly: true } : {}) }, names.concept(i.entityType, i.id) === "do_not_contact");
     reread.set(itemKey(i), item(keptValues(read.values, true, i.dataType)));
@@ -1768,7 +1791,7 @@ function readAgain(f: Factory, client: ClientConfig, map: AudienceMap, correctio
   const ids = new Set([...idsIn(map), ...typed]);
   // What the page already showed as unread is no reason to refuse: no answer rests on it.
   const shownUnread = new Set((map.optOuts?.items ?? []).filter((i) => i.kind === "audience" && (i.failed || i.refused)).map((i) => i.id));
-  const read = rereadAudiences(f, client, was, ids, shownUnread);
+  const read = rereadAudiences(f, client, was, ids, shownUnread, lookOf(client));
   if ("unread" in read) throw stop(read.unread);
   const now = remade(f, client, map, read.facts, inputs, { said: said.map((x) => oneLine(x)).join("\n") });
   // Something that could be told when the map was shown and can't be now: a failed read, never a change in Clay.
@@ -1852,13 +1875,14 @@ const CODE = /^[0-9a-f]{12}$/;
  * first; when anything reads differently, or somebody else answered since, nothing is saved and the error says what changed.
  * Returns the plays waiting at Gate A that need planning again because of the yes (see `plansToRedo`).
  */
-function accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string, inputs: AudienceMapInputs, page?: SheetSection): string[] {
+function accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string, inputs: AudienceMapInputs, page?: SheetSection, tell?: Tell): string[] {
   outside("needs a person's yes");
   const { expect = page?.hash, ...said } = corrections;
   const made = page?.[MADE_FROM] as AudienceMap | undefined;
   if (expect === undefined) throw new FactoryError(`Not saved: say which map you read, with --expect <code>. gw client audience map ${clientId} shows the map and prints the whole command.`);
   if (!CODE.test(expect)) throw new FactoryError(`--expect wants the 12-character code gw client audience map ${clientId} prints with the map. Nothing was saved.`);
   const client = loadClient(f, clientId);
+  lookAt(client, tell).begin("Reading Clay again before anything is saved");
   const refused = settle<string | null>(f, clientId, (prior) => {
     if (!prior) throw new FactoryError(`${clientId} has no audience map to accept yet: run gw client audience map ${clientId} first`);
     // The page's own map: a file that changed under it is another map, whoever changed it.
@@ -1896,19 +1920,20 @@ const cutKey = (entries: AudienceMapEntry[], key: string): string | null => {
 const outside = (what: string) => {
   if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError(`The audience map ${what}, outside a play stage.`);
 };
-export function audienceMapPart(inputs: AudienceMapInputs = INPUTS): Omit<ClientPart, "accept"> & { accept: (...yes: Parameters<ClientPart["accept"]>) => string[] } {
+/** `again` counts every list now, whatever gw read before. `tell` hears how far a reading is. */
+export function audienceMapPart(inputs: AudienceMapInputs = INPUTS, o: { again?: boolean; tell?: Tell } = {}): Omit<ClientPart, "accept"> & { accept: (...yes: Parameters<ClientPart["accept"]>) => string[] } {
   return {
     id: "audiences",
     collect: async (f, client) => {
       outside("is read again by a person or before Research");
-      return (await collect(f, client, inputs)).unread;
+      return (await collect(f, client, inputs, { again: o.again ?? false, tell: o.tell })).unread;
     },
     section: (f, clientId) => {
       const map = loadAudienceMap(f, clientId);
       return map && { ...sectionOf(map), [MADE_FROM]: map };
     },
     expects: true,
-    accept: (f, clientId, corrections, by, shown) => accept(f, clientId, corrections, by, inputs, shown),
+    accept: (f, clientId, corrections, by, shown) => accept(f, clientId, corrections, by, inputs, shown, o.tell),
   };
 }
 

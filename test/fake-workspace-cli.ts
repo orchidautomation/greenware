@@ -1,5 +1,5 @@
 /** The program behind test/fake-workspace.ts: a read-only `clay` that answers from one JSON file. A write is an error. */
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { FakeWorkspace } from "./fake-workspace.ts";
 
 const [statePath, ...args] = process.argv.slice(2) as [string, ...string[]];
@@ -10,6 +10,15 @@ const ok = (v: unknown): never => (console.log(JSON.stringify(v)), process.exit(
 const fail = (exit: number, code: string, message: string): never => (console.error(JSON.stringify({ error: { code, message } })), process.exit(exit));
 if (state.fails?.some((x) => args.join(" ").includes(x))) fail(5, "rate_limited", "Clay is busy");
 for (const x of state.answers ?? []) if (args.join(" ").includes(x.to)) fail(x.exit, x.code, x.message);
+for (const x of state.waits ?? []) if (args.join(" ").includes(x.to)) Bun.sleepSync(x.ms);
+if (state.countsAtOnce !== undefined && args.includes("search-count")) {
+  const [dir, mine] = [`${statePath}.counting`, `${statePath}.counting/${process.pid}`];
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(mine, "");
+  process.on("exit", () => rmSync(mine, { force: true }));
+  Bun.sleepSync(120);
+  if (readdirSync(dir).length > state.countsAtOnce) fail(1, "internal_error", "Internal server error");
+}
 if (state.down) fail(4, "network_error", "Clay can't be reached");
 
 type Node = { type: string; combinationMode?: string; items?: Node[]; dataPath?: string[]; operator?: string; value?: unknown };
@@ -19,7 +28,8 @@ const test = (held: unknown, x: Node): boolean => {
   const v = held === undefined ? null : held;
   switch (x.operator) {
     case "True": return v === true;
-    case "False": return v === false;
+    // As live Clay: a stored "no" and a blank are one.
+    case "False": return v !== true;
     case "Equal": return v === x.value;
     case "ContainAny": return (x.value as string[]).some((w) => String(v ?? "").toLowerCase().includes(w.toLowerCase()));
     case "NotEqual": return x.value === null && state.notNull === "nobody" ? false : v !== x.value;

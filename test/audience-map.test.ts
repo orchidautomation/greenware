@@ -135,7 +135,7 @@ describe("proposing it from what exists", () => {
   test("what one filter says plainly is settled: no question; who opted out comes first, then the questions", () => {
     const { f } = messy();
     expect(facts(f).slice(0, 5).map((x) => [x.key, Boolean(x.ask), x.state])).toEqual([["never_contact", true, "proposed"], ["never_contact.people", false, "proposed"], ["never_contact.companies", false, "proposed"], ["never_contact.yes", false, "proposed"], ["customers", true, "proposed"]]);
-    expect(fact(f, "open_deals").says).toBe("Open deals: Greenware will leave out the 3 companies where a deal's \"Is Closed\" is false.");
+    expect(fact(f, "open_deals").says).toBe("Open deals: Greenware will leave out the 3 companies where a deal's \"Is Closed\" is no, or not filled in.");
     accept(f); // one yes covers both kinds, and never what isn't known
     expect(facts(f).filter((x) => x.state !== "confirmed" || x.ask).map((x) => x.key)).toEqual([]);
     expect(fact(f, "open_deals").says).toStartWith("Open deals: Greenware leaves out the 3 companies");

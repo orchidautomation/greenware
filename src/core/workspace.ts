@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { allPages, type ClayCallResult, clayx, clayxReads, notFound } from "../clay/clayx.ts";
+import { allPages, type ClayCallResult, notFound } from "../clay/clayx.ts";
+import { Reads } from "./client-reads.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
 import { filtersMissing, keepFacts, rawFacts } from "./kept-filter.ts";
@@ -237,13 +238,16 @@ interface ListedAudience {
   updatedAt?: string | null;
 }
 
+/** For a person who waits for them. */
+export const audiencesSaid = (k: number) => `${k.toLocaleString("en-US")} saved audience${k === 1 ? "" : "s"}`;
+
 function canReuseCached(prev: WorkspaceAudience | undefined, listedUpdatedAt: string | null): prev is WorkspaceAudience {
   if (!prev) return false;
   if (!listedUpdatedAt || prev.updatedAt !== listedUpdatedAt) return false;
   return prev.filter !== undefined && prev.count !== undefined && prev.countedAt !== undefined && !prev.countError;
 }
 
-export async function refreshWorkspace(f: Factory, clientId: string): Promise<WorkspaceFacts> {
+export async function refreshWorkspace(f: Factory, clientId: string, clay: Reads = new Reads()): Promise<WorkspaceFacts> {
   const client = loadClient(f, clientId);
   const o = { factory: f, client, stage: "human" as const, mode: f.config.clay };
   const counts = ["companies", "people", "deals"];
@@ -258,13 +262,14 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
     }
   }
 
-  const reads = await clayxReads(
+  const reads = await clay.all(
     [
       ...counts.map((t) => ["audiences", "records", "search-count", "--entity-type", t]),
       ...lists.map((t) => ["audiences", "list", "--entity-type", t]),
       ...fieldTypes.map((t) => ["audiences", "fields", "list", "--entity-type", t, "--include-system"]),
     ],
     o,
+    "Reading which audiences and fields there are",
   );
   if (reads.every((r) => r.exitCode !== 0)) {
     // The plan doesn't include Audiences: a fact about the workspace, not a failed read. Anything else
@@ -313,7 +318,7 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
   lists.forEach((t, i) => {
     // Clay pages audiences 50 at a time. A walk that can't finish leaves this type unknown, never cut short.
     const data = allPages<ListedAudience>((cursor) => {
-      const r = cursor.length ? clayx(["audiences", "list", "--entity-type", t, ...cursor], o) : reads[counts.length + i]!;
+      const r = cursor.length ? clay.one(["audiences", "list", "--entity-type", t, ...cursor], o) : reads[counts.length + i]!;
       return r.exitCode === 0 ? r.json : undefined;
     });
     if (!data) return;
@@ -352,12 +357,9 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
     entriesByEntity.set(t, list);
   });
 
-  // Fetch audience details (for changed/new entries) and live signals in one read batch.
-  const detailReads = await clayxReads(
-    [...toFetch.map((x) => ["audiences", "get", x.id]), ["signals", "list"]],
-    o,
-  );
-  const signalsRead = detailReads[toFetch.length];
+  // Its filter is only in the audience itself, so each is opened once, and again when it was edited.
+  const detailReads = await clay.all(toFetch.map((x) => ["audiences", "get", x.id]), o, `Reading ${audiencesSaid(toFetch.length)}`);
+  const [signalsRead] = await clay.all([["signals", "list"]], o, "Reading the signals");
 
   const toCount: Array<{ entityType: string; index: number; id: string }> = [];
   toFetch.forEach((item, i) => {
@@ -388,9 +390,10 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
   });
 
   if (toCount.length > 0) {
-    const countReads = await clayxReads(
+    const countReads = await clay.all(
       toCount.map((x) => ["audiences", "records", "search-count", "--entity-type", x.entityType, "--audience-id", x.id]),
       o,
+      `Counting ${audiencesSaid(toCount.length)}`,
     );
     toCount.forEach((item, i) => {
       const r = countReads[i]!;
@@ -456,9 +459,9 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
  * each audience in `ids`, of a new one and of an edited one, and the fields. Nothing is written, and one read that fails fails it all: a yes
  * rests on this. One after another, because what calls it can't wait on a promise.
  */
-export function rereadAudiences(f: Factory, client: ClientConfig, facts: WorkspaceFacts, ids: ReadonlySet<string>, unread: ReadonlySet<string> = new Set()): { facts: WorkspaceFacts } | { unread: string } {
+export function rereadAudiences(f: Factory, client: ClientConfig, facts: WorkspaceFacts, ids: ReadonlySet<string>, unread: ReadonlySet<string> = new Set(), clay: Reads = new Reads()): { facts: WorkspaceFacts } | { unread: string } {
   if (!facts.audiencesAvailable) return { facts };
-  const read = (args: string[]) => clayx(args, { factory: f, client, stage: "human", mode: f.config.clay });
+  const read = (args: string[]) => clay.one(args, { factory: f, client, stage: "human", mode: f.config.clay });
   const why = (r: ClayCallResult) => errorMessage(r.stderr, r.exitCode);
   const numberIn = (r: ClayCallResult) => {
     const n = (r.json as { count?: unknown } | undefined)?.count;

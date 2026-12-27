@@ -50,6 +50,13 @@ describe("a filter says what an audience is for", () => {
     ]) expect([JSON.stringify(filter), role(filter)]).toEqual([JSON.stringify(filter), null] as never);
   });
 
+  test("a yes/no field: its yes, or everybody else, whichever way it is asked, and never that a no is recorded", () => {
+    const typed: FieldNames = { ...names, type: (_e, id) => (id === "audf_dnc" ? "boolean" : null) };
+    const says = (operator: string, value?: unknown) => readFilter(and(person("audf_dnc", operator, value)), "people", typed);
+    for (const [op, value] of [["True"], ["NotEmpty"], ["Equal", true]] as const) expect(says(op, value)).toMatchObject({ says: '"Do Not Contact" is true', role: "never_contact" });
+    for (const [op, value] of [["False"], ["Empty"], ["NotEqual", true], ["Equal", false]] as const) expect(says(op, value)).toMatchObject({ says: '"Do Not Contact" is no, or not filled in', role: null });
+  });
+
   test("a smaller cut keeps its role and names what else it asks", () => {
     expect(readFilter(and(company("audf_cust", "True"), company("country", "Equal", "Canada")), "companies", names)).toMatchObject({ role: "customers", extras: ['country is "Canada"'] });
   });

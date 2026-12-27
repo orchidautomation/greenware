@@ -575,7 +575,7 @@ describe("on a client's Clay", () => {
   test("a map of over 20,000 records says once that a swap at the same count isn't noticed", async () => {
     const { f } = await read(withFields());
     const path = join(f.root, "clients/acme/audience-map.json");
-    const said = "Greenware compares how many are on a list, not who: when as many people leave it as join it, nothing says so. On a list of over 20,000 that also holds between your reading this and your yes (never contact).";
+    const said = "Greenware compares how many are on a list, not who: when as many people leave it as join it, nothing says so. Nor can it tell somebody whose date was set back from somebody who aged out. On a list of over 20,000 that also holds between your reading this and your yes (never contact).";
     expect(JSON.stringify(audiencesPart.section(f, "acme"))).not.toContain("over 20,000");
     const m = JSON.parse(readFileSync(path, "utf8"));
     m.entries.find((e: { key: string }) => e.key === "never_contact").cut.count = 20_001;

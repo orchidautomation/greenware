@@ -10,6 +10,7 @@ import type { AudienceMapExample } from "../core/schemas.ts";
 import { behindSays, playsWithoutOptOuts } from "../core/review.ts";
 import { loadStandards } from "../core/standards.ts";
 import { SPECS } from "./args.ts";
+import { progress } from "./progress.ts";
 import { bold, dim, green, nextCommand, termWidth, wrapHanging, yellow } from "./format.ts";
 
 export interface AudienceMapArgs {
@@ -72,7 +73,9 @@ function companies(examples: readonly AudienceMapExample[]): SheetFact[] {
 
 export async function audienceMapCommand(f: Factory, clientId: string, a: AudienceMapArgs, emit: (value: unknown) => void, inputs: AudienceMapInputs = INPUTS): Promise<number> {
   const client = loadClient(f, clientId);
-  const part = audienceMapPart(inputs);
+  // On stderr: a real workspace takes a while, and --json stays one value.
+  const reading = progress();
+  const part = audienceMapPart(inputs, { again: a.refresh, tell: reading.tell });
   const said = corrections(a.set);
   if (a.set.length && !a.accept) throw new UsageError("--set corrects the map as you accept it: add --accept");
   if (a.expect !== undefined && !a.accept) throw new UsageError("--expect names the map you say yes to: add --accept");
@@ -94,17 +97,26 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   let unread: string[] = [];
   if (a.accept) {
     const before = new Map(loadStandards(f, clientId).map((s) => [s.key, s.version]));
-    // On stderr: it takes a while on a real workspace, and --json stays one value.
-    if (!a.json && process.stderr.isTTY) console.error(dim("Reading Clay again before anything is saved…"));
     const was = loadAudienceMap(f, clientId)?.optOuts;
-    const redo = part.accept(f, clientId, { ...said, ...(a.expect === undefined ? {} : { expect: a.expect }) }, process.env.USER ?? "human");
+    let redo: string[];
+    try {
+      redo = part.accept(f, clientId, { ...said, ...(a.expect === undefined ? {} : { expect: a.expect }) }, process.env.USER ?? "human");
+    } finally {
+      reading.done();
+    }
     const changed = loadStandards(f, clientId).filter((s) => before.get(s.key) !== s.version).map((s) => s.key);
     const now = loadAudienceMap(f, clientId);
     const settled = settledSays(was, now?.optOuts, now?.entries ?? []);
     if (settled) notes.push(settled);
     if (changed.length) notes.push(`Added to the golden records of ${changed.join(", ")}: every later play is checked against them.`);
     if (redo.length) notes.push(`${redo.join(", ")} ${redo.length === 1 ? "waits" : "wait"} at Gate A with a plan written under older standards, so ${redo.length === 1 ? "it needs" : "they need"} planning again: ${redo.map((ref) => `gw reject ${ref} --gate A --to plan --comment "the client's standards changed"`).join(" && ")}`);
-  } else if (a.refresh || !loadAudienceMap(f, clientId)) unread = await part.collect(f, client);
+  } else if (a.refresh || !loadAudienceMap(f, clientId)) {
+    try {
+      unread = await part.collect(f, client);
+    } finally {
+      reading.done();
+    }
+  }
   const section = part.section(f, clientId);
   const map = loadAudienceMap(f, clientId);
   unread = unread.length ? unread : (map?.unread ?? []);

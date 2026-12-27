@@ -383,15 +383,25 @@ Shows the client's audience map: what each audience a play needs is for this cli
 
 | Flag | What it does |
 |---|---|
-| `--refresh` | reads Clay again. Your answers stay; anything that changed since is flagged |
+| `--refresh` | reads Clay again, every count included. Your answers stay; anything that changed since is flagged |
 | `--details` | adds the ids, the dates counted, where each entry came from, what was compared, and each company on its own line |
-| `--values <field>` | instead of the map, reads one people or company field from Clay and lists every value it holds, with how many have it. A value that looks like an opt-out is marked. Clay never gives the values of a list or related field. Name the field by its name or id as the map shows it. Used by itself, or with `--json` |
+| `--values <field>` | instead of the map, reads one people or company field from Clay and lists every value it holds, with how many have it. A yes/no field has two: `yes`, and `no, or not filled in`. A value that looks like an opt-out is marked. Clay never gives the values of a list or related field. Name the field by its name or id as the map shows it. Used by itself, or with `--json` |
 | `--accept` | confirms the map you read, taking the recommended answer to each question. It names the plays waiting at Gate A that need planning again |
 | `--expect <code>` | with `--accept`, and required: the 12-character code of the map you read. Every command this prints has it. Greenware reads Clay again first; if anything you were shown reads differently, an audience or a field appeared, the same number is other people (compared up to 20,000 records), or somebody else answered since, it saves nothing, says what changed and prints the new command |
 | `--set "<entry>=<answer>"` | with `--accept`, corrects one entry. Repeatable |
 | `--json` | prints `{client, id, title, facts:[{key, says, evidence, state, asOf, words?, ask?}], hash, setAside:[{id, name, entityType, count, kind, why, confirmed}], unread, stillSending, pastGateA, refusedFilter, onlyTodaysValues, savedAudienceGone}`. `stillSending` has the published plays that don't leave out everybody who opted out or that use a filter Clay refuses now, and `pastGateA` the approved ones that aren't published yet. `refusedFilter` names those of both whose filter Clay refuses now, and `onlyTodaysValues` the plays that leave everybody out today, but by the values a field had when they were planned. `savedAudienceGone` names, for each other group, the plays that left it out by a saved audience that is no longer in Clay. Only a fact with an `ask` is a question; `words` is a code for the filter and the records behind the line. With no map and Clay unreadable it exits 1 |
 
 `recent_wins` counts new business apart from renewals and expansions, from the client's own deal types: lookalikes built on renewals find the wrong companies. When an audience mixes them, the new business alone is the recommended choice. When the deals have no type field, the entry says so. `lost_deals` leaves out customers, since a company that lost one deal may have signed another, unless you said the client has none.
+
+Reading a large workspace takes minutes, so the command says on stderr, from the start, what it is doing and how far it is; `--json` stays one value on stdout:
+
+```txt
+Reading 54 saved audiences… 12 of 54
+```
+
+What an audience asks is only in the audience itself, so the first map opens each one once, and later readings open the ones that were edited and the ones your answers rest on. A first map also takes the counts Greenware read in the last day; `--refresh` counts again. At most two counts run at a time, because Clay fails several large ones at once, and a count that fails is shown as not counted, never as 0. Stop it whenever you like: a map is saved only when all of it was read.
+
+Clay counts a stored "no" and an empty yes/no field as one, so the map never says that a "no" is recorded: it says `is no, or not filled in`.
 
 `never_contact`, `customers`, `open_deals` and `contacted_recently` are who a play leaves out. Each is everyone on any of several lists and fields.
 
@@ -424,7 +434,7 @@ Greenware compares how many are on a list, not who. When as many people leave a 
 
 An answer in `--set` is one of these:
 
-- for `never_contact`: `yes` for what is shown as left out; `without <name>`; `also <name>`; `also <field> except <value>, <value>` when those values are fine, or `also <field> when <value>` when only those of today's values mean it (in a field with over 100 values, those alone count from then on); `only <name>`; or `none: <why nobody opted out>`. For a yes/no field, `except yes` leaves out whoever it says no of. Put a value with a comma or a `;` in double quotes. The printed `(lets 30 back in)` and `(leaves out 40 of 40 people)` can stay in
+- for `never_contact`: `yes` for what is shown as left out; `without <name>`; `also <name>`; `also <field> except <value>, <value>` when those values are fine, or `also <field> when <value>` when only those of today's values mean it (in a field with over 100 values, those alone count from then on); `only <name>`; or `none: <why nobody opted out>`. For a yes/no field, `except yes` leaves out whoever it says no of or who has nothing in it, because Clay counts those as one. Put a value with a comma or a `;` in double quotes. The printed `(lets 30 back in)` and `(leaves out 40 of 40 people)` can stay in
 - for `customers`, `open_deals` and `contacted_recently`: `yes` for everyone on any of the lists, `without <list>` to let one back in, `also <audience or field>` to add one, or `only <list>`
 - join several with `;`. A name that holds a `;`, or that two share, is shown with its id: use that. When people and companies share an id too, it is `people:<id>` or `companies:<id>`
 - for any other entry: one of the options it lists, or a saved audience
@@ -482,9 +492,10 @@ acme's audience map: 3 questions, 1 not known
 ! Fits the profile: not known. The client's ideal customer profile isn't set,
   and no saved audience filters on a fit score or tier.
 • Open deals: Greenware will leave out the 3 companies where a deal's "Is
-  Closed" is false.
+  Closed" is no, or not filled in.
 • Lost deals: Greenware will use the 4 companies where a deal's "Is Closed" is
-  true and its "Is Won" is false. Customers are left out: 1 of these today.
+  true and its "Is Won" is no, or not filled in. Customers are left out: 1 of
+  these today.
 …
 A yes also says that the other 21 lists and fields aren't opt-outs. In 2 fields
 you haven't seen every value; --values "<field>" lists them. Greenware found no

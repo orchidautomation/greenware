@@ -207,7 +207,7 @@ function read(n: Node, entity: string, names: FieldNames): Leaf {
   const is = (key: string) => concept === key || (concept === null && conceptAliases(key).some((a) => holds(name, a)));
   const said = POSITIVE.has(op) && (op === "True" || (values.length > 0 && !values.some((v) => NOT_NOW.test(v))));
   const mapped = concept !== null;
-  if (concept === "do_not_contact" || (concept === null && optOutField(names.name(owner, id) ?? id))) return picks(n) && !(op === "NotEmpty" && /^(?:boolean|checkbox)$/i.test(names.type?.(owner, id) ?? "")) ? { tags: ["never"], mapped } : NOTHING;
+  if (concept === "do_not_contact" || (concept === null && optOutField(names.name(owner, id) ?? id))) return picks(n) ? { tags: ["never"], mapped } : NOTHING;
   if (is("lifecycle_stage") || (concept === null && STAGE.test(name) && !plainCustomer(name))) return said && every(values, new RegExp(`\\b(?:${CUSTOMER})\\b`)) ? { tags: ["customer"], mapped } : NOTHING;
   if (concept === "customer" || (concept === null && plainCustomer(name))) {
     return said && (op === "True" || every(values, YES) || every(values, new RegExp(`\\b(?:${CUSTOMER})\\b`))) ? { tags: ["customer"], mapped } : NOTHING;
@@ -218,10 +218,17 @@ function read(n: Node, entity: string, names: FieldNames): Leaf {
   return NOTHING;
 }
 
+/** Live Clay counts a stored "no" and a blank as one, whichever way a yes/no field is asked, so nothing may claim that a "no" is recorded. */
+const NOT_YES = "is no, or not filled in";
+const YES_NO = /^(?:boolean|checkbox)$/i;
+/** What a condition on a yes/no field asks: its yes, or everybody else. Null for one that Clay's answer isn't known of. */
+const yesNoOf = (n: Node, op: string): string | null =>
+  op === "True" || op === "NotEmpty" || (op === "Equal" && n.value === true) || (op === "NotEqual" && n.value === null) ? "is true" : op === "False" || op === "Empty" || (op === "NotEqual" && n.value === true) || (op === "Equal" && (n.value === false || n.value === null)) ? NOT_YES : null;
+
 const OPS: Record<string, string> = {
   Equal: "is", NotEqual: "isn't", Contain: "contains", ContainAny: "contains any of", NotContain: "doesn't contain", StartsWith: "starts with", EndsWith: "ends with",
   Empty: "is empty", NotEmpty: "isn't empty", GreaterThan: "is over", LessThan: "is under", GreaterThanOrEqual: "is at least", LessThanOrEqual: "is at most",
-  True: "is true", False: "is false", Before: "is before", After: "is after", WithinLast: "is in the last", NotWithinLast: "isn't in the last", WithinNext: "is in the next", NotWithinNext: "isn't in the next",
+  True: "is true", False: NOT_YES, Before: "is before", After: "is after", WithinLast: "is in the last", NotWithinLast: "isn't in the last", WithinNext: "is in the next", NotWithinNext: "isn't in the next",
 };
 
 const DEAL = "a deal's ";
@@ -246,6 +253,8 @@ export function inWords(n: Node, entity: string, names: FieldNames): string {
   const name = named === null ? (id === "activity_timestamp" ? "date" : id) : `"${oneLine(named).replace(/["`]/g, "'")}"`;
   const said = Object.hasOwn(OPS, op) ? OPS[op] : null;
   if (!said || !id || (n.type !== undefined && n.type !== "BinOp")) return canonical(n);
+  const plain = YES_NO.test(names.type?.(owner, id) ?? "") ? yesNoOf(n, op) : null;
+  if (plain) return `${deal ? DEAL : ""}${name} ${plain}`;
   const window = n.timeUnit === undefined ? "" : ` ${String(n.timeUnit).replace(/s$/, "")}${Number(n.value) === 1 ? "" : "s"}`;
   const raw = n.values ?? n.value;
   if (raw === null && (op === "Equal" || op === "NotEqual")) return `${deal ? DEAL : ""}${name} ${op === "Equal" ? "is" : "isn't"} empty`;

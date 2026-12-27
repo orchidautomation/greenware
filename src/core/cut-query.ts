@@ -118,12 +118,18 @@ export function readCut(query: string): Cut | null {
     if (ends()) return { kind: "flag", path, on: true };
     let not = false;
     const wrap = (c: Condition): Condition => (not ? { kind: "not", of: c } : c);
-    if (is(i, "not") || is(i, "in")) {
+    // Clay takes `not_in (…)`, and refuses `not in (…)`, which is read all the same: what it means is plain.
+    if (is(i, "not") || is(i, "in") || is(i, "not_in")) {
       if (is(i, "not")) { not = true; i++; }
-      if (!is(i, "in")) return null;
+      if (is(i, "not_in")) not = true;
+      else if (!is(i, "in")) return null;
       i++;
       const values = list();
       return values && wrap({ kind: "in", path, values });
+    }
+    if (is(i, "is_null") || is(i, "is_not_null")) {
+      not = is(i++, "is_not_null");
+      return wrap({ kind: "null", path });
     }
     if (is(i, "is")) {
       i++;
@@ -178,7 +184,7 @@ export function readCut(query: string): Cut | null {
       }
       if (kind === ")") { deep--; whose.pop(); }
       // A name in quotes before a comparison (`"status" != …`) may be the field, or a text.
-      const quotedName = kind === "text" && (all[i + 1]?.kind === "op" || is(i + 1, "in") || is(i + 1, "not") || is(i + 1, "is"));
+      const quotedName = kind === "text" && (all[i + 1]?.kind === "op" || ["in", "not", "not_in", "is", "is_null", "is_not_null"].some((w) => is(i + 1, w)));
       if (kind === "word" || quotedName) paths.push(whose.at(-1) ? `${whose.at(-1)}.${text}` : text);
     }
     if (i === start) i++; // always moves on

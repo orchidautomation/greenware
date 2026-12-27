@@ -456,7 +456,7 @@ function describe(i: OptOutItem, gate = false): string {
     return `${i.failed ? "not counted" : sizeOf(i)}, ${holdsNobody(i) ? `can't be left out: ${holdsNobody(i)}` : `where ${i.says}`}${odd ? `; ${odd}` : ""}`;
   }
   if (i.failed) return i.fine?.length || i.only?.length ? "as it was agreed: what it says now couldn't be read" : "everyone it is filled in for: what it says couldn't be read";
-  if (yesNo(i.dataType)) return i.fine?.includes(true) ? "whoever it says no of" : `yes for ${sizeOf(i)}`;
+  if (yesNo(i.dataType)) return i.fine?.includes(true) ? "whoever it says no of, or who has nothing in it" : `yes for ${sizeOf(i)}`;
   if (i.plain === "empty" && i.guess === "rest") return "empty";
   const many = i.different ? `${n(i.different)}${i.partly ? " or more" : ""} different values${i.partly ? ", not all read" : ""}` : "";
   if (!i.values) return `${many ? `${many}, ` : ""}filled in for ${sizeOf(i)}`;
@@ -509,7 +509,7 @@ const repeats = (i: OptOutItem): boolean => {
   const said = new Set(spaced(says).split(" "));
   const words = spaced(i.name).split(" ");
   // A filter that asks who is not something, under a name that doesn't say so.
-  if (/ (?:isn't|doesn't|is false)\b/.test(says)) return false;
+  if (/ (?:isn't|doesn't|is no, or)\b/.test(says)) return false;
   if (/ is empty\b/.test(says) && !words.some((w) => TURNS[0]![0].test(w))) return false;
   return words.every((w) => TURNS.find(([word]) => word.test(w))?.[1].test(says) ?? (said.has(w) || JOINS.has(w)));
 };

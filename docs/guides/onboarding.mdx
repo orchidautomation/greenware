@@ -139,7 +139,7 @@ next: gw client refresh acme   # re-read audiences and counts
 A workspace collects saved audiences: tests, drafts, three versions of "customers". The audience map settles which one a play should use, once per client:
 
 ```bash
-gw client audience map acme            # propose it from Clay, or show it
+gw client audience map acme            # propose it from Clay (minutes on a large workspace; it says how far it is), or show it
 gw client audience map acme --accept --expect 3f9a1c02b7de   # confirm the map you read
 ```
 
