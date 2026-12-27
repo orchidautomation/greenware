@@ -19,7 +19,7 @@ import { gateBLines, gateBReport, gateSummary } from "../src/core/review.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory, callRecord } from "./helpers.ts";
+import { approveShown, callRecord, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 const realExec = ClayTwin.prototype.exec;
@@ -262,7 +262,7 @@ describe("the tested draft never holds go-live values (ORCHID-298)", () => {
     // The same plan again gets no further: the play stops at Build, and never reaches Verify or Gate B.
     const same = runner({ plan: async (ctx) => writeFileSync(join(ctx.dir, "golive.md"), GOLIVE.replace(LIVE_EDIT, "")) });
     expect(await advance(t.f, ref, { runner: same })).toMatchObject({ stage: "gate_a", status: "gate" });
-    decideGate(t.f, ref, { gate: "A", decision: "approved" });
+    approveShown(t.f, ref);
     const { stage, status } = await advance(t.f, ref, { runner: same });
     expect([stage, status]).toEqual(["build", "manual"]);
     expect(readEvents(t.f, ref).filter((e) => e.stage === "verify")).toEqual([]);

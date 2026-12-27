@@ -11,7 +11,7 @@ import { builtDraft, type Draft, refused, rowsIn } from "./draft-fixture.ts";
 
 setDefaultTimeout(60_000);
 const TYPED = '{"domain":"invented.example"}';
-const SHOWN = [undefined, "all", "least"] as const;
+const SHOWN = [undefined, "all", "least", "null"] as const;
 let d: Draft;
 let real: string;
 beforeEach(async () => {
