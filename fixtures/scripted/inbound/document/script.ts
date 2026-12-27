@@ -18,6 +18,8 @@ Enrichment runs at most once per request, and only when the company's record lac
 ## Runbook
 Watch runs with \`gw clay --client ${client} workflows runs list ${wf}\`. If Tasks stop, check the Salesforce connection first. To pause, unpublish the workflow in Clay.<still-live>
 
+Columns of \`deliverables/results.csv\`: \`case_id\`, \`email\`, \`domain\`, \`route\`, \`reason\`, \`owner_id\`, \`fit_note\`, \`task_status\`, \`task_id\`.
+
 ## How to change it
 A new play never replaces this workflow: it builds a second one and cannot edit this one, and Greenware has no unpublish command. Until a person unpublishes this workflow in Clay, both run on the same trigger. Steps: (1) start the change with \`gw idea ${client} "change ${wf} to …"\`; (2) at the new play's Gate B, unpublish this workflow in Clay, then approve (or approve with \`--ack-live ${wf}\` to keep both live on purpose); (3) check \`gw clay --client ${client} workflows get ${wf}\` shows \`publishedSnapshotId\` null.
 `);
