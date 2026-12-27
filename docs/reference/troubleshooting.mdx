@@ -2599,6 +2599,16 @@ A file that a gate or a later stage needs always goes into git, or the play woul
 
 It isn't exact. A name without an owner ID nearby isn't noticed, and neither is one that is escaped or encoded, such as `\u0040` for the `@`, `%40` in a link, or base64. Files that you or Greenware wrote aren't looked at: your idea, answers and test rows, `settings.py`, `setup.json`, `ops.md` and the approvals. When git had the file before, an ignore line doesn't take it out: it is still in the repository, on GitHub too if it was pushed. The message then ends with the `git … rm --cached` command that takes it out. **Copy the file first.** The command leaves it on disk, but once you commit that, the next pull deletes it from every computer that had it from git, and from this one too when the commit is merged. It also stays in the history. The command is never printed for a file that a gate or a later stage needs.
 
+### "build/graph.json names the client's reps, and Greenware couldn't keep it out of git"
+
+```txt
+build/graph.json names the client's reps, and Greenware couldn't keep it out of git, because it can't write plays/acme/p-01/.gitignore. Leave it out of what you commit. Greenware tries again whenever the play goes on or is shown
+```
+
+`build/graph.json` is Greenware's record of what was built, and the factory's `.gitignore` lets it in. When a step's name or description names a rep, Greenware lists it in the play folder's own `.gitignore`, and here it couldn't write that file: a folder or a read-only disk is in the way, say. The play goes on. Make the file writable and run `gw show <client>/<play>`: the message is gone once the file is on the list. Until then, `git add` would take it.
+
+`Greenware can't tell whether build/graph.json names the client's reps` means that it couldn't read the client's rep list. The reason follows. Put the list right, then run `gw show <client>/<play>`.
+
 ### "reps.json was edited by hand or isn't this factory's"
 
 Greenware signs the rep list and doesn't use one that was changed outside `gw`, or that another factory signed. Put back the file as Greenware last wrote it, from a backup or another machine.

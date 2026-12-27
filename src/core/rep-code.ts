@@ -16,10 +16,13 @@ import { marker } from "./private-data.ts";
 export const REP_STEPS = ["[GREENWARE] who gets this", "[GREENWARE] who to look up"] as const;
 
 /** Stands where the code was. It is a marker, so gw refuses to write it into Clay. */
-export const REP_CODE_LEFT_OUT = marker("code left out: it holds the client's rep list, and Greenware writes this step again from that list");
+export const REP_CODE_LEFT_OUT = marker("code left out, because it may name people");
 
 /** Says whether a text names someone on the client's rep list. */
 export type NamesRep = (text: string) => boolean;
+/** With a list nobody can read, any code may name someone on it. */
+export const ANYONE: NamesRep = () => true;
+export const NOBODY: NamesRep = () => false;
 
 const escaped = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const plain = (x: string) => x.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
@@ -34,7 +37,7 @@ export function repsOf(f: Factory, clientId: string): NamesRep {
   try {
     text = readFileSync(join(clientDir(f, clientId), "reps", "reps.json"), "utf8");
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "ENOENT" ? () => false : () => true;
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? NOBODY : ANYONE;
   }
   const tests: ((text: string) => boolean)[] = [];
   const add = (key: string, value: string) => {
@@ -57,7 +60,7 @@ export function repsOf(f: Factory, clientId: string): NamesRep {
   try {
     visit(JSON.parse(text));
   } catch {
-    return () => true;
+    return ANYONE;
   }
   return (x) => {
     const said = plain(x.replace(/\\u([0-9a-f]{4})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))));
@@ -88,12 +91,16 @@ function isRepStep(node: Record<string, unknown>, reps: NamesRep): boolean {
 
 /**
  * Versions of one node as Clay has it, without the code of a step that holds the rep list. When one of them is such a
- * step, all are: renamed or edited, the other still has the same people. The same objects when none is.
+ * step, all are: renamed or edited, the other still has the same people. The same objects when none is. A list nobody can
+ * read is a reason to leave out code, never the other texts of a step.
  */
 export function withoutRepCode<T extends readonly Record<string, unknown>[]>(versions: T, reps: NamesRep): T {
   if (!versions.some((x) => isRepStep(x, reps))) return versions;
+  // Only code, when nothing but that says so.
+  const known = reps === ANYONE ? NOBODY : reps;
+  const texts = versions.some((x) => isRepStep(x, known));
   const clean = (value: unknown, key?: string): unknown => {
-    if ((isCodeKey(key) && value !== null) || (typeof value === "string" && key !== "name" && key !== "description" && holdsReps(value, reps))) return REP_CODE_LEFT_OUT;
+    if ((isCodeKey(key) && value !== null) || (texts && typeof value === "string" && key !== "name" && key !== "description" && holdsReps(value, known))) return REP_CODE_LEFT_OUT;
     if (Array.isArray(value)) return value.map((v) => clean(v, key));
     return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clean(v, k)])) : value;
   };

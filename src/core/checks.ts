@@ -402,7 +402,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     }),
   );
   writeBuiltGraph(f, play, { workflowId: wf, snapshotId: latest.id }, freeze.graph);
-  keepGraphOut(f, play);
+  keepGraphOut(f, play, { written: true });
   // The signed state names the draft too, so a snapshot.json of another workflow or an earlier Build is told apart.
   savePlay(f, { ...loadPlay(f, play), builtDraft: { workflowId: wf, snapshotId: latest.id, takenAt } });
   const d = clay(f, play, "build", ["workflows", "diagram", wf]);

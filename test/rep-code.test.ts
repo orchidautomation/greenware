@@ -38,7 +38,7 @@ test("the record of what was built has the rep steps and their wiring, and says 
   expect(built.nodes[2]).toMatchObject({ config: { code: REP_CODE_LEFT_OUT } });
   expect(built.nodes[4]).toEqual(plain);
   expect(built.edges).toHaveLength(1);
-  expect(REP_CODE_LEFT_OUT).toContain("code left out: it holds the client's rep list, and Greenware writes this step again from that list");
+  expect(REP_CODE_LEFT_OUT).toContain("code left out, because it may name people");
   // Copied back into Clay by mistake, it is refused.
   expect(hiddenInWrite(["workflows", "nodes", "update", "--code", REP_CODE_LEFT_OUT], t.f.root)).toBe("--code");
 });
@@ -66,6 +66,12 @@ test("a rep step is known by its name, its first line, its REPS, or anyone on th
   // A list nobody can read could name anyone.
   list("{ cut short");
   expect(kept({ name: "Score", code: plain })).toBe(false);
+  // That is a reason to leave out code, not what else the step says; and no reason in a play that hands nothing to reps.
+  const score = { name: "Score", code: plain, prompt: "Score the company, or ask ops@acme.example", description: "scores" };
+  expect(withoutRepCode([score], repsOf(t.f, "acme"))[0]).toEqual({ ...score, code: REP_CODE_LEFT_OUT });
+  const ref = createPlay(t.f, "acme", "score the companies", { id: "p-01" });
+  writeBuiltGraph(t.f, ref, { workflowId: "wf_1", snapshotId: "snap_1" }, { nodes: [{ id: "wfn_1", ...score, prompt: "Score the company" }] });
+  expect(JSON.parse(readFileSync(join(playDir(t.f, ref), BUILT_GRAPH), "utf8"))).toEqual({ workflowId: "wf_1", snapshotId: "snap_1", triggers: [], nodes: [{ id: "wfn_1", ...score, prompt: "Score the company" }], edges: [] });
 });
 
 test("the steps are the ones core/reps.ts names, and none of its code is kept", () => {
