@@ -63,16 +63,36 @@ export function hideFilter<T>(filter: T, root: string | null = null): T {
   return visit(hideClay(filter), false) as T;
 }
 
-/** The same for a DSL count query: `email not in ("…", "…")`, `domain != "…"`. */
+/** Where a query says `not`, up to the next `and` or `or` of its own level: `not email in (…)`, `not (email in (…) or domain = "…")`. */
+function negatedIn(query: string): Array<[from: number, to: number]> {
+  const all = [...query.matchAll(/"[^"]*"|'[^']*'|[\w.]+|[()]/g)];
+  return all.flatMap((t, i): Array<[number, number]> => {
+    if (!/^not$/i.test(t[0])) return [];
+    let depth = 0;
+    const end = all.slice(i + 1).find(({ 0: x }) => {
+      if (x === "(") depth++;
+      return (x === ")" && --depth < 0) || (depth === 0 && /^(?:and|or)$/i.test(x));
+    });
+    return [[t.index, end?.index ?? query.length]];
+  });
+}
+
+/** The same for a DSL count query: `email not_in ("…", "…")`, `not (email in ("…"))`, `domain != "…"`. */
 export function hideQuery(query: string, root: string | null = null): string {
   const mark = (all: string, start: string, field: string, value: string, end = "") => {
     const items = [...value.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2] ?? "");
     const safe = hideValues(items, true, field, root);
     return safe === items ? all : `${start}"${(safe as string[])[0]}"${end}`;
   };
+  /** What a comparison lists where a `not` around it leaves those values out. */
+  const inside = (text: string, re: RegExp) => {
+    const spans = negatedIn(text);
+    return text.replace(re, (all: string, start: string, field: string, value: string, end: string, at: number) => (spans.some(([a, b]) => at >= a && at < b) ? mark(all, start, field, value, end) : all));
+  };
+  const negated = inside(inside(query, /(([\w.]{1,80})\s{1,8}(?:in|contains|like)\s{0,8}\()([^()]{1,200000})(\))/gi), /(([\w.]{1,80})\s{0,8}(?:=|\b(?:contains|i?like|starts_with|ends_with)\b)\s{0,8})("[^"]{0,2000}"|'[^']{0,2000}')()/gi);
   return hidePeople(
-    query
-      .replace(/(([\w.]{1,80})\s{1,8}not\s{1,8}(?:in|contains|like)\s{0,8}\()([^()]{1,200000})(\))/gi, (all, start: string, field: string, value: string, end: string) => mark(all, start, field, value, end))
+    negated
+      .replace(/(([\w.]{1,80})\s{1,8}(?:not_in|not\s{1,8}(?:in|contains|like))\s{0,8}\()([^()]{1,200000})(\))/gi, (all, start: string, field: string, value: string, end: string) => mark(all, start, field, value, end))
       .replace(/(([\w.]{1,80})\s{0,8}(?:!=|<>|\bnot\s{1,8}(?:contains|like)\b)\s{0,8})("[^"]{0,2000}"|'[^']{0,2000}')/gi, (all, start: string, field: string, value: string) => mark(all, start, field, value)),
   );
 }

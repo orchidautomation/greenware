@@ -5,7 +5,7 @@ import known from "../src/clay/commands.json" with { type: "json" };
 import { addResource, loadResources } from "../src/clay/resources.ts";
 import { acceptFindings, advance, PlayBusyError } from "../src/core/engine.ts";
 import { addClient, clientDir, loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
-import { decideGate, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { acquireLease, hostName, leasePath, readLease, withPlayLease } from "../src/core/lease.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -14,7 +14,7 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { applySetup, loadSetup } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { approveShown, callRecord, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, approveShown, callRecord, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 import { until } from "./run-helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.

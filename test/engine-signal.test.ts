@@ -15,7 +15,7 @@ import { argsHash, createApprovedSignals, ENGINE_SIGNAL_BY, engineSignalLines, r
 import { clientDir, loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
-import { approvalPath, decideGate, gateHash, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { approvalPath, gateHash, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
@@ -25,7 +25,7 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { loadSetup, personTodos, recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { callRecord, decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, callRecord, decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(30_000);
 
@@ -485,6 +485,30 @@ test("a sig_ id a person recorded survives an unchanged replan; a changed config
   expect(gateA(ref)).toContain("(CHANGED since its signal was made)");
   expect(() => approve(ref)).toThrow(`signals delete ${trigger}`);
   // Only theirs: the engine never made one beside it.
+  expect(sent("signals create")).toHaveLength(1);
+});
+
+test("a damaged setup.json never leads to a second signal: Gate A refuses, and without a copy the person names theirs first", async () => {
+  t = tempFactory({ gold: true });
+  const { ref, value } = await byHand("sig-cut");
+  replanned(ref);
+  const p = join(playDir(t.f, ref), "setup.json");
+  const whole = readFileSync(p, "utf8");
+  for (const left of ["{}", "null", JSON.stringify({ ...JSON.parse(whole), external: [] }), whole.slice(0, 300)]) {
+    writeFileSync(p, left);
+    expect(() => approve(ref)).toThrow(/nothing was approved, because acme\/sig-cut is damaged .*which signals acme\/sig-cut already has in Clay/);
+  }
+  expect(() => createApprovedSignals(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage: "build", status: "ready" }))).toThrow("isn't valid JSON");
+  expect(sent("signals create")).toHaveLength(1);
+  savePlay(t.f, { ...loadPlay(t.f, ref), stage: "gate_a", status: "gate" });
+
+  // The documented steps: the file out of the way, approve without running on, name the signal, then run.
+  rmSync(p);
+  approve(ref);
+  expect(external(ref)).toMatchObject({ status: "pending" });
+  recordPersonTodoDone(t.f, ref, "signal.news", { value, by: "dana" });
+  await build(ref);
+  expect(external(ref)).toMatchObject({ status: "done", value });
   expect(sent("signals create")).toHaveLength(1);
 });
 

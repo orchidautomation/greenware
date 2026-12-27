@@ -21,7 +21,7 @@ This workspace is a simulated Clay ("twin"), so some reads are unmodelled and ar
 |---|---|---|
 | `count from companies` | 3 | ids 101 Northwind, 102 Globex, 103 Initech |
 | `count from companies where audf_customer = true` | **0** | the answered customer cut is empty |
-| `count from companies where audf_customer = false` | 0 | so the flag is blank, not false |
+| `count from companies where audf_customer = false` | 3 | no, or not filled in, on all 3 |
 | `count from companies where opportunities.exists(is_won = true)` | 2 | ids 101, 102 (`search-ids`). The AST twin (`is_won` True) counts 2; its ids were not sampled |
 | `count from companies where opportunities.exists(is_won = true and close_date >= today() - interval 45 day)` | 2 | does not match saved `audseg_closedwon45d` |
 | `count from companies where audf_customer = true and opportunities.exists(is_won = true)` | 0 | |
@@ -45,7 +45,7 @@ This workspace is a simulated Clay ("twin"), so some reads are unmodelled and ar
 ## Decision field profiles
 | Field | Command | Distribution | Used for |
 |---|---|---|---|
-| `audf_customer` (boolean) | `fields list-values` (unmodelled); DSL counts | true 0, false 0, blank 3 (inferred) | D1 customer |
+| `audf_customer` (boolean) | `fields list-values` (unmodelled); DSL counts | true 0; false or blank 3 | D1 customer |
 | `is_won` | `list-values is_won` → `validation_error` (boolean); DSL counts | 2 companies have a won deal; 1 (id 101) has a closed, not-won deal | D1 proxy, D7 |
 | `is_closed` | DSL counts | 0 companies with `is_closed = false` | D4 open opportunity |
 | `stage` | `list-values stage --entity-type deals` | Closed Won 2, Rejected 1; no nulls, not truncated | context only; 2 companies have a won deal at Closed Won |
