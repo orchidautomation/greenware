@@ -3,6 +3,7 @@ import { terminalGone } from "../cli/terminal-gone.ts";
 import { Changes, seePlay } from "../core/changes.ts";
 import { headline, termWidth, truncate, wrap, wrapHanging } from "../cli/format.ts";
 import { cutShortLine, humanNext, statusCell } from "../cli/views.ts";
+import { playNow } from "../core/confirmed.ts";
 import { gateReplan } from "../core/gate-replan.ts";
 import { isHeld } from "../core/hold.ts";
 import { nextStep } from "../core/next.ts";
@@ -419,15 +420,16 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     const play = loadPlay(f, ref);
     shown = play;
     const open = openQuestions(loadQuestions(f, play)).length;
-    mail?.read(maestroMessage(f, play, open));
+    const said = playNow(f, play); // Gate B's opening line, whichever Greenware brought the play here
+    mail?.read(maestroMessage(f, said, open));
     const priced = creditEstimate(f, play);
     // A gate or a question is still what the play needs first; the wait matters once the next stage could start.
-    const own: Attention = driving && reloadWaits && play.status === "ready" ? { state: "blocked", message: reloadWaitsFor(reloadWaits.file) } : attentionFor(play, open, priced ? creditsShort(priced) : undefined);
+    const own: Attention = driving && reloadWaits && play.status === "ready" ? { state: "blocked", message: reloadWaitsFor(reloadWaits.file) } : attentionFor(said, open, priced ? creditsShort(priced) : undefined);
     // Claude Code's sign-in and trust screens look idle to Herdr, and the maestro can't say anything before them.
     const att: Attention = mail?.held && mail.needsPerson && own.state !== "blocked" ? { state: "blocked", message: mail.held } : own;
-    chrome?.tick(play, att, creditsToken(priced?.total, priced?.atLeast), n);
+    chrome?.tick(said, att, creditsToken(priced?.total, priced?.atLeast), n);
     const waits = [reloadWaits?.why, mail?.held].flatMap((why) => (why ? wrap(why, termWidth()) : []));
-    const screen = [renderPlay(f, play, { driving, ...(waits.length ? { height: (process.stdout.rows || 40) - waits.length - 1 } : {}) }), ...(waits.length ? ["", ...waits.map((l) => `${C.yellow}${l}${C.reset}`)] : [])].join("\n");
+    const screen = [renderPlay(f, said, { driving, ...(waits.length ? { height: (process.stdout.rows || 40) - waits.length - 1 } : {}) }), ...(waits.length ? ["", ...waits.map((l) => `${C.yellow}${l}${C.reset}`)] : [])].join("\n");
     if (screen !== last) {
       (o.render ?? ((s) => process.stdout.write(`\x1b[H\x1b[2J${s}\n`)))(screen);
       last = screen;

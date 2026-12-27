@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
+import { confirmedLines } from "../src/core/confirmed.ts";
 import { advance } from "../src/core/engine.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -58,7 +59,15 @@ async function atGateB(external: object[], id = "p"): Promise<PlayRef> {
   return ref;
 }
 const approveB = (ref: PlayRef, ackTodos?: string[]) => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true, ackTodos });
-const shown = (ref: PlayRef) => gateReviewLines(t.f, loadPlay(t.f, ref), "B").map((l) => l.text);
+/** What Gate B shows under its opening, which says what was confirmed on real records (ORCHID-782). */
+const shown = (ref: PlayRef) => {
+  const play = loadPlay(t.f, ref);
+  const lines = gateReviewLines(t.f, play, "B").map((l) => l.text);
+  const opening = confirmedLines(t.f, play);
+  expect(opening[0]).toContain("confirmed on real records");
+  expect(lines.slice(0, opening.length)).toEqual(opening);
+  return lines.slice(opening.length);
+};
 const file = (ref: PlayRef, name: string) => readFileSync(join(playDir(t.f, ref), name), "utf8");
 
 const slack = { key: "slack.connect", what: "Connect Slack in Clay", neededBy: "launch" };
@@ -82,7 +91,8 @@ test("Gate B leads with every open to-do, each with what fails without it and it
   expect(loadPlay(t.f, ref).statusMessage).toContain("or approve with --ack-todo slack.channel --ack-todo slack.connect --ack-todo champion.list --ack-todo salesforce.org to publish anyway");
   // The next step leads with them, and publishing without them is a separate command the person chooses.
   const next = nextStep(t.f, loadPlay(t.f, ref));
-  expect(next.reason).toStartWith("first tell the user what still needs them, because nothing publishes without them: slack.channel (Create the #ae-lookalikes Slack channel; until then, the plan doesn't say what depends on it): gw todo done acme/p slack.channel");
+  expect(next.reason).toStartWith("tell the user this before anything else, word for word: ");
+  expect(next.reason).toContain("Then tell the user what still needs them, because nothing publishes without them: slack.channel (Create the #ae-lookalikes Slack channel; until then, the plan doesn't say what depends on it): gw todo done acme/p slack.channel");
   expect(next.command).not.toContain("--ack-todo");
   expect(next.alternatives![0]!.command).toEndWith("--ack-todo slack.channel --ack-todo slack.connect --ack-todo champion.list --ack-todo salesforce.org");
   // Refused once, naming all four; nothing is recorded.
