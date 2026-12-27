@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { clayx } from "../clay/clayx.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
+import { sameAudience } from "./overlap.ts";
 import { type PlayRef, playDir } from "./play.ts";
 import { snapshotOf } from "./snapshot.ts";
 
@@ -14,8 +15,8 @@ import { snapshotOf } from "./snapshot.ts";
 export interface LiveSibling {
   id: string;
   name: string;
-  /** Why it looks like this play's workflow: the same name, or the same trigger source. */
-  reasons: Array<"name" | "trigger">;
+  /** Why it looks like this play's workflow: the same name, the same trigger source, or built by a play that starts from the same audience. */
+  reasons: Array<"name" | "trigger" | "audience">;
 }
 
 interface Listed {
@@ -49,7 +50,8 @@ function triggerSources(triggers: unknown[]): string[] {
 }
 
 /**
- * The client's published workflows, other than `workflowId`, that share its name or its trigger source.
+ * The client's published workflows, other than `workflowId`, that share its name, its trigger source or
+ * the audience its play starts from.
  * Reads only. A read that fails throws: an unchecked Gate B must not read as "nothing else is live".
  */
 export function liveSiblings(f: Factory, ref: PlayRef, workflowId: string, otherwise = "Nothing was approved; fix it and try again."): LiveSibling[] {
@@ -76,10 +78,12 @@ export function liveSiblings(f: Factory, ref: PlayRef, workflowId: string, other
   const triggersOf = (id: string) => (read(["workflows", "triggers", "list", "--workflow-id", id]) as { data?: unknown[] } | undefined)?.data ?? [];
   const mine = (read(["workflows", "get", workflowId]) as { name?: string } | undefined)?.name;
   const mySources = new Set(triggerSources(triggersOf(workflowId)));
+  const audience = sameAudience(f, ref);
   return others.flatMap((w) => {
     const reasons: LiveSibling["reasons"] = [];
     if (nameKey(w.name) && nameKey(w.name) === nameKey(mine)) reasons.push("name");
     if (mySources.size && triggerSources(triggersOf(w.id)).some((k) => mySources.has(k))) reasons.push("trigger");
+    if (audience.has(w.id)) reasons.push("audience");
     return reasons.length ? [{ id: w.id, name: w.name ?? w.id, reasons }] : [];
   });
 }

@@ -55,7 +55,7 @@ import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, d
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
 import { overlapNote, publishInTurn } from "./overlap.ts";
-import { answered as clarifyAnswered, pickUp, voidApproval } from "./pick-up.ts";
+import { answered as clarifyAnswered, endUnapplied, pickUp, voidApproval } from "./pick-up.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval, replanByItself } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
@@ -1828,6 +1828,8 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
 
 /** What stopping leaves behind. The caller holds the play's lease. */
 function recordStop(f: Factory, play: PlayState, by: string, comment: string): PlayState {
+  // First, so a stop that is itself cut short leaves no approval to go on with.
+  play = endUnapplied(f, play, `${by} stopped the play: ${comment}`);
   // The person's reason reaches the stage that runs after `gw retry`: statusMessage is replaced by the next attempt,
   // so a stop comment kept only in events.jsonl would never reach its agent.
   let at = Date.now();

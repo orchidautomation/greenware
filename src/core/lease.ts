@@ -309,7 +309,14 @@ export function heldLease(f: Factory, ref: PlayRef): Lease | null {
   return l && l.held() ? l : null;
 }
 
+/** Refresh what this process holds, where a heartbeat is due: called before each Clay call, since a timer can't run while a stage works synchronously. */
+export function refreshHeld(now = Date.now()): void {
+  for (const l of [...HELD.values()]) if (now - Date.parse(l.info.heartbeatAt) >= HEARTBEAT_MS) l.heartbeat();
+}
+
 export interface AcquireOptions {
+  /** Never take over a lease of another machine, however old its heartbeat: this one can't see whether that process still works. */
+  keepForeign?: boolean;
   /** Called once if a heartbeat finds another process has taken the lease. */
   onLost?: (reason: string) => void;
   heartbeatMs?: number;
@@ -328,7 +335,8 @@ export function acquireLease(f: Factory, ref: PlayRef, runId: string, opts: Acqu
   const body = `${JSON.stringify(info)}\n`;
   if (createExclusive(path, body)) return makeLease(ref, path, info, opts);
   const cur = readLeaseFile(path);
-  if (cur && !leaseExpiry(cur)) return { busy: cur };
+  const free = (l: LeaseInfo) => leaseExpiry(l) !== null && !(opts.keepForeign && l.host !== hostName());
+  if (cur && !free(cur)) return { busy: cur };
 
   // Reclaim a dead lease under a short mutex, so two reclaimers can't both win.
   const mutex = `${path}.reclaim`;
@@ -345,7 +353,7 @@ export function acquireLease(f: Factory, ref: PlayRef, runId: string, opts: Acqu
   }
   try {
     const again = readLeaseFile(path);
-    if (again && !leaseExpiry(again)) return { busy: again };
+    if (again && !free(again)) return { busy: again };
     rmSync(path, { force: true });
     if (!createExclusive(path, body)) return { busy: readLeaseFile(path) ?? info };
     return makeLease(ref, path, info, opts);

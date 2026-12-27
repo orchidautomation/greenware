@@ -9,14 +9,16 @@
 import { ClayUnavailableError } from "../clay/clayx.ts";
 import { writeSignedRecord } from "./artifacts.ts";
 import { type Factory, FactoryError } from "./factory.ts";
-import { approvalPath, decideGate, loadApproval } from "./gates.ts";
+import { nowIso } from "./fsutil.ts";
+import { approvalPath, decideGate, loadApproval, tellDecision } from "./gates.ts";
 import { inspectRun, type RunInspection } from "./lease.ts";
 import type { Next } from "./next.ts";
 import { pipelineFor, stageDef } from "./pipeline.ts";
-import { loadPlay, type PlayRef, readEvents, refString, setStatus } from "./play.ts";
+import { appendEvent, loadPlay, type PlayRef, readEvents, refString, setStatus } from "./play.ts";
 import { loadQuestions, openQuestions, syncQuestionsMd } from "./questions.ts";
 import { quoteArg } from "./reasons.ts";
 import { Approval, type PlayState } from "./schemas.ts";
+import { shownBack } from "./secrets.ts";
 import { pendingBuildTodos } from "./setup.ts";
 
 /** Who a record says decided when it was gw itself: its own words are never suggested to the person as theirs. */
@@ -33,6 +35,11 @@ export function answered(f: Factory, play: PlayState): boolean {
 
 /** Up to v0.20.1 an approval or a rejection saved the next stage first and its status after: killed in between, the play says it waits at a gate where there is none. */
 const halfMoved = (play: PlayState): boolean => play.status === "gate" && !stageDef(play.stage, play.deliverable).gate;
+
+/** The newest decision at a gate the play is past, or on its way back from: the one a half-saved move belongs to. */
+function lastDecision(f: Factory, play: PlayState): Approval | null {
+  return (["A", "B"] as const).flatMap((g) => loadApproval(f, play, g) ?? []).sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
+}
 
 /** The signed decision given at the gate the play still waits at, or null. One from an earlier visit is older than the last stage that ran. */
 function decidedHere(f: Factory, play: PlayState): Approval | null {
@@ -56,13 +63,33 @@ export function goesOn(f: Factory, play: PlayState): boolean {
   return halfMoved(play) || unapplied(f, play) !== null;
 }
 
-/** The approval no longer counts, and who gave it and why stays on record. */
+/** The approval no longer counts. Who gave it, their words and their reasons stay on the record, and in the play's history. */
 export function voidApproval(f: Factory, ref: PlayRef, gate: "A" | "B", why: string): void {
   const a = loadApproval(f, ref, gate);
-  if (!a) return;
-  const voided = Approval.parse({ ...a, mac: undefined, decision: "rejected", by: GW, comment: `${a.by}'s approval didn't apply: ${why}` });
+  if (a?.decision !== "approved") return;
+  tellDecision(f, ref, a);
+  appendEvent(f, ref, "note", { approvalVoided: { gate, by: a.by, at: a.at, comment: a.comment, why } }, gate === "A" ? "gate_a" : "gate_b");
+  const voided = Approval.parse({ ...a, mac: undefined, decision: "rejected", voided: { at: nowIso(), why } });
   writeSignedRecord(f, approvalPath(f, ref, gate), "approval", voided as unknown as Record<string, unknown>);
 }
+
+/**
+ * A person stops the play: an approval that was recorded and not applied ends with it, before anything else of the
+ * stop is written. Returns the play to stop, back at the gate where v0.20.1 had half moved it on.
+ */
+export function endUnapplied(f: Factory, play: PlayState, why: string): PlayState {
+  const half = halfMoved(play) ? lastDecision(f, play) : null;
+  const a = half?.decision === "approved" ? half : unapplied(f, { ...play, autoApprove: undefined });
+  if (!a) return play;
+  voidApproval(f, play, a.gate, why);
+  return half ? { ...play, stage: a.gate === "A" ? "gate_a" : "gate_b" } : play;
+}
+
+/** The person's words with an approval that didn't apply, so they aren't lost with it. */
+const wordsOf = (a: Approval): string => {
+  const said = [a.comment, a.waiveGold, a.acceptUnverified, a.acceptFailed].flatMap((x) => (x?.trim() ? [`"${shownBack(x, 200)}"`] : []));
+  return said.length ? ` · what you said with it: ${said.join(", ")}` : "";
+};
 
 const UNAVAILABLE = "Clay was unavailable while applying your approval";
 /** Whether a driver that runs by itself should try: not over and over while Clay is away. `gw run` tries again. */
@@ -75,7 +102,15 @@ export function pickUp(f: Factory, play: PlayState): PlayState {
     return setStatus(f, play, "ready", "All questions answered");
   }
   // Every stage after a gate checks that gate's approval itself, so this only lets it be asked.
-  if (halfMoved(play)) return setStatus(f, play, "ready", "Interrupted: an earlier gw stopped while it moved the play; gw run resumes");
+  if (halfMoved(play)) {
+    // A rejection at Gate B with no build loop left stops the play for a person. v0.20.1 saved the count and not the stop.
+    const last = lastDecision(f, play);
+    const max = f.config.maxBuildLoops;
+    if (last?.gate === "B" && last.decision === "rejected" && play.buildLoops >= max) {
+      return setStatus(f, play, "manual", `Rejected at Gate B: back to ${stageDef(play.stage, play.deliverable).title} with feedback · no build loop left (${play.buildLoops} of ${max} used); gw retry ${refString(play)} --from ${play.stage} for a fresh loop budget`);
+    }
+    return setStatus(f, play, "ready", "Interrupted: an earlier gw stopped while it moved the play; gw run resumes");
+  }
   const a = unapplied(f, play);
   if (!a) return play;
   const pending = play.deliverable === "workflow" && a.gate === "A" ? pendingBuildTodos(f, play).map((x) => x.key) : null;
@@ -104,10 +139,9 @@ export function pickUp(f: Factory, play: PlayState): PlayState {
     const was = (now.statusMessage ?? `Gate ${a.gate}`).split(` · ${UNAVAILABLE}`)[0]!;
     if (e instanceof ClayUnavailableError) return setStatus(f, now, "gate", `${was} · ${UNAVAILABLE} (${e.message}); it still stands, and gw run ${refString(play)} tries again`);
     if (!(e instanceof FactoryError)) throw e;
-    // The play first: killed before the approval is voided, it is only checked, and refused, once more.
-    const back = setStatus(f, now, "gate", `Greenware was stopped before it applied your approval, and it no longer applies: ${e.message.split("\n")[0]} · ${was}`);
+    // The approval first: once refused, it is never tried again, whatever is put back.
     voidApproval(f, play, a.gate, e.message);
-    return back;
+    return setStatus(f, now, "gate", `Greenware was stopped before it applied your approval, and it no longer applies: ${e.message.split("\n")[0]}${wordsOf(a)} · ${was}`);
   }
   return loadPlay(f, play);
 }
@@ -130,18 +164,18 @@ export function pickUpStep(f: Factory, play: PlayState, inspected?: RunInspectio
   });
   const words = (a: Approval) => quoteArg((a.comment ?? "").trim());
   const here = decidedHere(f, play);
-  if (here?.decision === "rejected" && here.by !== GW && !REOPENED.test(here.comment ?? "") && run().state !== "live") {
-    const said = readEvents(f, play).filter((e) => e.type === "gate.decided" && e.data.gate === here.gate && e.ts >= here.at).at(-1)?.data as { to?: string; rows?: string[] } | undefined;
-    const step = again("reject", here.gate, `${said?.to ? ` --to ${said.to}` : ""}${said?.rows?.length ? ` --rows ${said.rows.join(",")}` : ""} --comment ${words(here)}`);
-    return said ? step : { ...step, reason: `${step.reason}. Add --to if it named a stage` };
+  if (here?.decision === "rejected" && !here.voided && here.by !== GW && !REOPENED.test(here.comment ?? "") && run().state !== "live") {
+    const { to, rows, approve, asIs } = here.sentBack ?? {};
+    const step = again("reject", here.gate, `${to ? ` --to ${to}` : ""}${rows ? ` --rows ${rows.join(",")}` : ""} --comment ${words(here)}${approve ? " --approve" : ""}${asIs ? " --as-is" : ""}`);
+    return here.sentBack ? step : { ...step, reason: `${step.reason}. An earlier gw kept only the comment: add --to, --rows or --approve if you gave them` };
   }
   if (["blocked", "manual", "stopped"].includes(play.status)) {
     const order = pipelineFor(play.deliverable);
     const at = order.findIndex((s) => s.id === play.stage);
     for (const s of order.slice(0, Math.max(at, 0)).reverse()) {
       const a = s.gate ? loadApproval(f, play, s.gate) : null;
-      const said = a && a.decision === "rejected" && a.by !== GW ? REOPENED.exec(a.comment ?? "")?.[1] : undefined;
-      if (said) return again("reopen", s.gate!, ` --comment ${quoteArg(said)}`);
+      const said = a && a.decision === "rejected" && !a.voided && a.by !== GW ? REOPENED.exec(a.comment ?? "")?.[1] : undefined;
+      if (said) return again("reopen", s.gate!, ` --comment ${quoteArg(said)}${a!.sentBack?.approve ? " --approve" : ""}${a!.sentBack?.asIs ? " --as-is" : ""}`);
     }
   }
   return null;

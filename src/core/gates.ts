@@ -35,6 +35,7 @@ import { checkSearchSize } from "./searches.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
+import { shownAtGate, shownChanged } from "./shown.ts";
 import { CUT_COUNTS, type CutCount, cutLine, emptyCuts, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
 import { planSuppressionHashes, suppressionListDrift } from "./suppression.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -1726,6 +1727,12 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
 
 const reportRulings = (rulings: AnswerRuling[], say: ((line: string) => void) | undefined) => rulings.forEach((r) => r.message.split("\n").forEach((line) => say?.(line)));
 
+/** Puts a signed decision in the play's history, once: gw may have been stopped between recording it and saying so. */
+export function tellDecision(f: Factory, ref: PlayRef, a: Approval, said: { asIs?: boolean; to?: string; rows?: string[] } = {}): void {
+  if (readEvents(f, ref).some((e) => e.type === "gate.decided" && e.ts >= a.at && e.data.gate === a.gate && e.data.decision === a.decision)) return;
+  appendEvent(f, ref, "gate.decided", { gate: a.gate, decision: a.decision, comment: a.comment, ...said, waiveGold: a.waiveGold, holdoutsDecision: a.holdoutsDecision, acceptUnverified: a.acceptUnverified, acceptFailed: a.acceptFailed, acknowledgedLive: a.acknowledgedLive?.map((x) => x.id), acknowledgedNoStandards: a.acknowledgedNoStandards, acknowledgedTodos: a.acknowledgedTodos }, a.gate === "A" ? "gate_a" : "gate_b");
+}
+
 function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const state = loadPlay(f, ref);
   rejectPlaceholder(d.comment, "--comment");
@@ -1835,6 +1842,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const read = d.decision === "approved" ? readApproval(f, state, d.gate, d.comment, d.byRuling ? { asIs: true } : flags) : null;
   const live = read?.live;
   const pending = live?.pending ?? (d.gate === "A" ? pendingRulings(f, ref) : { needsRuling: null, blocked: [] });
+  // Before anything below reaches Clay: a yes is finished only on what it was given on.
+  const changed = d.recorded ? shownChanged(d.recorded.shown, shownAtGate(f, state, d.gate)) : null;
+  if (changed) throw new FactoryError(`Gate ${d.gate}: ${changed}.`);
   const rulings = d.byRuling ? [] : read?.rulings ?? [];
   // What Build does about each decision, for the person to check: read now, before the decision moves the play.
   const decided = d.byRuling || !read ? [] : ruledOn(read);
@@ -1960,6 +1970,14 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       );
     }
   }
+  /** Taken last, once setup has changed what the gate lists. Not worth refusing an approval for: without it, one cut short is asked again. */
+  const shownNow = () => {
+    try {
+      return shownAtGate(f, state, d.gate);
+    } catch {
+      return undefined;
+    }
+  };
   const recorded = () => Approval.parse({
     gate: d.gate,
     decision: d.decision,
@@ -1977,6 +1995,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     acknowledgedNoStandards: d.ackNoStandards ? true : undefined,
     tableConsent,
     acknowledgedTodos: acknowledgedTodos?.length ? acknowledgedTodos : undefined,
+    ...(d.decision === "approved" ? { shown: d.recorded ? d.recorded.shown : shownNow() } : { sentBack: { to: d.to, rows: rows.length ? rows : undefined, approve: d.approveReplan || undefined, asIs: d.asIs === true || undefined } }),
   });
   let approval: Approval;
   try {
@@ -1987,8 +2006,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const stuck = undoAudienceUpdates?.();
     throw stuck ? new FactoryError(`${e instanceof Error ? e.message : String(e)} ${stuck}`) : e;
   }
-  const told = d.recorded && readEvents(f, ref).some((e) => e.type === "gate.decided" && e.ts >= d.recorded!.at && e.data.gate === d.gate && e.data.decision === d.decision);
-  if (!told) appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, asIs: (Array.isArray(d.asIs) ? d.asIs.length > 0 : d.asIs) || undefined, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), acknowledgedNoStandards: approval.acknowledgedNoStandards, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
+  tellDecision(f, ref, approval, { asIs: (Array.isArray(d.asIs) ? d.asIs.length > 0 : d.asIs) || undefined, to: d.to, rows: rows.length ? rows : undefined });
   // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
   // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.
   // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.
@@ -2282,6 +2300,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
     comment: `Reopened from ${state.stage}: ${d.comment.trim()}`,
     waiveGold: priorGateAApproval?.waiveGold,
     artifactHash: gateHash(f, ref, d.gate, true),
+    sentBack: { approve: d.approve || undefined, asIs: d.asIs || undefined },
   });
   writeSignedRecord(f, approvalPath(f, ref, d.gate), "approval", voided as unknown as Record<string, unknown>);
   writeAtomic(join(playDir(f, ref), "feedback", `gate-${d.gate}-reopened-${Date.now()}.md`), `# Gate ${d.gate} reopened from ${state.stage}\n\n${d.comment.trim()}\n${plannersText(undefined, "", standing?.came)}`);

@@ -2,17 +2,17 @@
  * Two plays of one client must not reach the same people by accident (ORCHID-766). Three things keep them apart:
  * - `publishInTurn` + `liveBesides`: a client's workflows publish one at a time, and each looks again at what is live
  *   right before it does. Gate B's own check is only as new as the approval.
- * - `overlapNote` + `overlapLines`: both gates list the client's other unfinished plays, with what each has in common
- *   with this one, and the number of records in both audiences where Clay can count it (a free read).
+ * - `overlapNote` + `overlapLines`: both gates list the client's other plays that are unfinished or live, with what each has
+ *   in common with this one, and the number of records in both audiences where Clay can count it (a free read).
  * What can't be compared or counted is said on the gate, never left out, and never refuses anything.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { clayx } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeJson } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
-import { acquireLease, newRunId } from "./lease.ts";
+import { acquireLease, hostName, leaseExpiry, leasePath, newRunId } from "./lease.ts";
 import { describeSibling, liveSiblings } from "./live-workflows.ts";
 import { stageDef } from "./pipeline.ts";
 import { listPlays, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
@@ -30,23 +30,28 @@ const TURN_MS = 10 * 60_000;
 
 /**
  * Run `publish` as the only one publishing for this client. The lock is a lease (lease.ts) under a name no play can
- * have, so one left by a process that died is taken over. `held`: whether this run still owns the play.
+ * have, so one left by a process that died on this machine is taken over; another machine's never is. `held`: whether this run still owns the play.
  */
 export async function publishInTurn(f: Factory, play: PlayState, run: { signal: AbortSignal; held: () => boolean; waitMs?: number }, publish: () => PlayState): Promise<PlayState> {
   const until = Date.now() + (run.waitMs ?? TURN_MS);
+  const lock = { client: play.client, id: ".publish" };
   for (let waiting = false; ; ) {
-    const turn = acquireLease(f, { client: play.client, id: ".publish" }, newRunId());
-    if (!("busy" in turn)) {
-      try {
-        return publish();
-      } finally {
-        turn.release();
-      }
+    const turn = acquireLease(f, lock, newRunId(), { keepForeign: true });
+    const mine = !("busy" in turn);
+    try {
+      // Asked again once it has its turn: a stop while it waited means nothing is published.
+      if (!run.held()) return loadPlay(f, play);
+      if (run.signal.aborted) return setStatus(f, play, "ready", "Interrupted: gw was stopped while Publish waited for its turn; gw run resumes");
+      if (mine) return publish();
+    } finally {
+      if (mine) turn.release();
     }
-    if (!run.held()) return loadPlay(f, play);
-    if (run.signal.aborted) return setStatus(f, play, "ready", "Interrupted: gw was stopped while Publish waited for its turn; gw run resumes");
+    const by = `another play of ${play.client} has been publishing since ${turn.busy.startedAt} (pid ${turn.busy.pid} on ${turn.busy.host})`;
+    if (turn.busy.host !== hostName() && leaseExpiry(turn.busy)) {
+      return setStatus(f, play, "blocked", `Publish: ${by}, and gave no sign since ${turn.busy.heartbeatAt}. This machine can't see whether it still runs, so nothing was published. Once you know it doesn't, delete ${relative(f.root, leasePath(f, lock))}, then gw retry ${refString(play)}`);
+    }
     if (Date.now() >= until) {
-      return setStatus(f, play, "blocked", `Publish: another play of ${play.client} has been publishing since ${turn.busy.startedAt} (pid ${turn.busy.pid} on ${turn.busy.host}), and one publishes at a time. Nothing was published; once it's done, gw retry ${refString(play)}`);
+      return setStatus(f, play, "blocked", `Publish: ${by}, and one publishes at a time. Nothing was published; once it's done, gw retry ${refString(play)}`);
     }
     if (!waiting) play = setStatus(f, play, "running", `Waiting for another play of ${play.client} to finish publishing`);
     waiting = true;
@@ -54,16 +59,28 @@ export async function publishInTurn(f: Factory, play: PlayState, run: { signal: 
   }
 }
 
+/** The workflow a play built, or null. */
+function workflowOf(f: Factory, play: PlayState): string | null {
+  try {
+    return play.deliverable === "workflow" ? snapshotOf(f, play)?.workflowId ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The play of this client that built a workflow, or null. */
 function playOf(f: Factory, client: string, workflowId: string): string | null {
-  const found = listPlays(f, client).find((p) => {
-    try {
-      return p.deliverable === "workflow" && snapshotOf(f, p)?.workflowId === workflowId;
-    } catch {
-      return false;
-    }
-  });
+  const found = listPlays(f, client).find((p) => workflowOf(f, p) === workflowId);
   return found ? refString(found) : null;
+}
+
+/** The workflows of the client's other plays, finished ones included, that start from an audience this play starts from too. */
+export function sameAudience(f: Factory, ref: PlayRef): Set<string> {
+  const mine = reachOf(f, ref);
+  return new Set(listPlays(f, ref.client).flatMap((p) => {
+    const id = p.id === ref.id ? null : workflowOf(f, p);
+    return id && sameSource(mine, reachOf(f, p)).length ? [id] : [];
+  }));
 }
 
 /**
@@ -191,49 +208,63 @@ interface Count {
   atLeast?: boolean;
   why?: string;
 }
+interface Counts {
+  counts: Record<string, Count>;
+  /** The plays the last counting didn't get to. */
+  left?: string[];
+  /** The client's published workflows when they were last listed. */
+  live?: string[];
+}
 
 const countsFile = (f: Factory, ref: PlayRef) => join(f.root, ".greenware", "overlap", ref.client, `${ref.id}.json`);
 
-function countsOf(f: Factory, ref: PlayRef): Record<string, Count> {
+function countsOf(f: Factory, ref: PlayRef): Counts {
   try {
     const raw: unknown = JSON.parse(readFileSync(countsFile(f, ref), "utf8"));
-    return isObject(raw) ? (raw as Record<string, Count>) : {};
+    return isObject(raw) && isObject(raw.counts) ? (raw as unknown as Counts) : { counts: {} };
   } catch {
-    return {};
+    return { counts: {} };
   }
 }
 
 const countKey = (f: Factory, client: string, a: Reach, b: Reach) =>
   sha256([f.config.clay, loadClient(f, client).clayWorkspaceId ?? "", ...[a, b].map((r) => canonical(r.sources.map((s) => [...s.keys].sort()).sort())).sort()]);
 
-/** At one gate, at most this many other plays are counted: each count is a Clay call the person waits for. */
-const MAX_COUNTED = 10;
+/** At one gate, at most this many Clay reads go into counting: the person waits for them. */
+const MAX_READS = 30;
 
-/** Counts the records two plays' audiences share. Free reads, made as a person's. Never throws: what went wrong is the answer. */
-function counter(f: Factory, play: PlayState) {
+type Cut = { entity: Entity; filter?: unknown; query?: string };
+type Shared = Omit<Count, "of" | "at">;
+
+/**
+ * Counts the records this play's audiences share with each of the others'. Free reads, made as a person's. All the
+ * others are asked about in one read, and only a group that shares something is split, so thirty plays of which one
+ * overlaps take about ten reads. A play it had no reads left for is missing from the answer. Never throws.
+ */
+function countShared(f: Factory, play: PlayState, mine: Reach, others: { of: string; reach: Reach }[]): Map<string, Shared> {
   const options = { factory: f, client: loadClient(f, play.client), stage: "human" as const, play, mode: f.config.clay };
-  const saved = new Map<string, { entity: Entity; filter: unknown } | null>();
+  let reads = 0;
+  const ask = (args: string[]) => (reads++, clayx(args, options));
+  const saved = new Map<string, Cut | null>();
   const read = (id: string) => {
     if (!saved.has(id)) {
-      const got = clayx(["audiences", "get", id], options);
+      const got = ask(["audiences", "get", id]);
       const a = got.exitCode === 0 && isObject(got.json) ? got.json : null;
       saved.set(id, a && isObject(a.filter) && (a.entityType === "people" || a.entityType === "companies") ? { entity: a.entityType, filter: a.filter } : null);
     }
     return saved.get(id)!;
   };
-  const cutsOf = (r: Reach) => r.sources.map((s) => {
-    if (s.cut && (s.cut.filter || s.cut.query) && s.entity) return { entity: s.entity, filter: s.cut.filter, query: s.cut.query };
-    const a = s.cut?.id ? read(s.cut.id) : null;
-    return a ? { entity: a.entity, filter: a.filter, query: undefined } : null;
-  });
+  const cutsOf = (r: Reach) => {
+    const all = r.sources.map((s): Cut | null => (s.cut && (s.cut.filter || s.cut.query) && s.entity ? { entity: s.entity, filter: s.cut.filter, query: s.cut.query } : s.cut?.id ? read(s.cut.id) : null));
+    return { cuts: all.filter((c): c is Cut => c !== null), missing: all.includes(null) };
+  };
   const count = (args: string[]): number | null => {
-    const r = clayx(["audiences", "records", "search-count", ...args], options);
+    const r = ask(["audiences", "records", "search-count", ...args]);
     const n = r.exitCode === 0 && isObject(r.json) ? r.json.count : null;
     return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
   };
-  type Cut = NonNullable<ReturnType<typeof cutsOf>[number]>;
   const conditions = (query: string) => /\bwhere\s+([\s\S]+)$/i.exec(query)?.[1]?.trim();
-  /** The records in any of a play's cuts and in any of the other's, asked as a query where every cut has one, else as a filter. */
+  /** The records in any of a play's cuts and in any of the others', asked as a query where every cut has one, else as a filter. */
   const both = (entity: Entity, a: Cut[], b: Cut[]): number | null => {
     if ([...a, ...b].every((c) => c.query)) {
       const any = (cuts: Cut[]) => (cuts.every((c) => conditions(c.query!)) ? [`(${cuts.map((c) => `(${conditions(c.query!)})`).join(" or ")})`] : []);
@@ -246,93 +277,148 @@ function counter(f: Factory, play: PlayState) {
     const same = canonical(normalizeFilterForComparison(any(a))) === canonical(normalizeFilterForComparison(any(b)));
     return count(["--entity-type", entity, "--filter", JSON.stringify(same ? any(a) : { type: "GroupOp", combinationMode: "And", items: [any(a), any(b)] })]);
   };
-  return (mine: Reach, theirs: Reach): Omit<Count, "of" | "at"> => {
-    const [all, allOther] = [cutsOf(mine), cutsOf(theirs)];
-    const [a, b] = [all, allOther].map((cuts) => cuts.filter((c): c is Cut => c !== null)) as [Cut[], Cut[]];
-    if (!a.length || !b.length) return { why: `Clay has no filter to count ${!a.length ? "this play's" : "that play's"} audience by` };
-    let shared = 0;
-    let left = a.length < all.length || b.length < allOther.length;
-    let counted = false;
-    for (const entity of ["people", "companies"] as const) {
-      const [x, y] = [a.filter((c) => c.entity === entity), b.filter((c) => c.entity === entity)];
-      if (x.length !== y.length && (!x.length || !y.length)) left = true;
-      if (!x.length || !y.length) continue;
-      const n = both(entity, x, y);
-      if (n === null) return { why: "Clay couldn't count the records in both" };
-      shared += n;
-      counted = true;
-    }
-    if (!counted) return { why: "one starts from people and the other from companies" };
-    return { shared, ...(left ? { atLeast: true } : {}) };
-  };
+
+  const found = new Map<string, Shared>();
+  const own = cutsOf(mine);
+  if (!own.cuts.length) {
+    for (const x of others) found.set(x.of, { why: "Clay has no filter to count this play's audience by" });
+    return found;
+  }
+  const asked: { of: string; cuts: Cut[]; missing: boolean; n: Partial<Record<Entity, number | null>> }[] = [];
+  for (const x of others) {
+    if (reads >= MAX_READS) break;
+    const { cuts, missing } = cutsOf(x.reach);
+    if (!cuts.length) found.set(x.of, { why: "Clay has no filter to count that play's audience by" });
+    else if (!cuts.some((c) => own.cuts.some((o) => o.entity === c.entity))) found.set(x.of, { why: "one starts from people and the other from companies" });
+    else asked.push({ of: x.of, cuts, missing, n: {} });
+  }
+  for (const entity of ["people", "companies"] as const) {
+    const at = (cuts: Cut[]) => cuts.filter((c) => c.entity === entity);
+    const split = (group: typeof asked): void => {
+      if (!group.length || reads >= MAX_READS) return;
+      const n = both(entity, at(own.cuts), group.flatMap((x) => at(x.cuts)));
+      if (group.length === 1 || n === 0) return group.forEach((x) => void (x.n[entity] = n));
+      split(group.slice(0, group.length >> 1));
+      split(group.slice(group.length >> 1));
+    };
+    if (at(own.cuts).length) split(asked.filter((x) => at(x.cuts).length));
+  }
+  for (const x of asked) {
+    const wanted = (["people", "companies"] as const).filter((e) => [own.cuts, x.cuts].every((cuts) => cuts.some((c) => c.entity === e)));
+    if (wanted.some((e) => x.n[e] === undefined)) continue;
+    const shared = wanted.reduce((sum, e) => sum + (x.n[e] ?? 0), 0);
+    const partly = own.missing || x.missing || wanted.some((e) => x.n[e] === null) || new Set([...own.cuts, ...x.cuts].map((c) => c.entity)).size > wanted.length;
+    if (wanted.every((e) => x.n[e] === null)) found.set(x.of, { why: "Clay couldn't count the records in both" });
+    else if (!shared && partly) found.set(x.of, { why: "Clay could count only part of the two audiences, and that part shares none" });
+    else found.set(x.of, { shared, ...(partly ? { atLeast: true } : {}) });
+  }
+  return found;
 }
 
 // ── At the gate ──
 
-/** Every other unfinished workflow play of the client, and what it has in common with this one. */
+/** Another workflow play of the client, unfinished or live, and what it has in common with this one. */
 interface Beside {
   play: PlayState;
+  /** Its workflow, when the play is finished: it runs next to this one. */
+  live?: string;
   sources: Source[];
   destinations: string[];
   /** The records in both, or why there is no number. */
   count?: Count;
   uncounted?: string;
+  reach: Reach;
+  of: string;
 }
 
-function besides(f: Factory, play: PlayState): { mine: Reach; others: Array<Beside & { reach: Reach; of: string }> } | null {
+function besides(f: Factory, play: PlayState): { mine: Reach; others: Beside[] } | null {
   // Only a workflow contacts anyone: a segment, a function and a search leave that to the play that uses them.
   if (play.deliverable !== "workflow") return null;
   const mine = reachOf(f, play);
   const own = countsOf(f, play);
   const others = listPlays(f, play.client)
-    .filter((p) => p.id !== play.id && p.deliverable === "workflow" && p.status !== "done" && p.status !== "retired")
-    .map((p) => {
+    .filter((p) => p.id !== play.id && p.deliverable === "workflow")
+    .flatMap((p): Beside[] => {
+      const over = p.status === "done" || p.status === "retired";
+      const live = over ? workflowOf(f, p) : null;
+      // A finished play still contacts people while its workflow is published. Clay says whether it is; before it was asked, a done one counts as live.
+      if (over && !(live && (own.live ? own.live.includes(live) : p.status === "done"))) return [];
       const reach = reachOf(f, p);
       const of = countKey(f, play.client, mine, reach);
-      const count = [own[p.id], countsOf(f, p)[play.id]].filter((c) => c?.of === of).sort((a, b) => b!.at.localeCompare(a!.at))[0];
-      const uncounted = mine.unknown?.replace(/^its/, "this play's").replace(/^it /, "this play ") ?? reach.unknown ?? count?.why;
-      return { play: p, reach, of, sources: sameSource(mine, reach), destinations: mine.destinations.filter((d) => reach.destinations.some((x) => x.key === d.key)).map((d) => d.label), ...(count?.shared !== undefined ? { count } : {}), ...(count?.shared === undefined && uncounted ? { uncounted } : {}) };
+      const kept = [own.counts[p.id], countsOf(f, p).counts[play.id]].filter((c) => c !== undefined);
+      const count = kept.filter((c) => c.of === of).sort((a, b) => b.at.localeCompare(a.at))[0];
+      const uncounted = mine.unknown?.replace(/^its/, "this play's").replace(/^it /, "this play ") ?? reach.unknown ?? count?.why
+        ?? (kept.length ? "one of the two plans changed since they were counted" : own.left?.includes(p.id) ? `gw makes at most ${MAX_READS} Clay reads for this at one gate, and starts with this play next time` : "they haven't been counted yet");
+      return [{ play: p, reach, of, sources: sameSource(mine, reach), destinations: mine.destinations.filter((d) => reach.destinations.some((x) => x.key === d.key)).map((d) => d.label), ...(live ? { live } : {}), ...(count?.shared !== undefined ? { count } : { uncounted }) }];
     })
-    // A play a person stopped may stay that way for good: it is worth a line only for what it is known to share.
-    .filter((x) => x.play.status !== "stopped" || overlaps(x));
-  const rank = (x: Beside) => (overlaps(x) ? 0 : x.count ? 2 : 1);
-  return { mine, others: others.sort((a, b) => rank(a) - rank(b) || a.play.id.localeCompare(b.play.id)) };
+    // A play a person stopped may stay that way for good: it gets no line only once it is known to share nothing.
+    .filter((x) => x.play.status !== "stopped" || overlaps(x) || !x.count);
+  const rank = (x: Beside) => (x.count?.shared ? 0 : overlaps(x) ? 1 : x.count ? 3 : 2);
+  return { mine, others: others.sort((a, b) => rank(a) - rank(b) || (b.count?.shared ?? 0) - (a.count?.shared ?? 0) || a.play.id.localeCompare(b.play.id)) };
 }
 
 const overlaps = (x: Beside): boolean => x.sources.length > 0 || x.destinations.length > 0 || Boolean(x.count?.shared);
 
 const inBoth = (c: Count): string => `${c.atLeast ? "at least " : ""}${c.shared!.toLocaleString("en-US")} record${c.shared === 1 ? "" : "s"} in both`;
 
-/**
- * Run when the play reaches a gate: counts the records it shares with each other unfinished play, for the gate to show,
- * and returns the plays that overlap for the gate's status message ("" when none is known to). Never throws.
- */
-export function overlapNote(f: Factory, play: PlayState): string {
-  try {
-    const found = besides(f, play);
-    if (!found?.others.length) return "";
-    const shared = counter(f, play);
-    const counts: Record<string, Count> = {};
-    for (const x of found.others.filter((o) => !found.mine.unknown && !o.reach.unknown).slice(0, MAX_COUNTED)) counts[x.play.id] = { of: x.of, at: nowIso(), ...shared(found.mine, x.reach) };
-    writeJson(countsFile(f, play), counts);
-    const now = besides(f, play)!.others.filter(overlaps);
-    if (!now.length) return "";
-    const named = now.slice(0, 3).map((x) => `${refString(x.play)}${x.count ? ` (${inBoth(x.count)})` : ""}`);
-    return `may reach the same people as ${named.join(", ")}${now.length > 3 ? ` and ${now.length - 3} more` : ""}, not finished yet either (gw show ${refString(play)})`;
-  } catch (e) {
-    return `could not compare this play with ${play.client}'s other unfinished plays (${(e as Error).message.split("\n")[0]!.slice(0, 160)})`;
+/** The client's published workflows, or undefined when Clay can't list them. */
+function liveNow(f: Factory, play: PlayState): string[] | undefined {
+  const live: string[] = [];
+  for (let cursor: string | undefined, page = 0; ; page++) {
+    const r = clayx(["workflows", "list", ...(cursor ? ["--cursor", cursor] : [])], { factory: f, client: loadClient(f, play.client), stage: "human", play, mode: f.config.clay });
+    const got = r.exitCode === 0 && isObject(r.json) && Array.isArray(r.json.data) ? r.json : null;
+    if (!got || page === 100) return undefined;
+    for (const w of got.data as unknown[]) if (isObject(w) && typeof w.id === "string" && w.publishedSnapshotId) live.push(w.id);
+    cursor = (got.data as unknown[]).length && typeof got.cursor === "string" ? got.cursor : undefined;
+    if (!cursor) return live;
   }
 }
 
-const MAX_LINES = 8;
+/**
+ * Run when the play reaches a gate: counts the records it shares with each of the client's other plays, for the gate to
+ * show, and returns the plays that overlap for the gate's status message ("" when none is known to). A count stands until
+ * one of the plans changes or it is made again; the plays without one are counted first. Never throws.
+ */
+export function overlapNote(f: Factory, play: PlayState): string {
+  try {
+    const before = countsOf(f, play);
+    const finished = listPlays(f, play.client).some((p) => p.id !== play.id && (p.status === "done" || p.status === "retired") && workflowOf(f, p));
+    const live = finished ? liveNow(f, play) : undefined;
+    writeJson(countsFile(f, play), { ...before, live });
+    const found = besides(f, play);
+    if (!found?.others.length) return "";
+    const known = found.mine.unknown ? [] : found.others.filter((x) => !x.reach.unknown);
+    // Uncounted before counted, the ones that share nothing yet known before the rest, then the oldest count.
+    const order = [...known].sort((a, b) => Number(Boolean(a.count)) - Number(Boolean(b.count)) || Number(overlaps(a)) - Number(overlaps(b)) || (a.count?.at ?? "").localeCompare(b.count?.at ?? ""));
+    const shared = countShared(f, play, found.mine, [...new Map(order.map((x) => [x.of, { of: x.of, reach: x.reach }])).values()]);
+    const at = nowIso();
+    const counts = { ...before.counts, ...Object.fromEntries(known.flatMap((x) => (shared.has(x.of) ? [[x.play.id, { of: x.of, at, ...shared.get(x.of)! }]] : []))) };
+    writeJson(countsFile(f, play), { counts, left: known.filter((x) => !shared.has(x.of)).map((x) => x.play.id), live });
+    const now = besides(f, play)!.others.filter(overlaps);
+    if (!now.length) return "";
+    const named = now.slice(0, 3).map((x) => {
+      const about = [x.live ? "live" : "", x.count ? inBoth(x.count) : ""].filter(Boolean);
+      return `${refString(x.play)}${about.length ? ` (${about.join("; ")})` : ""}`;
+    });
+    return `may reach the same people as ${named.join(", ")}${now.length > 3 ? ` and ${now.length - 3} more` : ""} (gw show ${refString(play)})`;
+  } catch (e) {
+    return `could not compare this play with ${play.client}'s other plays (${(e as Error).message.split("\n")[0]!.slice(0, 160)})`;
+  }
+}
 
-/** Both gates: the client's other unfinished plays, the ones that overlap first. Reads files only. */
+/** Lines a gate has for this. Plays that overlap have up to MAX_OVERLAPS, so nothing pushes one of them out. */
+const MAX_LINES = 8;
+const MAX_OVERLAPS = 20;
+
+const refs = (xs: Beside[]) => `${xs.slice(0, 30).map((x) => refString(x.play)).join(", ")}${xs.length > 30 ? ` and ${xs.length - 30} more` : ""}`;
+
+/** Both gates: the client's other plays that are unfinished or live, the ones that overlap first. Reads files only. */
 export function overlapLines(f: Factory, play: PlayState): ReviewLine[] {
   let found: ReturnType<typeof besides>;
   try {
     found = besides(f, play);
   } catch (e) {
-    return [{ text: `Could not compare this play with ${play.client}'s other unfinished plays: ${(e as Error).message}`, tone: "warn" }];
+    return [{ text: `Could not compare this play with ${play.client}'s other plays: ${(e as Error).message}`, tone: "warn" }];
   }
   if (!found?.others.length) return [];
   const line = (x: Beside): ReviewLine => {
@@ -340,14 +426,24 @@ export function overlapLines(f: Factory, play: PlayState): ReviewLine[] {
       x.sources.length ? `same source audience ${x.sources.map((s) => s.label).join(", ")}` : "",
       x.destinations.length ? `same destination ${x.destinations.map((d) => `"${d}"`).join(", ")}` : "",
     ].filter(Boolean);
-    const count = x.count ? `${inBoth(x.count)} source audiences (Clay, ${x.count.at.slice(0, 16).replace("T", " ")} UTC)` : `records in both: not known, because ${x.uncounted ?? "they weren't counted since one of the two plans was written"}`;
-    return { text: `  ${refString(x.play)} (${stageDef(x.play.stage, x.play.deliverable).title}, ${x.play.status.replace("_", " ")}): ${[...same, count].join("; ")}`, tone: overlaps(x) || !x.count ? "warn" : "dim" };
+    const count = x.count ? `${inBoth(x.count)} source audiences (Clay, ${x.count.at.slice(0, 16).replace("T", " ")} UTC)` : `records in both: not known, because ${x.uncounted}`;
+    return { text: `  ${refString(x.play)} (${x.live ? `live: ${x.live}` : `${stageDef(x.play.stage, x.play.deliverable).title}, ${x.play.status.replace("_", " ")}`}): ${[...same, count].join("; ")}`, tone: overlaps(x) || !x.count ? "warn" : "dim" };
   };
-  const more = found.others.length - MAX_LINES;
+  const overlapping = found.others.filter(overlaps).length;
+  const listed = Math.max(Math.min(overlapping, MAX_OVERLAPS), MAX_LINES);
+  const rest = found.others.slice(listed);
+  const [over, open] = [rest.filter(overlaps), rest.filter((x) => !overlaps(x) && !x.count)];
+  const none = rest.length - over.length - open.length;
+  const more = [over.length ? `${over.length} that overlap${over.length === 1 ? "s" : ""}: ${refs(over)}` : "", open.length ? `${open.length} not compared, which may overlap: ${refs(open)}` : "", none ? `${none} with no records in both` : ""].filter(Boolean);
   return [
-    { text: `${play.client}'s other unfinished plays, and whether they could reach the same people:`, tone: "heading" },
-    ...found.others.slice(0, MAX_LINES).map(line),
-    ...(more > 0 ? [{ text: `  and ${more} more: gw status` }] : []),
-    { text: "  Destinations are compared as each play wrote them. Nothing here stops the play: to keep two apart, finish or stop one, or reject this one with what to leave out.", tone: "dim" },
+    { text: `${play.client}'s other plays, unfinished or live, and whether they could reach the same people:`, tone: "heading" },
+    ...found.others.slice(0, listed).map(line),
+    ...(more.length ? [{ text: `  and ${rest.length} more: ${more.join("; ")}`, tone: over.length || open.length ? ("warn" as const) : ("dim" as const) }] : []),
+    { text: "  Destinations are compared as each play wrote them. This list stops nothing: to keep two plays apart, finish or stop one, or reject this one with what to leave out.", tone: "dim" },
   ];
+}
+
+/** What the list says, without what changes by itself (when it was counted, how far each play is). */
+export function overlapFacts(f: Factory, play: PlayState): unknown {
+  return (besides(f, play)?.others ?? []).map((x) => [x.play.id, x.live ?? null, x.sources.map((s) => s.label), x.destinations, x.count ? [x.count.shared, Boolean(x.count.atLeast)] : x.uncounted]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
 }
