@@ -84,7 +84,11 @@ describe("approved at Gate A, on a plan that doesn't say how its writes are swit
     expect(now()).toMatchObject({ stage: "gate_a", status: "gate", replanned: { unseen: true, kept: { waiveGold: REASON } } });
     // The approval that was given ends in the open, and none is made up for the new plan.
     expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "rejected", by: "greenware" });
-    expect(gateReviewLines(t.f, now(), "A")[0]!.text).toBe("This version of Greenware checks how the workflow is switched on after Gate B, and the plan (made with 0.20.1) didn't say. Plan wrote it again; your earlier answers are kept.");
+    // Above everything else there is to read: only the play's name and the workspace stand before it.
+    expect(gateReviewLines(t.f, now(), "A").slice(0, 4).map((l) => l.text.trim())).toEqual([
+      "Gate A · acme/old", expect.stringMatching(/^Simulated Clay: /), "READ THIS FIRST",
+      "This version of Greenware checks how the workflow is switched on after Gate B, and the plan (made with 0.20.1) didn't say. Plan wrote it again; your earlier answers are kept.",
+    ]);
     expect(recheck()).toEqual([]);
 
     approveShown(t.f, ref);

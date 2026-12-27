@@ -136,13 +136,13 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     expect(lines[0]).toMatchObject({ text: "⛨ Gate A: review the plan and its cost, then approve or reject.", tone: "warn" });
     expect(text(lines)).toMatch(/credits/i);
     expect(text(lines)).toMatch(/^Approving keeps these \d+ answers, defaults and the agent's own:$/m);
+    expect(text(lines)).toContain("Press a to approve (you type approve to confirm), x to reject with a comment.");
+    expect(last(lines)).toBe(`next: gw approve acme/la-01 --gate A --expect ${reviewGate(t.f, ref, "A").hash}`);
     // Every answer the person didn't type, whose it is, and how to change one.
     const assumed = assumedAnswers(loadQuestions(t.f, ref));
     expect(assumed.length).toBeGreaterThan(1);
     for (const q of assumed) expect(text(lines)).toMatch(new RegExp(`^\\s*${q.id} .*\\((?:the agent's answer|the default|you accepted the default)\\)$`, "m"));
     expect(text(lines)).toContain('To change one: gw reject acme/la-01 --gate A --to research --comment "Qn: <your answer>"');
-    expect(text(lines)).toContain("Press a to approve (you type approve to confirm), x to reject with a comment.");
-    expect(last(lines)).toBe(`next: gw approve acme/la-01 --gate A --expect ${reviewGate(t.f, ref, "A").hash}`);
   });
 
   test("building: nothing needed from you, the stage and its time, the checklist and credits, recent activity", async () => {
