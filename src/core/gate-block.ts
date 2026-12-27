@@ -41,6 +41,7 @@ import { currentReading } from "./reading.ts";
 import { oneLine, visible } from "./reasons.ts";
 import { loadRequirements, type RequirementsFile } from "./requirements.ts";
 import {
+  audienceMapAtGate, type MapAtGate,
   answerLines, csvRowsLine, cut, fieldMeaningLines, type GateACreates, gateACreates, type GateBAssertion, type GateBReport, gateBReport, laterLines, ownRowsLine, plainLine, queryLines, replannedLines, repsChangedLines,
   type ReviewLine, runRowsLine, signalEventLines, todoText, unusedSuppressionLines,
   optOutListLines,
@@ -117,6 +118,8 @@ export interface GateBlock {
   beside?: string[];
   /** The same, but never cut to the row: checks that failed earlier and that nothing has proven since. */
   besideWhole?: string[];
+  /** The same for people who may be contacted and shouldn't be. Each has a row of its own, so nothing else cuts it off. */
+  notLeftOut?: string[];
 }
 
 const HEAVY: Severity[] = ["bad", "warn", "good", "info", "dim"];
@@ -170,7 +173,10 @@ const firstReading = (r: Reading | null | undefined): GateSection[] =>
 /** Which part of the record is missing or damaged, and what can't be shown without it. */
 const unshown = (x: { missing?: string[] }): BlockLine[] => (x.missing ?? []).map((l) => line(l, "warn"));
 
-const besides = (short: readonly string[] = []): { beside?: string[] } => (short.length ? { beside: short.map(plainLine) } : {});
+const besides = (short: readonly string[] = [], notLeftOut: readonly string[] = []): Pick<GateBlock, "beside" | "notLeftOut"> => ({ ...(short.length ? { beside: short.map(plainLine) } : {}), ...(notLeftOut.length ? { notLeftOut: notLeftOut.map(plainLine) } : {}) });
+/** Whom a person agreed to leave out and is no longer comes before anything but a ledger that isn't whole. The rest stands with what could go wrong. */
+const lostFirst = (x: { notLeftOut?: ReviewLine[] }): BlockLine[] => taken((x.notLeftOut ?? []).filter((l) => l.tone === "bad"));
+const lostRest = (x: { notLeftOut?: ReviewLine[] }): BlockLine[] => taken((x.notLeftOut ?? []).filter((l) => l.tone !== "bad"));
 
 /** Who gets what each step sends, as send-to.ts words it. Its heading goes when every step is one that nobody gets anything from. */
 const whoGets = (lines: readonly ReviewLine[] = []): BlockLine[] => (lines.slice(1).every((l) => /→ nobody(?:: the plan says|, says the plan$)/.test(l.text)) ? taken(lines.slice(1), -1) : taken(lines));
@@ -198,8 +204,10 @@ export interface GateAFacts {
   moved?: ReviewLine[];
   /** The same in a few words, for beside a prompt. */
   movedShort?: string[];
-  /** People who said no and whom the plan doesn't leave out, one line each with its own tone: among the first lines at both gates. */
+  /** What the client's audience map says of whom the plan leaves out (ORCHID-746), one line each with its own tone: a red one is among the first lines at both gates. */
   notLeftOut?: ReviewLine[];
+  /** The same in a few words, each with a row of its own beside a prompt. */
+  notLeftOutShort?: string[];
   /** Records that are missing or damaged, and what can't be shown for it. */
   missing?: string[];
   idea: string;
@@ -480,7 +488,7 @@ function blockA(x: GateAFacts): GateBlock {
     where: whereLine(x.where),
     sections: [
       ...section("first", "READ THIS FIRST", [
-        ...unreadLedger(x), ...unshown(x), ...taken(x.notLeftOut ?? []), ...taken(g.lead), ...taken(g.suppression), ...taken(g.replanned),
+        ...unreadLedger(x), ...lostFirst(x), ...unshown(x), ...taken(g.lead), ...taken(g.suppression), ...taken(g.replanned),
         ...(named ? g.risks.map((r) => line(`The plan itself says: ${r}`, "warn")) : []),
         ...(g.unreadable ? [line(`requirements.json can't be read (${g.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`, "bad")] : []),
         ...taken(g.creates.problem),
@@ -506,6 +514,7 @@ function blockA(x: GateAFacts): GateBlock {
         ...taken(g.creates.ended, -1), ...taken(g.creates.leftover), ...taken(g.creates.reopened.filter((l) => l.tone !== "dim")),
         ...open.flatMap(needsDone),
         ...taken(g.creates.rows.filter((l) => l.tone === "warn")),
+        ...lostRest(x),
         ...(g.notOnboarded ? [line(g.notOnboarded, "warn")] : []),
       ]), ...otherPlays(x)]),
       ...section("answer", "YOUR ANSWER", answers),
@@ -513,7 +522,7 @@ function blockA(x: GateAFacts): GateBlock {
     ],
     details,
     ...(creates ? { yes: plainLine(creates) } : {}),
-    ...besides(x.movedShort),
+    ...besides(x.movedShort, x.notLeftOutShort),
   };
 }
 
@@ -534,8 +543,10 @@ export interface GateBFacts {
   held?: ReviewLine[];
   /** Why this can't be published as it was planned, and the command that plans it again. */
   replan?: string | null;
-  /** People who said no and whom the plan doesn't leave out, one line each with its own tone: among the first lines at both gates. */
+  /** What the client's audience map says of whom the plan leaves out (ORCHID-746), one line each with its own tone: a red one is among the first lines at both gates. */
   notLeftOut?: ReviewLine[];
+  /** The same in a few words, each with a row of its own beside a prompt. */
+  notLeftOutShort?: string[];
   missing?: string[];
   idea?: string;
   /** Decompose's first reading of the idea. */
@@ -1145,7 +1156,6 @@ function againstPlan(x: GateBFacts, differences: readonly string[]): { first: Bl
     ...startsFirst(starts), ...changed, ...numbers, ...unnamed, ...twice,
     ...unplanned.filter(([b]) => b.does === "unknown").map((u) => u[1]),
     ...(blind.length ? [mark(blind, `Not in the plan you approved, and Greenware couldn't read what ${blind.length === 1 ? "it does" : "they do"}: ${listed(blind)}`), ...blind.map((b) => said(line(`${called(b.name)}: ${says(reasons.of("added", b.key))}`, "info", 1)))] : []),
-    ...taken(x.notLeftOut ?? []),
     ...moved,
     ...heavy.filter((p) => !weightOf(p)).flatMap(notBuilt),
     ...unclear,
@@ -1199,7 +1209,7 @@ function risksAtB(x: GateBFacts, questioned: ReadonlyMap<string, string>): Block
     ...r.accepted.map((a) => line(`accepted by a person: ${a.text}`, "warn")),
     ...r.underRuling.flatMap((a) => [line(`${a.finding} didn't stop the play: ${a.text}`, "warn"), line(`under your earlier ruling ${a.ruling}`, "warn", 1)]),
     ...r.sentToBuild.map((a) => line(`sent to Build on a person's ruling, not confirmed fixed by a later passing run: ${a.text}`, "warn")),
-    ...taken(x.owed), ...taken(x.repsChanged), ...(x.trusts ? [line(x.trusts, "warn")] : []), ...taken(x.later),
+    ...taken(x.owed), ...lostRest(x), ...taken(x.repsChanged), ...(x.trusts ? [line(x.trusts, "warn")] : []), ...taken(x.later),
   ];
 }
 
@@ -1270,7 +1280,7 @@ function blockB(x: GateBFacts): GateBlock {
     title: plainLine(`Gate B · ${x.ref}`),
     where: x.where ? whereLine(x.where) : line("", "dim"),
     sections: [
-      ...section("first", "READ THIS FIRST", [...unreadLedger(x), ...(x.replan ? [line(x.replan, "bad")] : []), ...newer({ moved: x.decided }), ...unshown(x), ...against.first]),
+      ...section("first", "READ THIS FIRST", [...unreadLedger(x), ...lostFirst(x), ...(x.replan ? [line(x.replan, "bad")] : []), ...newer({ moved: x.decided }), ...unshown(x), ...against.first]),
       ...section("verdict", "VERDICT", verdict(x)),
       ...section("does", "DOES", doesAtB(x)),
       ...section("acts", "WHEN YOU APPROVE, THIS GOES LIVE", live ? actsAtB(x, against.above, against.match) : []),
@@ -1284,7 +1294,7 @@ function blockB(x: GateBFacts): GateBlock {
     details,
     ...(yes ? { yes: plainLine(yes) } : {}),
     // The first line of the verdict stands beside the prompt already, and says when nothing was confirmed.
-    ...besides([...(x.movedShort ?? []), ...(x.got?.short ? [x.got.short] : []), ...(r.confirmed ? confirmedInShort(r.confirmed).filter((l) => l !== NOTHING) : [])]),
+    ...besides([...(x.movedShort ?? []), ...(x.got?.short ? [x.got.short] : []), ...(r.confirmed ? confirmedInShort(r.confirmed).filter((l) => l !== NOTHING) : [])], x.notLeftOutShort),
     ...(r.confirmed && earlierInShort(r.confirmed).length ? { besideWhole: earlierInShort(r.confirmed).map(plainLine) } : {}),
   };
 }
@@ -1529,8 +1539,9 @@ function movedShort(f: Factory, play: PlayState, gate: "A" | "B"): string[] {
 
 /** What the review a screen prints was opened with (reviewGate): Gate A's list and Gate B's steps, read once with its hash. */
 /** `planLines`: the most lines of the plan about a step that was meant to stop; for more, the block says where to read them. */
-/** `others`: false leaves out what changes without this play: the client's other plays, its decisions, and the records its audiences hold (shown.ts keeps those by name). */
-export interface Opened { list?: GateAList | null; steps?: DraftSteps; others?: boolean; planLines?: number }
+/** `map`: what that review said of the client's audience map, which its hash holds. */
+/** `others`: false leaves out what changes without this play: the client's other plays, its decisions, the records its audiences hold, and its audience map (shown.ts keeps those by name). */
+export interface Opened { list?: GateAList | null; steps?: DraftSteps; map?: MapAtGate; others?: boolean; planLines?: number }
 
 export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?: Opened | null): GateFacts {
   const dir = playDir(f, play);
@@ -1538,7 +1549,8 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
   const all = opened?.others !== false;
   const others = all ? overlapLines(f, play) : [];
   // At Gate B the draft exists already without a decision made since: that is the first thing to read there.
-  const moved = !all ? {} : { movedShort: movedShort(f, play, gate), ...(gate === "B" ? { decided: decidedSinceLines(f, play, gate), moved: otherSinceLines(f, play, gate) } : { moved: sincePlanLines(f, play, gate) }) };
+  const map = all ? opened?.map ?? audienceMapAtGate(f, play, gate) : null;
+  const moved = !all ? {} : { ...(map?.lines.length ? { notLeftOut: map.lines } : {}), ...(map?.short.length ? { notLeftOutShort: map.short } : {}), movedShort: movedShort(f, play, gate), ...(gate === "B" ? { decided: decidedSinceLines(f, play, gate), moved: otherSinceLines(f, play, gate) } : { moved: sincePlanLines(f, play, gate) }) };
   if (gate === "B") {
     // Approved at Gate A by an older gw, and refused at Gate B: said before what was built.
     const replan = listedAfterGateA(f, play);

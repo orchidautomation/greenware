@@ -195,7 +195,7 @@ export function readCut(query: string): Cut | null {
       }
       if (kind === ")") { deep--; whose.pop(); }
       // A name in quotes before a comparison (`"status" != …`) may be the field, or a text.
-      const quotedName = kind === "text" && (all[i + 1]?.kind === "op" || is(i + 1, "in") || is(i + 1, "not_in") || is(i + 1, "not") || is(i + 1, "is"));
+      const quotedName = kind === "text" && (all[i + 1]?.kind === "op" || ["in", "not", "not_in", "is", "is_null", "is_not_null"].some((w) => is(i + 1, w)));
       if (kind === "word" || quotedName) paths.push(whose.at(-1) ? `${whose.at(-1)}.${text}` : text);
     }
     if (i === start) i++; // always moves on

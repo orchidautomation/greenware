@@ -17,6 +17,7 @@ import {
   andList, countryKey, type Cut, type CutField, type CutFields, crmLabel, hasLimit, isNumeric, type Labels, limitWords, orList, overlaps, parseSize, type Rule, ruleCut, ruleSentence, type SizeRange, sizeWords, storedSize, targetWords, valueKey,
 } from "./icp-rule.ts";
 import { canonical } from "./integrity.ts";
+import { withoutEmails } from "./contact-details.ts";
 import { listPlays, playDir, refString } from "./play.ts";
 import { shellArg } from "./printable.ts";
 import { holdsMarker } from "./private-data.ts";
@@ -416,11 +417,11 @@ export const RESEARCH_SAID = `research's proposed ${ICP_STANDARD} standard`;
 export function statedInContext(f: Factory, clientId: string): StatedText | null {
   const icp = icpIn(join(clientDir(f, clientId), "CLAUDE.md"));
   const { rule, doubt } = parseStated(icp);
-  return hasLimit(rule) || rule.also.length || doubt.length ? { source: IN_CONTEXT, text: icp, how: "" } : null;
+  return hasLimit(rule) || rule.also.length || doubt.length ? { source: IN_CONTEXT, text: withoutEmails(icp), how: "" } : null;
 }
 /** Where the client's own files state its profile today, the most binding first. Null too when its own words are in Clay. */
 function statedHere(f: Factory, clientId: string, own = clientsOwn(f, clientId)): StatedText | null {
-  const from = (source: string, s: { rule: string; implementation: string }) => ({ source, text: s.rule, how: howToApply(s.implementation) });
+  const from = (source: string, s: { rule: string; implementation: string }) => ({ source, text: withoutEmails(s.rule), how: withoutEmails(howToApply(s.implementation)) });
   const standard = loadStandards(f, clientId).find((s) => s.key === ICP_STANDARD);
   if (standard) return from(`the ${ICP_STANDARD} standard (v${standard.version})`, standard);
   if (own === IN_CLAY) return null;
@@ -430,6 +431,12 @@ function statedHere(f: Factory, clientId: string, own = clientsOwn(f, clientId))
 }
 /** The standard in force, as research hands it to its agent. */
 export const statedInStandard = (f: Factory, clientId: string): StatedText | null => (loadStandards(f, clientId).some((s) => s.key === ICP_STANDARD) ? statedHere(f, clientId) : null);
+
+/** The client's own words in Clay, as the last reading has them. Null when the profile it read was stated anywhere else. */
+export function readInClay(f: Factory, clientId: string): string | null {
+  const stated = load(f, clientId, READING_FILE, Reading)?.stated;
+  return stated?.source === IN_CLAY ? withoutEmails(stated.text) : null;
+}
 
 /** Why a stated profile isn't read: a password or key in it would be copied into the reading, the standard and every play. */
 export function secretIn(x: StatedText | null | undefined): string | null {
@@ -446,7 +453,7 @@ export function statedInClay(r: Pick<ClayCallResult, "json" | "exitCode">): Stat
   const sections = (r.json as { sections?: Array<{ id?: unknown; body?: unknown }> } | undefined)?.sections;
   if (r.exitCode !== 0 || !Array.isArray(sections)) return undefined;
   const body = sections.find((s) => s.id === "ideal-customer-profile")?.body;
-  return typeof body === "string" && body.trim() ? { source: IN_CLAY, text: body.trim(), how: "" } : null;
+  return typeof body === "string" && body.trim() ? { source: IN_CLAY, text: withoutEmails(body.trim()), how: "" } : null;
 }
 
 /** Fills in how each company's deals ended in each quarter of the period. Returns why it couldn't, in plain words. */
@@ -1260,7 +1267,11 @@ function factsOf(f: Factory, clientId: string, v: View): SheetFact[] {
   if (d.question || d.lines.some((x) => x.by === "agent")) fact("never", `Never: ${d.never}.`, d.question ? "" : "As the onboarding agent read it.", d.question ? "gap" : state);
   // One to check is among the checks below, whole.
   d.lines.filter((x) => x.by === "agent" && !x.check).forEach((x, i) => fact(`line_${i + 1}`, `${x.heading ? `Under "${x.heading}": ` : ""}${x.line} → ${x.says.join("; ")}`, "Read by the onboarding agent: gw can't confirm it from the words alone.", state));
-  d.checks.forEach((x, i) => fact(`check_${i + 1}`, x, "", "gap"));
+  // The sheet is corrected at a prompt too, where no command can be run: it goes beside the line, never in what it says.
+  d.checks.forEach((x, i) => {
+    const [says, again] = x.split(" Read again before you approve: ");
+    fact(`check_${i + 1}`, again ? `${says} The counts here are from before that.` : says!, again ? `To count again: ${again.replace(/\.$/, "")}` : "", "gap");
+  });
 
   for (const p of PARTS) {
     const { title, blank } = WHAT[p];

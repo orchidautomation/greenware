@@ -35,12 +35,12 @@ import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
 import { SECRET_PLACE } from "./todo-values.ts";
 import { gateBNeeds, owedSummary, owedTodos } from "./owed.ts";
-import { draftLacks, loadPrereqs, loadSetup, missingWords, NOT_JSON, notNeededWhen, pendingBuildTodos, personTodos, type PublishStop, publishStop, SETUP_WITHOUT_COPY } from "./setup.ts";
+import { draftLacks, loadPrereqs, loadSetup, missingWords, notNeededWhen, pendingBuildTodos, personTodos, type PublishStop, publishStop, setupLost, SETUP_WITHOUT_COPY, OWED_STOP } from "./setup.ts";
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
-import { WENT_LIVE } from "./live-version.ts";
+import { STILL_PUBLISHING, WENT_LIVE } from "./live-version.ts";
 import { readLedger } from "./ledger.ts";
-import { ALREADY_DECIDED, earlierPublishes, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
+import { ALREADY_DECIDED, earlierPublishes, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, notLiveCommand, openPublishes, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
 import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
 
 /**
@@ -271,9 +271,6 @@ const goneStep = (f: Factory, play: PlayState, gone: NonNullable<ReturnType<type
     ? editedStep(play, gone.problem, gone.gate)
     : { action: gone.command.startsWith("gw reopen") ? "reopen" : "retry", command: gone.command, needsHuman: true, reason: `${cut(gone.problem.split(/: gw reopen /)[0]!, 300)}: running it only stops there`, review: existing(f, play, gone.gate === "A" ? GATE_A_FILES : GATE_B_FILES) };
 
-/** How a stop at Publish on what a person owes reads. */
-export const OWED_STOP = /^Publish: .*(?:only you can supply|supplied after this draft was built|gw can't see .* in the draft)/;
-
 /**
  * What a person still owes before Publish, where that is what stops it. Not while an approval doesn't count, nor while
  * the plan holds a list (listedAfterGateA), since a new plan asks again. After an earlier publish the stop itself says
@@ -291,16 +288,37 @@ export function publishNeeds(f: Factory, play: PlayState): string | null {
   return gone ? gone.problem.split(". ")[0]! : publishWaits(f, play)?.problem.split(". Then ")[0] ?? null;
 }
 
+/**
+ * What a stop at Publish on what a person owes says of a version that is live or may still go live, as far as that isn't
+ * settled since. The ledger knows which publishes have no answer yet. Only the stop knows what Clay showed: a live version
+ * no play recorded, another gw still publishing, or a request Clay holds. Those stay until gw reads Clay again.
+ */
+function beforePublishing(f: Factory, play: PlayState): { why: string; record: string | null } | null {
+  const msg = play.statusMessage ?? "";
+  if (!OWED_STOP.test(msg)) return null;
+  const left = /gw published nothing now\. (.+)$/s.exec(msg)?.[1] ?? "";
+  const { running, open, held, workflowId } = earlierPublishes(f, play);
+  // What became of an approval is read from its request, so its call counts only where the stop asks about it.
+  const asked = held.filter((h) => !h.settled).flatMap((h) => h.ask).filter((c) => left.includes(notLiveCommand(play, c)));
+  const calls = [...new Set([...open.filter((c) => c.args[0] !== "approvals"), ...asked])];
+  const said = calls.length ? openPublishes(play, calls, workflowId ?? "the workflow") : null;
+  const over = left.includes("gw client resolve-call ") || (left.startsWith(STILL_PUBLISHING) && !running);
+  const shown = left && !over ? left : null;
+  const why = [shown, said && `${said.what}. ${said.todo}`].filter(Boolean).join(". ");
+  // With a version live or a request held, that a call did not happen isn't the first thing to say.
+  return why ? { why, record: !shown && calls[0] ? notLiveCommand(play, calls[0]) : null } : null;
+}
+
 /** Publish waits for something the person still owes: running it stops there again, and only Gate B takes a yes to publishing without it. */
 function owedAtPublish(f: Factory, play: PlayState): Next | null {
   const owed = publishWaits(f, play);
   if (!owed) return null;
   // A version Clay shows live comes with the stop, and has to be dealt with first.
-  const live = OWED_STOP.test(play.statusMessage ?? "") ? /gw published nothing now\. (.+)$/s.exec(play.statusMessage!)?.[1] : undefined;
+  const live = beforePublishing(f, play)?.why;
   const keys = owed.without?.keys ?? [];
   const around: Next[] = owed.without ? [{ action: "reopen", command: owed.without.command, needsHuman: true, reason: `only if the user says to publish without ${keys.join(" and ")}: it is built and checked again, and Gate B takes that yes with ${keys.map((k) => `--ack-todo ${k}`).join(" ")}` }] : [];
   const notNeeded = owed.notNeeded.map((command): Next => ({ action: "record_todo", command, needsHuman: true, reason: "only if the user says that no step needs the value, or that one holds it in another form; then gw retry publishes" }));
-  const then: Next = owed.rebuild ? { action: "reopen", command: owed.rebuild, needsHuman: true, reason: "once every value is recorded: Build puts them in" } : { action: "retry", command: `gw retry ${refString(play)}`, needsHuman: false, reason: "once it is recorded: this publishes" };
+  const then: Next = owed.rebuild ? { action: "reopen", command: owed.rebuild, needsHuman: true, reason: "once every value is recorded: Build puts them in" } : { action: "retry", command: `gw retry ${refString(play)}`, needsHuman: Boolean(live), reason: `once it is recorded${live ? ", and what comes first is settled" : ""}: this publishes` };
   return { action: owed.record ? "record_todo" : "reopen", command: owed.record ?? owed.rebuild, needsHuman: true, reason: `${owed.problem.split(/\. Then |\. Run gw /)[0]}${live ? `. First: ${live}` : ""}`, review: existing(f, play, ["prereqs.json"]), alternatives: [...(owed.record ? [then] : []), ...notNeeded, ...around] };
 }
 
@@ -324,7 +342,6 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
   // A kill between a decision's record and the play's move left it half-way (pick-up.ts).
   const pick = pickUpStep(f, play, run);
   if (pick) return pick;
-
   // A list in the plan stops the play before each stage, so a retry would stop in the same place.
   const listed = play.status === "blocked" || play.status === "manual" ? listedAfterGateA(f, play) : null;
   if (listed) {
@@ -709,7 +726,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           review: existing(f, play, GATE_A_FILES),
         };
       }
-      if (play.status === "blocked" && msg.includes(NOT_JSON)) {
+      if (play.status === "blocked" && setupLost(msg)) {
         return {
           action: "retry",
           command: `gw retry ${ref}`,
@@ -740,6 +757,11 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       const owes = owedAtPublish(f, play);
       if (owes) return owes;
       if (play.stage === "publish" && OWED_STOP.test(msg)) {
+        // Another publish now could be a second one: what the stop says of an earlier one comes first.
+        const first = beforePublishing(f, play);
+        const retry: Next = { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: "when a version is live, or once every such publish is recorded: it reads Clay first" };
+        if (first?.record) return { action: "resolve_call", command: first.record, needsHuman: true, reason: `${first.why}. Only the user records that nothing went live, once they have looked; then gw retry publishes`, alternatives: [retry] };
+        if (first) return { ...retry, reason: `${first.why}. Once the user has settled that, retry publishes what Gate B approved` };
         return { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "what Publish waited for is recorded: this publishes what Gate B approved" };
       }
       const notApproved = play.status === "blocked" ? /approvals\/([AB])\.json is empty, cut short or not JSON/.exec(msg)?.[1] : undefined;
