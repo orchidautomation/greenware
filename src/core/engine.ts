@@ -1330,7 +1330,7 @@ async function valuesLeftOut(f: Factory, play: PlayState): Promise<string | null
 
 /** Where a stage reads whom the play's audiences leave out: the committed files only count them. */
 const wholeTargetsPrompt = (dir: string, stage: StageId) =>
-  stage === "research" || !wholeTargets(dir).whole ? "" : `\n\n## Who the audiences leave out\n\n\`${AUDIENCES_FILE}\` and \`research.md\` are committed, so where a filter names people or companies they say \`[hidden-by-greenware: …]\` and a count. The whole filters are in \`.greenware/context/research/${AUDIENCES_FILE}\`. When you write or build an audience, use those values exactly, every one of them. A placeholder is never a value: a plan that holds one is refused.\n`;
+  stage === "research" || !wholeTargets(dir).whole ? "" : `\n\n## Who the audiences leave out\n\n\`${AUDIENCES_FILE}\` and \`research.md\` can be committed, so where a filter names people or companies they say \`[hidden-by-greenware: …]\` and a count. The whole filters are in \`.greenware/context/research/${AUDIENCES_FILE}\`. When you write or build an audience, use those values exactly, every one of them. A placeholder is never a value: a plan that holds one is refused.\n`;
 
 /** What the engine knows about this play that a stage needs beside its prompt: owed settings, test rows, settled rulings. */
 /** What a play that went back to Plan by itself needs of every plan after it. */

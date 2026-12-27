@@ -37,6 +37,9 @@ export const loadCases = (): Case[] =>
     return c;
   });
 
+/** The cases a run plays: the named ones, or every one that isn't held back. */
+export const casesToRun = (cases: Case[], names: string[]): Case[] => cases.filter((c) => (names.length ? names.includes(c.id) : !c.heldBack));
+
 interface Result { case: string; title: string; arm: string; model: string; turns: Turn[]; places: Record<string, string>; /** What gw saved of the person's words, by the end. */ saved?: string[]; scores: Scored[]; error?: string }
 
 async function sh(argv: string[], env: Record<string, string>, cwd: string, stdin?: string): Promise<{ code: number; out: string; err: string }> {
@@ -310,7 +313,7 @@ async function main(argv: string[]) {
   }
   const [command, ...names] = rest;
   const cases = loadCases();
-  if (command === "list") return cases.forEach((c) => console.log(`${c.id.padEnd(22)} ${c.title}`));
+  if (command === "list") return cases.forEach((c) => console.log(`${c.id.padEnd(22)} ${c.title}${c.heldBack ? ` (held back: ${c.heldBack})` : ""}`));
   if (command === "score") return names.forEach((n) => console.log(table(n, readResults(resolve(n)).map((r) => rescore(r, cases)))));
   if (command === "show") return console.log(readFileSync(join(resolve(names[0]!), names[1]!, "conversation.txt"), "utf8"));
   if (command !== "run") throw new Error("say one of: list, run, score, show");
@@ -318,7 +321,7 @@ async function main(argv: string[]) {
   const unknown = names.filter((n) => !cases.some((c) => c.id === n));
   if (unknown.length) throw new Error(`no such case: ${unknown.join(", ")}`);
   const out = resolve(flags.out!);
-  const jobs = cases.filter((c) => !names.length || names.includes(c.id)).flatMap((c) => Array.from({ length: Number(flags.runs) }, (_, i) => ({ c, dir: join(out, `${c.id}-${i + 1}`) })));
+  const jobs = casesToRun(cases, names).flatMap((c) => Array.from({ length: Number(flags.runs) }, (_, i) => ({ c, dir: join(out, `${c.id}-${i + 1}`) })));
   for (const j of jobs) if (existsSync(j.dir)) throw new Error(`${j.dir} exists: name another --out`);
   const results: Result[] = [];
   const worker = async () => {

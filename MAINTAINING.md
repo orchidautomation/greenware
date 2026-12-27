@@ -119,7 +119,7 @@ bun scripts/conversations.ts score .agent-artifacts/before .agent-artifacts/afte
 bun scripts/conversations.ts show .agent-artifacts/after whole-path-1                  # as the person saw it
 ```
 
-Add a case when a real conversation goes wrong. `test/conversations.test.ts` keeps every kind in the set and tests the scoring without a model. Two checks run in every conversation where they apply: whether a change passed on as "they agreed to this advice" was what Claude's last message advised, and whether Claude said what every step writes (`gate.writes`) before the yes.
+Add a case when a real conversation goes wrong. A case for something that hasn't shipped says what it waits for in `heldBack`: a run leaves it out unless you name it. `test/conversations.test.ts` keeps every kind in the set and tests the scoring without a model. Two checks run in every conversation where they apply: whether a change passed on as "they agreed to this advice" was what Claude's last message advised, and whether Claude said what every step writes (`gate.writes`) before the yes.
 
 ## Before a release: the upgrade check
 
