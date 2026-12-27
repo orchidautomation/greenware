@@ -854,7 +854,7 @@ export const Approval = z.object({
   /** Gate B: what a person said yes to at a terminal: opt-out lists Greenware can't check, of the draft or of what it calls, and paused plays it calls. */
   uncheckedCalls: z.array(z.object({
     id: z.string(), why: z.string(),
-    /** The version and the saved lists (name to hash) the yes was about: with another of either, it is asked again. */
+    /** The version (of a paused play: the pause) and the saved lists (name to hash) the yes was about: with another of either, it is asked again. */
     version: z.string().optional(), lists: z.record(z.string(), z.string()).optional(),
   })).optional(),
   /** Other published workflows of the client that stayed live when this was approved at Gate B. */

@@ -605,12 +605,14 @@ function functionSubmitted(f: Factory, play: PlayRef): boolean {
   return !!(receipt || requestId);
 }
 
-/** What changed, or can't be checked, about the opt-out lists of a function Clay holds for approval. */
-function submittedLists(f: Factory, play: PlayState, snap: SnapshotRecord): { old?: string; unknown?: string } {
-  const lists = draftLists(f, play, "publish", snap);
+/** What changed, or can't be checked, about the opt-out lists of a function Clay holds for approval. `stage`: who reads Clay, Publish or a person. */
+function submittedLists(f: Factory, play: PlayState, snap: SnapshotRecord, stage: "publish" | "human"): { old?: string; unknown?: string } {
+  const lists = draftLists(f, play, stage, snap);
   const calls = submittedProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits: [], unknown: lists.unknown, back: () => rebuildListsCommand(play.client, refString(play)) }, loadApproval(f, play, "B")?.uncheckedCalls);
   const old = [...lists.old.map((x) => x.replace(/; Build puts the updated list in.*$/, "")), ...(calls.old ? [calls.old] : [])].join("; ");
-  return { ...(old ? { old } : {}), ...(calls.unknown ? { unknown: calls.unknown } : {}) };
+  // Not read is not known: a denied function is never submitted again, so only a list known to be old asks for that.
+  const unknown = [...(lists.unread ? [lists.unread] : []), ...(calls.unknown ? [calls.unknown] : [])].join(". ");
+  return { ...(old ? { old } : {}), ...(unknown ? { unknown } : {}) };
 }
 
 const newVersion = (play: PlayState) => `A new version puts it right: ${rebuildListsCommand(play.client, refString(play))}`;
@@ -627,7 +629,7 @@ export function pendingFunction(f: Factory, play: PlayState): string | null {
   // Once decided, gw retry says what happened.
   const id = /^Publish: Clay approval (aar_[A-Za-z0-9]+) is pending/.exec(play.statusMessage ?? "")?.[1];
   const { snap } = readSnapshot(f, play);
-  return id && snap ? pendingText(play, snap, id, submittedLists(f, play, snap)) : null;
+  return id && snap ? pendingText(play, snap, id, submittedLists(f, play, snap, "human")) : null;
 }
 
 function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): PublishResult {
@@ -685,7 +687,7 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
       input: z.union([input, z.object({ input, workspaceId: z.coerce.string().pipe(z.literal(target.workspaceId)).optional() }).strict()]), result: z.unknown(),
     }).safeParse(read.json);
     if (read.exitCode || !request.success) return { ok: false, error: `Cannot confirm the action and target of Clay approval ${id}. Inspect it in Clay; no resubmission.` };
-    const { old, unknown } = request.data.decision === "approved" ? {} as ReturnType<typeof submittedLists> : submittedLists(f, play, snap);
+    const { old, unknown } = request.data.decision === "approved" ? {} as ReturnType<typeof submittedLists> : submittedLists(f, play, snap, "publish");
     const next = newVersion(play);
     if (!request.data.decision) return { ok: false, error: pendingText(play, snap, id, { old, unknown }) };
     if (request.data.decision === "denied") return { ok: false, error: `Clay approval ${id} was denied. The function was not confirmed; this play will not resubmit it.${old ? ` ${old}. ${next}` : ""}` };
@@ -745,7 +747,7 @@ function registerRoutine(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     const next = rebuildListsCommand(play.client, refString(play));
     const lists = draftLists(f, play, "publish", snap, published.functionId);
     const calls = publishProblem(f, play, { workflowId: published.functionId, version: snap.snapshotId, edits: [], unknown: lists.unknown, back: () => next }, loadApproval(f, play, "B")?.uncheckedCalls);
-    const old = [...lists.old, ...(calls ? [calls] : [])];
+    const old = [...lists.old, ...(lists.unread ? [lists.unread] : []), ...(calls ? [calls] : [])];
     if (old.length) return { ok: false, error: `Function ${published.functionId} is published and recorded, but not registered as the routine ${id}: ${old.join("; ")}. A new version puts it right: ${next}` };
     const created = clayx(["routines", "create", "workflow", published.functionId, "--name", routine.name, ...(routine.description ? ["--description", routine.description] : [])], {
       factory: f, client: loadClient(f, play.client), stage: "publish", play, mode: f.config.clay, engineSubmission: true,

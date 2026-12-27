@@ -12,7 +12,7 @@ import { isUnread, livePlays, pauseTarget, signedWorkflows, targetOf } from "./l
 import { type LiveMap, mentions, pages, reachedFrom, readMapSync, Reads, says, startedBy, strings } from "./live-starts.ts";
 import { type StepLists, stepLists, withCode } from "./held-lists.ts";
 import { type ListCheck as Remembered, listCheckOf, rememberListCheck, savedLists, versionOf, type Vouched } from "./list-checks.ts";
-import { otherPauses } from "./pause-record.ts";
+import { otherPauses, pausePath } from "./pause-record.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { listPlays, listPlaysWithProblems, loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import { quoted } from "./printable.ts";
@@ -56,6 +56,8 @@ export interface Unchecked {
 export interface PausedPlay {
   ref: string;
   why: string;
+  /** Which pause it is: a yes at Gate B is to this one, never to one that comes after it. */
+  pause: string;
 }
 
 export interface ListCheck {
@@ -114,13 +116,17 @@ interface Pause extends PausedPlay {
 function pausesOf(f: Factory, client: string): Pause[] {
   return otherPauses(f, { client, id: "" }).map(({ ref: play, record, problem }) => {
     const ref = refString(play);
-    if (record) return { ref, workflowId: record.workflowId, why: `${ref} is paused (gw pause, ${record.pausedAt.slice(0, 10)}) and would run again` };
+    if (record) return { ref, pause: record.pausedAt, workflowId: record.workflowId, why: `${ref} is paused (gw pause, ${record.pausedAt.slice(0, 10)}) and would run again` };
     let workflowId: string | null = null;
     try {
       const target = pauseTarget(f, loadPlay(f, play));
       if (typeof target !== "string") workflowId = target.workflowId;
     } catch {}
-    return { ref, workflowId, why: `${ref} may be paused, and ${workflowId ? "would" : "may"} run again: ${problem}` };
+    let damaged = "";
+    try {
+      damaged = readFileSync(pausePath(f, play), "utf8");
+    } catch {}
+    return { ref, pause: sha256([damaged]), workflowId, why: `${ref} may be paused, and ${workflowId ? "would" : "may"} run again: ${problem}` };
   });
 }
 
@@ -155,7 +161,7 @@ function recordedVersion(play: PlayState, snap: SnapshotRecord, workflowId: stri
 /**
  * What Build recorded answers it while the version Build recorded is the one that is live. Somebody can publish another
  * one in Clay, and an earlier gw recorded a workflow's planned lists only: then the live steps answer, as far as Clay
- * shows them. `now`: undefined when nobody looked at Clay, and null when it couldn't be read.
+ * shows them, and each live version has to hold every list the plan names or Build recorded. `now`: undefined when nobody looked at Clay, and null when it couldn't be read.
  */
 export function heldNow(f: Factory, play: PlayState, workflowId: string, now?: LiveNow | null): HeldNow {
   const fn = buildsFunction(play.deliverable);
@@ -166,14 +172,19 @@ export function heldNow(f: Factory, play: PlayState, workflowId: string, now?: L
   const complete = !!known && snap!.suppressionFrom === "steps";
   const held = complete ? null : (now?.steps() ?? null);
   const hashes = { ...known, ...held?.hashes };
-  const missing = fn || complete ? [] : Object.keys(planSuppressionHashes(f, play)).filter((x) => hashes[x] === undefined);
-  // Every step was read, and none holds it.
-  const without = held && !held.unknown.length ? missing : [];
-  const undated = without.length ? [] : missing;
+  const planned = fn ? [] : Object.keys(planSuppressionHashes(f, play));
+  const each = held ? held.each ?? [{ version: null, lists: Object.keys(held.hashes), whole: !held.unknown.length }] : [];
+  // Lists it went live with, or should have: each version whose steps were all read, and that doesn't hold one.
+  const gone = complete ? [] : [...new Set([...planned, ...Object.keys(snap?.suppressionHashes ?? {})])].sort().flatMap((list) => {
+    const lacks = known?.[list] === undefined ? each.filter((v) => v.whole && !v.lists.includes(list)) : [];
+    const which = lacks.length === each.length ? "none of its live steps holds it" : `its live version${lacks.length === 1 ? "" : "s"} ${lacks.map((v) => v.version).join(", ")} ${lacks.length === 1 ? "doesn't" : "don't"} hold it`;
+    return lacks.length ? [{ list, why: `${planned.includes(list) ? "its plan applies" : "Build put in"} the opt-out list "${list}", and ${which}, so whoever is on it can be contacted` }] : [];
+  });
+  const undated = complete ? [] : planned.filter((x) => hashes[x] === undefined && !gone.some((y) => y.list === x));
   const saved = suppressionLists(f, play.client).length > 0;
   const unsure = [
     ...(problem ? [`${problem}, so nobody can tell which opt-out lists it holds`] : []),
-    ...without.map((x) => `its plan applies the opt-out list "${x}", and none of its live steps holds it`),
+    ...gone.map((x) => x.why),
     ...(complete ? snap!.uncheckedLists ?? [] : held ? held.unknown : saved && !undated.length ? [NO_RECORD] : []),
     ...(complete && now === null && saved ? ["which version of it is live couldn't be read, so nobody can tell which opt-out lists it holds"] : []),
   ];
@@ -323,7 +334,7 @@ export class ListGuard {
     // A workflow no readable play claims may be the one a damaged record is about.
     if (unowned) for (const x of this.claims.lost) if (!x.workflowIds.length) unchecked.set(x.ref, { id: x.ref, why: `that may be ${x.ref}'s workflow, and nobody can tell: ${x.why} (gw doctor says how to put it right)` });
     // Which play a damaged pause was of may not be known either: then it may be any of them.
-    const paused = this.pauses.filter((x) => (x.workflowId ? run.ids.has(x.workflowId) : run.ids.size > 0)).map((x) => ({ ref: x.ref, why: x.why }));
+    const paused = this.pauses.filter((x) => (x.workflowId ? run.ids.has(x.workflowId) : run.ids.size > 0)).map((x) => ({ ref: x.ref, why: x.why, pause: x.pause }));
     // What a person can open and compare comes first.
     const named = (x: Unchecked) => Number(namedLists(x.why, true).length > 0);
     return { blocked: [...blocked.values()], unchecked: [...unchecked.values()].sort((a, b) => named(b) - named(a)), paused, ...(settled.size ? { settled: [...settled] } : {}) };
@@ -627,7 +638,7 @@ function goingProblem(f: Factory, play: PlayRef, who: string, x: GoingLive): Ask
 }
 
 /** What the signed approval keeps of a yes. */
-const saidYes = ({ unchecked, paused }: Asked): Unchecked[] => [...unchecked.map(({ id, why, version, lists }) => ({ id, why, ...(version ? { version } : {}), ...(lists ? { lists } : {}) })), ...paused.map((x) => ({ id: `paused:${x.ref}`, why: x.why }))];
+const saidYes = ({ unchecked, paused }: Asked): Unchecked[] => [...unchecked.map(({ id, why, version, lists }) => ({ id, why, ...(version ? { version } : {}), ...(lists ? { lists } : {}) })), ...paused.map((x) => ({ id: `paused:${x.ref}`, why: x.why, version: x.pause }))];
 
 /**
  * Gate B: refuses while something the draft calls holds an old opt-out list, with no override. Everything nobody here can
@@ -645,10 +656,10 @@ export function approveGoingLive(f: Factory, play: PlayRef, x: GoingLive, agreed
 
 type Approved = ReadonlyArray<Omit<Unchecked, "workflowId">>;
 
-/** Everything the approval doesn't name as it is now: another version, or a list saved again since the yes, isn't what was approved. */
+/** Everything the approval doesn't name as it is now: another version, a list saved again or a play paused again since the yes isn't what was approved. */
 function notApproved({ unchecked, paused }: Asked, approved: Approved): Asked | null {
   const has = (u: Omit<Unchecked, "why">) => approved.some((a) => a.id === u.id && a.version === u.version && canonical(a.lists ?? null) === canonical(u.lists ?? null));
-  const open = { unchecked: unchecked.filter((u) => !has(u)), paused: paused.filter((p) => !approved.some((a) => a.id === `paused:${p.ref}`)) };
+  const open = { unchecked: unchecked.filter((u) => !has(u)), paused: paused.filter((p) => !approved.some((a) => a.id === `paused:${p.ref}` && a.version === p.pause)) };
   return open.unchecked.length || open.paused.length ? open : null;
 }
 

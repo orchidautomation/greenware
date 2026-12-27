@@ -860,7 +860,7 @@ Build records every opt-out list the draft's steps hold, also one you asked for 
 Opt-out lists this function applies: none (saved: customers)
 ```
 
-At Gate A that is what `spec.md` promises in a line `Opt-out list: suppression/<name>`, and at Gate B what the built steps hold. If it says `none` and people must be left out, reject with the list to apply.
+At Gate A that is what `spec.md` promises in a line `Opt-out list: suppression/<name>`, and at Gate B what the built steps hold. If it says `none` and people must be left out, reject with the list to apply. A list has to be saved before Build can put it in: `gw client suppression <client> <name> --csv <file>`.
 
 #### Workflows the draft calls
 
@@ -870,6 +870,8 @@ A draft can call other workflows, and those contact people with the opt-out list
 - **A play on an old list** refuses the approval. The message names it, with the command that updates it, and every live play between the two, since those need a new version as well. There is no override.
 - **Anything Greenware can't check** is named, and you decide: a workflow somebody made in Clay, or a step whose code Clay doesn't show, in the draft too.
 - **A play you stopped with `gw pause`** would run again through this draft, so it is named as well.
+
+Verify's test runs check the draft's own opt-out lists, not those of the workflows it calls.
 
 It is one question, whatever is in it:
 

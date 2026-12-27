@@ -43,8 +43,7 @@ export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
     if (!existsSync(join(playDir(f, play), "contract.json"))) return null;
     const problem = gateAArtifactProblem(f, play, play);
     if (!problem) return null;
-    const to = play.deliverable === "workflow" ? ` --to ${problem.to}` : "";
-    return { gate: "A", checks: problem.checks, to: problem.to, ...plannedUnder(f, play, problem.to), command: `gw reject ${ref} --gate A${to} --comment "<their rulings for the replan>"` };
+    return { gate: "A", checks: problem.checks, to: problem.to, ...plannedUnder(f, play, problem.to), command: problem.command };
   }
   if (play.stage === "gate_b" && play.deliverable === "workflow") {
     const edits = goLiveEdits(f, play);

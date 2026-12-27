@@ -8,8 +8,11 @@ export const OPT_OUT_LINE = "Opt-out list: suppression/<name>";
 const START = String.raw`^[ \t]*(?:[-*+][ \t]+|\d+[.)][ \t]+)?[*_]*`;
 const EXACT = new RegExp(String.raw`${START}Opt-out list[*_]*:[*_]*[ \t]*${"`"}?suppression/([a-z0-9][a-z0-9-]{0,39})${"`"}?[ \t]*\.?[ \t]*$`, "i");
 const LIKE = /^[\s>|#*+_`-]*(?:\d+[.)]\s+)?[\s|*_`]*(?:opt(?:ed)?[\s\u2010-\u2015-]*outs?|suppression)\s+lists?(?![\w-])[\s*_`]*(?:\([^)]*\))?[\s*_`]*(?:$|[:=|]|[\u2013\u2014-]\s|suppression\/)/i;
-/** What follows the separator is "none": nothing, a full stop, or a reason. "None of our customers …" is a rule, not an absence. */
-const NONE = /\blists?[\s*_`]*(?:\([^)]*\))?[\s*_`]*[:=|][\s*_`]*none[*_`]*\s*(?:$|[.,;:()|\u2013\u2014-])/i;
+/**
+ * What follows the separator is "none" by itself, or with a reason after a full stop, a semicolon, a bracket or a dash.
+ * After a comma, or with a word that takes some of it back ("except", "only", "but"), it isn't: nobody can tell what is meant.
+ */
+const NONE = /\blists?[\s*_`]*(?:\([^)]*\))?[\s*_`]*[:=|][\s*_`]*none[*_`]*\s*(?:$|[.;(|\u2013\u2014-](?!.*\b(?:except\w*|exclu\w*|unless|only|just|but|besides|beyond|other|apart|aside|save|also|plus|however|though)\b))/i;
 
 export interface OptOutLines {
   /** Each list named in the one form, in Scope. */

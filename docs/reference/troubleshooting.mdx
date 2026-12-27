@@ -1626,14 +1626,14 @@ Your yes is remembered for the version that is live and the lists as they are sa
 - **`wasn't made by a play here`**, or a schedule that `names no workflow Greenware knows`: open that workflow and check the list in it.
 - **`Clay doesn't show the code of its step …`**: open the step in Clay and compare its code with `clients/<client>/suppression/<name>.py`. Steps named for a list come first; Greenware doesn't go by the name alone.
 - **`its code isn't the generated code`**: somebody wrote or edited that step by hand. Compare its list with the saved one.
-- **`none of its live steps holds it`** or **`no record says which version of … it holds`**: the play's plan applies a list, and the live version doesn't show it. A new version settles it: `gw idea <client> "change <client>/<play>: rebuild it with the current opt-out lists"`.
+- **`none of its live steps holds it`**, **`its live version … doesn't hold it`** or **`no record says which version of … it holds`**: the play's plan applies a list, or Build put it in, and a live version doesn't show it. Somebody may have removed, renamed or emptied that step in Clay and published it. When two versions are live, because a trigger is pinned to an older one, each is checked by itself. A new version settles it: `gw idea <client> "change <client>/<play>: rebuild it with the current opt-out lists"`.
 - **`which version of it is live couldn't be read`**: Clay didn't answer. Try again in a minute.
 - **`isn't as this factory signed it`**, **`not its own`**, **`is of the workflow …`** or **`is of the version …`**: the play's `snapshot.json` was edited or replaced. Restore it from git.
 - **`that may be …'s workflow, and nobody can tell`**: that play's publish record is damaged, and so is what else would say which workflow it runs. `gw doctor` names the file to restore. Then run the command again.
 
 ### "Paused by a person: … would run again" (`gw action`, `gw approve`, `gw clay audiences update`)
 
-What you are about to start, change or publish also runs a play somebody stopped with `gw pause`, directly or through a workflow it calls. The question names that play. Answer `n` to leave it paused, and ask whoever paused it. To start the play itself again, use `gw resume <client>/<play>`. `may be paused` means its pause record is damaged: `gw pause <client>/<play>` stops it again and writes a new one.
+What you are about to start, change or publish also runs a play somebody stopped with `gw pause`, directly or through a workflow it calls. The question names that play. Answer `n` to leave it paused, and ask whoever paused it. To start the play itself again, use `gw resume <client>/<play>`. `may be paused` means its pause record is damaged: `gw pause <client>/<play>` stops it again and writes a new one. A yes at Gate B is to that one pause: if the play is resumed and paused again before Publish, Publish stops and you are asked again.
 
 ### "a new filter changes who live plays reach" or "Live plays and workflows this audience starts or feeds" (`gw clay audiences update`)
 
@@ -1658,19 +1658,37 @@ The schedule, routine, function, signal or audience filter would run a play buil
 
 Build then records the draft again, and needs no other change to pass.
 
+### "isn't the generated code of a saved list" (Build)
+
+A step holds an opt-out list that was written by hand, for example after you typed "never contact our three resellers" at Gate B. Nothing would keep such a step up to date, so Build stops. The message says what to do:
+
+- **The list is saved:** Build copies `clients/<client>/suppression/<name>.py` into the step unchanged. A step that is only named for the list, and applies none, can get another name instead.
+- **It isn't saved yet:** save it yourself, then run Build again. The file is a CSV with the heading `domain` (companies) or `email` (people), and one of them on each line below it:
+
+```text
+domain
+first-reseller.example
+second-reseller.example
+```
+
+```bash
+gw client suppression acme resellers --csv resellers.csv
+gw retry acme/champions-02
+```
+
 ### "no step of it holds it" or "holds other code than" (Build)
 
-The `## Scope` of a function or routine play's `spec.md` has a line `Opt-out list: suppression/<name>`, and the built function has no step that applies that list. Build adds one: a code step inside the function's group, named `[GREENWARE] suppress: <name>`, that holds `clients/<client>/suppression/<name>.py` unchanged. `holds other code than … as it is saved now` means the step is there with an earlier or edited list, and `isn't the generated code` that a step is named for a list, or holds one, in words of its own. Both apply to a workflow play too, also for a step its plan doesn't name. `has no saved list by that name` means a person saves it first: `gw client suppression <client> <name> --csv <file>`. If the function isn't meant to apply that list, reopen Gate A (`gw reopen <client>/<play> --gate A --comment "<why>"`) and have the line taken out. Only a line like that counts: any other mention of suppression in the spec is read as text.
+The `## Scope` of a function or routine play's `spec.md` has a line `Opt-out list: suppression/<name>`, and the built function has no step that applies that list. Build adds one: a code step inside the function's group, named `[GREENWARE] suppress: <name>`, that holds `clients/<client>/suppression/<name>.py` unchanged. `holds other code than … as it is saved now` means the step is there with an earlier or edited list. That applies to a workflow play too, also for a step its plan doesn't name. `has no saved list by that name` means a person saves it first, with the command in the message, and then runs `gw retry <client>/<play>`. If the function isn't meant to apply that list, reopen Gate A (`gw reopen <client>/<play> --gate A --comment "<why>"`) and have the line taken out. Only a line like that counts: any other mention of suppression in the spec is read as text.
 
 ### "reads like an opt-out list, and nothing reads it as one" (Spec, Gate A)
 
-A line of a function or routine play's `spec.md` starts like an opt-out list, and doesn't name one in the only form Greenware reads: `Opt-out list: suppression/<name>`, one line per list, in `## Scope`. `Opt out list:`, `Opt-out list (email):` and a table row don't count. Spec is run again with this message. At Gate A, reject to Spec, or put the line right yourself. Write `Opt-out list: none` when the function applies none, and say in a sentence what the workflows that call it check.
+A line of a function or routine play's `spec.md` starts like an opt-out list, and doesn't name one in the only form Greenware reads: `Opt-out list: suppression/<name>`, one line per list, in `## Scope`. `Opt out list:`, `Opt-out list (email):` and a table row don't count. Spec is run again with this message. At Gate A, `gw approve` refuses it and prints the `gw reject` command that sends it back to Spec. Write `Opt-out list: none` when the function applies none. A reason can follow a full stop, a semicolon, a dash or in brackets: `Opt-out list: none; the workflow that calls it checks them`. `none, except …` isn't none, and fails too.
 
 ### "is pending: don't approve it" (Publish)
 
 Clay holds a function for approval, and since it was submitted an opt-out list changed that it, or a play it calls, holds. Approving makes the function live as it was submitted, with the old list. Deny it in Clay, then make a new version with the `gw idea` command in the message.
 
-`check this too, which Greenware can't` in the same message names what nobody here can tell: look at that in Clay before you approve.
+`check this too, which Greenware can't` in the same message names what nobody here can tell: look at that in Clay before you approve. `cannot read which opt-out lists this function holds` there means Clay didn't answer. That is no reason to deny it: a denied function is never submitted again. `gw retry <client>/<play>` reads it once more.
 
 ### "is published and recorded, but not registered as the routine"
 

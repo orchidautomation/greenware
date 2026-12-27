@@ -74,7 +74,7 @@ const CacheFile = z.object({
   checkedAt: z.string(),
   found: z.record(z.string(), z.string()).optional(),
   unreadSince: z.string().optional(),
-  plays: z.array(z.object({ play: z.string(), workflowId: z.string(), items: z.array(z.looseObject({ key: z.string(), kind: z.string(), client: z.string(), title: z.string() })), error: z.string().optional(), notes: z.array(z.string()).optional(), unread: z.array(z.string()).optional(), paused: z.string().optional(), functions: z.array(z.string()).optional(), versions: z.array(z.string()).optional(), lists: z.object({ hashes: z.record(z.string(), z.string()), unknown: z.array(z.string()) }).optional() })),
+  plays: z.array(z.object({ play: z.string(), workflowId: z.string(), items: z.array(z.looseObject({ key: z.string(), kind: z.string(), client: z.string(), title: z.string() })), error: z.string().optional(), notes: z.array(z.string()).optional(), unread: z.array(z.string()).optional(), paused: z.string().optional(), functions: z.array(z.string()).optional(), versions: z.array(z.string()).optional(), lists: z.object({ hashes: z.record(z.string(), z.string()), unknown: z.array(z.string()), each: z.array(z.object({ version: z.string().nullable(), lists: z.array(z.string()), whole: z.boolean() })).optional() }).optional() })),
 });
 
 /** Everything of one play that couldn't be read: the whole check, or a part of it. */

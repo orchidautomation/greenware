@@ -19,7 +19,26 @@ export interface StepLists {
   /** Steps that may hold a list, and nobody can tell which or in what version. */
   unknown: string[];
   /** The ones of `unknown` whose code Clay does show: Build can put those right. */
-  foreign?: string[];
+  foreign?: ForeignStep[];
+  /** Each version that was read, by itself: a list one of them holds says nothing about another. */
+  each?: VersionLists[];
+}
+
+/** A step that holds a list in code of its own, or is only named for one. */
+export interface ForeignStep {
+  step: string;
+  /** The lists its name says. */
+  called: string[];
+  /** Its code holds a list. False: only its name says so. */
+  holds: boolean;
+}
+
+export interface VersionLists {
+  /** Null for a draft. */
+  version: string | null;
+  lists: string[];
+  /** Every step that could hold a list was read, and is the generated code or holds none. */
+  whole: boolean;
 }
 
 /**
@@ -58,19 +77,28 @@ export function stepLists(f: Factory, client: string, graphs: readonly unknown[]
   const saved = suppressionLists(f, client);
   const out: StepLists = { hashes: {}, unknown: [] };
   const hidden = new Map<string, boolean>();
-  const unreadable = (why: string) => void ((out.foreign ??= []).includes(why) || out.foreign.push(why));
-  for (const n of graphs.flatMap(graphNodes).filter((x) => !members || members.includes(String(x.id)))) {
+  const foreign = new Map<string, ForeignStep>();
+  const each = graphs.map((g): VersionLists => ({ version: typeof (g as { id?: unknown } | null)?.id === "string" ? (g as { id: string }).id : null, lists: [], whole: true }));
+  for (const [i, n] of graphs.flatMap((g, i) => graphNodes(g).filter((x) => !members || members.includes(String(x.id))).map((x) => [i, x] as const))) {
     const called = namedLists(String(n.name ?? ""), true);
     const script = stepScript(n);
     if (script === null) {
       // Without a saved list there is none it could hold. A step of another type holds no script, whatever its name.
-      if (saved.length && (n.nodeType === "code" || n.nodeType === undefined)) hidden.set(stepName(n), called.length > 0);
+      if (saved.length && (n.nodeType === "code" || n.nodeType === undefined)) {
+        hidden.set(stepName(n), called.length > 0);
+        each[i]!.whole = false;
+      }
       continue;
     }
     const first = script.trimStart().split("\n")[0]!;
     const names = first.startsWith("#") ? namedLists(first, true) : [];
-    if (!names.length && (HOLDS_A_LIST.test(script) || called.some((x) => saved.includes(x)))) unreadable(`its step ${stepName(n)} holds an opt-out list, or is named for one, and its code isn't the generated code, so nobody can tell which list or version it holds`);
+    const holds = HOLDS_A_LIST.test(script);
+    if (!names.length && (holds || called.some((x) => saved.includes(x)))) {
+      foreign.set(`${stepName(n)} ${holds}`, { step: stepName(n), called, holds });
+      each[i]!.whole = false;
+    }
     for (const name of names) {
+      each[i]!.lists.push(name);
       const hash = sha256([`${script.trim()}\n`]);
       // Two versions or two steps of one list: the one that isn't the saved list is what counts.
       if (out.hashes[name] === undefined || out.hashes[name] === suppressionListHash(f, client, name)) out.hashes[name] = hash;
@@ -80,8 +108,8 @@ export function stepLists(f: Factory, client: string, graphs: readonly unknown[]
   const names = [...hidden].sort((a, b) => Number(b[1]) - Number(a[1])).map(([name]) => name);
   const more = names.length > 3 ? ` and ${names.length - 3} more` : "";
   if (names.length) out.unknown.push(`Clay doesn't show the code of its step${names.length === 1 ? "" : "s"} ${names.slice(0, 3).join(", ")}${more}, so nobody can tell whether ${names.length === 1 ? "it holds" : "they hold"} an opt-out list, or which version`);
-  out.unknown.push(...(out.foreign ?? []));
-  return out;
+  out.unknown.push(...new Set([...foreign.values()].map((x) => `its step ${x.step} holds an opt-out list, or is named for one, and its code isn't the generated code, so nobody can tell which list or version it holds`)));
+  return { ...out, each, ...(foreign.size ? { foreign: [...foreign.values()] } : {}) };
 }
 
 /** The lists a function or routine play's approved spec says it applies (opt-out-lines.ts). */
@@ -89,6 +117,9 @@ export function specLists(f: Factory, ref: PlayRef): string[] {
   const spec = join(playDir(f, ref), "spec.md");
   return existsSync(spec) ? optOutLines(readFileSync(spec, "utf8")).lists : [];
 }
+
+/** The command a person saves a list with, and what goes in the file: whoever asked for it may only have typed a sentence. */
+const saveFirst = (client: string, name: string) => `a person saves it first: gw client suppression ${client} ${name} --csv <file>, where the file is a CSV with the heading \`domain\` (companies) or \`email\` (people), and one of them on each line below it`;
 
 export interface BuiltLists extends StepLists {
   /** What Build has to put right. */
@@ -103,11 +134,19 @@ export function builtLists(f: Factory, ref: PlayRef, graph: unknown, members?: r
   const held = stepLists(f, ref.client, [graph], members);
   const spec = members ? specLists(f, ref) : [];
   const file = (name: string) => join("clients", ref.client, "suppression", `${name}.py`);
-  const errors = (held.foreign ?? []).map((why) => `${why.replace(/^its step/, "the step")}; copy ${file("<name>")} unchanged, or, if it applies none, rename the step`);
+  const saved = suppressionLists(f, ref.client);
+  const retry = `. Then gw retry ${ref.client}/${ref.id}, and Build copies the generated code in`;
+  const errors = (held.foreign ?? []).map((x) => {
+    const mine = x.called.filter((name) => saved.includes(name));
+    const copy = `copy ${(mine.length ? mine : saved).map(file).join(" or ")} into it unchanged`;
+    const save = `${saveFirst(ref.client, x.called[0] ?? "<name>")}${retry}`;
+    return `the step ${x.step} ${x.holds ? "holds an opt-out list" : "is named for an opt-out list"}, and its code isn't the generated code of a saved list, so nothing keeps it up to date. ${
+      mine.length ? `The list is saved: ${copy}${x.holds ? "" : ", or rename the step if it applies none"}` : saved.length ? `If it is one of the saved lists, ${copy}. If it isn't saved yet, ${save}` : `The list isn't saved yet: ${save}`}`;
+  });
   for (const name of [...new Set([...Object.keys(held.hashes), ...spec])].sort()) {
     const now = suppressionListHash(f, ref.client, name);
     const hash = held.hashes[name];
-    if (now === null) errors.push(`${spec.includes(name) ? "spec.md names" : "a step holds"} the opt-out list "${name}", and ${ref.client} has no saved list by that name (${file(name)}); a person saves it: gw client suppression ${ref.client} ${name} --csv <file>`);
+    if (now === null) errors.push(`${spec.includes(name) ? "spec.md names" : "a step holds"} the opt-out list "${name}", and ${ref.client} has no saved list by that name (${file(name)}): ${saveFirst(ref.client, name)}${retry}`);
     // A step whose code Clay doesn't show may be the one: that is asked about at Gate B.
     else if (!hash) held.unknown.length || errors.push(`spec.md says the function applies the opt-out list "${name}", and no step of it holds it: it needs a code step inside the group, named "[GREENWARE] suppress: ${name}", that holds ${file(name)} unchanged`);
     else if (hash !== now) errors.push(`the step for the opt-out list "${name}" holds other code than ${file(name)} as it is saved now; copy the generated code unchanged`);

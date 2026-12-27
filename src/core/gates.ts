@@ -1150,6 +1150,8 @@ export interface GateAArtifactProblem {
   checks: string[];
   /** The earliest stage a rejection must go back to so the artifacts are written again under today's checks. */
   to: "spec" | "plan";
+  /** The command that sends it there; `<their …>` is the person's words. */
+  command: string;
 }
 
 /**
@@ -1159,6 +1161,13 @@ export interface GateAArtifactProblem {
  * (ORCHID-565). Read-only. Null when the deliverable has no such checks or they all pass.
  */
 export function gateAArtifactProblem(f: Factory, ref: PlayRef, state: PlayState): GateAArtifactProblem | null {
+  const found = artifactProblem(f, ref, state);
+  if (!found) return null;
+  const command = `gw reject ${refString(ref)} --gate A${state.deliverable === "workflow" ? ` --to ${found.to}` : ""} --comment "<their rulings for the replan>"`;
+  return { ...found, message: `${found.message.replace(/[.\s]+$/, "")}. This sends it back: ${command}`, command };
+}
+
+function artifactProblem(f: Factory, ref: PlayRef, state: PlayState): Omit<GateAArtifactProblem, "command"> | null {
   if (!buildsFunction(state.deliverable) && state.deliverable !== "workflow") return null;
   // What the person sees at the gate can have been edited, or the client's standards changed, since the stages ran.
   const dir = playDir(f, ref);

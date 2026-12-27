@@ -120,8 +120,10 @@ const recordCommand = (f: Factory, ref: PlayRef, stage: "publish" | "human") => 
 
 /** The opt-out lists of a draft, against the ones saved now. */
 export interface DraftLists {
-  /** Held in another version than the one saved now, or not read, each with the way back. */
+  /** Held in another version than the one saved now, each with the way back. */
   old: string[];
+  /** Why the steps of a draft without a full record couldn't be read. Nothing goes live on it, and it is no reason to turn anything down. */
+  unread?: string;
   /** Why some aren't known: a person answers for it at Gate B. */
   unknown: string[];
 }
@@ -136,7 +138,7 @@ export function draftLists(f: Factory, ref: PlayRef, stage: "publish" | "human",
   let held: StepLists = { hashes: snap.suppressionHashes ?? {}, unknown: snap.uncheckedLists ?? [] };
   if (unrecorded) {
     const graph = reader(f, ref, stage)(["workflows", "graph", "get", made ?? snap.workflowId, "--mode", "full"]);
-    if (graph.exitCode !== 0) return { old: [`cannot read which opt-out lists this ${snap.functionTarget ? "function" : "workflow"} holds, which its Build didn't record (graph get exit ${graph.exitCode}); try again once Clay answers`], unknown: [] };
+    if (graph.exitCode !== 0) return { old: [], unknown: [], unread: `cannot read which opt-out lists this ${snap.functionTarget ? "function" : "workflow"} holds, which its Build didn't record (graph get exit ${graph.exitCode}); try again once Clay answers` };
     const steps = stepLists(f, ref.client, [graph.json], made ? undefined : snap.functionTarget?.nodeIds);
     held = { hashes: { ...held.hashes, ...steps.hashes }, unknown: steps.unknown };
   }
@@ -181,7 +183,10 @@ export function audienceFilterDrift(f: Factory, ref: PlayRef, stage: "publish" |
 export function draftDrift(f: Factory, ref: PlayRef, stage: "publish" | "human", snap = snapshotOf(f, ref), lists = true): string[] {
   if (!snap) return ["snapshot.json is missing or was not written by the engine"];
   const errors = audienceFilterDrift(f, ref, stage);
-  if (lists) errors.push(...draftLists(f, ref, stage, snap).old);
+  if (lists) {
+    const { old, unread } = draftLists(f, ref, stage, snap);
+    errors.push(...old, ...(unread ? [unread] : []));
+  }
   if (!snap.triggerSettings || !snap.workflowSettings) return [...errors, `snapshot.json records no trigger or workflow settings (it predates the draft freeze); Build records them on its next run: ${recordCommand(f, ref, stage)}`];
   const live = readDraftFreeze(f, ref, snap.workflowId, stage);
   if (typeof live === "string") return [...errors, live];
