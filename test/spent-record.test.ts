@@ -6,6 +6,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import * as fs from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
+import { addResource } from "../src/clay/resources.ts";
 import { setRunCosts } from "../src/clay/twin-faults.ts";
 import { interruptedCallsCheck, shortLedgerChecks } from "../src/cli/doctor.ts";
 import { interruptedClayCalls } from "../src/cli/views.ts";
@@ -13,15 +14,15 @@ import { spentCredits } from "../src/core/credits.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { appendJsonl } from "../src/core/fsutil.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { decideGate, recordGatePreview } from "../src/core/gates.ts";
 import { shortLedger } from "../src/core/ledger-notes.ts";
 import { ledgerPath, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { recordRuns } from "../src/core/meter.ts";
 import { createPlay, loadPlay, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
-import { keepSpent, spentRecordPath } from "../src/core/spent-record.ts";
+import { keepSpent, lostLines, spentRecordPath } from "../src/core/spent-record.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { factoryAtGateA, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -123,6 +124,28 @@ describe("a ledger that lost what a play spent", () => {
     resolveInterruptedCall(t.f, "acme", "c1", "did-not-happen", { by: "sam" });
     expect(interruptedClayCalls(t.f, loadPlay(t.f, play))).toEqual([]);
   });
+
+  test("the copy holds a call before Clay is asked, and its answer as soon as there is one", () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "Live probe", { id: "live" });
+    const copy = spentRecordPath(t.f, play);
+    const during = join(t.f.root, "during.json");
+    addResource(t.f, loadClient(t.f, "acme"), { kind: "workflow", id: "wf_mine", name: "draft", createdAt: "x", stage: "build", play: "acme/live", workspaceId: "ws_demo", mode: "live" });
+    const before = process.env.GW_CLAY_BIN;
+    process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `  "workflows update") cp '${copy}' '${during}'; echo '{"id":"wf_mine"}';;`);
+    try {
+      const r = clayx(["workflows", "update", "wf_mine", "--name", "Probe"], { factory: t.f, client: loadClient(t.f, "acme"), play, stage: "build", mode: "live" });
+      expect([r.exitCode, r.stderr]).toEqual([0, ""]);
+    } finally {
+      if (before === undefined) delete process.env.GW_CLAY_BIN;
+      else process.env.GW_CLAY_BIN = before;
+    }
+    // Killed here, with the ledger lost too, the call would still be known.
+    expect((JSON.parse(fs.readFileSync(during, "utf8")) as { lines: object[] }).lines).toEqual([expect.objectContaining({ phase: "started", play: "acme/live" })]);
+    // Answered, it isn't left as an unanswered call once the ledger is lost.
+    fs.rmSync(ledger());
+    expect(lostLines(t.f, loadPlay(t.f, play)).map((l) => [l.phase, l.exitCode])).toEqual([["started", undefined], [undefined, 0]]);
+  });
 });
 
 test("Gate B through the CLI: gw show, gw approve and gw doctor say it, and the approval keeps it on record", async () => {
@@ -169,6 +192,16 @@ describe("no false alarm", () => {
     expect([shortLedger(t.f, loadPlay(t.f, play)), spentCredits(t.f, play).total]).toEqual([null, 12]);
   });
 
+  test("showing a gate is enough to put an older play's lines on record", () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "Old", { id: "old" });
+    const ts = new Date().toISOString();
+    appendJsonl(ledger(), { phase: "started", callId: "c1", ts, play: "acme/old", stage: "build", mode: "twin", args: [], class: "mutate", pid: 1, host: "h", deadline: ts });
+    recordGatePreview(t.f, play, "A");
+    fs.rmSync(ledger());
+    expect(shortLedger(t.f, loadPlay(t.f, play))).toContain("has lost 1 record of acme/old");
+  });
+
   test("Clay correcting a cost downwards, and a person saying a call never happened", () => {
     t = tempFactory();
     const play = createPlay(t.f, "acme", "Corrected", { id: "corrected" });
@@ -192,6 +225,14 @@ describe("no false alarm", () => {
     fs.rmSync(ledger());
     savePlay(t.f, { ...loadPlay(t.f, d.play), createdAt: new Date(Date.now() + 5).toISOString() });
     expect([shortLedger(t.f, loadPlay(t.f, d.play)), d.spent()]).toEqual([null, 0]);
+    // Nor are the earlier one's lines, still in the ledger, taken for the new one's.
+    const line = { play: "acme/spent", stage: "build", mode: "twin", args: [], class: "mutate", exitCode: 0 };
+    appendJsonl(ledger(), { ...line, callId: "earlier", ts: new Date(Date.now() - 60_000).toISOString() });
+    appendJsonl(ledger(), { ...line, callId: "own", ts: new Date(Date.now() + 10).toISOString() });
+    Bun.sleepSync(20); // until its creation is past
+    keepSpent(t.f, d.play);
+    fs.rmSync(ledger());
+    expect(lostLines(t.f, loadPlay(t.f, d.play)).map((l) => l.callId)).toEqual(["own"]);
   });
 });
 

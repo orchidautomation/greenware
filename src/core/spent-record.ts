@@ -9,13 +9,14 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { writeSignedRecord } from "./artifacts.ts";
 import type { Factory } from "./factory.ts";
-import { requireReadable, writeAtomic } from "./fsutil.ts";
-import { canonical, signRecord, verifyRecord } from "./integrity.ts";
+import { requireReadable } from "./fsutil.ts";
+import { canonical, verifyRecord } from "./integrity.ts";
 import { ledgerPath } from "./ledger.ts";
 import { type MeterLine, meterLines } from "./meter.ts";
 import { listPlays, loadPlay, type PlayRef, refString } from "./play.ts";
-import type { PlayState } from "./schemas.ts";
+import { type PlayState, SpentRecord } from "./schemas.ts";
 
 type Of = Pick<PlayState, "client" | "id" | "createdAt">;
 interface Kept {
@@ -37,10 +38,10 @@ function keptOf(f: Factory, play: Of): Kept | "unsigned" | null {
   if (hit?.file !== file) {
     hit = { file, kept: "unsigned" };
     try {
-      const raw = JSON.parse(readFileSync(path, "utf8")) as { play?: unknown; createdAt?: string; lines?: MeterLine[] };
-      if (raw.play === refString(play) && Array.isArray(raw.lines) && verifyRecord(f.root, raw)) hit = { ...hit, kept: { lines: raw.lines, keys: raw.lines.map(canonical) }, createdAt: raw.createdAt };
+      const raw = SpentRecord.parse(JSON.parse(readFileSync(path, "utf8")));
+      if (raw.play === refString(play) && verifyRecord(f.root, raw)) hit = { ...hit, kept: { lines: raw.lines, keys: raw.lines.map(canonical) }, createdAt: raw.createdAt };
     } catch {
-      /* not JSON: not what the engine wrote */
+      /* not JSON, or another shape: not what the engine wrote */
     }
     read.set(path, hit);
   }
@@ -119,6 +120,5 @@ export function keepSpent(f: Factory, ref: PlayRef): void {
   const have = new Set(kept?.keys);
   const fresh = own.filter((l) => !have.has(canonical(l)));
   if (!fresh.length) return;
-  const record = { play: name, createdAt: play.createdAt, lines: merged(fresh, kept?.lines ?? []) };
-  writeAtomic(spentRecordPath(f, play), `${JSON.stringify(signRecord(f.root, record))}\n`);
+  writeSignedRecord(f, spentRecordPath(f, play), "spent record", { play: name, createdAt: play.createdAt, lines: merged(fresh, kept?.lines ?? []) });
 }
