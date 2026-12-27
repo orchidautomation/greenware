@@ -5,7 +5,8 @@ import { writeAtomic } from "./fsutil.ts";
 import { edgesContent, nodeContent } from "./graph-diff.ts";
 import { type PlayRef, playDir } from "./play.ts";
 import { eachString, hideClay, hidePrivate, marker } from "./private-data.ts";
-import { repsOf, withoutRepCode } from "./rep-code.ts";
+import { namesReps, routesToReps } from "./play-reps.ts";
+import { ANYONE, NOBODY, repsOf, withoutRepCode } from "./rep-code.ts";
 
 /** The committed record of what Build made. The engine writes it; the payloads beside it in build/ stay out of git. */
 export const BUILT_GRAPH = "build/graph.json";
@@ -24,10 +25,14 @@ function suppressed(f: Factory, clientId: string): Set<string> {
 /**
  * The draft's nodes, settings and wiring, for whoever builds on it later. It leaves out the credentials people typed
  * into it, emails and phone numbers, every company or person on the client's suppression lists, and the code that is made
- * from the client's rep list.
+ * from the client's rep list. `namesReps` in it says whether the rest named one of the reps before any address was taken
+ * out, for a play that hands work to them: that can't be told from the file.
  */
 export function writeBuiltGraph(f: Factory, ref: PlayRef, at: { workflowId: string; snapshotId: string }, graph: Record<string, unknown>): void {
-  const [lists, reps] = [suppressed(f, ref.client), repsOf(f, ref.client)];
+  const lists = suppressed(f, ref.client);
+  const hands = routesToReps(playDir(f, ref));
+  const all = repsOf(f, ref.client);
+  const reps = all === ANYONE && !hands ? NOBODY : all;
   const clean = (text: string) =>
     hidePrivate(
       text
@@ -35,6 +40,8 @@ export function writeBuiltGraph(f: Factory, ref: PlayRef, at: { workflowId: stri
         .replace(ENTRY, (e) => (lists.has(e.toLowerCase().replace(/^www\./, "")) ? marker("suppression entry") : e)),
     );
   const { summary, nodes } = graph as { summary?: { triggers?: unknown; edges?: unknown }; nodes?: Record<string, unknown>[] };
-  const built = { ...at, triggers: summary?.triggers ?? [], nodes: (nodes ?? []).map((n) => nodeContent(withoutRepCode([n], reps)[0]!)), edges: edgesContent(summary?.edges ?? []) };
+  const said = { triggers: summary?.triggers ?? [], nodes: (nodes ?? []).map((n) => nodeContent(withoutRepCode([n], reps)[0]!)), edges: edgesContent(summary?.edges ?? []) };
+  const named = hands ? namesReps(f, ref, said) : null;
+  const built = { ...at, ...(named === null ? {} : { namesReps: named }), ...said };
   writeAtomic(join(playDir(f, ref), BUILT_GRAPH), `${JSON.stringify(eachString(hideClay(built), clean), null, 2)}\n`);
 }

@@ -161,3 +161,6 @@ export function keepOutOfGit(dir: string, before: Before, written: readonly stri
 
 /** Take these files off the list, whoever wrote them last. */
 export const takeOff = (dir: string, files: readonly string[]): void => keepOutOfGit(dir, { stamps: new Map(), kept: read(dir).kept }, files, []);
+
+/** Put these files on the list, whoever wrote them. */
+export const putOn = (dir: string, files: readonly string[]): void => keepOutOfGit(dir, { stamps: new Map(), kept: read(dir).kept }, [], files);
