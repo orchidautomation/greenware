@@ -6,7 +6,7 @@ import { appendEvent, createPlay, listPlays, listPlaysWithProblems, loadPlay, lo
 import { acquireLease } from "../src/core/lease.ts";
 import { FactoryError, loadClient } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
-import { acceptAllDefaults, loadQuestions, openQuestions, READING_QUESTION } from "../src/core/questions.ts";
+import { acceptAllDefaults, loadQuestions, markShown, openQuestions, READING_QUESTION } from "../src/core/questions.ts";
 import { correctReading, decideGate, pendingRulings } from "../src/core/gates.ts";
 import { inboxPopup, gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -25,6 +25,12 @@ test("play ids drop the lead-in and end on a whole word", () => {
   expect(playSlug("lookalikes off last 45 days of closed-won, routed to AEs")).toBe("lookalikes-off-last-45-days-of-closed");
   expect(playSlug("new hires at target accounts get a gift")).toBe("new-hires-at-target-accounts-get-a-gift"); // "new" kept: it's the idea
   expect(playSlug("!!!")).toBe("play");
+  // A name shows on screens, in Slack and in folder names (ORCHID-750).
+  expect(playSlug("Email jane.doe@acme.com about the renewal")).toBe("email-about-the-renewal");
+  expect(playSlug("notify jane @ acme.com and bob%40x.io daily")).toBe("notify-and-daily");
+  expect(playSlug("call +1 (415) 555-0134 when a deal closes")).toBe("call-when-a-deal-closes");
+  expect(playSlug("jane＠acme.com")).toBe("play");
+  expect(playSlug("companies with 51-200 employees that hired since Q3 2026")).toBe("companies-with-51-200-employees-that");
 });
 
 test("a play can't start for a client with no pinned Clay workspace", () => {
@@ -45,6 +51,8 @@ test("the reading can be corrected while Clarify waits: the correction is a bind
   expect(readdirSync(join(playDir(t.f, ref), "feedback")).some((n) => /^gate-reading-.*\.md$/.test(n))).toBe(true);
   const reread = await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") });
   expect(reread).toMatchObject({ stage: "clarify", status: "waiting_human" });
+  expect(() => acceptAllDefaults(t.f, ref)).toThrow("no default was taken"); // nobody has seen what it asks now
+  markShown(t.f, ref, loadQuestions(t.f, ref)!.questions);
   acceptAllDefaults(t.f, ref);
   expect(() => correctReading(t.f, ref, "too late")).toThrow(/while Clarify waits.*Gate A/);
 });

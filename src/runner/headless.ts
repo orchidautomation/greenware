@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { connect } from "node:net";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -6,8 +7,10 @@ import { privateClayLauncher } from "../clay/bin.ts";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { staleMaestroSettings } from "../herdr/maestro-settings.ts";
 import { writeAtomic } from "../core/fsutil.ts";
-import { anyCase, BUN_PATH_CONFIGS, type Factory } from "../core/factory.ts";
+import { anyCase, BUN_PATH_CONFIGS, type Factory, PACKAGE_ROOT } from "../core/factory.ts";
 import { KILL_GRACE_MS, liveRuns, signalGroup } from "../core/lease.ts";
+import { SLACK_ENV } from "../core/notice-channels.ts";
+import { type ModelError, modelPassing, type Passing } from "../core/passing.ts";
 import { stagePolicy } from "./stage-policy.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 import { stderrTail } from "./stderr.ts";
@@ -16,7 +19,7 @@ export { ENGINE_OWNED_PLAY_FILES } from "./stage-policy.ts";
 
 /** Tools a stage agent may use. Clay is reachable only through `gw clay`, which enforces stage permissions. */
 export const STAGE_ALLOWED_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash(gw clay *)", "Bash(gw clay:*)"];
-export const STAGE_DISALLOWED_TOOLS = ["Bash(clay *)", "Bash(curl *)", "Bash(gw action *)", "Bash(gw retire *)", "Bash(gw todo *)", "Bash(gw accept *)", "WebFetch", "WebSearch"];
+export const STAGE_DISALLOWED_TOOLS = ["Bash(clay *)", "Bash(curl *)", "Bash(gw action *)", "Bash(gw retire *)", "Bash(gw todo *)", "Bash(gw accept *)", "Bash(gw pause *)", "Bash(gw resume *)", "WebFetch", "WebSearch"];
 
 /**
  * One stage's deny rules in Claude Code's form: the shell and web denials every stage shares, then the stage's path
@@ -350,10 +353,12 @@ export function sweepStageSettings(f: Pick<Factory, "root">): number {
 
 /**
  * Write the `--settings` file one agent loads: the user's sign-in settings, no user hooks, then `rest`. Owner-only,
- * since it may hold an API key; a file, never inline JSON, so no key shows on a command line.
+ * since it may hold an API key; a file, never inline JSON, so no key shows on a command line. Its `env` empties the Slack
+ * address for everything the agent runs, whatever the shell that started it had.
  */
 export function writeAgentSettings(path: string, rest: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): string {
-  writeAtomic(path, `${JSON.stringify({ ...userAuthSettings(env), ...NO_USER_HOOKS, ...rest }, null, 2)}\n`, 0o600);
+  const auth = userAuthSettings(env);
+  writeAtomic(path, `${JSON.stringify({ ...auth, env: { ...(auth.env as Record<string, string> | undefined), [SLACK_ENV]: "" }, ...NO_USER_HOOKS, ...rest }, null, 2)}\n`, 0o600);
   return path;
 }
 
@@ -408,6 +413,13 @@ interface StreamLine {
   total_cost_usd?: number;
   result?: string;
   message?: { content?: Array<{ type: string; text?: string; name?: string; input?: unknown }> };
+  /** On an assistant line: the category of an API error. */
+  error?: unknown;
+  /** On a result line: what the API answered, null when nothing did, and Claude Code's name for it. */
+  terminal_reason?: unknown;
+  api_error_status?: unknown;
+  api_error?: unknown;
+  rate_limit_info?: { status?: string; resetsAt?: number; errorCode?: string };
 }
 
 export interface ClaudeRun {
@@ -466,7 +478,7 @@ export function runClaude(run: ClaudeRun): Promise<StageRunResult> {
     // Its own process group (detached), so the agent and everything it starts can be killed together.
     // PWD is the folder as gw spells it: without it, Claude Code knows only the real path, and in a factory reached
     // through a link it refuses an agent the absolute paths its prompt names.
-    const child = spawn(bin, run.args, { cwd: run.cwd, env: { ...process.env, ...run.env, PWD: run.cwd }, stdio: ["pipe", "pipe", "pipe"], detached: true });
+    const child = spawn(bin, run.args, { cwd: run.cwd, env: { ...process.env, ...run.env, [SLACK_ENV]: "", PWD: run.cwd }, stdio: ["pipe", "pipe", "pipe"], detached: true });
     const pgid = child.pid;
     let stopped: { interrupted: boolean; error: string } | null = null;
     let killTimer: ReturnType<typeof setTimeout> | null = null;
@@ -500,6 +512,8 @@ export function runClaude(run: ClaudeRun): Promise<StageRunResult> {
     let buf = "";
     let stderr = "";
     let result: StageRunResult = { ok: false, error: "claude exited without a result" };
+    let category: string | undefined;
+    let limit: ModelError["limit"];
     const handle = (line: string) => {
       if (!line.trim()) return;
       let ev: StreamLine;
@@ -509,7 +523,10 @@ export function runClaude(run: ClaudeRun): Promise<StageRunResult> {
         return;
       }
       if (ev.type === "system" && ev.session_id) result.sessionId = ev.session_id;
+      if (ev.type === "rate_limit_event") limit = ev.rate_limit_info;
       if (ev.type === "assistant") {
+        // The last turn's: an error the agent got past says nothing about how the run ended.
+        category = typeof ev.error === "string" ? ev.error : undefined;
         for (const c of ev.message?.content ?? []) {
           if (c.type === "text" && c.text) run.onEvent?.("agent.text", { text: c.text.slice(0, 2000) });
           if (c.type === "tool_use") run.onEvent?.("agent.tool", { name: c.name, input: c.input });
@@ -522,6 +539,16 @@ export function runClaude(run: ClaudeRun): Promise<StageRunResult> {
           sessionId: ev.session_id ?? result.sessionId,
           costUsd: ev.total_cost_usd,
         };
+        // Only a run the API itself ended: the agent's own failure (too many turns, a refused tool) isn't one.
+        const passing = ev.is_error && (ev.terminal_reason === undefined || ev.terminal_reason === "api_error")
+          ? modelPassing({
+              ...(typeof ev.api_error_status === "number" || ev.api_error_status === null ? { status: ev.api_error_status } : {}),
+              ...(typeof ev.api_error === "string" ? { apiError: ev.api_error } : {}),
+              category,
+              limit,
+            })
+          : null;
+        if (passing) result.passing = passing;
         run.onEvent?.("agent.result", { ok: result.ok, costUsd: ev.total_cost_usd, subtype: ev.subtype });
       }
     };
@@ -557,10 +584,51 @@ export function runClaude(run: ClaudeRun): Promise<StageRunResult> {
   });
 }
 
+/** Whether a connection to this address opens. Nothing is sent. An address that can't be read counts as reachable. */
+function reachable(url: string): Promise<boolean> {
+  let at: URL;
+  try {
+    at = new URL(url);
+  } catch {
+    return Promise.resolve(true);
+  }
+  return new Promise((done) => {
+    const socket = connect({ host: at.hostname.replace(/^\[|\]$/g, ""), port: Number(at.port) || (at.protocol === "http:" ? 80 : 443) });
+    const end = (open: boolean) => {
+      socket.destroy();
+      done(open);
+    };
+    socket.setTimeout(10_000, () => end(false));
+    socket.once("connect", () => end(true));
+    socket.once("error", () => end(false));
+  });
+}
+
 /** Runs one stage as a `claude -p` subprocess using the user's own Claude Code login. */
 export class HeadlessRunner implements Runner {
   readonly name = "headless";
-  constructor(private readonly bin = process.env.GW_CLAUDE_BIN ?? "claude") {}
+  constructor(private readonly bin = process.env.GW_CLAUDE_BIN ?? "claude", private readonly authStatusMs = 15_000) {}
+
+  async stillAway(kind: Passing["kind"]): Promise<boolean> {
+    const user = userAuthSettings();
+    const env: NodeJS.ProcessEnv = { ...process.env, ...(user.env as Record<string, string> | undefined) };
+    if (kind === "network") {
+      // A provider or a proxy reaches the model another way: only a direct connection is tried.
+      if (Object.entries(env).some(([k, v]) => v && /^(CLAUDE_CODE_USE_\w+|(HTTPS?|ALL)_PROXY)$/i.test(k))) return false;
+      return !(await reachable(env.ANTHROPIC_BASE_URL || "https://api.anthropic.com"));
+    }
+    if (kind === "login") {
+      if (AUTH_SETTING_KEYS.some((k) => user[k]) || env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN) return false;
+      const r = spawnSync(this.bin, ["auth", "status"], { cwd: PACKAGE_ROOT, encoding: "utf8", timeout: this.authStatusMs, killSignal: "SIGKILL", env, stdio: ["ignore", "pipe", "ignore"] });
+      try {
+        const said = JSON.parse(r.stdout) as { loggedIn?: unknown; authMethod?: unknown };
+        return said.loggedIn === false && said.authMethod === "none";
+      } catch {
+        return false; // an older Claude Code has no such command
+      }
+    }
+    return false;
+  }
 
   async runStage(ctx: StageContext): Promise<StageRunResult> {
     try {

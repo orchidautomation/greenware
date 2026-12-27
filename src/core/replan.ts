@@ -21,8 +21,9 @@ function contractScope(bytes: Buffer): string {
 }
 
 /**
- * prereqs.json without `decisions`: the person's ruling answers those questions, so a replan that drops them is what the
- * ruling asked for. One that raises a question gets a needs-ruling.md, which stops a standing approval on its own.
+ * prereqs.json without `decisions`: a standing approval is only given once every open decision is answered
+ * (standingApproval, gates.ts), so a replan that drops them is what the ruling asked for. One that still raises a question
+ * gets a needs-ruling.md, which stops a standing approval on its own.
  */
 function prereqsScope(bytes: Buffer): string | Buffer {
   try {

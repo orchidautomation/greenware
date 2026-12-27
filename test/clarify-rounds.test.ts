@@ -5,9 +5,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { advance, resetForRetry } from "../src/core/engine.ts";
+import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { createPlay, loadPlay, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, assumedAnswers, loadQuestions, openQuestions } from "../src/core/questions.ts";
+import { waitOf } from "../src/core/waits.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { renderPlay } from "../src/herdr/watch.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -35,6 +36,23 @@ test("six open P0s are all asked in one round, past maxQuestionsPerRound", async
   expect(open.filter((x) => x.priority === "P0").map((x) => x.id)).toEqual(["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"]);
   expect(t.f.config.maxQuestionsPerRound).toBe(5);
   expect(loadPlay(t.f, ref).statusMessage).toBe("8 questions waiting for you (Clarify round 1 of 2)");
+});
+
+test("a waiting play says how many questions are still open after each answer, and it is still the same wait (ORCHID-757)", async () => {
+  const ref = await waiting();
+  const since = waitOf(t.f, loadPlay(t.f, ref));
+  answerQuestion(t.f, ref, "Q1", "US only");
+  expect(loadPlay(t.f, ref).statusMessage).toBe("7 questions waiting for you (Clarify round 1 of 2)");
+  expect(waitOf(t.f, loadPlay(t.f, ref))).toEqual(since);
+  answerQuestion(t.f, ref, "Q1", "US and Canada"); // changed, not one fewer
+  expect(loadPlay(t.f, ref).statusMessage).toBe("7 questions waiting for you (Clarify round 1 of 2)");
+  // Answered while stopped: it waits for what is open now, not for what was open then.
+  stopPlay(t.f, ref, { comment: "asking the client", by: "sam" });
+  for (const id of ["Q2", "Q3", "Q4", "Q5", "Q6"]) answerQuestion(t.f, ref, id, null);
+  expect(resetForRetry(t.f, ref).statusMessage).toBe("2 questions waiting for you (Clarify round 1 of 2)");
+  answerQuestion(t.f, ref, openQuestions(loadQuestions(t.f, ref))[0]!.id, "The account owner");
+  const play = loadPlay(t.f, ref);
+  expect([play.status, play.statusMessage]).toEqual(["waiting_human", "1 question waiting for you (Clarify round 1 of 2)"]);
 });
 
 test("taking the defaults goes on without a second round; Gate A lists every assumed answer and how to change it", async () => {

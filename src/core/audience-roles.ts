@@ -5,7 +5,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { normalizeRelativeDates } from "./audience-filter.ts";
+import { normalizeDates } from "./audience-filter.ts";
 import { conceptAliases } from "./fields.ts";
 import { canonical } from "./integrity.ts";
 import { saysOptOut, spaced } from "./opt-out-words.ts";
@@ -66,7 +66,7 @@ export function conjuncts(filter: unknown): Node[] {
 export const holdsEverything = (filter: unknown): boolean => isNode(filter) && conjuncts(filter).length === 0;
 
 /** One key per cut: the same conditions in any order, and a relative date in any spelling, are the same cut. */
-export const filterKey = (filter: unknown): string => canonical(normalizeFilterForComparison(normalizeRelativeDates(filter)) ?? null);
+export const filterKey = (filter: unknown): string => canonical(normalizeFilterForComparison(normalizeDates(filter)) ?? null);
 
 const path = (n: Node): string[] => (Array.isArray(n.dataPath) ? n.dataPath.map(String) : []);
 const holds = (text: string, phrase: string) => ` ${text} `.includes(` ${phrase} `);

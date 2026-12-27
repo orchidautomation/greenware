@@ -17,6 +17,9 @@ for (const k of Object.keys(process.env)) if (k.startsWith("HERDR_")) delete pro
 const noHerdr = join(mkdtempSync(join(tmpdir(), "gw-no-herdr-")), "herdr");
 writeFileSync(noHerdr, "#!/bin/sh\necho 'herdr is not available in tests' >&2\nexit 1\n", { mode: 0o755 });
 process.env.HERDR_BIN_PATH = noHerdr;
+// …nor sends anyone a notice: a test that wants one passes its own machine, or unsets this and points Slack at itself.
+process.env.GW_NO_NOTICES = "1";
+delete process.env.GW_SLACK_WEBHOOK_URL;
 // The twin's workspace starts empty, like a fresh live one. The scenarios in this suite play a workspace with a
 // saved audience and ledger fields, so they opt in; tests of the empty default clear this.
 process.env.GW_TWIN_WORKSPACE = "seeded";

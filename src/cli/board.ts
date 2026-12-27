@@ -1,5 +1,6 @@
 import { gateReplan, type PlayDamage } from "../core/gate-replan.ts";
 import type { Factory } from "../core/factory.ts";
+import { inOnePass } from "../core/hold.ts";
 import { playDamage } from "../core/inbox.ts";
 import { inspectRun } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
@@ -150,7 +151,9 @@ const MAX_NEXT = 5;
  * `gw status`: the board, then one `next:` line per play that needs a person (or needs running), in board
  * order, so the last line is the step most worth taking. Damaged plays share one step, after all the others.
  */
-export function renderStatus(f: Factory, plays: PlayState[], width: number | BoardOptions = termWidth()): string {
+export const renderStatus = (f: Factory, plays: PlayState[], width: number | BoardOptions = termWidth()): string => inOnePass(f, () => statusLines(f, plays, width));
+
+function statusLines(f: Factory, plays: PlayState[], width: number | BoardOptions): string {
   const o = typeof width === "number" ? { width } : width;
   const w = o.width ?? termWidth();
   const damaged = damageAmong(plays, { ...o, factory: f });

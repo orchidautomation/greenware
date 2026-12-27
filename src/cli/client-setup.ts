@@ -3,10 +3,10 @@ import { join, relative } from "node:path";
 import { clayConfigHome, clientDir, type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { functionsProposalBase } from "../core/functions.ts";
 import { sha256 } from "../core/fsutil.ts";
-import { ProposedStandards } from "../core/standards.ts";
+import { ProposedStandards, shownRule } from "../core/standards.ts";
 import { resolveFieldProposal } from "../core/fields.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
-import { contextProposalBase, loginWorkspaces, onboardClient, pinWorkspace, recordContextBaseline, type SignedInWorkspace, workspaceMismatch, workspaceRefusal } from "../core/onboard.ts";
+import { contextProposalBase, loginWorkspaces, onboardClient, pinWorkspace, recordContextBaseline, signedInElsewhere, type SignedInWorkspace, workspaceMismatch, workspaceRefusal } from "../core/onboard.ts";
 import type { ClientConfig } from "../core/schemas.ts";
 import { clayVersion, runClay } from "./claycli.ts";
 import { dim, fields, green, yellow } from "./format.ts";
@@ -47,9 +47,9 @@ const label = (w: { id: string; name: string | null }) => `${w.id}${w.name ? ` (
 
 /**
  * Which signed-in workspace the client should use: the pinned one, --workspace, the person's pick among
- * several, or the only one. Returns how many workspaces the login is signed in to.
+ * several, or the only one. Returns that one, and how many workspaces the login is signed in to.
  */
-async function chooseWorkspace(f: Factory, c: ClientConfig, opts: LoginOptions, log: Log): Promise<number> {
+async function chooseWorkspace(f: Factory, c: ClientConfig, opts: LoginOptions, log: Log): Promise<{ chosen: string; count: number }> {
   if (opts.workspace && c.clayWorkspaceId && opts.workspace !== c.clayWorkspaceId) {
     throw new FactoryError(`${c.id} is already pinned to workspace ${c.clayWorkspaceId}. To move it, fix clayWorkspaceId in client.yaml first.`);
   }
@@ -70,7 +70,10 @@ async function chooseWorkspace(f: Factory, c: ClientConfig, opts: LoginOptions, 
     if (!opts.ask) throw new FactoryError(`${c.id}'s Clay login is signed in to ${all.length} workspaces:\n${list}\nChoose one: gw client login ${c.id} --workspace <id>`);
     log(`${c.id}'s Clay login is signed in to ${all.length} workspaces:\n${list}`);
     const n = all.findIndex((w) => w.active) + 1;
-    const answer = ((await opts.ask(`Which one is ${c.name}'s? [${n}] › `)) ?? "").trim();
+    const typed = await opts.ask(`Which one is ${c.name}'s? [${n}] › `);
+    // Enter takes the active one; Ctrl-D, Esc or a closed window takes none.
+    if (typed === null) throw new FactoryError(`No workspace was chosen. Nothing was pinned. Choose one: gw client login ${c.id}`);
+    const answer = typed.trim();
     target = answer ? (all[Number(answer) - 1] ?? all.find((w) => w.id === answer)) : active;
     if (!target) throw new FactoryError(`"${answer}" isn't one of the listed workspaces. Nothing was pinned.`);
   }
@@ -81,7 +84,7 @@ async function chooseWorkspace(f: Factory, c: ClientConfig, opts: LoginOptions, 
     switchWorkspace(f, c, target.id);
     log(`Switched ${c.id}'s Clay login to ${label(target)}.`);
   }
-  return all.length;
+  return { chosen: (target ?? active).id, count: all.length };
 }
 
 /**
@@ -92,8 +95,10 @@ async function chooseWorkspace(f: Factory, c: ClientConfig, opts: LoginOptions, 
 export async function pinClientWorkspace(f: Factory, id: string, opts: LoginOptions = {}): Promise<{ id: string; name?: string }> {
   const log = opts.log ?? console.log;
   const c = loadClient(f, id);
-  const several = (await chooseWorkspace(f, c, opts, log)) > 1;
+  const { chosen, count } = await chooseWorkspace(f, c, opts, log);
   const { active } = loginWorkspaces(f, id);
+  // The login can move while the list is open: what follows is about the workspace they chose, or nothing is pinned.
+  if (active.id !== chosen) throw new FactoryError(signedInElsewhere(id));
   const doubt = c.clayWorkspaceConfirmed ? null : workspaceMismatch(c, active.name);
   if (doubt) {
     log(`! ${label(active)} may not be ${c.name}'s workspace: ${doubt}. Every play for ${id} would read and build there.`);
@@ -101,11 +106,12 @@ export async function pinClientWorkspace(f: Factory, id: string, opts: LoginOpti
     if (!ok && opts.ask) ok = /^y(es)?$/i.test(((await opts.ask(`Pin it to ${id} anyway? [y/N] › `)) ?? "").trim());
     if (!ok) {
       throw new FactoryError(
-        opts.ask ? `Not pinned. Sign ${id} in to ${c.name}'s own Clay workspace (it is kept alongside this one), then run gw client login ${id} again.` : workspaceRefusal(c, active, doubt, several),
+        opts.ask ? `Not pinned. Sign ${id} in to ${c.name}'s own Clay workspace (it is kept alongside this one), then run gw client login ${id} again.` : workspaceRefusal(c, active, doubt, count > 1),
       );
     }
   }
-  const { workspace } = pinWorkspace(f, id, { confirmed: true });
+  // Checked again as it is pinned: the yes above was for that workspace too.
+  const { workspace } = pinWorkspace(f, id, { confirmed: true, only: chosen });
   log(`✓ ${id} → Clay workspace ${workspace.id}${workspace.name ? ` (${workspace.name})` : ""}${doubt ? ", confirmed as theirs" : ""}`);
   return workspace;
 }
@@ -247,7 +253,7 @@ export function proposedStandards(f: Factory, id: string): string[] {
   const p = join(clientDir(f, id), "standards.proposed.json");
   if (!existsSync(p)) return [];
   try {
-    return ProposedStandards.parse(JSON.parse(readFileSync(p, "utf8"))).standards.map((s) => `${s.key}: ${s.rule}`);
+    return ProposedStandards.parse(JSON.parse(readFileSync(p, "utf8"))).standards.map((s) => `${s.key}: ${shownRule(s.rule)}`);
   } catch {
     return [];
   }

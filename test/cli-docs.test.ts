@@ -4,7 +4,7 @@
  * of the Herdr table) that names every flag the entry takes.
  */
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SPECS } from "../src/cli/args.ts";
 import { DOCS_BASE, docsFor } from "../src/cli/docs-links.ts";
@@ -194,10 +194,40 @@ function badDocCommands(doc: string, known: Set<string>): string[] {
   return [...bad].sort();
 }
 
-/** The anchor a docs site gives a heading: lowercase, punctuation removed, spaces to hyphens, underscores kept. */
+/**
+ * The anchor the docs site gives a heading: lowercase, punctuation removed, spaces to hyphens, underscores kept. Outside
+ * code it reads `--` as a dash, which goes too, and it ends no anchor in a hyphen.
+ */
 function headingSlug(heading: string): string {
-  return heading.toLowerCase().replace(/[^a-z0-9 _-]/g, "").replace(/ /g, "-");
+  const text = heading.split(/(`[^`]*`)/).map((part) => (part.startsWith("`") ? part : part.replace(/--+/g, ""))).join("");
+  return text.toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, "").replace(/ /g, "-").replace(/-+$/, "");
 }
+
+// Heading and id as `blume build` wrote them to dist/client/reference/troubleshooting/index.html.
+test.each([
+  ['"--from takes a play that waits for you to say which client it is for"', "from-takes-a-play-that-waits-for-you-to-say-which-client-it-is-for"],
+  ['"--from … would undo an approved gate"', "from--would-undo-an-approved-gate"],
+  ['"Nothing was approved: --… could mean a wait, a limit or a no"', "nothing-was-approved--could-mean-a-wait-a-limit-or-a-no"],
+  ['"Unknown client …. Did you mean …?"', "unknown-client--did-you-mean"],
+  ['"No permission to use …"', "no-permission-to-use"],
+  ["`Gate B: no client standards apply — approve with --ack-no-standards`", "gate-b-no-client-standards-apply--approve-with---ack-no-standards"],
+  ["`clay_version_mismatch`, or `gw doctor` says the Clay CLI must be 1.39.0", "clay_version_mismatch-or-gw-doctor-says-the-clay-cli-must-be-1390"],
+])("a heading's anchor is the one the site builds: %s", (heading, id) => expect(headingSlug(heading)).toBe(id));
+
+test("every anchor in the error docs map, and every link inside the troubleshooting page, is a heading's", () => {
+  const anchors = new Set([...TROUBLE.matchAll(/^#{2,4} (.*)$/gm)].map((m) => headingSlug(m[1]!)));
+  const map = readFileSync(join(ROOT, "src", "cli", "docs-links.ts"), "utf8");
+  const named = [...map.matchAll(/, "([a-z0-9_-]+)"\],?$/gm), ...TROUBLE.matchAll(/\]\(#([^)]+)\)/g)].map((m) => m[1]!);
+  expect(named.length).toBeGreaterThan(100);
+  expect(named.filter((a) => !anchors.has(a))).toEqual([]);
+});
+
+test("the troubleshooting index lists every entry that names an exit code, under that code", () => {
+  const index = TROUBLE.slice(TROUBLE.indexOf("## Find your message"), TROUBLE.indexOf("\n## Setup"));
+  for (const [, heading, code] of TROUBLE.matchAll(/^### (.*\(exit (\d+)\).*)$/gm)) {
+    expect(index.split("\n").find((l) => l.startsWith(`| \`${code}\` |`)), heading).toContain(`(#${headingSlug(heading!)})`);
+  }
+});
 
 /** The plugin's internal hooks get a sentence, not a usage entry and a reference section. */
 const INTERNAL_HELP = new Set(["herdr view", "herdr open-pane"]);
@@ -249,6 +279,8 @@ test("every troubleshooting anchor the error docs map names is a real heading", 
     "golive.md can't be applied as written",
     "busy",
     "Gate A needs gold data",
+    "Gate A needs your yes to one more thing, so nothing was approved.",
+    "Gate A needs your yes to 3 more things, so nothing was approved.",
     "a newer research proposal is waiting",
     'Nothing was approved: "yes but only US" isn\'t a plain yes, and approving starts Build right away.',
     'Nothing was approved: "1: yes, once legal signs" asks for a wait, which an approval can\'t keep, and approving starts Build right away.',
@@ -256,9 +288,14 @@ test("every troubleshooting anchor the error docs map names is a real heading", 
     'Nothing was approved: "1: ?" doesn\'t say what you decide, so question 1 still needs your decision, and approving starts Build right away.',
     'Nothing was approved: --accept-unverified "once Sam is back" could mean a wait, a limit or a no, and approving publishes the draft right away.',
     'Nothing was approved or sent back: --approve covers the Plan limit line only, and "only US" isn\'t part of it.',
+    'Cannot approve the plan: golive.md line 5 sets the run mode to "production" at go-live, but the live-run check asks for "live"',
+    `Gate B: A2 is a holdout whose gold data was missing at Gate A, so it didn't pass.`,
     "Nothing was approved: an audience cut has become empty since you were shown the counts: source x: 0 records.",
     "Approving a gate is a person's to decide, so nothing was changed: it requires a person at the terminal.",
     "acme/p may already be published: Publish was sent to Clay.",
+    "only published.json says which workflow acme/p runs, because it has no signed snapshot. Nothing was changed.",
+    "published.json names wf_a, but Publish's receipt names wf_b, so Greenware can't tell which one is live.",
+    "acme/p can't be resumed: acme/p: an opt-out list changed since it went live. Nothing was started",
     `"not quite right" doesn't say what to change.`,
     'The comment needs more than an acknowledgement (got "ok"): say what you decide.',
     "--waive-gold must be real text, so nothing was recorded. Replace <the user's reason> with your reason.",
@@ -283,5 +320,18 @@ test("every troubleshooting anchor the error docs map names is a real heading", 
   expect(docsFor(`Everything after the # would be lost, so nothing was done: "x".`, "usage")).toBe(`${DOCS_BASE}#everything-after-the--would-be-lost-so-nothing-was-done`);
   expect(anchors.has("everything-after-the--would-be-lost-so-nothing-was-done")).toBe(true);
   expect(anchors.has("a-mistyped-command-or-flag")).toBe(true);
+  expect(docsFor("No gw command removes a client. Taking one out …", "usage")).toBe(`${DOCS_BASE}#no-gw-command-removes-a-client`);
+  expect(anchors.has("no-gw-command-removes-a-client")).toBe(true);
   expect(docsFor("something with no entry")).toBe(DOCS_BASE);
+});
+
+// The docs site knows only these; any other component passes `blume validate` and then fails its build. A callout is `:::caution`.
+test("the docs use only components the docs site has", () => {
+  const pages = readdirSync(join(ROOT, "docs"), { recursive: true, encoding: "utf8" }).filter((p) => p.endsWith(".mdx"));
+  const used = pages.flatMap((p) => {
+    const text = readFileSync(join(ROOT, "docs", p), "utf8").replace(/^( *)(`{3,}|~{3,})[\s\S]*?^\1\2/gm, "").replace(/`[^`\n]*`/g, "");
+    return [...text.matchAll(/<([A-Z][A-Za-z]*)/g)].map((m) => `${p}: ${m[1]}`);
+  });
+  expect(used.filter((x) => !/: (?:Card|CardGroup)$/.test(x))).toEqual([]);
+  expect(pages.length).toBeGreaterThan(5);
 });

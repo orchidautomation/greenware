@@ -8,14 +8,15 @@ import { ClayTwin } from "../src/clay/twin.ts";
 import { filterDiff, sameFilter } from "../src/core/audience-filter.ts";
 import { advance } from "../src/core/engine.ts";
 import { addClient, clayConfigHome, loadClient } from "../src/core/factory.ts";
-import { decideGate, isGateApproved } from "../src/core/gates.ts";
+import { previewAudienceChanges } from "../src/core/gate-asks.ts";
+import { decideGate, isGateApproved, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, refString } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { Prereqs } from "../src/core/schemas.ts";
 import { type DslAstCut, loadSetup, verifyDslAstCut } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -66,8 +67,13 @@ async function atGateA(client: string, id: string, audiences: unknown[]): Promis
   return ref;
 }
 
-function approve(ref: PlayRef, updateAudiences?: string[], lines: string[] = []) {
-  return decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data", updateAudiences, report: (l) => lines.push(l) });
+/** A yes to an audience's change is to the change the person was shown, so the gate is shown first, as `gw show` does. */
+function approveUpdate(ref: PlayRef, ids: string[], lines: string[] = []) {
+  previewAudienceChanges(t.f, loadPlay(t.f, ref));
+  return approve(ref, ids, lines, reviewGate(t.f, ref, "A").hash);
+}
+function approve(ref: PlayRef, updateAudiences?: string[], lines: string[] = [], expectedArtifactHash?: string) {
+  return decideGate(t.f, ref, { expectedArtifactHash, gate: "A", decision: "approved", waiveGold: "The twin has no holdout data", updateAudiences, report: (l) => lines.push(l) });
 }
 const updates = (ref: PlayRef) => readEvents(t.f, ref).filter((e) => e.type === "clay.call" && (e.data as { args: string[] }).args.slice(0, 2).join(" ") === "audiences update");
 
@@ -94,7 +100,7 @@ describe("Gate A --update-audience (ORCHID-420)", () => {
     expect(updates(ref)).toEqual([]);
 
     const lines: string[] = [];
-    approve(ref, [id], lines);
+    approveUpdate(ref, [id], lines);
     expect(lines.join("\n")).toContain("saved 1 → reviewed 2 records");
     expect(lines.join("\n")).toContain("+   account.field.employees GreaterThanOrEqual 100");
     expect(filterOf("acme", id)).toEqual(REVIEWED);
@@ -110,7 +116,7 @@ describe("Gate A --update-audience (ORCHID-420)", () => {
     expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_b");
     // Gate B compares Clay with the new filter: the old one coming back is drift, and `gw clay` can't restore a client's audience.
     inClay("acme", ["audiences", "update", id, "--filter", JSON.stringify(SAVED)]);
-    const gateB = () => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
+    const gateB = () => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
     expect(gateB).toThrow(/filter of Closed won .* no longer matches the cut Gate A approved.* restores it in Clay/);
     inClay("acme", ["audiences", "update", id, "--filter", JSON.stringify(REVIEWED)]);
     expect(gateB().decision).toBe("approved");
@@ -124,7 +130,7 @@ describe("Gate A --update-audience (ORCHID-420)", () => {
     expect(() => approve(ref, [other])).toThrow(new RegExp(`--update-audience ${other}: the plan of acme/named names no saved audience with that id`));
     expect(filterOf("acme", other)).toEqual(SAVED);
     const lines: string[] = [];
-    approve(ref, [id], lines);
+    approveUpdate(ref, [id], lines);
     expect(lines.join("\n")).not.toContain("boundary tolerance");
     expect(lines.join("\n")).toContain("already has the reviewed filter; nothing to update");
     expect(updates(ref)).toEqual([]);
@@ -137,7 +143,7 @@ describe("Gate A --update-audience (ORCHID-420)", () => {
     const approvals = join(playDir(t.f, ref), "approvals");
     rmSync(approvals, { recursive: true, force: true });
     writeFileSync(approvals, "not a folder");
-    expect(() => approve(ref, [id])).toThrow();
+    expect(() => approveUpdate(ref, [id])).toThrow();
     expect(filterOf("acme", id)).toEqual(SAVED);
     expect(updates(ref)).toHaveLength(2);
     expect(existsSync(join(approvals, "A.json"))).toBe(false);
@@ -173,7 +179,7 @@ describe("Gate A --update-audience (ORCHID-420)", () => {
     const globex = clientAudience("globex", "Closed won");
     expect(globex).toBe(acme[0]!); // ids repeat across workspaces
     const ref = await atGateA("acme", "isolated", [entry(acme[0]!, "Closed won")]);
-    approve(ref, [acme[0]!]);
+    approveUpdate(ref, [acme[0]!]);
     expect(filterOf("acme", acme[0]!)).toEqual(REVIEWED);
     expect(filterOf("globex", globex)).toEqual(SAVED);
 

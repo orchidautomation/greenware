@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { clayx, type ClayCallOptions } from "../clay/clayx.ts";
+import { clayx, type ClayCallOptions, type ClayCallResult } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
 import { ledgerPath, readLedger } from "./ledger.ts";
@@ -58,21 +58,24 @@ export function loginExpired(f: Factory, clientId: string): boolean {
   const at = `${mtimeMs}:${size}`;
   const hit = logins.get(path);
   if (hit?.at === at) return hit.expired;
-  const last = [...readLedger(f, clientId).calls].reverse().find((c) => c.mode === "live" && !c.args.includes("--help") && (c.exitCode === 0 || /Clay session expired/.test(c.denied ?? "")));
+  const last = [...readLedger(f, clientId).calls].reverse().find((c) => c.mode === "live" && !c.args.includes("--help") && (c.exitCode === 0 || c.passing?.kind === "login" || /Clay session expired/.test(c.denied ?? "")));
   const expired = last !== undefined && last.exitCode !== 0;
   logins.set(path, { at, expired });
   return expired;
 }
 
-/** Read each cut's live count, record them in the play folder for Gate A to show, and return them. */
-export function previewCuts(f: Factory, ref: PlayRef): CutCount[] {
+/**
+ * Read each cut's live count, record them in the play folder for Gate A to show, and return them. `call`: how to ask Clay
+ * instead; when it throws, the counts on record stay.
+ */
+export function previewCuts(f: Factory, ref: PlayRef, call?: (args: string[]) => ClayCallResult): CutCount[] {
   const dir = playDir(f, ref);
   const path = join(dir, CUT_COUNTS);
-  rmSync(path, { force: true });
+  if (!call) rmSync(path, { force: true });
   const cuts: CutCount[] = [];
   const options: ClayCallOptions = { factory: f, client: loadClient(f, loadPlay(f, ref).client), stage: "gate_a", play: ref, mode: f.config.clay };
   const read = (args: string[]): { n: number | null; error?: string; missing?: boolean; json?: unknown } => {
-    const r = clayx(args, options);
+    const r = call ? call(args) : clayx(args, options);
     if (r.exitCode !== 0) {
       const code = errorCode(r.stderr);
       const error = code === "clay_session_expired" ? `the Clay login expired: gw client login ${options.client.id}` : `clay ${args.slice(0, 3).join(" ")} failed (exit ${r.exitCode})`;
@@ -99,6 +102,7 @@ export function previewCuts(f: Factory, ref: PlayRef): CutCount[] {
     cuts.push({ name: a.id, origin: "existing", entityType, role: a.role, expected: a.expected, dsl: size.n, ast: null, error: size.error });
   }
   if (cuts.length) writeJson(path, { at: nowIso(), cuts });
+  else rmSync(path, { force: true });
   return cuts;
 }
 
@@ -111,6 +115,12 @@ export function loadCutCounts(dir: string): CutCount[] {
     return [];
   }
 }
+
+/**
+ * Whether the plan itself expects this cut to hold nobody. Only a plain zero counts, with at most "records" or "rows"
+ * and "today" or "now" after it. Anything more ("0 → grows", a range from 0) says something else too, and is the person's to rule on.
+ */
+export const expectsNone = (c: Pick<CutCount, "expected">): boolean => /^\s*0(?:\s+(?:records|rows))?(?:\s+(?:today|now))?\s*$/i.test(c.expected);
 
 /** Source and suppression cuts that match no records. */
 export function emptyCuts(cuts: CutCount[]): CutCount[] {

@@ -5,6 +5,7 @@ import { parse as parseYaml, parseDocument } from "yaml";
 import { z } from "zod";
 import { isThere } from "./disk.ts";
 import { closest, FactoryError, readYaml, UsageError, writeAtomic, writeYaml, zodIssues } from "./fsutil.ts";
+import { SLACK_ENV } from "./notice-channels.ts";
 import { printable, shellArg } from "./printable.ts";
 import { refuseSecrets, shownBack } from "./secrets.ts";
 import { ClientConfig, DEFAULT_EFFORT, DEFAULT_MODELS, FactoryConfig } from "./schemas.ts";
@@ -26,7 +27,7 @@ export const BUN_RUN_FLAGS = [`--config=${join(PACKAGE_ROOT, "src", "runtime.bun
 export const BUN_PATH_CONFIGS = ["tsconfig.json", "jsconfig.json"] as const;
 
 /** What marks the folder holding a state.json as a play, and not another tool's state file. */
-const PLAY_STATE_MARK = "greenware.play/";
+export const PLAY_STATE_MARK = "greenware.play/";
 
 /** The refusal's error code, in the envelope `gw clay` prints. */
 export const PLAY_CONFIG_CODE = "play_folder_config";
@@ -219,6 +220,11 @@ export function loadFactory(start?: string): Factory {
     if (was) throw new NotFoundError(lostFactoryMessage(was));
     throw new FactoryError("No factory yet. Run `gw start` to set one up (or `gw init <folder>`).");
   }
+  return factoryAt(root);
+}
+
+/** The factory in this folder, with its settings as factory.yaml has them now. */
+export function factoryAt(root: string): Factory {
   let config: FactoryConfig;
   try {
     config = FactoryConfig.parse(parseYaml(readFileSync(join(root, "factory.yaml"), "utf8")));
@@ -271,6 +277,8 @@ clients/*/clay-login/
 clients/*/gold/
 # Suppression lists (customer domains, do-not-contact emails): client data
 clients/*/suppression/
+# Sales reps' names and work emails (to share them, delete this line and the .gitignore in the folder)
+clients/*/reps/
 # Spend ledgers and run records (large, operational)
 clients/*/ledger.jsonl
 # The engine's signing secret, cache and gw shim
@@ -280,6 +288,38 @@ plays/*/*/deliverables/*.csv
 plays/*/*/deliverables/results.json
 plays/*/*/results.json
 plays/*/*/.table-export-*/
+# Rows a person gave to test with, and what Verify read back
+plays/*/*/test-rows/
+plays/*/*/evidence/
+# What Build sent to Clay (it can hold a suppression list); graph.json is what it built, without private data
+plays/*/*/build/*
+!plays/*/*/build/graph.json
+# Data files, wherever they are: lists of customers, companies and people (events.jsonl, a play's history, is yours to commit)
+*.[cC][sS][vV]
+*.[cC][sS][vV].*
+*.[tT][sS][vV]
+*.[xX][lL][sS]
+*.[xX][lL][sS][xXmMbB]
+*.numbers
+*.ndjson
+*.parquet
+plays/*/*/*/**/*.jsonl
+plays/*/*/[!e]*.jsonl
+plays/*/*/e[!v]*.jsonl
+*results.json
+*results[-_.0-9]*[0-9].json
+*rows.json
+*rows[-_.0-9]*[0-9].json
+*records.json
+*records[-_.0-9]*[0-9].json
+*people.json
+*people[-_.0-9]*[0-9].json
+*contacts.json
+*contacts[-_.0-9]*[0-9].json
+*leads.json
+*leads[-_.0-9]*[0-9].json
+*accounts.json
+*accounts[-_.0-9]*[0-9].json
 # Per-stage context snapshots (copies of client files and knowledge)
 plays/*/*/.greenware/
 # Onboarding and shortlist work folders (raw web pages and Clay facts)
@@ -305,6 +345,9 @@ export function missingIgnores(root: string): string[] {
   return FACTORY_GITIGNORE.split("\n").filter((line) => line && !line.startsWith("#") && !have.has(line));
 }
 
+const BUILD_FILES = "plays/*/*/build/*";
+const BUILT = "plays/*/*/build/graph.json";
+
 /** What a pattern this factory needs, and FACTORY_GITIGNORE lacks, is for. */
 const LOGIN_NOTE = "# The folder a client's Clay login is kept in (clayConfigHome in its client.yaml)";
 
@@ -320,6 +363,8 @@ export function addMissingIgnores(root: string, patterns: readonly string[] = mi
     const at = shellArg(path);
     throw new FactoryError(`${path} is a link, and git doesn't read a .gitignore through one, so nothing in it counts. Put the file itself there: cp ${at} ${shellArg(`${path}.new`)} && mv ${shellArg(`${path}.new`)} ${at}`);
   }
+  // The last line that matches wins, so what a line leaves in goes after it, there already or not.
+  if (patterns.includes(BUILD_FILES) && !patterns.includes(`!${BUILT}`)) patterns = [...patterns, `!${BUILT}`];
   const own = FACTORY_GITIGNORE.split("\n").filter(Boolean);
   const more = patterns.filter((p) => !own.includes(p));
   const made = !existsSync(path);
@@ -486,7 +531,7 @@ export function loadClient(f: Factory, id: string): ClientConfig {
   // Checking the id first keeps one like ../acme from reading a client.yaml outside clients/.
   if (!ClientConfig.shape.id.safeParse(id).success) throw unknownClient(f, id);
   const path = join(clientDir(f, id), "client.yaml");
-  if (!isThere(path)) throw unknownClient(f, id);
+  if (!isThere(path)) throw lostClients(f).includes(id) ? new FactoryError(`${path} is missing, though the rest of the client is there. Restore it from git.`) : unknownClient(f, id);
   const client = readYaml(path, ClientConfig, "Fix it by hand, or restore it from git.");
   // A folder that arrived any other way than `gw client add` (a copy, a restore, a template) can carry the
   // original's id, and every Clay call, login, standard, holdout and ledger write follows the id, not the folder.
@@ -511,10 +556,23 @@ export function clientIdMismatch(f: Factory, folder: string): string | null {
   }
 }
 
+/** Whether a word is the exact id of a client here, without reading the others. */
+export const isClient = (f: Factory, id: string): boolean => ClientConfig.shape.id.safeParse(id).success && isThere(join(clientDir(f, id), "client.yaml"));
+
 export function listClients(f: Factory): string[] {
   const dir = join(f.root, "clients");
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((d) => isThere(join(dir, d, "client.yaml"))).sort();
+}
+
+/** Client folders without the client.yaml that made them one: other files of the client, or its plays, are still there. Damaged, not gone. */
+export function lostClients(f: Factory): string[] {
+  const dir = join(f.root, "clients");
+  const isLost = (id: string) => {
+    if (!ClientConfig.shape.id.safeParse(id).success || isClient(f, id) || !statSync(join(dir, id), { throwIfNoEntry: false })?.isDirectory()) return false;
+    return existsSync(join(f.root, "plays", id)) || readdirSync(join(dir, id)).some((x) => x === "client.yaml" || LEFTOVERS.some(([name]) => name.test(x)));
+  };
+  return existsSync(dir) ? readdirSync(dir).filter(isLost).sort() : [];
 }
 
 export function clayConfigHome(f: Factory, client: ClientConfig): string {
@@ -714,11 +772,13 @@ export function shimPath(f: Factory, basePath = process.env.PATH ?? ""): string 
 }
 
 /**
- * POSIX shell command that puts `<factory>/.greenware/bin` back ahead of `~/.local/bin` inside an
- * interactive login shell after `~/.zshrc` or `~/.bashrc` has run.
+ * The line gw types into an agent's Herdr pane before its agent starts, for what `~/.zshrc` or `~/.bashrc` may have set:
+ * it empties the Slack address, which no agent gets, and puts `<factory>/.greenware/bin` back ahead of `~/.local/bin`.
+ * An empty value and not `unset`, which fish doesn't have. The shell runs it before it reads the agent's own line. A
+ * startup file that asks something can swallow part of it, so the agent's settings empty the address too (headless.ts).
  */
 export function shimExportCommand(f: Factory): string {
   const bin = ensureShim(f);
-  return `export PATH='${bin.replaceAll("'", "'\\''")}':"$PATH"`;
+  return `export ${SLACK_ENV}=; export PATH='${bin.replaceAll("'", "'\\''")}':"$PATH"`;
 }
 

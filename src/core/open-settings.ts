@@ -1,12 +1,8 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { z } from "zod";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
-import { sha256, writeAtomic } from "./fsutil.ts";
 import { GOLIVE_FILE, parseGoLive } from "./golive.ts";
 import { edgeSource, edgeTarget, nodeKind, planGraph } from "./plan-graph.ts";
-import { visible } from "./reasons.ts";
-import type { PlayState } from "./schemas.ts";
 
 /**
  * What a person still owes a play, and how the workflow is built without it (ORCHID-739).
@@ -251,7 +247,7 @@ export function settingsOutputs(settings: readonly OwedSetting[]): Record<string
   return Object.fromEntries(settings.flatMap((s) => [[s.name, "string" as const], [missingOutput(s.name), "string" as const]]));
 }
 
-interface BuiltNode {
+export interface BuiltNode {
   id: string;
   name: string;
   type: string;
@@ -321,6 +317,61 @@ function madeUpValue(node: Raw, name: string): string | null {
   return found;
 }
 
+/** Every node of `workflows graph get --mode full`. */
+export function builtNodes(graph: unknown): BuiltNode[] {
+  return list((graph as { nodes?: unknown } | null)?.nodes).flatMap((raw) => {
+    const id = str(raw.id) ?? str(raw.nodeId);
+    return id ? [{ id, name: str(raw.name) ?? id, type: str(raw.nodeType) ?? "", raw }] : [];
+  });
+}
+
+/**
+ * Who reads a generated step's outputs, and whether a row it gave no value can still reach them. `<name>_missing` is the
+ * step's reason for having no `<name>`: a reader is held by it when it is code that acts on the reason, or when every
+ * path from the step to it passes a conditional that reads the reason.
+ */
+export function readersOf(graph: unknown, stepId: string): { has: (id: string, output: string) => boolean; any: (id: string) => boolean; reaches: (id: string, past: ReadonlySet<string>) => boolean; open: (reader: BuiltNode, name: string) => boolean } {
+  const nodes = builtNodes(graph);
+  const into = new Map<string, string[]>();
+  const wire = (from: string | null, to: string | null) => {
+    if (from && to) into.set(to, [...(into.get(to) ?? []), from]);
+  };
+  for (const n of nodes) {
+    for (const e of Array.isArray(n.raw.incomingEdges) ? n.raw.incomingEdges : []) wire(edgeSource(e), n.id);
+    for (const e of Array.isArray(n.raw.outgoingEdges) ? n.raw.outgoingEdges : []) wire(n.id, edgeTarget(e));
+  }
+  const edges = (graph as { summary?: { edges?: unknown } } | null)?.summary?.edges;
+  for (const e of Array.isArray(edges) ? edges : []) wire(edgeSource(e), edgeTarget(e));
+
+  const reads = new Map(nodes.map((n) => [n.id, readsFrom(n.raw, stepId)]));
+  const has = (id: string, output: string) => reads.get(id)!.has(output) || reads.get(id)!.has("$");
+  /** Whether it reads anything of the step at all. */
+  const any = (id: string) => reads.get(id)!.size > 0;
+  /** Whether some path from the step reaches a node without passing one of `past`. */
+  const reaches = (id: string, past: ReadonlySet<string>): boolean => {
+    const seen = new Set<string>();
+    const queue = [id];
+    while (queue.length) {
+      for (const from of into.get(queue.pop()!) ?? []) {
+        if (from === stepId) return true;
+        if (!past.has(from) && !seen.has(from)) {
+          seen.add(from);
+          queue.push(from);
+        }
+      }
+    }
+    return false;
+  };
+  const open = (reader: BuiltNode, name: string): boolean => {
+    // Only code can act on the reason itself: a tool or an agent that pins it still runs.
+    if (nodeKind(reader.type) === "code" && has(reader.id, missingOutput(name)) && usesReason(reader.raw, stepId, name)) return false;
+    // With the conditionals that read the reason taken out, no path from the step may still reach the reader.
+    const holds = new Set(nodes.filter((n) => nodeKind(n.type) === "conditional" && has(n.id, missingOutput(name))).map((n) => n.id));
+    return !holds.size || reaches(reader.id, holds);
+  };
+  return { has, any, reaches, open };
+}
+
 /**
  * Why a built workflow (`workflows graph get --mode full`) doesn't hold what is owed as settings: the one settings
  * step with the generated code, each required setting read by a step, a hold in front of every step that uses one,
@@ -328,11 +379,7 @@ function madeUpValue(node: Raw, name: string): string | null {
  */
 export function settingsGraphErrors(graph: unknown, settings: readonly OwedSetting[]): string[] {
   if (!settings.length) return [];
-  const body = graph as { nodes?: unknown; summary?: { edges?: unknown } } | null;
-  const nodes: BuiltNode[] = list(body?.nodes).flatMap((raw) => {
-    const id = str(raw.id) ?? str(raw.nodeId);
-    return id ? [{ id, name: str(raw.name) ?? id, type: str(raw.nodeType) ?? "", raw }] : [];
-  });
+  const nodes = builtNodes(graph);
   const names = settings.map((s) => s.name).join(", ");
   const steps = nodes.filter((n) => oneLineOf(n.name).toLowerCase() === SETTINGS_NODE.toLowerCase());
   if (steps.length !== 1 || steps[0]!.name !== SETTINGS_NODE || nodeKind(steps[0]!.type) !== "code") {
@@ -346,18 +393,7 @@ export function settingsGraphErrors(graph: unknown, settings: readonly OwedSetti
     errors.push(`"${SETTINGS_NODE}" doesn't hold settings.py as Greenware wrote it${absent.length ? ` (missing: ${absent.map((s) => s.name).join(", ")})` : ""}. Copy settings.py into the step unchanged: a value only a person has is never filled in by Build`);
   }
 
-  const into = new Map<string, string[]>();
-  const wire = (from: string | null, to: string | null) => {
-    if (from && to) into.set(to, [...(into.get(to) ?? []), from]);
-  };
-  for (const n of nodes) {
-    for (const e of Array.isArray(n.raw.incomingEdges) ? n.raw.incomingEdges : []) wire(edgeSource(e), n.id);
-    for (const e of Array.isArray(n.raw.outgoingEdges) ? n.raw.outgoingEdges : []) wire(n.id, edgeTarget(e));
-  }
-  for (const e of Array.isArray(body?.summary?.edges) ? body.summary.edges : []) wire(edgeSource(e), edgeTarget(e));
-
-  const reads = new Map(nodes.map((n) => [n.id, readsFrom(n.raw, step.id)]));
-  const has = (id: string, output: string) => reads.get(id)!.has(output) || reads.get(id)!.has("$");
+  const { has, open } = readersOf(graph, step.id);
   for (const s of settings) {
     const readers = nodes.filter((n) => n.id !== step.id && has(n.id, s.name));
     for (const n of nodes) {
@@ -369,24 +405,8 @@ export function settingsGraphErrors(graph: unknown, settings: readonly OwedSetti
       errors.push(`no step reads ${s.name} from "${SETTINGS_NODE}": pin $.${s.name} in the step that needs it, so an empty value holds the row instead of being worked around`);
       continue;
     }
-    // A hold is a conditional that reads the reason: with those taken out, no path from the settings step may still reach a reader.
-    const holds = new Set(nodes.filter((n) => nodeKind(n.type) === "conditional" && has(n.id, missingOutput(s.name))).map((n) => n.id));
     for (const reader of readers) {
-      // Only code can act on the reason itself: a tool or an agent that pins it still runs.
-      if (nodeKind(reader.type) === "code" && has(reader.id, missingOutput(s.name)) && usesReason(reader.raw, step.id, s.name)) continue;
-      const seen = new Set<string>();
-      const queue = [reader.id];
-      let open = false;
-      while (queue.length && !open) {
-        for (const from of into.get(queue.pop()!) ?? []) {
-          if (from === step.id) open = true;
-          else if (!holds.has(from) && !seen.has(from)) {
-            seen.add(from);
-            queue.push(from);
-          }
-        }
-      }
-      if (open || !holds.size) {
+      if (open(reader, s.name)) {
         errors.push(`"${reader.name}" uses ${s.name} with nothing to hold a row while it is empty: ${nodeKind(reader.type) === "code" ? `also pin $.${missingOutput(s.name)} there and return held when it isn't empty, or` : ""} put a conditional on it before "${reader.name}", and end the row as held with that text as the reason`);
       }
     }
@@ -394,163 +414,16 @@ export function settingsGraphErrors(graph: unknown, settings: readonly OwedSetti
   return errors;
 }
 
-/** A person's choice at Gate A, with the answers they can give. */
-export interface Decision {
-  id: string;
-  question: string;
-  options: Array<{ id: string; action: string; what: string }>;
-  recommended: string;
-}
-
-/** What each answer to a Gate A decision means for this version of the plan. */
-export const DECISION_ACTIONS = {
-  approve: "works when the person approves this version as it stands",
-  later: "a better answer the person can move to after go-live",
-  replan: "needs a new version of the plan",
-  reject: "means not approving this version",
-  wait: "needs something done first",
-} as const;
-
-const DecisionShape = z.object({
-  id: z.string().regex(/^[a-z][a-z0-9_.-]*$/, "lowercase letters, digits, ., _ or -"),
-  question: z.string().trim().min(1),
-  options: z.array(z.object({
-    id: z.string().trim().min(1),
-    action: z.enum(Object.keys(DECISION_ACTIONS) as [keyof typeof DECISION_ACTIONS], { error: () => `action must be one of ${Object.entries(DECISION_ACTIONS).map(([k, v]) => `${k} (${v})`).join(", ")}` }),
-    what: z.string().trim().min(1),
-  })).min(1),
-  recommended: z.string().trim().min(1),
-});
-
-export function decisions(raw: Raw | null): Decision[] {
-  return list(raw?.decisions).flatMap((d) => {
-    const r = DecisionShape.safeParse(d);
-    return r.success ? [r.data] : [];
-  });
-}
-
-const DECISION_EXAMPLE = '{"id":"watch-scope","question":"Who is watched?","options":[{"id":"all","action":"approve","what":"Watch everyone at customer accounts"},{"id":"champions","action":"later","what":"Load the champion list, then watch only champions"}],"recommended":"all"}';
-
-/** Each Gate A decision needs a recommended answer that works on this very version of the plan. */
-export function decisionErrors(raw: Raw | null): string[] {
-  if (raw?.decisions === undefined) return [];
-  if (!Array.isArray(raw.decisions)) return [`prereqs.json: decisions must be an array, e.g. [${DECISION_EXAMPLE}]`];
-  const seen = new Set<string>();
-  return raw.decisions.flatMap((d, i) => {
-    const parsed = DecisionShape.safeParse(d);
-    if (!parsed.success) return [`prereqs.json: decisions[${i}]: ${parsed.error.issues.map((x) => `${x.path.join(".") || "entry"}: ${x.message}`).join("; ")}. Example: ${DECISION_EXAMPLE}`];
-    const { id, options, recommended } = parsed.data;
-    if (seen.has(id)) return [`prereqs.json: two decisions have id "${id}"`];
-    seen.add(id);
-    const pick = options.find((o) => o.id === recommended);
-    if (!pick) return [`prereqs.json: decision ${id} recommends "${recommended}", which isn't one of its options (${options.map((o) => o.id).join(", ")})`];
-    if (pick.action === "approve") return [];
-    return [`prereqs.json: decision ${id} recommends "${recommended}", whose action is ${pick.action} (${DECISION_ACTIONS[pick.action]}). The recommended answer must work when the person approves this version: plan a workable default, recommend that option with action "approve", and keep "${recommended}" as an option with action "later"`];
-  });
-}
-
-const DECISIONS_TITLE = "# Decisions at Gate A";
-const NEEDS_RULING = "needs-ruling.md";
-/** Where the engine keeps all the planner wrote to needs-ruling.md itself. */
-export const PLANNER_FILE = "planner-questions.md";
-type PlanAsks = NonNullable<PlayState["planAsks"]>;
-
-const ASIDE = "The planner also wrote this.";
-const asideAsks = (decided: number) => `Is everything in it settled by ${decided ? "the decisions above" : "the plan as it stands"}, or what should happen?`;
-/** More than a person reads at a gate; the rest stays in PLANNER_FILE. */
-const ASIDE_CHARS = 10_000;
-const ASIDE_LINES = 300;
-
-/** The planner's own text as a quote: with every line marked, nothing in it can add a heading, a number or a ruling to what it stands in. */
-export function quotedAside(aside: string, indent = ""): string {
-  const shown = aside.split("\n").slice(0, ASIDE_LINES).join("\n").slice(0, ASIDE_CHARS).replace(/[\uD800-\uDBFF]$/, "");
-  const left = aside.length - shown.length;
-  return [...shown.split("\n").map((l) => `${indent}> ${l}`.trimEnd()), ...(left > 0 ? [`${indent}Cut here: ${left} more characters. All of it is in ${PLANNER_FILE}.`] : [])].join("\n");
-}
-
-/** The one question the planner's own text makes at Gate A, as needs-ruling.md puts it. */
-const asideBlock = (aside: string, decided: number) => `**${ASIDE} ${asideAsks(decided)}**\n${quotedAside(aside, "   ")}`;
-
-/** needs-ruling.md's questions as this version of the plan makes them, each one paragraph, without its number. */
-function rulingBlocks(dir: string, aside: string | undefined): string[] {
-  const asked = decisions(rawPrereqs(dir)).map((d) => {
-    const pick = d.options.find((o) => o.id === d.recommended);
-    const rest = d.options.filter((o) => o !== pick);
-    return [
-      `**${oneLineOf(d.question)}** (\`${d.id}\`)`,
-      ...rest.map((o) => `   ${o.action === "later" ? "Later, after go-live:" : o.action === "approve" ? "Or, in this version:" : "Instead, with a new plan:"} ${oneLineOf(o.what)}`),
-      // Last, because Gate A takes everything after it as the recommendation (open-decisions.ts).
-      ...(pick ? [`   **Recommended:** ${oneLineOf(pick.what)}`] : []),
-    ].join("\n");
-  });
-  return aside ? [...asked, asideBlock(aside, asked.length)] : asked;
-}
-
 /**
- * needs-ruling.md taken apart: the decisions, which are read as questions, and the item about the planner's own text,
- * which never is. The item is added when the file has lost it: the signed state says what was put aside.
+ * Why a to-do marked `after_launch` is due before go-live after all, going by its fields: null when they don't say. Its
+ * words are never judged; Gate A and Gate B show the person that the plan leaves it for after go-live.
  */
-export function rulingParts(dir: string, text: string, aside: string | undefined): { decided: string; item: { name: string; question: string; block: string } | null } {
-  if (!aside) return { decided: text, item: null };
-  const at = [...text.matchAll(/^(\d+)\. \*\*The planner also wrote this\./gm)].at(-1);
-  const count = decisions(rawPrereqs(dir)).length;
-  const kept = at && text.includes(quotedAside(aside, "   ")) ? at : null;
-  return {
-    decided: (kept ? text.slice(0, kept.index) : text).trim().replace(new RegExp(`^${DECISIONS_TITLE}$`), ""),
-    item: { name: kept?.[1] ?? String(count + 1), question: `The planner also wrote what is in ${PLANNER_FILE}. ${asideAsks(count)}`, block: kept ? text.slice(kept.index) : `${count + 1}. ${asideBlock(aside, count)}` },
-  };
+export function neededForGoLive(x: { neededBy: string; required?: boolean; setting?: { name: string }; connection?: string; reason?: string }): string | null {
+  if (x.neededBy !== "after_launch" || x.required === false) return null;
+  if (x.setting) return `the workflow reads ${x.setting.name} on every run`;
+  if (x.connection) return `the workflow uses the ${x.connection} connection`;
+  return x.reason ? `its reason (${x.reason}) is one that stops Build` : null;
 }
-
-const hashOf = (block: string) => sha256([block]);
-/** Safe to print, with every line and word where the planner put it; only runs of blank lines are shortened. */
-const printable = (text: string) => text.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/).map((l) => visible(l.replaceAll("\t", "  ")).trimEnd()).join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+|\n+$/g, "");
-/** Nothing is judged from what the planner's text says, except that it is empty or this one line. */
-const NOTHING = /^\s*(?:none|nothing to rule on)\.?\s*$/i;
-const wrote = (text: string) => (NOTHING.test(printable(text)) ? "" : printable(text));
-
-/** What needs-ruling.md holds that Greenware didn't write: all of a file with nothing of Greenware's in it, else each paragraph Greenware didn't write as it stands. */
-function plannersOwn(dir: string, text: string, kept: PlanAsks | null | undefined): string {
-  const known = new Set([...(kept?.wrote ?? []), ...rulingBlocks(dir, kept?.aside).map(hashOf)]);
-  const all = text.replace(/\r\n?/g, "\n").split(/\n[ \t]*\n/);
-  const own = all.filter((x) => !known.has(hashOf(x.trim().replace(/^\d+\. (?=\*\*)/, ""))));
-  return own.length === all.length ? wrote(text) : printable(own.filter((x) => x.trim() !== DECISIONS_TITLE).join("\n\n"));
-}
-
-/**
- * All the planner has written for the person outside `decisions`, in needs-ruling.md or PLANNER_FILE, with what was put
- * aside before; undefined when it wrote nothing. It only reads: the caller signs the answer into the state first, so a
- * run killed before the files are written loses nothing.
- */
-export function putAside(dir: string, kept?: PlanAsks | null): string | undefined {
-  const read = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : "");
-  const holds = (a: string, b: string) => `\n${a}\n`.includes(`\n${b}\n`);
-  let aside = kept?.aside ?? "";
-  for (const text of [wrote(read(PLANNER_FILE)), plannersOwn(dir, read(NEEDS_RULING), kept)]) {
-    if (!text || holds(aside, text)) continue;
-    aside = !aside || holds(text, aside) ? text : `${aside}\n\n---\n\n${text}`;
-  }
-  return aside || undefined;
-}
-
-/**
- * Write needs-ruling.md from the plan's decisions, so the person reads exactly what the engine checked, and last, word
- * for word, what the planner wrote itself. `wrote` says what Greenware wrote there last: that is always replaced,
- * however the plan has changed since.
- */
-export function renderDecisions(dir: string, kept?: PlanAsks | null): PlanAsks {
-  const aside = kept?.aside;
-  const blocks = rulingBlocks(dir, aside);
-  const put = (name: string, text: string) => (text ? writeAtomic(join(dir, name), text) : rmSync(join(dir, name), { force: true }));
-  put(PLANNER_FILE, aside ? `${aside}\n` : "");
-  put(NEEDS_RULING, blocks.length ? `${DECISIONS_TITLE}\n\n${blocks.map((x, i) => `${i + 1}. ${x}`).join("\n\n")}\n` : "");
-  return { wrote: blocks.map(hashOf), ...(aside ? { aside } : {}) };
-}
-
-const ASK_THEM = `Put every question in it into prereqs.json "decisions", each with a recommended answer that works if the person approves. Leave both files alone. The person is shown the text at Gate A as well, and asked whether your decisions settle all of it. Example of a decision: ${DECISION_EXAMPLE}`;
-/** What an attempt that wrote the file is told. There is nothing for it to delete or undo. */
-export const PLANNER_WROTE = `you wrote ${NEEDS_RULING} yourself. Greenware writes that file, and has put your text in ${PLANNER_FILE}. ${ASK_THEM}`;
-/** The planner's own text, for the next Plan attempt. */
-export const asidePrompt = (aside: string | undefined): string => (aside ? `\n\n## What an earlier attempt wrote to ${NEEDS_RULING} itself\n\nGreenware writes that file, and keeps this text in ${PLANNER_FILE}. ${ASK_THEM}\n\n${quotedAside(aside)}\n` : "");
 
 const TODO_FIX = 'Set neededBy "launch". If the workflow needs a value from it, add "setting":{"name":"fallback_owner_id","where":"<where the person finds it>","kind":"id"}: Build leaves it empty and holds the rows that reach it';
 
@@ -558,6 +431,10 @@ function todoErrors(raw: Raw): string[] {
   const errors: string[] = [];
   const names = new Map<string, string>();
   const signals = engineSignals(raw);
+  for (const x of openTodos(raw)) {
+    const why = neededForGoLive(x);
+    if (why) errors.push(`prereqs.json: to-do ${x.key} says neededBy "after_launch", but ${why}, so it is due before go-live. Set neededBy "launch", or "required": false when the workflow does its job without it`);
+  }
   for (const entry of list(raw.external)) {
     const key = str(entry.key) ?? "?";
     const at = `prereqs.json: to-do ${key}`;
@@ -592,13 +469,13 @@ function todoErrors(raw: Raw): string[] {
 }
 
 /**
- * What a new plan must get right about what a person owes and decides. Run when Plan finishes, never at Gate A: a
+ * What a new plan must get right about what a person owes. Run when Plan finishes, never at Gate A: a
  * plan written before these rules is read leniently (dueBy) and never fails on them.
  */
 export function openPlanErrors(dir: string): string[] {
   const raw = rawPrereqs(dir);
   if (!raw) return [];
-  const errors = [...todoErrors(raw), ...decisionErrors(raw)];
+  const errors = todoErrors(raw);
   const owed = openTodos(raw).filter((x) => x.setting);
   if (owed.length && existsSync(join(dir, "plan.md"))) {
     const node = planGraph(dir)?.graph.nodes.find((n) => n.name === SETTINGS_NODE);

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { diskRunner, type Factory, FactoryError, PACKAGE_ROOT, setDiskRunner } from "../core/factory.ts";
+import { damagedPlays } from "../core/inbox.ts";
 import { listPlays, loadPlay, parseRef, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { UsageError } from "../cli/args.ts";
@@ -8,7 +9,7 @@ import { dim, nextLine } from "../cli/format.ts";
 import { folderTrusted, offerTrust } from "../runner/claude-trust.ts";
 import { HerdrError } from "./cli.ts";
 import { HERDR_RESTART_FIX, HERDR_UPDATE_FIX, herdrServerTooOldMessage, herdrTooOld, herdrTooOldMessage, herdrVersionLine, parseHerdrVersion } from "./version.ts";
-import { ensurePlayTab, herdrFor, viewerState } from "./layout.ts";
+import { clientsInHerdr, ensurePlayTab, herdrFor, openClientBoard, restoreBoard, viewerState } from "./layout.ts";
 import { refFromLink } from "./chrome.ts";
 import { chromeEdit, chromeSnippet, chromeStatus, type ConfigCheck, HerdrConfigError, herdrConfigCheck, herdrConfigPath, writeHerdrConfig, writeTabBarScript } from "./herdr-config.ts";
 import { clientViewParams, factoryViewParams, socketRequest } from "./socket.ts";
@@ -279,26 +280,44 @@ export function keyLines(cfg: string, text: string): string[] {
   });
 }
 
+/** Greenware's plugin panes that open as a tab (herdr-plugin.toml `placement`); the others are popups. */
+const TAB_ENTRIES = new Set(["board", "client"]);
+
+/** A restored shell reads its startup files before it takes a command: how long, and how often, a board waits for that. */
+const BOARD_WAIT_MS = 10_000;
+const BOARD_LOOK_MS = 1000;
+
+/** Herdr just started: every client's board runs again, unless its shell is in use (layout.ts restoreBoard). */
+export async function restoreBoards(f: Factory, h: ReturnType<typeof herdrFor>, waitMs = BOARD_WAIT_MS): Promise<void> {
+  let clients = clientsInHerdr(f);
+  for (const until = Date.now() + waitMs; ; ) {
+    clients = clients.filter((client) => {
+      try {
+        return restoreBoard(f, h, client) === "busy";
+      } catch {
+        return false; // one client's board failing must not stop the others
+      }
+    });
+    if (!clients.length || Date.now() >= until) return;
+    await Bun.sleep(Math.min(BOARD_LOOK_MS, waitMs));
+  }
+}
+
 /**
- * Bring up a client's board: the first tab of its gw:<client> workspace (it runs gw status <client> --watch).
- * Returns false when that tab can't be found (closed, or Herdr won't list the tabs); the caller then opens the
- * factory board instead.
+ * Bring up a client's board, running, in its gw:<client> workspace (layout.ts openClientBoard). Returns false when Herdr
+ * refuses; the caller then opens the factory board instead.
  */
 export function focusClientBoard(f: Factory, h: ReturnType<typeof herdrFor>, client: string, ctx: KeyContext | null): boolean {
   // The workspace the key was pressed in, when it is this client's (its label says so): Herdr ids are per session.
   const ws = ctx?.workspaceLabel === `gw:${client}` ? ctx.workspaceId : undefined;
   if (!ws) return false;
-  let tabs: Array<{ tab_id?: string; number?: number; label?: string }>;
   try {
-    tabs = ((h.call(["tab", "list", "--workspace", ws]) as { tabs?: typeof tabs }).tabs ?? []).slice();
-  } catch {
-    return false;
+    openClientBoard(f, h, client, ws);
+    return true;
+  } catch (e) {
+    if (e instanceof HerdrError) return false;
+    throw e;
   }
-  const playIds = new Set(listPlays(f, client).map((p) => p.id));
-  const board = tabs.sort((a, b) => (a.number ?? 0) - (b.number ?? 0)).find((t) => t.tab_id && !playIds.has(t.label ?? ""));
-  if (!board?.tab_id) return false;
-  h.focusTab(ws, board.tab_id);
-  return true;
 }
 
 /**
@@ -368,7 +387,9 @@ export async function herdrCommand(f: Factory, sub: string, args: string[], flag
       // Herdr is all it takes to see and drive your plays. A play tab drives its play, so only a factory that
       // runs on Herdr gets them (as with `gw herdr open`); any other factory drives its plays itself.
       if (usingHerdr(f) && h.available()) {
-        for (const p of listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped" && x.status !== "retired")) {
+        // Not a damaged one, as with gw run: gw status and the inbox say what it needs.
+        const damaged = new Set(damagedPlays(f).map((d) => d.ref));
+        for (const p of listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped" && x.status !== "retired" && !damaged.has(refString(x)))) {
           try {
             ensurePlayTab(f, h, p);
           } catch {
@@ -376,6 +397,7 @@ export async function herdrCommand(f: Factory, sub: string, args: string[], flag
           }
         }
       }
+      if (h.available()) await restoreBoards(f, h);
       return 0;
     }
     case "open": {
@@ -395,7 +417,9 @@ export async function herdrCommand(f: Factory, sub: string, args: string[], flag
       if (entry === "client") scope = FACTORY;
       if (entry === "board" && scope.kind === "client" && focusClientBoard(f, h, scope.client, ctx)) return 0;
       const env = scope.kind === "factory" || entry === "board" ? [] : ["--env", `${SCOPE_ENV}=${scopeText(scope)}`];
-      h.call(["plugin", "pane", "open", "--plugin", PLUGIN_ID, "--entrypoint", entry, ...env]);
+      // A popup takes the focus by itself; a tab has to be told to, or it opens behind the one the person is in.
+      const focus = TAB_ENTRIES.has(entry) ? ["--focus"] : [];
+      h.call(["plugin", "pane", "open", "--plugin", PLUGIN_ID, "--entrypoint", entry, ...focus, ...env]);
       return 0;
     }
     case "inbox":
@@ -405,6 +429,7 @@ export async function herdrCommand(f: Factory, sub: string, args: string[], flag
     case "idea":
       return ideaPopup(f, (play) => {
         if (usingHerdr(f)) openPlay(f, play);
+        return usingHerdr(f);
       }, { client: scopeClient(popupScope(f, arg)) });
     case "client":
       return clientPopup(f);

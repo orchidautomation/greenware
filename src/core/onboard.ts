@@ -36,8 +36,9 @@ import { snapshotBlueprints } from "./blueprints.ts";
 import { collectAudienceProfiles } from "./onboard-profiles.ts";
 import { FIELD_ENTITIES, proposeFieldMap } from "./fields.ts";
 import { nowIso, sha256, writeAtomic, writeJson } from "./fsutil.ts";
+import { hideClay, hideClayText } from "./private-data.ts";
 import type { ClientConfig } from "./schemas.ts";
-import { ProposedStandards } from "./standards.ts";
+import { ProposedStandards, withClientLock } from "./standards.ts";
 import { ONBOARD_HEADINGS, validateOnboarding } from "./validate.ts";
 
 /**
@@ -171,13 +172,15 @@ export function loginWorkspaces(f: Factory, clientId: string): { active: SignedI
 /**
  * One client = one Clay login = one workspace. Pin the workspace the login resolves to when the client has
  * none; refuse when it is pinned to a different one (the login belongs to someone else's workspace). The
- * workspace's name is kept in client.yaml so status and the ownership check can show it.
+ * workspace's name is kept in client.yaml so status and the ownership check can show it. `only`: the workspace a
+ * person chose, so one signed in to since is never pinned instead.
  */
-export function pinWorkspace(f: Factory, clientId: string, opts: { confirmed?: boolean } = {}): { client: ClientConfig; workspace: { id: string; name?: string } } {
+export function pinWorkspace(f: Factory, clientId: string, opts: { confirmed?: boolean; only?: string } = {}): { client: ClientConfig; workspace: { id: string; name?: string } } {
   const client = loadClient(f, clientId);
   const { active, all } = loginWorkspaces(f, clientId);
   const id = active.id;
   const name = active.name ?? undefined;
+  if (opts.only && opts.only !== id) throw new FactoryError(signedInElsewhere(clientId));
   if (client.clayWorkspaceId && client.clayWorkspaceId !== id) {
     throw new FactoryError(`${clientId} is pinned to workspace ${client.clayWorkspaceId}, but its Clay login resolves to ${id}${name ? ` (${name})` : ""}. Sign in to the right workspace, or fix clayWorkspaceId in client.yaml.`);
   }
@@ -193,6 +196,9 @@ export function pinWorkspace(f: Factory, clientId: string, opts: { confirmed?: b
     : client;
   return { client: pinned, workspace: { id, name } };
 }
+
+export const signedInElsewhere = (clientId: string): string =>
+  `${clientId} signed in to another Clay workspace while this question was open, so nothing was pinned. Run gw client login ${clientId} again.`;
 
 /**
  * Why a play can't use this workspace yet, and the one command that fixes it. Only a person at a terminal
@@ -270,7 +276,7 @@ export async function collectClayFacts(f: Factory, client: ClientConfig, factsDi
   const bc = clay(f, client, ["knowledge-hub", "business-context", "get"]);
   const sections = (bc.json as { sections?: unknown[] } | undefined)?.sections;
   if (bc.exitCode === 0 && sections) {
-    writeJson(join(factsDir, "business-context.json"), bc.json);
+    writeJson(join(factsDir, "business-context.json"), hideClay(bc.json));
     record("clay knowledge-hub business-context get", true, `${sections.length} sections`);
   } else record("clay knowledge-hub business-context get", false, errMsg(bc.stderr));
 
@@ -315,7 +321,7 @@ export async function collectClayFacts(f: Factory, client: ClientConfig, factsDi
     createdAt: w.createdAt ?? null,
   }));
   if (wl.exitCode === 0) {
-    writeJson(join(factsDir, "workflows.json"), workflows);
+    writeJson(join(factsDir, "workflows.json"), hideClay(workflows));
     record("clay workflows list", true, `${workflows.length} workflows (${workflows.filter((w) => w.published).length} published)`);
   } else record("clay workflows list", false, errMsg(wl.stderr));
 
@@ -332,7 +338,7 @@ export async function collectClayFacts(f: Factory, client: ClientConfig, factsDi
     const d = diagramReads[i]!;
     const text = (d.json as { diagram?: string } | undefined)?.diagram;
     if (d.exitCode === 0 && text) {
-      writeAtomic(join(factsDir, "diagrams", `${w.id}.mmd`), `%% ${w.name}\n${text}\n`);
+      writeAtomic(join(factsDir, "diagrams", `${w.id}.mmd`), hideClayText(`%% ${w.name}\n${text}\n`));
       diagrams++;
     }
   }
@@ -370,7 +376,7 @@ export async function collectClayFacts(f: Factory, client: ClientConfig, factsDi
   }
   const listed = Object.values(audiences).reduce((n, a) => n + a.length, 0);
   if (Object.keys(audiences).length || Object.values(counts).some((n) => n !== null)) {
-    writeJson(join(factsDir, "audiences.json"), { recordCounts: counts, audiences });
+    writeJson(join(factsDir, "audiences.json"), hideClay({ recordCounts: counts, audiences }));
     record(
       "clay audiences list / records search-count",
       true,
@@ -386,7 +392,7 @@ export async function collectClayFacts(f: Factory, client: ClientConfig, factsDi
     if (r.exitCode === 0 && data) fields[type] = data.map((x) => ({ id: x.id, name: x.name, dataType: x.dataType ?? "unknown" }));
   }
   if (Object.keys(fields).length) {
-    writeJson(join(factsDir, "audience-fields.json"), { fields });
+    writeJson(join(factsDir, "audience-fields.json"), hideClay({ fields }));
     record("clay audiences fields list", true, Object.entries(fields).map(([t, x]) => `${t} ${x.length}`).join(", "));
   } else record("clay audiences fields list", false, "Audiences fields not readable in this workspace");
 
@@ -719,12 +725,14 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
   // Proposed standards (optional output): a person adopts them with `gw client standards <id> --accept`.
   const proposed = join(workDir, "standards.json");
   if (existsSync(proposed)) {
+    let parsed: ReturnType<typeof ProposedStandards.parse> | null = null;
     try {
-      const parsed = ProposedStandards.parse(JSON.parse(readFileSync(proposed, "utf8")));
-      if (parsed.standards.length) writeJson(join(cdir, "standards.proposed.json"), parsed);
+      parsed = ProposedStandards.parse(JSON.parse(readFileSync(proposed, "utf8")));
     } catch (e) {
       log(`  (standards.json from the research agent was not valid and was skipped: ${(e as Error).message.slice(0, 160)})`);
     }
+    // Never while a person's approval is being saved: it saves the proposal it showed.
+    if (parsed?.standards.length) withClientLock(f, clientId, () => writeJson(join(cdir, "standards.proposed.json"), parsed));
   }
   // Proposed field map (optional output): a person adopts it with `gw client research <id> --accept-proposal`.
   const proposedFields = proposeFieldMap(f, client.id, join(workDir, "fields.json"), join(factsDir, "audience-fields.json"), log);

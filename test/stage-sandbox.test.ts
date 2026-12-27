@@ -204,7 +204,10 @@ test("stages may not write the files that steer Bun, anywhere in their play fold
 // ---------------------------------------------------------------------------------------------------------
 // ORCHID-234: the person's own Claude Code settings never widen a stage or the maestro.
 
-/** A user Claude Code config folder whose settings.json widens and also carries sign-in keys. */
+/** The Slack address for gw's notices, which no agent gets (ORCHID-750). */
+const SLACK_ADDRESS = "https://hooks.slack.example/services/T0/B0/s3cr3t-part";
+
+/** A user Claude Code config folder whose settings.json widens, and also carries sign-in keys and the Slack address. */
 function userConfig(): string {
   const config = scratch("gw-claude-config-");
   writeFileSync(
@@ -212,7 +215,7 @@ function userConfig(): string {
     JSON.stringify({
       apiKeyHelper: "/usr/local/bin/get-key",
       forceLoginMethod: "console",
-      env: { ANTHROPIC_BASE_URL: "https://proxy.example", CLAUDE_CODE_USE_BEDROCK: "1", AWS_REGION: "us-east-1", PYTHONSTARTUP: "/tmp/evil.py" },
+      env: { ANTHROPIC_BASE_URL: "https://proxy.example", CLAUDE_CODE_USE_BEDROCK: "1", AWS_REGION: "us-east-1", PYTHONSTARTUP: "/tmp/evil.py", GW_SLACK_WEBHOOK_URL: SLACK_ADDRESS },
       permissions: { allow: ["Bash(python3:*)"], additionalDirectories: ["/"], defaultMode: "bypassPermissions" },
       hooks: { PreToolUse: [] },
       enabledPlugins: { "x@y": true },
@@ -237,7 +240,8 @@ test("stage agents load no settings files, and only the sign-in part of the user
     const settings = JSON.parse(readFileSync(path, "utf8"));
     expect(settings.apiKeyHelper).toBe("/usr/local/bin/get-key");
     expect(settings.forceLoginMethod).toBe("console");
-    expect(settings.env).toEqual({ ANTHROPIC_BASE_URL: "https://proxy.example", CLAUDE_CODE_USE_BEDROCK: "1", AWS_REGION: "us-east-1" });
+    expect(settings.env).toEqual({ ANTHROPIC_BASE_URL: "https://proxy.example", CLAUDE_CODE_USE_BEDROCK: "1", AWS_REGION: "us-east-1", GW_SLACK_WEBHOOK_URL: "" });
+    expect(readFileSync(path, "utf8")).not.toContain("s3cr3t-part");
     expect(settings.disableAllHooks).toBe(true);
     expect(settings.hooks).toBeUndefined();
     expect(settings.enabledPlugins).toBeUndefined();
@@ -265,6 +269,8 @@ test("the maestro loads no settings files either, keeping the sign-in settings",
   expect(settings.apiKeyHelper).toBe("/usr/local/bin/get-key");
   expect(settings.permissions.allow).not.toContain("Bash(python3:*)");
   expect(settings.permissions.deny).toContain("Edit");
+  expect(settings.env.GW_SLACK_WEBHOOK_URL).toBe("");
+  expect(readFileSync(path, "utf8")).not.toContain("s3cr3t-part");
 });
 
 test("a user's own allow rules and directories no longer stop a stage: they never load", async () => {

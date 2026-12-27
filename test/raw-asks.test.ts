@@ -608,6 +608,66 @@ describe("7. slips on the command line", () => {
     }
   });
 
+  const SLIPS: Record<string, string> = {
+    "gw delete play acme/p-01": "gw retire acme/p-01",
+    "gw rm -rf acme/p-01": "gw retire acme/p-01",
+    "gw delete acme/p-01 --confirm": "gw retire acme/p-01 --confirm",
+    "gw delete p-01": "gw retire <client>/<play>",
+    "gw delete acme p-01": "gw retire <client>/<play>",
+    "gw list plays": "gw status",
+    "gw play list": "gw status",
+    "gw ls -la": "gw status",
+    "gw list acme": "gw status acme",
+    "gw list play acme/p-01": "gw show acme/p-01",
+    "gw list clients": "gw client list",
+    "gw archive clients": "gw client list",
+    "gw new client": "gw client add <id>",
+    "gw new client globex": "gw client add globex",
+    "gw new client Globex Corp": "gw client add <id>",
+    "gw new play acme lookalikes": "gw idea acme lookalikes",
+    "gw create workflow acme lookalikes": "gw idea acme lookalikes",
+  };
+  /** Where the client isn't the first word, in a factory with the clients acme and globex. */
+  const SENTENCES: Record<string, string> = {
+    "gw new workflow for acme that scores": "gw idea acme workflow for acme that scores",
+    "gw create a play for Acme": "gw idea acme a play for Acme",
+    "gw new workflow Acme lookalikes": "gw idea Acme lookalikes",
+    "gw new workflow for (globex)": 'gw idea globex workflow for "(globex)"',
+    "gw new workflow that scores": 'gw idea <client> "<raw idea>"',
+    "gw new workflow score leads": 'gw idea <client> "<raw idea>"',
+    "gw new workflow for acme and globex": 'gw idea <client> "<raw idea>"',
+  };
+  test("gw new with the client further on: the client goes first and every word stays, or it is a blank", () => {
+    for (const [typed, to] of Object.entries(SENTENCES)) expect([typed, otherWordCommand(typed.split(" ").slice(1), ["acme", "globex"])]).toEqual([typed, to]);
+    expect(otherWordCommand(["new", "workflow for acme that scores"], ["acme"])).toBe('gw idea acme "workflow for acme that scores"');
+    // With no factory to ask, a word that only goes on with the sentence is no client.
+    expect(otherWordCommand(["new", "workflow", "for", "acme"])).toBe('gw idea <client> "<raw idea>"');
+    const f = factory("acme");
+    expect(gw(f.root, ["new", "workflow", "for", "acme", "that", "scores"]).err).toContain("next: gw idea acme workflow for acme that scores\n");
+    expect(gw(f.root, ["idea", "acme", "workflow", "for", "acme", "that", "scores", "--no-run"]).code).toBe(0);
+    expect(gw(f.root, ["new", "workflow", "that", "scores"]).err).toContain('next: gw idea <client> "<raw idea>"\n');
+  });
+
+  test("what a word gw doesn't have is corrected to is always a command gw takes as it stands", () => {
+    for (const [typed, to] of Object.entries(SLIPS)) {
+      const next = otherWordCommand(typed.split(" ").slice(1))!;
+      expect([typed, next]).toEqual([typed, to]);
+      const [cmd, ...args] = next.split(" ").slice(1);
+      expect([typed, message(() => parseCommand(cmd!, args, () => new UsageError("no such subcommand")))]).toEqual([typed, ""]);
+    }
+  });
+
+  test("removing a client: no command does it, so none is suggested", () => {
+    const f = factory("acme");
+    for (const typed of ["delete client acme", "rm client acme", "remove customer acme", "delete acme", "client delete acme", "client remove acme", "client rm acme"]) {
+      const r = gw(f.root, typed.split(" "));
+      expect([typed, r.code, r.err]).toEqual([typed, 2, expect.stringMatching(/^gw: No gw command removes a client\. Taking one out of the factory is for a person to do, by hand: the docs page has the steps\.\nnext: gw client list\ndocs: \S+#no-gw-command-removes-a-client\n/)]);
+    }
+    expect(gw(f.root, ["delete", "client", "nobody"]).err).toContain("No gw command removes a client.");
+    expect(gw(f.root, ["new", "client", "globex"]).err).toContain("Did you mean `gw client add`?");
+    expect(listClients(f)).toEqual(["acme"]);
+  });
+
   test("D: gw's own pasted `# why` is not an argument, and a quoted # is", () => {
     expect(parse("retry", "acme/la-01", "#", "resumes", "a", "stopped", "play").positional).toEqual(["acme/la-01"]);
     expect(parse("answer", "acme/la-01", "Q1", "# of employees").text()).toBe("# of employees");
@@ -732,6 +792,9 @@ describe("the factory folder", () => {
       "clients/acme/clay-login/session.json",
       "clients/acme/gold/closed_won.jsonl",
       "clients/acme/ledger.jsonl",
+      "plays/acme/la-01/build/node.json",
+      "plays/acme/la-01/build/more/graph.json",
+      "plays/acme/la-01/test-rows/start.csv",
     ]) expect([path, ignored(path)]).toEqual([path, true]);
     const play = "idea.md breakdown.md breakdown.json questions.json questions.md research.md requirements.json requirements.md spec.md contract.json plan.md workflow.mmd workflow.built.mmd prereqs.json build/graph.json verification.json verification.md audit.json audit.md published.json deliverables/README.md deliverables/runbook.md events.jsonl state.json approvals/A.json".split(" ");
     const client = "client.yaml CLAUDE.md functions.md functions.json standards.json standards.md decisions.md decisions.jsonl answers.md answers.json workspace.json resources.json research/brief.md".split(" ");
@@ -995,6 +1058,25 @@ describe("a held idea never starts by accident", () => {
     }
     expect(playDamage(f, loadPlay(f, held))).toBeNull();
     expect(readFileSync(join(playDir(f, held), "state.json"), "utf8")).toBe(before);
+  });
+
+  test("Herdr: gw run opens the other tabs and exits 3 when a play that was due is damaged; one that waited fails nothing", async () => {
+    const f = await withHeld("p-01", "p-02");
+    const log = join(f.root, "herdr.log");
+    const env = { GW_RUNNER: "herdr", HERDR_BIN_PATH: join(import.meta.dir, "fake-herdr.ts"), FAKE_HERDR_LOG: log, FAKE_HERDR_SCRIPT: "{}" };
+    const events = join(playDir(f, { client: "acme", id: "p-02" }), "events.jsonl");
+    rmSync(events);
+    mkdirSync(events);
+    for (const [status, code] of [["ready", 3], ["running", 3], ["gate", 0]] as const) {
+      savePlay(f, { ...loadPlay(f, { client: "acme", id: "p-02" }), status });
+      writeFileSync(log, "");
+      const r = gw(f.root, ["run", "--json"], { env });
+      const said = JSON.parse(r.out.trim().split("\n").at(-1)!) as { results: { ref: string; ok: boolean }[]; damaged: { ref: string }[] };
+      expect([status, r.code, said.results.filter((x) => !x.ok).map((x) => x.ref), said.damaged.map((d) => d.ref)]).toEqual([status, code, code ? ["acme/p-02"] : [], ["acme/p-02"]]);
+      const watched = readFileSync(log, "utf8").split("\n").filter((l) => l.includes("--drive"));
+      expect([status, watched.some((l) => l.includes("acme/p-02"))]).toEqual([status, false]);
+      if (status === "ready") expect(watched.some((l) => l.includes("acme/p-01"))).toBe(true);
+    }
   });
 
   test("Herdr: gw run opens no tab for it, a tab's driver leaves it, and every label asks which client", async () => {

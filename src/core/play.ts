@@ -1,14 +1,15 @@
 import { writeSignedRecord } from "./artifacts.ts";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { isThere } from "./disk.ts";
-import { appendJsonl, badFileError, nowIso, readJson, slugify, UsageError, writeAtomic } from "./fsutil.ts";
+import { diskProblem, isThere } from "./disk.ts";
+import { appendJsonl, badFileError, nowIso, readFile, readJson, readText, slugify, UsageError, writeAtomic } from "./fsutil.ts";
 import { type Factory, FactoryError, findClient, loadClient, newIdProblem, resolveClient } from "./factory.ts";
 import { workspaceDoubt } from "./onboard.ts";
-import { hasFactorySecret, MISSING_SECRET_HINT, verifyRecord } from "./integrity.ts";
+import { ensureSigningKey, hasFactorySecret, secretHelp, secretHint, verifyRecord } from "./integrity.ts";
 import { listed, printable } from "./printable.ts";
-import { isPlaceholder } from "./reasons.ts";
-import { holdsSecret, NOT_A_SECRET, refuseSecrets, shownBack } from "./secrets.ts";
+import { hideEvent, hideInState } from "./private-data.ts";
+import { holdsOnlyKeys, isPlaceholder, WordsError } from "./reasons.ts";
+import { holdsSecret, NOT_A_SECRET, plain, refuseSecrets, shownBack } from "./secrets.ts";
 import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
 
 export interface PlayRef {
@@ -56,6 +57,33 @@ export function playDirs(f: Factory, client?: string): PlayRef[] {
   return out;
 }
 
+const LOST = "is missing, though the rest of the play is there. Restore it from git.";
+/** A start cut short was never in git; the same words finish it, whichever id the play was to have. */
+const UNSAVED = "If git has no state.json for it, give gw idea the same words again and it finishes this play.";
+
+/** The words in a play folder that holds nothing but them: gw idea was stopped after its first write. Null for any other folder. */
+function onlyIdea(f: Factory, ref: PlayRef): string | null {
+  const dir = playDir(f, ref);
+  const path = join(dir, "idea.md");
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile() || readdirSync(dir).length !== 1) return null;
+  return readText(path);
+}
+
+/** What is wrong with a play whose state.json is gone. */
+const lostState = (f: Factory, ref: PlayRef) =>
+  `${join(playDir(f, ref), "state.json")} ${onlyIdea(f, ref) === null ? LOST : `is missing, though the rest of the play is there: only its idea was saved. ${UNSAVED}`}`;
+
+/** Play folders whose state.json is gone while the idea or the history written with it is still there, so they are damaged, not empty. */
+function lostPlays(f: Factory, client?: string): PlayRef[] {
+  const root = join(f.root, "plays");
+  return (client ? [client] : subdirs(root)).flatMap((c) => subdirs(join(root, c)).map((id) => ({ client: c, id }))).filter((ref) => isLost(f, ref));
+}
+
+function isLost(f: Factory, ref: PlayRef): boolean {
+  const state = join(playDir(f, ref), "state.json");
+  return !isThere(state) && (["events.jsonl", "idea.md"].some((name) => existsSync(join(playDir(f, ref), name))) || Boolean(lstatSync(state, { throwIfNoEntry: false })));
+}
+
 /** Directory names under `dir` (a stray .DS_Store or README is not a client or a play). */
 function subdirs(dir: string): string[] {
   if (!existsSync(dir)) return [];
@@ -101,16 +129,17 @@ export function refString(ref: PlayRef): string {
  */
 export function loadPlay(f: Factory, ref: PlayRef): PlayState {
   const path = join(playDir(f, ref), "state.json");
-  if (!existsSync(path)) throw noPlayError(f, ref);
+  if (!isThere(path)) throw isLost(f, ref) ? new FactoryError(lostState(f, ref)) : noPlayError(f, ref);
   const fix = "Restore it from git, or move the play aside.";
   let raw: Record<string, unknown>;
+  const text = readFile(path);
   try {
-    raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    raw = JSON.parse(text) as Record<string, unknown>;
   } catch (e) {
     throw badFileError(path, e, fix);
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new FactoryError(`${path} is not a play state object. ${fix}`);
-  if (!hasFactorySecret(f.root)) throw new FactoryError(`${refString(ref)}: can't verify state.json: ${MISSING_SECRET_HINT}`);
+  if (!hasFactorySecret(f.root)) throw new FactoryError(`${refString(ref)}: can't verify state.json: ${secretHelp(f.root)}`);
   if (!verifyRecord(f.root, raw)) {
     throw new FactoryError(
       `${refString(ref)}: state.json was modified outside the engine, or this factory's .greenware/secret isn't the one that signed it (signature mismatch); refusing to run it. If the factory was moved through git or copied to a new machine, copy the original .greenware/secret over (never through git)`,
@@ -125,6 +154,17 @@ export function loadPlay(f: Factory, ref: PlayRef): PlayState {
   return state;
 }
 
+/** A play another one names: null when there is none, or when it can't be read or didn't come from the engine, so nothing it says is relied on. */
+export function readPlay(f: Factory, name: string): PlayState | null {
+  try {
+    const path = join(playDir(f, parseRef(name)), "state.json");
+    // A factory without its secret can't tell, and runs nothing: what the file says is shown.
+    return hasFactorySecret(f.root) && !verifyRecord(f.root, JSON.parse(readFile(path)) as Record<string, unknown>) ? null : readJson(path, PlayState);
+  } catch {
+    return null;
+  }
+}
+
 /** Retirement is terminal: a retired play refuses to run, retry, reopen, accept or take a gate decision. */
 export function assertNotRetired(play: PlayState, doing: string): void {
   if (play.status !== "retired") return;
@@ -132,7 +172,7 @@ export function assertNotRetired(play: PlayState, doing: string): void {
 }
 
 export function savePlay(f: Factory, state: PlayState): PlayState {
-  const next = PlayState.parse({ ...state, updatedAt: nowIso() });
+  const next = PlayState.parse({ ...hideInState(state), updatedAt: nowIso() });
   writeSignedRecord(f, join(playDir(f, state), "state.json"), "state.json", next as unknown as Record<string, unknown>);
   return next;
 }
@@ -144,7 +184,7 @@ export function appendEvent(
   data: Record<string, unknown> = {},
   stage?: StageId,
 ): void {
-  const ev = PlayEvent.parse({ ts: nowIso(), play: refString(ref), stage, type, data });
+  const ev = PlayEvent.parse({ ts: nowIso(), play: refString(ref), stage, type, data: hideEvent(type, data) });
   appendJsonl(join(playDir(f, ref), "events.jsonl"), ev);
 }
 
@@ -153,7 +193,7 @@ export function readEvents(f: Factory, ref: PlayRef): PlayEvent[] {
   if (!existsSync(path)) return [];
   // An append cut short (a killed process) or a hand edit leaves a bad line; skip it, keep the rest.
   const out: PlayEvent[] = [];
-  for (const line of readFileSync(path, "utf8").split("\n")) {
+  for (const line of readFile(path).split("\n")) {
     if (!line.trim()) continue;
     try {
       const ev = PlayEvent.safeParse(JSON.parse(line));
@@ -186,10 +226,19 @@ function uniqueId(f: Factory, client: string, base: string): string {
 const LEAD_IN =
   /^(?:(?:please|pls|hey|ok|okay|so|can you|could you|would you|i want(?: you)? to|i'd like(?: you)? to|we want to|we need to|let'?s|help me|start|create|build|set up|spin up)\s+)*(?:(?:(?:a|an|the)\s+)?(?:new\s+)?(?:play|workflow|campaign)\s+)?(?:(?:where|that|which|to|for|so that|in which)\s+)?(?:(?:we|i|you)\s+)?/i;
 
-/** A play id that reads like the idea: lead-in phrases dropped, cut at a word boundary. */
+/**
+ * Email addresses, and digits written like a phone number (7 or more, with only a phone's punctuation between them).
+ * That also takes a date or a range such as 1000-5000 out of a name, which loses nothing: idea.md has every word.
+ */
+const CONTACT = /[^\s@]{1,100}(?:@|%40)[^\s@]+|[^\s@]{1,100} ?@ ?[^\s@]+\.[^\s@]+|\+?\(?\d(?:[ ().\/-]{0,3}\d){6,}/gi;
+
+/**
+ * A play id that reads like the idea: lead-in phrases dropped, cut at a word boundary. A play's name shows on screens,
+ * in Slack and in folder names, so an email address or a phone number in the idea is left out of it.
+ */
 export function playSlug(idea: string, max = 40): string {
-  const core = idea.trim().replace(LEAD_IN, "");
-  const s = slugify(core || idea, 200);
+  const words = plain(idea).replace(CONTACT, " ").trim();
+  const s = slugify(words.replace(LEAD_IN, "") || words, 200);
   if (s.length <= max) return s;
   const cut = s.slice(0, max + 1);
   const i = cut.lastIndexOf("-");
@@ -202,8 +251,8 @@ export function playSlug(idea: string, max = 40): string {
  */
 export function checkIdea(idea: string, client = "<client>", opts: { notASecret?: boolean } = {}): void {
   refuseSecrets(idea, "This idea", { notASecret: opts.notASecret, goOn: `gw idea ${client} - ${NOT_A_SECRET}` });
-  if (isPlaceholder(idea)) throw new FactoryError(`${printable(idea)} is a blank to fill in, not an idea, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
-  if (!/[\p{L}\p{N}]/u.test(idea)) throw new FactoryError(`An idea needs words; ${idea.trim() ? "this one has no letters or numbers" : "this one is empty"}, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
+  if (!holdsOnlyKeys(idea) && isPlaceholder(idea)) throw new WordsError(`${printable(idea)} is a blank to fill in, not an idea, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
+  if (holdsOnlyKeys(idea) || !/[\p{L}\p{N}]/u.test(idea)) throw new WordsError(`An idea needs words; ${idea.trim() ? "this one has no letters or numbers" : "this one is empty"}, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
 }
 
 /** The status message of a play whose words are still being moved from another: see movingFrom in hold.ts. */
@@ -233,9 +282,16 @@ export function createPlay(f: Factory, named: string, idea: string, opts: { id?:
       `Client ${client}'s pinned Clay workspace ${c.clayWorkspaceId} (${c.clayWorkspaceName}) may not be ${c.name}'s (${doubt}), and nobody has confirmed it. Every stage after Gate A would build there. Only a person can confirm it: ask the user to run this in their own terminal and answer its prompt (don't pass --yes):\n  gw client login ${client}`,
     );
   }
-  const id = opts.id ?? uniqueId(f, client, playSlug(idea));
+  ensureSigningKey(f.root, "No play was started");
+  const written = `# Idea\n\n${idea}\n`;
+  // The same words again finish a start that was cut short; a second folder would leave the first one damaged for good.
+  const id = opts.id ?? lostPlays(f, client).find((x) => onlyIdea(f, x) === written)?.id ?? uniqueId(f, client, playSlug(idea));
   const ref = { client, id };
   if (existsSync(join(playDir(f, ref), "state.json"))) throw new FactoryError(`Play ${refString(ref)} exists`);
+  // Damaged, not free: writing here would replace its idea. The same words, and nothing else yet, are a start cut short.
+  if (isLost(f, ref) && onlyIdea(f, ref) !== written) {
+    throw new FactoryError(`${playDir(f, ref)} already holds a play, and its state.json is missing, though the rest of the play is there. Nothing was started or changed. Restore that file from git, or give the new play another --id.\nnext: gw doctor`);
+  }
   const ts = nowIso();
   const others = opts.namesClients ?? [];
   const from = opts.movedFrom;
@@ -249,7 +305,7 @@ export function createPlay(f: Factory, named: string, idea: string, opts: { id?:
     createdAt: ts,
     updatedAt: ts,
   });
-  writeAtomic(join(playDir(f, ref), "idea.md"), `# Idea\n\n${idea}\n`);
+  writeAtomic(join(playDir(f, ref), "idea.md"), written);
   savePlay(f, state);
   recordCreated(f, state, opts);
   return state;
@@ -282,13 +338,17 @@ export function listPlaysWithProblems(f: Factory, client?: string): { plays: Pla
   for (const ref of playDirs(f, client)) {
     const path = join(playDir(f, ref), "state.json");
     try {
-      const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+      const raw = JSON.parse(readFile(path)) as Record<string, unknown>;
       plays.push(readJson(path, PlayState, "Restore it from git, or move the play aside."));
-      if (!secret) unverified.push({ ref, path, message: `can't verify it: ${MISSING_SECRET_HINT}` });
+      if (!secret) unverified.push({ ref, path, message: `can't verify it: ${secretHint(f.root)}` });
       else if (!verifyRecord(f.root, raw)) unverified.push({ ref, path, message: "its signature doesn't verify: state.json was edited outside the engine, or .greenware/secret isn't the one that signed it" });
     } catch (e) {
-      problems.push({ ref, path, message: (e as Error).message });
+      problems.push({ ref, path, message: printable((diskProblem(e as Error, []) ?? (e as Error)).message) });
     }
+  }
+  for (const ref of lostPlays(f, client)) {
+    const path = join(playDir(f, ref), "state.json");
+    problems.push({ ref, path, message: lostState(f, ref) });
   }
   return { plays: plays.sort((a, b) => a.createdAt.localeCompare(b.createdAt)), problems, unverified };
 }

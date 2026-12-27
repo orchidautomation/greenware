@@ -4,8 +4,9 @@ import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
 import { advance } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory, loadFactory } from "../src/core/factory.ts";
+import { decideGate, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { buildTestSpend, costOf, creditsSpent, readMeter, SETTLED_RUN } from "../src/core/meter.ts";
-import { createPlay, loadPlay, type PlayRef } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 
@@ -30,6 +31,31 @@ export function tempFactory(opts: { workspaceId?: string | null; gold?: boolean 
   addClient(f, { id: "acme", name: "Acme", clayWorkspaceId: opts.workspaceId === undefined ? "ws_demo" : opts.workspaceId });
   if (opts.gold) writeFileSync(join(root, "clients", "acme", "gold", "closed_won.csv"), "domain,close_date\nnorthwind.example,2026-11-01\nglobex.example,2026-11-02\ninitech.example,2026-11-03\n");
   return { f, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+/** Decides a gate as a person does who was shown its review: approving Gate B opens it first, unless the decision names the one it read. */
+export function decideShown(f: Factory, ref: PlayRef, d: GateDecision): ReturnType<typeof decideGate> {
+  if (d.gate === "B" && d.decision === "approved" && d.expectedArtifactHash === undefined) gateReview(f, ref, "B");
+  return decideGate(f, ref, d);
+}
+
+/** Approve Gate A as a person does: read the gate as it is now, then say yes to exactly that. `said` is what they typed. */
+export const approveShown = (f: Factory, ref: PlayRef, said: Partial<GateDecision> = {}) =>
+  decideGate(f, ref, { gate: "A", decision: "approved", expectedArtifactHash: reviewGate(f, ref, "A").hash, ...said });
+
+/**
+ * A decision whose gw was killed right after it was signed: the play still waits at its gate, with the decision on
+ * record. The next run applies it (pick-up.ts). Returns the decision as given and as it stands then, without signatures.
+ */
+export async function cutShort(f: Factory, ref: PlayRef, decide: () => unknown) {
+  const before = loadPlay(f, ref);
+  const gate = before.stage === "gate_a" ? "A" : "B";
+  const onRecord = () => ({ ...loadApproval(f, ref, gate)!, mac: undefined });
+  decide();
+  const given = onRecord();
+  savePlay(f, before);
+  const play = await advance(f, ref, { maxSteps: 0 });
+  return { play, given, resumed: onRecord() };
 }
 
 const atGateA = new Map<boolean, Promise<TempFactory>>();
@@ -121,3 +147,28 @@ export function metered(f: Factory, ref: PlayRef, mode = "twin") {
     buildTestPending: pending,
   };
 }
+
+const pastGateA = new Map<string, Promise<TempFactory>>();
+
+/** As factoryAtGateA, further on: acme/p-01 about to run Audit (`audit`), or waiting at Gate B (`gate_b`). */
+export async function factoryAt(stage: "audit" | "gate_b"): Promise<TempFactory> {
+  if (!pastGateA.has(stage)) {
+    pastGateA.set(stage, (async () => {
+      const made = stage === "audit" ? await factoryAtGateA() : await factoryAt("audit");
+      process.on("exit", made.cleanup);
+      const runner = new ScriptedRunner("lookalikes");
+      const ref = { client: "acme", id: "p-01" };
+      if (stage === "audit") decideGate(made.f, ref, { gate: "A", decision: "approved", waiveGold: "The sample has no holdout data" });
+      for (let i = 0; i < 6 && loadPlay(made.f, ref).stage !== stage; i++) await advance(made.f, ref, { runner, maxSteps: 1 });
+      const play = loadPlay(made.f, ref);
+      if (play.stage !== stage) throw new Error(`the scripted play stopped at ${play.stage}: ${play.statusMessage}`);
+      return made;
+    })());
+  }
+  const root = mkdtempSync(join(tmpdir(), "gw-test-"));
+  cpSync((await pastGateA.get(stage)!).f.root, root, { recursive: true });
+  return { f: loadFactory(root), cleanup: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+/** The ledger mark of a run that began before the client's first call: every line is its own (src/core/ledger-mark.ts). */
+export const LEDGER_START = { bytes: 0, sha: new Bun.CryptoHasher("sha256").digest("hex") };

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { decideField, type FieldEntry } from "./fields.ts";
-import { appendJsonl, nowIso, writeAtomic, zodIssues } from "./fsutil.ts";
+import { appendJsonl, nowIso, readFile, writeAtomic, zodIssues } from "./fsutil.ts";
 import { requireSubstance } from "./reasons.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { ClientFileError, clientOfPlay, confirmSaved, parseClientLine, Precedes, RequiresInput, withClientLock, WriteSwitch } from "./standards.ts";
@@ -87,7 +87,7 @@ function parseLog(text: string, clientId: string): Decision[] {
 /** Every decision ever recorded, oldest first. A line that can't be read throws a ClientFileError: it is never skipped. */
 export function decisionLog(f: Factory, clientId: string): Decision[] {
   const p = logPath(f, clientId);
-  return existsSync(p) ? parseLog(readFileSync(p, "utf8"), clientId) : [];
+  return existsSync(p) ? parseLog(readFile(p), clientId) : [];
 }
 
 /** The decision in force for each key (the latest one). */

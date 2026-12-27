@@ -5,13 +5,14 @@
  * Kept per client in clients/<id>/inbox-acks.json, a committed file, so the whole team sees what was acknowledged
  * and why.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory, FactoryError } from "./factory.ts";
-import { nowIso, writeJson } from "./fsutil.ts";
+import { nowIso, readFile, writeJson } from "./fsutil.ts";
 import type { InboxItem } from "./inbox.ts";
+import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { confirmSaved, parseClientJson, withClientLock } from "./standards.ts";
 
 const Ack = z.object({
@@ -34,7 +35,7 @@ export const itemFacts = (item: InboxItem): string => item.facts ?? item.title;
 /** The client's acknowledgements. A file that can't be read throws, so a new one never replaces the others in it. */
 function readAcks(f: Factory, client: string): Record<string, Ack> {
   const path = ackPath(f, client);
-  return existsSync(path) ? parseClientJson(readFileSync(path, "utf8"), AckFile, client, "inbox-acks.json") : {};
+  return existsSync(path) ? parseClientJson(readFile(path), AckFile, client, "inbox-acks.json") : {};
 }
 
 /** What the inbox hides. With a file nobody can read it hides nothing, so every item still shows. */
@@ -62,8 +63,9 @@ export function parseDuration(text: string): number {
 }
 
 /** Acknowledge (or, with `untilMs`, snooze) an item as it stands now. */
-export function acknowledge(f: Factory, item: InboxItem, reason: string, opts: { untilMs?: number; by?: string; now?: Date } = {}): Ack {
+export function acknowledge(f: Factory, item: InboxItem, reason: string, opts: { untilMs?: number; by?: string; now?: Date; vouched?: Vouched } = {}): Ack {
   if (!reason.trim()) throw new FactoryError("A reason is required: say why this item doesn't need anyone (--reason \"…\")");
+  refuseSecrets(reason, "--reason", opts.vouched); // committed with the client's files
   const now = opts.now ?? new Date();
   const ack: Ack = {
     facts: itemFacts(item),

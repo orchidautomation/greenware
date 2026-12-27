@@ -9,15 +9,32 @@ import { spawnSync } from "node:child_process";
 import { closeSync, constants, openSync, readSync } from "node:fs";
 import type { Asker } from "../herdr/interactive.ts";
 
-/** An Asker that can take several lines as one answer, for a question whose answer people paste. */
+/**
+ * `lines`: several lines are one answer, for a question whose answer people paste. `esc`: the Esc key ends the question
+ * with no answer, as Ctrl-D does. `text`: words already on the line, to edit. `redraw`: draws what belongs above the
+ * prompt again after the window changed size, and returns the prompt.
+ */
+export interface AskOptions {
+  lines?: boolean;
+  esc?: boolean;
+  text?: string;
+  redraw?: () => string;
+}
+
 export interface TtyAsker extends Asker {
-  question(prompt: string, opts?: { lines?: boolean }): Promise<string | null>;
+  question(prompt: string, opts?: AskOptions): Promise<string | null>;
 }
 
 /** The terminal says where a paste starts and ends once it is asked to. */
 const PASTES = { on: "\u001b[?2004h", off: "\u001b[?2004l", from: "\u001b[200~", to: "\u001b[201~" };
 /** A key that isn't a letter (an arrow, Home), or as much of one as has come in. */
 const KEY = /^\u001b(?:\[[0-?]*[ -/]*[@-~]|O.|[^[O])/s;
+/** The same where Esc closes the question: only what a key does send, because Esc and then `OK` or Enter can arrive as one. */
+const KEY_NOT_ESC = /^\u001b(?:\[[0-?]*[ -/]*[@-~]|O[A-DFHMP-S])/;
+/** What may still become one of those. */
+const KEY_BEGINS = /^\u001b(?:\[[0-?]*[ -/]*|O)?$/;
+/** Alt with a key that edits a line, as many terminals send it: a word back, a word on, delete a word. Esc and then that key looks the same. */
+const ALT_EDIT = /^\u001b[bfd\u007f\b]/i;
 
 const POLL_MS = 10;
 /** Without paste marks: lines this close behind an Enter are the same paste. */
@@ -27,6 +44,8 @@ const NEXT_PIECE_MS = 300;
 /** Silence after which nothing more of a paste is on its way. Never longer than DRAIN_MAX_MS in all. */
 const DRAIN_MS = 80;
 const DRAIN_MAX_MS = 2_000;
+/** How long nothing counts after an Enter that wasn't sent. */
+const HELD_MS = 500;
 
 export function ttyAsker(): TtyAsker {
   let fd: number;
@@ -54,7 +73,7 @@ class Terminal implements TtyAsker {
     for (const [name, stop] of this.signals) process.on(name, stop);
   }
 
-  async question(prompt: string, opts: { lines?: boolean } = {}): Promise<string | null> {
+  async question(prompt: string, opts: AskOptions = {}): Promise<string | null> {
     const raw = this.raw();
     this.drain(0); // what came in while nobody was asked answers nothing
     const marks = raw && !/^(?:dumb)?$/.test(process.env.TERM ?? "");
@@ -62,9 +81,11 @@ class Terminal implements TtyAsker {
     if (marks) process.stdout.write(PASTES.on);
     process.stdout.write(prompt);
     try {
-      const answer = await this.answer(new Line(raw, prompt), opts.lines === true);
+      const line = new Line(raw, prompt);
+      if (opts.text) line.add(opts.text);
+      const answer = await this.answer(line, opts);
       const left = this.drain(DRAIN_MS);
-      if (left.includes("\n") || left.includes("\r")) process.stdout.write("  (only the first line was read)\n");
+      if (answer !== null && (left.includes("\n") || left.includes("\r"))) process.stdout.write("  (only the first line was read)\n");
       return answer;
     } finally {
       if (marks) process.stdout.write(PASTES.off);
@@ -91,21 +112,46 @@ class Terminal implements TtyAsker {
     if (process.listenerCount(name) === 1) process.exit(code);
   }
 
-  private async answer(line: Line, lines: boolean): Promise<string | null> {
+  private async answer(line: Line, { lines, esc, redraw }: AskOptions): Promise<string | null> {
+    let resized = false;
+    const onResize = () => void (resized = true);
+    if (redraw) process.stdout.on("resize", onResize);
+    try {
+      return await this.typed(line, lines === true, esc === true, () => {
+        if (resized && redraw) line.again(redraw());
+        resized = false;
+      });
+    } finally {
+      process.stdout.off("resize", onResize);
+    }
+  }
+
+  private async typed(line: Line, lines: boolean, esc: boolean, idle: () => void): Promise<string | null> {
     const text = new TextDecoder();
     let pending = "";
     let pasting = false;
     let enter = ""; // an Enter that a line right behind it would turn into a line end of a paste
     let joined = false;
     let quiet = 0;
+    let doubt = false; // an Esc or an Alt key, nobody can say which, came behind what is on the line
     for (;;) {
       const bytes = this.read();
-      if (bytes === "end") return line.text || null;
+      if (bytes === "end") return line.dropped(); // the window is closed: nobody pressed Enter on what is there
       if (!bytes) {
-        if (enter && quiet >= (joined ? NEXT_PIECE_MS : SAME_PASTE_MS)) return line.done();
+        if (enter && quiet >= (joined ? NEXT_PIECE_MS : SAME_PASTE_MS)) {
+          if (esc && pending) return line.dropped(); // Enter, and Esc right behind it
+          if (!doubt) return line.done();
+          line.held();
+          this.drain(HELD_MS); // the second of two quick Enters
+          [enter, joined, doubt] = ["", false, false];
+        }
+        idle();
         await Bun.sleep(POLL_MS);
         quiet += POLL_MS;
-        if (quiet > SAME_PASTE_MS && pending && !pasting) pending = ""; // the Esc key by itself
+        if (quiet > SAME_PASTE_MS && pending && !pasting) {
+          if (esc) return line.dropped(); // the Esc key: what came behind it, if anything, is no key
+          pending = "";
+        }
         continue;
       }
       quiet = 0;
@@ -115,6 +161,7 @@ class Terminal implements TtyAsker {
           const end = pending.indexOf(PASTES.to);
           // The end mark may be half here: keep back what could be the start of it.
           const upTo = end >= 0 ? end : pending.length - tail(pending, PASTES.to) - (pending.endsWith("\r") ? 1 : 0);
+          if (!line.text) doubt = false;
           line.add(pending.slice(0, upTo).replace(/\r\n?/g, "\n"));
           pending = pending.slice(end >= 0 ? end + PASTES.to.length : upTo);
           if (end < 0) break;
@@ -127,7 +174,14 @@ class Terminal implements TtyAsker {
           continue;
         }
         if (pending[0] === "\u001b") {
-          const key = KEY.exec(pending)?.[0];
+          if (esc && ALT_EDIT.test(pending)) {
+            if (/[\u007f\b]/.test(pending[1]!)) line.erase(line.word());
+            doubt = true;
+            pending = pending.slice(2);
+            continue;
+          }
+          const key = (esc ? KEY_NOT_ESC : KEY).exec(pending)?.[0];
+          if (!key && esc && !KEY_BEGINS.test(pending)) return line.dropped(); // Esc, then a key: nothing typed before it counts
           if (!key) break; // the rest of it is on its way
           pending = pending.slice(key.length);
           continue;
@@ -145,14 +199,17 @@ class Terminal implements TtyAsker {
           joined = true;
         }
         if (/^[\r\n]/.test(char)) {
-          if (!lines) return line.done();
+          if (!lines && !doubt) return line.done();
           enter = char;
         } else if (char === "\u0004") {
           if (!line.text) return null;
         } else if (char === "\u007f" || char === "\b") line.erase(1);
         else if (char === "\u0015") line.erase(Infinity);
-        else if (char === "\u0017") line.erase(/\S*\s*$/.exec(line.last)![0].length);
-        else line.add(char);
+        else if (char === "\u0017") line.erase(line.word());
+        else {
+          if (!line.text) doubt = false;
+          line.add(char);
+        }
       }
     }
   }
@@ -224,7 +281,7 @@ class Line {
   text = "";
   constructor(
     private readonly shows: boolean,
-    private readonly prompt: string,
+    private prompt: string,
   ) {}
 
   /** The line being typed: all of the answer, unless it has several. */
@@ -232,9 +289,18 @@ class Line {
     return this.text.slice(this.text.lastIndexOf("\n") + 1);
   }
 
+  /** How many characters the last word and the space behind it take. */
+  word(): number {
+    return /\S*\s*$/.exec(this.last)![0].length;
+  }
+
   add(text: string): void {
     this.text += text;
-    // Shown without the codes a terminal would act on; the answer keeps them.
+    this.show(text);
+  }
+
+  /** Shown without the codes a terminal would act on; the answer keeps them. */
+  private show(text: string): void {
     if (this.shows) process.stdout.write(text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, ""));
   }
 
@@ -250,6 +316,30 @@ class Line {
     const gone = all.slice(Math.max(0, all.length - count)).join("");
     this.text = this.text.slice(0, this.text.length - gone.length);
     if (this.shows) process.stdout.write("\b \b".repeat(Bun.stringWidth(gone)));
+  }
+
+  /** The prompt and what is typed, on a screen that was drawn again. */
+  again(prompt: string): void {
+    this.prompt = prompt;
+    process.stdout.write(prompt);
+    this.show(this.text);
+  }
+
+  /**
+   * An Enter behind what may have been Esc sends nothing. A few words are typed again, so an `approve` from before an Esc
+   * never counts; more than that stays on the line, for an Enter of its own.
+   */
+  held(): void {
+    const few = this.text.trim().split(/\s+/).length <= 3;
+    if (few) this.text = "";
+    process.stdout.write(`\n  (Not sent: an Esc or Alt key came before that Enter. ${few ? "Type it again" : "Enter sends it"}, or press Esc to close.)\n`);
+    this.again(this.prompt);
+  }
+
+  /** No answer, whatever was typed. */
+  dropped(): null {
+    if (this.shows) process.stdout.write("\n");
+    return null;
   }
 
   done(): string {
@@ -276,7 +366,8 @@ function stdinAsker(): TtyAsker {
             continue;
           }
         }
-        if (n === 0) return bytes.length ? Buffer.from(bytes).toString("utf8") : null;
+        // A pipe may end without a line end. A terminal that ends was closed on a half-typed line.
+        if (n === 0) return bytes.length && !process.stdin.isTTY ? Buffer.from(bytes).toString("utf8") : null;
         if (one[0] === 0x0a) return Buffer.from(bytes).toString("utf8").replace(/\r$/, "");
         bytes.push(one[0]!);
       }

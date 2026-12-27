@@ -3,21 +3,22 @@
  * tabs as markdown, fits the graph to the pane, names the stages and spaces out the inbox. Rendered with OpenTUI's
  * test renderer at 80×24 and 200×50.
  */
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { appendFileSync, copyFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
+import { appendFileSync, copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BaseRenderable } from "@opentui/core";
 import { testRender } from "@opentui/solid";
 import { advance } from "../src/core/engine.ts";
 import { addClient } from "../src/core/factory.ts";
 import { loadApproval, setAside } from "../src/core/gates.ts";
-import { createPlay, type PlayRef, playDir, loadPlay, readEvents, setStatus } from "../src/core/play.ts";
+import { appendEvent, createPlay, listPlays, type PlayRef, playDir, loadPlay, readEvents, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
 import { graphFit, parseFlowchart } from "../src/tui/graph.ts";
 import { fitTables, inlineSpans } from "../src/tui/markdown.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -338,7 +339,7 @@ test("a plan changed while the board's approve prompt is open is not approved (O
 });
 
 /** The live board at a play's Gate A, with `words` typed after approve and refused. */
-async function refusedOnBoard(words: string, needsRuling?: string, shown = words) {
+async function refusedOnBoard(words: string, needsRuling?: string, shown = words, aside?: string) {
   t = tempFactory({ gold: true });
   const runner = new ScriptedRunner("lookalikes");
   const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "a-01" });
@@ -346,6 +347,7 @@ async function refusedOnBoard(words: string, needsRuling?: string, shown = words
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner });
   if (needsRuling) writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), needsRuling);
+  if (aside) savePlay(t.f, { ...loadPlay(t.f, ref), planAsks: { wrote: [], aside } });
   const { s, press, until } = await liveBoard();
   const say = async (text: string) => {
     await s.mockInput.typeText(text);
@@ -356,7 +358,7 @@ async function refusedOnBoard(words: string, needsRuling?: string, shown = words
   await say(`approve, ${words}`);
   const frame = (await until("Nothing was approved")).replace(/\s+/g, " ");
   expect(frame).toContain(shown);
-  expect(frame).toContain(needsRuling ? "reject · cancel" : "as is · approve · reject · cancel");
+  expect(frame).toContain(needsRuling ? "reject · cancel" : aside ? "as is · reject · cancel" : "as is · approve · reject · cancel");
   expect(frame.includes("as is ·")).toBe(!needsRuling);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
   return { ref, say, until };
@@ -395,15 +397,24 @@ test("a ruling that decides nothing can't be approved past on the board, with as
   expect(loadApproval(t.f, ref, "A")!.comment).toStartWith("1: 25\nTyped at the gate and set aside before approving: 1: ?");
 });
 
-test("a changed answer to a repeated number is the ruling on the board, not set aside (ORCHID-756)", async () => {
-  const { ref, say, until } = await refusedOnBoard("1: yes; 2: no; 1: 25", "## Cap\n1. Keep the 25 cap? Recommended: yes.\n## EU\n1. Mail EU contacts? Recommended: no.\n", 'Your words: "1: 25"');
+test("an answer about the planner's text is shown back on the board, and counts only with as is (ORCHID-775)", async () => {
+  const { ref, say, until } = await refusedOnBoard("1: none of it", undefined, undefined, "People who opted out are in the list.");
+  await say("approve");
+  await until("approve alone");
+  expect(loadApproval(t.f, ref, "A")).toBeNull();
+  await say("as is");
+  await until("Approved");
+  expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "approved", comment: "1: none of it" });
+});
+
+test("one answer typed after two that differ is the ruling on the board, and the other one is set aside (ORCHID-756)", async () => {
+  const { ref, say, until } = await refusedOnBoard("1: yes; 2: no; 1: 25", "## Cap\n1. Keep the 25 cap? Recommended: yes.\n## EU\n1. Mail EU contacts? Recommended: no.\n", 'Your words: "1: yes; 1: 25"');
   await say("1: 25");
   await until("your rulings go along");
   await say("approve");
   await until("Approved");
   const comment = loadApproval(t.f, ref, "A")!.comment!;
-  expect(comment).toStartWith("2: no\n1: 25");
-  expect(comment).not.toContain("set aside");
+  expect(comment).toBe(`2: no\n1: 25\n${setAside("1: yes")}`);
 });
 
 test("two rulings typed one after the other on the board both reach the signed approval and Build (ORCHID-756)", async () => {
@@ -440,7 +451,8 @@ test("two rulings typed one after the other on the board both reach the signed a
   const rulings = "2: no\n3: weekly\n1: only for US seeds";
   const comment = loadApproval(t.f, ref, "A")!.comment!;
   expect(comment).toStartWith(rulings);
-  expect(comment.split("set aside")[1] ?? "").not.toMatch(/1:|2:|weekly/);
+  // What the last answer replaced stays on record, and Build isn't told it.
+  expect(comment).toEndWith(setAside("3: ask the client\n1: no"));
   const dir = join(playDir(t.f, ref), "feedback");
   const file = readdirSync(dir).find((n) => n.startsWith("gate-A-rulings-"))!;
   expect(readFileSync(join(dir, file), "utf8")).toEndWith(`\n\n${rulings}\n`);
@@ -470,4 +482,110 @@ test("d on a question someone answered since the list was read leaves their answ
   for (let i = 0; i < 5; i++) await setup!.renderOnce();
   expect(setup!.captureCharFrame()).toContain("Q1 was answered meanwhile (US only)");
   expect(loadQuestions(t.f, ref)!.questions.find((q) => q.id === "Q1")!.answer).toBe("US only");
+});
+
+/** The live board of acme and globex, with `idea` typed after n for acme. */
+async function boardIdea(idea: string) {
+  t = tempFactory();
+  addClient(t.f, { id: "globex", name: "Globex", clayWorkspaceId: "ws_globex" });
+  createPlay(t.f, "acme", "route demos", { id: "a-01" });
+  const board = await liveBoard();
+  await board.press("n");
+  await board.until("New raw idea for acme");
+  const say = async (text: string) => {
+    if (text) await board.s.mockInput.typeText(text);
+    board.s.mockInput.pressEnter();
+  };
+  await say(idea);
+  const made = () => listPlays(t.f).filter((p) => p.id !== "a-01").map((p) => [p.client, p.idea, p.status]);
+  return { ...board, say, made };
+}
+const GLOBEX = "lookalikes of Globex customers";
+
+test("n: an idea that names another client is asked about before anything is created, as gw idea does (ORCHID-757)", async () => {
+  const { until, say, made } = await boardIdea(GLOBEX);
+  await until("Which client is the play for: acme or globex?");
+  expect(made()).toEqual([]);
+  await say("hooli");
+  await until("Type acme or globex, or press Enter for acme");
+  expect(made()).toEqual([]);
+  await say("globex");
+  await until("New play for globex");
+  expect(made()).toEqual([["globex", GLOBEX, "ready"]]);
+});
+
+test("n: Enter keeps the client the board is on, Esc starts nothing, and a key is refused before the question", async () => {
+  const enter = await boardIdea(GLOBEX);
+  await enter.until("Which client is the play for");
+  await enter.say("");
+  await enter.until("New play for acme");
+  expect(enter.made()).toEqual([["acme", GLOBEX, "ready"]]);
+  setup?.renderer.destroy();
+  t.cleanup();
+  const esc = await boardIdea(GLOBEX);
+  await esc.until("Which client is the play for");
+  esc.s.mockInput.pressEscape();
+  await esc.until("Nothing was started");
+  expect(esc.made()).toEqual([]);
+  setup?.renderer.destroy();
+  t.cleanup();
+  const key = ["sk", "ant", "api03", "a1B2c3D4e5F6g7H8".repeat(3)].join("-"); // never a real one
+  const secret = await boardIdea(`${GLOBEX} with ${key}`);
+  expect(await secret.until("nothing was saved")).not.toContain("Which client is the play for");
+  expect(secret.made()).toEqual([]);
+});
+
+test("the key that opens a prompt is not part of what is typed in it", async () => {
+  t = await factoryAtGateA();
+  const { s, press, until } = await liveBoard();
+  await press("x");
+  await until("what should change?");
+  await s.mockInput.typeText("cap it at 25 rows");
+  s.mockInput.pressEnter();
+  await until("Rejected at Gate A");
+  expect(JSON.stringify(readEvents(t.f, loadPlay(t.f, { client: "acme", id: "p-01" })))).toContain('"cap it at 25 rows"');
+  await press("n");
+  await until("New raw idea for acme");
+  await s.mockInput.typeText("route inbound demos");
+  s.mockInput.pressEnter();
+  await until("New play for acme");
+  expect(listPlays(t.f).map((p) => p.idea)).toContain("route inbound demos");
+});
+
+test("a damaged play is named on the board, with the command that says what to do, and the others stay on it", async () => {
+  t = tempFactory();
+  createPlay(t.f, "acme", "good idea", { id: "good" });
+  const lost = createPlay(t.f, "acme", "lost idea", { id: "lost" });
+  const { until } = await liveBoard();
+  await until("acme/lost");
+  rmSync(join(playDir(t.f, lost), "state.json"));
+  const frame = await until("1 damaged play, not listed: acme/lost");
+  expect(frame).toContain("gw doctor");
+  expect(frame).toContain("acme/good");
+});
+
+test("a refresh of the live board reads each held play a few times, not once for every other one (ORCHID-757)", async () => {
+  t = tempFactory();
+  addClient(t.f, { id: "globex", name: "Globex", clayWorkspaceId: "ws_globex" });
+  for (let i = 0; i < 40; i++) createPlay(t.f, "acme", `lookalikes of Globex ${i}`, { id: `p-${i}`, namesClients: [{ id: "globex", name: "Globex" }] });
+  const reads = spyOn(fs, "readFileSync");
+  // The board's own timer, run by hand.
+  const setInterval_ = globalThis.setInterval;
+  let refresh = () => {};
+  globalThis.setInterval = ((run: () => void, ms: number) => (ms === 987_654 ? ((refresh = run), 0) : setInterval_(run, ms))) as never;
+  try {
+    const s = (setup = await testRender(() => <App factory={t.f} refreshMs={987_654} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 44 }));
+    await s.renderOnce();
+    for (let n = 0; n < 3; n++) {
+      appendEvent(t.f, { client: "acme", id: `p-${n}` }, "note", {}); // with nothing new, a refresh reads nothing (ORCHID-742)
+      reads.mockClear();
+      refresh();
+      await s.renderOnce();
+      expect(reads.mock.calls.length).toBeGreaterThan(40);
+      expect(reads.mock.calls.length).toBeLessThan(40 * 30);
+    }
+  } finally {
+    globalThis.setInterval = setInterval_;
+    reads.mockRestore();
+  }
 });

@@ -382,6 +382,7 @@ describe("a gw that was started in a play folder before the file was there", () 
  * write to: bunProcess (src/cli/drive.ts) and runClay (src/cli/claycli.ts) do that.
  */
 const STARTS_IN: Record<string, string> = {
+  "scripts/conversations.ts: Bun.spawn(argv)": "cwd", // always the trial's own work folder, which its agent can't write to
   // gw, through bunProcess: the factory folder.
   "src/cli/drive.ts: spawn(argv[0]!)": "cwd",
   "src/cli/main.ts: spawnSync(argv[0]!)": "cwd",
@@ -398,8 +399,13 @@ const STARTS_IN: Record<string, string> = {
   "src/cli/claycli.ts: spawnSync(bun)": "p.dir",
   "src/clay/clayx.ts: spawnSync(bin)": "callDir(o)",
   "src/clay/clayx.ts: spawn(bin)": "callDir(o)",
+  // claude auth status, asked by gw itself between two tries: Greenware's own folder.
+  "src/runner/headless.ts: spawnSync(this.bin)": "PACKAGE_ROOT",
   // The rehearsal runner checks the play folder just before.
   "src/runner/scripted.ts: Bun.spawnSync([process.execPath, ...BUN_RUN_FLAGS, script])": "ctx.dir",
+  // The system's own programs, by full path, which say which boot this is and when a process started.
+  'src/core/lease.ts: spawnSync("/usr/sbin/sysctl")': '"/"',
+  'src/core/lease.ts: spawnSync("/bin/ps")': '"/"',
   // Maintainers' scripts.
   "scripts/setup.ts: spawnSync(\"bun\")": "root",
   "scripts/clay-cli-watch.ts: spawnSync(bun)": "dir",
@@ -424,16 +430,18 @@ const OTHER_PROGRAMS: Record<string, string> = {
   "src/clay/twin-code.ts: spawnSync(box.command)": "python3, in an empty folder of its own, for a simulated code node",
   "src/herdr/cli.ts: spawnSync(this.bin)": "herdr",
   'src/cli/tty.ts: spawnSync("stty")': "stty, on the terminal gw asks its questions at; it reads no file",
+  "src/core/notice-channels.ts: Bun.spawn(argv)": "osascript or notify-send, for a desktop notice",
   "src/herdr/cli.ts: Bun.spawn([this.bin, ...args])": "herdr",
   "src/herdr/cli.ts: Bun.spawn(args)": "herdr",
   "src/herdr/herdr-config.ts: spawnSync(bin)": "herdr",
   "src/herdr/maestro-settings.ts: spawnSync(herdrBin())": "herdr",
+  'src/herdr/pane-use.ts: spawnSync("pgrep")': "pgrep, where there is no /proc: a pane's shell has something running in it",
   "src/herdr/version.ts: spawnSync(bin)": "herdr",
   "src/runner/headless.ts: spawnSync(bin)": "claude",
   "src/runner/headless.ts: spawn(bin)": "claude, in the play folder it works in",
 };
 
-const TIMES: Record<string, number> = { "src/herdr/cli.ts: spawnSync(this.bin)": 3 };
+const TIMES: Record<string, number> = { "src/herdr/cli.ts: spawnSync(this.bin)": 4 };
 
 /** Each program start in one source file: a call to a node:child_process function (under any name it is given), Bun.spawn, Bun.$ or process.execve. */
 function programStarts(file: string, text: string): { key: string; cwd: string | null }[] {

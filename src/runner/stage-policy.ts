@@ -11,12 +11,12 @@ import type { StageContext } from "./types.ts";
 
 /**
  * Files in a play folder only the engine writes: its signed records (state, approvals, setup, snapshot and the signed
- * size and count evidence) and its logs and the person's words. claude-plugin/hooks/signed-files.ts guards the same list
+ * size and count evidence, and the test events it made) and its logs and the person's words. claude-plugin/hooks/signed-files.ts guards the same list
  * for a person's own sessions; a test keeps them in step.
  */
 export const ENGINE_OWNED_PLAY_FILES = [
   "state.json", "approvals/**", "snapshot.json", "setup.json", "events.jsonl", "published.json", "function-contracts.json", "feedback/**", ".clay-recheck.json",
-  "search-size.json", "segment-count.json", "segment-saved.json",
+  "search-size.json", "segment-count.json", "segment-saved.json", "build/graph.json", "made-events.json",
 ] as const;
 
 /** Files that change what Bun runs when they sit in its working directory (or a folder above an import). */

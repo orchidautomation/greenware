@@ -9,22 +9,29 @@
  * - the Herdr chrome lane reads listInbox()/inboxLine() for the tab-bar counter, toasts and sidebar.
  * Keep InboxItem's fields stable: add optional fields only.
  */
-import { damageFrom, gateReplan, type PlayDamage, replanSummary, requireClient } from "./gate-replan.ts";
+import { join } from "node:path";
+import { damageFrom, gateReplan, type PlayDamage, replanSummary, requireFiles } from "./gate-replan.ts";
 import { staleBriefs } from "./briefs.ts";
 import { checkedItems } from "./check.ts";
 import type { Factory } from "./factory.ts";
+import { requireReadable } from "./fsutil.ts";
 import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
-import { inspectRun } from "./lease.ts";
-import { heldFor, heldPlay, isHeld, waysOn } from "./hold.ts";
-import { nextStep } from "./next.ts";
+import { cutShort, inspectRun } from "./lease.ts";
+import { liveItems } from "./opt-outs.ts";
+import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
+import { ledgerPath } from "./ledger.ts";
+import { nextStep, showFirst } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
-import { listPlaysWithProblems, refString } from "./play.ts";
+import { listPlaysWithProblems, playDir, refString } from "./play.ts";
 import { loadQuestions, openQuestions } from "./questions.ts";
 import type { PlayState } from "./schemas.ts";
+import { waitOf } from "./waits.ts";
 
 /** Worst first: the order the inbox lists kinds in. */
-export const INBOX_KINDS = ["broken", "off", "drift", "spend", "quiet", "stopped", "waiting", "stale"] as const;
+export const INBOX_KINDS = ["opt-out", "broken", "off", "drift", "spend", "overlap", "quiet", "stopped", "waiting", "stale"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
+/** What the inbox says about a play that is live, as opposed to one on its way there. */
+export const LIVE_KINDS: ReadonlySet<InboxKind> = new Set(["opt-out", "broken", "off", "drift", "spend", "overlap", "quiet"]);
 
 export interface InboxItem {
   /** Stable id for acknowledge/snooze: `<kind>:<client>/<play>[:<detail key>]`. */
@@ -48,6 +55,8 @@ export interface InboxItem {
   detail?: string;
   /** Set when a file of the play or its client can't be read. Never hidden by an acknowledgement: nobody can see what the play needs. */
   damaged?: true;
+  /** On `off` and `opt-out`: nothing could start the play when Clay was last read. An opt-out like that is listed, but no notice is sent for it. */
+  stopped?: true;
   /** Set on items listed with `includeHidden`: the acknowledgement or snooze hiding it. */
   ack?: Ack;
 }
@@ -55,7 +64,11 @@ export interface InboxItem {
 /** What stops gw from showing this play (its own files, or its client's), or null when it reads whole. */
 export function playDamage(f: Factory, play: PlayState): PlayDamage | null {
   try {
-    requireClient(f, play);
+    requireFiles(f, play);
+    // What its credits on the board come from, so `gw doctor` finds every play the board leaves out. Not read here: every
+    // list asks this of every play.
+    requireReadable(join(playDir(f, play), "plan.md"));
+    requireReadable(ledgerPath(f, play.client));
     nextStep(f, play);
     return null;
   } catch (e) {
@@ -66,7 +79,7 @@ export function playDamage(f: Factory, play: PlayState): PlayDamage | null {
 /** Every damaged play: a state.json that can't be read, then plays another unreadable file stops. */
 export function damagedPlays(f: Factory, client?: string): PlayDamage[] {
   const { plays, problems } = listPlaysWithProblems(f, client);
-  return [...problems.map((p) => damageFrom(f, p.ref, p.message, p.path)), ...plays.flatMap((p) => playDamage(f, p) ?? [])];
+  return [...problems.map((p) => damageFrom(f, p.ref, p.message, p.path)), ...inOnePass(f, () => plays.flatMap((p) => playDamage(f, p) ?? []))];
 }
 
 function damagedItem(d: PlayDamage): InboxItem {
@@ -75,9 +88,14 @@ function damagedItem(d: PlayDamage): InboxItem {
 
 /** Items from plays that haven't finished: questions, gates and suppression lists waiting on a person, and stopped plays. */
 export function playItems(f: Factory, play: PlayState): InboxItem[] {
+  const items = unfinishedItems(f, play);
+  return items.length ? items.map((x) => ({ ...x, since: waitOf(f, play).since })) : [];
+}
+
+function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
   const ref = refString(play);
-  const base = { client: play.client, play: ref, since: play.updatedAt };
-  const step = nextStep(f, play);
+  const base = { client: play.client, play: ref };
+  const step = showFirst(nextStep(f, play));
   const next = step.command ?? undefined;
   const title = stageDef(play.stage).title;
   switch (play.status) {
@@ -105,6 +123,8 @@ export function playItems(f: Factory, play: PlayState): InboxItem[] {
       const run = inspectRun(f, play);
       return run.state === "stale" ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped partway: ${run.reason}`, next }] : [];
     }
+    case "ready":
+      return cutShort(f, play) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : [];
     default:
       return [];
   }
@@ -128,21 +148,22 @@ export function staleItems(f: Factory, play: PlayState): InboxItem[] {
 
 /**
  * Every item, worst first, then oldest first: plays waiting on a person or stopped, what the last `gw check` found
- * wrong with published workflows (cached, so no Clay call), and stale briefs. Acknowledged and snoozed items are
+ * wrong with published workflows (cached, so no Clay call), live plays that hold an old opt-out list, and stale briefs. Acknowledged and snoozed items are
  * left out unless `includeHidden`, which lists them with their `ack`. A damaged play is always listed, as one
  * item in place of what it would have said, and never keeps another play's items from the list.
  */
 export function listInbox(f: Factory, opts: { client?: string; includeHidden?: boolean; now?: Date } = {}): InboxItem[] {
   const { plays, problems } = listPlaysWithProblems(f, opts.client);
-  const fromPlays = plays.flatMap((p) => {
+  const fromPlays = inOnePass(f, () => plays.flatMap((p) => {
+    const damage = playDamage(f, p);
+    if (damage) return [damagedItem(damage)];
     try {
-      requireClient(f, p);
       return [...playItems(f, p), ...staleItems(f, p)];
     } catch (e) {
       return [damagedItem(damageFrom(f, p, e))];
     }
-  });
-  const all = [...problems.map((p) => damagedItem(damageFrom(f, p.ref, p.message, p.path))), ...fromPlays, ...checkedItems(f, opts.client)];
+  }));
+  const all = [...problems.map((p) => damagedItem(damageFrom(f, p.ref, p.message, p.path))), ...fromPlays, ...liveItems(f, opts.client)];
   const acks = new Map<string, Record<string, Ack>>();
   const ackOf = (x: InboxItem) => {
     if (!acks.has(x.client)) acks.set(x.client, loadAcks(f, x.client));

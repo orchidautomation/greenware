@@ -97,5 +97,6 @@
       "what": "Read the signal's price in Clay, then decide whether to resume it. Nothing is watched until then",
       "neededBy": "launch"
     }
-  ]
+  ],
+  "risks": []
 }

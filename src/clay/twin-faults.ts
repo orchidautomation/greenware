@@ -34,6 +34,11 @@ const FaultRule = z.object({
   /** Perform the write, then report the failure: the create happened, the caller never learns. Default true for timeout. */
   commit: z.boolean().optional(),
   delayMs: z.number().int().positive().optional(),
+  /**
+   * approval_required: how much of a held test its request shows. Which one live Clay does isn't recorded, so nothing may
+   * depend on it. `all`: its typed inputs too. `least`: only the step or the trigger. Unset: everything but the inputs.
+   */
+  shows: z.enum(["all", "least", "null"]).optional(),
   rows: z.union([z.number().int().positive(), z.array(z.string())]).optional(),
   seen: z.number().default(0),
   fired: z.number().default(0),
@@ -46,6 +51,7 @@ const HeldRequest = z.object({
   cwd: z.string(),
   action: z.string(),
   workflowId: z.string().optional(),
+  shows: z.enum(["all", "least", "null"]).optional(),
   decision: z.enum(["approved"]).nullable().default(null),
   result: z.unknown().optional(),
 });
