@@ -7,12 +7,12 @@ import { loadClient, type Factory, FactoryError } from "./factory.ts";
 import { writeArtifact } from "./artifacts.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
-import { type Before, inGit, keepOutOfGit, keptOutOfGit, outAnyway, takeOff, writtenSince } from "./kept-out.ts";
+import { type Before, gitSays, keepOutOfGit, keptOutOfGit, neverInGit, SCREEN_WAIT, takeOff, writtenSince } from "./kept-out.ts";
 import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, SETTINGS_NODE } from "./open-settings.ts";
 import { type GraphEdge, nodeKind, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import { appendEvent, listPlays, type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { goLiveEdits } from "./golive.ts";
-import { handedOn, neededFiles } from "./needed-files.ts";
+import { neededFiles } from "./needed-files.ts";
 import { withGoLive } from "./made-guard.ts";
 import { isSetAside, linesOf, oneLine, quoteArg, setAsideWithout } from "./reasons.ts";
 import {
@@ -119,7 +119,7 @@ export function keepRepsOut(f: Factory, play: PlayState, before: Before, from?: 
     const needed = neededFiles(play.deliverable);
     const written = writtenSince(dir, before, from).filter((x) => !isTheirs(x) && !needed.has(x));
     const naming = written.filter((x) => wordsIn(dir, x, list).length);
-    const anyway = outAnyway(dir, naming);
+    const { anyway } = gitSays(dir, naming);
     const out = naming.filter((x) => !anyway.has(x));
     keepOutOfGit(dir, before, [...written, ...needed], out);
     // The log is committed: it says which files, never whom they name.
@@ -139,25 +139,36 @@ export function takeOffNeeded(f: Factory, play: PlayRef & Pick<PlayState, "deliv
   } catch { /* a .gitignore that can't be written stops no play */ }
 }
 
-/** Which files stay out of git because they name a rep, with the words gw means, and which name one and go in all the same; or null. */
+/**
+ * Which files stay out of git because they name a rep, with the words gw means, and which name one and go in all the
+ * same, or would if the person's own line let them; or null. Screens draw it every second, so git gets little time.
+ */
 export function keptRepsLine(f: Factory, play: PlayState): string | null {
   const dir = playDir(f, play);
-  const needed = neededFiles(play.deliverable);
-  const listedHere = keptOutOfGit(dir).filter((x) => !needed.has(x)).sort();
-  const anyway = outAnyway(dir, listedHere);
-  const files = listedHere.filter((x) => !anyway.has(x));
+  const needed = [...neededFiles(play.deliverable)];
   const list = readable(f, play.client);
   const words = (x: string) => (typeof list === "string" ? [] : wordsIn(dir, x, list));
   const meant = (x: string) => { const w = words(x); return `${oneLine(x)}${w.length ? ` (${w.slice(0, 3).join(", ")}${w.length > 3 ? ` and ${w.length - 3} more` : ""})` : ""}`; };
-  const naming = usesReps(f, play) ? handedOn(play.deliverable).filter((x) => !isTheirs(x) && existsSync(join(dir, x)) && words(x).length) : [];
-  const also = outAnyway(dir, naming);
-  const saved = naming.filter((x) => !also.has(x));
-  const goesIn = saved.length ? `${[saved.slice(0, -1).map(meant).join(", "), meant(saved.at(-1)!)].filter(Boolean).join(" and ")} ${saved.length === 1 ? "names" : "name"} the client's reps and ${saved.length === 1 ? "is" : "are"} saved to git all the same, because this play can't go on from another computer without ${saved.length === 1 ? "it" : "them"}` : "";
+  const and = (x: readonly string[]) => [x.slice(0, -1).join(", "), x.at(-1)].filter(Boolean).join(" and ");
+  const onList = keptOutOfGit(dir, SCREEN_WAIT).filter((x) => !needed.includes(x)).sort();
+  const naming = usesReps(f, play) ? needed.filter((x) => !isTheirs(x) && !neverInGit(x) && existsSync(join(dir, x)) && words(x).length) : [];
+  const git = gitSays(dir, [...onList, ...naming], SCREEN_WAIT);
+  const files = onList.filter((x) => !git.anyway.has(x));
+  const ignore = relative(f.root, join(dir, ".gitignore"));
+  const saved = naming.filter((x) => !git.anyway.has(x) && !git.byHand.has(x));
+  const out = naming.filter((x) => git.byHand.has(x));
+  const own = [...new Set(out.map((x) => oneLine(git.byHand.get(x)!)))];
+  const one = saved.length === 1;
+  const it = (x: readonly string[]) => (x.length === 1 ? "it" : "them");
+  const goesIn = [
+    ...(saved.length ? [`${and(saved.map(meant))} ${one ? "names" : "name"} the client's reps and ${one ? "is" : "are"} ${git.known ? "saved to git" : "left for git to take"} all the same, because this play can't go on from another computer without ${it(saved)}`] : []),
+    ...(out.length ? [`Your own ${own.length === 1 ? "line" : "lines"} ${and(own)} in ${ignore} ${own.length === 1 ? "keeps" : "keep"} ${and(out.map(meant))} out of git, and this play can't go on from another computer without ${it(out)}`] : []),
+  ].join(". ");
   if (!files.length) return goesIn || null;
   const each = files.slice(0, 10).map(meant);
-  const had = inGit(dir, files);
-  return `Greenware keeps ${listed(files.length, "file")} of this play out of git, because ${files.length === 1 ? "it names" : "they name"} the client's reps: ${each.join("; ")}${files.length > 10 ? `; and ${files.length - 10} more` : ""}. ${goesIn ? `${goesIn}. ` : ""}Nothing else changes. To commit one anyway, delete its line in ${relative(f.root, join(dir, ".gitignore"))}` +
-    (had.length ? `. Git has ${had.map(oneLine).join(", ")} already, so ${had.length === 1 ? "it is" : "they are"} still in the repository, on GitHub too if it was pushed. Taking ${had.length === 1 ? "it" : "them"} out deletes ${had.length === 1 ? "the copy" : "the copies"} on disk at the next pull, on this computer too once the commit is merged. Copy ${had.length === 1 ? "the file" : "the files"} first, then run: git -C ${quoteArg(dir)} rm --cached -- ${had.map((x) => quoteArg(x)).join(" ")}` : "");
+  const had = files.filter((x) => git.had.has(x));
+  return `Greenware keeps ${listed(files.length, "file")} of this play out of git, because ${files.length === 1 ? "it names" : "they name"} the client's reps: ${each.join("; ")}${files.length > 10 ? `; and ${files.length - 10} more` : ""}. ${goesIn ? `${goesIn}. ` : ""}Nothing else changes. To commit one anyway, delete its line in ${ignore}` +
+    (had.length ? `. Git has ${had.map(oneLine).join(", ")} already, so ${had.length === 1 ? "it is" : "they are"} still in the repository, on GitHub too if it was pushed. Taking ${it(had)} out deletes ${had.length === 1 ? "the copy" : "the copies"} on disk at the next pull, on this computer too once the commit is merged. Copy ${had.length === 1 ? "the file" : "the files"} first, then run: git -C ${quoteArg(dir)} rm --cached -- ${had.map((x) => quoteArg(x)).join(" ")}` : "");
 }
 
 /** Files of the play a person may commit, which Plan writes. */
