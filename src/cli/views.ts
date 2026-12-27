@@ -341,8 +341,11 @@ export function statusSummary(play: PlayState, replan?: GateReplan | null): stri
   }
 }
 
+/** What a view says of a play whose process is gone, instead of "is running". */
+export const cutShortLine = (play: PlayState): string => `${stageDef(play.stage, play.deliverable).title} stopped partway: nothing is running it.`;
+
 /** `manual · Plan failed validation`: the board's status cell. With `run`, a play whose process died doesn't read as running. */
-export function statusCell(play: PlayState, replan?: GateReplan | null, run?: RunInspection): string {
+export function statusCell(play: PlayState, replan?: GateReplan | null, run?: Pick<RunInspection, "state">): string {
   if (run?.state === "stale") return `interrupted · ${stageDef(play.stage, play.deliverable).title} stopped partway`;
   const s = statusSummary(play, replan);
   return s ? `${statusLabel(play)} · ${s}` : statusLabel(play);
@@ -398,7 +401,7 @@ export function fittedNext(next: { command: string; hint?: string }, width = ter
 }
 
 /** The first line of `gw show`: where the play is and what it needs, in plain words. */
-export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null, run?: RunInspection): string {
+export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null, run?: Pick<RunInspection, "state">): string {
   const ref = refString(play);
   const s = statusSummary(play, replan);
   const title = stageDef(play.stage, play.deliverable).title;

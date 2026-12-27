@@ -3,7 +3,8 @@ import { spentLine } from "../core/credits.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { headline } from "../cli/format.ts";
-import { humanNext, statusSummary } from "../cli/views.ts";
+import { cutShortLine, humanNext, statusSummary } from "../cli/views.ts";
+import { inspectRun } from "../core/lease.ts";
 import { checkProblems, lastChecked, loadCheck, uncheckedPlays } from "../core/check.ts";
 import type { Factory } from "../core/factory.ts";
 import { loadClient } from "../core/factory.ts";
@@ -272,6 +273,9 @@ export function stoppedBanner(f: Factory, play: PlayState, running: string[] = [
 export function nowLines(f: Factory, play: PlayState, now = Date.now(), opts: NowOptions = {}): DetailLine[] {
   switch (play.status) {
     case "running":
+      // No ps: this is asked on every refresh.
+      if (inspectRun(f, play, { ps: false }).state === "stale") return [{ text: `✗ ${cutShortLine(play)}`, tone: "bad" }, { text: "" }, ...nextLines(f, play), { text: "" }, ...recentActivity(f, play, now)];
+      return working(f, play, now);
     case "ready":
       return working(f, play, now);
     case "waiting_human":

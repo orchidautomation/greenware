@@ -9,6 +9,7 @@ import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { loadQuestions, openQuestions } from "../core/questions.ts";
+import { inspectRun } from "../core/lease.ts";
 import { creditEstimate, creditsShort, spentCredits, spentLine } from "../core/credits.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { Contract, type PlayState, type Question } from "../core/schemas.ts";
@@ -23,6 +24,8 @@ export interface BoardRow {
   ref: string;
   play: PlayState;
   cells: string[];
+  /** Set when the process running it is gone: it reads as cut short, not as running. */
+  died?: true;
   /** Minutes the play has been waiting on a human (questions, gate, manual, blocked), else null. */
   waitingMin: number | null;
 }
@@ -57,7 +60,8 @@ export function loadBoard(f: Factory, now = Date.now(), client?: string): BoardM
   const read = boardOrder(listPlays(f, client).filter((p) => !bad.has(refString(p)))).flatMap((play) => {
     try {
       const since = waitingSince(f, play);
-      const row: BoardRow = { ref: refString(play), play, cells: stageCells(play), waitingMin: since ? Math.max(0, Math.round((now - Date.parse(since)) / 60000)) : null };
+      const died = play.status === "running" && inspectRun(f, play, { ps: false }).state === "stale";
+      const row: BoardRow = { ref: refString(play), play, cells: stageCells(play, died), ...(died ? { died } : {}), waitingMin: since ? Math.max(0, Math.round((now - Date.parse(since)) / 60000)) : null };
       const questions = play.status === "waiting_human" ? openQuestions(loadQuestions(f, play)).length : 0;
       return [{ row, questions, estimate: creditEstimate(f, play), spent: spentCredits(f, play).total }];
     } catch (e) {

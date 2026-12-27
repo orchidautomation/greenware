@@ -2,7 +2,7 @@ import { STATUS_GLYPH, STRIP_LEGEND, stageCells, stageWords } from "../cli/board
 import { terminalGone } from "../cli/terminal-gone.ts";
 import { Changes, seePlay } from "../core/changes.ts";
 import { headline, termWidth, truncate, wrap, wrapHanging } from "../cli/format.ts";
-import { humanNext, statusCell } from "../cli/views.ts";
+import { cutShortLine, humanNext, statusCell } from "../cli/views.ts";
 import { gateReplan } from "../core/gate-replan.ts";
 import { isHeld } from "../core/hold.ts";
 import { nextStep } from "../core/next.ts";
@@ -138,10 +138,11 @@ function localTime(ts: string): string {
 }
 
 /** What the person should know right now, in one or two sentences. */
-function nowLines(play: PlayState, open: number, maestro: boolean): string[] {
+function nowLines(play: PlayState, open: number, maestro: boolean, died: boolean): string[] {
   const title = stageDef(play.stage).title;
   switch (play.status) {
     case "running":
+      if (died) return [cutShortLine(play)];
       return [`${title} is running. Nothing needed from you.`];
     case "ready":
       return [`${title} is next. Nothing needed from you.`];
@@ -184,18 +185,20 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   // With color (a terminal), the ref is a gw:// link: Ctrl-click focuses the play (the plugin's link handler).
   top.push(`${c.bold}${opts.color === false ? one(ref) : hyperlink(playUrl(ref), one(ref))}${c.reset}`);
   top.push(...wrapHanging(play.idea, width).map((l) => `${c.dim}${l}${c.reset}`), "");
-  const cells = stageCells(play);
+  const run = inspectRun(f, play);
+  const died = run.state === "stale";
+  const cells = stageCells(play, died);
   const cellTone = (x: string) => (x === "✓" ? c.green : x === "◐" ? c.cyan : x === "?" || x === "⛨" ? c.yellow : x === "✗" || x === "⊘" ? c.red : c.dim);
   const strip = cells.map((x) => `${cellTone(x)}${x === " " ? "·" : x}${c.reset}`).join("");
   top.push(`${strip} ${truncate(stageWords(play, cells, width - cells.length - 1), width - cells.length - 1)}`);
   // The legend, where the pane has room for it on one line.
   const legend = STRIP_LEGEND.join("  ");
   if (legend.length <= width) top.push(`${c.dim}${legend}${c.reset}`);
-  const glyph = STATUS_GLYPH[play.status];
+  const glyph = STATUS_GLYPH[died ? "manual" : play.status];
   // A gate its approval would refuse reads "replan needed", in red: there's nothing to review (ORCHID-565/569).
   const replan = gateReplan(f, play);
-  const tone = replan || ["manual", "blocked"].includes(play.status) ? c.red : ["waiting_human", "gate"].includes(play.status) ? c.yellow : c.green;
-  top.push("", `${tone}${one(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play, replan)}`)}${c.reset}`);
+  const tone = replan || died || ["manual", "blocked"].includes(play.status) ? c.red : ["waiting_human", "gate"].includes(play.status) ? c.yellow : c.green;
+  top.push("", `${tone}${one(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play, replan, run)}`)}${c.reset}`);
   const priced = creditEstimate(f, play);
   const { total: spent, assumed: unshown } = spentCredits(f, play);
   const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, priced ? `cost ${creditsShort(priced)}` : "cost not measured yet", `${spent} credit${spent === 1 ? "" : "s"} spent${unshown ? ` (${unshown} assumed)` : ""}`].filter(Boolean).join(" · ");
@@ -210,9 +213,9 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   const assumedCount = `${plural(assumed.length, "assumed answer")} (${byAgent} by the agent, ${plural(assumed.length - byAgent, "default")})`;
   const change = changeAssumed(play);
   const now: string[] = ["", `${c.bold}Now${c.reset}`];
-  for (const l of nowLines(play, open.length, maestro)) now.push(...wrap(l, width, "  "));
+  for (const l of nowLines(play, open.length, maestro, died)) now.push(...wrap(l, width, "  "));
   if (play.attention) now.push(`${c.yellow}${one(`! ${play.attention}`, "  ")}${c.reset}`);
-  const step = humanNext(play, nextStep(f, play));
+  const step = humanNext(play, nextStep(f, play, run));
   // A command is never cut: it has to paste whole.
   if (step) now.push(...withCommand("next:", step.command).map((l) => l.replace("next:", `${c.dim}next:${c.reset}`)));
 

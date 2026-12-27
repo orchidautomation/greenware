@@ -12,6 +12,7 @@ import { checkCachePath } from "../src/core/check.ts";
 import { advance, stopPlay } from "../src/core/engine.ts";
 import { addClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
+import { acquireLease } from "../src/core/lease.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { Herdr } from "../src/herdr/cli.ts";
@@ -137,6 +138,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     // Put the play back in Verify, running, as it is while the stage agent works.
     const p = loadPlay(t.f, ref);
     const running = setStatus(t.f, savePlay(t.f, { ...p, stage: "verify" }), "running");
+    acquireLease(t.f, ref, "run-1");
     const lines = nowLines(t.f, running);
     expect(lines[0]).toEqual({ text: "◐ Verify is running. Nothing needed from you.", tone: "work" });
     expect(text(lines)).toMatch(/^Checks \d+ of \d+ decided$/m);
@@ -192,6 +194,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     t = tempFactory();
     const ref = await atGateB();
     const p = setStatus(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage: "build" }), "running");
+    acquireLease(t.f, ref, "run-1");
     writeFileSync(join(playDir(t.f, ref), "contract.json"), "{ half written");
     expect(text(nowLines(t.f, p))).toContain("The contract is being written…");
   });
@@ -309,6 +312,7 @@ describe("the board opens on the play that matters now (ORCHID-303)", () => {
     stopPlay(t.f, stopped, { by: "sam", comment: "Client paused the project" });
     const running = createPlay(t.f, "acme", "route inbound demo requests to the right AE", { id: "la-02" });
     setStatus(t.f, savePlay(t.f, { ...loadPlay(t.f, running), stage: "research" }), "running");
+    acquireLease(t.f, running, "run-1");
     const done = createPlay(t.f, "acme", "score last quarter's churned accounts", { id: "la-03" });
     setStatus(t.f, loadPlay(t.f, done), "done");
     return { stopped, running, done };

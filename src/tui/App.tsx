@@ -172,14 +172,14 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   };
   /** Looks at the files' times every second, and reads and draws only when one moved. */
   const inPanel = () => (view() === "client" ? null : shown());
-  // The client panel names runs whose process died, which moves no file.
+  // Every view says when a run's process died, which moves no file.
   const runs = () => rows().map((r) => (r.play.status === "running" ? inspectRun(f, r.play, { ps: false }).state : "")).join();
   // All of a damaged play too, so that it comes back once its file reads again.
   const seeAll = (see: See) => {
     seeBoard(see, f, props.client, inPanel());
     for (const d of model().damaged) seePlay(see, f, d);
   };
-  const changes = new Changes(seeAll, () => `${view() === "client" ? runs() : inPanel() ? shownRef() : ""} ${model().damaged.map((d) => d.ref).join()}`);
+  const changes = new Changes(seeAll, () => `${runs()} ${inPanel() ? shownRef() : ""} ${model().damaged.map((d) => d.ref).join()}`);
   const timer = setInterval(() => changes.due() && refresh(), props.refreshMs ?? 1000);
   onCleanup(() => clearInterval(timer));
 
@@ -629,8 +629,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
                         <For each={r.cells}>{(cell) => <span style={tint(cellColor(cell))}>{cell === " " ? "·" : cell}</span>}</For>
                         <span style={tint(C.fg)}>{` ${stageWords(r.play, r.cells, leftWidth() - 5 - r.cells.length)}`}</span>
                       </text>
-                      <text fg={STATUS_COLOR[r.play.status] ?? C.dim} wrapMode="none">
-                        {fit(`  ${r.waitingMin !== null ? `${ago(r.waitingMin)} · ` : ""}${r.play.attention ?? statusCell(r.play)}`, leftWidth() - 2)}
+                      <text fg={STATUS_COLOR[r.died ? "manual" : r.play.status] ?? C.dim} wrapMode="none">
+                        {fit(`  ${r.waitingMin !== null ? `${ago(r.waitingMin)} · ` : ""}${r.play.attention ?? statusCell(r.play, null, r.died && { state: "stale" })}`, leftWidth() - 2)}
                       </text>
                     </box>
                   );
