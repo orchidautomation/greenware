@@ -24,7 +24,7 @@ import { heldNow, liveNow } from "./live-lists.ts";
 import { isUnread, type LivePlay, livePlays } from "./live-plays.ts";
 import { clean, sharedMap, startName, startsNow } from "./live-starts.ts";
 import { approvedState, graphChanges, liveReader, type ReadJson, readLiveState, readSnapshotGraph, stateChanges } from "./live-state.ts";
-import { type LiveState, loadPause, type PauseRecord, provenPause } from "./pause-record.ts";
+import { type LiveState, type PauseRecord, provenPause, standingPause } from "./pause-record.ts";
 import { listPlaysWithProblems, playDir, refString } from "./play.ts";
 import { quoted, shellArg } from "./printable.ts";
 import { visible } from "./reasons.ts";
@@ -270,7 +270,7 @@ export function checkPlay(f: Factory, live: LivePlay, now: Date = new Date(), re
   const items: InboxItem[] = [];
   const done = (running: string | null, notes: string[] = [], unread: string[] = []): Checked => ({ items, notes, unread, running });
 
-  const record = loadPause(f, play);
+  const record = standingPause(f, play);
   if (!tryRead(["workflows", "get", wf])) {
     items.push({ ...base, key: `off:${ref}`, kind: "off", title: "off in Clay: its workflow no longer exists", facts: "deleted", stopped: true, next: `gw inbox ack off:${ref} --reason "<why it was deleted>"`, detail: `Clay has no ${wf}.` });
     return done(null);

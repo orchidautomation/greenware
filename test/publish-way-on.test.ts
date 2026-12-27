@@ -1,14 +1,17 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { writeSignedRecord } from "../src/core/artifacts.ts";
+import { checkCachePath, loadCheck } from "../src/core/check.ts";
+import { reopenGate } from "../src/core/gates.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import * as ledger from "../src/core/ledger.ts";
 import { liveOffApproval } from "../src/core/live-approved.ts";
 import { livePlays } from "../src/core/live-plays.ts";
-import { nextStep } from "../src/core/next.ts";
+import { nextStep, pausedStep } from "../src/core/next.ts";
 import { pausePlay, previewResume, resumePlay } from "../src/core/pause.ts";
-import { loadPause } from "../src/core/pause-record.ts";
+import { dropPause, loadPause, provenPause, standingPause } from "../src/core/pause-record.ts";
 import { playDir, readEvents } from "../src/core/play.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { resetForRetry, stopPlay } from "../src/core/engine.ts";
@@ -81,6 +84,79 @@ test("a play that is done while gw pause still has it stopped says so, and how t
   expect(loadPause(w.f, w.ref)).toBeNull();
   expect(nextStep(w.f, w.play).action).toBe("none");
 }, 120_000);
+
+/** The publish answer is lost, somebody publishes another schedule by hand, and the person pauses the play as gw says. */
+const pausedAtPublish = async () => {
+  const w = new World(await approved("workflow"), "workflow");
+  await publishing(w, losing(PUBLISH, true));
+  w.scheduleLive();
+  await retry(w);
+  expect(nextStep(w.f, w.play)).toMatchObject({ action: "pause", command: "gw pause acme/p-01" });
+  await pausePlay(w.f, w.ref);
+  return w;
+};
+
+describe("a pause of what the play ran before", () => {
+  test("a play built again after a pause goes live, and nothing says that it is paused", async () => {
+    const w = await pausedAtPublish();
+    w.remove();
+    await retry(w);
+    expect(nextStep(w.f, w.play)).toMatchObject({ action: "reopen" });
+    expect(await w.follow()).toMatchObject({ end: "done" });
+    do await w.run();
+    while (w.play.status === "ready" && !w.play.wait);
+    expect(w.play.status).toBe("done");
+    expect(w.state((s) => s.workflows[w.wf].triggers[0].status)).toBe("live");
+    expect(nextStep(w.f, w.play).action).toBe("none");
+    expect(listInbox(w.f).filter((x) => x.title.includes("paused"))).toEqual([]);
+    expect(readFileSync(join(playDir(w.f, w.ref), "ops.md"), "utf8")).not.toMatch(/Paused|gw resume/);
+    for (const view of [["show", "acme/p-01"], ["status"], ["inbox"]]) expect({ view, out: gw(w.f, ...view) }).toEqual({ view, out: expect.not.stringMatching(/still paused|gw resume/) });
+    expect(loadPause(w.f, w.ref)).toBeNull();
+    expect(readEvents(w.f, w.ref).filter((e) => String(e.data.message).includes("pause record of acme/p-01 was set aside"))).toHaveLength(1);
+  }, 180_000);
+
+  test("a new trigger in the same workflow isn't paused by a record of the old one, for any reader of it", async () => {
+    const w = await pausedAtPublish();
+    const { ref, f } = w;
+    const wf = w.wf;
+    expect(standingPause(f, ref)).not.toBeNull();
+    expect(provenPause(f, ref)).not.toBeNull();
+    // As Build signs a draft whose trigger was made again.
+    const path = join(playDir(f, ref), "snapshot.json");
+    const { mac: _mac, ...snap } = JSON.parse(readFileSync(path, "utf8"));
+    const [[old, settings]] = Object.entries(snap.triggerSettings) as [[string, unknown]];
+    writeSignedRecord(f, path, "snapshot.json", { ...snap, triggerSettings: { trg_new: settings } });
+    expect(snapshotOf(f, ref)).toMatchObject({ workflowId: wf, triggerSettings: { trg_new: expect.anything() } });
+    expect(loadPause(f, ref)!.starts.map((x) => x.id)).toContain(old);
+    expect(standingPause(f, ref)).toBeNull();
+    expect(provenPause(f, ref)).toBeNull();
+    expect(pausedStep(f, { ...w.play, status: "done" })).toBeNull();
+  }, 60_000);
+
+  test("the record goes only when a trigger is live by a read that began after the pause", async () => {
+    const w = await pausedAtPublish();
+    const { ref, f } = w;
+    const before = new Date(Date.parse(loadPause(f, ref)!.verifiedAt) - 1).toISOString();
+    expect(dropPause(f, ref, before)).toBeNull();
+    expect(loadPause(f, ref)).not.toBeNull();
+    const kept = dropPause(f, ref, new Date(Date.now() + 1).toISOString());
+    expect(existsSync(kept!)).toBe(true);
+    expect(loadPause(f, ref)).toBeNull();
+  }, 60_000);
+
+  test("gw check found it running although it was paused: no step says that nothing starts it", async () => {
+    const w = await pausedAtPublish();
+    const done = { ...w.play, status: "done" } as typeof w.play;
+    expect(pausedStep(w.f, done)).toMatchObject({ action: "resume" });
+    const item = { key: "drift:acme/p-01:unpaused", kind: "drift", client: "acme", play: "acme/p-01", title: "running again in Clay", facts: "t" };
+    const at = new Date(Date.now() + 1000).toISOString();
+    const path = checkCachePath(w.f, "acme");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ schema: "greenware.check/v1", client: "acme", checkedAt: at, plays: [{ play: "acme/p-01", workflowId: w.wf, items: [item], running: null, notes: [] }] }));
+    expect(loadCheck(w.f, "acme")?.plays).toHaveLength(1);
+    expect(pausedStep(w.f, done)).toBeNull();
+  }, 60_000);
+});
 
 describe("the tested function group was taken apart by hand before Publish sent anything", () => {
   for (const how of ["converted", "ungrouped", "deleted with its steps"] as const) {
@@ -190,6 +266,70 @@ describe("what is live changes after gw has compared it once", () => {
       expect({ status: k.play.status, files: files(k) }).toEqual({ status: "blocked", files: [] });
     }
   }, 240_000);
+});
+
+describe("Clay shows less of a function it has just made than there is", () => {
+  for (const [what, answer] of [
+    ["not found", { exitCode: 6, stdout: "", stderr: JSON.stringify({ error: { code: "not_found", message: "not found" } }) }],
+    ["no published version", null],
+  ] as const) {
+    for (const lost of [false, true]) test(`${what}${lost ? ", after a lost answer" : ""}: gw retry is the next step, and it finishes the play`, async () => {
+      const w = new World(await approved("function"), "function");
+      if (lost) await publishing(w, losing(CONVERT, true));
+      const hide = (_n: number, call: string, run: () => typeof LOST) => {
+        const fn = w.functions()[0];
+        if (!fn || call !== `workflows get ${fn}`) return run();
+        return answer ?? { exitCode: 0, stderr: "", stdout: JSON.stringify({ ...JSON.parse(run().stdout), publishedSnapshotId: null }) };
+      };
+      if (w.play.status !== "ready") resetForRetry(w.f, w.ref);
+      await publishing(w, hide);
+      expect({ status: w.play.status, published: w.published() }).toEqual({ status: "blocked", published: false });
+      expect(w.play.statusMessage).not.toMatch(/delete|gw stop|can't finish/);
+      expect(nextStep(w.f, w.play)).toMatchObject({ action: "retry", command: "gw retry acme/function-01" });
+      await retry(w);
+      expect({ status: w.play.status, functions: w.functions().length }).toEqual({ status: "done", functions: 1 });
+    }, 60_000);
+  }
+});
+
+describe("what gw prints about an answer that can't be followed any more is accepted", () => {
+  const lostConversion = async (reached: boolean) => {
+    const w = new World(await approved("function"), "function");
+    await publishing(w, losing(CONVERT, reached));
+    return { w, id: ledger.readLedger(w.f, "acme").calls.filter((c) => c.args.includes("publish-as-function")).at(-1)!.callId! };
+  };
+
+  test("did-not-happen, then happened, and Clay shows nothing: no third answer is asked for, and the play can be ended", async () => {
+    const { w, id } = await lostConversion(false);
+    for (const outcome of ["did-not-happen", "happened"] as const) ledger.resolveInterruptedCall(w.f, "acme", id, outcome, { by: "dana" });
+    await retry(w);
+    expect(w.play.statusMessage).toContain("That answer was changed once already");
+    expect(w.play.statusMessage).not.toContain("resolve-call");
+    expect(() => reopenGate(w.f, w.ref, { gate: "B", comment: "Make the function trim the domain too" })).toThrow(/changed once already.*gw stop acme\/function-01/s);
+    expect(nextStep(w.f, w.play)).toMatchObject({ action: "stop" });
+    expect(await w.follow()).toMatchObject({ end: "stopped" });
+  }, 60_000);
+
+  test("a wrong did-not-happen and a source deleted since: gw prints no reopening that it would refuse", async () => {
+    const { w, id } = await lostConversion(true);
+    ledger.resolveInterruptedCall(w.f, "acme", id, "did-not-happen", { by: "dana" });
+    w.remove();
+    await retry(w);
+    expect(w.play.statusMessage).toContain(w.functions()[0]!);
+    expect(w.play.statusMessage).not.toContain("gw reopen");
+    expect(nextStep(w.f, w.play)).toMatchObject({ action: "stop" });
+    expect(await w.follow()).toMatchObject({ end: "stopped" });
+  }, 60_000);
+
+  test("a right did-not-happen and a source deleted since: the printed reopening works", async () => {
+    const { w, id } = await lostConversion(false);
+    ledger.resolveInterruptedCall(w.f, "acme", id, "did-not-happen", { by: "dana" });
+    w.remove();
+    await retry(w);
+    expect(nextStep(w.f, w.play)).toMatchObject({ action: "reopen" });
+    reopenGate(w.f, w.ref, { gate: "B", comment: "The workflow was deleted in Clay: build it again" });
+    expect(w.play).toMatchObject({ stage: "build", status: "ready" });
+  }, 60_000);
 });
 
 describe("a person recorded that the conversion didn't happen, and Clay shows its function", () => {

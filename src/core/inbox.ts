@@ -22,7 +22,7 @@ import { liveItems } from "./opt-outs.ts";
 import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
 import { ledgerPath } from "./ledger.ts";
 import { nextStep, pausedStep, showFirst } from "./next.ts";
-import { loadPause } from "./pause-record.ts";
+import { standingPause } from "./pause-record.ts";
 import { stageDef } from "./pipeline.ts";
 import { knownSilent, silentTitle, stopCommand } from "./silent.ts";
 import { listPlaysWithProblems, playDir, refString } from "./play.ts";
@@ -99,7 +99,7 @@ export function playItems(f: Factory, play: PlayState): InboxItem[] {
 function pausedBeforePublished(f: Factory, play: PlayState): boolean {
   try {
     const { publishedAt } = JSON.parse(readFileSync(join(playDir(f, play), "published.json"), "utf8")) as { publishedAt?: string };
-    return (loadPause(f, play)?.pausedAt ?? "~") < (publishedAt ?? "");
+    return (standingPause(f, play)?.pausedAt ?? "~") < (publishedAt ?? "");
   } catch {
     return false; // An unreadable one is said by gw check, and by the play's own next step.
   }

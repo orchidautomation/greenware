@@ -71,13 +71,14 @@ export function draftOffApproval(f: Factory, play: PlayState, snap: SnapshotReco
   ]);
 }
 
-/** What in the live version isn't what Gate B approved, although its snapshot is. */
-export function liveOffApproval(f: Factory, play: PlayState, snap: SnapshotRecord, edits: GoLiveEdit[], liveSnapshotId: string): OffApproval {
+/** What in the live version isn't what Gate B approved, although its snapshot is. `seen` gets the triggers it runs with. */
+export function liveOffApproval(f: Factory, play: PlayState, snap: SnapshotRecord, edits: GoLiveEdit[], liveSnapshotId: string, seen?: (live: ListedTrigger[]) => void): OffApproval {
   if (!snap.triggerSettings || !snap.workflowSettings) return { unread: "the play's records hold no trigger or workflow settings to compare with" };
   const { json, trigger } = reads(f, play);
   const lost: string[] = [];
   const off = orUnread(() => {
     const live = new Map(readTriggers(json, snap.workflowId).map((t) => [t.id, t]));
+    seen?.([...live.values()]);
     const approved = goLiveTriggers(snap, edits, signedTriggerNames(snap));
     const out = approved.flatMap((t) => {
       const now = live.get(t.id);

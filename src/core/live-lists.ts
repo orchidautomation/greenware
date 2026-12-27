@@ -13,7 +13,7 @@ import { type LiveMap, mentions, pages, reachedFrom, readMapSync, Reads, says, s
 import { type StepLists, stepLists, uncheckedNow, withCode } from "./held-lists.ts";
 import { NotInClay } from "./live-state.ts";
 import { type ListCheck as Remembered, listCheckOf, rememberListCheck, savedLists, versionOf, type Vouched } from "./list-checks.ts";
-import { otherPauses, pausePath } from "./pause-record.ts";
+import { otherPauses, pausePath, standingPause } from "./pause-record.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { listPlays, listPlaysWithProblems, loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import { quoted } from "./printable.ts";
@@ -117,7 +117,7 @@ interface Pause extends PausedPlay {
 
 /** Every play of the client a person paused, or may have: a record that can't be used is never read as "not paused". */
 function pausesOf(f: Factory, client: string): Pause[] {
-  return otherPauses(f, { client, id: "" }).map(({ ref: play, record, problem }) => {
+  return otherPauses(f, { client, id: "" }).filter((x) => !x.record || standingPause(f, x.ref)).map(({ ref: play, record, problem }) => {
     const ref = refString(play);
     if (record) return { ref, pause: record.pausedAt, workflowId: record.workflowId, why: `${ref} is paused (gw pause, ${record.pausedAt.slice(0, 10)}) and would run again` };
     let workflowId: string | null = null;

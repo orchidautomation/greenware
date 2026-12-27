@@ -49,6 +49,14 @@ function madeByOne(read: ReadClay, calls: PublishCall[], row: Record<string, unk
 /** Whether a snapshot was there before a call: it only narrows down what is read. */
 const beforeCall = (createdAt: unknown, sent: string): boolean => typeof createdAt === "string" && Date.parse(createdAt) < Date.parse(sent) - CLOCKS_APART_MS;
 
+/** How long after a conversion Clay may still show less of the function it made than there is. */
+const JUST_MADE_MS = 10 * 60_000;
+function justMade(read: ReadClay, calls: PublishCall[]): boolean {
+  return calls.some((c) => Date.now() - Date.parse(until(read, c) ?? "") < JUST_MADE_MS);
+}
+/** The same of the play's tested group: "not found" and "not published" are then no answer about its function. */
+export const justConverted = (f: Factory, play: PlayState, snap: SnapshotRecord): boolean => justMade(reader(f, play, "publish"), conversionsSent(f, play).filter((c) => ofGroup(snap)(c) && !refused(c)));
+
 const SourceGraph = z.object({
   summary: z.object({ nodeGroups: z.array(z.object({ id: z.string() })).optional() }),
   nodes: z.array(z.looseObject({ id: z.string().optional(), nodeId: z.string().optional(), nodeType: z.string().optional(), subworkflowId: z.string().nullish(), nodeConfig: z.looseObject({ subworkflowId: z.string().nullish() }).nullish() })),
@@ -66,8 +74,8 @@ export type Converted =
   | { ask: string; fn: { id: string; name: string } }
   /** Something happened to the group, and Clay doesn't show that it is the conversion Gate B approved. */
   | { other: string }
-  /** Clay didn't answer, or not with enough to tell. */
-  | { unread: string }
+  /** Clay didn't answer, or not with enough to tell. `soon`: the function is so new that Clay may not show all of it yet. */
+  | { unread: string; soon?: true }
   | { deleted: true }
   /** The group is still there and nothing calls a new function. */
   | "none";
@@ -93,11 +101,13 @@ export function lookForFunction(f: Factory, play: PlayState, snap: SnapshotRecor
   }
   if (made.length > 1) return { other: `${wf} calls ${made.length} new functions (${made.join(", ")}), so gw can't tell which one was made from the tested group` };
   const id = made[0]!;
+  const calls = conversionsSent(f, play).filter((c) => ofGroup(snap)(c) && !refused(c));
   const got = read(["workflows", "get", id]);
-  if (notFound(got)) return { other: `function ${id} was deleted in Clay` };
+  const early = (what: string) => ({ unread: `it named function ${id} a moment ago and ${what}`, soon: true as const });
+  if (notFound(got)) return justMade(read, calls) ? early("doesn't show it yet") : { other: `function ${id} was deleted in Clay` };
   const live = z.object({ id: z.literal(id), name: z.string().optional(), type: z.literal("subworkflow"), publishedSnapshotId: z.string().min(1), createdAt: z.string().optional() }).safeParse(got.json);
   if (got.exitCode !== 0) return { unread: `it didn't show function ${id} (workflows get exit ${got.exitCode})` };
-  if (!live.success) return { other: `${id} isn't a published function` };
+  if (!live.success) return justMade(read, calls) ? early("doesn't show it published yet") : { other: `${id} isn't a published function` };
   if (summary.nodeGroups?.some((g) => g.id === target.groupId) || left(nodes).length) return { other: `${wf} calls function ${id}, and still holds the tested group's steps` };
   const list = read(["workflows", "snapshots", "list", wf]);
   if (notFound(list)) return { deleted: true };
@@ -105,11 +115,10 @@ export function lookForFunction(f: Factory, play: PlayState, snap: SnapshotRecor
   if (list.exitCode !== 0 || !ids) return { unread: `it didn't list ${wf}'s snapshots (exit ${list.exitCode})` };
   const at = ids.indexOf(snap.snapshotId);
   const { publishedSnapshotId } = live.data;
-  const calls = conversionsSent(f, play).filter((c) => ofGroup(snap)(c) && !refused(c));
   const could = madeByOne(read, calls, live.data);
   if (could.why && !confirmable(could.why)) return { other: `${wf} calls function ${id}, which was there before the conversion was sent` };
   const edited = notAsMade(read, id, publishedSnapshotId);
-  if (edited) return edited;
+  if (edited) return "gone" in edited && justMade(read, calls) ? early("doesn't list its versions yet") : edited;
   const fn = { id, name: known?.name ?? live.data.name ?? id };
   // Clay's own answer named it, or a person said that the conversion happened: nobody has to be asked whose it is.
   const said = known || calls.some((c) => c.resolution?.outcome === "happened");
@@ -128,9 +137,9 @@ export function lookForFunction(f: Factory, play: PlayState, snap: SnapshotRecor
  * Why the version a function runs isn't known to be the one its conversion made, or null when it is. A conversion publishes
  * the first version; whoever edits the function and publishes it makes a later one.
  */
-export function notAsMade(read: ReadClay, id: string, live: string): { other: string } | { unread: string } | null {
+export function notAsMade(read: ReadClay, id: string, live: string): { other: string; gone?: true } | { unread: string } | null {
   const versions = read(["workflows", "versions", "list", id]);
-  if (notFound(versions)) return { other: `function ${id} was deleted in Clay` };
+  if (notFound(versions)) return { other: `function ${id} was deleted in Clay`, gone: true };
   const all = z.object({ data: z.array(z.object({ id: z.string(), number: z.number().nullable() })) }).safeParse(versions.json).data?.data;
   if (versions.exitCode !== 0 || !all) return { unread: `it didn't list function ${id}'s versions (exit ${versions.exitCode})` };
   // No later look numbers them, so only the person can judge it.
@@ -175,6 +184,11 @@ function openOnes(play: PlayState, open: PublishCall[], deleted = false): { what
     todo: `Look at ${deleted ? "the functions" : wf} in Clay. Deny a request to make one that still waits there. If no function was made from it and no request to make one waits there, record that: ${open.map((c) => notLiveCommand(play, c)).join(" and ")}`,
   };
 }
+/** A person changed their answer once already, so gw takes no other from them (ledger.ts). */
+const settledTwice = (calls: PublishCall[]): boolean => calls.some((c) => c.resolution?.corrected === true);
+const STANDS = "That answer was changed once already, so it can't be changed again";
+/** What a person does about an answer Clay didn't give in full. */
+export const looksAgain = (play: PlayState, soon?: true): string => `Nothing is sent again; gw retry ${refString(play)} looks again${soon ? "" : `. If that keeps failing, end the play: ${endPlay(play)}`}`;
 const when = (calls: PublishCall[]): string => calls.map((c) => `${sentAt(c).slice(0, 10)} ${sentAt(c).slice(11, 16)} UTC`).join(" and ");
 
 /** Every workflow function Clay lists that wasn't there before these calls, other plays' own left out. Why one isn't surely theirs goes with it. */
@@ -300,7 +314,7 @@ function leftByEarlier(f: Factory, play: PlayState, calls: PublishCall[], stage:
  * or a conversion that may still make one. Null when nothing was sent, or nothing of it is there and nothing can land.
  * `again`: once that is settled, the same reopening works.
  */
-export function leftByConversion(f: Factory, play: PlayState): { what: string; todo: string; again?: true } | null {
+export function leftByConversion(f: Factory, play: PlayState, stage: Stage = "human"): { what: string; todo: string; again?: true } | null {
   const sent = conversionsSent(f, play);
   if (!sent.length) return null;
   const { snap, problem } = readSnapshot(f, play);
@@ -311,23 +325,23 @@ export function leftByConversion(f: Factory, play: PlayState): { what: string; t
   for (const c of sent as LedgerCall[]) {
     const id = c.heldRequest;
     if (!id || c.resolution) continue;
-    const decision = approvalDecision(f, play, id, "human");
+    const decision = approvalDecision(f, play, id, stage);
     if (decision === "unread") return { what: `Clay approval ${id}, for making the function, couldn't be read`, todo: "Wait until Clay answers", again: true };
     if (!decision) return { what: `Clay approval ${id} is undecided, and approving it would still make the function`, todo: `Deny ${id} in Clay`, again: true };
     if (decision !== "approved") denied.add(c);
   }
-  const read = reader(f, play, "human");
+  const read = reader(f, play, stage);
   const mine = sent.filter((c) => ofGroup(snap)(c) && !refused(c) && !denied.has(c));
   const end = `End the play instead: ${endPlay(play)}`;
   if (mine.length) {
-    const found = lookForFunction(f, play, snap, undefined, "human");
-    if (found !== "none" && "ask" in found) return { what: `Clay shows a function where the tested group was, and ${CANT_TELL}: ${found.ask}`, todo: `If it did: ${madeItCommand(play, mine)}. Then gw retry ${refString(play)}. If not: ${endPlay(play)}` };
+    const found = lookForFunction(f, play, snap, undefined, stage);
+    if (found !== "none" && "ask" in found) return { what: `Clay shows a function where the tested group was, and ${CANT_TELL}: ${found.ask}`, todo: settledTwice(mine) ? `${STANDS}. ${end}` : `If it did: ${madeItCommand(play, mine)}. Then gw retry ${refString(play)}. If not: ${endPlay(play)}` };
     if (found !== "none" && "fn" in found) return { what: `Clay shows function ${found.fn.id}, made from the tested group`, todo: `To have it recorded: gw retry ${refString(play)}` };
     if (found !== "none" && "other" in found) return { what: `the tested group was converted, or changed, in Clay: ${found.other}`, todo: end };
     if (found !== "none" && "unread" in found) return { what: `Clay couldn't say whether the function was made: ${found.unread}`, todo: "Wait until Clay answers", again: true };
     const gone = found !== "none";
     const open = mine.filter(isOpen);
-    if (open.length) return { ...openOnes(play, open, gone), again: true };
+    if (open.length) return settledTwice(open) ? { what: openOnes(play, open, gone).what, todo: `${STANDS}. ${end}` } : { ...openOnes(play, open, gone), again: true };
     // The source can't show it any more, so the workspace's own list has to.
     if (gone) {
       const could = functionsSince(f, play, read, mine);
@@ -336,7 +350,7 @@ export function leftByConversion(f: Factory, play: PlayState): { what: string; t
       if (dated.length) return { what: `${snap.workflowId} was deleted, and Clay shows ${named(dated)}, so gw can't tell whether it came from this play`, todo: end };
     }
   }
-  const before = leftByEarlier(f, play, sent.filter((c) => !ofGroup(snap)(c) && !denied.has(c)), "human");
+  const before = leftByEarlier(f, play, sent.filter((c) => !ofGroup(snap)(c) && !denied.has(c)), stage);
   return before && { what: before.stop.split(". Nothing is sent")[0]!, todo: before.stop.includes(MADE_BEFORE) ? `Delete it in Clay if it shouldn't be used. Otherwise: ${endPlay(play)}` : before.stop, again: true };
 }
 
@@ -370,17 +384,22 @@ export function earlierConversion(f: Factory, play: PlayState, snap: SnapshotRec
     if (found === "none" && unnamed) return { stop: unconfirmedMessage("The conversion", "B", "its submission has no confirmed receipt") };
     if (open.length) {
       const { what, todo } = openOnes(play, open, found !== "none");
+      if (settledTwice(open)) return { stop: `${what}. ${STANDS}. ${cantFinish(play)}` };
       if (found !== "none") return open.every((c) => c.resolution) ? { stop: `${what}. ${cantFinish(play)}` } : { stop: `${what}. ${todo}. Then ${again}`, asks: true };
       return { stop: `${what}. ${todo}. Then ${again} sends it once more, without new tests. If the function is there, ${again} finds it. If you can't tell, end the play: ${endPlay(play)}`, asks: true };
     }
     // Clay held it, and gw ended before it noted the request.
     const held = (mine.at(-1) as LedgerCall | undefined)?.heldRequest;
     if (held && /^aar_[A-Za-z0-9]+$/.test(held) && found === "none" && !mine.at(-1)!.resolution) return { requestId: held };
-    return found === "none" ? { clear: true } : { stop: deletedInClay(play, snap.workflowId) };
+    if (found === "none") return { clear: true };
+    // The reopening asks the same, so it is only printed when it works.
+    const left = leftByConversion(f, play, "publish");
+    return { stop: !left ? deletedInClay(play, snap.workflowId) : left.again ? `${left.what}. Nothing is sent again. ${left.todo}. Then ${again}` : `${left.what}. ${cantFinish(play)}` };
   }
   if ("ask" in found && !mine.length) return { stop: `Clay shows a function where the tested group was, and ${CANT_TELL}: ${found.ask}. ${cantFinish(play)}` };
+  if ("ask" in found && settledTwice(mine)) return { stop: `Clay shows a function where the tested group was, and ${CANT_TELL}: ${found.ask}. ${STANDS}. ${cantFinish(play)}` };
   if ("ask" in found) return { stop: `Clay shows a function where the tested group was, and ${CANT_TELL}: ${found.ask}. Nothing was recorded, and nothing is sent again. Look at it in Clay. If the conversion made it, record that: ${madeItCommand(play, mine)}. Then ${again} records the function. If not, end the play: ${endPlay(play)}`, asks: true };
-  if ("unread" in found) return { stop: `Clay was asked to make a function of the tested group and gave no answer, and Clay couldn't say what came of it: ${found.unread}. Nothing is sent again. ${again} looks again. If that keeps failing, end the play: ${endPlay(play)}` };
+  if ("unread" in found) return { stop: `Clay was asked to make a function of the tested group and gave no answer, and Clay couldn't say what came of it: ${found.unread}. ${looksAgain(play, found.soon)}` };
   if ("other" in found) return { stop: `Clay was asked to make a function of the tested group and gave no answer, and gw can't confirm what came of it: ${found.other}. ${cantFinish(play)}` };
   // Whichever was not known: an answer Clay contradicts is taken back.
   const failed = settleConversions(f, play, open.length ? open.filter((c) => !c.resolution) : mine.slice(-1), found.fn.id);

@@ -65,7 +65,8 @@ test("Publish refuses a workflow Clay shows published at a snapshot Gate B never
   };
   const play = await advance(t.f, ref, { runner });
   expect(play).toMatchObject({ stage: "publish", status: "blocked" });
-  expect(play.statusMessage).toContain("not the snapshot");
+  expect(play.statusMessage).toMatch(/Clay shows a version live that Gate B didn't approve: \S+ still runs snapshot snap_other/);
+  expect(play.statusMessage).toContain("gw recorded nothing");
   expect(existsSync(join(playDir(t.f, ref), "published.json"))).toBe(false);
 });
 

@@ -4,7 +4,9 @@ import { z } from "zod";
 import { type Factory, FactoryError } from "./factory.ts";
 import { writeJson } from "./fsutil.ts";
 import { signRecord, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
+import { acquireLease, newRunId } from "./lease.ts";
 import { type PlayRef, refString } from "./play.ts";
+import { playSnapshot } from "./snapshot.ts";
 
 /**
  * What `gw pause` stopped, so `gw resume` starts exactly that and nothing else. Signed with the factory's secret and
@@ -101,6 +103,41 @@ export function loadPause(f: Factory, ref: PlayRef): PauseRecord | null {
   return rec.data;
 }
 
+/**
+ * Whether the record is of what the play runs now: it names one of the triggers Build signed last, or their workflow when
+ * it names no trigger of the play's own. A play built again since has triggers that nobody paused.
+ */
+function stands(f: Factory, ref: PlayRef, rec: PauseRecord): boolean {
+  const { snap } = playSnapshot(f, ref);
+  if (!snap || snap.functionTarget) return true;
+  const now = Object.keys(snap.triggerSettings ?? {});
+  const named = rec.starts.filter((x) => x.kind === "trigger" && x.own).map((x) => x.id);
+  return snap.workflowId === rec.workflowId && (!now.length || !named.length || named.some((id) => now.includes(id)));
+}
+
+/** The pause a view may speak of. loadPause is for what changes the record itself: gw pause, gw resume and clayx. */
+export function standingPause(f: Factory, ref: PlayRef): PauseRecord | null {
+  const rec = loadPause(f, ref);
+  return rec && stands(f, ref, rec) ? rec : null;
+}
+
+/**
+ * Sets the record aside when a read of Clay begun at `readAt` showed one of the play's triggers live: it isn't paused, whatever
+ * the record says. One that a gw pause or gw resume works on, or wrote since, stays. Returns where it is kept.
+ */
+export function dropPause(f: Factory, ref: PlayRef, readAt: string): string | null {
+  const lease = acquireLease(f, { ...ref, id: `${ref.id}.pause` }, newRunId());
+  if ("busy" in lease) return null;
+  try {
+    const rec = loadPause(f, ref);
+    return rec && !rec.resuming && rec.verifiedAt < readAt ? setPauseAside(f, ref) : null;
+  } catch {
+    return null; // Not read, so not known: gw pause sets that one aside.
+  } finally {
+    lease.release();
+  }
+}
+
 export function savePause(f: Factory, ref: PlayRef, rec: PauseRecord): PauseRecord {
   const signed = signRecord(f.root, PauseRecord.parse(rec) as unknown as Record<string, unknown>) as unknown as PauseRecord;
   writeJson(pausePath(f, ref), signed);
@@ -137,7 +174,7 @@ export function otherPauses(f: Factory, ref: PlayRef): Array<{ ref: PlayRef; rec
 /** Whether gw pause stopped this play and proved it, for views that must not raise a paused play as a problem. */
 export function provenPause(f: Factory, ref: PlayRef): PauseRecord | null {
   try {
-    const rec = loadPause(f, ref);
+    const rec = standingPause(f, ref);
     return rec?.proven && !rec.resuming ? rec : null;
   } catch {
     return null;

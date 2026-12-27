@@ -46,9 +46,9 @@ const COMMENTS: Readonly<Record<string, readonly string[]>> = {
   "herdr setup --chrome --toasts": ["to add them later"],
   "herdr open": ["its Herdr tab runs it", "starts it: nothing is running it", "goes on in a new tab: its window is paused", "its agent needs you"],
 
-  pause: ["once that is fixed"],
+  pause: ["once that is fixed", "stops what starts it"],
   "pause --also": ["also stops what is named above"],
-  resume: ["when it should run again"],
+  resume: ["when it should run again", "still paused: starts it again"],
 
   "client add --domain": [...DOCTOR, START, "or gw start", "or gw start for a guided setup", "add a client first", "then gw client login"],
   "client login": [...DOCTOR, START, "signs in to its Clay workspace and pins it", "the checklist is in gw client status", "clay workspace", "its Clay login expired: sign in again first"],

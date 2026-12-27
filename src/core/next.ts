@@ -34,7 +34,8 @@ import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { WENT_LIVE } from "./live-version.ts";
 import { CANT_TELL, conversionOnRecord, MADE_BEFORE } from "./conversion.ts";
-import { loadPause } from "./pause-record.ts";
+import { checkedItems } from "./check.ts";
+import { standingPause } from "./pause-record.ts";
 import { buildAgain, CANT_FINISH, DELETED, endPlay, NEVER_SHOWN, NOT_APPROVED, pauseCommand } from "./way-on.ts";
 import { readLedger } from "./ledger.ts";
 import { ALREADY_DECIDED, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
@@ -221,7 +222,7 @@ function waitStep(f: Factory, play: PlayState): Next | null {
 /** Whether `gw pause` ran on this play and wasn't undone. What it couldn't stop it said itself, so asking for it again gets nobody on. */
 function pausedOnce(f: Factory, play: PlayState): boolean {
   try {
-    const was = loadPause(f, play);
+    const was = standingPause(f, play);
     return was !== null && !was.resuming;
   } catch {
     return false;
@@ -233,7 +234,10 @@ export function pausedStep(f: Factory, play: PlayState): Next | null {
   if (play.status !== "done") return null;
   const ref = refString(play);
   try {
-    const was = loadPause(f, play);
+    const was = standingPause(f, play);
+    // The last gw check found it running all the same, which the inbox says.
+    if (was && checkedItems(f, play.client).some((x) => x.key === `drift:${ref}:unpaused`)) return null;
+    if (was?.resuming) return { action: "resume", command: `gw resume ${ref}`, needsHuman: true, reason: "published, and a gw resume of it didn't finish: the same command goes on with it" };
     return was && { action: "resume", command: `gw resume ${ref}`, needsHuman: true, reason: `published, and still paused by gw's record (${was.by}, ${was.pausedAt.slice(0, 10)}): nothing starts it until the user resumes it` };
   } catch (e) {
     return { action: "pause", command: pauseCommand(play), needsHuman: true, reason: `published, and whether it is still paused can't be told: ${cut((e as Error).message, 300)}` };

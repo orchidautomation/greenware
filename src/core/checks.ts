@@ -46,7 +46,7 @@ import { draftDrift, draftLists, DraftUnread, unknownLists, onlyCutDrift, onlyLi
 import { buildTriggerNames, checkedPlanTriggers, type GoLiveEdit, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { loadPrereqs, loadSetup, playSettings } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, movedSince, readBackPublished, revertGoLive } from "./golive-publish.ts";
-import { type Converted, earlierConversion, lookForFunction, notAsMade } from "./conversion.ts";
+import { type Converted, earlierConversion, justConverted, looksAgain, lookForFunction, notAsMade } from "./conversion.ts";
 import { NO_RECORD, cantFinish, deletedInClay, endPlay, neverShown, notApproved, pauseCommand, settleAccepted, wentLiveSince } from "./way-on.ts";
 import { draftOffApproval, liveOffApproval } from "./live-approved.ts";
 import { clayPassing, type Passing } from "./passing.ts";
@@ -58,7 +58,7 @@ import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from 
 import { keptSignals } from "./engine-signals.ts";
 import { type AtPublish, firstLiveCheck, liveNotes, neverOnAtPublish, neverOnReopen, offUnseen } from "./gate-steps.ts";
 import { writeNativeOps } from "./handoff.ts";
-import { pausePath } from "./pause-record.ts";
+import { dropPause, pausePath, standingPause } from "./pause-record.ts";
 import { recordFunctionContracts } from "./function-records.ts";
 
 /**
@@ -771,7 +771,7 @@ function functionRefused(f: Factory, play: PlayState, snap: SnapshotRecord, fail
 function notConfirmed(play: PlayState, snap: SnapshotRecord, fn: string, found: Exclude<Converted, { publishedSnapshotId: string }>): string {
   const why = found === "none" ? "" : "unread" in found ? `: ${found.unread}` : "ask" in found ? `: ${found.ask}` : "other" in found ? `: ${found.other}` : `: ${snap.workflowId} was deleted in Clay`;
   const says = `Cannot confirm that function ${fn} is published and its conversion immediately followed source snapshot ${snap.snapshotId}${why}.`;
-  return found !== "none" && "unread" in found ? `${says} Nothing is sent again; gw retry ${refString(play)} looks again. If that keeps failing, end the play: ${endPlay(play)}` : `${says} ${cantFinish(play)}`;
+  return found !== "none" && "unread" in found ? `${says} ${looksAgain(play, found.soon)}` : `${says} ${cantFinish(play)}`;
 }
 
 /** Whether published.json names this function as the one made of the tested snapshot. */
@@ -790,7 +790,7 @@ function madeOnApproval(f: Factory, play: PlayState, snap: SnapshotRecord, id: s
   if (found !== "none" && "ask" in found) return { ok: false, error: `${says}, and gw can't tell whether it made this one: ${found.ask}. ${cantFinish(play)}` };
   if (found !== "none" && "other" in found) return { ok: false, error: `${says}, and gw can't confirm what it made: ${found.other}. ${cantFinish(play)}` };
   if (found !== "none" && "deleted" in found) return { ok: false, error: `${says}, and ${snap.workflowId} was deleted in Clay. ${cantFinish(play)}` };
-  return { ok: false, error: `${says}, and ${found === "none" ? `${snap.workflowId} still holds the tested group` : found.unread}. Nothing is sent again; gw retry ${refString(play)} looks again. If that keeps failing, end the play: ${endPlay(play)}` };
+  return { ok: false, error: `${says}, and ${found === "none" ? `${snap.workflowId} still holds the tested group` : found.unread}. ${looksAgain(play, found === "none" ? undefined : found.soon)}` };
 }
 
 const functionJournal = (f: Factory, play: PlayRef) => join(f.root, ".greenware", "function-publish", play.client, `${play.id}.json`);
@@ -972,7 +972,8 @@ function registerRoutine(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     const now = clay(f, play, "publish", ["workflows", "get", published.functionId]);
     const deleted = notFound(now);
     const live = (now.json as { publishedSnapshotId?: unknown } | undefined)?.publishedSnapshotId;
-    if (!deleted && (now.exitCode !== 0 || live === undefined)) return { ok: false, error: `Function ${published.functionId} is published, and Clay didn't show which version it runs (workflows get exit ${now.exitCode}). Nothing was recorded; gw retry ${refString(play)} reads it again` };
+    const early = (deleted || live === null) && justConverted(f, play, snap);
+    if (early || (!deleted && (now.exitCode !== 0 || live === undefined))) return { ok: false, error: `Function ${published.functionId} is published, and Clay didn't show which version it runs (workflows get exit ${now.exitCode}). Nothing was recorded; gw retry ${refString(play)} reads it again` };
     const off = deleted ? { other: `it was deleted in Clay since` } : live === published.publishedSnapshotId ? notAsMade((args) => clay(f, play, "publish", args), published.functionId, String(live)) : { other: `it runs snapshot ${String(live)} now, not ${published.publishedSnapshotId}, which Gate B approved` };
     if (!off) return null;
     if ("unread" in off) return { ok: false, error: `Function ${published.functionId} is published, and Clay couldn't show that it is as approved: ${off.unread}. Nothing was recorded; gw retry ${refString(play)} reads it again` };
@@ -1011,9 +1012,19 @@ function registerRoutine(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
   return { ok: true, versionNumber: null };
 }
 
+/** Publish found a trigger of the play live, so an earlier pause of it no longer holds: nobody is told that it does. */
+function notPaused(f: Factory, play: PlayState, readAt: string): void {
+  const kept = dropPause(f, play, readAt);
+  if (kept) appendEvent(f, play, "note", { message: `An earlier pause record of ${refString(play)} was set aside: Clay shows a trigger of the play live. What that pause stopped and is still paused, gw resume leaves: start it in Clay. The record is kept at ${kept}` }, "publish");
+}
+
 /** ops.md's line for a play that is recorded while gw pause has it stopped: nothing runs until a person resumes it. */
 function pausedLine(f: Factory, play: PlayState): string {
-  return existsSync(pausePath(f, play)) ? `- **Paused:** gw pause stopped it before this was recorded, and nothing starts it until you run \`gw resume ${refString(play)}\`. \`gw show ${refString(play)}\` says whether it is still paused.\n` : "";
+  let paused = false;
+  try {
+    paused = standingPause(f, play) !== null;
+  } catch {} // Whether it is can't be told, which gw show says.
+  return paused ? `- **Paused:** gw pause stopped it before this was recorded, and nothing starts it until you run \`gw resume ${refString(play)}\`. \`gw show ${refString(play)}\` says whether it is still paused.\n` : "";
 }
 
 /** ops.md lines for workflows a person kept live at Gate B: this publish added a workflow, it replaced none. */
@@ -1150,7 +1161,11 @@ function publishPlay(f: Factory, play: PlayState): PublishResult {
   const recordApproved = (now: { publishedSnapshotId: string | null; url: string | null }, version: { id: string; number: number | null } | null, recovered: boolean, applied: AppliedEdit[] = []): PublishResult => {
     const id = now.publishedSnapshotId!;
     const offNow = (): PublishResult | null => {
-      const off = liveOffApproval(f, play, snap, edits as Exclude<typeof edits, string>, id);
+      const readAt = nowIso();
+      const off = liveOffApproval(f, play, snap, edits as Exclude<typeof edits, string>, id, (live) => {
+        // Clay keeps a companion next to a trigger that works by hand: it starts nothing by itself.
+        if (existsSync(pausePath(f, play)) && live.some((t) => t.status === "live" && t.triggerType !== "audience_manual")) notPaused(f, play, readAt);
+      });
       return off && offApproved(id, off);
     };
     return offNow() ?? record(now, version, recovered, applied, offNow);

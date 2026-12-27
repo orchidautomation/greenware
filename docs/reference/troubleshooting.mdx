@@ -3505,6 +3505,8 @@ acme/lookalikes-01  published, and still paused by gw's record (dana, 2026-12-27
 
 Somebody ran `gw pause` on this play, and it is finished now, for example after a stop at Publish was put right in Clay. Publishing never starts what a person paused. `gw show`, `gw status`, `gw board` and `gw retry` name the same step, and so does `ops.md` when the pause came before the play was recorded. When it should run, a person runs `gw resume <client>/<play>` in a terminal. When it should stay off, there is nothing to do.
 
+Greenware says this only of the triggers that the pause stopped. When Publish finds a trigger of the play live, for example because Build made the workflow again since, it sets the old pause record aside and notes where in `gw logs`. What that pause stopped elsewhere and is still paused, such as a Clay schedule, you start in Clay.
+
 "whether it is still paused can't be told" means that the record of the pause can't be read: `gw pause <client>/<play>` checks what runs in Clay and writes a new one.
 
 ### "somebody edited the draft in Clay … while gw checked the go-live edits"
@@ -3545,6 +3547,8 @@ gw reopen acme/function-01 --gate B --comment 'The function group was changed in
 
 A function somebody made of the group by hand stays in Clay, and Greenware doesn't use it. If that function is the one you want, end the play with `gw stop <client>/<play> --comment '<why>'` instead.
 
+"it named function … a moment ago and doesn't show it yet" (or "doesn't show it published yet") means that Clay hasn't caught up with a function it has just made. Nothing is wrong with the function: `gw retry` reads it again. After ten minutes, Greenware takes the same answer from Clay as final.
+
 "Clay didn't show the tested function group" is only a read without an answer: `gw retry` reads it again.
 
 ### "The conversion into a function … never got a clear answer from Clay, so it may still go live"
@@ -3563,7 +3567,7 @@ A function or routine play asked Clay to make a function of the tested group, an
 - The function is there, or appears later: only `gw retry`.
 - A request waits for approval in Clay: decline it there, then answer `did-not-happen`.
 
-"was recorded as happened, but Clay doesn't show it" means somebody answered `happened` and the group is still a group. Look again; either answer about a conversion can be taken back once, with the other one. When Clay shows the function although somebody answered `did-not-happen`, `gw retry` records what Clay shows, and says whose answer it took back (also in `gw logs`). "gw couldn't record that" means that the ledger couldn't be written: nothing is sent, and `gw retry` tries again. Until it is settled, `gw reopen` is refused with the same command; it looks in Clay too, whatever was answered. If the source workflow was deleted since, look among the workspace's functions instead.
+"was recorded as happened, but Clay doesn't show it" means somebody answered `happened` and the group is still a group. Look again; either answer about a conversion can be taken back once, with the other one. When Clay shows the function although somebody answered `did-not-happen`, `gw retry` records what Clay shows, and says whose answer it took back (also in `gw logs`). "gw couldn't record that" means that the ledger couldn't be written: nothing is sent, and `gw retry` tries again. Until it is settled, `gw reopen` is refused with the same command; it looks in Clay too, whatever was answered. "That answer was changed once already, so it can't be changed again" means that both answers were given and Clay shows something else: look at it in Clay, then end the play with the `gw stop` in the message. If the source workflow was deleted since, look among the workspace's functions instead.
 
 ### "Clay was asked to make a function of the tested group and gave no answer, and Clay couldn't say what came of it"
 
