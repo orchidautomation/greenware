@@ -401,7 +401,9 @@ export function parseArgs(command: string, spec: CommandSpec, typed: readonly st
       for (const [i, a] of positional.slice(0, free).entries()) rejectPlaceholder(a, spec.positionals[i]!, "the real one");
       // In free text a blank can be one word of several: `lookalikes "<the same words>"`.
       const text = positional.slice(free);
-      for (const t of [text.join(" "), ...text.filter((a) => a.includes("<")), curlyBlank(text)]) rejectPlaceholder(t, "The text", "your own words");
+      // `change <client>/<play>: <what to change>` is printed whole, and only its end is the person's.
+      const change = /^change \S+:\s*(<[^<>]*>)$/.exec(text.join(" "))?.[1];
+      for (const t of [text.join(" "), ...text.filter((a) => a.includes("<")), curlyBlank(text), change]) rejectPlaceholder(t, "The text", "your own words");
     },
     bool: (name) => (check(name, ["boolean"]), bools.has(name)),
     str: (name) => (check(name, ["value"]), values.get(name)?.[0]),

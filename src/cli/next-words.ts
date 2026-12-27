@@ -57,7 +57,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/: the user reopens Gate B, Build makes it again, and they approve again/, ": reopen Gate B, Build makes it again, and you approve again"],
   [/^when they can't tell what became of it: /, "when you can't tell what became of it: "],
   [/: only the user can delete (it|them), in Clay, if /, ": delete $1 in Clay if "],
-  [/This play can't finish, so the user ends it: the way on is a new play/, "This play can't finish, so end it: the way on is a new play"],
+  [/, so the user ends it: the way on is a new play/, ", so end it: the way on is a new play"],
   [/: the user reopens Gate B, and Build, Verify and Audit lead back to it/, ": reopen Gate B, and Build, Verify and Audit lead back to it"],
   [/: once the user knows it no longer runs, they delete (.+?), then retry publishes/, ": once you know it no longer runs, delete $1, then retry publishes"],
   [/, and if it isn't there the user reopens Gate (\S+) and re-approves to send it/, ", and if it isn't there reopen Gate $1 and approve again to send it"],
