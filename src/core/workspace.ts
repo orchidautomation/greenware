@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { allPages, clayx, clayxReads } from "../clay/clayx.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
-import { keepFacts, rawFacts } from "./kept-filter.ts";
+import { filtersMissing, keepFacts, rawFacts } from "./kept-filter.ts";
 import { hideClayText } from "./private-data.ts";
 import { canonical } from "./integrity.ts";
 import { recordedAudiences } from "./live-audience.ts";
@@ -485,7 +485,8 @@ export function readWorkspaceFacts(path: string): WorkspaceFacts | null {
 export async function ensureWorkspaceFacts(f: Factory, clientId: string): Promise<void> {
   const path = join(clientDir(f, clientId), "workspace.json");
   const problem = workspaceFileProblem(path);
-  if (!problem && existsSync(path)) return;
+  // On another machine the committed file counts who a filter names: read the filters again.
+  if (!problem && existsSync(path) && !filtersMissing(path)) return;
   try {
     await refreshWorkspace(f, clientId);
   } catch (e) {
