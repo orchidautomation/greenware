@@ -316,6 +316,36 @@ test("a repository that has a factory: what later saves would send is named befo
   expect(sendingLines({ ...shown!, mayHoldKey: many }).at(-1)).toContain(many.join(", "));
 }, 30_000);
 
+test("a .gitignore in a play's own folder keeps its files out of every save, and stops none", async () => {
+  // As core/kept-out.ts of ORCHID-772 writes it: a stage named the client's reps in these.
+  const reps = Array.from({ length: 9 }, (_, i) => `Riley Novak ${i}, riley${i}@acme.example`).join("\n");
+  const dir = "plays/acme/p-01";
+  put(`${dir}/ops.md`, reps);
+  put(`${dir}/.gitignore`, "# by hand\n/ops.md\n");
+  let shown: Sending | undefined;
+  let f = await onGitHub(t.f, (s) => ((shown = s), true));
+  expect(shown!.stays).toEqual([]);
+  approveA(f);
+  expect((await sent(f, ref)).problem).toBeUndefined();
+  expect(hub.files(BRANCH)).toContain(`${dir}/plan.md`);
+
+  // One that GitHub has already is taken out there by the next save, and stays here.
+  expect(hub.files(BRANCH)).toContain(`${dir}/research.md`);
+  put(`${dir}/research.md`, reps);
+  put(`${dir}/.gitignore`, "/ops.md\n/research.md\n");
+  const r = saveNow(f, ref);
+  expect([r.problem, r.left]).toEqual([undefined, undefined]);
+  expect(hub.files(BRANCH).filter((x) => /ops|research\.md/.test(x))).toEqual([]);
+  expect(readFileSync(join(f.root, dir, "research.md"), "utf8")).toBe(reps);
+
+  // On this computer only, git keeps the version it has from before, as it does with any file it tracks.
+  f = chooseComputer(f, quiet);
+  expect(saveNow(f, ref).problem).toBeUndefined();
+  expect(git("ls-tree", "-r", "--name-only", BRANCH)).toContain(`${dir}/plan.md`);
+  expect(git("ls-tree", "-r", "--name-only", BRANCH)).not.toContain("ops.md");
+  expect(everything() + hub.git(["log", "-p", "--all"], f.root)).not.toContain("Riley Novak");
+}, 60_000);
+
 test("a file name goes through the same check as what is in the file", () => {
   const files = ["plays/acme/dana@acme.example/ops.md", "plays/acme/+14155550134/ops.md", "plays/acme/ghp_abcdefghijklmnopqrstuvwxyz0123456789/ops.md", "plays/acme/p-01/feedback/gate-A-1766835360000.md"].map((path) => ({ path, bytes: Buffer.from("x") }));
   const r = readyToCommit(files);
