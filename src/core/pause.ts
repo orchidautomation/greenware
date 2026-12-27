@@ -474,7 +474,7 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
     // A schedule runs whatever its instructions name now, not only the workflow it was paused for.
     const told = schedules.get(x.id);
     const seeds = [x.workflowId!, ...(told ? guard.named(String(told.prompt ?? "")).ids : [])];
-    const runs = new Set(seeds.flatMap((id) => [...reachedFrom(map, id).ids]));
+    const runs = new Set(seeds.flatMap((id) => [...reachedFrom(map, id, guard.own()).ids]));
     // Another play a person paused stays paused, whether its own pause found this start or this start only leads to it.
     // Which workflow a damaged pause was of may not be known either: then it may be any of them.
     const shared = others.find((o) => o.ids.has(x.id) || (o.workflowId === null ? !!o.problem : runs.has(o.workflowId)));
@@ -496,6 +496,7 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
       if (x.kind === "schedule") for (const id of reachedFrom(map, x.workflowId!, [record.workflowId]).ids) run.ids.add(id);
     }
   }
+  // `paused` needs no word here: a start that leads to another paused play is in `left` or `held`, and this play is the one named.
   const lists = run ? guard.check(run) : { blocked: [], unchecked: [] };
   const blocked = !run ? [...held.values()] : [
     ...held.values(),
