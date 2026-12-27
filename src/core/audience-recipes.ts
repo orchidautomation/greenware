@@ -7,6 +7,7 @@ import { writeSignedRecord } from "./artifacts.ts";
 import { nowIso, writeAtomic, writeJson } from "./fsutil.ts";
 import { unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { hideFilter, hideQuery, keep, rawOf } from "./kept-filter.ts";
+import { holdsMarker } from "./private-data.ts";
 import { loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
 import { type AudienceRecipe, AudienceRecipesFile, type Prereqs, SAVED_AUDIENCE_ID, type WorkspaceAudience, type WorkspaceFacts } from "./schemas.ts";
 import { audienceTable, type AudienceRow, section } from "./validate.ts";
@@ -90,6 +91,30 @@ function rawRecipe(root: string, r: AudienceRecipe): AudienceRecipe {
   return { ...recipe, ...cut };
 }
 
+/**
+ * The recipes for a stage or a gate to use. One whose cut isn't on this machine takes the saved audience's filter from
+ * Clay when that is the filter recorded, which the keyed hashes in it say; when it isn't, the recipe is out of date.
+ */
+export function recipesHere(f: Factory, clientId: string): ReadRecipes {
+  const read = loadRecipes(f, clientId);
+  if (!read.recipes.some((r) => r.cutHash)) return read;
+  const facts = readWorkspaceFacts(join(clientDir(f, clientId), "workspace.json"));
+  return { ...read, recipes: read.recipes.map((r) => {
+    const live = r.cutHash ? liveAudience(r, facts) : null;
+    if (!live?.filter) return r;
+    if (!sameFilter(hideFilter(live.filter, f.root), r.filter)) return r.status === "superseded" ? r : { ...r, status: "superseded" as const, supersededWhy: `the saved filter of ${r.audienceId} changed since ${r.play} recorded it` };
+    const { cutHash: _, ...recipe } = r;
+    return { ...recipe, filter: live.filter as AudienceRecipe["filter"], dsl: r.dsl && holdsMarker(r.dsl) ? null : r.dsl };
+  }) };
+}
+
+/** Why a plan can't be written from this client's recipes here: one counts people whose names this machine can't read. */
+export function lostRecipes(f: Factory, clientId: string): { why: string; keys: string[]; live: boolean } | null {
+  const lost = recipesHere(f, clientId).recipes.filter((r) => r.cutHash && r.status === "active").map((r) => r.key);
+  const live = readWorkspaceFacts(join(clientDir(f, clientId), "workspace.json"))?.audiencesAvailable !== false;
+  return lost.length ? { keys: lost, live, why: `${RECIPES_FILE} counts who ${lost.join(" and ")} ${lost.length === 1 ? "leaves" : "leave"} out, and this machine doesn't have the names, so a plan written here could reach someone who opted out` } : null;
+}
+
 const shownCut = (root: string, r: AudienceRecipe) => ({ filter: hideFilter(r.filter, root), dsl: r.dsl && hideQuery(r.dsl, root) });
 
 /** The recipe as the committed file keeps it: opt-outs and contacts counted, the cut itself in `.greenware/`. */
@@ -101,7 +126,7 @@ function keptRecipe(root: string, r: AudienceRecipe): AudienceRecipe {
 
 /** The recipes file as a stage's context has it, which git ignores. Not signed: no stage checks a signature. */
 export function writeRecipesContext(f: Factory, clientId: string, path: string): void {
-  const read = loadRecipes(f, clientId);
+  const read = recipesHere(f, clientId);
   if (read.exists && !read.problem && readRecipesFile(path).recipes.some((r) => r.cutHash)) writeJson(path, { recipes: read.recipes });
 }
 
@@ -378,7 +403,7 @@ export function recipeReviewEntries(f: Factory, ref: PlayRef, prereqs: Prereqs, 
   if (!existsSync(planPath)) return [];
   const rows = audienceTable(section(readFileSync(planPath, "utf8"), "## Audiences")).rows.filter((r) => citedRecipes(r.justification).length);
   if (!rows.length) return [];
-  const read = loadRecipes(f, ref.client);
+  const read = recipesHere(f, ref.client);
   if (!read.exists) return [];
   if (read.problem) throw new FactoryError(`Gate A can't reuse the recipes the plan cites: ${read.problem}. Restore it from git (or delete it and replan without recipes). No prerequisites were created.`);
   const facts = readWorkspaceFacts(join(clientDir(f, ref.client), "workspace.json"));
@@ -391,7 +416,7 @@ export function recipeReviewEntries(f: Factory, ref: PlayRef, prereqs: Prereqs, 
       const r = findRecipe(read.recipes, slug, role);
       if (!r || r.role !== role) throw new FactoryError(`Gate A: the ${role} row "${row.audience.slice(0, 60)}" cites recipe ${slug}, which isn't one of ${ref.client}'s ${role} recipes now. Reject Gate A to replan. No prerequisites were created.`);
       if (r.status === "superseded") throw new FactoryError(`Gate A: recipe ${slug} (${r.key}) was superseded since Plan: ${r.supersededWhy ?? "the saved audience changed"}. Reject Gate A to replan the cut. No prerequisites were created.`);
-      if (r.cutHash && ids.includes(r.audienceId)) throw new FactoryError(`Gate A can't review recipe ${slug} (${r.key}): its filter lists opt-outs, which ${RECIPES_FILE} leaves out, and the filter itself (.greenware/filters/${r.cutHash}.json) isn't on this machine. Copy .greenware/filters/ from the machine that recorded it, or reject Gate A to replan the cut. No prerequisites were created.`);
+      if (r.cutHash && ids.includes(r.audienceId)) throw new FactoryError(`Gate A can't review recipe ${slug} (${r.key}): its filter lists opt-outs, which ${RECIPES_FILE} leaves out, and the filter itself (.greenware/filters/${r.cutHash}.json) isn't on this machine. Run gw client refresh ${ref.client} to read it from Clay, copy .greenware/filters/ from the machine that recorded it, or reject Gate A to replan the cut. No prerequisites were created.`);
       if (!ids.includes(r.audienceId) || reviewed.has(r.audienceId) || entries.some((e) => e.id === r.audienceId)) continue;
       const { liveCount, countMoved: moved } = recipeLive(r, facts);
       report?.(`recipe ${r.key}: reviewing ${r.audienceId} (${r.name}) against the recipe's filter${r.dsl ? " and DSL" : ""}, recorded by ${r.play}${moved && r.countAt !== null && liveCount !== null ? `; ${countMovedPhrase(r.countAt, liveCount)} since then (${percent(r.countAt, liveCount)})` : ""}`);
