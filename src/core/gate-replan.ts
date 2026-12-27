@@ -33,8 +33,9 @@ export interface GateReplan {
 /**
  * The replan a play at a gate needs before it can be approved, or null when the gate can be decided as it stands.
  * Gate A: the approval's artifact checks (gateAArtifactProblem, the same function `gw approve` runs). Gate B: the
- * client's standards are the ones Gate A was approved under (gateBStandardsProblem) and, for workflows, golive.md reads
- * as edits Publish can apply and its run mode opens the live-run check; Gate B's approval refuses all three. Read-only.
+ * client's standards are the ones Gate A was approved under (gateBStandardsProblem) and, for workflows, the plan compares
+ * with no list (listedAfterGateA), golive.md reads as edits Publish can apply and its run mode opens the live-run check;
+ * Gate B's approval refuses all four. Read-only.
  */
 export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
   if (play.status !== "gate") return null;

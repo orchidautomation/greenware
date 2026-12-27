@@ -64,11 +64,31 @@ export function loginExpired(f: Factory, clientId: string): boolean {
   return expired;
 }
 
+/** What the last preview found, and when. */
+interface Counts {
+  at: string;
+  cuts: CutCount[];
+  /** The count at Gate B, of a plan already approved: when it was made, and, where Clay didn't answer and the cuts are from before, that it failed. */
+  again?: { at: string; failed?: true };
+}
+
 /**
  * Read each cut's live count, record them in the play folder for Gate A to show, and return them. `call`: how to ask Clay
- * instead; when it throws, the counts on record stay.
+ * instead; when it throws, the counts on record stay. `gate`: Gate B counts the plan's audiences again, and its review
+ * says whether that worked.
  */
-export function previewCuts(f: Factory, ref: PlayRef, call?: (args: string[]) => ClayCallResult): CutCount[] {
+export function previewCuts(f: Factory, ref: PlayRef, call?: (args: string[]) => ClayCallResult, gate: "A" | "B" = "A"): CutCount[] {
+  const path = join(playDir(f, ref), CUT_COUNTS);
+  const again = nowIso();
+  try {
+    return countCuts(f, ref, call, gate === "B" ? { at: again } : undefined);
+  } catch (e) {
+    if (gate === "B") writeJson(path, { ...(loadCounts(playDir(f, ref)) ?? { at: again, cuts: [] }), again: { at: again, failed: true } } satisfies Counts);
+    throw e;
+  }
+}
+
+function countCuts(f: Factory, ref: PlayRef, call: ((args: string[]) => ClayCallResult) | undefined, again: Counts["again"]): CutCount[] {
   const dir = playDir(f, ref);
   const path = join(dir, CUT_COUNTS);
   if (!call) rmSync(path, { force: true });
@@ -101,20 +121,26 @@ export function previewCuts(f: Factory, ref: PlayRef, call?: (args: string[]) =>
     const size = read(["audiences", "records", "search-count", "--entity-type", entityType, "--audience-id", a.id]);
     cuts.push({ name: a.id, origin: "existing", entityType, role: a.role, expected: a.expected, dsl: size.n, ast: null, error: size.error });
   }
-  if (cuts.length) writeJson(path, { at: nowIso(), cuts });
+  if (cuts.length) writeJson(path, { at: nowIso(), cuts, ...(again ? { again } : {}) } satisfies Counts);
   else rmSync(path, { force: true });
   return cuts;
 }
 
-/** The counts recorded by the last preview (empty when none was taken). */
-export function loadCutCounts(dir: string): CutCount[] {
+/** The last preview, or null when none was taken. */
+export function loadCounts(dir: string): Counts | null {
   try {
-    const raw = JSON.parse(readFileSync(join(dir, CUT_COUNTS), "utf8")) as { cuts?: CutCount[] };
-    return Array.isArray(raw.cuts) ? raw.cuts : [];
+    const raw = JSON.parse(readFileSync(join(dir, CUT_COUNTS), "utf8")) as Counts;
+    return Array.isArray(raw.cuts) ? raw : null;
   } catch {
-    return [];
+    return null;
   }
 }
+
+/** The counts recorded by the last preview (empty when none was taken). */
+export const loadCutCounts = (dir: string): CutCount[] => loadCounts(dir)?.cuts ?? [];
+
+/** When a number was read, for a person: a play can wait at a gate for days. */
+export const utc = (at: string): string => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`;
 
 /**
  * Whether the plan itself expects this cut to hold nobody. Only a plain zero counts, with at most "records" or "rows"

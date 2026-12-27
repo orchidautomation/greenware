@@ -829,7 +829,7 @@ A play that reached Gate B under an older Greenware shows the line too, worked o
 It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner). Greenware couldn't read 2 test runs on this draft, so it can't say how they ended.
 ```
 
-Enough records passed for every check, and at least one test run on the same draft failed. Greenware reads every test run its own ledger names, not only the ones Verify's report cites, and a record that failed once is counted even if a later run of it passed. It doesn't stop you from publishing. Find out whether live records can fail the same way: `gw clay --client <client> workflows runs list <workflowId> --status failed` lists the runs. Then approve, or send it back with `gw reject <client>/<play> --gate B --comment '<what to fix>'`.
+Enough records passed for every check, and at least one test run on the same draft failed. Greenware reads every test run its own ledger names, not only the ones Verify's report cites, and a record that failed once is counted even if a later run of it passed. The line then adds `2 of them passed in a later run; 1 has not passed since`, or `All 3 of them passed in a later run` when each completed the step it had failed at. `In a later run it didn't reach "Rank"` means the record took another way that time, so its failure is still open. It doesn't stop you from publishing. Find out whether live records can fail the same way: `gw clay --client <client> workflows runs list <workflowId> --status failed` lists the runs. Then approve, or send it back with `gw reject <client>/<play> --gate B --comment '<what to fix>'`.
 
 A run Greenware couldn't read was deleted in Clay, hadn't finished, or was started by a call whose answer never named it.
 
@@ -1424,7 +1424,7 @@ Each `-` line is one difference. Somebody changed that step, function or agent i
 
 ### Gate B: nothing was approved, because you haven't been shown this review yet
 
-Nobody has opened the review since the play reached Gate B, and publishing is never approved unseen. Nothing need be wrong. The refusal prints the whole review: read it, and approve with the command under it, which names that review with `--expect`. In a script, run `gw show <client>/<play>` before `gw approve`. When something changed in Clay since the play got there, the message lists it first, under "Since the play reached Gate B".
+Nobody has opened the review since the play reached Gate B, and publishing is never approved unseen. Nothing need be wrong. The refusal prints the whole review: read it, and approve with the command under it, which names that review with `--expect`. In a script, run `gw show <client>/<play>` before `gw approve`. When something changed in Clay since the play got there, the message lists it first, under "Since the play reached Gate B". When no client standards apply and you didn't pass `--ack-no-standards`, the same message asks for that too, and its command has the flag.
 
 ### "Greenware got no answer from Clay about …, also when it asked again"
 
@@ -2349,10 +2349,42 @@ The approval file was damaged (a full disk, a killed process, a bad merge), so t
 ### "Gate A changed since you reviewed it"
 
 ```txt
-gw: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints.
+gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints (you gave 7c46…, and it is 9d12… now).
 ```
 
 `gw approve --expect <hash>` compares the hash `gw show` printed with the artifacts now, before anything is approved or created. Something edited a bound file, or the client's standards or checked decisions changed, between your review and the approval. At Gate A, what a yes covers can change too, while every file stays the same: test data that is gone, or a saved audience someone edited (`What a yes covers changed.`). Nothing was approved. At Gate A the message goes on with the list as it is now and the command that approves it. At Gate B, run `gw show` again, read the new review, and approve with the new hash.
+
+`The client's decisions changed: contacts.do_not_contact is new: …` means somebody recorded, changed or removed a decision (`gw client decide`) after you read the review, at Gate A or Gate B. The message ends with a new approval command. Approving again does **not** put the decision in a play that is already planned or built. To make it count, run the `gw reject` command the message prints: it goes back to Spec, or to Plan when only the plan lacks the decision. See [A client decision made after you read the review](/guides/running-plays#a-client-decision-made-after-you-read-the-review).
+
+`The plan's audiences hold another number of records: …` appears at Gate B: they were counted again after the review you read. The message shows both numbers, then the review as it is now and the command that approves it. See [What approving Gate B checks](/guides/running-plays#what-approving-gate-b-checks).
+
+### "NOT IN THIS PLAY: the client's decision …"
+
+```txt
+NOT IN THIS PLAY: the client's decision contacts.do_not_contact: "northwind.example", which the plan was made without
+```
+
+The play was planned without this decision (`gw client decide`), so nothing in it follows it. Either somebody recorded it after Plan started, or it reached your checkout later, with a merged branch. A field mapping whose note changed is named too. The line stays at Gate A and Gate B until the play is planned again. To put the decision in, run the `gw reject` command on the next line. To go ahead without it, approve as usual. An approval of Gate A typed before anybody opened the review is refused once and prints the line; the same command then approves.
+
+`STILL IN THIS PLAY: the client's decision …, which is gone since the plan was written` is the opposite: the decision was removed, or the branch you merged doesn't have it, and the play still follows it. The same `gw reject` command plans without it. If it was lost by accident, record it again with `gw client decide`, and the line goes away.
+
+`MAYBE NOT IN THE CONTRACT: the client's decision …` means it was made while Spec was writing the contract. The plan follows it. Read the contract, and approve if it checks what the decision asks for, or run the `gw reject` command to have it written again.
+
+`Planned by an older gw: a decision merged in later may not be named here.` means the play was planned before `gw` kept the client's decisions with it. `gw` then goes by the date of each decision, and one that was made before the plan and merged after it isn't named. Look through `gw client status <client>` and the client's `decisions.md` before you approve, or have the play planned again. `The contract was written by an older gw: …` is the same for the contract only.
+
+### "Couldn't be counted again at Gate B"
+
+```txt
+Couldn't be counted again at Gate B, tried 2026-08-14 09:10 UTC: source audience audseg_closedwon45d: 3 records at Gate A, approved 2026-08-11 15:42 UTC (plan expected ~40 seeds)
+```
+
+Clay didn't answer when the play reached Gate B, so the number is the one you approved at Gate A and may have changed. Look at the audience in Clay before you approve. `Not counted again since Gate A` is the same for a play that an older `gw` brought to Gate B. See [What approving Gate B checks](/guides/running-plays#what-approving-gate-b-checks).
+
+### "your --approve did not apply: the client's decision … came after the review you ruled on"
+
+Your `--approve` would have approved a plan nobody reads, and the client decided something you hadn't been shown. Open the gate with `gw show <client>/<play>`, read the plan, and approve it yourself.
+
+`A yes covers the client's decisions too, and the gw that showed you this review didn't say so` appears once after an upgrade, when the client has decisions and you approve with a hash the older version printed. Approvals you gave before the upgrade still count.
 
 `Gate A has no record of showing you its list with the hash …` means the hash is right, but the record of what `gw show` printed is gone or was edited. The message prints the list again; read it and run its command.
 
@@ -2366,11 +2398,13 @@ If all of that is right, this says yes to each: gw approve acme/lookalikes-01 --
 To change the plan instead: gw reject acme/lookalikes-01 --gate A --comment "<what to change>"
 ```
 
-You approved without the hash of a review, and a yes covers something: missing gold data, a risk, more new fields than the limit, an empty audience, an answer the plan says you settled, or what you had allowed before the plan went back by itself. Read the lines, then run the command. In a script, give your own reason for missing gold data with `--waive-gold '<reason>'`; the other lines need a person who has read them.
+You approved without the hash of a review, and a yes covers something: a client decision the play was planned without, missing gold data, a risk, more new fields than the limit, an empty audience, an answer the plan says you settled, or what you had allowed before the plan went back by itself. Read the lines, then run the command. In a script, give your own reason for missing gold data with `--waive-gold '<reason>'`; the other lines need a person who has read them.
 
 ### "Someone changed the saved audience … in Clay after you were shown it"
 
 The filter in Clay isn't the one Gate A's list showed, so it was left as it is and nothing was approved. The message shows the difference as it is now. Ask who changed it, then run the command it prints to replace the filter with the plan's, or reject Gate A and ask for a new audience name. `Clay didn't show the saved filter … right before it was to be replaced` means Clay couldn't be read at that moment: approve again.
+
+`The live plays that the saved audience … starts or feeds changed after you were shown them` means the same for whom the change reaches: a play went live on that audience, or one was paused or taken off it. Read the names as they are now, then run the command it prints.
 
 ### "Not approved yet: what approving does goes on below what you see"
 
@@ -2612,7 +2646,7 @@ The workflow, its triggers or an opt-out list changed between what `gw resume` s
 
 ### "the pause record of … can't be trusted" (or can't be read)
 
-`.greenware/pause/<client>/<play>.json` was edited, cut short, or signed by another factory's secret, so Greenware won't start anything from it. `gw pause <client>/<play>` still works: it sets that record aside, says where it is kept, and starts a new one. What the old record had stopped is no longer known to be Greenware's to start, so `gw resume` leaves it. Look at the play's triggers in Clay and start the ones that should run.
+`.greenware/pause/<client>/<play>.json` was edited, cut short, or signed by another factory's secret, so Greenware won't start anything from it. `gw pause <client>/<play>` still works: it sets that record aside, says where it is kept, and starts a new one. If the workflow is gone from Clay, that is all it does. Until then, only a start that also leads to this play is held up in another play's `gw resume`. What the old record had stopped is no longer known to be Greenware's to start, so `gw resume` leaves it. Look at the play's triggers in Clay and start the ones that should run.
 
 ### "… can't be resumed yet" or "can't be resumed:" (`gw resume`)
 
@@ -2624,11 +2658,23 @@ An opt-out list changed since a play that would start again went live, so starti
 
 ### "Opt-out lists not checked" (`gw resume`, `gw action`)
 
-Something that would start isn't a play here, or a schedule's instructions don't say which workflow they mean, so Greenware can't tell which opt-out list it uses. Look at it in Clay. If it is fine, answer `y` to `gw resume`, or repeat the `gw action` with the `--acknowledge-unowned <id>` it prints.
+Something that would start isn't a play here, or a schedule's instructions don't say which workflow they mean, so Greenware can't tell which opt-out list it uses. Look at it in Clay. If it is fine, run the command at your own terminal and answer `y`. No flag answers it, so a script or an agent can't: `A person says yes to this at a terminal` means there was none.
+
+### "Paused by a person: … would run again" (`gw action`, `gw clay audiences update`)
+
+What you are about to start or change also runs a play somebody stopped with `gw pause`, directly or through a workflow it calls. The question names that play. Answer `n` to leave it paused, and ask whoever paused it. To start the play itself again, use `gw resume <client>/<play>`. `may be paused` means its pause record is damaged: `gw pause <client>/<play>` stops it again and writes a new one.
+
+### "a new filter changes who live plays reach" or "Live plays and workflows this audience starts or feeds" (`gw clay audiences update`)
+
+A live play runs on that saved audience, reads it in a step, or listens to a signal that watches it, so a new filter changes who it contacts. Greenware checks those plays' opt-out lists and asks you at the terminal before it sends the change. An audience nothing live uses is changed without a question.
+
+### "suppression_list_changed" (Verify, `gw test-data … run`)
+
+A test run executes the draft's steps for real, and an opt-out list was saved again after Build, so the draft still holds the earlier one. Send the play back to Build, which puts the updated list in: `gw retry <client>/<play> --from build`, or at Gate B the `gw reject` command in the message.
 
 ### "still holds the old one … No action was performed" (`gw action`)
 
-The schedule, routine, function or signal would run a play built with an opt-out list you have saved again since. Start the play that updates it with the command in the message. There is no override. "nobody can tell which opt-out lists would be used" means Clay couldn't be read: try again in a minute.
+The schedule, routine, function, signal or audience filter would run a play built with an opt-out list you have saved again since. Start the play that updates it with the command in the message. There is no override. "nobody can tell which opt-out lists would be used" means Clay couldn't be read: try again in a minute.
 
 ### "unpublished; not confirmed that its live trigger can't start it" (`gw check`, `gw client suppression`)
 
@@ -2841,16 +2887,20 @@ Somebody else, or an agent, answered or changed that question while the popup wa
 ### "Greenware was stopped before it applied your approval, and it no longer applies"
 
 ```txt
-Greenware was stopped before it applied your approval, and it no longer applies: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed: plan.md. …
+Greenware was stopped before it applied your approval, and it no longer applies: Gate A changed since you reviewed it. Changed: plan.md. … · It waits at the gate again · Gate A: review spec, contract and plan, then approve or reject …
 ```
 
-Your approval was saved, `gw` stopped before the play moved, and the gate no longer shows what you approved, or one of its checks fails now. The message names what changed: a file, a question, a limit in `factory.yaml`, a number of records (with what it was and what it is), a decision recorded, changed or removed with `gw client decide` (with its key), or the client's other plays. The approval isn't used, and the message repeats what you said with it. `an earlier gw recorded it` means an older version kept no record of what the gate showed. Read the review again with `gw show <client>/<play>`, then approve or reject. See [If gw stops partway](/guides/running-plays#if-gw-stops-partway).
+Your approval was saved, `gw` stopped before the play moved, and the gate no longer shows what you approved, or one of its checks fails now. The message names what changed: a file, a question, a limit in `factory.yaml`, a number of records (with what it was and what it is), a decision recorded, changed or removed with `gw client decide` (with its key), or the client's other plays. The approval isn't used, and the message repeats what you said with it. `an earlier gw recorded it` means an older version kept no record of what the gate showed. Read the review again with `gw show <client>/<play>`, then approve or reject. If a decision changed, the message also has the command that goes back to Plan: approving again doesn't put the decision in the play. See [If gw stops partway](/guides/running-plays#if-gw-stops-partway).
 
 ### "Clay was unavailable while applying your approval"
 
 Your Gate A approval is saved and still stands, but Clay didn't answer while `gw` was finishing it. Nothing goes on by itself: run `gw run <client>/<play>` once Clay is back.
 
 At Gate B, where publishing comes next, the approval ends instead: `it no longer applies: Clay is unavailable, so …`. Nothing was published. Once Clay is back, look at the gate again with `gw show <client>/<play>` and approve again.
+
+### "Clay is unavailable, so Gate B can't compare the draft with what Build recorded"
+
+Clay stopped answering while `gw approve` read the draft, so nobody can tell whether it is still the one that was tested. The message lists what couldn't be read. Nothing was approved, and nothing is known to be wrong with the draft: don't reject it. Approve again once Clay answers.
 
 ### A gate says "records in both: not known", or "could not compare this play"
 
@@ -2879,7 +2929,7 @@ If the message says this play's go-live edits are already in the draft, the play
 One client's workflows publish one at a time, so that each sees what the last one put live. The play goes on by itself. After 10 minutes it stops as `blocked`, `another play of … has been publishing since …`, and names the process: once that one is done, or you have stopped it, run `gw retry <client>/<play>`. A process that died on this machine doesn't hold the others up. Another machine's can't be checked from here, so Publish asks you: `gave no sign since …` comes with the lock file to delete once you know that machine isn't publishing, and `next:` shows its whole name:
 
 ```txt
-next: another machine was publishing for acme and stopped answering: once the user knows it no longer runs, they delete .greenware/locks/acme--.publish.lock, then retry publishes → gw retry acme/lookalikes-02
+next: another machine was publishing for acme and stopped answering: once you know it no longer runs, delete .greenware/locks/acme--.publish.lock, then retry publishes → gw retry acme/lookalikes-02
 ```
 
 ### Publish failed: "the draft changed after Gate B"

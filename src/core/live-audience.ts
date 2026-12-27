@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Factory } from "./factory.ts";
+import { utc } from "./cuts.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { hideFilter, sameAsKept } from "./kept-filter.ts";
@@ -178,10 +179,10 @@ export function recordedAudiences(dir: string): LiveAudienceRecord | null {
   }
 }
 
-/** One audience as Gate B shows it under its trigger. */
-export function audienceLine(a: LiveAudience): string {
+/** One audience as Gate B shows it under its trigger. `at`: when it was read. */
+export function audienceLine(a: LiveAudience, at: string): string {
   if (a.name === null) return `Audience in Clay: none with id ${a.audienceId}`;
-  return `Audience in Clay: ${quote(a.name)} (${a.audienceId}) · ${a.count === null ? "count unknown" : `${a.count} record${a.count === 1 ? "" : "s"}`}`;
+  return `Audience in Clay: ${quote(a.name)} (${a.audienceId}) · ${a.count === null ? "count unknown" : `${a.count} record${a.count === 1 ? "" : "s"}, counted ${utc(at)}`}`;
 }
 
 const squash = (s: string) => s.replace(/\s+/g, "");

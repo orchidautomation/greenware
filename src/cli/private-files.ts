@@ -82,17 +82,22 @@ const OURS = /^(?:plays|clients)\//;
 /** The names Greenware's own records give a hash, and one hash, plain or keyed. */
 const HASH_FIELD = /(?:^mac|[a-z]Macs?|(?:^|[a-z_])[hH]ash(?:es)?)$/;
 const HASH = /^(?:keyed:)?[0-9a-f]{64}$/;
+/** In a play's own signed records: what a person was shown by its hash (`shown`), the ledger's (`ledger.sha`) and the files Plan wrote (`planAsks.wrote`). */
+const RECORD = /^plays\/[^/]+\/[^/]+\/(?:state\.json|approvals\/[^/]+\.json)$/;
+const RECORD_FIELD = /^(?:sha|shown|wrote)$/;
 
 /** A record without gw's own hashes, which are generated and open nothing: `triggerHashes`, `artifactHash`, `mac`. The same object when it has none. */
-function withoutHashes(value: unknown): unknown {
+function withoutHashes(value: unknown, record = false): unknown {
   if (Array.isArray(value)) {
-    const next = value.map(withoutHashes);
+    const next = value.map((v) => withoutHashes(v, record));
     return next.every((v, i) => v === value[i]) ? value : next;
   }
   if (!value || typeof value !== "object") return value;
   const all = (v: unknown): boolean => (typeof v === "string" ? HASH.test(v) : !!v && typeof v === "object" && Object.values(v).every(all));
   const entries = Object.entries(value);
-  const next = entries.filter(([k, v]) => !(HASH_FIELD.test(k) && all(v))).map(([k, v]) => [k, withoutHashes(v)] as const);
+  // A play's own record may say in words, beside the hashes, what it has none for: only the hashes go.
+  const own = (v: unknown): unknown => (Array.isArray(v) ? v.filter((x) => !all(x)) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([, x]) => !all(x))) : all(v) ? "" : v);
+  const next = entries.filter(([k, v]) => !(HASH_FIELD.test(k) && all(v))).map(([k, v]) => [k, withoutHashes(record && RECORD_FIELD.test(k) ? own(v) : v, record)] as const);
   return next.length === entries.length && next.every(([, v], i) => v === entries[i]![1]) ? value : Object.fromEntries(next);
 }
 
@@ -120,7 +125,7 @@ function holdsKey(path: string, text: string): "a key" | "generated" | null {
   if (/\.json$/i.test(path)) {
     try {
       const whole: unknown = JSON.parse(text);
-      value = OURS.test(path) ? withoutHashes(whole) : whole;
+      value = OURS.test(path) ? withoutHashes(whole, RECORD.test(path)) : whole;
       if (value !== whole) read = JSON.stringify(value);
     } catch {
       // Not JSON after all: read as text.

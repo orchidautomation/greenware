@@ -172,7 +172,9 @@ describe("a list under an operator Clay's help doesn't give one", () => {
     const all = matchFilter("people", group()).length;
     for (const operator of ["NotEqual", "NotContain"]) {
       const listed = group(own(operator, [first, second]));
-      expect(matchFilter("people", listed)).toHaveLength(all); // nobody is left out, which is why it is refused
+      // Nobody is left out, which is why it is refused. Under NotEqual simulated Clay refuses it too, and says how to write it.
+      if (operator === "NotEqual") expect(() => matchFilter("people", listed)).toThrow("use one condition per value");
+      else expect(matchFilter("people", listed)).toHaveLength(all);
       const [error] = errorsOf(listed);
       const shown = JSON.parse(`[${/other conditions: (.*)$/.exec(error!)![1]}]`) as unknown[];
       expect(matchFilter("people", group(...shown))).toHaveLength(all - 2);

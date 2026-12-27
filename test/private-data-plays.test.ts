@@ -225,6 +225,14 @@ test("every shape with every name through gw clay-read and a whole play to Gate 
   expect(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8")).toMatch(/"inputs\.api_key\.value":\s*"[0-9a-f]{64}"/);
   Bun.spawnSync(["git", "add", "-A"], { cwd: t.f.root });
   expect(ignoreLinesCheck(t.f)?.detail ?? "").not.toContain("key");
+  // A play's own record is still read: only the hashes gw put under its names are passed over.
+  const approval = `plays/acme/p-01/approvals/A.json`;
+  const was = readFileSync(join(t.f.root, approval), "utf8");
+  for (const more of [{ shown: { "plan.md": KEY } }, { zone: "9f".repeat(32) }]) {
+    write(approval, JSON.stringify({ ...JSON.parse(was), ...more }));
+    expect(ignoreLinesCheck(t.f)!.detail).toContain(`check whether it's a key: ${approval}`);
+  }
+  write(approval, was);
   // One that is there is found: by its name it is a key; for its looks alone it is only to be checked.
   write("plays/acme/p-01/notes.md", `Zone ${KEY}\n`);
   write("clients/acme/crm.json", JSON.stringify({ "Apollo Key": PLAIN }));

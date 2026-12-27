@@ -137,10 +137,12 @@ describe("a recipe whose cut lists opt-outs", () => {
     const approve = () => decideGate(t.f, two, { gate: "A", decision: "approved" });
     expect(approve).toThrow(new RegExp(`saved filter differs from the reviewed AST[\\s\\S]*${NEVER.replace(".", "\\.")}`));
     // On a clone without .greenware/filters the cut can't be reviewed, and nothing reads the count as the filter.
+    // The change to the saved audience is agreed to here, as the gate asks, so the refusal is about the recipe.
+    const agreed = () => approveShown(t.f, two, { updateAudiences: [recipe.audienceId] });
     rmSync(filters, { recursive: true });
-    expect(approve).toThrow(/saved filter of audseg_\w+ changed since acme\/p-01 recorded it/);
+    expect(agreed).toThrow(/saved filter of audseg_\w+ changed since acme\/p-01 recorded it/);
     rmSync(join(clientDir(t.f, "acme"), "workspace.json"));
-    expect(approve).toThrow(/can't review recipe .* isn't on this machine/);
+    expect(agreed).toThrow(/can't review recipe .* isn't on this machine/);
     expect(isGateApproved(t.f, two, "A")).toBe(false);
   });
 });
