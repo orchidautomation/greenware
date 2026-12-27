@@ -7,7 +7,7 @@ import { confirmedLines, confirmedOpening } from "../core/confirmed.ts";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
-import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
+import { otherClientsPinning, sharedWorkspaceMessage, withOtherClients } from "../core/workspace-owner.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, lostClients, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCounts, utc } from "../core/cuts.ts";
 import { type ApprovalComment, decideGate, gateACommand, isGateApproved, pendingRulings, tryReview } from "../core/gates.ts";
@@ -20,7 +20,8 @@ import { gateReviewLines, laterLines, repsChangedLines } from "../core/review.ts
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
-import { holderName, inspectRun, knownPid } from "../core/lease.ts";
+import { holderName, inspectRun, knownPid, looksSilent } from "../core/lease.ts";
+import type { SilentRun } from "../core/silent.ts";
 import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
 import { boundTo, nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
@@ -37,7 +38,7 @@ import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, a
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
 import { hideSecrets, refuseSecrets, refuseSplitSecret, shownBack, type Vouched, withoutTypedSecrets } from "../core/secrets.ts";
-import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
+import { herdrCommand, openPlay, REPORT_IN_MS, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { diskProblem } from "../core/disk.ts";
@@ -250,20 +251,22 @@ Decide
       shows which were accepted, which were sent to Build, and which a later
       passing run confirmed fixed
   gw reopen <client>/<play> --gate A|B --comment '...'
-        [--approve [--as-is]] [--expect <print>] [--not-a-secret]
-        [--no-run | --detach] [--json]
+        [--approve [--as-is]] [--expect <print>] [--looked <code>]
+        [--not-a-secret] [--no-run | --detach] [--json]
       void a passed gate from a blocked, manual or stopped play
       Back to the revision stage with your rulings as feedback. --approve
       (workflow A): your ruling approves an in-scope replan only, never a
-      validation retry; --as-is as for gw reject
+      validation retry; --as-is as for gw reject. --looked as for gw retry
   gw retry <client>/<play> [--from <stage>] [--fresh-budget] [--clear-rows]
-        [--detach] [--json]
+        [--looked <code>] [--detach] [--json]
       re-run a blocked or manual play, or resume one
       (--from build after Gate A); resumes a stopped one where it was, or
       recovers an interrupted run. A plain retry keeps the build loop count;
       --from <stage> or --fresh-budget starts a fresh maxBuildLoops budget. A
       stop that waits for your ruling (gw accept) takes only --from.
-      --clear-rows drops the test rows a Gate B rejection required
+      --clear-rows drops the test rows a Gate B rejection required.
+      --looked says you looked in Clay for what the play's message names, where
+      nothing can be recorded: the code is in that message
   gw todo done <client>/<play> <key> [--value '<value>'] [--not-a-secret]
         [--json]
       record a to-do of yours as done
@@ -405,11 +408,15 @@ Clients
       active", or "005... = left, Riley Novak takes over". Words that don't
       say all of that are shown back as gw reads them, and nothing is saved
   gw client resolve-call <id> <call-id> happened|did-not-happen
-        [--note '...'] [--not-a-secret] [--json]
+        [--note '...'] [--use <id>] [--not-a-secret] [--json]
       record what a Clay call that never answered did
       once you have checked Clay (gw show and gw doctor print the call id and
-      this command); appended to the ledger once, and the call is no longer
-      reported as interrupted. A person runs it, never an agent
+      this command); appended to the ledger, and the call is no longer
+      reported as interrupted. A call that happened is never sent again by
+      itself: for a workflow or an audience, gw prints the one Build will use.
+      Another answer is taken while Clay shows none, several, or one that Build
+      hasn't worked on yet; --use names the right one by its id. A person runs
+      it, never an agent
   gw client precedent <id> [--forget <key>... [--branch]] [--json]
       what earlier plays established for the client
       (answers.md): verified requirements and answers marked --standing,
@@ -689,7 +696,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const damage = playDamage(f, loadPlay(f, ref));
   if (damage) throw new FactoryError(`${refString(ref)} is damaged: ${damage.problem}. next: gw doctor`);
   followReps(f, ref);
-  const play = loadPlay(f, ref);
+  const saved = loadPlay(f, ref);
+  const play = saved.statusMessage ? { ...saved, statusMessage: withOtherClients(f, ref.client, saved.statusMessage) } : saved;
   takeOffNeeded(f, play);
   if (io.json) {
     const assumed = assumedAnswers(loadQuestions(f, play));
@@ -868,6 +876,16 @@ function unreferencedBuildEvidence(f: Factory, ref: PlayRef): string[] {
 }
 
 const playState = (p: PlayState) => ({ stage: p.stage, status: p.status });
+
+/** Said on stderr before a wait that a person or a script would otherwise wonder about. */
+const sayWatching = (x: SilentRun[], ms: number): void =>
+  console.error(`Checking whether ${[...new Set(x.map((r) => holderName(r.lease)))].join(" and ")} still answer${x.length === 1 ? "s" : ""} (up to ${Math.ceil(ms / 1000)} s): ${x.map((r) => refString(r.ref)).join(", ")}`);
+
+/** For the inbox: looks at every play whose process has said nothing for too long, so the list has those that don't answer. */
+async function watchForSilent(f: Factory, client?: string): Promise<void> {
+  const { silentCandidates, watchSilent } = await import("../core/silent.ts");
+  await watchSilent(f, silentCandidates(f, client), sayWatching);
+}
 
 /** Severity for `gw run` over several plays: a failure, then a play needing a fix, then busy, then fine. */
 function worse(a: number, b: number): number {
@@ -1191,6 +1209,16 @@ async function main(argv: string[], io: Io): Promise<number> {
         const due = new Set(listPlays(f).filter((x) => statuses.includes(x.status)).map(refString));
         return damaged.filter((d) => due.has(d.ref)).map((d) => ({ command: "run", ref: d.ref, ok: false, error: { code: "refused", message: `it is damaged: ${d.problem}` } }));
       };
+      /**
+       * The plays among these whose process has them and doesn't answer: said, and exit 3, or a scheduled gw run would end
+       * well every time while the play stands still. Last, because it may take a moment to be sure.
+       */
+      const silent = async (refs: PlayRef[]) => {
+        const { silentMessage, stopCommand, watchSilent } = await import("../core/silent.ts");
+        const found = await watchSilent(f, refs, sayWatching);
+        for (const x of found) console.error(`gw: ${refString(x.ref)}: ${silentMessage(x)}`);
+        return found.map((x) => ({ ref: refString(x.ref), lease: { ...x.lease, pid: knownPid(x.lease.pid) }, message: silentMessage(x), next: stopCommand(x) }));
+      };
       const sayHeld = () => {
         if (io.json) return;
         for (const h of held) io.print(heldLine(h));
@@ -1202,17 +1230,19 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (!active.length && !held.length && !damaged.length && !io.json) io.print("No active plays.");
         const results: Record<string, unknown>[] = missed("ready", "running");
         let code = results.length ? 3 : 0;
+        const until = Date.now() + REPORT_IN_MS; // for all of them together
         for (const x of active) {
           if (p.positional[0]) releaseHold(f, x);
-          if (!playDamage(f, x)) openPlay(f, x);
+          if (!playDamage(f, x)) openPlay(f, x, until);
           const r = landing(f, { command: "run", ref: x, play: loadPlay(f, x), from: playState(x), t0: nowIso() });
           if (!io.json) for (const l of r.text) io.print(l);
           results.push(r.json);
           code = worse(code, r.code);
         }
         sayHeld();
-        if (io.json) io.emit(p.positional[0] && results[0] ? results[0] : { command: "run", results, held, ...(damaged.length ? { damaged } : {}) });
-        return code;
+        const notAnswering = p.positional[0] ? [] : await silent(active);
+        if (io.json) io.emit(p.positional[0] && results[0] ? results[0] : { command: "run", results, held, ...(notAnswering.length ? { notAnswering } : {}), ...(damaged.length ? { damaged } : {}) });
+        return notAnswering.length ? worse(code, 3) : code;
       }
       if (p.positional[0]) {
         const ref = refArg(p.positional[0], f);
@@ -1229,16 +1259,21 @@ async function main(argv: string[], io: Io): Promise<number> {
       const plays = listPlays(f).filter(sound);
       const ready = plays.filter((x) => goesOnByItself(f, x) || (!pendingWait(x) && goesOnInTime(f, x)));
       /** The plays another gw has in hand: said, and no failure, so a scheduled gw run beside others ends well. Not in `results`, which is what this run did. */
-      const alreadyRunning: { ref: string; lease: Omit<PlayBusyError["lease"], "pid"> & { pid: number | null } }[] = [];
-      const leave = (x: PlayRef, lease: PlayBusyError["lease"]) => {
-        if (!io.json) io.print(`${refString(x)} is already being run by ${holderName(lease)}, so this gw run leaves it alone.`);
-        alreadyRunning.push({ ref: refString(x), lease: { ...lease, pid: knownPid(lease.pid) } });
+      const inHand: { ref: PlayRef; lease: PlayBusyError["lease"]; said: boolean }[] = [];
+      const sayLeft = (x: (typeof inHand)[number]) => {
+        if (!io.json && !x.said) io.print(`${refString(x.ref)} is already being run by ${holderName(x.lease)}, so this gw run leaves it alone.`);
+        x.said = true;
+      };
+      const leave = (ref: PlayRef, lease: PlayBusyError["lease"]) => {
+        const x = { ref, lease, said: false };
+        inHand.push(x);
+        if (!looksSilent(lease)) sayLeft(x); // else once it is known whether that process still answers
       };
       for (const x of plays.filter((p) => p.status === "running" && !ready.includes(p) && !isHeld(p))) {
         const run = inspectRun(f, x);
         if (run.state === "live" && run.lease) leave(x, run.lease);
       }
-      if (!ready.length && !alreadyRunning.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
+      if (!ready.length && !inHand.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
       // Every ready play runs, whatever the others do; the exit code is the worst of them.
       const results: Record<string, unknown>[] = missed("ready");
       let code = results.length ? 3 : 0;
@@ -1278,8 +1313,12 @@ async function main(argv: string[], io: Io): Promise<number> {
         }
       }
       sayHeld();
-      if (io.json) io.emit({ command: "run", results, held, ...(alreadyRunning.length ? { alreadyRunning } : {}), ...(damaged.length ? { damaged } : {}) });
-      return code;
+      const notAnswering = await silent(inHand.map((x) => x.ref));
+      const others = inHand.filter((x) => !notAnswering.some((n) => n.ref === refString(x.ref)));
+      others.forEach(sayLeft);
+      const alreadyRunning = others.map(({ ref, lease }) => ({ ref: refString(ref), lease: { ...lease, pid: knownPid(lease.pid) } }));
+      if (io.json) io.emit({ command: "run", results, held, ...(alreadyRunning.length ? { alreadyRunning } : {}), ...(notAnswering.length ? { notAnswering } : {}), ...(damaged.length ? { damaged } : {}) });
+      return notAnswering.length ? worse(code, 3) : code;
     }
     case "wait": {
       const ref = existingPlay(f, need(p.positional[0], "play"));
@@ -1321,6 +1360,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (p.bool("all") || p.bool("line")) throw new UsageError("--notify sends notices and lists nothing, so it goes without --all and --line");
         const { notifyWaiting } = await import("../core/notices.ts");
         const { failedLine, notifyLines } = await import("./notify-view.ts");
+        await watchForSilent(f, client);
         const report = await notifyWaiting(f, { client });
         if (io.json) io.emit({ command: "inbox notify", ok: !report.failed.length, ...report });
         else for (const l of notifyLines(f, report)) io.print(l);
@@ -1330,6 +1370,8 @@ async function main(argv: string[], io: Io): Promise<number> {
         }
         return report.failed.length ? 1 : 0;
       }
+      // Not for the one line Herdr's tab bar asks for all the time: that goes by what was found before.
+      if (!p.bool("line")) await watchForSilent(f, client);
       const items = listInbox(f, { client, includeHidden: p.bool("all") });
       if (p.bool("line")) {
         const line = inboxLine(items.filter((x) => !x.ack));
@@ -1847,7 +1889,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const comment = need(p.str("comment"), '--comment "<rulings>"');
       let answers: AnswerRuling[] | undefined;
       try {
-        reopenGate(f, ref, { gate, comment, vouched: vouched(ref), readFrom: readFrom(p.str("expect"), gate), approve: p.bool("approve"), asIs: p.bool("as-is"), answered: (a) => void (answers = a) });
+        reopenGate(f, ref, { gate, comment, vouched: vouched(ref), readFrom: readFrom(p.str("expect"), gate), approve: p.bool("approve"), asIs: p.bool("as-is"), looked: p.str("looked"), answered: (a) => void (answers = a) });
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
@@ -1863,9 +1905,12 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       // A run stopped by a signal leaves the play ready with an interrupted attempt: retry just runs it on. So does a
       // play an older gw left "Interrupted" after a crash between stages, whose last attempt had succeeded (ORCHID-567).
-      const interrupted = before.status === "ready" && (pendingWait(before) !== undefined || before.attempts.at(-1)?.outcome === "interrupted" || /^Interrupted: /.test(before.statusMessage ?? ""));
+      // Nor does one whose window in Herdr hasn't started it need resetting: a second retry starts it (ORCHID-781). Elsewhere
+      // a ready play is waiting its turn (gw idea --no-run), which gw run gives it.
+      const interrupted = pendingWait(before) !== undefined || before.attempts.at(-1)?.outcome === "interrupted" || /^Interrupted: /.test(before.statusMessage ?? "");
+      const waits = before.status === "ready" && (interrupted || (usingHerdr(f) && inspectRun(f, before).state === "idle"));
       try {
-        if (!interrupted || from || p.bool("clear-rows") || p.bool("fresh-budget")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget") });
+        if (!waits || from || p.bool("clear-rows") || p.bool("fresh-budget") || p.str("looked")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget"), looked: p.str("looked") });
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
@@ -2675,20 +2720,23 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     // A person's answer to a Clay call that never answered (ORCHID-450). Stage agents can't reach `gw client` (their Bash is
     // `gw clay *`); this refuses them anyway.
     if (process.env.GW_STAGE || process.env.GW_STAGE_PROOF) throw new UsageError("gw client resolve-call is for a person who has checked Clay; run it from a shell without GW_STAGE or GW_STAGE_PROOF");
-    const { readLedger, RESOLUTION_NOTE_CAP, resolveInterruptedCall } = await import("../core/ledger.ts");
+    const { readLedger, RESOLUTION_NOTE_CAP } = await import("../core/ledger.ts");
     const { userInfo } = await import("node:os");
     const callId = need(p.positional[1], "<call-id>");
     const outcome = need(p.positional[2], "happened or did-not-happen");
     if (outcome !== "happened" && outcome !== "did-not-happen") throw new UsageError(`gw client resolve-call needs happened or did-not-happen, not "${outcome}"`);
     const noteText = p.str("note")?.trim();
     if (noteText !== undefined && (noteText.length > RESOLUTION_NOTE_CAP || /[\r\n]/.test(noteText))) throw new UsageError(`--note is one line of at most ${RESOLUTION_NOTE_CAP} characters`);
-    const r = resolveInterruptedCall(f, cid, callId, outcome, { by: userInfo().username, note: noteText, vouched: vouchedWords(p, argv.slice(2), { subject: cid, others: [outcome, ...[...readLedger(f, cid).interrupted, ...readLedger(f, cid).calls].flatMap((c) => c.callId ?? [])] }) });
+    const { recordAnswer } = await import("../core/said-done.ts");
+    const { call: r, second, uses, tells } = recordAnswer(f, cid, callId, outcome, { by: userInfo().username, note: noteText, use: p.str("use")?.trim() || undefined, vouched: vouchedWords(p, argv.slice(2), { subject: cid, others: [outcome, ...[...readLedger(f, cid).interrupted, ...readLedger(f, cid).calls].flatMap((c) => c.callId ?? [])] }) });
     const call = { ts: r.ts, play: r.play, stage: r.stage, args: r.args, class: r.class };
     if (io.json) {
-      io.emit({ command: "client resolve-call", client: cid, callId, resolution: r.resolution, call });
+      io.emit({ command: "client resolve-call", client: cid, callId, resolution: r.resolution, call, ...(uses ? { uses } : {}), ...(tells ? { tells } : {}) });
       return 0;
     }
     console.log(`${green("✓")} ${cid}: recorded call ${callId} (${r.ts} ${r.play ?? "(no play)"} ${r.stage}: clay ${r.args.join(" ")}) as ${outcome} (${r.resolution.by}, ${r.resolution.ts.slice(0, 10)}).`);
+    if (second) note(`The answer before it, by ${second.by} on ${second.on}, was "happened"; ${second.words}. It stays in the ledger, and this one counts.`);
+    if (tells) note(tells);
     note("gw show and gw doctor no longer list it. The answer is a new line in the client's ledger; the call's own line is unchanged.");
     return 0;
   }

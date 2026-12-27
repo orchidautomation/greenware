@@ -10,7 +10,7 @@ import { saysNoPastResults } from "../core/no-data.ts";
 import { followReps } from "../core/reps-question.ts";
 import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, pendingRulings, ReadingConfirmed, type HeldWords, holdRulings, holdWords, joinWords, openDecisions, tryReview, WordsRefused } from "../core/gates.ts";
 import { classifyReply, isBareAcknowledgement, linesOf, oneLine, rejectNumberedBlank, rejectPlaceholder, WHAT_IS_WRONG, WordsError } from "../core/reasons.ts";
-import { approvalSteps, takeStep } from "../core/approval-steps.ts";
+import { approvalSteps, stepLines, takeStep } from "../core/approval-steps.ts";
 import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
 import { clayTarget, gateReviewFiles, gateInShort, gateReviewLines, plainText } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
@@ -26,7 +26,7 @@ import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
 import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, markShown, openQuestions, questionPrint, questionsPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
-import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
+import { bold, columns, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
 import { type ReadLine, rowsOf as rowsAsRead, type Screen, showToEnd, terminalSize } from "../cli/read-to-end.ts";
 import { inboxFooter, inboxItemLines } from "../cli/inbox-view.ts";
 import { listInbox } from "../core/inbox.ts";
@@ -172,32 +172,41 @@ const header = (title: string, idea: string) => {
 };
 
 export interface Asker {
-  /** Ask one question; resolves to the typed line, or null at end of input. See AskOptions in src/cli/tty.ts. */
-  question(prompt: string, opts?: { text?: string; redraw?: () => string }): Promise<string | null>;
+  /** Ask one question; resolves to the typed line, or null at end of input. `fresh`: what was typed before it was asked answers nothing. See AskOptions in src/cli/tty.ts. */
+  question(prompt: string, opts?: { text?: string; redraw?: () => string; fresh?: boolean; lines?: boolean }): Promise<string | null>;
   close(): void;
 }
 
 /**
  * At a terminal, the reader `gw start` uses: a paste is one answer, all of it, and none of it answers the next question;
- * Esc closes the question with no answer. Otherwise one line iterator for the whole popup. Calling readline's question() per prompt drops lines that
- * are already buffered (piped input, phone relays), so every answer is pulled from a single iterator.
+ * Esc closes the question with no answer. Otherwise one reader for the whole popup. Calling readline's question() per prompt
+ * drops lines that are already buffered (piped input, phone relays), so every answer is taken from one list of the lines that came in.
  */
+/** What was typed before a question may still be on its way here. */
+const TYPED_AHEAD_MS = 60;
+
 export function rl(input: NodeJS.ReadableStream = process.stdin, output: NodeJS.WritableStream = process.stdout): Asker {
   if (input === process.stdin && process.stdin.isTTY) {
     const tty = ttyAsker();
     return { question: (prompt, opts) => tty.question(prompt, { ...opts, lines: true, esc: true }), close: () => tty.close() };
   }
   const iface = createInterface({ input, terminal: false });
-  const it = iface[Symbol.asyncIterator]();
+  const typed: string[] = [];
+  let ended = false;
+  let wake = () => {};
+  iface.on("line", (l) => (typed.push(l), wake()));
+  iface.on("close", () => ((ended = true), wake()));
   return {
-    async question(prompt: string) {
-      output.write(prompt);
-      const next = await it.next();
-      if (next.done) {
-        output.write("\n");
-        return null;
+    async question(prompt, { fresh = false } = {}) {
+      if (fresh) {
+        await Bun.sleep(TYPED_AHEAD_MS);
+        typed.length = 0;
       }
-      return next.value;
+      output.write(prompt);
+      while (!typed.length && !ended) await new Promise<void>((r) => (wake = r));
+      if (typed.length) return typed.shift()!;
+      output.write("\n");
+      return null;
     },
     close: () => iface.close(),
   };
@@ -624,13 +633,44 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       };
       /** One thing the approval needs them to take on. Null, with the gate left open, unless they typed it. */
       const askStep = async (step: ApprovalStep): Promise<ReturnType<ApprovalStep["gives"]> | null> => {
-        // Each is recorded as seen, so each is on screen first.
-        if (!(await readAll(step.lines.map((l) => ({ text: plainText(l), indent: 2 }))))) {
-          leave(early === undefined ? `${tooSmall()} ` : "");
-          return null;
+        // All of it goes past the person, a screen at a time, before anything can be typed for it: what was typed ahead
+        // answers nothing, and in a window whose size changed it starts from the top.
+        const last = " (blank = wait) › ";
+        const room = () => {
+          if (!opts.size) return { width: process.stdout.columns || termWidth(), height: process.stdout.rows || 40 };
+          const { columns: width, rows } = opts.size();
+          return { width, height: rows ?? Infinity };
+        };
+        let reply: string | null = "";
+        let asked = "";
+        for (let at = 0; ; ) {
+          const { width, height } = room();
+          // What to type is part of the text when it is long (a list of checks), so the prompt under a page stays short.
+          const long = columns(step.ask + last) > 2 * width;
+          const rows = [...stepLines(step), ...(long ? [step.ask] : [])].flatMap((l) => wrapReflow(l, width, 2));
+          const ask = long ? `${step.word ? `Type ${step.word}` : "Your reason"}${last}` : step.ask + last;
+          const goOn = (more: number) => `enter for the rest (${more} more line${more === 1 ? "" : "s"}) · s to stop › `;
+          const under = Math.max(...[ask, goOn(rows.length)].map((x) => Math.ceil((columns(x) + 1) / width)));
+          // A page, the prompt under it, and the line that says a word came too early.
+          const page = height - under - 1;
+          if (page < 1) return leave("This window is too small to show what the approval needs: make it larger. "), null;
+          for (const l of rows.slice(at, at + page)) console.log(l);
+          const more = Math.max(0, rows.length - at - page);
+          reply = await r.question(more ? goOn(more) : ask, { fresh: true });
+          const now = room();
+          if (reply === null || (more && isSkip(reply))) return leave(), null;
+          if (now.width !== width || now.height !== height) {
+            say(`${reply.trim() ? "Not taken yet: the" : "The"} window changed size, so here it is again from the top.`);
+            at = 0;
+            continue;
+          }
+          asked = ask;
+          if (!more) break;
+          if (reply.trim()) say("Not taken yet: read to the end first.");
+          at += page;
         }
-        const prompt = `${step.ask} (blank = wait) › `;
-        const typed = step.word === null ? ((await reason(prompt)) ?? "") : ((await r.question(prompt)) ?? "").trim();
+        // A reason goes on record, so it is read as every other words are.
+        const typed = step.word === null ? ((await taken(asked, reply.trim())) ?? "") : reply.trim();
         const took = typed ? takeStep(step, typed) : null;
         if (took && "gives" in took) return took.gives;
         if (took) refused = true;
