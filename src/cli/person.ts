@@ -1,6 +1,8 @@
 import { FactoryError } from "../core/factory.ts";
+import { type ApprovalFlags, ReasonShown } from "../core/gates.ts";
 import { PersonNeeded } from "../core/live-lists.ts";
 import type { Asker } from "../herdr/interactive.ts";
+import { refusalPrinted } from "../core/printed.ts";
 import { visible } from "../core/reasons.ts";
 import { termWidth, wrap, yellow } from "./format.ts";
 import { ttyAsker } from "./tty.ts";
@@ -42,4 +44,31 @@ export async function asPerson<T>(run: (agreed?: string) => T, at: Terminal = he
     if (e instanceof PersonNeeded) throw new FactoryError("What this would start changed in Clay while you were deciding, so no action was performed. Run it again to see what is different.");
     throw e;
   }
+}
+
+/**
+ * Runs an approval that may hold a reason in the person's own words (ReasonShown). At a terminal gw shows what it accepts
+ * and the reason, word for word, and one plain yes approves exactly what the printed command would; Enter is a no. Without
+ * a terminal the refusal stands, with that command. Null: a no.
+ */
+export async function withReason<T>(run: (yes: ApprovalFlags) => Promise<T | null>, at: Terminal = here()): Promise<T | null> {
+  let back: ReasonShown;
+  try {
+    return await run({});
+  } catch (e) {
+    if (!(e instanceof ReasonShown) || !e.yes || !at.tty) throw e;
+    back = e;
+  }
+  for (const l of back.shown.split("\n")) for (const x of wrap(visible(l), termWidth())) at.print(yellow(x));
+  refusalPrinted(back);
+  const asker = at.ask();
+  let yes: boolean;
+  try {
+    yes = yesOr(await asker.question("Approve with that on record? [y/N] › "), false);
+  } finally {
+    asker.close();
+  }
+  if (yes) return run(back.yes!);
+  at.print("Nothing was approved.");
+  return null;
 }

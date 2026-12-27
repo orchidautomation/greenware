@@ -6,13 +6,13 @@ import { clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { previewCuts } from "../src/core/cuts.ts";
 import { audienceChangesPath, previewAudienceChanges } from "../src/core/gate-asks.ts";
-import { approvalPath, decideGate, loadApproval } from "../src/core/gates.ts";
+import { approvalPath, loadApproval } from "../src/core/gates.ts";
 import { loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { deadRuns } from "../src/core/resume.ts";
 import { goesOn, goesOnUnasked } from "../src/core/pick-up.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { advance } from "../src/core/engine.ts";
-import { approveShown, cutShort, factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, approveShown, cutShort, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;

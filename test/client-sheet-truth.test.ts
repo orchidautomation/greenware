@@ -12,14 +12,13 @@ import { approveSheet, buildSheet, clientFactsMarkdown, collectSheet, previewShe
 import { clientParts } from "../src/core/client-parts.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { loadPlay } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { decideField, loadFieldMap } from "../src/core/fields.ts";
 import { loadMeanings, meaningsSnapshot } from "../src/core/field-meanings.ts";
 import { acceptProposedStandards, loadStandards, setStandard } from "../src/core/standards.ts";
-import { factoryAtGateA, fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { decideConfirmed as decideGate, factoryAtGateA, fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;
@@ -322,7 +321,7 @@ describe("known needs every record to agree", () => {
     const won = fact("fields.closed_won")!;
     expect(won.says).toBe('Closed-won means the deal field "Stage" is "Closed Won".');
     expect(won.settled).toBeUndefined();
-    expect(won.evidence).toContain('"Is Won" is on for 1 of 30 "Negotiation" deals (blank for 29)');
+    expect(won.evidence).toContain('"Is Won" is on for 1 of 30 "Negotiation" deals (no, or not filled in, for 29)');
   });
 
   test("a name that says it isn't won, or whose competitor won, is not taken for won", async () => {

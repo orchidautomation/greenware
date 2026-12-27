@@ -190,13 +190,13 @@ describe("approving", () => {
     expect(sheetLines(t.f, sheet, 80, true).join(" ").replace(/\s+/g, " ")).toContain(`${long} icp.rule; 12 of 40`);
   });
 
-  test("a question shows its options and no more; the breakdown behind it is counted and in --all, but never a gap", () => {
+  test("a question shows its options and no more; the known lines behind it are counted and in --all, but never a guess or a gap", () => {
     const ask = { question: "Acme wins most outside its stated profile. Is that on purpose?", options: ["Focus: 60% of wins", "Widen: 90% of wins", "Keep: 40% of wins"], recommended: "Widen: 90% of wins" };
     const detail = { detail: true };
-    const parts = [part("icp", "Who the client sells to", [fact("rule", "The profile", { ask, evidence: "Counted: 91 won and 340 lost companies." }), fact("size", "Size: 50 to 1,000", detail), fact("country", "Country: US", detail), fact("deal_type", "Renewals may be in these counts", { ...detail, state: "gap" })])];
+    const parts = [part("icp", "Who the client sells to", [fact("rule", "The profile", { ask, evidence: "Counted: 91 won and 340 lost companies." }), fact("size", "Size: 50 to 1,000", { ...detail, settled: true }), fact("country", "Country: US", { ...detail, settled: true }), fact("industry", "Industry: any", detail), fact("deal_type", "Renewals may be in these counts", { ...detail, state: "gap" })])];
     const sheet = buildSheet(t.f, "acme", parts);
     const page = sheetLines(t.f, sheet, 80).join("\n");
-    for (const shown of [ask.question, "2. Widen: 90% of wins (recommended)", "3. Keep", "Renewals may be in these counts", "and 2 more lines, 2 guesses among them", '--correct "icp.rule=<number>"']) expect(page).toContain(shown);
+    for (const shown of [ask.question, "2. Widen: 90% of wins (recommended)", "3. Keep", "Renewals may be in these counts", "Industry: any", "icp.industry; 12 of 40", "and 2 more lines, all known, which approving covers too:", '--correct "icp.rule=<number>"']) expect(page).toContain(shown);
     for (const behind of ["Size: 50", "Country: US", "91 won"]) expect(page).not.toContain(behind);
     const all = sheetLines(t.f, sheet, 80, true).join("\n");
     for (const shown of ["Size: 50", "Country: US", "91 won"]) expect(all).toContain(shown);
@@ -356,7 +356,7 @@ describe("gw client sheet, approve and refresh", () => {
     writeFileSync(log, readFileSync(log, "utf8").replace(/,"against":\[[^\]]*\]/g, ""));
     const grown = gw("client", "refresh", "acme").out;
     expect(grown).not.toContain("Nothing changed");
-    expect(grown).toContain("  fields.customer_value\n    was: nothing\n    now: off for 2 of 2 companies with a closed-won deal\n");
+    expect(grown).toContain("  fields.customer_value\n    was: nothing\n    now: no, or not filled in, for 2 of 2 companies with a closed-won\n           deal\n");
     expect(grown).toMatch(/next: gw client approve acme --expect \w+\n/);
 
     const json = JSON.parse(gw("client", "sheet", "acme", "--json").out);

@@ -5,6 +5,7 @@
  */
 import type { Factory } from "../core/factory.ts";
 import { FactoryError } from "../core/factory.ts";
+import { resultsLine } from "../core/gate-b-ways.ts";
 import { playDamage } from "../core/inbox.ts";
 import type { RunInspection } from "../core/lease.ts";
 import { type Next, nextStep, showFirst } from "../core/next.ts";
@@ -154,7 +155,8 @@ export function landedText(play: PlayState, n: Next, opts: { detached?: { pid: n
   }
   // A finished play's reason names the file to read, so it is never cut.
   const where = play.status === "done" && !n.command ? wrapReflow(`${refString(play)} is ${statusPhrase(play)}: ${n.reason.replace(/^done; /, "")}`, width).map(green) : [whereLine(play, n, width)];
-  return [...where, ...detailLines(play, width), nextFor(play, n, width)];
+  const results = play.status === "done" ? (n.results ?? []).map((c) => resultsLine(c, true)) : [];
+  return [...where, ...detailLines(play, width), ...results, nextFor(play, n, width)];
 }
 
 /** A step's command with how the refused one was to go on (`--no-run`), where it takes that: pasted, it holds back the same. */

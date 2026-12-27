@@ -255,7 +255,7 @@ function acceptRules(f: Factory, clientId: string, corrections: Record<string, s
         if (typed === undefined) continue;
         const said = answeredSize(typed, fact.ask.options, inClay, withoutGuessMark(next.rule));
         if (!said) throw new FactoryError(`rules.${key}: "${shownBack(typed)}" doesn't answer this. ${fact.ask.question} ${sizeTakes(inClay)}`);
-        if ("alone" in said) throw new FactoryError(`rules.${key}: "${shownBack(typed)}" says only a size, and this rule says who the client sells to. Answer 1 or 2, or write all of it, for example: ${shown(said.alone)}`);
+        if ("alone" in said) throw new FactoryError(`rules.${key}: "${shownBack(typed)}" says only a size, and this rule says who the client sells to. ${fact.ask.question} Answer 1 or 2, or write all of it, for example: ${shown(said.alone)}`);
         // The client's own text may hold a stand-in: its address was left out when it was read. A person's may not.
         if (said.rule === typed.trim()) refuseStandIn(key, said.rule);
         setStandard(f, clientId, { key, rule: said.rule, implementation: said.clays ? "" : withoutGuessMark(next.implementation), uses: said.clays ? [] : uses.get(key) ?? [], by, vouched: { notASecret: true } });

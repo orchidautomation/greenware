@@ -11,7 +11,7 @@ import { statusCell } from "../src/cli/views.ts";
 import { checkCachePath } from "../src/core/check.ts";
 import { advance, stopPlay } from "../src/core/engine.ts";
 import { addClient } from "../src/core/factory.ts";
-import { decideGate, reviewGate } from "../src/core/gates.ts";
+import { reviewGate } from "../src/core/gates.ts";
 import { acquireLease } from "../src/core/lease.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -23,7 +23,7 @@ import { DETAIL_TABS, detailLines, inboxItems, initialSelection, loadBoard, runn
 import { clientLines, nowLines } from "../src/tui/now.ts";
 import { localClock, localDay, zoneName } from "../src/tui/time.ts";
 import { hostName } from "../src/core/lease.ts";
-import { decideShown, metered, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, metered, type TempFactory, tempFactory } from "./helpers.ts";
 import { until } from "./run-helpers.ts";
 
 setDefaultTimeout(60_000);

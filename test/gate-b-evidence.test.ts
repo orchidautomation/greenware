@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { confirmedLines } from "../src/core/confirmed.ts";
 import { unverifiedCoverage } from "../src/core/coverage.ts";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
-import { decideGate, gateBCoverage, gateHash, isGateApproved, loadApproval } from "../src/core/gates.ts";
+import { gateBCoverage, gateHash, isGateApproved, loadApproval } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { currentRulings } from "../src/core/rulings.ts";
@@ -14,7 +14,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -76,7 +76,7 @@ describe("Gate B counts every verdict that isn't a pass (GREE-14 #3)", () => {
     expect(play.stage).toBe("gate_b");
     expect(gateBCoverage(t.f, ref)).toMatchObject({ failedIds: all, unverifiedIds: [], requiresAcceptance: false, requiresFailedAcceptance: true });
     expect(play.statusMessage).toContain("4 failed (accepted): A1, A2, A3, A4");
-    expect(play.statusMessage).toContain('--accept-failed "<reason>" and --ack-no-standards (no client standards apply) required');
+    expect(play.statusMessage).toContain('--accept-failed "Accepted although failed: A1, A2, A3, A4" and --ack-no-standards (no client standards apply) required');
     expect(gateBReport(t.f, play).coverage?.failedIds).toEqual(all);
 
     expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", by: "pat", ackNoStandards: true })).toThrow("--accept-failed");
@@ -107,7 +107,7 @@ describe("a holdout waived at Gate A can't publish on a bare approve (GREE-13 #1
     expect(loadApproval(t.f, ref, "A")?.waiveGold).toBeUndefined();
     expect(gateBCoverage(t.f, ref)).toMatchObject({ unverifiedIds: ["A2"], exceedsShare: false, waivedHoldoutIds: [], unverifiedHoldoutIds: ["A2"], requiresAcceptance: true });
     expect(play.statusMessage).toContain("holdout A2 did not pass");
-    expect(play.statusMessage).toContain('--accept-unverified "<reason>" and --ack-no-standards (no client standards apply) required');
+    expect(play.statusMessage).toContain('--accept-unverified "Accepted without confirmation on real records: A2" and --ack-no-standards (no client standards apply) required');
     const review = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
     expect(review).toContain("A2 is a holdout that did not pass");
     expect(review).toContain("insufficient matching gold/closed_won.csv rows");
@@ -242,7 +242,7 @@ describe("function and routine plays take the same evidence rules (D8)", () => {
     const play = await advanceToB();
     expect(play.stage).toBe("gate_b");
     expect(gateBCoverage(t.f, ref)).toMatchObject({ unverifiedIds: ["A3"], requiresAcceptance: true });
-    expect(play.statusMessage).toContain('--accept-unverified "<reason>" required');
+    expect(play.statusMessage).toContain('--accept-unverified "Accepted without confirmation on real records: A3" required');
     expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved" })).toThrow("1/3");
     decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No holdout rows exist" });
     expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("No holdout rows exist");

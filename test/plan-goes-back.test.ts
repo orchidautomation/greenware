@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { gateAList } from "../src/core/gate-asks.ts";
-import { decideGate, keptTables, keptWaiver, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { keptTables, keptWaiver, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { playItems } from "../src/core/inbox.ts";
 import { newPlanCommand } from "../src/core/made-guard.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -19,7 +19,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { StageContext } from "../src/runner/types.ts";
 import { detailLines } from "../src/tui/model.ts";
-import { approveShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, approveShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 const play = { client: "acme", id: "old-plan" };

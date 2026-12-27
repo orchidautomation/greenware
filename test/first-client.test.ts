@@ -170,9 +170,10 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
         if (first.refused && !first.lines.length && (size || rep || rule)) expect([at, /Which company size|Who is owner|The rule in force and|Write "Riley Novak/.test(first.said.slice(first.said.indexOf("Not taken")))]).toEqual([at, true]);
       }
     }
-    expect([...suggested].sort()).toEqual([
-      `${REP}=1`, `${REP}=${RILEY}`, `${SIZE}=1`, `${SIZE}=2`, `${SIZE}=HVAC companies with 300-900 employees`, `${SIZE}=research`,
-      "rules.customer.definition=1", "rules.customer.definition=2", expect.stringMatching(/^rules\.customer\.definition=Research: /),
+    // While the prompt names a question, a bare number is its answer: what is asked back is which line the others are for.
+    expect([...suggested].map((x) => x.replace(/=Research: .*/, "=Research: …")).sort()).toEqual([
+      `${REP}=1`, `${REP}=${RILEY}`, `${SIZE}=HVAC companies with 300-900 employees`, `${SIZE}=research`,
+      "rules.customer.definition=1", "rules.customer.definition=Research: …",
     ].sort());
   });
 
@@ -239,12 +240,18 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
 
   test("once published, the last screen and gw show have the link, the first live check and a next step that isn't gw show again", () => {
     const ref = refString(listPlays(f, "northwind")[0]!);
+    // A reason in somebody's own words takes one plain yes: the command gw prints for it.
+    const approved = (gate: string, ...flags: string[]) => {
+      const args = ["approve", ref, "--gate", gate, ...flags];
+      const { err } = gw(...args);
+      return gw(...args, "--expect", / --expect (\w+)/.exec(err)![1]!, "--confirm", / --confirm (\w+)/.exec(err)![1]!);
+    };
     expect(gw("answer", ref, "--defaults").code).toBe(0);
     gw("show", ref);
-    expect(gw("approve", ref, "--gate", "A", "--waive-gold", "Twin fixture without holdouts").code).toBe(0);
+    expect(approved("A", "--waive-gold", "Twin fixture without holdouts").code).toBe(0);
     expect(liveNowLines(f, loadPlay(f, listPlays(f, "northwind")[0]!), 80)).toEqual([]); // nothing is live at Gate B
     gw("show", ref);
-    const done = gw("approve", ref, "--gate", "B", "--accept-unverified", "Twin rehearsal", "--ack-no-standards");
+    const done = approved("B", "--accept-unverified", "Twin rehearsal", "--ack-no-standards");
     const { url } = JSON.parse(readFileSync(join(playDir(f, listPlays(f, "northwind")[0]!), "published.json"), "utf8")) as { url: string };
     for (const { lines } of [done, gw("show", ref), gw("run", ref)]) {
       const at = lines.indexOf("Live in Clay:");

@@ -5,7 +5,7 @@ import { type ClayCallOptions, type ClayCallResult, clayx, clayxReads } from "..
 import {
   add, type Band, clear, type Company, extend, ICP_LIMITS, judge, type Judged, type Measure, measures, type Part, PARTS, placed, QUARTERS, shareRange, sum, suspects, type Tally, tallyOf, without, zero,
 } from "./icp-evidence.ts";
-import { type ClientPart, MADE_FROM, madeFrom, type ReadBack, type SheetFact, type SheetSection } from "./client-facts.ts";
+import { type ClientPart, MADE_FROM, madeFrom, type ReadBack, readFrom, readHere, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clientDir, type Factory, FactoryError, loadClient, normalizeDomain } from "./factory.ts";
 import { collectFieldMeanings, meaningsRead, newBusiness } from "./field-meanings.ts";
 import { isMapped, loadFieldMap } from "./fields.ts";
@@ -81,6 +81,8 @@ const RuleMeasures = byPart(MeasureSchema).extend({ all: MeasureSchema });
 
 const Reading = z.object({
   readAt: z.string(),
+  /** The Clay workspace it was read from. */
+  workspace: z.string().optional(),
   windowDays: z.number().nullable(),
   /** The company fields the rule reads, with the values the text ones hold. */
   fields: z.object({ size: FieldSchema.optional(), countries: FieldSchema.optional(), industries: FieldSchema.optional() }),
@@ -182,6 +184,12 @@ function load<S extends z.ZodType>(f: Factory, clientId: string, file: string, s
   const p = join(clientDir(f, clientId), file);
   return existsSync(p) ? parseClientJson(readFile(p), schema, clientId, file) : null;
 }
+
+/** The last reading, unless it was of another workspace than the client is pinned to now. */
+const lastReading = (f: Factory, clientId: string): Reading | null => {
+  const r = load(f, clientId, READING_FILE, Reading);
+  return r && readHere(loadClient(f, clientId), r.workspace) ? r : null;
+};
 
 /** How the standard names the filter: what every stage reads beside the rule. */
 const filterWords = (cut: CheckedCut, how: string): string => `${ICP_FILTER}${JSON.stringify(cut.filter)}\`; the same as a query: \`${cut.query}\`. ${count(cut.count, "company", "companies")} on ${day(cut.countedAt)}.${how ? ` ${ICP_HOW}${how}` : ""}`;
@@ -504,7 +512,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   if (!companyFields || !dealFields) return [`Clay's ${companyFields ? "deals" : "companies"} couldn't be read (${clayError((companyFields ? dealList : companyList)!).message}), so ${client.name}'s wins weren't counted`];
   let prior: Reading | null = null;
   try {
-    prior = load(f, id, READING_FILE, Reading);
+    prior = lastReading(f, id);
   } catch (e) {
     if (!(e instanceof ClientFileError)) throw e;
     lasting.push(`The last reading (${READING_FILE}) was damaged and is replaced.`);
@@ -828,6 +836,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   const sizes = [...inBand].map(([b, t]) => ({ label: b.hi === Infinity ? `${num(b.lo)}+` : b.lo === b.hi ? num(b.lo) : `${num(b.lo)}–${num(b.hi)}`, ...t }));
   const reading: Reading = {
     readAt: nowIso(),
+    ...readFrom(client),
     windowDays: date ? ICP_LIMITS.windowDays : null,
     fields,
     labels,
@@ -849,7 +858,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   withClientLock(f, id, () => {
     // Someone may have accepted or read while Clay answered: what they were shown stays known.
     try {
-      const now = load(f, id, READING_FILE, Reading)?.seen ?? [];
+      const now = lastReading(f, id)?.seen ?? [];
       reading.seen = [...now, ...reading.seen.filter((x) => !now.some((y) => y.hash === x.hash))];
     } catch (e) {
       if (!(e instanceof ClientFileError)) throw e;
@@ -1048,7 +1057,7 @@ const answerCommand = (clientId: string, r: Reading): string => fillIn(clientId,
 const runs = (cut: CheckedCut | { problem: string }): cut is CheckedCut => !("problem" in cut);
 
 function viewOf(f: Factory, clientId: string): View | null {
-  const read = load(f, clientId, READING_FILE, Reading);
+  const read = lastReading(f, clientId);
   if (!read) return null;
   const types = newBusiness(f, clientId);
   const stale = read.dealTypes.by !== typesKey(types);
@@ -1300,7 +1309,7 @@ export interface EvidenceTable {
 
 /** The counts behind the facts, for a person: won and lost companies by size, country and industry. */
 export function evidenceTables(f: Factory, clientId: string): EvidenceTable[] {
-  const r = load(f, clientId, READING_FILE, Reading);
+  const r = lastReading(f, clientId);
   if (!r) return [];
   return PARTS.flatMap((p) => {
     const rows = r.groups[p].filter((g) => sum(g)).map((g) => ({ ...g, rate: sum(g) < ICP_LIMITS.minCompanies ? `${pct(g.won, sum(g))} (few)` : pct(g.won, sum(g)) }));
@@ -1309,7 +1318,7 @@ export function evidenceTables(f: Factory, clientId: string): EvidenceTable[] {
 }
 
 /** What the last reading couldn't read, in plain words. */
-export const readingProblems = (f: Factory, clientId: string): string[] => load(f, clientId, READING_FILE, Reading)?.problems ?? [];
+export const readingProblems = (f: Factory, clientId: string): string[] => lastReading(f, clientId)?.problems ?? [];
 
 // Approving.
 
@@ -1518,7 +1527,7 @@ export interface Preview {
 export const needsPreview = (given: Record<string, string>): boolean => Object.entries(given).some(([k, v]) => !(k === "rule" && /^(?:focus|wider|stated)$/.test(v.trim())));
 
 /** Whether a hash says yes to a correction the person was shown. */
-export const isPreviewed = (f: Factory, clientId: string, hash: string): boolean => Boolean(load(f, clientId, READING_FILE, Reading)?.drafts.some((d) => d.hash === hash));
+export const isPreviewed = (f: Factory, clientId: string, hash: string): boolean => Boolean(lastReading(f, clientId)?.drafts.some((d) => d.hash === hash));
 
 const DRAFTS = 10;
 /** Works out what corrections would save, without saving it as the profile. The hash it returns saves exactly that. */

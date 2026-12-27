@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { runHandlers } from "../src/clay/twin-code.ts";
 import { clientReps, renderReps, repsJson } from "../src/cli/client-reps.ts";
+import { unreadSays } from "../src/core/client-facts.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { addClient, clientDir, FACTORY_GITIGNORE, loadClient, loadFactory } from "../src/core/factory.ts";
 import { changedReps, HOLD_FOR_NOW, handsTo, loadReps, proposedReps, readRep, type Rep, repOf, repsPart, saveReps, sheetKeys, unknownOwners, whoCode } from "../src/core/reps.ts";
@@ -246,7 +247,7 @@ test("a read that fails keeps what an earlier one found, and says so", async () 
 
 test("two fields that could be the owner are a person's to settle, never a guess", async () => {
   liveClay(`"audiences fields") echo '{"data":[{"id":"owner_id","name":"Owner ID"},{"id":"crm_owner_id","name":"CRM Owner ID"}]}';;`);
-  expect(await repsPart.collect(t.f, loadClient(t.f, "acme"))).toEqual(["Who owns acme's deals: more than one deal field could hold the owner's ID (owner_id, crm_owner_id)"]);
+  expect(await repsPart.collect(t.f, loadClient(t.f, "acme"))).toEqual([{ lasting: "Who owns acme's deals: more than one deal field could hold the owner's ID (owner_id, crm_owner_id)" }]);
 });
 
 /** A client whose deals hold these values, by field ID, and whose Clay users are linked to these owner IDs. */
@@ -268,7 +269,7 @@ async function read(o: { fields: Record<string, string>; won: Record<string, str
 ${users.map((u, i) => `    ${i}) echo '${q({ identities: [{ ...(u.source === "" ? {} : { source: u.source ?? "salesforce" }), externalId: u.owner }] })}';;`).join("\n")}
     *) echo '{"identities":[]}';;
   esac;;`);
-  const problems = await repsPart.collect(t.f, loadClient(t.f, "acme"));
+  const problems = (await repsPart.collect(t.f, loadClient(t.f, "acme"))).map(unreadSays);
   return { problems, record: loadReps(t.f, "acme"), facts: repsPart.section(t.f, "acme")!.facts, shown: renderReps("acme", { record: loadReps(t.f, "acme"), problems, saved: [], plays: [], settled: [] }) };
 }
 const OWN = { f_own: "Opportunity Owner ID", f_name: "Opportunity Owner Name", f_mail: "Opportunity Owner Email" };
