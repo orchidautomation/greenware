@@ -682,7 +682,8 @@ const fitsType = (type: string | undefined, v: unknown): boolean =>
  * A write to a person's or company's record: kept in the workspace, so later steps, runs, counts and filters read it.
  * A blank value changes nothing, and `write_if_empty` keeps what is there (the write modes of `audiences records write
  * --help`). What that help leaves open is not guessed: that part of the save is not kept, and the step is marked, so no
- * test of it counts as proof. ASSUMED: a list or an object is kept as its JSON, and an unknown field fails the step.
+ * test of it counts as proof. ASSUMED: a list or an object is kept as its JSON, text in a number or a yes/no field as
+ * that number or yes/no, and an unknown field fails the step.
  */
 function audienceWrite(world: World, inputs: Fields, done: (result: unknown, note: string) => Outcome): Outcome {
   const entity: EntityType = inputs.entityType === "CONTACT" ? "people" : "companies";
@@ -702,7 +703,9 @@ function audienceWrite(world: World, inputs: Fields, done: (result: unknown, not
   const open = absent.map((id) => `"${id}" is Clay's own field, and simulated records don't hold it`);
   const onlyId = !match && wanted.every(([id]) => id === "id");
   if (onlyId) open.push(`no ${entity} record has the id it looks up, and it looks up by nothing else`);
-  const kept = (v: unknown) => (typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? v : JSON.stringify(v));
+  /** Searches read a yes/no field by its yes and a number field by its number, so text that says either is kept as that. */
+  const kept = (id: string, v: unknown): string | number | boolean =>
+    types.get(id) === "boolean" ? v === true || v === "true" : types.get(id) === "number" ? Number(v) : typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? v : JSON.stringify(v);
   const leftOpen = (what: string): [] => {
     open.push(what);
     return [];
@@ -713,13 +716,13 @@ function audienceWrite(world: World, inputs: Fields, done: (result: unknown, not
     if (blank(v)) return mode === "always_write_including_blanks" ? leftOpen(`it clears "${id}", which Clay does only where the workspace allows it`) : [];
     if (mode === "write_if_empty" && !blank(match?.fields[id])) return [];
     if (!fitsType(types.get(id), v)) return leftOpen(`the value for "${id}" isn't one a ${types.get(id)} field holds`);
-    return [[id, kept(v)]];
+    return [[id, kept(id, v)]];
   });
   if (onlyId) {
     const id = String(wanted[0]![1]);
     return { saves: [{ at: "", open: unrecorded(open) }], ...done({ recordId: id, created: false, entityId: id }, `simulated write: it saved nothing. ${unrecorded(open)}`) };
   }
-  const id = world.saveRecord(entity, match?.id ?? null, Object.fromEntries([...(match ? [] : wanted.filter(([k]) => k !== "id" && types.has(k)).map(([k, v]) => [k, kept(v)] as const)), ...values]));
+  const id = world.saveRecord(entity, match?.id ?? null, Object.fromEntries([...(match ? [] : wanted.filter(([k]) => k !== "id" && types.has(k)).map(([k, v]) => [k, kept(k, v)] as const)), ...values]));
   const saved = values.length ? `saved ${quote(values.map(([k]) => k))}` : "saved nothing";
   // Clay finishes such a step all the same. A field that write_if_empty found filled is a save that worked.
   const blanks = !open.length && given.every(([, v]) => blank(v)) ? `it saved nothing on ${entity} record ${id}: ${given.length ? `${quote(given.map(([k]) => k))} ${given.length > 1 ? "were" : "was"} blank, and Clay keeps what a record holds when the new value is blank` : "it names no field to save"}. Whatever reads that record later finds no trace of this step` : undefined;

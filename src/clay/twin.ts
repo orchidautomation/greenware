@@ -18,7 +18,7 @@ import pinnedCatalog from "./commands.json" with { type: "json" };
 import { accountAgentProblem, accountIdIssue, Claygent, createAccountAgent, isAccountAgent, SOURCES, syncClaygent, upgradeToAccountAgent } from "./twin-agents.ts";
 import { type CodeBudget, CodeUnavailable, runHandlers } from "./twin-code.ts";
 import { SEARCH_RECORDS } from "./twin-directory.ts";
-import { assertFilter, DEAL_FIELDS, deals, enterWorld, type EntityType, type FieldTypes, fieldValues, InvalidScope, matchFilter, RECORDS, runQuery, searchCalls, UnmodelledScope } from "./twin-records.ts";
+import { assertFilter, DEAL_FIELDS, deals, enterWorld, type EntityType, type FieldTypes, fieldValues, InvalidScope, isParseError, matchFilter, RECORDS, runQuery, searchCalls, UnmodelledScope } from "./twin-records.ts";
 import { type ExportedRun, RUN_EXPORT_COMMANDS, RunExport, runExport } from "./twin-run-export.ts";
 import { compileRunQuery, entriesPage, leavesAndReenters, listStep, nodeViews, progressOf, RUN_QUERY_REFERENCE, stepRows } from "./twin-run-views.ts";
 import { type Job, type Node, type Ran, runCost, runGraph, Step, triggerOutput, type World } from "./twin-runs.ts";
@@ -988,7 +988,7 @@ export class ClayTwin {
       } else ids = filter === undefined ? RECORDS[entityFlag as EntityType].map((r) => r.id) : matchFilter(entityFlag as EntityType, filter, (e) => this.fieldTypes(s, e));
     } catch (e) {
       if (e instanceof UnmodelledScope) return fail(80, "twin_unsupported", "Simulated Clay does not model " + e.message);
-      if (e instanceof InvalidScope) return invalid((query !== undefined ? "--query: " : "--filter: ") + e.message);
+      if (e instanceof InvalidScope) return invalid((isParseError(e) ? "" : query !== undefined ? "--query: " : "--filter: ") + e.message);
       throw e;
     }
     if (parsed.flags.has("--archived")) ids = [];
@@ -1015,7 +1015,7 @@ export class ClayTwin {
       result = runQuery(query, (entity) => this.fieldTypes(s, entity));
     } catch (e) {
       if (e instanceof UnmodelledScope) return fail(80, "twin_unsupported", "Simulated Clay does not model " + e.message);
-      if (e instanceof InvalidScope) return invalid("--query: " + e.message);
+      if (e instanceof InvalidScope) return invalid((isParseError(e) ? "" : "--query: ") + e.message);
       throw e;
     }
     const limit = /\slimit\s+(\d+)\s*$/i.exec(query)?.[1];

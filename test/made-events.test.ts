@@ -11,7 +11,6 @@ import { injectFault } from "../src/clay/twin-faults.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { signalEventRowIds } from "../src/core/ledger.ts";
 import { addMadeEvents, buildEvents } from "../src/core/made-events.ts";
 import { loadMadeEvents, MADE_EVENTS_FILE } from "../src/core/made-guard.ts";
@@ -24,7 +23,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { manageTestData, signalEventRows } from "../src/core/test-data.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;

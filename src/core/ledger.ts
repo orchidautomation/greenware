@@ -97,7 +97,7 @@ export interface LedgerCall {
   rowsChecked?: true;
   /** Rows Clay itself drew from the trigger's own source on this call, by id. No other row can carry one of these ids. */
   clayRows?: string[];
-  /** Of a call that changes test rows, creates the workflow or publishes it: when its started line was written. Read from that line, never written here. */
+  /** Of a call that changes test rows, creates a workflow or an audience, or publishes the workflow: when its started line was written. Read from that line, never written here. */
   began?: string;
   /** From its started line too. Absent from an older gw, and without the factory's secret. */
   sent?: SentCall;

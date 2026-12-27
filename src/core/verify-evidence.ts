@@ -170,6 +170,9 @@ export function verifySources(f: Factory, play: PlayState): Map<string, RowSourc
   return new Map([...readDataset(f, play).rows].map(([id, row]) => [id, row.source !== "typed" && theirs.has(id) ? "person" : row.source]));
 }
 
+/** Verify's stop when snapshot.json can't be used; next.ts names the way on. */
+export const NO_SNAPSHOT = "Verify needs an engine-signed snapshot";
+
 interface Dataset {
   /** Each test row's origin and inputs, and the trigger whose dataset holds it. */
   rows: Map<string, { origin: string; trigger: string; source: RowSource; inputs?: unknown }>;
@@ -178,7 +181,7 @@ interface Dataset {
 
 function readDataset(f: Factory, play: PlayState): Dataset {
   const snap = snapshotOf(f, play);
-  if (!snap) throw new FactoryError("Verify needs an engine-signed snapshot");
+  if (!snap) throw new FactoryError(NO_SNAPSHOT);
   const sourceOf = rowSources(f, play, snap.workflowId);
   const graph = readClay(f, play, ["workflows", "graph", "get", snap.workflowId]) as { summary?: { triggers?: { id?: string; nodeId?: string; triggerType?: string }[] } } | undefined;
   if (!Array.isArray(graph?.summary?.triggers) || !graph.summary.triggers.length) throw new FactoryError("Cannot enumerate the draft's triggers");

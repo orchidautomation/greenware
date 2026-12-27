@@ -2,7 +2,6 @@ import { afterEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { clayx, EXIT_BUDGET, EXIT_DENIED } from "../src/clay/clayx.ts";
@@ -13,7 +12,7 @@ import { loadClient } from "../src/core/factory.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { createPlay, loadPlay, playDir, refString, savePlay } from "../src/core/play.ts";
 import { showJson } from "../src/cli/views.ts";
-import { fakeClayBin, tempFactory, type TempFactory, metered } from "./helpers.ts";
+import { decideConfirmed as decideGate, fakeClayBin, tempFactory, type TempFactory, metered } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => {

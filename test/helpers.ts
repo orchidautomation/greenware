@@ -38,8 +38,14 @@ export function tempFactory(opts: { workspaceId?: string | null; gold?: boolean 
 /** Decides a gate as a person does who was shown its review: approving Gate B opens it first, unless the decision names the one it read. */
 export function decideShown(f: Factory, ref: PlayRef, d: GateDecision): ReturnType<typeof decideGate> {
   if (d.gate === "B" && d.decision === "approved" && d.expectedArtifactHash === undefined) gateReview(f, ref, "B");
-  return decideGate(f, ref, d);
+  return decideConfirmed(f, ref, d);
 }
+
+/**
+ * `decideGate` for somebody who already said yes to their own reasons when gw showed them back (own-reason.ts), as the
+ * popup and the board pass it on. The second yes itself is tested in own-reason.test.tsx.
+ */
+export const decideConfirmed: typeof decideGate = (f, ref, d) => decideGate(f, ref, { confirmed: [d.waiveGold, d.acceptUnverified, d.acceptFailed].flatMap((x) => (x === undefined ? [] : [x])), ...d });
 
 /** Runs a decision as a person who reads what it answers: a refusal that is a review has then been shown to them, as when gw has printed it. */
 export function readBy<T>(decision: () => T): T {
@@ -53,7 +59,7 @@ export function readBy<T>(decision: () => T): T {
 
 /** Approve Gate A as a person does: read the gate as it is now, then say yes to exactly that. `said` is what they typed. */
 export const approveShown = (f: Factory, ref: PlayRef, said: Partial<GateDecision> = {}) =>
-  decideGate(f, ref, { gate: "A", decision: "approved", expectedArtifactHash: reviewGate(f, ref, "A").hash, ...said });
+  decideConfirmed(f, ref, { gate: "A", decision: "approved", expectedArtifactHash: reviewGate(f, ref, "A").hash, ...said });
 
 /**
  * A decision whose gw was killed right after it was signed: the play still waits at its gate, with the decision on
@@ -192,7 +198,7 @@ export async function factoryAt(stage: "audit" | "gate_b"): Promise<TempFactory>
       process.on("exit", made.cleanup);
       const runner = new ScriptedRunner("lookalikes");
       const ref = { client: "acme", id: "p-01" };
-      if (stage === "audit") decideGate(made.f, ref, { gate: "A", decision: "approved", waiveGold: "The sample has no holdout data" });
+      if (stage === "audit") decideConfirmed(made.f, ref, { gate: "A", decision: "approved", waiveGold: "The sample has no holdout data" });
       for (let i = 0; i < 6 && loadPlay(made.f, ref).stage !== stage; i++) await advance(made.f, ref, { runner, maxSteps: 1 });
       const play = loadPlay(made.f, ref);
       if (play.stage !== stage) throw new Error(`the scripted play stopped at ${play.stage}: ${play.statusMessage}`);

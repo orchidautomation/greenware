@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import { decideGate, isGateApproved } from "../src/core/gates.ts";
+import { isGateApproved } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
@@ -22,7 +22,7 @@ import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { agreeing, callRecord, decideShown, fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { agreeing, decideConfirmed as decideGate, callRecord, decideShown, fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 import { editTwin } from "./twin-post-publish.ts";
 
 let t: TempFactory;

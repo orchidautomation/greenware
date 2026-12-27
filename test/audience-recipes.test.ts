@@ -8,7 +8,7 @@ import { loadRecipes, RECIPE_COUNT_DRIFT, recipesPath, saveRecipes } from "../sr
 import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
 import { addClient, clientDir, loadClient } from "../src/core/factory.ts";
-import { decideGate, isGateApproved } from "../src/core/gates.ts";
+import { isGateApproved } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import type { AudienceRecipe } from "../src/core/schemas.ts";
@@ -16,7 +16,7 @@ import { loadSetup } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 setDefaultTimeout(120_000);
 

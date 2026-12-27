@@ -5,11 +5,10 @@ import { blueprintUsage, planDeviation } from "../src/core/blueprint-usage.ts";
 import { blueprintHash, factoryBlueprintsDir, PACKAGE_BLUEPRINTS_DIR } from "../src/core/blueprints.ts";
 import { advance } from "../src/core/engine.ts";
 import { addClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 

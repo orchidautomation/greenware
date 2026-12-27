@@ -9,7 +9,6 @@ import { clayx, extractTestRuns } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { ledgerPath, readLedger } from "../src/core/ledger.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -19,7 +18,7 @@ import { manageTestData } from "../src/core/test-data.ts";
 import { verifyRows } from "../src/core/verify-evidence.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { StageId } from "../src/core/schemas.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 const LABELS = ["search", "csv", "record", "run"];

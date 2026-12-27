@@ -144,7 +144,7 @@ gw answer acme/csv-01 --defaults
 gw show acme/csv-01
 gw approve acme/csv-01 --gate A
 gw show acme/csv-01                       # the Gate B review; the approval covers what you read here
-gw approve acme/csv-01 --gate B --accept-unverified 'practice run: the sample holdout is too small to score' --ack-no-standards
+gw approve acme/csv-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2' --ack-no-standards
 ```
 
 The CSVs above are the sample files; use your own exports for a real client. Then look at the two flags at the end of the Gate B line:

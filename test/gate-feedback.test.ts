@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { acceptFindings, advance, runCurrentStage } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { verifyRunEvidence } from "../src/core/verify-evidence.ts";
@@ -13,7 +13,7 @@ import { injectFault } from "../src/clay/twin-faults.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { callRecord, decideShown, fakeClayBin, rewriteOutputs, tempFactory, type TempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, callRecord, decideShown, fakeClayBin, rewriteOutputs, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());

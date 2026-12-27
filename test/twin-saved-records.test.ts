@@ -202,10 +202,17 @@ test("a save to a field the workspace doesn't have fails, and one Clay's help le
   expect(people()).toEqual(before);
 
   // What the field holds is saved, and proves the step.
-  for (const [name, value] of [[score, "12.5"], [score, 3], [seen, "2026-12-27"], [seen, "2026-12-27T09:00:00Z"], [vip, true]] as const) {
+  // Text that says a number or a yes is kept as that, so a search finds it (a checkbox is ticked only by a real yes).
+  const counted = (query: string) => clay("audiences", "records", "search-count", "--query", `count from people where ${query}`).count as number;
+  for (const [name, value, held, query] of [
+    [score, "12.5", 12.5, `${score} = 12.5`], [score, 3, 3, `${score} = 3`], [seen, "2026-12-27", "2026-12-27", `${seen} is_not_null`], [seen, "2026-12-27T09:00:00Z", "2026-12-27T09:00:00Z", `${seen} is_not_null`],
+    [vip, "true", true, `${vip} = true`], [vip, "false", false, `${vip} = false`], [vip, true, true, `${vip} = true`],
+  ] as const) {
     const n = run(name, value);
     expect(n.unprovenSave).toBeUndefined();
-    expect(people()[0]!.fields[name]).toBe(value);
+    expect(people()[0]!.fields[name]).toBe(held);
+    // Everybody's box but this person's is blank, which counts as unticked.
+    expect([name, value, counted(query)]).toEqual([name, value, held === false ? 3 : 1]);
   }
 });
 
