@@ -997,16 +997,10 @@ export function markedPlanErrors(dir: string): string[] {
 }
 
 /** What to say when a plan with a list is sent back: the planner reads it, with the errors. */
-const ONE_VALUE = "write one condition per value, or use ContainAny";
+export const ONE_VALUE = "write one condition per value, or use ContainAny";
 
-/** How to plan again without a list: `replan` is the person's command for where the play stands. Empty when the plan has none. */
-export const listedPlanAgain = (dir: string, replan: string): string => (listedPlanErrors(dir).length ? `. To plan it again: ${replan} --comment "${ONE_VALUE}"` : "");
-
-/** The plan's conditions that compare with a list Clay may not read as one, then `replan`. `own`: with the values in the list, for what is shown and not saved. */
-export function listedPlanErrors(dir: string, replan?: string, own = false): string[] {
-  const errors = listValueErrors(readOptionalJson(join(dir, "prereqs.json")), own);
-  return replan && errors.length ? [...errors.slice(0, -1), `${errors.at(-1)}${listedPlanAgain(dir, replan)}`] : errors;
-}
+/** The plan's conditions that compare with a list Clay may not read as one. `own`: with the values in the list, for what is shown and not saved. */
+export const listedPlanErrors = (dir: string, own = false): string[] => listValueErrors(readOptionalJson(join(dir, "prereqs.json")), own);
 
 export function validateStage(stage: StageId, dir: string, config: FactoryConfig, play?: string, kind: Deliverable = "workflow", atGate = false): string[] {
   const errors: string[] = [];
@@ -1230,7 +1224,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       errors.push(`no validator for stage ${stage}`);
   }
   if (stage === "spec" || stage === "plan") errors.push(...markedPlanErrors(dir));
-  if (stage === "plan") errors.push(...listedPlanErrors(dir, undefined, atGate));
+  if (stage === "plan") errors.push(...listedPlanErrors(dir, atGate));
   return errors;
 }
 

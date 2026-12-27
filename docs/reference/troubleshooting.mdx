@@ -346,17 +346,24 @@ The play's research was done on another machine. Its committed files count the o
 
 A file of the plan has a placeholder where a value belongs. Nothing was created or built. At Plan, the next attempt is told to write the value itself. At Gate A, reject and say in the comment which value is missing. At Build, the plan was approved by an earlier `gw`: run the `gw reopen` command in the message, and name the values in its comment.
 
-### "compares … with a list under …" in `prereqs.json`
+### "compares … with a list under …" in `prereqs.json` or `segment.json`
 
 ```txt
 prereqs.json: audience "[GREENWARE] Fit" compares email with a list under NotEqual. Clay's help describes a list only for ContainAny, so this condition may match nobody or everybody. Write one condition per value, joined with and, for "none of these", beside the group's other conditions: {"type":"BinOp","key":"email","operator":"NotEqual","value":"stop@globex.example"}, {"type":"BinOp","key":"email","operator":"NotEqual","value":"never@initech.example"}
 ```
 
-An audience meant to leave several people out may leave out none of them. The message shows the conditions to write instead.
+An audience meant to leave several people out may leave out none of them. The message shows the conditions to write instead. Several addresses or domains in one text (`"stop@globex.example, never@initech.example"`) are a list too, and the message then says `(several values in one text)`. A name with a comma, such as `Globex, Inc.`, is one value.
 
 - **At Plan,** the next attempt gets the message and corrects the plan. The message is saved with the play, so it says `<value 1>` in place of each value.
 - **At Gate A,** the message ends with the command that plans it again: `gw reject <client>/<play> --gate A --to plan --comment "write one condition per value, or use ContainAny"`.
-- **After Gate A,** for a plan an older `gw` approved: Build, Verify and Publish stop with `gw reopen <client>/<play> --gate A --comment "…"`. Run it, then review the new plan. If the older plan already created the audience in Clay, the new plan makes a new one.
+- **At Gate B,** for a plan an older `gw` approved: the approval is refused, because Publish would stop. `gw show` leads with `gw reject <client>/<play> --gate B --to plan --comment "…"`.
+- **At Build, Verify, Audit or Publish,** for such a plan: the stage stops with `gw reopen <client>/<play> --gate A --comment "…"`, which is also the play's next step. `gw retry` would stop again in the same place. A play whose publish was already sent to Clay finishes.
+
+Before you send a play back from Gate B or later, know what it costs: the play is planned, built and verified again, and the tests are run and paid for again. `gw recheck` lists every play in flight that this stops.
+
+If the older plan already created the audience in Clay, the name decides what happens to it. Under the same name, Gate A shows the old filter beside the new one and asks for `--update-audience <id>` before it changes the audience. Under a new name, the plan makes a new audience and the old one stays as it is.
+
+In a segment play, the list is in `segment.json`. Send it back with the `gw reject` command `gw show` prints.
 
 A saved audience the plan only reuses isn't refused. `gw show` prints its list and says it can't tell whom that reaches or leaves out.
 
@@ -1018,7 +1025,7 @@ replan: gw reject acme/lookalikes-01 --gate A --to plan --comment "<your rulings
 
 Run that command. `--to plan` reruns Plan, which writes the plan again under this `gw` and stops at Gate A for you; when a Spec check fails (a contract problem) the command says `--to spec` instead. If you'd already decided anything about the plan (rulings on the planner's questions, a limit), put it in `--comment` so the replan keeps it. `gw retry` doesn't apply: a play waiting at a gate moves only on your decision.
 
-At Gate B the same status means `golive.md` isn't a list of edits Publish can apply (next entries), and the command is `gw reject <client>/<play> --gate B --to plan`.
+At Gate B the same status means `golive.md` isn't a list of edits Publish can apply (next entries), or the plan [compares with a list](#compares--with-a-list-under--in-prereqsjson-or-segmentjson), and the command is `gw reject <client>/<play> --gate B --to plan`.
 
 The version comes from the play's own record of the `gw` its Plan (or Spec) ran under. "planned under an older gw" means it ran before v0.16.0, which didn't record one; plain "replan needed" means it was written under this `gw` and edited by hand since, or the client's standards or checked decisions changed after it was planned (the check names which).
 

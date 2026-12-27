@@ -234,7 +234,7 @@ Gate A is a person's approval of what they read, not whatever is on disk later. 
     [GREENWARE] Renewals (source): owner_email is not "jo@acme.example" or country is "Canada"
 ```
 
-"Left out" and "reached" appear only where they are certain: one value in each condition, in a plain list of conditions that all have to hold. Clay's help doesn't say what a list of values does under operators such as "is not", so gw refuses one in a plan, and says of a saved audience that has one that it can't tell. A record named only by its number, or a value this machine doesn't have, is said to be one gw can't name.
+"Left out" and "reached" appear only where they are certain: the value is exactly one address or one domain, in a plain list of conditions that all have to hold. For a company name, or anything else beside an address, gw prints the condition and says it can't tell whom that leaves out. Clay's help doesn't say what a list of values does under operators such as "is not", so gw refuses one in a plan, several addresses in one text included, and says of a saved audience that has one that it can't tell. A record named only by its number, or a value this machine doesn't have, is said to be one gw can't name.
 
 ```txt
 $ gw show acme/lookalikes-01

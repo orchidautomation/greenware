@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { clientDir, type Factory, loadClient } from "./factory.ts";
-import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
+import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, listedAfterGateA, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
@@ -29,7 +29,7 @@ import { audienceLines, namesNobody } from "./filter-words.ts";
 import { recipeReviewEntries, rowAudienceIds } from "./audience-recipes.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
-import { ANSWERS_NOT_TESTED, audienceTable, listedPlanErrors, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists, section } from "./validate.ts";
+import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists, section } from "./validate.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
@@ -349,9 +349,9 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   }
   const report = gateBReport(f, play);
   const next = nextTimeLines(f, play, { a: loadApproval(f, play, "A"), b: null }).map((text): ReviewLine => ({ text }));
-  // Approved at Gate A by an older gw: Publish refuses it, so it is said before Gate B is.
-  const listed = play.deliverable === "workflow" ? listedPlanErrors(playDir(f, play), `gw reject ${refString(play)} --gate B --to plan`, true).map((text): ReviewLine => ({ text, tone: "bad" })) : [];
-  return [...plainLines([...listed, ...owedLines(f, play), target, ...cost]), ...gateBLines(report), ...plainLines(next)];
+  // Approved at Gate A by an older gw: Gate B refuses it, so that is said before what was built (gw show has each check).
+  const listed = listedAfterGateA(f, play);
+  return [...plainLines([...(listed ? [{ text: `Can't be published as planned: the plan compares with a list. To plan it again: ${listed.command}`, tone: "bad" as const }] : []), ...owedLines(f, play), target, ...cost]), ...gateBLines(report), ...plainLines(next)];
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */

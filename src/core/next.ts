@@ -4,7 +4,7 @@ import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, sto
 import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
 import { isNumberName } from "./open-decisions.ts";
-import { gateBCoverage, gateBStandards, hasPendingRulings, missingGold, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
+import { gateBCoverage, gateBStandards, hasPendingRulings, listedAfterGateA, missingGold, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { reportHash } from "./verify-evidence.ts";
@@ -152,6 +152,18 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       needsHuman: true,
       reason: `the contract names no pathNode for ${noPathNode.join(", ")} (a play specced before v0.10.0), so Verify can't pass it and nothing runs: the user reopens Gate A to rerun Spec, Plan and Gate A, then approves again`,
       review: existing(f, play, ["contract.json"]),
+    };
+  }
+
+  // A list in the plan stops the play before each stage, so a retry would stop in the same place.
+  const listed = play.status === "blocked" || play.status === "manual" ? listedAfterGateA(f, play) : null;
+  if (listed) {
+    return {
+      action: "reopen",
+      command: listed.command,
+      needsHuman: true,
+      reason: "the plan compares with a list under an operator Clay's help doesn't give one, so whom it leaves out isn't known and no stage runs: the user reopens Gate A so Plan writes one condition per value, then approves again",
+      review: existing(f, play, ["prereqs.json", "plan.md"]),
     };
   }
 

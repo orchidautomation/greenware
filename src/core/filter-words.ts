@@ -1,10 +1,11 @@
 /**
  * A saved audience's filter in words, for the person who approves it (ORCHID-765). It says what the filter says and
  * nothing about what follows from it, with one exception: a plain list of conditions that all have to hold. There,
- * `email is not a` leaves a out whatever the others say, and a list that is only `email is a` is a.
+ * `email is not a` leaves a out whatever the others say, and a list that is only `email is a` is a. Even there it
+ * names only a value that is exactly one address or domain: anything else may be several, and then leaves nobody out.
  */
-import { listConditions } from "./filter-lists.ts";
-import { hidePeople, holdsMarker } from "./private-data.ts";
+import { listConditions, oneAddress } from "./filter-lists.ts";
+import { holdsMarker } from "./private-data.ts";
 
 type Node = Record<string, unknown>;
 const isNode = (v: unknown): v is Node => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -63,8 +64,6 @@ export const namesNobody = (filter: unknown): boolean => (typeof filter === "str
 
 /** Fields that are who a record is. An owner's email is on many records, so it isn't one. */
 const WHO_IT_IS = /^(?:(?:work|business|primary|company|account|contact|full) )?(?:name|e ?mail|email address|domain|website|linkedin url|phone|phone number|company|account)$/;
-const ADDRESS = /^(?:https?:\/\/)?(?:[\p{L}\p{N}-]{1,63}\.){1,6}\p{L}{2,24}(?:[/?#]\S{0,400})?$/iu;
-const isPerson = (v: string) => hidePeople(v) !== v;
 /** Clay's own numbers for a record, which say nothing to a person. */
 const RECORD = /^(?:id|(?:record|entity|person|people|contact|company|account|owner|user)[ _]?(?:record[ _]?)?ids?)$/i;
 
@@ -74,15 +73,21 @@ const plainName = (field: string) => field.replace(/([a-z])([A-Z])/g, "$1 $2").r
 export function audienceLines(who: string, role: string | undefined, filter: unknown, name: FieldName = () => undefined): string[] {
   const lines: string[] = [];
   let rest: unknown = filter;
+  const unsure = new Set<string>();
   if (isGroup(filter) && ONLY(filter, "combinationMode", "items") && /^and$/i.test(filter.combinationMode as string) && filter.items.every((x) => isNode(x) && x.type === "BinOp" && ONLY(x, "key", "dataPath", "operator", "value"))) {
     const items = filter.items as Node[];
-    // One value only: what Clay does with a list isn't known, so nobody is said to be reached or left out by one.
+    // Who the value names is certain only for one whole address or domain, in a field that holds that kind.
     const sure = (n: Node, operator: "Equal" | "NotEqual" | "NotContain"): string | null => {
       const field = fieldOf(n);
       const value = n.value;
-      if (n.operator !== operator || !field || typeof value !== "string" || !value || holdsMarker(value) || field.includes(".") || !WHO_IT_IS.test(plainName(name(field) ?? field))) return null;
-      // `domain does not contain "acme"` leaves out more than acme.
-      return operator !== "NotContain" || isPerson(value) || ADDRESS.test(value) ? value : null;
+      if (n.operator !== operator || !field || typeof value !== "string" || !value || holdsMarker(value) || field.includes(".")) return null;
+      const called = plainName(name(field) ?? field);
+      if (!WHO_IT_IS.test(called)) return null;
+      const kind = oneAddress(value);
+      // No email is only a domain, though one may contain it, and no domain is an email.
+      if (kind && !(kind === "domain" && /mail/.test(called) && operator !== "NotContain") && !(kind === "email" && /domain|website/.test(called))) return value;
+      if (!listConditions(n).length) unsure.add(value);
+      return null;
     };
     if (role === "source") {
       const out = (operator: "NotEqual" | "NotContain") => items.flatMap((n) => {
@@ -104,6 +109,7 @@ export function audienceLines(who: string, role: string | undefined, filter: unk
   const words = filterWords(rest, name);
   lines.push(`${who}: ${words}`);
   if (listConditions(rest).length) lines.push(`${who}: gw can't say whom this reaches or leaves out, because Clay's help doesn't say what a list of values does there`);
+  if (unsure.size) lines.push(`${who}: gw can't say whom this reaches or leaves out by ${[...unsure].map((v) => JSON.stringify(v)).join(", ")}, because only a whole address or domain says who it is`);
   if (holdsMarker(words)) lines.push(`${who}: gw can't name the values shown as [hidden-by-greenware: …], because they aren't on this machine`);
   const numbers = recordNumbers(rest, name);
   if (numbers.length) lines.push(`${who}: gw can't say who ${numbers.length === 1 ? "record" : "records"} ${numbers.join(", ")} ${numbers.length === 1 ? "is" : "are"}; look in Clay`);
