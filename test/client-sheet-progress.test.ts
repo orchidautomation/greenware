@@ -169,7 +169,9 @@ test("an approved meaning holds in another workspace, without what was counted f
 
   pin("ws_new");
   expect(line()).toMatchObject({ says: was.says, state: "confirmed", evidence: "approved before, and not counted in this Clay workspace yet" });
-  expect(stage()).toMatchObject({ values: held.values, field: held.field, seen: [], blank: 0, truncated: true });
+  // The names of its values hold a plan to them; `counted` says that none was counted here.
+  const names = held.seen.map(({ value }) => ({ value, count: 0 }));
+  expect(stage()).toMatchObject({ values: held.values, field: held.field, seen: names, blank: 0, truncated: held.truncated, counted: { seen: names, truncated: true } });
   // Read there, it has that workspace's counts, and nothing beside them of the old one's.
   const readings = join(t.f.root, ".greenware", "client-readings", "acme", "field-meanings.json");
   const there = JSON.parse(readFileSync(readings, "utf8"));
@@ -196,9 +198,10 @@ test("a yes to a page whose reading doesn't count any more reads the client agai
   };
   for (const corrections of [[], [`reps.${owner}=Robin Quill, robin.quill@client.example, active`]]) {
     old();
-    const { outcome, lines, next } = await approve(t.f, "acme", { expect: printed.hash, corrections, width: 200 });
+    const { outcome, lines, next } = await approve(t.f, "acme", { expect: printed.hash, corrections, width: 2000 });
     const said = lines.join("\n");
-    expect([outcome.kind, said.includes("It has read acme again"), said.includes("now: nothing")]).toEqual(["changed", true, false]);
+    // The pretend Clay can't say who the reps are, so not all of it was read.
+    expect([outcome.kind, said.includes("It tried to read acme again, and couldn't read all of it (\"Its reps\")"), said.includes("now: nothing")]).toEqual(["changed", true, false]);
     expect(said).toContain("Closed-won means");
     const now = buildSheet(t.f, "acme");
     // The command it gives is for the page it showed, with the same words, and goes through.
@@ -206,6 +209,25 @@ test("a yes to a page whose reading doesn't count any more reads the client agai
     expect(next.includes("robin.quill@client.example")).toBe(corrections.length > 0);
     expect(["approved", "read"]).toContain((await approve(t.f, "acme", { expect: now.hash, corrections, width: 200 })).outcome.kind);
   }
+});
+
+test("when that reading fails, the page asked for a yes says so, and never that it read the client again", async () => {
+  const works = part("fields", async () => []);
+  await collectSheet(t.f, "acme", { parts: [works] });
+  const { hash } = buildSheet(t.f, "acme", [works]);
+  const said = async (collect: () => Promise<string[]>) => {
+    pin("ws_demo");
+    await collectSheet(t.f, "acme", { parts: [works] });
+    pin("ws_new");
+    return (await approve(t.f, "acme", { expect: hash, corrections: [], parts: [part("fields", collect)], width: 2000 })).lines.join("\n");
+  };
+  for (const collect of [async () => { throw new Error("Clay didn't answer"); }, async () => ["the deals fields"]]) {
+    const lines = await said(collect);
+    expect(lines).toContain(`It tried to read acme again, and couldn't read all of it ("What the client's fields mean")`);
+    expect(lines).toContain("To try once more: gw client sheet acme.");
+    expect(lines).not.toContain("It has read acme again");
+  }
+  expect(await said(async () => [])).toContain("It has read acme again. Approve this page instead:");
 });
 
 test("what was read from another workspace is never shown, and every part is read again", async () => {
