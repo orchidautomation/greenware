@@ -61,7 +61,7 @@ import { namedLines } from "./live-workflows.ts";
 import { savedListLines } from "./saved-lists.ts";
 import { sendLines } from "./send-to.ts";
 import { listTestText, nobodyCleared } from "./list-tests.ts";
-import { suppressionListDrift, suppressionLists } from "./suppression.ts";
+import { listProblem, suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
  * What a person is approving at a gate, built from the engine's own records (the signed snapshot, the
@@ -386,6 +386,7 @@ function optOutListLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLi
   const applies = (x: string) => (recorded && snap!.appliedLists && Object.hasOwn(snap!.appliedLists, x) ? snap!.appliedLists[x] : undefined);
   const still = (x: { reaches?: string[] }) => (x.reaches?.length ? [`people it stops still reach: ${x.reaches.map(quoted).join(", ")}`] : []);
   const loose = new Map(lists.flatMap((x): Array<[string, { why: string; node?: string; caller?: true; checked?: string[] }]> => {
+    if (listProblem(f, play.client, x)) return [[x, { why: "The files of the saved list can't be used, so nobody can tell whether this is the list you saved" }]];
     const kept = recorded ? snap!.onlyCheckedLists?.[x] : undefined;
     if (kept) return [[x, { ...kept, why: [kept.why, ...still(kept)].join("; ") }]];
     if (applies(x)) return [];

@@ -1754,7 +1754,9 @@ Opt-out lists this plan checks before every step that contacts somebody, hands a
 
 That is what the plan says. Gate B reads the built steps ("applies" or "checks", above).
 
-Greenware takes what a step does from the plan's "Who gets it" column, not from its name. A plan that says it sends nothing outside Clay needs no list step, and both gates then say that the lists aren't applied.
+Greenware takes what a step does from the plan's "Who gets it" column. A step that the plan says nobody gets anything from, and whose name says that it may send, needs the lists too. A plan that says it sends nothing outside Clay needs no list step, and both gates then say that the lists aren't applied. If Build then makes a step that calls a function Greenware can't read, Build is refused until the lists are in front of it.
+
+The rule after a list step has to read its `clear` and have a route of its own for everybody the list didn't clear. A rule that sends everyone to the same step is refused at Plan and at Build.
 
 A segment or a search can't hold the step, so Gate A says it in one line:
 
@@ -1782,9 +1784,17 @@ Without that, the approval is refused. The decision is signed into the play with
 Opt-out list customers: not applied, as pat decided on 2026-12-20. People on it can be contacted
 ```
 
+The decision is about the list as it was then. Save the list again with other entries and Gate A asks again for a play that waits there or is planned again, Gate B says that the decision doesn't cover the list, and `gw client suppression` names the play.
+
+When no row of a play can carry what a list holds, such as a list of emails and rows that are companies, the plan says so instead of having a step for it, and Gate A asks you with the plan's reason:
+
+```text
+this plan checks nobody against the saved opt-out list dnc (emails), because the planner says that no row can be looked up in it: "every row is a company". A yes says that dnc doesn't apply to this play, and people on it can be contacted
+```
+
 To take it back, reject with a comment that asks for the list again. Approving a plan that has the step ends the decision too.
 
-At Gate B, a list you saved after Build is named with the command that has it applied. It doesn't stop the approval:
+At Gate B, a list you saved after Build is named with the command that has it applied. You can approve without it, and your approval covers the saved lists you were shown. If one is saved or changed after you read Gate B, the approval is refused and shows what changed. If that happens between your approval and Publish, nothing is published and the play comes back to Gate B:
 
 ```text
 This workflow doesn't apply the saved opt-out list partners: people on it can be contacted. To have it applied: gw reject acme/renewals-01 --gate B --to plan --comment "apply the saved opt-out list partners"

@@ -1,20 +1,22 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { decideGate, type GateDecision, loadApproval } from "../src/core/gates.ts";
+import { decideGate, type GateDecision, loadApproval, reviewGate } from "../src/core/gates.ts";
+import { idleLists } from "../src/core/held-lists.ts";
 import { nextStep } from "../src/core/next.ts";
 import { forReader } from "../src/cli/next-words.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { clientReadiness } from "../src/core/readiness.ts";
 import { gateReviewLines } from "../src/core/review.ts";
-import { listStatus, planListErrors, playsWithoutLists, withoutListLines } from "../src/core/saved-lists.ts";
+import { listStatus, planListErrors, planLists, playsWithoutLists, unseenListErrors, withoutListLines } from "../src/core/saved-lists.ts";
+import { draftSends } from "../src/core/send-to.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
-import { readSuppressionCsv, SAVED_LIST_DOES, saveSuppressionList } from "../src/core/suppression.ts";
+import { listProblem, readSuppressionCsv, SAVED_LIST_DOES, saveSuppressionList } from "../src/core/suppression.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { approveShown, cutShort, decideShown, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
@@ -78,16 +80,18 @@ const lines = (f: Factory, gate: "A" | "B", of = ref) => gateReviewLines(f, load
 const waive = { waiveGold: "The twin has no holdout data" };
 const approveB = (f: Factory, more: Partial<GateDecision> = {}) => decideShown(f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, ...more });
 
+let last: PlayRef;
 /** What Plan is told of a plan with this graph, by a client with one saved list. */
-function planned(rows: string[], opts: { audiences?: boolean; name?: string } = {}): string[] {
+function planned(rows: string[], opts: { audiences?: boolean; name?: string; list?: string; below?: string; steps?: string } = {}): string[] {
   t ??= tempFactory();
-  save(t.f, opts.name ?? DNC);
+  save(t.f, opts.name ?? DNC, opts.list);
   const id = `g${Math.random().toString(36).slice(2, 8)}`;
   const play = createPlay(t.f, "acme", IDEA, { id });
   const dir = playDir(t.f, play);
   mkdirSync(join(dir, ".greenware/context/client"), { recursive: true });
   writeFileSync(join(dir, ".greenware/context/client/workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: opts.audiences ?? true })));
-  writeFileSync(join(dir, "plan.md"), `# Plan\n\n## Graph\n\n| Node | Type | Goes to | Who gets it |\n|---|---|---|---|\n${rows.join("\n")}\n\n## Gates\nx\n`);
+  writeFileSync(join(dir, "plan.md"), `# Plan\n\n## Graph\n\n| Node | Type | Goes to | Who gets it |\n|---|---|---|---|\n${rows.join("\n")}\n${opts.below ? `\n${opts.below}\n` : ""}\n## Primitives\n\n${opts.steps ?? "1. Conditional: Cleared?; inputs: `$.clear`"}\n\n## Gates\nx\n`);
+  last = play;
   return planListErrors(t.f, play);
 }
 const LIST = [`| webhook | trigger | ${STEP} | — |`, `| ${STEP} | code | Cleared? | — |`];
@@ -270,4 +274,185 @@ test("what is said when a list is saved, and in gw client status, holds in every
   const f = copy(before);
   save(f, DNC);
   expect(clientReadiness(f, "acme").items.find((x) => x.key === "suppression")).toMatchObject({ state: "pending", detail: expect.stringContaining(`not applied by acme/p: ${DNC}`), next: 'gw reject acme/p --gate A --comment "apply the saved opt-out list do-not-contact"' });
+});
+
+const three = "domain\nglobex.example\ninitech.example\nhooli.example\n";
+const emails = "email\nada@northwind.example\n";
+
+test("a person's --without-list is about the list as it is then: saved again, it is asked about at Gate A, shown at Gate B, and its save names the play", async () => {
+  const f = copy(before);
+  save(f, DNC);
+  const read = reviewGate(f, ref, "A").hash;
+  save(f, DNC, three);
+  const no = said(() => approveShown(f, ref, { ...waive, withoutLists: [DNC], expectedArtifactHash: read }));
+  expect(no).toContain(`The client's saved opt-out lists changed: ${DNC} was saved again.`);
+  expect(loadPlay(f, ref)).toMatchObject({ stage: "gate_a" });
+  expect(loadPlay(f, ref).withoutLists).toBeUndefined();
+  approveShown(f, ref, { ...waive, withoutLists: [DNC], by: "pat" });
+  expect(playsWithoutLists(f, "acme", DNC)).toEqual([]);
+  await advance(f, ref, { runner });
+  expect(loadPlay(f, ref).stage).toBe("gate_b");
+
+  save(f, DNC);
+  expect(lines(f, "B").join("\n")).toContain("and the list has changed since, so that decision doesn't cover it. People on it can be contacted");
+  expect(lines(f, "B").join("\n")).not.toContain(`${DNC}: not applied, as pat decided`);
+  expect(playsWithoutLists(f, "acme", DNC)).toMatchObject([{ ref: "acme/p", lists: [DNC] }]);
+  // Also after a new plan: the planner still plans no step, and the person is asked again.
+  decideGate(f, ref, { gate: "B", decision: "rejected", to: "plan", comment: "use a smaller segment" });
+  expect(await advance(f, ref, { runner })).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(said(() => approveShown(f, ref, waive))).toContain(`pat decided on ${loadPlay(f, ref).withoutLists![DNC]!.at.slice(0, 10)} that the opt-out list ${DNC} doesn't apply to this play, and the list has changed since`);
+  approveShown(f, ref, { ...waive, withoutLists: [DNC], by: "sam" });
+  expect(loadPlay(f, ref).withoutLists).toMatchObject({ [DNC]: { by: "sam" } });
+});
+
+test("a list saved after Gate B was read is shown before the yes counts, and one saved after the yes stops Publish before anything is live", async () => {
+  const f = copy(before);
+  approveShown(f, ref, waive);
+  await advance(f, ref, { runner });
+  const read = reviewGate(f, ref, "B").hash;
+  save(f, DNC);
+  expect(said(() => approveB(f, { expectedArtifactHash: read }))).toContain(`The client's saved opt-out lists changed: ${DNC} is new.`);
+  expect(loadPlay(f, ref).stage).toBe("gate_b");
+  approveB(f, { expectedArtifactHash: reviewGate(f, ref, "B").hash });
+  expect(loadPlay(f, ref).stage).toBe("publish");
+
+  save(f, "partners", three);
+  const live = () => {
+    const r = new ClayTwin(f.root).exec(["workflows", "snapshots", "list", snapshotOf(f, ref)!.workflowId], f.root)!;
+    return r.stdout;
+  };
+  const drafts = live();
+  const play = await advance(f, ref, { runner });
+  expect([play.stage, play.status]).toEqual(["gate_b", "gate"]);
+  expect(play.statusMessage).toContain("since you approved, partners is new");
+  expect(live()).toBe(drafts);
+  expect(lines(f, "B").join("\n")).toContain("partners: people on them can be contacted");
+  // Shown now, so a yes covers both.
+  approveB(f, { expectedArtifactHash: reviewGate(f, ref, "B").hash });
+  expect((await advance(f, ref, { runner })).status).toBe("done");
+});
+
+test("a step that may send needs the list too, whatever the plan says of it, and Gate A never says then that nothing leaves Clay", () => {
+  for (const [name, type] of [["Send the intro", "agent"], ["Notify the buyer", "tool"], ["Send by the shared function", "subworkflow"]] as const) {
+    const errors = planned([`| webhook | trigger | ${name} | — |`, `| ${name} | ${type} | — | nobody |`]);
+    expect([name, errors[0]]).toEqual([name, expect.stringContaining(`has no step for the saved opt-out list "${DNC}"`)]);
+    expect(planLists(t!.f, loadPlay(t!.f, last)).idle).toEqual([]);
+    expect(lines(t!.f, "A", last).join("\n")).not.toContain("nothing leaves Clay");
+  }
+  // A loop whose steps answer for themselves isn't one.
+  expect(planned(["| webhook | trigger | For each buyer | — |", "| For each buyer | loop | Send the intro | nobody |", SEND]).join()).toContain('"Send the intro" reaches somebody');
+  // At Build: a tool that calls a function nobody can read, in a plan that says nothing leaves Clay.
+  expect(planned(["| webhook | trigger | Look it up | — |", "| Look it up | tool | — | nobody |"])).toEqual([]);
+  const graph = { nodes: [{ id: "n1", name: "Look it up", nodeType: "tool", tools: [{ toolType: "clay_function", functionId: "fn_1" }] }] };
+  const { unseen } = draftSends({ graph, says: null, settings: [], onList: () => false } as unknown as Parameters<typeof draftSends>[0]);
+  expect(unseen).toEqual(["Look it up"]);
+  const play = loadPlay(t!.f, last);
+  expect(unseenListErrors(t!.f, play, unseen, [])[0]).toContain(`"Look it up" calls a function Greenware can't read, so it may reach somebody, and no step applies the saved opt-out list ${DNC}`);
+  expect(unseenListErrors(t!.f, play, unseen, [DNC])).toEqual([]);
+});
+
+test("a list no row can be looked up in is the person's question at Gate A, never a plan that can't pass", async () => {
+  const rows = ["| webhook | trigger | Rep task | — |", "| Rep task | tool | — | a Clay user |"];
+  expect(planned(rows, { list: emails })[0]).toContain(`If no row of this play has an email to look up, leave the step out, write this line below the table, and the person is asked: Nothing to look up for the opt-out list ${DNC}: `);
+  expect(planned(rows, { list: emails, below: `Nothing to look up for the opt-out list ${DNC}: every row is a company` })).toEqual([]);
+
+  t!.cleanup();
+  t = tempFactory();
+  save(t.f, "people", emails);
+  const says = { name: "scripted", async runStage(ctx: Parameters<typeof runner.runStage>[0]) {
+    const r = await runner.runStage(ctx);
+    if (ctx.stage === "plan") {
+      const file = join(ctx.dir, "plan.md");
+      writeFileSync(file, readFileSync(file, "utf8").replace(/(## Graph\n+(?:\|.*\n)+)/, "$1\nNothing to look up for the opt-out list people: every row is a company\n"));
+    }
+    return r;
+  } } as typeof runner;
+  expect(await toGateA(t.f, ref, says)).toMatchObject({ stage: "gate_a", status: "gate" });
+  const no = said(() => approveShown(t!.f, ref, waive));
+  expect(no).toContain('this plan checks nobody against the saved opt-out list people (emails), because the planner says that no row can be looked up in it: "every row is a company"');
+  approveShown(t.f, ref, { ...waive, withoutLists: ["people"], by: "pat" });
+  expect(loadPlay(t.f, ref).withoutLists).toMatchObject({ people: { by: "pat" } });
+});
+
+test("a list whose files don't agree is never read as none, or as empty: every place says so with the command that saves it again", async () => {
+  const f = copy(listed);
+  const at = (x: string) => join(f.root, `clients/acme/suppression/${DNC}.${x}`);
+  const good = Object.fromEntries(["csv", "py", "json"].map((x) => [x, readFileSync(at(x), "utf8")]));
+  const row = () => clientReadiness(f, "acme").items.find((x) => x.key === "suppression")!;
+  const damages: [string, () => void, string][] = [
+    ["csv gone", () => rmSync(at("csv")), "<file>"],
+    ["py gone", () => rmSync(at("py")), at("csv")],
+    ["py emptied", () => writeFileSync(at("py"), good.py!.replace(/frozenset\(.*\)/, "frozenset([])")), at("csv")],
+    ["json gone", () => rmSync(at("json")), "<file>"],
+    ["csv cut short", () => writeFileSync(at("csv"), "domain\n"), "<file>"],
+  ];
+  for (const [what, damage, file] of damages) {
+    damage();
+    const command = `gw client suppression acme ${DNC} --csv ${file === "<file>" ? file : JSON.stringify(file)}`;
+    expect([what, listProblem(f, "acme", DNC)?.fix]).toEqual([what, command]);
+    expect([what, row()]).toEqual([what, expect.objectContaining({ state: "missing", next: command })]);
+    expect([what, said(() => approveShown(f, ref, waive))]).toEqual([what, expect.stringContaining(`acme's saved opt-out list ${DNC} can't be used`)]);
+    for (const [x, text] of Object.entries(good)) writeFileSync(at(x), text);
+    expect(listProblem(f, "acme", DNC)).toBeNull();
+  }
+
+  // Build doesn't start on one, Gate B says so and takes no yes, and neither does Publish.
+  const empty = () => writeFileSync(at("py"), good.py!.replace(/frozenset\(.*\)/, "frozenset([])"));
+  approveShown(f, ref, waive);
+  empty();
+  const stopped = await advance(f, ref, { runner });
+  expect([stopped.stage, stopped.status]).toEqual(["build", "blocked"]);
+  expect(stopped.statusMessage).toContain(`--csv "${at("csv")}", then gw retry acme/p`);
+  save(f, DNC);
+  const { resetForRetry } = await import("../src/core/engine.ts");
+  resetForRetry(f, ref);
+  await advance(f, ref, { runner });
+  expect(loadPlay(f, ref).stage).toBe("gate_b");
+  empty();
+  expect(lines(f, "B").join("\n")).toContain("Nothing is approved until then");
+  expect(lines(f, "B").join("\n")).not.toContain(`Opt-out lists this workflow applies: ${DNC}`);
+  expect(said(() => approveB(f))).toContain("nothing was approved");
+  save(f, DNC);
+  approveB(f);
+  empty();
+  const held = await advance(f, ref, { runner });
+  expect(held.stage).toBe("publish");
+  expect(held.statusMessage).toContain("can't be used");
+  expect(snapshotOf(f, ref)).not.toBeNull();
+});
+
+test("a rule that sends everyone the same way, or reads something else, is refused at Plan", () => {
+  const none = `no rule acts on what "${STEP}" finds before "Send the intro"`;
+  expect(planned([...LIST, "| Cleared? | conditional | Send the intro | — |", SEND]).join()).toContain(none);
+  expect(planned([...LIST, "| Cleared? | conditional | Send the intro, Pause | — |", SEND, "| Pause | delay | Send the intro | — |"]).join()).toContain(none);
+  expect(planned([...LIST, RULE, SEND, STOP], { steps: "1. Conditional: Cleared?; inputs: `$.score`" }).join()).toContain(none);
+  expect(planned([...LIST, RULE, SEND, STOP])).toEqual([]);
+});
+
+test("Build is refused when the rule on a list sends whoever it cleared and whoever it didn't to one step", () => {
+  t = tempFactory();
+  const { code } = save(t.f, DNC);
+  const graph = (stopAt: string) => ({ nodes: [
+    { id: "in", name: "webhook", nodeType: "trigger" },
+    { id: "list", name: STEP, nodeType: "code", code: readFileSync(code, "utf8"), inputSchema: { domain: { type: "string", sourceNodeId: "in", sourcePath: "$.domain" } }, incomingEdges: [{ sourceNode: "in" }] },
+    { id: "rule", name: "Cleared?", nodeType: "conditional", conditionalMode: "rules", inputSchema: { clear: { type: "boolean", sourceNodeId: "list", sourcePath: "$.clear" } }, incomingEdges: [{ sourceNode: "list" }],
+      rulesConditionalConfig: { rules: [{ id: "yes", name: "Cleared", condition: { type: "BinOp", dataPath: ["clear"], operator: "True" } }] } },
+    { id: "send", name: "Send the intro", nodeType: "tool", incomingEdges: [{ sourceNode: "rule", ruleId: "yes" }, ...(stopAt === "send" ? [{ sourceNode: "rule", isDefaultRoute: true }] : [])] },
+    { id: "stop", name: "Stop", nodeType: "code", code: "def handler(context):\n    return {}\n", incomingEdges: stopAt === "stop" ? [{ sourceNode: "rule", isDefaultRoute: true }] : [{ sourceNode: "send" }] },
+  ] });
+  expect(idleLists(graph("send"))).toEqual([expect.stringContaining(`the rule "Cleared?" sends whoever the step "${STEP}" cleared and whoever it didn't to the same step`)]);
+  expect(idleLists(graph("stop"))).toEqual([]);
+});
+
+test.skipIf(process.getuid?.() === 0)("a folder of lists gw can't open is said with the command that gives access, never as no list", () => {
+  t = tempFactory();
+  save(t.f, DNC);
+  const dir = join(t.f.root, "clients/acme/suppression");
+  const play = createPlay(t.f, "acme", IDEA, { id: "x" });
+  chmodSync(dir, 0o000);
+  try {
+    expect(said(() => planLists(t!.f, play))).toContain(`gw can't open the folder of acme's saved opt-out lists (EACCES), so it can't tell who opted out. Give yourself access, then run it again: chmod -R u+rwX "${dir}"`);
+  } finally {
+    chmodSync(dir, 0o755);
+  }
 });

@@ -113,6 +113,8 @@ export interface DeclaredSend {
    * "The plan says nothing leaves Clay", and never that nothing does.
    */
   declares: "recipient" | "system" | "nobody" | "flow" | "sends" | null;
+  /** Null only because of the steps it leads to: a loop, a map or a fork that sends nothing itself. Those steps answer for themselves. */
+  holds?: true;
   /** The step's own cell as read: which recipient or system, and the field that holds it. Null when it says none of them. */
   gets: Gets | null;
 }
@@ -141,7 +143,7 @@ export function declaredSends(dir: string): DeclaredSend[] | "unknown" {
     return gets && inside(n) ? "nobody" : flows(n) ? "flow" : null;
   };
   // A step named only under "Goes to" is a node too, with nothing said of it.
-  return nodes.map((n) => { const gets = twice.has(norm(n.name)) ? null : readGets(n.gets ?? ""); return { step: n.name, declares: declares(n, gets), gets }; });
+  return nodes.map((n) => { const gets = twice.has(norm(n.name)) ? null : readGets(n.gets ?? ""); const says = declares(n, gets); return { step: n.name, declares: says, gets, ...(says === null && gets?.kind === "nobody" && quiet(n) ? { holds: true as const } : {}) }; });
 }
 
 /** What a new plan must get right about who gets what. Run when Plan finishes, never on a plan already approved. */
@@ -212,11 +214,13 @@ const replan = (d: SendsOf, step: string, words: string) => (d.ref ? `${REPLAN}g
 export const sendReplan = (ref: string, errors: readonly string[]): string | null => (errors.some((e) => e.includes(REPLAN)) ? `gw reopen ${ref} --gate A --comment "say who gets what each step sends"` : null);
 
 /** Every step of a draft that may act outside Clay, with who gets it and what it uses, and what is wrong with it. */
-export function draftSends(d: SendsOf): { sends: DraftSend[]; errors: string[] } {
+export function draftSends(d: SendsOf): { sends: DraftSend[]; errors: string[]; unseen: string[] } {
   const nodes = builtNodes(d.graph);
   const who = new Set(nodes.filter((n) => isWho(n.name)).map((n) => n.id));
   const sends: DraftSend[] = [];
   const errors: string[] = [];
+  /** Steps that call a function Greenware can't read, so they may reach somebody. */
+  const unseen: string[] = [];
   for (const n of nodes) {
     if (who.has(n.id) || nodeKind(n.type) === "trigger") continue;
     const does = stepWrites(d.graph, n.id, false, d.facts);
@@ -228,6 +232,7 @@ export function draftSends(d: SendsOf): { sends: DraftSend[]; errors: string[] }
       else if (gets && gets.kind !== "nobody") sends.push({ id: n.id, step: n.name, says: gets.says, uses: [], idle: true });
       continue;
     }
+    if (nodeFacts(n.raw).tools?.some((x) => /^(?:clay_function|subworkflow):/.test(x)) && out?.some((x) => !isKnown(x))) unseen.push(n.name);
     if (d.says) {
       const sure = out?.find(isKnown);
       const again = `Take the step out, or have the plan say who gets it. ${replan(d, n.name, "say who gets what it sends")}`;
@@ -237,7 +242,7 @@ export function draftSends(d: SendsOf): { sends: DraftSend[]; errors: string[] }
     }
     sends.push({ id: n.id, step: n.name, says: gets?.says ?? null, ...usesOf(d, nodes, who, n, gets ?? null) });
   }
-  return { sends, errors };
+  return { sends, errors, unseen };
 }
 
 /** Whether a step, by its type and what it calls, isn't sure to stay inside Clay. */

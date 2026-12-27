@@ -27,7 +27,7 @@ import { z } from "zod";
 import { BuildRecord, BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
 import { planListErrors } from "./saved-lists.ts";
-import { planListsMissing, refreshListCode } from "./suppression.ts";
+import { listProblems, planListsMissing, refreshListCode } from "./suppression.ts";
 import { audienceResolutionInputs, markedPlanErrors, validateStage } from "./validate.ts";
 import { lostRecipes } from "./audience-recipes.ts";
 import { AUDIENCES_FILE, completeAudienceResolution, TARGETS_FILE, takeBackAudienceResolution, validateAudienceResolution, wholeTargets } from "./audience-resolution.ts";
@@ -1569,6 +1569,15 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (problem) {
     play = finishAttempt(f, ref, run, key, "blocked", [problem]);
     return setStatus(f, play, "blocked", problem);
+  }
+  if (["plan", "build", "verify"].includes(play.stage) && (play.deliverable === "workflow" || play.deliverable === "function")) {
+    // A damaged opt-out list can't be applied or said to be: a person saves it again before anything is spent.
+    const [damaged] = listProblems(f, play.client);
+    if (damaged) {
+      const said = `${damaged.text}, then gw retry ${refString(play)}`;
+      play = finishAttempt(f, ref, run, key, "blocked", [said]);
+      return setStatus(f, play, "blocked", said);
+    }
   }
   if (play.stage === "verify" && play.deliverable === "workflow") {
     // A signal trigger has no test rows of its own: the engine makes its events, so nobody has to (ORCHID-739).

@@ -4,6 +4,7 @@ import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts"
 import { nowIso, sha256, writeAtomic } from "./fsutil.ts";
 import { fingerprintOf, isKeyed } from "./integrity.ts";
 import { type PlayRef, playDir } from "./play.ts";
+import { quoteArg } from "./reasons.ts";
 import { planSuppressionLists } from "./validate.ts";
 
 /**
@@ -160,6 +161,9 @@ export const LIST_INPUTS: Readonly<Record<SuppressionKind, readonly string[]>> =
 /** Mail providers anybody has an address at: such an address says nothing of the company somebody works for. */
 export const FREE_MAIL: readonly string[] = ["126.com", "163.com", "aol.com", "fastmail.com", "free.fr", "gmail.com", "gmx.com", "gmx.de", "gmx.net", "googlemail.com", "hey.com", "hotmail.co.uk", "hotmail.com", "hotmail.fr", "icloud.com", "laposte.net", "libero.it", "live.com", "mac.com", "mail.com", "mail.ru", "me.com", "msn.com", "orange.fr", "outlook.com", "pm.me", "proton.me", "protonmail.com", "qq.com", "t-online.de", "web.de", "yahoo.co.in", "yahoo.co.jp", "yahoo.co.uk", "yahoo.com", "yahoo.de", "yahoo.fr", "yandex.com", "yandex.ru", "ymail.com", "zoho.com"];
 
+/** Sites where many companies have a page: a link to one says nothing of the company behind it. Its own subdomains (`uk.linkedin.com`) neither. */
+export const SHARED_SITES: readonly string[] = ["crunchbase.com", "facebook.com", "fb.com", "github.com", "instagram.com", "linkedin.com", "linktr.ee", "medium.com", "sites.google.com", "tiktok.com", "twitter.com", "wikipedia.org", "x.com", "youtu.be", "youtube.com"];
+
 /** Python that reads one input as gw does (readValue): its value, or why there is none. */
 const reader = (name: string, reads: SuppressionKind, list: SuppressionKind): string[] => [
   `def ${name}(value):`,
@@ -192,6 +196,7 @@ const handler = (kind: SuppressionKind): string =>
         "import re",
         "",
         `FREE_MAIL = frozenset(${JSON.stringify(FREE_MAIL)})`,
+        `SHARED_SITES = (${SHARED_SITES.map((x) => JSON.stringify(x)).join(", ")})`,
         "",
         ...reader("_domain", "domain", kind),
         ...reader("_email", "email", kind),
@@ -205,6 +210,9 @@ const handler = (kind: SuppressionKind): string =>
         "    # Anything it was given and couldn't read may be the one on the list.",
         `    if "${unreadable(kind)}" in (why, bad):`,
         `        return {"clear": False, "suppressed": False, "reason": "${unreadable(kind)}", "key": ""}`,
+        "    # An address or a page anybody can have says nothing of the company.",
+        `    if own in FREE_MAIL or any(("." + own).endswith("." + x) for x in SHARED_SITES):`,
+        `        own = ""`,
         `    key = own or ("" if work in FREE_MAIL else work)`,
         `    return {"clear": bool(key), "suppressed": False, "reason": "" if key else "${noValue(kind)}", "key": key}`,
         "",
@@ -228,7 +236,7 @@ const olderHandler = (kind: SuppressionKind): string =>
 /**
  * The `[GREENWARE] suppress: <name>` code node's handler: set membership, no network, well inside the 1 s limit. A list
  * of emails takes the input `email`. A list of companies takes `domain`, `email` or both: it finds the company's own
- * domain and the one of a work email, and a personal address says nothing of a company. `clear` is true only for somebody
+ * domain and the one of a work email, and a personal address or a page on a shared site says nothing of a company. `clear` is true only for somebody
  * it looked up and didn't find: nothing to look up, or anything it was given and can't read, is neither `clear` nor
  * `suppressed`, and `reason` says which. `key` is the value it looked up.
  */
@@ -282,6 +290,7 @@ export function refreshListCode(f: Factory, clientId: string): void {
 /** Save a confirmed list: clients/<id>/suppression/<name>.csv plus the code node it becomes (<name>.py). */
 export function saveSuppressionList(f: Factory, clientId: string, list: SuppressionList, by = process.env.USER ?? "unknown"): { csv: string; code: string } {
   loadClient(f, clientId);
+  suppressionLists(f, clientId); // a folder gw can't read is said before anything is written
   const dir = join(clientDir(f, clientId), "suppression");
   const csv = join(dir, `${list.name}.csv`);
   const code = join(dir, `${list.name}.py`);
@@ -301,15 +310,91 @@ export function saveSuppressionList(f: Factory, clientId: string, list: Suppress
 /** What saving a list does, for whoever is asked to confirm it: only what gw enforces. */
 export const SAVED_LIST_DOES = "From now on gw refuses a workflow plan that reaches people without a step that checks this list first, unless a person decides at Gate A that it doesn't apply. Gate B says what the built step does. A segment or search is never checked against it, and a function only when its spec names it. Plays already planned or live change only when you have them changed.";
 
-/** What a saved list holds, by the heading saveSuppressionList writes. */
-export const savedKind = (f: Factory, clientId: string, name: string): SuppressionKind =>
-  readFileSync(join(clientDir(f, clientId), "suppression", `${name}.csv`), "utf8").startsWith("email") ? "email" : "domain";
+/** How a plan says, under `## Graph`, that no row can be looked up in a list. */
+export const nothingToLookUp = (list: string) => `Nothing to look up for the opt-out list ${list}: <why no row has one>`;
 
-/** The client's saved suppression lists, by name. */
+/** The folder of a client's lists can't be opened: `fix` is the command that gives access. */
+export class ListsUnreadable extends FactoryError {
+  constructor(readonly why: string, readonly fix: string) {
+    super(`${why}. Give yourself access, then run it again: ${fix}`);
+  }
+}
+
+const LIST_FILE = /^([a-z0-9][a-z0-9-]{0,39})\.(?:csv|py|json)$/;
+
+/** The client's saved suppression lists, by name: one with any of its files left counts, so a damaged one never reads as none (listProblem). */
 export function suppressionLists(f: Factory, clientId: string): string[] {
   const dir = join(clientDir(f, clientId), "suppression");
-  return existsSync(dir) ? readdirSync(dir).filter((x) => x.endsWith(".csv")).map((x) => x.slice(0, -4)).sort() : [];
+  if (!existsSync(dir)) return [];
+  try {
+    return [...new Set(readdirSync(dir).flatMap((x) => LIST_FILE.exec(x)?.[1] ?? []))].sort();
+  } catch (e) {
+    throw new ListsUnreadable(`gw can't open the folder of ${clientId}'s saved opt-out lists (${(e as NodeJS.ErrnoException).code ?? "it can't be read"}), so it can't tell who opted out`, accessCommand(dir));
+  }
 }
+const accessCommand = (dir: string) => `chmod -R u+rwX ${quoteArg(dir)}`;
+
+export interface ListProblem {
+  name: string;
+  /** What is wrong with its files. */
+  why: string;
+  /** The command that puts it right. */
+  fix: string;
+  /** Both, as one sentence. */
+  text: string;
+}
+
+/** A saved list as its three files have it. */
+function readList(f: Factory, clientId: string, name: string): { kind: SuppressionKind; script: string } | { problem: ListProblem; kind?: SuppressionKind } | null {
+  const dir = join(clientDir(f, clientId), "suppression");
+  const folder = join("clients", clientId, "suppression");
+  const problem = (why: string, fix: string, does = "Save it again") => ({ problem: { name, why, fix, text: `${clientId}'s saved opt-out list ${name} can't be used: ${why}. ${does}: ${fix}` } });
+  const text: Partial<Record<"csv" | "py" | "json", string>> = {};
+  for (const kind of ["csv", "py", "json"] as const) {
+    try {
+      text[kind] = readFileSync(join(dir, `${name}.${kind}`), "utf8");
+    } catch (e) {
+      const { code } = e as NodeJS.ErrnoException;
+      if (code !== "ENOENT") return problem(`gw can't read ${join(folder, `${name}.${kind}`)} (${code ?? "unknown error"})`, accessCommand(dir), "Give yourself access");
+    }
+  }
+  if (text.csv === undefined && text.py === undefined && text.json === undefined) return null;
+  const [head, ...values] = (text.csv ?? "").trimEnd().split("\n");
+  const kind: SuppressionKind | undefined = head === "email" || head === "domain" ? head : undefined;
+  const parsed = (raw: string | undefined): unknown => {
+    try {
+      return JSON.parse(raw ?? "null");
+    } catch {
+      return null;
+    }
+  };
+  const note = parsed(text.json) as { name?: unknown; kind?: unknown; entries?: unknown } | null;
+  const noted = note?.name === name && note.kind === kind && note.entries === values.length;
+  const whole = kind !== undefined && values.length > 0 && values.every((v) => v.trim() !== "");
+  const again = `gw client suppression ${clientId} ${name} --csv`;
+  // The person confirms it again with its count and examples, so the file they saved last is offered only while both others don't contradict it.
+  const bad = (why: string) => ({ ...problem(why, whole && noted ? `${again} ${quoteArg(join(dir, `${name}.csv`))}` : `${again} <file>`), ...(kind ? { kind } : {}) });
+  const gone = (["csv", "py", "json"] as const).filter((x) => text[x] === undefined).map((x) => join(folder, `${name}.${x}`));
+  if (gone.length) return bad(`${gone.join(" and ")} ${gone.length === 1 ? "is" : "are"} gone`);
+  if (!whole) return bad(`${join(folder, `${name}.csv`)} doesn't hold a list as gw saves it`);
+  const own = generated(text.py!);
+  if (!own) return bad(`${join(folder, `${name}.py`)} isn't the code gw writes for it`);
+  const entries = parsed(/frozenset\((.*)\)\n$/.exec(own.head)![1]);
+  if (own.kind !== kind || JSON.stringify(entries) !== JSON.stringify(values)) return bad(`${name}.csv and ${name}.py in ${folder} don't hold the same entries (${values.length} and ${Array.isArray(entries) ? entries.length : "none that can be read"})`);
+  if (!noted) return bad(`${join(folder, `${name}.json`)} doesn't say what ${name}.csv holds (${values.length} ${kind}${values.length === 1 ? "" : "s"})`);
+  return { kind, script: text.py! };
+}
+
+/** Why a saved list can't be used, or null: its files must say the same, or nobody can tell who is on it. */
+export function listProblem(f: Factory, clientId: string, name: string): ListProblem | null {
+  const list = readList(f, clientId, name);
+  return list && "problem" in list ? list.problem : null;
+}
+/** Every one of the client's saved lists that can't be used. */
+export const listProblems = (f: Factory, clientId: string): ListProblem[] => suppressionLists(f, clientId).flatMap((x) => listProblem(f, clientId, x) ?? []);
+
+/** What a saved list holds. */
+export const savedKind = (f: Factory, clientId: string, name: string): SuppressionKind => readList(f, clientId, name)?.kind ?? "domain";
 
 /** Suppression lists the client's standards name (`suppression: <name>` or `suppression/<name>`) that no one has saved yet, and whether its Clay plan has Audiences, which may hold them instead. */
 export function standardsLists(f: Factory, clientId: string, clientFolder = clientDir(f, clientId)): { named: string[]; audiences: boolean } {
@@ -349,29 +434,30 @@ export function namedLists(text: string, step = false): string[] {
   return [...named].filter((n) => NAME.test(n)).sort();
 }
 
-/** The suppression lists a play's plan applies (`needed`) and the ones the client hasn't saved (`missing`), in the plan's order. */
+/** The suppression lists a play's plan applies (`needed`) and the ones the client hasn't saved, or whose files are damaged (`missing`), in the plan's order. */
 export function planListsMissing(f: Factory, play: PlayRef): { needed: string[]; missing: string[] } {
   const dir = playDir(f, play);
   const plan = join(dir, "plan.md");
   if (!existsSync(plan)) return { needed: [], missing: [] };
-  const saved = join(clientDir(f, play.client), "suppression");
   const needed = planSuppressionLists(readFileSync(plan, "utf8"));
-  return { needed, missing: needed.filter((n) => !existsSync(join(saved, `${n}.csv`))) };
+  return { needed, missing: needed.filter((n) => { const list = readList(f, play.client, n); return !list || "problem" in list; }) };
 }
 
 /** `listIdentity`, keyed: it goes into files a factory commits, and a plain hash of a list of one gives that one away. */
 export const listFingerprint = (f: Factory, script: string): string => fingerprintOf(f.root, listIdentity(script));
 
+/** In place of a list's fingerprint while its files can't be used: it is no list anybody approved, built with or decided about. */
+export const DAMAGED = "damaged";
+
 /**
- * Which list is saved under a name, by its generated code (listFingerprint) or its CSV when there is none. Null when
- * absent. `like` is a recorded hash to answer in the same form: an earlier gw recorded a plain one.
+ * Which list is saved under a name, by its generated code (listFingerprint). Null when absent, DAMAGED when its files
+ * can't be used. `like` is a recorded hash to answer in the same form: an earlier gw recorded a plain one.
  */
 export function suppressionListHash(f: Factory, clientId: string, name: string, like?: string): string | null {
-  const dir = join(clientDir(f, clientId), "suppression");
-  const at = (file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), "utf8") : null);
-  const [code, csv] = [at(`${name}.py`), at(`${name}.csv`)];
-  const identity = code !== null ? listIdentity(code) : csv !== null ? sha256([csv]) : null;
-  if (identity === null) return null;
+  const list = readList(f, clientId, name);
+  if (!list) return null;
+  if ("problem" in list) return DAMAGED;
+  const identity = listIdentity(list.script);
   return like !== undefined && !isKeyed(like) ? identity : fingerprintOf(f.root, identity);
 }
 

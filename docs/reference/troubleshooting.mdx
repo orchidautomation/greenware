@@ -1350,7 +1350,7 @@ The save prints which plays still need which lists, so with several plays waitin
 
 ### "has no step for the saved opt-out list" or "can run without" a list step (Plan)
 
-The client saved an opt-out list, and the plan has a step that contacts somebody, hands a record over or writes outside Clay without checking that list first. The message names the list, the steps, and the node to add (`[GREENWARE] suppress: <name>`). `no rule acts on what … finds` means the list step is there and nothing stops the people on it. Plan gets one retry with the message and normally puts it right.
+The client saved an opt-out list, and the plan has a step that contacts somebody, hands a record over or writes outside Clay without checking that list first. The message names the list, the steps, and the node to add (`[GREENWARE] suppress: <name>`). `no rule acts on what … finds` means the list step is there and nothing stops the people on it: there is no rule, the rule's `inputs:` don't name `$.clear`, or everybody it lets through and everybody it doesn't go to the same step. Plan gets one retry with the message and normally puts it right.
 
 If it stops twice, retry with what to change: `gw retry <client>/<play>`. If the list shouldn't apply to this play, let Plan put the step in, then decide it yourself at Gate A: [When a saved list doesn't apply to a play](/guides/running-plays#when-a-saved-list-doesnt-apply-to-a-play).
 
@@ -1359,6 +1359,24 @@ If it stops twice, retry with what to change: `gw retry <client>/<play>`. If the
 You saved an opt-out list after this play was planned, so its plan has no step for it. Have it planned with the list (the message has the `gw reject` command), or approve with `--without-list <name>` when the list doesn't apply to this play.
 
 `--without-list` is refused when the plan does have a step for the list, since the workflow would apply it anyway: send the plan back with `gw reject … --without-list <name>` instead. It is refused for a list nobody saved, and for a segment, search, function or routine.
+
+### "this plan checks nobody against the saved opt-out list" (Gate A)
+
+The plan says that none of its rows has anything the list could be looked up by, for example a list of emails and rows that are companies. If that is right and the list doesn't matter for this play, approve with `--without-list <name>`. If it isn't, `gw reject` with a comment that says where the email or domain comes from.
+
+### "the list has changed since" or "The client's saved opt-out lists changed" (Gate A, Gate B, Publish)
+
+What you decide at a gate is about the saved lists as they are at that moment. Somebody saved a new list, or other entries under the same name, after you read the review or after an earlier `--without-list`. Read the review again (`gw show <client>/<play>`) and approve with what it asks for, or reject so that the plan applies the list.
+
+`Publish came back and published nothing` with a list's name means the same between your approval and Publish. The play waits at Gate B, and nothing went live.
+
+### "saved opt-out list … can't be used"
+
+gw saves a list as three files in `clients/<client>/suppression/`: `<name>.csv`, `<name>.py` and `<name>.json`. One is gone or can't be read, or they don't hold the same entries, so nobody can tell who is on the list. Until it is put right, Plan, Build and Verify don't start for that client's workflows and functions, no gate takes an approval, and nothing is published. Run the command in the message, which saves the list again. When it says `--csv <file>`, use your own copy of the list. Then `gw retry <client>/<play>`.
+
+### "gw can't open the folder of … saved opt-out lists"
+
+The folder `clients/<client>/suppression/` exists and your user can't read it, so gw can't tell which lists there are. The message has the `chmod` command that gives you access. If another user owns the folder, that user or an administrator has to run it.
 
 ### `budget_exhausted` (exit 79)
 

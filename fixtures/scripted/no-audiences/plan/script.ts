@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { standardsIn } from "../../../../src/core/standards.ts";
 import { citeAnswersInPlan } from "../../cite-answers.ts";
-import { otherLists } from "../lists.ts";
+import { emailLists, otherLists } from "../lists.ts";
 
 /** Where this plan applies each core standard (the node numbers are plan.md's Primitives). */
 const NODES: Record<string, string> = {
@@ -23,6 +23,13 @@ if (lists.length) {
   const chain = steps.map((x, i) => `| ${x} | code | ${steps[i + 1] ?? rule} | — |`).join("\n");
   const notes = lists.map((x, i) => `${12 + i}. Code: [GREENWARE] suppress: ${x}, the handler from suppression/${x}.py, verbatim; inputs: \`$.domain\`; outputs: \`$.clear\`, \`$.suppressed\`, \`$.reason\`. It runs right after 4, and 5 needs \`clear\` from it too.`).join("\n");
   writeFileSync("plan.md", text.replace(last, () => chain).replace("\n\n## Graph", () => `\n${notes}\n\n## Graph`));
+}
+const emails = emailLists();
+if (emails.length) {
+  const text = readFileSync("plan.md", "utf8");
+  const after = /(## Graph\n+(?:\|.*\n)+)/;
+  if (!after.test(text)) throw new Error("the no-audiences plan no longer has its graph");
+  writeFileSync("plan.md", text.replace(after, (all) => `${all}\n${emails.map((x) => `Nothing to look up for the opt-out list ${x}: every row is a company, and buyers come back without an email`).join("\n")}\n`));
 }
 const standards = standardsIn(".");
 if (standards.length) {

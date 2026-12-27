@@ -58,7 +58,7 @@ A list of do-not-contact emails is saved the same way, and a real client's belon
 gw client suppression acme dnc --csv ~/.greenware/app/examples/csv/suppression-dnc-emails.csv --yes
 ```
 
-Leave it out of a practice run. The practice plan has one row per company and no email to look up, so Plan is refused while `dnc` is saved. With real agents, the plan needs a step that checks each buyer's email before the results are handed over.
+The practice plan has one row per company and no email to look up, so it says that `dnc` has nothing to look up, and Gate A asks you about it by name. `--without-list dnc` on the approval below is your answer: this play doesn't check anybody against that list. If the plan should find an email and check it, reject it and say so. A plan by real agents that returns each buyer's email checks it before the results are handed over, and then asks nothing.
 
 What happens on import:
 
@@ -148,11 +148,12 @@ Check that node 4 is the suppression node, "the handler from suppression/custome
 gw client refresh acme
 gw client suppression acme customers --csv ~/.greenware/app/examples/csv/suppression-customers.csv --yes
 gw client suppression acme competitors --csv ~/.greenware/app/examples/csv/suppression-competitors.csv --yes
+gw client suppression acme dnc --csv ~/.greenware/app/examples/csv/suppression-dnc-emails.csv --yes
 gw client gold acme closed_won --csv ~/.greenware/app/examples/csv/gold-closed-won.csv
 gw idea acme 'lookalikes off a CSV of last quarter'\''s closed-won, routed to AEs; we don'\''t have Audiences on our plan' --id csv-01
 gw answer acme/csv-01 --defaults
 gw show acme/csv-01
-gw approve acme/csv-01 --gate A
+gw approve acme/csv-01 --gate A --without-list dnc
 gw show acme/csv-01                       # the Gate B review; the approval covers what you read here
 gw approve acme/csv-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2, A3' --ack-no-standards
 ```

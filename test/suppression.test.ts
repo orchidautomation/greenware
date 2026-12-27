@@ -122,6 +122,10 @@ test("a list of companies finds a company by its own domain and by a work email,
   expect(says({ domain: "good.example" }, { email: "ann@good.example" }, { domain: "good.example", email: "ann@gmail.com" }, { domain: "good.example", email: "ann@other.example" })).toEqual(["clear good.example", "clear good.example", "clear good.example", "clear good.example"]);
   // Neither, or only an address that says nothing of where somebody works.
   expect(says({}, { domain: "", email: null }, { email: "ann@gmail.com" }, { domain: " ", email: "ann@OUTLOOK.com" })).toEqual(Array(4).fill("no domain or work email"));
+  // A mail provider or a shared site in the company's place says nothing of the company either.
+  expect(says({ domain: "gmail.com" }, { domain: "https://www.linkedin.com/company/acme" }, { domain: "uk.linkedin.com", email: "ann@gmail.com" })).toEqual(Array(3).fill("no domain or work email"));
+  expect(says({ domain: "linkedin.com", email: "ann@good.example" }, { domain: "notlinkedin.com" })).toEqual(["clear good.example", "clear notlinkedin.com"]);
+  expect(answers("domain", ["linkedin.com"], [{ domain: "linkedin.com" }], true)).toEqual(["on the list"]);
   // What it can't read may be the one on the list.
   expect(says({ domain: "good.example", email: "ann@acme.com, bob@good.example" }, { domain: "Acme Inc", email: "ann@good.example" })).toEqual(Array(2).fill("not one readable domain or work email"));
   // Somebody put the provider itself on the list.

@@ -28,6 +28,8 @@ import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { ownLists, publishProblem, rebuildListsCommand, submittedProblem } from "./live-lists.ts";
 import { type BuiltLists, builtLists, specLists, stepScript } from "./held-lists.ts";
 import { rememberListCheck } from "./list-checks.ts";
+import { listsSinceGateB, unseenListErrors } from "./saved-lists.ts";
+import { listProblems } from "./suppression.ts";
 import { withOutputs } from "./list-reads.ts";
 import { asideSteps, ListTests } from "./list-tests.ts";
 import { functionEvidenceHash, readSnapshot, snapshotOf, snapshotRecord } from "./snapshot.ts";
@@ -310,7 +312,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     if (read.exitCode !== 0) return [`could not read the draft's steps to check who gets what: ${errorMessage(read.stderr)}`];
     steps = read.json;
   }
-  const { sends, errors: sendErrors } = draftSends({
+  const { sends, errors: sendErrors, unseen } = draftSends({
     graph: steps, facts: draftFacts(f, play, (args) => answerOf(checkRead(f, play, "build", args))), says: play.deliverable === "workflow" ? planned(dir) : null,
     settings: play.deliverable === "workflow" ? playSettings(f, play).map((x) => x.name) : [],
     onList: onRepList(f, play.client),
@@ -376,7 +378,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       graphBody = withOutputs(read, wf, graph.json);
     }
     lists = builtLists(f, play, graphBody, read, members ?? undefined, goLiveChanges);
-    wrong.push(...lists.errors);
+    wrong.push(...lists.errors, ...unseenListErrors(f, play, unseen, Object.keys(lists.hashes)));
   }
   if (wrong.length) return wrong;
   const takenAt = nowIso();
@@ -1016,6 +1018,8 @@ function publishPlay(f: Factory, play: PlayState): PublishResult {
       return { ok: false, error: (e as Error).message };
     }
   }
+  const [damaged] = listProblems(f, play.client);
+  if (damaged) return { ok: false, error: `${damaged.text}, then gw retry ${refString(play)}. gw published nothing now` };
   if (!isGateApproved(f, play, "B")) return { ok: false, error: gateApprovalProblem(f, play, "B") };
   const unfollowed = answersInTheWay(f, play);
   if (unfollowed) return { ok: false, error: unfollowed };
@@ -1027,6 +1031,8 @@ function publishPlay(f: Factory, play: PlayState): PublishResult {
     const submitted = functionSubmitted(f, play);
     const drift = draftDrift(f, play, "publish", snap, !submitted);
     if (drift.length) return { ok: false, error: driftError(drift) };
+    const news = submitted ? null : listsSinceGateB(f, play, loadApproval(f, play, "B")?.savedLists);
+    if (news) return { ok: false, backToGateB: true, error: `Publish came back and published nothing, because your approval doesn't cover this: ${news}` };
     const calls = submitted ? null : publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits: [], unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, loadApproval(f, play, "B")?.uncheckedCalls);
     if (calls) return { ok: false, error: `${calls}. Nothing was published` };
     const published = publishFunction(f, play, snap);
@@ -1168,7 +1174,8 @@ function publishPlay(f: Factory, play: PlayState): PublishResult {
   if ("shut" in found) return { ok: false, final: true, error: `${found.shut.why}. gw published nothing now. ${known()}. ${neverOnReopen(play)}` };
   if ("unread" in found) return { ok: false, passing: found.passing, error: `${found.unread}. gw published nothing now. ${known()}. gw retry ${refString(play)} reads it again${found.wrong ? `. If that keeps failing: ${neverOnReopen(play).replace(/^H/, "h")}` : ""}` };
   // What stays off is the person's to decide, and they decided on what Gate B showed them.
-  const unseen = offUnseen(found, approval?.staysOff);
+  // So is a list saved, or saved again, since then: this play doesn't apply it.
+  const unseen = offUnseen(found, approval?.staysOff) ?? listsSinceGateB(f, play, approval?.savedLists);
   if (unseen) {
     const live = elsewhere();
     if (live) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. ${live}. Then gw retry ${refString(play)} takes the play back to Gate B` };

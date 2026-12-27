@@ -17,7 +17,7 @@ const name = "do-not-contact";
 const state = JSON.parse(readFileSync("state.json", "utf8"));
 const listed = existsSync(`.greenware/context/client/suppression/${name}.csv`) && !state.withoutLists?.[name];
 change("plan.md", [
-  ...(listed ? [["11. Rep task to seed AE.", `11. Rep task to seed AE.\n12. Code: [GREENWARE] suppress: ${name}; inputs: \`$.domain\`. It runs right after the trigger, before every other step.`]] as [string, string][] : []),
+  ...(listed ? [["11. Rep task to seed AE.", `11. Rep task to seed AE.\n12. Code: [GREENWARE] suppress: ${name}; inputs: \`$.domain\`. It runs right after the trigger, before every other step.\n13. Conditional: Cleared by the opt-out list?; inputs: \`$.clear\` of 12. True goes on; the default route stops.`]] as [string, string][] : []),
   ["1. Trigger: audience_scheduled, weekly, segment \"Closed-won last 45d\".", "1. Trigger: audience_scheduled, weekly, segment \"Closed-won last 45d\"; outputs: `$.domain`."],
   ...(listed ? [
     ["| audience_scheduled | trigger | Find similar companies | — |", `| audience_scheduled | trigger | [GREENWARE] suppress: ${name} | — |

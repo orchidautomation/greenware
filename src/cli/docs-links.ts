@@ -104,6 +104,8 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/^Gate A has something to show you/, "gate-a-has-something-to-show-you-before-you-say-yes"],
   [/^Someone changed the saved audience|^The live plays that the saved audience|Clay didn't show the saved filter/, "someone-changed-the-saved-audience--in-clay-after-you-were-shown-it"],
   [/Gate A needs your yes to/, "gate-a-needs-your-yes-to-one-more-thing"],
+  [/saved opt-out list \S+ can't be used/, "saved-opt-out-list--cant-be-used"],
+  [/^gw can't open the folder of .* saved opt-out lists/, "gw-cant-open-the-folder-of--saved-opt-out-lists"],
   [/^--without-list |^This plan applies .* so approving it can't leave/, "this-plan-has-no-step-for-the-saved-opt-out-list-gate-a"],
   [/has no step for the saved opt-out list|can run without "\[GREENWARE\] suppress|no rule acts on what "\[GREENWARE\] suppress/, "has-no-step-for-the-saved-opt-out-list-or-can-run-without-a-list-step-plan"],
   [/a newer research proposal is waiting/, "a-newer-research-proposal-is-waiting"],

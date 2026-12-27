@@ -2882,11 +2882,13 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "suppression") {
-    const { readSuppressionCsv, SAVED_LIST_DOES, saveSuppressionList, suppressionLists } = await import("../core/suppression.ts");
+    const { listProblems, readSuppressionCsv, SAVED_LIST_DOES, saveSuppressionList, suppressionLists } = await import("../core/suppression.ts");
     if (!p.positional[1]) {
       const lists = suppressionLists(f, cid);
       console.log(lists.length ? lists.join("\n") : `No suppression lists. Add one: gw client suppression ${cid} <name> --csv <file>`);
-      return 0;
+      const broken = listProblems(f, cid);
+      for (const x of broken) console.error(`gw: ${x.text}`);
+      return broken.length ? 1 : 0;
     }
     if (p.bool("yes") && !process.stdin.isTTY) throw new UsageError(yesNeedsTerminal(`gw client suppression ${cid} ${p.positional[1]} --csv <file>`));
     const list = readSuppressionCsv(p.positional[1], need(p.str("csv"), "--csv <file>"), { column: p.str("column") });

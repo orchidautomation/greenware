@@ -215,6 +215,8 @@ export interface ListPaths {
   aside: string[];
   /** The fields the list steps look up, as a person reads them: `$.email of the trigger`. */
   checked: string[];
+  /** A rule that reads the answer and sends whoever was cleared and whoever wasn't to one and the same step, while no other rule tells them apart. */
+  joined?: string;
   /** Steps that may contact an address the list didn't look up, though only people it cleared get to them: the first one, and why. */
   other?: { step: string; why: string };
 }
@@ -285,7 +287,7 @@ export function listPaths(graph: unknown, lists: readonly ListStep[], o: { membe
 
   /** The routes one list step decides: `cleared` for whoever it clears only, `stopped` for everyone else only. */
   const routes = ({ id, fields }: ListStep) => {
-    const out = { cleared: new Set<Edge>(), stopped: new Set<Edge>(), apart: new Set<Edge>(), at: undefined as string | undefined, doubt: undefined as string | undefined, blind: undefined as string | undefined };
+    const out = { cleared: new Set<Edge>(), stopped: new Set<Edge>(), apart: new Set<Edge>(), at: undefined as string | undefined, joined: undefined as string | undefined, parts: false, doubt: undefined as string | undefined, blind: undefined as string | undefined };
     const list = w.nodes.get(id)!;
     if (list.listMode === true) out.blind = `${name(id)} runs once for each item, so its answer is a list`;
     for (const p of lookedUp(list, fields)) {
@@ -318,6 +320,8 @@ export function listPaths(graph: unknown, lists: readonly ListStep[], o: { membe
       };
       const cleared = new Set(ways(true));
       const stopped = new Set([...ways(false), ...ways(undefined)]);
+      if (cleared.size && stopped.size && new Set([...cleared, ...stopped].map((e) => e.to)).size === 1) out.joined ??= at;
+      else out.parts = true;
       const only = [...cleared].filter((e) => !stopped.has(e));
       const aside = [...stopped].filter((e) => !cleared.has(e));
       if (!only.length) out.doubt ??= "its onward route isn't one that only `clear` being True opens";
@@ -401,11 +405,13 @@ export function listPaths(graph: unknown, lists: readonly ListStep[], o: { membe
       : elsewhere(x, w.all, mine, [...lists, ...every]);
     return why === null ? [] : [{ step: x, why }];
   });
+  const joined = mine.map((x) => decidedBy.get(x.id)!).find((x) => x.joined !== undefined && !x.parts)?.joined;
   const applies = mine.length > 0 && doubt === undefined && !blind && !others.length;
   if (blind) doubt = blind;
   return {
     applies,
     ...(doubt ? { doubt } : {}), ...(step === undefined ? {} : { step }),
+    ...(joined === undefined ? {} : { joined: w.name(joined) }),
     ...(contact === undefined ? {} : { contact: w.name(contact) }), ...(blind === undefined ? {} : { blind }),
     reaches: [...reaches], aside: !w.whole ? [] : [...w.nodes].filter(([x, n]) => all.has(x) && !ordinary.has(x) && !result(x) && ["inside", "note"].includes(kindOf(n, called).kind)).map(([x]) => x),
     checked: [...new Set(mine.flatMap((x) => lookedUp(w.nodes.get(x.id)!, x.fields).map((p) => fieldText(p, w.all))))].sort(),
