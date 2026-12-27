@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs
 import { dirname, join, relative } from "node:path";
 import { z } from "zod";
 import { clayx, type ClayCallOptions, definitelyNotAccepted, notFound } from "../clay/clayx.ts";
+import { spreadsheetText } from "./csv-cells.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { badFileError, nowIso, readFile, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { isGateApproved, loadApproval } from "./gates.ts";
@@ -225,7 +226,7 @@ const UNFINISHED = "unfinished";
 const NEW_PLAY = "to get the rest, start a new play. It pages from the first record, and that counts against the quota again.";
 
 function csvCell(v: unknown): string {
-  const s = v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+  const s = spreadsheetText(v);
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

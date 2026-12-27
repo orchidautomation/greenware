@@ -219,10 +219,16 @@ async function explore(kind: Kind, { ways, name }: Walk, starts: [string, Factor
   await Promise.all([work(), work(), work(), work()]);
 }
 
+/** The ones with less left to say come first, so each test walks its own part. */
 const STATES = {
-  open: () => {},
   closed: (f: Factory, kind: Kind) => sign(f, { status: "done", value: kind === "value" ? "C1" : null, doneBy: "dana", doneAt: "2020-01-01T00:00:00.000Z" }),
   "closed late": (f: Factory, kind: Kind) => void recordPersonTodoDone(f, ref, TODO, { by: "dana", ...(kind === "value" ? { value: "C0999" } : { noValue: true }) }),
+  "closed late with a value, then not needed": (f: Factory) => {
+    for (const said of [{ value: "C0123" }, { noValue: true }] as const) recordPersonTodoDone(f, ref, TODO, { by: "dana", ...said });
+  },
+  // Asked whether there is a value, the person gave one.
+  "closed late with a value": (f: Factory) => void recordPersonTodoDone(f, ref, TODO, { by: "dana", value: "C0123" }),
+  open: () => {},
   [EDITED]: (f: Factory) => {
     writeFileSync(join(f.root, "setup.before"), readFileSync(setupFile(f), "utf8"));
     edit(f);
@@ -277,20 +283,30 @@ async function answerStates(): Promise<[string, Factory][]> {
     make(f);
     return f;
   };
+  const as = (status: "manual" | "stopped") => since((f) => (answered(f), savePlay(f, { ...loadPlay(f, ref), status })));
   out.splice(8, 0,
+    ["stopped by the user, one answered since and the other not needed", as("stopped")],
+    ["left to a person, one answered since and the other not needed", as("manual")],
     ["stopped on one that is answered since, the other not needed", since(answered)],
     ["stopped on one that isn't needed since, nor the other", since((f) => void recordPersonTodoDone(f, ref, TODO, { by: "dana", noValue: true }))],
     ["stopped on one still open, the other not needed", open]);
-  return [...out, ["stopped on a value that the draft doesn't show", await stoppedAt("approved, and a value that the draft doesn't show")]];
+  out.splice(-1, 0, ["stopped on a value that the draft doesn't show", await stoppedAt("approved, and a value that the draft doesn't show")]);
+  return out;
 }
 
 async function states(kind: Kind): Promise<[string, Factory][]> {
   if (kind === "answer") return answerStates();
   const out: [string, Factory][] = [];
+  if (kind === "word") for (const [what, said] of [["said not to be needed", { noValue: true }], ["answered", { value: "C0123" }], ["open", null]] as const) {
+    const f = copy(atGate.word);
+    if (said) recordPersonTodoDone(f, ref, TODO, { by: "dana", ...said });
+    out.push([`at Gate B, ${what}`, f]);
+  }
   for (const [what, make] of Object.entries(STATES)) {
+    if (what.startsWith("closed late with a value") && kind !== "word") continue;
     const ready = copy(base[kind]);
     make(ready, kind);
-    out.push([`${what}, ready`, ready]);
+    const at = out.push([`${what}, ready`, ready]) - 1;
     const blocked = copy(ready.root);
     await advance(blocked, ref, { runner: runner({}), maxSteps: 1 });
     const play = loadPlay(blocked, ref);
@@ -307,6 +323,8 @@ async function states(kind: Kind): Promise<[string, Factory][]> {
       const later = copy(blocked.root);
       STATES[EDITED](later);
       out.push([`stopped on the to-do, then ${EDITED}`, later]);
+      // The places with the most ahead of them come last, so each test walks its own part.
+      out.push(...out.splice(at).reverse());
     }
   }
   return out;
@@ -336,7 +354,7 @@ export function everyWayOn(kind: Kind, names: string[]): void {
       for (const w of out) if (w.to === key && !saidFirst(w)) wrong.push(`${walk.name.get(key)}\n    ${key.slice(0, 700)}\n  ${w.did} changed nothing (exit ${w.code}), and the next step had said "${w.told.slice(0, 200)}": ${w.says.trim().slice(0, 600)}`);
     }
     expect(wrong.join("\n\n")).toBe("");
-  }, 60_000);
+  }, 120_000);
 
   test("every place those commands lead to has a way to a published play", async () => {
     expect(starts.map(([x]) => x)).toEqual(names);

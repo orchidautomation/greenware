@@ -38,7 +38,11 @@ export async function showReading<T>(whose: string, run: () => Promise<T>, out: 
         draw();
         return () => void open.splice(open.indexOf(title), 1);
       },
-      asked: (reads) => void (asked += reads),
+      // One read after another leaves the timer no turn, so each says itself how far it is.
+      asked: (reads) => {
+        asked += reads;
+        if (timer) draw();
+      },
       back: () => void back++,
     }, run);
   } finally {

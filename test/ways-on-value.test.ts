@@ -2,11 +2,6 @@
 import { everyWayOn } from "./ways-on.ts";
 
 everyWayOn("value", [
-  "open, ready",
-  "open, blocked",
-  "open, manual",
-  "open, stopped",
-  "stopped on the to-do, then edited by hand",
   "closed, ready",
   "closed, blocked",
   "closed, manual",
@@ -15,6 +10,11 @@ everyWayOn("value", [
   "closed late, blocked",
   "closed late, manual",
   "closed late, stopped",
+  "stopped on the to-do, then edited by hand",
+  "open, stopped",
+  "open, manual",
+  "open, blocked",
+  "open, ready",
   "edited by hand, ready",
   "edited by hand, blocked",
   "edited by hand, manual",

@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
+import { putBackLine } from "../core/approved-files.ts";
 import { confirmedLines } from "../core/confirmed.ts";
-import { checksOnlyNext, PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
+import { checksOnlyNext, PlayBusyError, putBackFirst, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage, withOtherClients } from "../core/workspace-owner.ts";
@@ -162,9 +163,12 @@ Run and watch
       the full-screen board of every play: pick one to see what it needs now
       (plays × stages, inbox, gates, graph, contract, log, cost); --client: one
       client's board (its plays, what needs you, its workflows, onboarding)
-  gw export <client>/<play> [--status completed] [--table t_ID]
+  gw export <client>/<play> [--status completed] [--test-runs] [--table t_ID]
       the play's results as deliverables/results.csv
-      (its [GREENWARE] result node, from Clay's run export)
+      (a row per live run, a column per field its [GREENWARE] result node
+      returned)
+      --test-runs: every run, tests marked in a column greenware_test_run,
+        as deliverables/results-with-tests.csv
   gw brief <client>/<play> --for decision-maker|crm-admin|reps [--flow]
         [--refresh] [--json]
       one reader's brief of the play, opening with its data flow
@@ -362,6 +366,19 @@ Clients
       the client's audiences and its audience recipes
       from workspace.json: filters, counts, owner, plays and signals; the
       recipes are the cuts approved plays ran on
+  gw client audience map <id> [--refresh] [--details] [--json]
+  gw client audience map <id> --accept --expect <code>
+                         [--set "<entry>=<answer>"]...
+  gw client audience map <id> --values <field> [--json]
+      what each audience a play needs is for this client: customers,
+      open deals, recent wins, lost deals, who fits, who never to
+      contact, who was contacted lately. --refresh reads Clay again;
+      --accept confirms the map you read, which --expect names by
+      the code printed with it: if anything in it changed in Clay
+      since, nothing is saved and it says what. Corrections go in
+      --set: a saved audience's id, "none: <why>", or for a company
+      it shows, example.<record>="leave out: <why>". --values lists
+      every value of a field the map shows only in part
   gw client audience forget <id> <key>
       remove one audience recipe and re-render audiences.md
   gw client standard <id> <key> --rule '...' [--impl "..."]
@@ -1702,8 +1719,19 @@ async function main(argv: string[], io: Io): Promise<number> {
     }
     case "export": {
       const { exportResults } = await import("../core/results.ts");
-      const r = exportResults(f, refArg(need(p.positional[0], "play"), f), { status: p.str("status"), table: p.str("table") });
+      const r = exportResults(f, refArg(need(p.positional[0], "play"), f), { status: p.str("status"), table: p.str("table"), testRuns: p.bool("test-runs") });
+      const s = (n: number) => (n === 1 ? "" : "s");
       console.log(`✓ Results of ${r.workflowId} (node ${r.nodeId}) → ${r.path}`);
+      console.log(`  ${r.rows} row${s(r.rows)}: ${r.columns.join(", ")}`);
+      if (p.bool("test-runs")) console.log(yellow(`  ⚠ ${r.tests} test run${s(r.tests)}${r.unknown ? ` and ${r.unknown} that may be tests` : ""} in it too: greenware_test_run says which. Don't hand it to a client`));
+      else if (r.tests) console.log(`  ${r.tests} test run${s(r.tests)} left out (--test-runs writes them too, marked, to results-with-tests.csv)`);
+      if (p.str("table")) console.log(yellow("  ⚠ This file is for importing into Clay, not for opening: a value from a stranger can run as a formula in a spreadsheet"));
+      if (r.others.length) console.log(yellow(`  ⚠ The file is partial: it has only ${p.str("status") ?? "completed"} runs. Not in it: ${r.others.join(", ")}`));
+      if (r.withoutResult) console.log(`  ${r.withoutResult} run${s(r.withoutResult)} ended before the result step, so ${r.withoutResult === 1 ? "it has" : "they have"} no row`);
+      if (r.escaped) console.log(`  ${r.escaped} cell${s(r.escaped)} that a spreadsheet could read as a formula start${r.escaped === 1 ? "s" : ""} with an apostrophe (')`);
+      if (r.kept) console.log(`  The older file wasn't as Greenware last wrote it, so it's kept: ${r.kept}`);
+      if (r.unnoted) console.log(yellow(`  ⚠ Greenware couldn't note what it wrote in .greenware/exports (${r.unnoted}), so the next export will keep this file under its own date too`));
+      if (r.missing.length) console.log(yellow(`  ⚠ deliverables/README.md names ${r.missing.join(", ")}, which no result has`));
       return 0;
     }
     case "questions": {
@@ -1986,12 +2014,14 @@ async function main(argv: string[], io: Io): Promise<number> {
       const waits = before.status === "ready" && (interrupted || (usingHerdr(f) && inspectRun(f, before).state === "idle"));
       try {
         if (!waits || from || p.bool("clear-rows") || p.bool("fresh-budget") || p.str("looked")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget"), looked: p.str("looked") });
+        else putBackFirst(f, ref);
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
       const what = before.status === "stopped" && !from ? "Resumed" : "Retrying";
       const said = done(`${what} ${refString(ref)}${from ? ` from ${stageDef(from).title}` : before.status === "stopped" ? "" : ` at ${stageDef(loadPlay(f, ref).stage).title}`}${p.bool("fresh-budget") ? " with a fresh loop budget" : ""}`);
-      return carryOn(f, io, { command: "retry", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { detach: p.bool("detach"), herdrOpen: true, lines: [said] });
+      const back = putBackLine(readEvents(f, ref).filter((e) => e.ts >= t0 && e.data.putBack).at(-1)?.data);
+      return carryOn(f, io, { command: "retry", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { detach: p.bool("detach"), herdrOpen: true, lines: [said, ...(back ? [back] : [])] });
     }
     case "stop": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -2117,16 +2147,16 @@ async function main(argv: string[], io: Io): Promise<number> {
     case "logs": {
       const ref = existingPlay(f, need(p.positional[0], "play"));
       const n = p.int("n") ?? 40;
-      const events = readEvents(f, ref).filter((e) => !p.bool("errors") || isErrorEvent(e));
+      const events = readEvents(f, ref).filter((e) => !p.bool("errors") || isErrorEvent(e)).slice(-n);
       // --json is JSONL: one whole event per line, long fields capped rather than the line cut.
       if (io.json) {
-        for (const e of events.slice(-n)) io.emit(logEventJson(e));
+        for (const e of events) io.emit(logEventJson(e));
         return 0;
       }
       // Text: a line per event fitted to the terminal; an error's full text wraps under it.
       // --errors with none prints nothing (like grep), so `gw logs <ref> --errors` stays scriptable.
       if (!events.length && !p.bool("errors")) io.print(`Nothing in ${refString(ref)}'s log yet.`);
-      for (const e of events.slice(-n)) for (const l of logEventLines(e)) io.print(l);
+      for (const e of events) for (const l of logEventLines(e)) io.print(l);
       return 0;
     }
     default:
@@ -2488,6 +2518,10 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     }
     await sheetSince(f, cid);
     return 0;
+  }
+  if (sub === "audience map") {
+    const { audienceMapCommand } = await import("./audience-map.ts");
+    return audienceMapCommand(f, cid, { accept: p.bool("accept"), expect: p.str("expect"), values: p.str("values"), refresh: p.bool("refresh"), details: p.bool("details"), json: io.json, set: p.list("set") }, io.emit);
   }
   if (sub === "sheet") {
     const { sheetLines, showSheet, yesCommand } = await import("./client-sheet.ts");
