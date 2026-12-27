@@ -356,6 +356,9 @@ export function doneWithoutValue(f: Factory, ref: PlayRef): PersonTodo[] {
   });
 }
 
+/** How a stop at Publish on what a person owes reads. */
+export const OWED_STOP = /^Publish: .*(?:only you can supply|supplied after this draft was built|gw can't see .* in the draft)/;
+
 /** Why Publish stops on what only a person can supply, and the commands that work there. */
 export interface PublishStop {
   problem: string;

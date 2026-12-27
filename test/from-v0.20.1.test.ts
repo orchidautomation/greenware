@@ -3,10 +3,13 @@
  * before one is spent on it, an approved play Publish waits for names commands that work there, and both are listed by
  * `gw recheck`. The plays here hold what v0.20.1 wrote: no golive.md, and approvals without what later versions record.
  */
-import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ClayTwin } from "../src/clay/twin.ts";
+import { injectFault } from "../src/clay/twin-faults.ts";
 import { acquireLease } from "../src/core/lease.ts";
+import { readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { renderPlay } from "../src/herdr/watch.ts";
 import { nowLines } from "../src/tui/now.ts";
@@ -34,7 +37,12 @@ const channel = { key: "slack.channel", what: "Create the Slack channel the summ
 const owner = { key: "owner.fallback", what: "The Salesforce User Id that gets leads with no owner", neededBy: "launch", setting: { name: "fallback_owner_id", where: "Salesforce > Setup > Users", kind: "id" } };
 let t: TempFactory;
 beforeEach(() => { t = tempFactory(); });
-afterEach(() => t.cleanup());
+afterEach(() => {
+  setSystemTime();
+  ClayTwin.prototype.exec = realExec;
+  delete process.env.GW_TWIN_PUBLISH_APPROVAL;
+  t.cleanup();
+});
 
 const now = () => loadPlay(t.f, ref);
 const path = (name: string) => join(playDir(t.f, ref), name);
@@ -42,6 +50,7 @@ const builds = () => readEvents(t.f, ref).filter((e) => e.type === "stage.starte
 const published = () => readEvents(t.f, ref).filter((e) => e.type === "note" && e.data.published).length;
 const today = () => new ScriptedRunner("lookalikes");
 const go = () => advance(t.f, ref, { runner: today(), maxSteps: 30 });
+const realExec = ClayTwin.prototype.exec;
 const recheck = () => inFlightReplans(t.f, listPlays(t.f));
 
 /** Every stage so far ran under v0.20.1. */
@@ -155,12 +164,75 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     }
     await stop();
     recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", noValue: true });
-    expect(nextStep(t.f, now()).command).toBe("gw retry acme/old");
+    // It stopped the same way three times, but not again: nothing says that the retry will.
+    expect(nextStep(t.f, now())).toMatchObject({ command: "gw retry acme/old", needsHuman: false, reason: "what Publish waited for is recorded: this publishes what Gate B approved" });
     expect(recheck()).toEqual([]);
     resetForRetry(t.f, ref);
     await go();
     expect([now().status, published(), builds()]).toEqual(["done", 1, 1]);
   });
+
+  test("a value recorded after two of the same stops: having it built in is a new step, and a retry that skips it counts again", async () => {
+    await approvedWith(channel);
+    const same = () => /same stop as last time \((\d+) times now\)/.exec(nextStep(t.f, now()).reason)?.[1];
+    const again = async () => (resetForRetry(t.f, ref), await stop(), same());
+    await stop();
+    expect([same(), await again()]).toEqual([undefined, "2"]);
+    recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", value: "C0123" });
+    expect(nextStep(t.f, now()).command).toBe('gw reopen acme/old --gate B --comment "use the values I supplied"');
+    expect([same(), await again(), await again()]).toEqual([undefined, undefined, "2"]);
+  });
+
+  for (const [what, sent, says] of [
+    ["got no answer", { command: "workflows publish", kind: "timeout", commit: false }, /A publish sent at .* never got a clear answer/],
+    ["waits for approval in Clay", { command: "approvals approve", kind: "timeout", commit: false }, /Clay approval \S+ is undecided.*Deny \S+ in Clay/],
+    ["got no answer, and Clay shows a version live", { command: "workflows publish", kind: "timeout", commit: false }, /Clay shows wf_\w+ live at snapshot .* Unpublish it there/],
+  ] as const) {
+    test(`an earlier publish ${what}: recording what the person owed isn't enough to publish again without them`, async () => {
+      await approvedWith(channel);
+      const record = (value: { value: string } | { noValue: true }) => recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", ...value });
+      record({ noValue: true });
+      if (what === "waits for approval in Clay") process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
+      let live = false;
+      // The twin leaves out `result`, which Clay sends as null while nobody decided.
+      ClayTwin.prototype.exec = function (args, cwd, scenario) {
+        const r = realExec.call(this, args, cwd, scenario);
+        const command = args.slice(0, 2).join(" ");
+        if (r && command === "approvals get") return { ...r, stdout: JSON.stringify({ result: null, ...JSON.parse(r.stdout) }) };
+        // Another snapshot than the one gw sent.
+        return r && live && command === "workflows get" ? { ...r, stdout: JSON.stringify({ ...JSON.parse(r.stdout), publishedSnapshotId: "snap_theirs" }) } : r;
+      };
+      injectFault(t.f.root, sent);
+      await go();
+      const { wait } = now();
+      if (wait?.until) setSystemTime(new Date(Date.parse(wait.until)));
+      else resetForRetry(t.f, ref);
+      live = what.endsWith("live");
+      const sends = () => readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").split("\n").filter((l) => l.includes('"phase":"started"') && l.includes('"workflows","publish"')).length;
+      const before = sends();
+      // The first stop, and the same one again.
+      for (const time of [1, 2]) {
+        record({ value: "C0123" });
+        const said = await stop();
+        expect(said).toMatch(says);
+        expect(nextStep(t.f, now()).reason).toMatch(says);
+        record({ noValue: true });
+        const next = nextStep(t.f, now());
+        expect([time, next.needsHuman, next.reason]).toEqual([time, true, expect.stringMatching(says)]);
+        expect(next.reason).not.toMatch(/what Publish waited for is recorded|same stop as last time/);
+        expect(next.alternatives?.every((a) => a.needsHuman) ?? true).toBe(true);
+        if (what === "got no answer") {
+          const id = readLedger(t.f, "acme").calls.find((c) => c.args[1] === "publish")!.callId!;
+          expect(next).toMatchObject({ action: "resolve_call", command: `gw client resolve-call acme ${id} did-not-happen` });
+          if (time === 2) resolveInterruptedCall(t.f, "acme", id, "did-not-happen", { by: "dana" });
+        } else expect(next).toMatchObject({ action: "retry", command: "gw retry acme/old" });
+        if (time === 1) resetForRetry(t.f, ref);
+      }
+      expect(sends()).toBe(before);
+      // Once the person has said that it never went live, the ledger shows it, and nobody else is needed.
+      if (what === "got no answer") expect(nextStep(t.f, now())).toMatchObject({ command: "gw retry acme/old", needsHuman: false });
+    });
+  }
 
   test("the board and the inbox say it waits for the person, before Publish has run", async () => {
     await approvedWith(channel);
