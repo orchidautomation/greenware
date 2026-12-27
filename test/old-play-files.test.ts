@@ -9,14 +9,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import type { StageContext } from "../src/runner/types.ts";
-import { tempFactory } from "./helpers.ts";
+import { decideShown, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(120_000);
 
@@ -25,18 +24,10 @@ const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
 const work = mkdtempSync(join(tmpdir(), "gw-old-play-"));
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-/** Plan leaves a golive.md, which changes nothing: nothing changes at go-live. */
-class WithGoLive extends ScriptedRunner {
-  override async runStage(ctx: StageContext) {
-    const done = await super.runStage(ctx);
-    if (done.ok && ctx.stage === "plan") writeFileSync(join(ctx.dir, "golive.md"), "none\n");
-    return done;
-  }
-}
-const runner = () => new WithGoLive("lookalikes");
+const runner = () => new ScriptedRunner("lookalikes");
 
 const approve = (f: Factory, gate: "A" | "B", report?: (line: string) => void) =>
-  decideGate(f, ref, { gate, decision: "approved", by: "sam", report, ...(gate === "B" ? { acceptUnverified: "The twin has no holdout data", ackNoStandards: true } : {}) });
+  decideShown(f, ref, { gate, decision: "approved", by: "sam", report, ...(gate === "B" ? { acceptUnverified: "The twin has no holdout data", ackNoStandards: true } : {}) });
 
 type Stop = "gate_a" | "a_approved" | "gate_b";
 beforeAll(async () => {
@@ -123,7 +114,7 @@ for (const [file, stop, gate, command] of [
 
 test("build.json gone, and the person rejects or retries in their own words: Build runs, once", async () => {
   for (const back of [
-    (f: Factory) => decideGate(f, ref, { gate: "B", decision: "rejected", by: "sam", comment: "Send at most 20 companies a day to each rep" }),
+    (f: Factory) => decideShown(f, ref, { gate: "B", decision: "rejected", by: "sam", comment: "Send at most 20 companies a day to each rep" }),
     (f: Factory) => {
       savePlay(f, { ...loadPlay(f, ref), stage: "verify", status: "blocked" });
       resetForRetry(f, ref, "build");
@@ -140,7 +131,7 @@ test("build.json gone, and the person rejects or retries in their own words: Bui
 test("requirements.json gone, and the person sends the play back to Plan: it goes to Research, which writes it", async () => {
   const said: string[] = [];
   const rejected = oldPlay("gate_a", "requirements.json");
-  decideGate(rejected, ref, { gate: "A", decision: "rejected", by: "sam", comment: "Send at most 20 companies a day to each rep", report: (x) => said.push(x) });
+  decideShown(rejected, ref, { gate: "A", decision: "rejected", by: "sam", comment: "Send at most 20 companies a day to each rep", report: (x) => said.push(x) });
   const reopened = oldPlay("a_approved", "requirements.json");
   savePlay(reopened, { ...loadPlay(reopened, ref), status: "blocked" });
   reopenGate(reopened, ref, { gate: "A", by: "sam", comment: "Send at most 20 companies a day to each rep", report: (x) => said.push(x) });
@@ -195,7 +186,7 @@ test("golive.md gone after Gate A: gw show gives both ways, and only the retry o
   const r = Bun.spawnSync(["bun", MAIN, "show", "acme/p-01"], { env: { ...process.env, GW_HOME: f.root, GW_NO_UPDATE_CHECK: "1", GW_RUNNER: "scripted", GW_CLAY: "twin" } });
   const shown = r.stdout.toString().replace(/\s+/g, " ");
   for (const x of ["gw reopen acme/p-01 --gate A", "or: gw retry acme/p-01", "copied from the computer that has it"]) expect(shown).toContain(x);
-  writeFileSync(join(playDir(f, ref), "golive.md"), "none\n");
+  writeFileSync(join(playDir(f, ref), "golive.md"), readFileSync(join(work, "a_approved", "plays/acme/p-01/golive.md")));
   expect(next()).toMatchObject({ command: "gw retry acme/p-01" });
   expect(doAs(f, "gw retry acme/p-01")).toBe("gw retry acme/p-01");
 });

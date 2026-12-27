@@ -2,7 +2,7 @@
  * An open window costs next to nothing while nothing changes (ORCHID-742): the play window and the board read no file
  * and draw nothing until a file moves, then show the change on their next look. Counted, not timed.
  */
-import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { afterAll, afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -12,7 +12,7 @@ import { damagedPlays } from "../src/core/inbox.ts";
 import { acquireLease, inspectRun } from "../src/core/lease.ts";
 import { appendEvent, createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { Herdr } from "../src/herdr/cli.ts";
-import { paneFocused } from "../src/herdr/socket.ts";
+import { paneFocus } from "../src/herdr/socket.ts";
 import { runWatch } from "../src/herdr/watch.ts";
 import { App } from "../src/tui/App.tsx";
 import { keepItems, keepModel } from "../src/tui/keep.ts";
@@ -25,6 +25,8 @@ let t: TempFactory;
 let setup: Awaited<ReturnType<typeof testRender>> | undefined;
 const realRead = fs.readFileSync;
 const reads = spyOn(fs, "readFileSync");
+// Every file of a test group shares one process: a spy left on would be the next file's "original", and call itself.
+afterAll(() => reads.mockRestore());
 afterEach(() => {
   setup?.renderer.destroy();
   setup = undefined;
@@ -173,8 +175,28 @@ test("a window that only watches says when the process running the play died, th
   await die();
   expect(screens).toHaveLength(2);
   expect(screens[0]).not.toContain("gw retry");
+  expect(screens[0]).toContain("is running. Nothing needed from you.");
   expect(screens[1]).toContain("gw retry");
+  expect(screens[1]).toContain("stopped partway: nothing is running it.");
+  expect(screens[1]).toContain("interrupted · ");
+  expect(screens[1]).not.toMatch(/Nothing needed from you|· running ·/);
 });
+
+for (const [name, client] of [["the board", undefined], ["the client board", "acme"]] as const) {
+  test(`${name} says on its next look that a play's process died, though no file moved, whichever play is selected`, async () => {
+    t = await factoryAtGateA();
+    createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p-02" }); // the newer one, so the detail panel shows it
+    const die = runElsewhere();
+    const s = await board(20, client);
+    const list = () => (s.renderer.requestRender(), s.renderOnce().then(() => s.captureCharFrame()));
+    expect(await list()).toContain("running · Gate A");
+    await die();
+    await Bun.sleep(200);
+    const after = await list();
+    expect(after).toContain("interrupted · Gate A stopped partway");
+    expect(after).not.toContain("running · Gate A");
+  });
+}
 
 /** No /proc to see when a process started, as on a Mac: only ps says. */
 const hideProc = () =>
@@ -183,7 +205,12 @@ const hideProc = () =>
     return realRead(path, ...rest);
   }) as typeof fs.readFileSync);
 
-test("a window that drives still notices a run whose pid another process has now, without /proc", async () => {
+const RECORDED_BY = [
+  ["this gw", { pidStart: "utc Thu Jan  1 00:00:00 1970" }],
+  // Its stamp may be the same process seen from another time zone, so it goes only once nothing has refreshed it for 2 minutes.
+  ["gw v0.20.1 on a Mac", { pidStart: "Thu Jan  1 00:00:00 1970", bootId: `boot-${Math.floor(Date.now() / 1000) - 86_400}`, heartbeatAt: new Date(Date.now() - 180_000).toISOString() }],
+] as const;
+for (const [who, recorded] of RECORDED_BY) test(`a window that drives still notices a run whose pid another process has now, without /proc: recorded by ${who}`, async () => {
   t = await factoryAtGateA();
   hideProc();
   let die = async () => {};
@@ -192,7 +219,7 @@ test("a window that drives still notices a run whose pid another process has now
     const start = () => {
       die = runElsewhere();
       const lock = join(t.f.root, ".greenware", "locks", "acme--p-01.lock");
-      fs.writeFileSync(lock, JSON.stringify({ ...JSON.parse(fs.readFileSync(lock, "utf8")), pidStart: "Thu Jan  1 00:00:00 1970" }));
+      fs.writeFileSync(lock, JSON.stringify({ ...JSON.parse(fs.readFileSync(lock, "utf8")), ...recorded }));
       expect(inspectRun(t.f, loadPlay(t.f, P), { ps: false }).state).toBe("live");
     };
     await watch(12, { 4: start }, { drive: true, advance: (async () => {}) as never });
@@ -236,6 +263,34 @@ test("so does the board's client panel", async () => {
     await Bun.sleep(200);
     await s.renderOnce();
     expect(s.captureCharFrame()).toContain("stopped partway");
+  } finally {
+    await die();
+  }
+});
+
+test("so does the board itself: its row, its counts and its inbox say stopped, and r retries it (ORCHID-781)", async () => {
+  t = await factoryAtGateA();
+  const die = runElsewhere();
+  const retried: string[] = [];
+  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={20} links={false} actions={{ kick: () => {}, retry: (r) => void retried.push(r.id), quit: () => {} }} />, { width: 180, height: 44 }));
+  try {
+    expect(await frameNow()).toContain("◐ 1 running");
+    s.mockInput.pressKey("r"); // it runs: nothing to retry
+    await die();
+    await Bun.sleep(100);
+    const frame = await frameNow();
+    expect(frame).toContain("◐ 0 running");
+    expect(frame).toContain("✗ 1 stopped");
+    expect(frame).toContain("Inbox (1)");
+    expect(frame).toContain("interrupted · Gate A stopped partway"); // its row
+    expect(frame).toContain("Gate A stopped partway: "); // its panel
+    expect(frame).not.toContain("is running");
+    s.mockInput.pressKey("2");
+    expect(await frameNow()).toContain("next: gw retry acme/p-01");
+    s.mockInput.pressKey("1");
+    s.mockInput.pressKey("r");
+    await frameNow();
+    expect(retried).toEqual(["p-01"]);
   } finally {
     await die();
   }
@@ -350,8 +405,27 @@ test("a play the board leaves out for its plan or its client's ledger is one gw 
   expect(left()).toEqual([["acme/p-01", "acme/p-02"], ["acme/p-01", "acme/p-02"]]);
 });
 
-test("whenever the plan is rewritten while a opens the prompt, nobody approves a plan that isn't the one on screen", async () => {
-  for (const damaged of [false, true]) {
+test("while a play's file can't be read, the header's credits say they leave it out, whatever is pressed (ORCHID-781)", async () => {
+  t = await factoryAtGateA();
+  createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p-02" });
+  fs.copyFileSync(file("p-01", "plan.md"), file("p-02", "plan.md"));
+  const s = await board(20);
+  expect(await frameNow()).not.toContain("without the damaged plays");
+  unreadable(file("p-02", "plan.md"));
+  newPlan();
+  for (const key of ["j", "k", "l"]) {
+    s.mockInput.pressKey(key);
+    const frame = await frameNow();
+    expect(frame).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor");
+    expect(frame).toContain("without the damaged plays: ~777 cr/run");
+  }
+  fs.rmdirSync(file("p-02", "plan.md"));
+  expect(await frameNow()).not.toContain("without the damaged plays");
+});
+
+// One round per time the key reads the plan, about a hundred of them, so each case has a test and a time limit of its own.
+for (const damaged of [false, true]) {
+  test(`whenever the plan is rewritten while a opens the prompt, nobody approves a plan that isn't the one on screen${damaged ? ", beside a damaged play" : ""}`, async () => {
     t = await factoryAtGateA();
     createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p-02" });
     const kept = `${t.f.root}-kept`;
@@ -404,8 +478,8 @@ test("whenever the plan is rewritten while a opens the prompt, nobody approves a
     }
     expect(seen.opened).toBeGreaterThan(1);
     expect(seen.again).toBeGreaterThan(0);
-  }
-});
+  });
+}
 
 test("a file of this play that can't be read never leads to an approval; once it reads again, a shows it as it is now", async () => {
   const frame = await pressA(() => unreadable(file("p-01", "plan.md")));
@@ -417,7 +491,7 @@ test("a file of this play that can't be read never leads to an approval; once it
   const s = setup!;
   const plan = fs.readFileSync(join(import.meta.dir, "..", "fixtures", "scripted", "lookalikes", "plan", "plan.md"), "utf8");
   fs.rmdirSync(file("p-01", "plan.md"));
-  fs.writeFileSync(file("p-01", "plan.md"), plan.replace(/^Estimate: \d+/m, "Estimate: 888"));
+  fs.writeFileSync(file("p-01", "plan.md"), plan.replaceAll("{{ledgerPlay}}", "p-01").replace(/^Estimate: \d+/m, "Estimate: 888"));
   s.mockInput.pressKey("a");
   await Bun.sleep(100);
   for (let i = 0; i < 3; i++) await s.renderOnce();
@@ -482,12 +556,12 @@ test("a Herdr socket that answers about another pane, or without end, is no answ
   await new Promise<void>((r) => server.listen(sock, r));
   process.env.HERDR_SOCKET_PATH = sock;
   try {
-    await expect(paneFocused(sock, "w1:p1")).rejects.toThrow("about another pane");
-    expect(await paneFocused(sock, "w1:p2")).toBe(true);
+    await expect(paneFocus(sock, "w1:p1")).rejects.toThrow("about another pane");
+    expect((await paneFocus(sock, "w1:p2")).focused).toBe(true);
     await watch(4, {}, { herdr: new Herdr({ bin: join(import.meta.dir, "fake-herdr.ts") }), paneId: "w1:p1" });
     expect(fs.readFileSync(log, "utf8")).toContain('["pane","get","w1:p1"]');
     answer = "x".repeat(3_000_000);
-    await expect(paneFocused(sock, "w1:p1")).rejects.toThrow("too long");
+    await expect(paneFocus(sock, "w1:p1")).rejects.toThrow("too long");
   } finally {
     delete process.env.HERDR_SOCKET_PATH;
     server.close();

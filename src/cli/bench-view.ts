@@ -28,7 +28,7 @@ function cells(configuration: string, row: BenchStageRow): string[] {
     `${row.firstAttemptPass}/${row.reached}`,
     num(row.meanAttempts),
     buildLoops ? String(buildLoops.total) : dash,
-    verdicts ? `${verdicts.passed}/${verdicts.failed}/${verdicts.unverified}` : dash,
+    verdicts ? `${verdicts.passed}/${verdicts.failed}/${verdicts.unverified}${verdicts.stepTested ? ` +${verdicts.stepTested} step-tested` : ""}` : dash,
     credits ? num(credits.meanPerRun) : dash,
     row.costUsd === null ? dash : `$${row.costUsd.toFixed(2)}`,
     duration(row.wallMs),

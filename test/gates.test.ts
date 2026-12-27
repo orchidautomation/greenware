@@ -12,7 +12,7 @@ import { setStandard } from "../src/core/standards.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { CLAY_VERSION_LINE, type TempFactory, tempFactory } from "./helpers.ts";
+import { CLAY_VERSION_LINE, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // These tests run real subprocesses; bun's 5 s default is too tight when CI runs four shards at once.
 setDefaultTimeout(30_000);
@@ -85,6 +85,7 @@ test("approving Gate A creates the play's prerequisites through clayx and record
     join(playDir(t.f, ref), "prereqs.json"),
     JSON.stringify({
       triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }],
+      risks: [],
       fields: [
         { entityType: "people", name: "[GREENWARE] Play Outcome", dataType: "text", purpose: "ledger" },
         { entityType: "companies", name: "Active Customer", dataType: "boolean", purpose: "reuse an existing field" },
@@ -144,6 +145,7 @@ test.each([
   const dir = playDir(t.f, ref);
   writeFileSync(join(dir, "prereqs.json"), JSON.stringify({
     triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }],
+    risks: [],
     fields: [{ entityType: "companies", name: "[GREENWARE] Routing result", purpose: "routing" }],
     audiences: [{
       entityType: "companies", name: "[GREENWARE] Deal cut", description: "Has a won deal",
@@ -162,6 +164,7 @@ case "$1 $2 $3" in
   "audiences list --entity-type") echo '${scenario === "wrong existing filter" ? '{"data":[{"name":"[GREENWARE] Deal cut","id":"audseg_other"}]}' : '{"data":[]}'}';;
   "audiences get audseg_other") echo '{"filter":{"type":"GroupOp","combinationMode":"Or","items":[]}}';;
   "audiences fields list") echo '{"data":[]}';;
+  "workflows list"*|"functions list"*|"schedules list"*|"signals list"*|"workflows triggers"*) echo '{"data":[]}';;
   "audiences records search-ids") echo '{"data":[103,108]}';;
   "audiences records search-count")
     if [[ "$4" = --entity-type ]]; then
@@ -251,7 +254,7 @@ test("--approve never applies to Gate B", async () => {
 /** What a planner writes to ask for a ruling: a prereqs.json decision, which the engine renders as needs-ruling.md. */
 function askDecision(dir: string, question: string, what: string): void {
   const file = join(dir, "prereqs.json");
-  const decision = { id: "ruling", question, recommended: "yes", options: [{ id: "yes", action: "approve", what }] };
+  const decision = { id: "ruling", question, recommended: "as-asked", options: [{ id: "as-asked", action: "approve", what }] };
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), decisions: [decision] }));
 }
 
@@ -282,7 +285,11 @@ test("Gate A with a ruling pending: approving without one is refused, nothing is
 
 test("Gate A approved with rulings: the ruling is on the approval and in feedback/ for Build", async () => {
   const { ref } = await atGateAWithRuling();
-  decideGate(t.f, ref, { gate: "A", decision: "approved", by: "sam", comment: "1: ratify as recommended" });
+  // Not a plain yes and not an option: Build would be told these words, so they are shown first.
+  const ratify = { gate: "A", decision: "approved", by: "sam", comment: "1: ratify as recommended" } as const;
+  expect(() => decideGate(t.f, ref, ratify)).toThrow("Build would be told exactly this");
+  expect(isGateApproved(t.f, ref, "A")).toBe(false);
+  decideGate(t.f, ref, { ...ratify, asIs: true });
   expect(isGateApproved(t.f, ref, "A")).toBe(true);
   expect(loadPlay(t.f, ref).stage).toBe("build");
   const fb = readdirSync(join(playDir(t.f, ref), "feedback")).find((x) => x.startsWith("gate-A-rulings-"))!;
@@ -290,19 +297,22 @@ test("Gate A approved with rulings: the ruling is on the approval and in feedbac
   expect(text).toContain("by sam");
   expect(text).toContain("1: ratify as recommended");
   expect(text).toContain("answer the planner's questions in needs-ruling.md");
-  expect(text).not.toContain("Waive never-contact-customers"); // the planner's text is never relabelled as the person's
+  // The planner's text is there to say what "1" is, under its own heading, and never as the person's.
+  const [rulings, questions] = text.split("## Which question each number is");
+  expect(rulings).not.toContain("Waive never-contact-customers");
+  expect(questions).toContain("the planner's, not a ruling");
 });
 
 test("gw reject --approve at Gate A: replans with the ruling and approves the replan", async () => {
   const { ref, runner } = await atGateAWithRuling();
-  decideGate(t.f, ref, { gate: "A", decision: "rejected", by: "sam", comment: "1: keep the never-contact-customers rule\nPlan limit: cap 25 -> 10", approveReplan: true });
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", by: "sam", comment: "1: as recommended\nPlan limit: cap 25 -> 10", approveReplan: true });
   expect(existsSync(join(playDir(t.f, ref), "needs-ruling.md"))).toBe(false); // answered by the feedback
   const p = await advance(t.f, ref, { runner: limitPlanner(runner), maxSteps: 1 }); // Plan reruns without raising anything new
   expect(p.stage).toBe("build");
   expect(isGateApproved(t.f, ref, "A")).toBe(true);
   // The ruling goes on the rejection the planner reads; the standing approval covers the limit line and names only that.
   const [sent, approved] = readEvents(t.f, ref).filter((e) => e.type === "gate.decided").slice(-2);
-  expect(String(sent!.data.comment)).toContain("1: keep the never-contact-customers rule");
+  expect(String(sent!.data.comment)).toContain("1: as recommended");
   expect(String(approved!.data.comment)).toEndWith("): Plan limit: cap 25 -> 10");
 });
 
@@ -331,8 +341,8 @@ test("ORCHID-439: Gate B names applied client standards and refuses publishing w
   expect(play.statusMessage).toContain("no client standards apply");
   const review = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
   expect(review).toContain("no client standards apply — approve with --ack-no-standards");
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow(/--ack-no-standards/);
-  decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved" })).toThrow(/--ack-no-standards/);
+  decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
   expect(loadApproval(t.f, ref, "B")?.acknowledgedNoStandards).toBe(true);
 }, 60_000);
 
@@ -351,6 +361,6 @@ test("ORCHID-439: when client standards apply to the plan, Gate B names them and
   expect(play.statusMessage).toContain("1 client standard applies (reach.company.exclude)");
   const review = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
   expect(review).toContain("Client standards: 1 of 1 apply (reach.company.exclude)");
-  decideGate(t.f, ref, { gate: "B", decision: "approved" });
+  decideShown(t.f, ref, { gate: "B", decision: "approved" });
   expect(loadApproval(t.f, ref, "B")?.acknowledgedNoStandards).toBeUndefined();
 }, 60_000);

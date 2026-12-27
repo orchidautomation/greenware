@@ -486,7 +486,7 @@ export const sharedFiles = () => [["answers.jsonl", "answers.md"], [RECIPES_FILE
 /** The play's own files, as they are here: those of its folder that Greenware writes, its page in the index and, once accepted at Gate B, its lessons. Throws HeldBack when they can't all go. */
 export function ownFiles(f: Factory, git: FactoryGit, ref: PlayRef): SavedFile[] {
   const { saved } = playFiles(git, ref);
-  checkIgnores(git, ref, saved);
+  checkIgnores(f, git, ref, saved);
   const accepted = saved.includes(`plays/${refString(ref)}/next-time.json`);
   return check(f, gather(git, [...saved, indexPath(ref), ...(accepted ? [lessonsPath(ref)] : [])]));
 }
@@ -730,7 +730,7 @@ function writePageAlone(f: Factory, ref: PlayRef): void {
   }
   const unsaved = (x: PlayRef): boolean => {
     try {
-      return checkIgnores(git, x, playFiles(git, x).saved) !== undefined;
+      return checkIgnores(f, git, x, playFiles(git, x).saved) !== undefined;
     } catch {
       return true;
     }

@@ -17,9 +17,10 @@ import type { Factory } from "./factory.ts";
 import { requireReadable } from "./fsutil.ts";
 import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
 import { cutShort, inspectRun } from "./lease.ts";
+import { liveItems } from "./opt-outs.ts";
 import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
 import { ledgerPath } from "./ledger.ts";
-import { nextStep } from "./next.ts";
+import { nextStep, showFirst } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
 import { listPlaysWithProblems, playDir, refString } from "./play.ts";
 import { loadQuestions, openQuestions } from "./questions.ts";
@@ -28,8 +29,10 @@ import type { PlayState } from "./schemas.ts";
 import { waitOf } from "./waits.ts";
 
 /** Worst first: the order the inbox lists kinds in. */
-export const INBOX_KINDS = ["broken", "off", "drift", "spend", "quiet", "stopped", "waiting", "stale", "unsaved"] as const;
+export const INBOX_KINDS = ["opt-out", "broken", "off", "drift", "spend", "overlap", "quiet", "stopped", "waiting", "stale", "unsaved"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
+/** What the inbox says about a play that is live, as opposed to one on its way there. */
+export const LIVE_KINDS: ReadonlySet<InboxKind> = new Set(["opt-out", "broken", "off", "drift", "spend", "overlap", "quiet"]);
 
 export interface InboxItem {
   /** Stable id for acknowledge/snooze: `<kind>:<client>/<play>[:<detail key>]`. */
@@ -53,6 +56,8 @@ export interface InboxItem {
   detail?: string;
   /** Set when a file of the play or its client can't be read. Never hidden by an acknowledgement: nobody can see what the play needs. */
   damaged?: true;
+  /** On `off` and `opt-out`: nothing could start the play when Clay was last read. An opt-out like that is listed, but no notice is sent for it. */
+  stopped?: true;
   /** Set on items listed with `includeHidden`: the acknowledgement or snooze hiding it. */
   ack?: Ack;
 }
@@ -91,7 +96,7 @@ export function playItems(f: Factory, play: PlayState): InboxItem[] {
 function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
   const ref = refString(play);
   const base = { client: play.client, play: ref };
-  const step = nextStep(f, play);
+  const step = showFirst(nextStep(f, play));
   const next = step.command ?? undefined;
   const title = stageDef(play.stage).title;
   switch (play.status) {
@@ -149,21 +154,22 @@ function unsavedItems(f: Factory, client?: string): InboxItem[] {
 
 /**
  * Every item, worst first, then oldest first: plays waiting on a person or stopped, what the last `gw check` found
- * wrong with published workflows (cached, so no Clay call), stale briefs, and plays not saved to git yet. Acknowledged and snoozed items are
+ * wrong with published workflows (cached, so no Clay call), live plays that hold an old opt-out list, stale briefs, and plays not saved to git yet. Acknowledged and snoozed items are
  * left out unless `includeHidden`, which lists them with their `ack`. A damaged play is always listed, as one
  * item in place of what it would have said, and never keeps another play's items from the list.
  */
 export function listInbox(f: Factory, opts: { client?: string; includeHidden?: boolean; now?: Date } = {}): InboxItem[] {
   const { plays, problems } = listPlaysWithProblems(f, opts.client);
   const fromPlays = inOnePass(f, () => plays.flatMap((p) => {
+    const damage = playDamage(f, p);
+    if (damage) return [damagedItem(damage)];
     try {
-      requireFiles(f, p);
       return [...playItems(f, p), ...staleItems(f, p)];
     } catch (e) {
       return [damagedItem(damageFrom(f, p, e))];
     }
   }));
-  const all = [...problems.map((p) => damagedItem(damageFrom(f, p.ref, p.message, p.path))), ...fromPlays, ...checkedItems(f, opts.client), ...unsavedItems(f, opts.client)];
+  const all = [...problems.map((p) => damagedItem(damageFrom(f, p.ref, p.message, p.path))), ...fromPlays, ...liveItems(f, opts.client), ...unsavedItems(f, opts.client)];
   const acks = new Map<string, Record<string, Ack>>();
   const ackOf = (x: InboxItem) => {
     if (!acks.has(x.client)) acks.set(x.client, loadAcks(f, x.client));

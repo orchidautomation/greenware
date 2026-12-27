@@ -91,7 +91,7 @@ function gitInit(root: string): string | null {
  * The files Greenware itself writes outside the plays. Everything else in the folder is the person's and stays out:
  * invoices, notes, a folder of another client. Lessons go with the play they came from.
  */
-const CLIENT_FILES = ["client.yaml", "CLAUDE.md", "standards.json", "standards.md", "standards-history.jsonl", "decisions.jsonl", "decisions.md", "fields.yaml", "functions.json", "functions.md", "workspace.json", "resources.json"];
+const CLIENT_FILES = ["client.yaml", "CLAUDE.md", "standards.json", "standards.md", "standards-history.jsonl", "decisions.jsonl", "decisions.md", "fields.yaml", "field-meanings.json", "icp.json", "sheet-approvals.jsonl", "read-only-functions.json", "functions.json", "functions.md", "workspace.json", "resources.json"];
 const BLUEPRINT = "blueprint.md";
 
 /** Paths of the factory's own files, whether or not they are there. The guide counts only while it is gw's own. */

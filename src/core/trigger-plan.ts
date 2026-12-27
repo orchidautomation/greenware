@@ -108,6 +108,19 @@ export function rowlessCheck(assertion: { tool: string; kind?: string }): Rowles
 }
 
 /**
+ * Why a test of a step alone can't confirm an assertion in a play that has real rows, or null when it can (ORCHID-782). It
+ * counts, as its own result and never as a pass on real records, for a `deterministic` claim about a code or conditional
+ * step. What the claim says isn't judged from its words: a person reads every check that rests only on a step test at
+ * Gate B, and gives a reason to publish on it.
+ */
+export function stepTestRefusal(assertion: { kind?: string; tool: string }, nodeTypes: readonly (string | undefined)[]): string | null {
+  if (rowlessCheck(assertion) !== "node-test") return "its contract tool isn't `workflows nodes test`";
+  if (assertion.kind !== "deterministic") return `it is a ${assertion.kind ?? "judgment"} check, not a deterministic one`;
+  if (!nodeTypes.length || nodeTypes.some((t) => t !== "code" && t !== "conditional")) return "its pathNode isn't a code or conditional step";
+  return null;
+}
+
+/**
  * The trigger types whose test rows Clay does not take from a real source on their own: no dataset at all, or one that
  * holds typed or generated rows until a real payload or run exists. Only a play built from these may prove an
  * assertion without rows, and only when no declared trigger claims a real origin.

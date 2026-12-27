@@ -4,7 +4,6 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import type { Factory } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { liveSiblingsAtGateB } from "../src/core/live-workflows.ts";
 import { clientLessons, lessonsUsed } from "../src/core/next-time.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
@@ -13,7 +12,7 @@ import { saveNow } from "../src/core/record-git.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { StageContext } from "../src/runner/types.ts";
-import { tempFactory } from "./helpers.ts";
+import { decideShown, tempFactory } from "./helpers.ts";
 import { onGitHub, PretendGitHub, sent } from "./save-helpers.ts";
 
 /** A scripted agent that reads the client's lessons before it writes the spec, as the stage prompt asks. */
@@ -48,9 +47,9 @@ test("a second play for the client uses a lesson of the first, and its gate and 
     createPlay(f, "acme", "lookalikes off the last 45 days of closed-won", { id: "first" });
     const runner = new Reader();
     await toGate(f, first, runner);
-    decideGate(f, first, { gate: "A", decision: "rejected", by: "sam", comment: "Leave out companies under 50 people, they never renew", to: "plan" });
+    decideShown(f, first, { gate: "A", decision: "rejected", by: "sam", comment: "Leave out companies under 50 people, they never renew", to: "plan" });
     await advance(f, first, { runner });
-    decideGate(f, first, { gate: "A", decision: "approved", by: "sam" });
+    decideShown(f, first, { gate: "A", decision: "approved", by: "sam" });
     await sent(f, first);
     await advance(f, first, { runner });
 
@@ -59,7 +58,7 @@ test("a second play for the client uses a lesson of the first, and its gate and 
     expect(shown).toContain("For next time: approving Gate B also keeps these for acme's later plays:");
     expect(shown).toContain("Leave out companies under 50 people");
     expect(clientLessons(f, "acme")).toEqual([]);
-    decideGate(f, first, { gate: "B", decision: "approved", by: "sam", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
+    decideShown(f, first, { gate: "B", decision: "approved", by: "sam", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
     await sent(f, first);
     const lessons = clientLessons(f, "acme");
     expect(lessons.map((x) => x.text).join("\n")).toContain("Leave out companies under 50 people");
@@ -74,13 +73,13 @@ test("a second play for the client uses a lesson of the first, and its gate and 
     expect(runner.seen).toContain("Leave out companies under 50 people"); // the stage had the lesson in front of it
     expect(lessonsUsed(f, second).map((x) => x.id)).toEqual(["first#1"]); // a lesson nobody wrote isn't one
     expect(gateReviewLines(f, loadPlay(f, second), "A").map((x) => x.text).join("\n")).toContain("Builds on lesson first#1: ");
-    decideGate(f, second, { gate: "A", decision: "approved", by: "sam" });
+    decideShown(f, second, { gate: "A", decision: "approved", by: "sam" });
     await sent(f, second);
     const pr = hub.state.pulls.find((p) => p.head === "greenware/acme/second")!;
     expect(pr.body).toContain("first#1");
     expect(hub.file("greenware/acme/second", "index/acme/second.md")).toContain("first#1");
     await advance(f, second, { runner });
-    decideGate(f, second, { gate: "B", decision: "approved", by: "sam", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, ackLive: liveSiblingsAtGateB(f, second).map((s) => s.id) });
+    decideShown(f, second, { gate: "B", decision: "approved", by: "sam", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, ackLive: liveSiblingsAtGateB(f, second).map((s) => s.id) });
     await sent(f, second);
     // Neither pull request carries the other's play.
     expect(hub.changed("greenware/acme/second").filter((x) => x.includes("first"))).toEqual([]);

@@ -4,7 +4,6 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync,
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import type { Factory } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { readFactorySecret } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, playDirs } from "../src/core/play.ts";
@@ -12,7 +11,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { playBranch, readSave, saveLine, saveNow } from "../src/core/record-git.ts";
 import { chooseComputer, saveFactoryFiles } from "../src/core/save-choice.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { factoryAtGateA, tempFactory, type TempFactory } from "./helpers.ts";
+import { decideShown, factoryAtGateA, tempFactory, type TempFactory } from "./helpers.ts";
 import { onGitHub, PretendGitHub, reload, sent } from "./save-helpers.ts";
 
 let hub: PretendGitHub;
@@ -21,11 +20,11 @@ const ref: PlayRef = { client: "acme", id: "p-01" };
 const BRANCH = "greenware/acme/p-01";
 const quiet = () => {};
 const approveA = async (f: Factory, at = ref) => {
-  decideGate(f, at, { gate: "A", decision: "approved", by: "sam" });
+  decideShown(f, at, { gate: "A", decision: "approved", by: "sam" });
   if (f.config.saves) await sent(f, at);
 };
 const approveB = async (f: Factory, at = ref) => {
-  decideGate(f, at, { gate: "B", decision: "approved", by: "sam", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
+  decideShown(f, at, { gate: "B", decision: "approved", by: "sam", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
   if (f.config.saves) await sent(f, at);
 };
 const git = (...args: string[]) => hub.git(args, t.f.root);

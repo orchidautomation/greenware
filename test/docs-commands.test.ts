@@ -89,6 +89,9 @@ function commandWords(text: string, at: number, kind: Kind): string[] {
     if (ch === "\\" && text[i + 1] === "\n") {
       end();
       i++;
+    } else if (ch === "\\" && text[i + 1] === "'") {
+      cur = (cur ?? "") + "'"; // the apostrophe in 'don'\\''t'
+      i++;
     } else if (ch === '"' || (ch === "'" && (cur === null || kind === "shell"))) {
       const close = text.indexOf(ch, i + 1);
       if (close < 0) break; // it closes a string the command sits in: sh -c 'gw run'
@@ -177,6 +180,51 @@ function violations(name: string, text: string): { at: string; problem: string }
 test("every gw command in the README, docs, plugin skills and examples is one this gw takes", () => {
   const found = FILES.flatMap((f) => violations(relative(ROOT, f), readFileSync(f, "utf8")));
   expect(found.map((v) => `${v.at} ${v.problem}`)).toEqual([]);
+});
+
+/**
+ * Where a person's words stand in a command: double quotes there let the shell change them ("over $50M" is saved as
+ * "over 0M") and run what is in backticks (ORCHID-764). A script's own "$variable" is fine.
+ */
+const WORDS_IN_DOUBLE_QUOTES = [
+  /--(?:comment|waive-gold|accept-unverified|accept-failed|waive-field-budget|reason|rule|note|value|name|golden)[ =]"(?!\$[\w{(])/,
+  /\bgw (?:idea|client add) (?:[^\s"'`]+ )*"(?!\$[\w{(])/,
+  /\bgw answer \S+ (?:Q\w+|Q?<[^>]*>|reading) (?:-- )?"(?!\$[\w{(])/,
+  /\bgw client decide \S+ (?:[\w.-]|<[^>]*>)+ "(?!\$[\w{(])/,
+];
+
+/** The commands a page gives someone to type. What gw itself printed is quoted as it printed it. */
+function doubleQuoted(name: string, text: string): string[] {
+  const parts: Chunk[] = /\.mdx?$/.test(name) ? chunks(text) : [{ text, line: 1, kind: "shell" }];
+  return parts.flatMap(({ text, line, kind }) =>
+    text.split("\n").flatMap((l, i) => {
+      const typed = kind === "shell" ? !/^\s*#/.test(l) : kind === "inline" ? /^(gw |--|…)/.test(l) : /^\s*(\$|Claude:) /.test(l);
+      return typed && WORDS_IN_DOUBLE_QUOTES.some((r) => r.test(l)) ? [`${name}:${line + i} ${l.trim()}`] : [];
+    }),
+  );
+}
+
+test("no page, skill, example, help text or agent brief puts a person's words in double quotes", () => {
+  expect(FILES.flatMap((f) => doubleQuoted(relative(ROOT, f), readFileSync(f, "utf8")))).toEqual([]);
+  expect(doubleQuoted("gw help", HELP)).toEqual([]);
+  const brief = readFileSync(join(import.meta.dir, "..", "src", "herdr", "maestro.ts"), "utf8");
+  expect(doubleQuoted("maestro.ts", brief)).toEqual([]);
+});
+
+test("every skill that passes a person's words on says how to quote them", () => {
+  const skills = FILES.filter((f) => f.includes(join("claude-plugin", "skills")) && /'<(their|the user|the ask|value|reason)/.test(readFileSync(f, "utf8")));
+  expect(skills.length).toBeGreaterThan(5);
+  for (const f of skills) expect(readFileSync(f, "utf8"), f).toContain("in single quotes, with an apostrophe written as `'\\''`");
+});
+
+test("the quoting check finds double quotes in a block, a span and a transcript, and leaves printed output and variables", () => {
+  const found = (body: string) => doubleQuoted("page.md", body).length;
+  expect(found('`gw answer <client>/<play> Q<n> "<their words>"`')).toBe(1);
+  expect(found('`gw answer acme/p1 reading "a segment"`, `--waive-gold "<reason>"`, `gw idea acme "over $50M"`')).toBe(3);
+  expect(found('```bash\ngw reject acme/p1 --gate A \\\n  --comment "over $50M"\ngw client decide acme outreach.sequencer "x"\n```')).toBe(2);
+  expect(found('```txt\n$ gw answer acme/p1 Q1 "x"\nnext: gw answer acme/p1 Q2 "<your answer>"\n```')).toBe(1);
+  expect(found("`gw answer acme/p1 Q1 'don'\\''t'`")).toBe(0);
+  expect(found('```bash\ngw idea "$client" "$idea"\ngw client decide "$c" a.b --note "$when"\n```')).toBe(0);
 });
 
 const inMarkdown = (body: string) => violations("page.md", body).map((v) => v.problem);

@@ -6,6 +6,7 @@ import { markResourceRetired, workflowScope } from "../clay/resources.ts";
 import { snapshotOf } from "./checks.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { acquireLease, newRunId, PlayBusyError } from "./lease.ts";
+import { checkedStart } from "./live-lists.ts";
 import { appendEvent, loadPlay, type PlayRef, refString, setStatus } from "./play.ts";
 import { saveMilestone } from "./record-git.ts";
 import type { ClientConfig } from "./schemas.ts";
@@ -13,6 +14,10 @@ import type { ClientConfig } from "./schemas.ts";
 export interface PersonActionOptions {
   /** Ids the person acknowledged the factory doesn't own (`gw action --acknowledge-unowned <id>`). */
   acknowledgeUnowned?: readonly string[];
+  /** What a person answered yes to at the terminal (`PersonNeeded.shown`). In-process only: no flag sets it. */
+  agreed?: string;
+  /** Prints what is said without a question. */
+  say?: (line: string) => void;
 }
 
 /**
@@ -51,6 +56,7 @@ function performAction(f: Factory, ref: PlayRef, args: string[], opts: PersonAct
       const blockers = [...workflowScope(f, client, ref).ids].flatMap((id) => workflowLiveness(f, ref, client, id, "No action was performed.").blocker ?? []);
       if (blockers.length) throw new FactoryError(`${blockers.join(" ")} No action was performed.`);
     }
+    args = checkedStart(f, ref, path, args, { acknowledged: opts.acknowledgeUnowned, agreed: opts.agreed, say: opts.say });
     if (command === "audiences fields delete") {
       const id = args[path.length]!;
       const impact = clayx(["audiences", "fields", "segments", id, ...args.slice(path.length + 1)], { ...o, personConfirmed: undefined });

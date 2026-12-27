@@ -139,6 +139,24 @@ test("an error, or an exit in the middle, leaves nothing for the shell either", 
   await sh.ranNothing();
 });
 
+test("Ctrl-C on the client's sheet: gw ends with the command that has the corrections typed so far (ORCHID-763)", async () => {
+  const f = factory(true);
+  const sh = await shell(f);
+  const driver = join(tmp(), "sheet.ts");
+  const asker = { terminal: `import { ttyAsker } from "${SRC}/cli/tty.ts";\nconst a = ttyAsker();\nconst ask = (q: string) => a.question(q);`, readline: `import { rl } from "${SRC}/herdr/interactive.ts";\nconst a = rl();\nconst ask = (q: string) => a.question(q);` };
+  for (const [name, code] of Object.entries(asker)) {
+    writeFileSync(driver, `${code}\nimport { reviewSheet } from "${SRC}/cli/client-sheet.ts";\nimport { loadFactory } from "${SRC}/core/factory.ts";\nawait reviewSheet(loadFactory(${JSON.stringify(f.root)}), "acme", ask, console.log);\nconsole.log("went on");\na.close();\n`);
+    sh.type(`clear; bun ${driver}\r`);
+    await sh.says("Press Enter to approve, or", sh.screen().length);
+    sh.type("persona.default=CFO\r");
+    const asked = await sh.says("Press Enter to approve with 1 correction", sh.screen().length - 1);
+    sh.type("\u0003");
+    const end = await sh.says("ready$ ", asked);
+    expect([name, sh.screen().slice(asked, end).replace(/\s+/g, " ").replaceAll(" \\ ", " ")]).toEqual([name, expect.stringContaining('--correct "persona.default=CFO"')]);
+  }
+  await sh.ranNothing();
+});
+
 test("typing: backspace, Ctrl-U, arrows and letters of any script", async () => {
   const sh = await shell(factory(true));
   const driver = join(tmp(), "ask.ts");

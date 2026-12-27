@@ -11,7 +11,7 @@
  */
 import { existsSync, lstatSync, readFileSync, renameSync, statSync, utimesSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { filterLines, normalizeRelativeDates } from "./audience-filter.ts";
+import { filterLines, normalizeDates } from "./audience-filter.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { hideFilter } from "./kept-filter.ts";
@@ -64,7 +64,7 @@ export function filterPredicates(filter: unknown, labels: Labels = "now"): Predi
       for (const item of node.items) visit(item);
       return;
     }
-    const key = canonical(normalizeFilterForComparison(normalizeRelativeDates(node)) ?? null);
+    const key = canonical(normalizeFilterForComparison(normalizeDates(node)) ?? null);
     if (!out.has(key)) out.set(key, { key, label: predicateLabel(labels === "now" ? hideFilter(node) : node) });
   };
   visit(filter);

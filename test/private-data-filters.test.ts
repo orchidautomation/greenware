@@ -16,7 +16,7 @@ import { loadSetup } from "../src/core/setup.ts";
 import { standardsIn } from "../src/core/standards.ts";
 import { readWorkspaceFacts, refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, decideShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 /** Audience filters that list opt-outs: a person sees them at Gate A, gw compares them whole, and no committed file has them (ORCHID-765). */
 setDefaultTimeout(120_000);
@@ -60,12 +60,12 @@ describe("a saved audience the plan changes", () => {
     writeFileSync(path, JSON.stringify({ ...prereqs, audiences: [...prereqs.audiences, { id, entityType: "companies", name: "Closed won", description: "the client's own", query: QUERY, filter: REVIEWED }] }));
     return id;
   }
-  const approveA = (updateAudiences?: string[]) => decideGate(t.f, ref, { gate: "A", decision: "approved", updateAudiences });
+  const approveA = () => decideGate(t.f, ref, { gate: "A", decision: "approved" });
 
   test("Gate A shows a person every value; setup.json and the event log keep a count; Gate B still catches one opt-out that went", async () => {
     const id = await planned();
     expect(() => approveA()).toThrow(new RegExp(`\\+ .*${NEVER.replace(".", "\\.")}`));
-    approveA([id]);
+    approveShown(t.f, ref, { updateAudiences: [id] });
     const setup = loadSetup(t.f, ref)!;
     expect(JSON.stringify(setup.audienceFilters["Closed won"])).toContain("[hidden-by-greenware: 1 opt-out value");
     expect(setup.audienceFilterHashes!["Closed won"]).toMatch(/^[0-9a-f]{64}$/);
@@ -89,7 +89,8 @@ describe("a saved audience the plan changes", () => {
 
   test("a setup.json an older gw wrote, with the filter in it, is compared as it stands", async () => {
     const id = await planned();
-    approveA([id]);
+    expect(() => approveA()).toThrow("won't change a saved audience");
+    approveShown(t.f, ref, { updateAudiences: [id] });
     expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_b");
     const path = join(playDir(t.f, ref), "setup.json");
     const { mac: _, audienceFilterHashes: __, ...rest } = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown> & { audienceFilters: Record<string, unknown> };
@@ -105,7 +106,7 @@ describe("a recipe whose cut lists opt-outs", () => {
     t = await factoryAtGateA();
     decideGate(t.f, ref, { gate: "A", decision: "approved" });
     expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_b");
-    decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
     // The next play waits at Gate A with a plan that cites the recipe.
     const two = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "p-02" });
     await advance(t.f, two, { runner: scripted });
@@ -136,10 +137,12 @@ describe("a recipe whose cut lists opt-outs", () => {
     const approve = () => decideGate(t.f, two, { gate: "A", decision: "approved" });
     expect(approve).toThrow(new RegExp(`saved filter differs from the reviewed AST[\\s\\S]*${NEVER.replace(".", "\\.")}`));
     // On a clone without .greenware/filters the cut can't be reviewed, and nothing reads the count as the filter.
+    // The change to the saved audience is agreed to here, as the gate asks, so the refusal is about the recipe.
+    const agreed = () => approveShown(t.f, two, { updateAudiences: [recipe.audienceId] });
     rmSync(filters, { recursive: true });
-    expect(approve).toThrow(/saved filter of audseg_\w+ changed since acme\/p-01 recorded it/);
+    expect(agreed).toThrow(/saved filter of audseg_\w+ changed since acme\/p-01 recorded it/);
     rmSync(join(clientDir(t.f, "acme"), "workspace.json"));
-    expect(approve).toThrow(/can't review recipe .* isn't on this machine/);
+    expect(agreed).toThrow(/can't review recipe .* isn't on this machine/);
     expect(isGateApproved(t.f, two, "A")).toBe(false);
   });
 });

@@ -17,7 +17,7 @@ import { loadSetup } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 setDefaultTimeout(120_000);
 
@@ -49,7 +49,7 @@ async function atGateB(client: string, id: string): Promise<PlayRef> {
   expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_b");
   return ref;
 }
-const approveB = (ref: PlayRef) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
+const approveB = (ref: PlayRef) => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
 const recipes = (client = "acme") => loadRecipes(t.f, client).recipes;
 const audiencesMd = (client = "acme") => readFileSync(join(clientDir(t.f, client), "audiences.md"), "utf8");
 /** Re-sign the recipe store with one recipe changed: what a later Gate B would have recorded. */

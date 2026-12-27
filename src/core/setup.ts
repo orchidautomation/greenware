@@ -6,17 +6,21 @@ import { allPages, ClayUnavailableError, clayx, isClayUnavailableExit, reconcile
 import { loadResources, pendingResource } from "../clay/resources.ts";
 import { filterDiff, sameFilter } from "./audience-filter.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
+import { fieldConditions, fieldFilter, fieldFilterErrors } from "./field-filter.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, readJson, sha256 } from "./fsutil.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { keepFilter, keptAt } from "./kept-filter.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
+import { audienceReach } from "./live-lists.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
+import { visible } from "./reasons.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { planListsMissing } from "./suppression.ts";
 import { recipeReviewEntries } from "./audience-recipes.ts";
 import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingValueProblem } from "./open-settings.ts";
 import { ENGINE_SIGNAL_BY, forgetSignalClaim, keptForPlan, keptSignal, leftoverSignals, readSignalClaim, signalNow, stillLeft, unsettledSignal } from "./engine-signals.ts";
+import type { GateDecision } from "./gates.ts";
 import { CHECKED_BY, type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { pipelineFor } from "./pipeline.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord, type SignalPrereq, type TodoAsks } from "./schemas.ts";
@@ -53,22 +57,37 @@ const SAVE_ALL_LISTS = new Set(["suppression.save", "suppression.lists"]);
 
 /**
  * The lists that satisfy a to-do about saving suppression lists, when they are all saved: `suppression.save`
- * and `suppression.lists` name every list the plan applies, `suppression.<name>` that one. Anything else
- * (`suppression`, `suppression.dnc-sync`) is a person's own task. Null when the key isn't one, a plan without
- * saved lists applies none, or a list it names is not saved yet.
+ * and `suppression.lists` name every list the plan applies, `suppression.<name>` that one, and its text can name more.
+ * Anything else (`suppression`, `suppression.dnc-sync`) is a person's own task. Null when the key isn't one, a plan without
+ * saved lists applies none, its text asks for more than saving, or a list it names is not saved yet.
  */
-function listsSavedFor(key: string, lists: { needed: string[]; missing: string[] }): string[] | null {
-  if (!lists.needed.length) return null;
-  const named = SAVE_ALL_LISTS.has(key) ? lists.needed : lists.needed.filter((n) => key === `suppression.${n}`);
-  return named.length && named.every((n) => !lists.missing.includes(n)) ? named : null;
+function listsSavedFor({ key, what }: Pick<Prereqs["external"][number], "key" | "what">, lists: { needed: string[]; missing: string[] }): string[] | null {
+  const byKey = SAVE_ALL_LISTS.has(key) ? lists.needed : lists.needed.filter((n) => key === `suppression.${n}`);
+  const byText = byKey.length ? listsToSave(what, lists.needed) : null;
+  if (!byText) return null;
+  const named = lists.needed.filter((n) => byKey.includes(n) || byText.includes(n));
+  return named.every((n) => !lists.missing.includes(n)) ? named : null;
 }
 
-const SAVE_WORDS = new Set("save saved the your this all both of for as and a an client client's play play's plan plan's suppression list lists csv file files gw --csv".split(" "));
-/** Whether a to-do asks for nothing but saving the lists: that they are saved proves only that (as readProvesIt, owed.ts). */
-const asksOnlyToSave = (what: string, names: readonly string[]): boolean => {
-  const words = what.toLowerCase().split(/[^\w'’-]+/).filter(Boolean).map((w) => w.replace("’", "'"));
-  return words.includes("save") && words.every((w) => SAVE_WORDS.has(w) || names.includes(w));
-};
+/**
+ * The lists a to-do asks to save, when saving them is all it asks: that they are saved proves only that (as readProvesIt,
+ * owed.ts). Read as one whole sentence, "Save <these lists> [as CSV] [for this client]". Null for any other: one more
+ * word, in any script, may ask for something the engine can't see.
+ */
+function listsToSave(what: string, needed: readonly string[]): string[] | null {
+  const text = what.toLowerCase().replaceAll("’", "'").replace(/\s+/g, " ").replace(/\.$/, "").trim();
+  const m = /^save ((?:(?:the|your|this|all|both|a) )*)((?:client's|play's|plan's) )?(.*?)(?: as (?:a )?csv(?: files?)?)?(?: for (?:the|this|your) (?:client|play|plan))?$/.exec(text);
+  if (!m) return null;
+  const said = m[3]!.replace(/ ?\b(?:csv )?(?:lists?|files?)$/, "").replace(/ ?\bsuppression$/, "").replace(/^suppression\b ?/, "");
+  const named = said ? said.split(/, and |, | and /).map((n) => n.replace(/^the /, "")) : [];
+  if (!named.every((n) => needed.includes(n))) return null;
+  if (named.length) return / both /.test(` ${m[1]}`) && named.length !== 2 ? null : named;
+  // "the lists" is every list. What names none of them has to say "lists": "Save the file" could be any file.
+  if (!/\blists?$/.test(m[3]!) && !/\bsuppression (?:csv )?files?$/.test(m[3]!)) return null;
+  if (/ both /.test(` ${m[1]}`) && needed.length !== 2) return null;
+  // One list, named by nothing but the to-do's key.
+  return /\b(?:lists|files)$/.test(m[3]!) || / (?:all|both) /.test(` ${m[1]}`) ? [...needed] : [];
+}
 
 type Recorded = SetupRecord["external"][number];
 type Asked = Pick<Prereqs["external"][number], "key" | "what">;
@@ -171,7 +190,7 @@ export function personTodos(f: Factory, ref: PlayRef): PersonTodo[] {
   return prereqs.external.map((x) => {
     const engine = prereqs.signals.find((s) => s.key === x.key);
     const todo = open.find((o) => o.key === x.key) ?? { ...x, required: true };
-    const savedLists = !todo.setting && asksOnlyToSave(x.what, lists.needed) ? listsSavedFor(x.key, lists) : null;
+    const savedLists = todo.setting ? null : listsSavedFor(x, lists);
     const due = dueBy(todo, raw);
     const { reason, connection, setting, required } = todo;
     return { ...x, neededBy: due.neededBy as PersonTodo["neededBy"], ...(due.readAsLaunch ? { readAsLaunch: true as const } : {}), required, ...(reason ? { reason } : {}), ...(connection ? { connection } : {}), ...(setting ? { setting } : {}), done: !!savedLists || answered(x, engine), ...(engine ? { engine } : {}), ...(savedLists ? { savedLists } : {}) };
@@ -430,7 +449,25 @@ const CreatedField = z.object({ id: FieldId, name: z.string().optional(), dataTy
 
 const CreatedAudience = z.object({ id: FieldId, name: z.string().optional(), entityType: z.string().optional() });
 
-export class FieldBudgetError extends FactoryError {}
+/** One thing an approval needs the person to take on, given by typing its word, or a reason when there is no word. */
+export interface ApprovalStep {
+  key: string;
+  /** What it means for them, before they are asked. */
+  lines: string[];
+  ask: string;
+  word: string | null;
+  /** What it adds to the approval. */
+  gives: (typed: string) => Pick<GateDecision, "waiveGold" | "waiveFieldMap" | "waiveFieldBudget" | "updateAudiences" | "ackTodos" | "allowTables" | "acceptFailed" | "acceptUnverified" | "ackLive" | "ackNoStandards">;
+}
+
+/** An approval refused for want of something only a read of Clay shows. The popup and the board ask `step` and approve again. */
+export class StepNeeded extends FactoryError {
+  constructor(message: string, readonly step?: ApprovalStep) {
+    super(message);
+  }
+}
+
+export class FieldBudgetError extends StepNeeded {}
 
 /** A saved audience whose filter differs from the one the play's plan reviewed. */
 interface AudienceChange {
@@ -439,6 +476,23 @@ interface AudienceChange {
   entityType: "people" | "companies";
   saved: unknown;
   reviewed: unknown;
+  /** The saved filter is the same short filter as an older gw wrote it, with text for a value of another type. */
+  textForm?: boolean;
+}
+
+/** Gate A shows something else than what the person said yes to: nothing was approved, and `why` says what changed, without the new list. */
+export class ListChanged extends FactoryError {
+  /** `command` approves the gate as it is now, where the refusal prints one. */
+  constructor(readonly why: string, message: string, readonly command?: string) {
+    super(message);
+  }
+}
+
+/** A saved audience approving would change, as Clay holds it now, and the lines that show the change. */
+export interface SavedAudienceChange extends AudienceChange {
+  lines: string[];
+  /** Of those lines, what says which live plays it starts or feeds, and what nobody could check about them. */
+  reach: string[];
 }
 
 /** Other plays of the client that run on an audience: changing its filter changes theirs too. */
@@ -455,6 +509,14 @@ function otherPlaysUsing(f: Factory, ref: PlayRef, id: string): string[] {
 export interface AudienceConsent {
   /** `--update-audience`: the saved audiences the person lets this approval change to the reviewed filter. */
   updateAudiences?: string[];
+  /** The new fields the gate's list showed for the plan's field-budget request. Approving accepts exactly those; a token typed with --waive-field-budget works as before. */
+  shownFields?: readonly string[];
+  /** Whether the person was shown this change as Clay holds it now. A filter someone edited since is never replaced on a yes to the old one. */
+  wasShown?: (change: SavedAudienceChange) => boolean | "reach";
+  /** Put these changes on the gate's list, and give the command that approves with them: a refusal shows both. */
+  showInstead?: (changes: SavedAudienceChange[]) => string;
+  /** Only read what approving would change in saved audiences, for the gate to ask about. Nothing is written. */
+  preview?: (changes: SavedAudienceChange[]) => void;
   /** Lines for the person approving: what a change replaces, and a tolerance the DSL/AST proof used. */
   report?: (line: string) => void;
 }
@@ -509,19 +571,19 @@ export function applySetup(
   const wanted = new Map(prereqs.fields.map((f) => [fieldKey(f.entityType, f.name), f]));
   const shared = sharedFilterErrors(planned, refString(ref));
   if (shared.length) throw new FactoryError(`${[...new Set(shared)].join(" ")} Reject and replan. No prerequisites were created.`);
-  const symbolicFilter = (a: Prereqs["audiences"][number]): { field: string; value: string } | null => {
-    if (typeof a.filter !== "string") return null;
-    const [, field, value] = /^field:(.+?)=(.*)$/.exec(a.filter)!;
-    return { field: field!, value: value! };
-  };
-  const filterFor = (a: Prereqs["audiences"][number], fieldId?: string): unknown => {
+  const mistyped = fieldFilterErrors(planned);
+  if (mistyped.length) throw new FactoryError(`${mistyped.join(" ")} Reject and replan. No prerequisites were created.`);
+  const symbolicFilter = (a: Prereqs["audiences"][number]) => fieldFilter(a.filter);
+  /** The filter Clay gets. `asText` is how a short filter was written before ORCHID-747, whatever the field's type. */
+  const filterFor = (a: Prereqs["audiences"][number], fieldId?: string, asText = false): unknown => {
     const symbolic = symbolicFilter(a);
     if (!symbolic) return a.filter;
     const dp = DATA_PATH[a.entityType];
+    const type = asText ? "text" : wanted.get(fieldKey(a.entityType, symbolic.field))!.dataType;
     return {
       type: "GroupOp",
       combinationMode: "And",
-      items: [{ type: "BinOp", key: fieldId, dataPath: [dp.path, "field", fieldId], operator: "Equal", value: symbolic.value, entityType: dp.entity }],
+      items: fieldConditions(type, symbolic.value)!.map((c) => ({ type: "BinOp", key: fieldId, dataPath: [dp.path, "field", fieldId], ...c, entityType: dp.entity })),
     };
   };
 
@@ -531,10 +593,10 @@ export function applySetup(
   const saved = new Map<string, string>();
   const symbolicReuse: Array<{ a: Prereqs["audiences"][number]; id: string }> = [];
   const reused: AudienceChange[] = [];
-  const reuse = (a: Prereqs["audiences"][number], id: string, live: unknown, reviewed: unknown) => {
+  const reuse = (a: Prereqs["audiences"][number], id: string, live: unknown, reviewed: unknown, textForm = false) => {
     if (!live || typeof live !== "object") throw new FactoryError(`Gate A can't reuse ${JSON.stringify(a.name)}: Clay returned no filter for audience ${id}. No prerequisites were created.`);
     if (reused.some((r) => r.id === id && !sameFilter(r.reviewed, reviewed))) throw new FactoryError(`prereqs.json: two entries give audience ${id} different filters; it has one. No prerequisites were created.`);
-    if (!reused.some((r) => r.id === id)) reused.push({ id, name: a.name, entityType: a.entityType, saved: live, reviewed });
+    if (!reused.some((r) => r.id === id)) reused.push({ id, name: a.name, entityType: a.entityType, saved: live, reviewed, textForm });
     saved.set(a.entityType + ":" + a.name, id);
   };
   for (const entityType of ["people", "companies"] as const) {
@@ -546,7 +608,7 @@ export function applySetup(
       const tolerance = verifyAudienceCut(a, call);
       if (tolerance) {
         consent.report?.(`${JSON.stringify(a.name)}: ${tolerance}`);
-        appendEvent(f, ref, "note", { boundaryTolerance: { audience: a.name, detail: tolerance } }, "gate_a");
+        if (!consent.preview) appendEvent(f, ref, "note", { boundaryTolerance: { audience: a.name, detail: tolerance } }, "gate_a");
       }
       const symbolic = symbolicFilter(a);
       if (symbolic && !wanted.has(fieldKey(entityType, symbolic.field))) {
@@ -598,12 +660,19 @@ export function applySetup(
   let waiver: Approval["fieldBudgetWaiver"];
   // The budget counts what this play already created (an earlier attempt, or a replan) plus what it creates now,
   // so a retry after a failed approval still needs, and still records, the waiver.
-  if (total.length > limit) {
+  if (total.length > limit && !consent.preview) {
     const why = `Field budget ${total.length}/${limit} for ${refString(ref)}; fields: ${total.join(", ")}${fresh.length ? ` (new: ${fresh.join(", ")})` : ""}.`;
     if (!prereqs.fieldBudgetRequest) throw new FieldBudgetError(`${why} Reject and replan: reuse fields or include a fieldBudgetRequest in prereqs.json. No prerequisites were created.`);
     const token = sha256([refString(ref), client.clayWorkspaceId ?? "", artifactHash, JSON.stringify({ limit, total })]);
-    if (waiveFieldBudget !== token) {
-      throw new FieldBudgetError(`${why} Request: ${prereqs.fieldBudgetRequest}. To waive this exact proposal, approve with --waive-field-budget ${token}. No prerequisites were created.`);
+    const shown = waiveFieldBudget === undefined && total.every((x) => consent.shownFields?.includes(x));
+    if (waiveFieldBudget !== token && !shown) {
+      throw new FieldBudgetError(`${why} Request: ${prereqs.fieldBudgetRequest}. To waive this exact proposal, approve with --waive-field-budget ${token}. No prerequisites were created.`, {
+        key: "field-budget",
+        lines: [`This play would have ${total.length} new fields in Clay (${total.join(", ")}); the limit is ${limit} a play. The plan's reason: ${prereqs.fieldBudgetRequest}`],
+        ask: `Type over limit to create ${total.length} fields`,
+        word: "over limit",
+        gives: () => ({ waiveFieldBudget: token }),
+      });
     }
     waiver = { limit, newFields: total, playFields: total, token };
   } else if (waiveFieldBudget !== undefined) {
@@ -615,7 +684,8 @@ export function applySetup(
     const fieldId = ids.get(fieldKey(a.entityType, symbolic.field));
     // No field id means no filter to compare or update to.
     if (!fieldId) throw new FactoryError(`Gate A can't reuse ${JSON.stringify(a.name)}: it already exists, but this play hasn't created the field "${symbolic.field}" it filters on. Choose a new audience name in Plan. No prerequisites were created.`);
-    reuse(a, id, (call(["audiences", "get", id]) as { filter?: unknown } | undefined)?.filter, filterFor(a, fieldId));
+    const live = (call(["audiences", "get", id]) as { filter?: unknown } | undefined)?.filter;
+    reuse(a, id, live, filterFor(a, fieldId), sameFilter(live, filterFor(a, fieldId, true)));
   }
 
   // A saved audience changes only when the person names it: show what would be replaced, and both sizes, first.
@@ -627,25 +697,43 @@ export function applySetup(
   for (const r of reused) {
     if (consented.has(r.id) && sameFilter(r.saved, r.reviewed)) consent.report?.(`audience ${JSON.stringify(r.name)} (${r.id}) already has the reviewed filter; nothing to update`);
   }
-  const changes = reused.filter((r) => !sameFilter(r.saved, r.reviewed)).map((c) => {
+  const withLines = (c: AudienceChange) => {
     const size = (scope: string[]) => {
       const n = (call(["audiences", "records", "search-count", "--entity-type", c.entityType, ...scope]) as { count?: unknown } | undefined)?.count;
       if (typeof n !== "number") throw new FactoryError(`Gate A can't count audience ${c.id} (${c.name}), so it can't show what the change does. No prerequisites were created.`);
       return n;
     };
-    const savedCount = size(["--audience-id", c.id]);
+    // Clay may not count text against a field of another type. The change only corrects that, so the count isn't needed to judge it.
+    const uncounted = c.textForm && clayx(["audiences", "records", "search-count", "--entity-type", c.entityType, "--audience-id", c.id], o).exitCode !== 0;
+    const savedCount = uncounted ? null : size(["--audience-id", c.id]);
     const reviewedCount = size(["--filter", JSON.stringify(c.reviewed)]);
     const others = otherPlaysUsing(f, ref, c.id);
+    const reach = audienceReach(f, ref.client, "Gate A", ["audiences", "update", c.id, "--filter", JSON.stringify(c.reviewed)]).lines.map(visible);
     const lines = [
-      `audience ${JSON.stringify(c.name)} (${c.id}, ${c.entityType}): saved ${savedCount.toLocaleString("en-US")} → reviewed ${reviewedCount.toLocaleString("en-US")} records`,
+      `audience ${JSON.stringify(c.name)} (${c.id}, ${c.entityType}): saved ${savedCount === null ? "(can't be counted)" : savedCount.toLocaleString("en-US")} → reviewed ${reviewedCount.toLocaleString("en-US")} records`,
+      ...(c.textForm ? ["  the same cut, which an older Greenware saved with its value as text: the reviewed filter gives it in the field's own type"] : []),
       ...filterDiff(c.saved, c.reviewed),
       ...(others.length ? [`  also used by ${others.join(", ")}: the change reaches ${others.length === 1 ? "it" : "them"} too`] : []),
-    ];
-    return { ...c, savedCount, reviewedCount, lines };
-  });
-  if (changes.some((c) => !consented.has(c.id))) {
-    throw new FactoryError(`Gate A won't change a saved audience without your consent. The saved filter differs from the reviewed AST:\n${changes.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, approve again with ${changes.map((c) => `--update-audience ${c.id}`).join(" ")}. Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut). No prerequisites were created.`);
+      ...reach.map((l) => `  ${l}`),
+    ].map(visible);
+    return { ...c, savedCount, reviewedCount, lines, reach };
+  };
+  const changes = reused.filter((r) => !sameFilter(r.saved, r.reviewed)).map(withLines);
+  if (consent.preview) {
+    consent.preview(changes);
+    return { fieldBudgetWaiver: undefined, tableConsent: undefined, undoAudienceUpdates: () => null };
   }
+  /** The refusal to change a saved audience the person hasn't said yes to as it is now: `why`, the change as it is now, and the command that agrees to it. */
+  const ask = (why: string, now: SavedAudienceChange[]) => {
+    const command = consent.showInstead?.(now);
+    // A short place shows the reason alone, so it leaves out the words that lead in to the change.
+    return new ListChanged(why.replace(/ [^.]*:$/, ""), `${why}\n${now.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, ${command ? `this approves with it: ${command}\n` : `approve again with ${now.map((c) => `--update-audience ${c.id}`).join(" ")}. `}Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut).`, command);
+  };
+  const reachMoved = (c: AudienceChange) => `The live plays that the saved audience ${visible(JSON.stringify(c.name))} (${c.id}) starts or feeds changed after you were shown them, so its filter wasn't replaced and nothing was approved. This is the change now:`;
+  const movedSince = (c: AudienceChange) => `Someone changed the saved audience ${visible(JSON.stringify(c.name))} (${c.id}) in Clay after you were shown it, so its filter wasn't replaced and nothing was approved. This is the change now:`;
+  if (changes.some((c) => !consented.has(c.id))) throw ask("Gate A won't change a saved audience without your consent. No prerequisites were created. The saved filter differs from the reviewed AST:", changes);
+  const moved = changes.find((c) => consent.wasShown && consent.wasShown(c) !== true);
+  if (moved) throw ask(consent.wasShown!(moved) === "reach" ? reachMoved(moved) : movedSince(moved), changes);
 
   // Existing tables.
   const uses = prereqs.existingTables;
@@ -768,6 +856,11 @@ export function applySetup(
 
     // Consented updates come after every create, so the least can fail once a saved filter has changed.
     for (const c of changes) {
+      // Read once more right before the write: a colleague's edit made since is theirs, and the person hasn't seen it.
+      const fresh = readFilter(c.id);
+      if (!fresh || typeof fresh !== "object") throw new FactoryError(`Clay didn't show the saved filter of audience ${JSON.stringify(c.name)} (${c.id}) right before it was to be replaced, so it was left as it is and nothing was approved. Approve again in a moment.`);
+      if (sameFilter(fresh, c.reviewed)) continue; // someone already made the same change
+      if (canonical(fresh) !== canonical(c.saved)) throw ask(movedSince(c), changes.map((x) => (x.id === c.id ? withLines({ ...x, saved: fresh }) : x)));
       // Written ahead, so the replaced filter is on record even if gw is stopped mid-approval.
       const [from, to] = [keepFilter(f.root, c.saved), keepFilter(f.root, c.reviewed)];
       appendEvent(f, ref, "note", { audienceUpdate: { id: c.id, name: c.name, from: from.shown, to: to.shown, ...(from.hash ? { fromHash: from.hash } : {}), ...(to.hash ? { toHash: to.hash } : {}), savedCount: c.savedCount, reviewedCount: c.reviewedCount } }, "gate_a");
@@ -831,7 +924,9 @@ export function applySetup(
     const why = e instanceof Error ? e.message : String(e);
     if (created.length) appendEvent(f, ref, "note", { setupPartial: { created, error: why } }, "gate_a");
     const left = created.length ? ` Already created in Clay before it failed (nothing is approved; the next approval reuses them): ${created.join("; ")}.` : "";
-    throw new (e instanceof ClayUnavailableError ? ClayUnavailableError : FactoryError)(`${why}${left}${stuck ? ` ${stuck}` : ""}`);
+    const whole = `${why}${left}${stuck ? ` ${stuck}` : ""}`;
+    if (e instanceof ListChanged) throw new ListChanged(e.why, whole, e.command);
+    throw new (e instanceof ClayUnavailableError ? ClayUnavailableError : FactoryError)(whole);
   }
   return { fieldBudgetWaiver: waiver, tableConsent, undoAudienceUpdates };
 }

@@ -30,11 +30,8 @@ test("scripted twin: a person waives the reviewed field proposal, publishes, and
     const approve = (...args: string[]) => gw("approve", "small", "--gate", "A", ...args);
     const ledger = join(f.root, "clients", "acme", "ledger.jsonl");
     const creates = () => (existsSync(ledger) ? readFileSync(ledger, "utf8") : "").split("\n").filter((line) => callRecord(line) && line.includes('"gate_a"') && line.includes('"create"')).length;
-    const noGold = approve("--waive-field-budget", "0");
-    expect(noGold.err).toContain("--waive-gold");
-    expect(loadSetup(f, ref)).toBeNull();
-    expect(creates()).toBe(0);
-    const held = approve("--waive-gold", "No labels for this pilot");
+    // A token typed for another proposal is refused, with this one's.
+    const held = approve("--waive-gold", "No labels for this pilot", "--waive-field-budget", "0");
     expect(held.code).not.toBe(0);
     expect(creates()).toBe(0);
     expect(loadSetup(f, ref)).toBeNull();
@@ -42,7 +39,12 @@ test("scripted twin: a person waives the reviewed field proposal, publishes, and
     expect(token).toBeDefined();
     expect(loadPlay(f, ref).status).toBe("gate");
     expect(loadApproval(f, ref, "A")).toBeNull();
-    const ok = approve("--waive-gold", "No labels for this pilot", "--waive-field-budget", token!);
+    // The gate lists the fields, so approving accepts exactly those, and the record says it was shown, not typed.
+    const shown = gw("show", "small").out;
+    expect(shown.replace(/\s+/g, " ")).toContain("7 new fields, over this factory's limit of 5: companies:[GREENWARE] Exception 1,");
+    const reviewed = /gw approve \S+ --gate A .*--expect ([a-f0-9]{64})/.exec(shown)?.[1];
+    expect(reviewed).toBeDefined();
+    const ok = approve("--waive-gold", "No labels for this pilot", "--expect", reviewed!);
     expect(ok.code).toBe(0);
     expect(creates()).toBeGreaterThan(0);
     expect(loadApproval(f, ref, "A")?.waiveGold).toBe("No labels for this pilot");
@@ -60,6 +62,7 @@ test("scripted twin: a person waives the reviewed field proposal, publishes, and
     expect(nodes.find((n) => n.name === "Run output: held:pending_ae_review")?.incomingEdges).toEqual(expect.arrayContaining([
       expect.objectContaining({ isDefaultRoute: true }), expect.objectContaining({ sourceNode: write.id }),
     ]));
+    gw("show", "small");
     expect(gw("approve", "small", "--gate", "B", "--accept-unverified", "Twin demo has no holdouts", "--ack-no-standards").code).toBe(0);
     expect(loadPlay(f, ref).status).toBe("done");
     expect(readEvents(f, ref).some((e) => e.data.confirmedBy)).toBe(false);

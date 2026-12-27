@@ -6,12 +6,12 @@
  * Which files a play has made is in its signed state (`made`), because some are optional: that a golive.md is gone can't
  * be told from the folder.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
+import { basename, join } from "node:path";
 import { type Factory, PACKAGE_ROOT } from "./factory.ts";
 import { gateArtifacts } from "./gates.ts";
 import { pipelineFor, stageDef } from "./pipeline.ts";
-import { playDir, refString } from "./play.ts";
+import { appendEvent, playDir, refString } from "./play.ts";
 import type { Deliverable, PlayState, StageId } from "./schemas.ts";
 
 /** The record of what Build made and of what went live: without the first Build makes a second workflow. */
@@ -43,8 +43,31 @@ export function madeNow(f: Factory, play: PlayState): string[] {
   return tracked(play.deliverable).filter((x) => here(x) || (had.includes(x) && writerOf(play.deliverable, x) !== play.stage));
 }
 
+/** Whether a file is there and damaged: it can't be read as JSON, so it is no more use than one that isn't there. Never said of the records of what is in Clay. */
+function isDamaged(f: Factory, play: PlayState, file: string): boolean {
+  const path = join(playDir(f, play), file);
+  if (!file.endsWith(".json") || RECORDS.includes(file) || !existsSync(path)) return false;
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) === undefined;
+  } catch {
+    return true;
+  }
+}
+
+/** Damaged files make way for the stage that writes them again, which would stop on one. What they held stays on this computer. */
+function setDamagedAside(f: Factory, play: PlayState): void {
+  const dir = playDir(f, play);
+  for (const file of tracked(play.deliverable).filter((x) => isDamaged(f, play, x))) {
+    const kept = join(".greenware", "damaged", `${Date.now()}-${basename(file)}`);
+    mkdirSync(join(dir, ".greenware", "damaged"), { recursive: true });
+    renameSync(join(dir, file), join(dir, kept));
+    appendEvent(f, play, "note", { message: `${file} is damaged (it can't be read as JSON), so it is written again. What it held is in ${kept}` });
+  }
+}
+
 /** `made` for a play that goes back to a stage: what is gone and gets written again from there isn't missing any more. */
 export function madeBefore(f: Factory, play: PlayState, back: StageId): string[] {
+  setDamagedAside(f, play);
   const order = orderOf(play.deliverable);
   return madeSoFar(play).filter((x) => existsSync(join(playDir(f, play), x)) || order.indexOf(writerOf(play.deliverable, x) ?? back) < order.indexOf(back));
 }
@@ -77,16 +100,23 @@ export function missingFiles(f: Factory, play: PlayState): Missing | null {
   const last = play.attempts.at(-1);
   const asks = play.stage === "clarify" && play.status === "waiting_human" && play.attempts.some((a) => a.stage === "clarify" && a.outcome === "needs_clarification") ? "questions.json"
     : play.status === "manual" && last?.stage === play.stage && last.outcome === "success" ? { verify: "verification.json", audit: "audit.json" }[play.stage as string] : undefined;
-  const files = [...new Set([...madeSoFar(play), ...(asks ? [asks] : [])])].filter((x) => writerOf(kind, x) && (x === asks || due(x)) && !existsSync(join(playDir(f, play), x)));
+  const files = [...new Set([...madeSoFar(play), ...(asks ? [asks] : [])])].filter((x) => writerOf(kind, x) && (x === asks || due(x)) && (!existsSync(join(playDir(f, play), x)) || isDamaged(f, play, x)));
   if (!files.length) return null;
   const to = order[Math.min(...files.map((x) => order.indexOf(writerOf(kind, x)!)))]!;
-  const command = to === "publish" ? null : againCommand(play, to, `write ${files.join(" and ")} again, because this computer doesn't have ${files.length === 1 ? "it" : "them"}`);
-  const [is, it] = files.length === 1 ? ["is", "it"] : ["are", "them"];
+  const command = to === "publish" ? null : againCommand(play, to, `write ${files.join(" and ")} again, because ${files.some((x) => isDamaged(f, play, x)) ? `${files.length === 1 ? "it is" : "they are"} damaged or missing` : `this computer doesn't have ${files.length === 1 ? "it" : "them"}`}`);
+  const it = files.length === 1 ? "it" : "them";
+  const damaged = files.filter((x) => isDamaged(f, play, x));
+  const gone = files.filter((x) => !damaged.includes(x));
+  const are = (x: string[]) => (x.length === 1 ? "is" : "are");
+  const says = [
+    ...(gone.length ? [`${gone.join(", ")} ${are(gone)} missing from plays/${refString(play)}/`] : []),
+    ...(damaged.length ? [`${damaged.join(", ")} in plays/${refString(play)}/ ${are(damaged)} damaged (not readable as JSON)`] : []),
+  ].join(" and ");
   const second = files.includes("build.json") ? ` build.json says which workflow in Clay this play made${play.testedDraft ? ` (${play.testedDraft.workflowId})` : ""}: without it Build makes a second one, and the first is yours to delete there.` : "";
   const copy = `copy ${it} into plays/${refString(play)}/ from the computer that has ${it}`;
   return {
     files, to, command,
-    message: `${files.join(", ")} ${is} missing from plays/${refString(play)}/, so nothing goes on without ${it}. Another computer may keep ${it} out of git with .gitignore. ${command ? `Either ${copy}, or ${files.join() === "setup.json" ? "go back to Plan and approve Gate A again" : `have ${stageDef(to, kind).title} write ${it} again`}: ${command}` : `Only ${it === "it" ? "that file" : "those files"} will do: ${copy}, then: gw retry ${refString(play)}`}.${second}`,
+    message: `${says}, so nothing goes on without ${it}. ${gone.length ? `Another computer may keep ${gone.length === 1 ? "it" : "them"} out of git with .gitignore. ` : ""}${command ? `Either ${copy}, or ${files.join() === "setup.json" ? "go back to Plan and approve Gate A again" : `have ${stageDef(to, kind).title} write ${it} again`}: ${command}` : `Only ${it === "it" ? "that file" : "those files"} will do: ${copy}, then: gw retry ${refString(play)}`}.${second}`,
   };
 }
 

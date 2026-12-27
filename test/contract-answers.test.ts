@@ -8,7 +8,7 @@ import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { gateBLines, gateBReport, gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -140,6 +140,6 @@ describe("a person's Clarify answers bind the contract (ORCHID-241)", () => {
     const report = gateBReport(t.f, play);
     expect(report.assertions.find((a) => a.id === "A1")).toMatchObject({ status: "failed", answers: ["Q1"] });
     expect(gateBLines(report).map((l) => l.text)).toContain("  ✗ A1 [deterministic] Suppression runs before any paid enrichment node: FAILED (tests your answer Q1) (ruled on by a person)");
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" })).toThrow(/--accept-failed/);
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" })).toThrow(/--accept-failed/);
   }, 180_000);
 });

@@ -20,6 +20,8 @@ export interface PlanGraphNode {
   name: string;
   /** The table's type word, or null when the row gives none. */
   type: string | null;
+  /** The "Who gets it" cell (send-to.ts), when the table has that column. */
+  gets?: string;
 }
 
 export interface GraphEdge {
@@ -30,6 +32,8 @@ export interface GraphEdge {
 export interface StructuralGraph {
   nodes: PlanGraphNode[];
   edges: GraphEdge[];
+  /** Step names the plan's table gives more than one row. Only the first row is read, so a new plan may not have any (send-to.ts). */
+  repeated?: string[];
 }
 
 export interface PlanGraph {
@@ -58,7 +62,7 @@ function isDivider(cells: string[]): boolean {
 }
 
 /**
- * The `Goes to` cell as node names: `A, B`, `pass → A, default → B` or `—` for a terminal node. A listed node whose
+ * The `Goes to` cell as node names: `A, B`, `pass → A, default → B`, or `—`, `End`, `Done` or `End of run` where nothing follows. A listed node whose
  * own name holds a comma or semicolon is lifted out whole before the cell is split (ORCHID-604).
  */
 function edgeTargets(cell: string, listed: readonly string[]): string[] {
@@ -73,7 +77,7 @@ function edgeTargets(cell: string, listed: readonly string[]): string[] {
     .map((s) => s.trim())
     .filter((s) => s && !/^(none|n\/a|—|-)$/i.test(s))
     .map((s) => plain(s.replace(/^[^→]*→\s*/, "")).replace(/\u0000(\d+)\u0000/g, (_, i) => held[Number(i)]!))
-    .filter(Boolean);
+    .filter((s) => s && !(/^(?:end|done|end of (?:the )?run)$/i.test(s) && !listed.some((n) => norm(n) === norm(s))));
 }
 
 /** The node table under `## Graph` (`| Node | Type | Goes to |`), or null when the plan has none. */
@@ -89,10 +93,12 @@ export function parsePlanNodeTable(text: string): StructuralGraph | null {
   const nodeCol = column("node", "name");
   const typeCol = column("type");
   const edgeCol = column("goes to", "edges", "to");
+  const getsCol = column("who gets it");
   if (nodeCol < 0 || edgeCol < 0) return null;
   const nodes: PlanGraphNode[] = [];
   const edges: GraphEdge[] = [];
   const seen = new Set<string>();
+  const repeated: string[] = [];
   const rows: string[][] = [];
   for (let i = headerAt + 1; i < lines.length && lines[i]!.startsWith("|"); i++) rows.push(tableCells(lines[i]!));
   // Every listed name first: an edge may point at a row further down.
@@ -100,9 +106,13 @@ export function parsePlanNodeTable(text: string): StructuralGraph | null {
   for (const cells of rows) {
     if (isDivider(cells)) continue;
     const name = plain(cells[nodeCol] ?? "");
-    if (!name || seen.has(norm(name))) continue;
+    if (!name) continue;
+    if (seen.has(norm(name))) {
+      if (!repeated.includes(name)) repeated.push(name);
+      continue;
+    }
     seen.add(norm(name));
-    nodes.push({ name, type: typeCol >= 0 ? plain(cells[typeCol] ?? "") || null : null });
+    nodes.push({ name, type: typeCol >= 0 ? plain(cells[typeCol] ?? "") || null : null, ...(getsCol >= 0 ? { gets: (cells[getsCol] ?? "").trim() } : {}) });
     for (const to of edgeTargets(cells[edgeCol] ?? "", listed)) edges.push({ from: name, to });
   }
   // An edge to a name the table doesn't list still plans a node: make it visible to the diff instead of dropping it.
@@ -112,7 +122,7 @@ export function parsePlanNodeTable(text: string): StructuralGraph | null {
       nodes.push({ name: e.to, type: null });
     }
   }
-  return nodes.length ? { nodes, edges } : null;
+  return nodes.length ? { nodes, edges, ...(repeated.length ? { repeated } : {}) } : null;
 }
 
 /** The graph Gate A approved: `plan.md`'s `## Graph` node table. `workflow.mmd` alone is a picture, not a contract. */
@@ -329,6 +339,19 @@ export function describeDifference(d: GraphDifference): string {
     case "edge-removed":
       return `the plan's graph wires "${d.from}" → "${d.to}", which the draft does not`;
   }
+}
+
+const DIFFERS: readonly [RegExp, string][] = [
+  [/^the plan's graph has node "(.+?)", which the draft does not build(?: — |$)/, "Planned and not built"],
+  [/^the built graph has node "(.+?)", which the plan's graph does not plan(?: — |$)/, "Built and not in the plan"],
+  [/^node "(.+?)" is a \S.* in the draft but a \S.* in the plan(?: — |$)/, "Built as another kind of step"],
+];
+/** Recorded differences (`differenceLine`) as lines to read out, naming every step that differs. How steps are wired names none of its own. */
+export function differencesReadOut(differences: readonly string[]): string[] {
+  return DIFFERS.flatMap(([is, label]) => {
+    const names = differences.flatMap((d) => is.exec(d)?.[1] ?? []);
+    return names.length ? [`${label}: ${names.map((n) => `"${n}"`).join(", ")}.`] : [];
+  });
 }
 
 /** The `planDeltas` entry that records one difference, for the error message. */

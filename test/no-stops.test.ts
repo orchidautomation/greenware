@@ -16,7 +16,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { loadSetup, personTodos, recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext, StageRunResult } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(60_000);
@@ -159,7 +159,7 @@ test("an old play's before-Build to-do doesn't stop Build, and Gate B and Publis
   expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
   expect(prompt).toContain("Not done yet, and not a reason to stop");
   expect(play.statusMessage).toContain("only you can supply form.sample, and nothing publishes without it: once it's done, gw todo done acme/p form.sample");
-  const approve = () => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true });
+  const approve = () => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true });
   expect(approve).toThrow("Gate B: one thing only you can supply is still missing: form.sample (Send a sample submission): gw todo done acme/p form.sample");
   // Past Gate B by an older version: Publish itself refuses.
   recordPersonTodoDone(t.f, ref, "form.sample", { by: "dana" });
@@ -212,6 +212,22 @@ describe("a Build that needs a connection", () => {
     expect(seen).toHaveLength(4);
   });
 
+  test("Build can't leave a step that falls back to Salesforce's sign-in address for a record's link (ORCHID-782)", async () => {
+    t = tempFactory();
+    const ref = await atGateA(planWith(owed));
+    approveA(ref);
+    const build: Stage = async (ctx) => {
+      const r = await buildWithSettings()(ctx);
+      const b = json(ctx.dir, "build.json");
+      const id = b.nodes.find((n: { name: string }) => n.name === "Pick channel").id as string;
+      const code = 'def handler(context):\n    why = context.get_input("why")\n    base = context.get_input("crm") or "https://login.salesforce.com"\n    return {"outcome": why or base + "/" + context.get_input("id")}';
+      for (const args of [["update", b.workflowId, id, "--input", JSON.stringify({ code })], ["get", b.workflowId, id]]) expect(clayx(["workflows", "nodes", ...args], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", play: ctx.play, mode: "twin" }).exitCode).toBe(0);
+      return r;
+    };
+    expect((await advance(t.f, ref, { runner: runner({ build }), maxSteps: 1 })).stage).toBe("build");
+    expect(loadPlay(t.f, ref).attempts.at(-1)!.errors.filter((e) => e.includes("sign-in"))).toEqual([expect.stringMatching(/^"Pick channel" makes a record's link on Salesforce's sign-in address/)]);
+  });
+
   test("a stop on a value they owe is refused by either report, whatever kind it claims", async () => {
     t = tempFactory();
     const ref = await atGateA(planWith(owed));
@@ -246,7 +262,7 @@ describe("a value a person owes", () => {
     expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
     expect(prompt).toContain("`review_channel` (id): The Slack channel id reviews go to. Empty: only they can supply it");
     expect(prompt).toContain("`test-rows/closed-won.json`, 1 row");
-    const approve = () => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true });
+    const approve = () => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true });
     expect(approve).toThrow('review_channel (The Slack channel id reviews go to; find it in Slack > the channel > About): gw todo done acme/p slack.channel --value "<value>"');
     expect(() => recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana" })).toThrow("needs --value");
     expect(() => recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", value: "the ops channel" })).toThrow("has spaces");
@@ -281,32 +297,4 @@ describe("a value a person owes", () => {
     expect(faked.outcome).toBe("flawed");
     expect(faked.errors.join()).toContain("doesn't hold settings.py as Greenware wrote it");
   });
-});
-
-test("Verify on a signal trigger runs on the plan's own events, asking the person for none", async () => {
-  t = tempFactory();
-  const signal = new ScriptedRunner("signal");
-  const at = async (id: string, extra: object) => {
-    const ref = createPlay(t.f, "acme", "lookalikes", { id });
-    const over = { plan: (async (ctx) => {
-      const r = await signal.runStage(ctx);
-      save(ctx.dir, "prereqs.json", { ...json(ctx.dir, "prereqs.json"), ...extra });
-      return r;
-    }) as Stage };
-    const seen: string[] = [];
-    const go: Runner = { name: "scripted", runStage: async (ctx) => (seen.push(ctx.stage), ctx.stage === "plan" ? over.plan(ctx) : signal.runStage(ctx)) };
-    await advance(t.f, ref, { runner: go });
-    acceptAllDefaults(t.f, ref);
-    await advance(t.f, ref, { runner: go });
-    const lines = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).join("\n");
-    approveA(ref);
-    await advance(t.f, ref, { runner: go, maxSteps: 2 });
-    return { play: loadPlay(t.f, ref), seen, lines };
-  };
-  const old = await at("p", {});
-  expect(old.play.statusMessage).toStartWith("Verify needs real signal events");
-  expect(old.seen).not.toContain("verify");
-  const fresh = await at("q", { testCases: [{ id: "funding", asserts: ["A1"], inputs: { fields: { domain: "northwind.example" }, signal: { type: "News" } }, expect: "is posted for review" }] });
-  expect(fresh.seen).toContain("verify");
-  expect(fresh.lines).toContain("Greenware writes its test events from the plan's cases");
 });

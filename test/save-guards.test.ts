@@ -10,7 +10,7 @@ import { cmdSave } from "../src/cli/save.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
 import type { Factory } from "../src/core/factory.ts";
-import { decideGate, loadApproval } from "../src/core/gates.ts";
+import { loadApproval } from "../src/core/gates.ts";
 import { onClientBranch } from "../src/core/git-branch.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { verifyRecord } from "../src/core/integrity.ts";
@@ -20,7 +20,7 @@ import { createPlay, loadPlay, type PlayRef, playDir, playDirs } from "../src/co
 import { newlyNotSent, newlyStaying, offerOnce, playBranch, readSave, readSent, savedMayHoldKey, saveLine, saveNow } from "../src/core/record-git.ts";
 import { chooseComputer, chooseGitHub, saveFactoryFiles, type Sending, sendingLines } from "../src/core/save-choice.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
 import { answer, dice, onGitHub, PretendGitHub, recipe, recipesIn, reload, REPOSITORY, sent } from "./save-helpers.ts";
 
 let hub: PretendGitHub;
@@ -35,12 +35,12 @@ const put = (path: string, text: string | Buffer, root = t.f.root) => {
 };
 /** Every file version anyone who can read the repository can get out of it, history included. */
 const everything = () => hub.git(["rev-list", "--all", "--objects"], hub.bare).trim().split("\n").map((l) => l.split(" ")[0]!).filter((id) => hub.git(["cat-file", "-t", id], hub.bare).trim() === "blob").map((id) => hub.git(["cat-file", "blob", id], hub.bare)).join("\n");
-const approveA = (f: Factory) => decideGate(f, ref, { gate: "A", decision: "approved", by: "sam", comment: "Only companies we can invoice in euros", asIs: true });
+const approveA = (f: Factory) => decideShown(f, ref, { gate: "A", decision: "approved", by: "sam", comment: "Only companies we can invoice in euros", asIs: true });
 /** To an approved Gate B. */
 async function approved(f: Factory): Promise<void> {
   if (loadPlay(f, ref).status === "gate") approveA(f);
   expect((await advance(f, ref, { runner: new ScriptedRunner("lookalikes") })).stage).toBe("gate_b");
-  decideGate(f, ref, { gate: "B", decision: "approved", by: "sam", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
+  decideShown(f, ref, { gate: "B", decision: "approved", by: "sam", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
 }
 const onGitHubChange = (branch: string, change: (at: string) => void) => hub.change(branch, change);
 
@@ -326,7 +326,7 @@ test("a line of .gitignore over any file of a play keeps the whole play here, is
   put(`${dir}/.gitignore`, "# mine\n/golive.md\n");
   const r = saveNow(f, ref);
   expect(r).toMatchObject({ held: true, behind: true, next: "gw save acme/p-01" });
-  expect(saveLine(r)).toStartWith(`Not saved yet: gw saves a play whole or not at all, and line 2 of ${dir}/.gitignore (/golive.md) keeps golive.md out of git. To save it, delete that line and run gw save acme/p-01.`);
+  expect(saveLine(r)).toStartWith(`Not saved yet: a play is saved whole or not at all, and line 2 of ${dir}/.gitignore (/golive.md) keeps golive.md out of git. To save it, delete that line and run gw save acme/p-01.`);
   expect(saveLine(r)).toContain("GitHub has this play as it was at an earlier save: don't carry on with it on another computer");
   expect(readFileSync(join(f.root, "index/acme/p-01.md"), "utf8")).toBe("# acme/p-01\n\n- Now: not saved\n");
   expect(newlyNotSent(f).join()).toContain("line 2 of");

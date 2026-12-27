@@ -28,7 +28,7 @@ export const BUN_RUN_FLAGS = [`--config=${join(PACKAGE_ROOT, "src", "runtime.bun
 export const BUN_PATH_CONFIGS = ["tsconfig.json", "jsconfig.json"] as const;
 
 /** What marks the folder holding a state.json as a play, and not another tool's state file. */
-const PLAY_STATE_MARK = "greenware.play/";
+export const PLAY_STATE_MARK = "greenware.play/";
 
 /** The refusal's error code, in the envelope `gw clay` prints. */
 export const PLAY_CONFIG_CODE = "play_folder_config";
@@ -221,6 +221,11 @@ export function loadFactory(start?: string): Factory {
     if (was) throw new NotFoundError(lostFactoryMessage(was));
     throw new FactoryError("No factory yet. Run `gw start` to set one up (or `gw init <folder>`).");
   }
+  return factoryAt(root);
+}
+
+/** The factory in this folder, with its settings as factory.yaml has them now. */
+export function factoryAt(root: string): Factory {
   let config: FactoryConfig;
   try {
     config = FactoryConfig.parse(parseYaml(readFileSync(join(root, "factory.yaml"), "utf8")));
@@ -273,6 +278,8 @@ clients/*/clay-login/
 clients/*/gold/
 # Suppression lists (customer domains, do-not-contact emails): client data
 clients/*/suppression/
+# Sales reps' names and work emails (to share them, delete this line and the .gitignore in the folder)
+clients/*/reps/
 # Spend ledgers and run records (large, operational)
 clients/*/ledger.jsonl
 # The engine's signing secret, cache and gw shim

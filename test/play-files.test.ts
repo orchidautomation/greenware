@@ -8,7 +8,6 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { ARTIFACTS } from "../src/cli/views.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { pipelineFor } from "../src/core/pipeline.ts";
 import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { playFileKind } from "../src/core/play-files.ts";
@@ -16,7 +15,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { Deliverable } from "../src/core/schemas.ts";
 import { ENGINE_OWNED_PLAY_FILES } from "../src/runner/stage-policy.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { tempFactory, type TempFactory, wsFacts } from "./helpers.ts";
+import { decideShown, tempFactory, type TempFactory, wsFacts } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;
@@ -41,7 +40,7 @@ async function wholePlay(kind: string): Promise<{ ref: PlayRef; seen: Set<string
       const gate = p.stage === "gate_a" ? "A" : "B";
       const back = !sentBack.has(gate);
       sentBack.add(gate);
-      decideGate(t.f, ref, back ? { gate, decision: "rejected", comment: "Look at the filter again" } : { gate, decision: "approved", comment: "", ...(gate === "B" ? { acceptUnverified: "The fixture's holdout is unverified", ...(kind === "lookalikes" ? { ackNoStandards: true } : {}) } : {}) });
+      decideShown(t.f, ref, back ? { gate, decision: "rejected", comment: "Look at the filter again" } : { gate, decision: "approved", comment: "", ...(gate === "B" ? { acceptUnverified: "The fixture's holdout is unverified", ...(kind === "lookalikes" ? { ackNoStandards: true } : {}) } : {}) });
     } else break;
     for (const x of filesIn(playDir(t.f, ref))) seen.add(x);
   }

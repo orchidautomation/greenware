@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hiddenInWrite } from "../src/core/private-data.ts";
 import { BUILT_GRAPH, writeBuiltGraph } from "../src/core/built-graph.ts";
@@ -7,6 +7,7 @@ import { contentChanges } from "../src/core/graph-diff.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
 import { REP_CODE_LEFT_OUT, REP_STEPS, repsOf, withoutRepCode } from "../src/core/rep-code.ts";
+import { FIND_NODE, type Rep, WHO_NODE, whoCode } from "../src/core/reps.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 // A made-up rep list, as the code step core/reps.ts makes of one.
@@ -84,15 +85,12 @@ test("a rep step is known by its name, its first line, its REPS, or anyone on th
   expect(kept({ name: "Score", code: plain })).toBe(false);
 });
 
-// core/reps.ts comes with ORCHID-772 (#369). Once both are in one branch this runs, on the names and the code it really has.
-const reps = join(import.meta.dir, "../src/core/reps.ts");
-test.skipIf(!existsSync(reps))("the steps are the ones core/reps.ts names, and none of its code is kept", async () => {
-  const { WHO_NODE, FIND_NODE, whoCode } = (await import(reps)) as { WHO_NODE: string; FIND_NODE: string; whoCode: (reps: unknown[], asksCrm?: boolean) => string };
-  expect([...REP_STEPS]).toEqual([WHO_NODE, FIND_NODE] as never);
+test("the steps are the ones core/reps.ts names, and none of its code is kept", () => {
+  expect([...REP_STEPS]).toEqual([WHO_NODE, FIND_NODE]);
   t = tempFactory();
   const ref = createPlay(t.f, "acme", "route to reps", { id: "p-01" });
   const rep = { ownerId: "0055g00000AbCdE", name: "Riley Novak", email: "riley@acme.example", status: "active", by: "sam", at: "2026-01-01T00:00:00.000Z" };
-  const nodes = [WHO_NODE, FIND_NODE, "Who?"].flatMap((name) => [true, false].map((crm) => ({ id: `${name}${crm}`, name, code: whoCode([rep], crm) })));
+  const nodes = [WHO_NODE, FIND_NODE, "Who?"].flatMap((name) => [true, false].map((crm) => ({ id: `${name}${crm}`, name, code: whoCode([rep as unknown as Rep], crm) })));
   writeBuiltGraph(t.f, ref, { workflowId: "wf_1", snapshotId: "snap_1" }, { nodes });
   none(readFileSync(join(playDir(t.f, ref), BUILT_GRAPH), "utf8"));
 });

@@ -11,7 +11,7 @@ export const SAVED_PLAY_FILES: readonly string[] = [
   "research.md", "requirements.json", "requirements.mmd", "audiences.json", "audience-counts.json",
   "spec.md", "contract.json", "segment.json", "segment-count.json", "segment-saved.json", "search.json", "search-size.json", "routine.json",
   "plan.md", "prereqs.json", "workflow.mmd", "needs-ruling.md", "planner-questions.md", "golive.md", "setup.json", "settings.py", "unchanged.md",
-  "build.md", "build.json", "blocked.json", "build/graph.json", "workflow.built.mmd", "snapshot.json",
+  "build.md", "build.json", "blocked.json", "build/graph.json", "made-events.json", "workflow.built.mmd", "snapshot.json",
   "verification.md", "verification.json", "audit.md", "audit.json", "live-workflows.json", "audience-live.json",
   "approvals/A.json", "approvals/B.json", "next-time.json", "published.json", "function-contracts.json", "ops.md",
   "deliverables/README.md", "deliverables/workflow.mmd", "deliverables/briefs/decision-maker.md", "deliverables/briefs/crm-admin.md", "deliverables/briefs/reps.md",

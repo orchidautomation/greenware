@@ -25,7 +25,8 @@ import { FactoryError } from "../core/factory.ts";
 import { printable } from "../core/printable.ts";
 import { isOwnComment, onlyShows } from "../core/comments.ts";
 import { holdsSecret, shownBack } from "../core/secrets.ts";
-import { curlyBlank, rejectPlaceholder } from "../core/reasons.ts";
+import { curlyBlank, ownBlank, rejectNumberedBlank, rejectPlaceholder } from "../core/reasons.ts";
+import { GO_ON, type TypedFlag } from "../core/typed-flags.ts";
 import { closest } from "./help.ts";
 import { gwCommand } from "./shell.ts";
 
@@ -53,7 +54,7 @@ export interface CommandSpec {
   rest?: boolean;
 }
 
-const ADVANCE = ["no-run", "json", "detach"] as const;
+const ADVANCE = GO_ON;
 
 /** Keyed by command, or `command sub` for `client` and `herdr`. `--help`/`-h` are handled before parsing. */
 export const SPECS: Readonly<Record<string, CommandSpec>> = {
@@ -73,12 +74,17 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "client callers": { boolean: ["json"], positionals: ["<id>", "<function-id>"] },
   "client status": { boolean: ["json"], positionals: ["<id>"] },
   "client refresh": { boolean: ["branch"], positionals: ["<id>"] },
+  "client sheet": { boolean: ["all", "json"], positionals: ["<id>"] },
+  "client approve": { value: ["expect"], repeatable: ["correct"], boolean: ["not-a-secret", "branch", "json"], positionals: ["<id>"] },
   "client audience list": { boolean: ["json"], positionals: ["<id>"] },
   "client audience forget": { positionals: ["<id>", "<key>"] },
-  "client standard": { value: ["rule", "impl"], repeatable: ["golden", "requires-input", "requires-input-regex", "precedes", "write-switch"], boolean: ["not-a-secret", "clear-constraints", "branch"], positionals: ["<id>", "<key>"] },
+  "client standard": { value: ["rule", "impl"], repeatable: ["golden", "requires-input", "requires-input-regex", "precedes", "write-switch", "uses"], boolean: ["not-a-secret", "clear-constraints", "branch"], positionals: ["<id>", "<key>"] },
   "client standards": { boolean: ["not-a-secret", "accept", "branch"], positionals: ["<id>"] },
+  "client icp": { value: ["expect"], boolean: ["refresh", "accept", "details", "json"], repeatable: ["set"], positionals: ["<id>"] },
   "client decide": { value: ["note", "entity"], boolean: ["not-a-secret", "branch", "writable"], positionals: ["<id>", "<key>", "<value>"], rest: true },
   "client decisions": { positionals: ["<id>"] },
+  "client read-only": { value: ["note", "play"], boolean: ["not-a-secret", "revoke", "json"], positionals: ["<id>", "<function-agent-or-address>"] },
+  "client reps": { value: ["expect"], repeatable: ["rep"], boolean: ["refresh", "accept", "json"], positionals: ["<id>"] },
   "client resolve-call": { value: ["note"], boolean: ["not-a-secret", "json"], positionals: ["<id>", "<call-id>", "<happened|did-not-happen>"] },
   "client precedent": { repeatable: ["forget"], boolean: ["json", "branch"], positionals: ["<id>"] },
   "client gold": { value: ["audience", "csv"], int: ["limit"], boolean: ["keep-contact"], positionals: ["<id>", "<name>"] },
@@ -91,16 +97,19 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   recheck: { boolean: ["json"], positionals: [] },
   show: { boolean: ["json"], positionals: ["<client>/<play>"] },
   questions: { value: ["asking"], boolean: ["json"], positionals: ["<client>/<play>"] },
-  answer: { boolean: ["not-a-secret", "defaults", "standing", ...ADVANCE], positionals: ["<client>/<play>", "<Qn>", "<answer>"], rest: true },
+  answer: { value: ["expect"], boolean: ["not-a-secret", "defaults", "standing", ...ADVANCE], positionals: ["<client>/<play>", "<Qn>", "<answer>"], rest: true },
   approve: { value: ["gate", "comment", "waive-field-budget", "waive-field-map", "waive-gold", "accept-unverified", "accept-failed", "expect"], int: ["max-fanout"], repeatable: ["allow-table", "ack-live", "ack-todo", "update-audience"], boolean: ["not-a-secret", ...ADVANCE, "reuse-waive-gold", "ack-no-standards", "as-is"], positionals: ["<client>/<play>"] },
-  reject: { value: ["gate", "comment", "to", "rows"], boolean: ["not-a-secret", "approve", "as-is", ...ADVANCE], positionals: ["<client>/<play>"] },
-  reopen: { value: ["gate", "comment"], boolean: ["not-a-secret", "approve", "as-is", ...ADVANCE], positionals: ["<client>/<play>"] },
+  reject: { value: ["gate", "comment", "to", "rows", "expect"], boolean: ["not-a-secret", "approve", "as-is", ...ADVANCE], positionals: ["<client>/<play>"] },
+  reopen: { value: ["gate", "comment", "expect"], boolean: ["not-a-secret", "approve", "as-is", ...ADVANCE], positionals: ["<client>/<play>"] },
   accept: { value: ["comment", "fix"], boolean: ["not-a-secret", ...ADVANCE], positionals: ["<client>/<play>"] },
   retry: { value: ["from"], boolean: ["json", "detach", "clear-rows", "fresh-budget"], positionals: ["<client>/<play>"] },
   "todo done": { value: ["value"], boolean: ["not-a-secret", "json"], positionals: ["<client>/<play>", "<key>"] },
   "todo recreate": { boolean: ["json", "detach"], positionals: ["<client>/<play>", "<key>"] },
   stop: { value: ["comment"], boolean: ["not-a-secret", "force", "json"], positionals: ["<client>/<play>"] },
   action: { boolean: ["confirm"], repeatable: ["acknowledge-unowned"], positionals: ["<client>/<play>"] },
+  pause: { value: ["workflow"], repeatable: ["also"], boolean: ["json"], positionals: ["<client>/<play>"] },
+  // Without a play: every play whose run died. With one: what `gw pause` stopped.
+  resume: { boolean: ["yes", "json", "detach"], positionals: ["<client>/<play>"] },
   retire: { boolean: ["confirm"], positionals: ["<client>/<play>"] },
   logs: { int: ["n"], short: { n: "n" }, boolean: ["json", "errors"], positionals: ["<client>/<play>"] },
   export: { value: ["status", "table"], positionals: ["<client>/<play>"] },
@@ -113,7 +122,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "bench run": { int: ["trials"], boolean: ["json", "yes", "keep"], positionals: ["<suite>"] },
   "bench list": { boolean: ["json"], positionals: [] },
   inbox: { value: ["client", "reason", "for"], boolean: ["not-a-secret", "json", "line", "all", "notify", "hook"], positionals: ["<ack|snooze>", "<key>"] },
-  check: { boolean: ["all", "json"], positionals: ["<client>"] },
+  check: { boolean: ["all", "json", "quiet"], positionals: ["<client>"] },
   blueprints: { boolean: ["json"], positionals: [] },
   "blueprint show": { boolean: ["json"], positionals: ["<id>"] },
   "blueprint promote": { value: ["as"], boolean: ["accept", "json"], positionals: ["<client>/<play>"] },
@@ -164,6 +173,8 @@ export interface Parsed {
   str(name: string): string | undefined;
   int(name: string): number | undefined;
   list(name: string): string[];
+  /** Every flag as typed, in order, with its value: what a command gw prints in place of this one keeps. */
+  typed: readonly TypedFlag[];
   /** The free-text positional and everything after it, joined with spaces ("" when absent). */
   text(): string;
   /** Refuses a `<…>` or `…` that gw printed for a person to fill in. main.ts calls it for every command, so no command can miss one. */
@@ -195,7 +206,7 @@ const LONG_DASH = /^[\u2010-\u2015\u2212]+-?([A-Za-z][A-Za-z0-9_-]*)(=.*)?$/s;
 const OPENS_CURLY = /^[“”„‟«]/;
 const CLOSES_CURLY = /[“”‟»]$/;
 /** Flags whose value is the person's own sentence: curly quotes there are theirs to use. */
-export const PROSE: ReadonlySet<string> = new Set(["comment", "reason", "note", "rule", "impl", "name", "golden", "value", "fix", "waive-gold", "waive-field-map", "waive-field-budget", "accept-unverified", "accept-failed", "requires-input", "requires-input-regex", "precedes", "write-switch"]);
+export const PROSE: ReadonlySet<string> = new Set(["comment", "correct", "reason", "note", "rule", "impl", "name", "golden", "value", "fix", "waive-gold", "waive-field-map", "waive-field-budget", "accept-unverified", "accept-failed", "requires-input", "requires-input-regex", "precedes", "write-switch"]);
 
 /** A command as typed, with the dashes and quotes a shell reads: `—gate “A”` becomes `--gate A`. Only ever printed. */
 function straightened(command: string, spec: CommandSpec, argv: readonly string[]): string {
@@ -274,6 +285,7 @@ export function parseArgs(command: string, spec: CommandSpec, typed: readonly st
   const positional: string[] = [];
   const values = new Map<string, string[]>();
   const bools = new Set<string>();
+  const flags: TypedFlag[] = [];
   const maxPos = spec.rest ? Infinity : spec.positionals.length;
   const inRest = () => spec.rest === true && positional.length >= spec.positionals.length - 1;
 
@@ -288,6 +300,7 @@ export function parseArgs(command: string, spec: CommandSpec, typed: readonly st
     if (value !== undefined && !PROSE.has(name) && (OPENS_CURLY.test(value) || CLOSES_CURLY.test(value))) throw curly(`${display} ${value}`);
     if (kind === "boolean") {
       if (value !== undefined) throw new UsageError(`${display} takes no value (gw ${command})`);
+      if (!bools.has(name)) flags.push([name]);
       bools.add(name);
       return;
     }
@@ -298,6 +311,7 @@ export function parseArgs(command: string, spec: CommandSpec, typed: readonly st
     const had = values.get(name) ?? [];
     if (had.length && kind !== "repeatable") throw new UsageError(`${display} given twice (gw ${command}); pass it once`);
     values.set(name, [...had, value]);
+    flags.push([name, value]);
   };
 
   const unknown = (display: string, typed: string) => {
@@ -375,11 +389,13 @@ export function parseArgs(command: string, spec: CommandSpec, typed: readonly st
   return {
     command,
     positional,
+    typed: flags,
     refuseBlanks: () => {
       for (const [name, given] of values) {
         const by = !PROSE.has(name) ? "the real one" : /^(comment|reason|note|waive|accept)/.test(name) ? undefined : "your own words";
-        // Whole, or as one part of it: --comment "Q1: <your answer>". In curly quotes a part is a merge tag, unless gw printed it.
-        for (const v of given) for (const x of [v, ...v.split(/[:;=]/).filter((part) => /^\s*</.test(part)), curlyBlank([v])]) rejectPlaceholder(x, `--${name}`, by);
+        // Whole, or as one part of it: --comment "Q1: <your answer>". In a person's words any other part is a merge tag: "Email 2: <First name>".
+        for (const v of given) for (const x of [v, ...v.split(/[:;=]/).filter((part) => /^\s*</.test(part) && (!PROSE.has(name) || ownBlank(part))), curlyBlank([v])]) rejectPlaceholder(x, `--${name}`, by);
+        if (PROSE.has(name)) for (const v of given) rejectNumberedBlank(v, `--${name}`, by);
       }
       const free = spec.rest ? spec.positionals.length - 1 : Infinity;
       for (const [i, a] of positional.slice(0, free).entries()) rejectPlaceholder(a, spec.positionals[i]!, "the real one");

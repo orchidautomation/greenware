@@ -30,6 +30,11 @@ const PROSE = [
   "gw check, 1", // a table heading
   "gw bench: replayed play without holdouts",
   "gw test-data add --signal-event", // names the flag, in a stage prompt
+  // Sentences about what gw read in a client's stated profile.
+  "gw can't",
+  "gw couldn't tell",
+  "gw doesn't know",
+  "gw reads no size",
 ];
 
 // ---- What the source prints ----
@@ -100,7 +105,7 @@ function variants(e: ts.Expression, depth = 0): string[] {
     }
     const fn = ts.isIdentifier(e.expression) ? helpers.get(e.expression.text) : undefined;
     const last = fn?.body?.statements.at(-1);
-    if (last && ts.isReturnStatement(last) && last.expression && ts.isTemplateExpression(last.expression)) return go(last.expression);
+    if (last && ts.isReturnStatement(last) && last.expression && (ts.isTemplateExpression(last.expression) || ts.isConditionalExpression(last.expression))) return go(last.expression);
   }
   return [VALUE];
 }

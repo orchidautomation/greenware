@@ -16,6 +16,8 @@
  */
 import { FactoryError } from "./fsutil.ts";
 import { printable } from "./printable.ts";
+import { oneLine } from "./reasons.ts";
+import type { TypedFlag } from "./typed-flags.ts";
 
 export interface Finding {
   /** Named for a person: "a Slack token". */
@@ -188,6 +190,26 @@ const PLACEHOLDER = /^(?:[<[{(].*|[*•x.…_-]+|\$.*|%.*%|redacted|your[_-].*)$
 /** Stand-ins in a copied command: `user:password`, `USER:API_TOKEN`. */
 const STAND_IN = /^(?:(?:my|your|the)?[-_]?(?:pass(?:word|wd)?|pwd|secret|token|api[-_]?key)|[A-Z]+(?:_[A-Z]+)+)$/i;
 
+/** A whole value in brackets, with or without space around it: `<hunter2>`, `<<hunter2>>`, `< hunter2 >`, `([hunter2])`. Brackets inside a value are part of it. */
+const IN_BRACKETS = /(?<![^\s"'“‘«„:=|,;])(["'“‘«„]?)([<[{(]{1,3})([ \t]{0,3})([^\s<>[\]{}()"'“”‘’`]{4,400})([ \t]{0,3})([>\]})]{1,3})(?![^\s"'”’»|,;.!?])(?![ \t]*[:=])/g;
+/** A stand-in with a digit in it: `<password1>`, `<api_key_2>`, `<abc123>`, `<min8chars>`, `<xxxx1234>`. */
+const STANDS_IN = [
+  /(?:^|[-_])(?:pass(?:word|wd|phrase|code)?|pwd|secret|token|key|value|field|string|text|name|user(?:name)?|login|account|client|option|step|version|var|variable|param|placeholder|example|sample|column|input|output|node|line|number|code|chars?)[-_]?\d{1,2}$/i,
+  /^(?:abc|xyz|foo|bar|test|demo|dummy|example|sample|x{2,}|•+)[-_]?\d{0,8}$/i,
+  /^(?:(?:at[-_]?least|min(?:imum)?|max(?:imum)?)[-_]?)?\d{1,3}\+?[-_]?(?:char(?:acter)?|digit|letter|symbol|word)s?(?:[-_]?(?:min|max|long|minimum|maximum))?$/i,
+];
+/**
+ * Brackets make a stand-in of a word, and hide nothing of a password: `<your password>`, but not `<Summer2026!>`. They
+ * become spaces, in front of a quote before them, so the word stays where it was. Two curly pairs, `{{…}}`, are a merge tag.
+ */
+function withoutBrackets(text: string): string {
+  return text.replace(IN_BRACKETS, (all: string, quote: string, open: string, before: string, inner: string, after: string, close: string) =>
+    !open.startsWith("{{") && !STANDS_IN.some((x) => x.test(inner)) && (/^\d{6,}$/.test(inner) || strength(inner) > 0 || looksGenerated(inner))
+      ? " ".repeat(open.length + before.length) + quote + inner + " ".repeat(after.length + close.length)
+      : all,
+  );
+}
+
 /** What follows "password:" when it says something about passwords and doesn't give one away. */
 const NOT_A_PASSWORD = new Set(
   (
@@ -329,9 +351,20 @@ const MOST = 100;
 /** Any shape's cue: one look for all of them, since most text has none. */
 const ANY_CUE = new RegExp(SHAPES.flatMap(([cues]) => cues).map((cue) => cue.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"));
 
-/** Every secret `pasted` seems to hold, in the order the rules found them; of two at one place, the surer. */
+/**
+ * Every secret `pasted` seems to hold, in the order the rules found them; of two at one place, the surer. Read as it is
+ * written first, so reading past brackets can only find more.
+ */
 export function findSecrets(pasted: string): Finding[] {
   const text = plain(pasted);
+  const bare = withoutBrackets(text);
+  const found = secretsIn(text);
+  if (bare !== text) for (const x of secretsIn(bare)) if (found.length < MOST && !found.some((y) => y.start < x.end && x.start < y.end)) found.push(x);
+  return found;
+}
+
+/** The same, with every bracket read as part of the text. */
+export function secretsIn(text: string): Finding[] {
   const lower = text.toLowerCase();
   const has = (...cues: readonly string[]) => cues.some((cue) => lower.includes(cue));
   const found: Finding[] = [];
@@ -430,11 +463,15 @@ export const SECRET_CODE = "contains_secret";
 /** The flag that says a person or an agent has read the line and it holds no secret. */
 export const NOT_A_SECRET = "--not-a-secret";
 
-/** What a person or an agent said about text that looked like it holds a secret, and the command that says it. */
+/** The command some words were typed in: what the person said about a secret in them, and what a refusal may print of it. */
 export interface Vouched {
+  /** Every flag as typed, so a command printed in its place keeps them (typed-flags.ts). */
+  typed?: readonly TypedFlag[];
   /** `--not-a-secret`: they read the line, and it holds none. */
   notASecret?: boolean;
   goOn?: string;
+  /** The words weren't typed: they are in a file, which `what` names, and stay there. What a person does next. */
+  inFile?: string;
   /** Told which words `--not-a-secret` let through ("--comment"), for the play's record. Never the words. */
   used?: (what: string) => void;
 }
@@ -457,6 +494,7 @@ export function refuseSecrets(text: string | null | undefined, what: string, opt
   // In one line of text its number says nothing, except where the person is asked to read it again.
   const holds = certain.length && !plain(text!).includes("\n") ? inWords([...new Set(told.map((x) => x.kind))]) : whatAndWhere(told);
   const onward = certain.length ? "" : opts.goOn ? ` If you have read it there and it is no secret, go on with ${NOT_A_SECRET}.\nnext: ${opts.goOn}` : " If it is no secret, say it in other words.";
+  if (opts.inFile) throw new SecretError(`${what} looks like it holds ${holds}, so nothing was accepted. ${opts.inFile}${onward}`);
   throw new SecretError(`${what} looks like it holds ${holds}, so nothing was saved. Take it out and send the rest again; connect the tool in Clay instead, because agents never need its login.${onward}`);
 }
 
@@ -500,6 +538,11 @@ export function withoutTypedSecrets(message: string, args: readonly string[]): s
   const all = [...typed].sort((a, b) => b.length - a.length).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   return all.length ? message.replace(new RegExp(all.join("|"), "gi"), "…") : message;
 }
+
+/** An error as it may be saved and shown: on one line, without control characters. Clay may quote the call it answers, and what looks like a secret is never kept. */
+export const errorShown = (text: string): string => {
+  return hideSecrets([oneLine(text)])[0] ?? "its error holds what looks like a secret, so it isn't shown here";
+};
 
 /**
  * The arguments of a command to show back, null for each that may hold a secret. Once there is one, which words belong

@@ -11,16 +11,16 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
 import type { Factory } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { beforeRun, keepOutOfGit } from "../src/core/kept-out.ts";
 import { neededFiles } from "../src/core/needed-files.ts";
 import { playFileKind, SAVED_PLAY_FILES, SAVED_PLAY_SAMPLES } from "../src/core/play-files.ts";
-import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
+import { appendEvent, createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { playBranch, readSave, saveLine, saveNow } from "../src/core/record-git.ts";
 import { sendingLines } from "../src/core/save-choice.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { tempFactory } from "./helpers.ts";
+import { decideShown, tempFactory } from "./helpers.ts";
 import { onGitHub, PretendGitHub, reload, sent } from "./save-helpers.ts";
 
 setDefaultTimeout(120_000);
@@ -129,13 +129,13 @@ async function trouble(f: Factory, stop: (at: (typeof TROUBLED)[number]) => unkn
   resetForRetry(f, ref);
   await go("gate_a", "gate");
   if (stop("at Gate A") === "sent back") return;
-  decideGate(f, ref, { gate: "A", decision: "approved", by: "sam", comment: "1: yes, they get the tasks" });
+  decideShown(f, ref, { gate: "A", decision: "approved", by: "sam", comment: "1: yes, they get the tasks", asIs: true });
   await go("audit", "manual");
   stop("at the audit");
   acceptFindings(f, ref, { comment: "The cap is agreed with the client", by: "sam" });
   expect(loadPlay(f, ref).stage).toBe("gate_b");
   if (stop("at Gate B") === "sent back") return;
-  decideGate(f, ref, { gate: "B", decision: "approved", by: "sam", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, ackTodos: ["access.crm"] });
+  decideShown(f, ref, { gate: "B", decision: "approved", by: "sam", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, ackTodos: ["access.crm"] });
   await go("document", "done");
   stop("at the end");
 }
@@ -158,12 +158,12 @@ beforeAll(async () => {
     const a = await advance(t.f, ref, { runner });
     expect([a.stage, a.status, a.statusMessage]).toEqual(["gate_a", "gate", expect.any(String)]);
     here("gate_a");
-    decideGate(t.f, ref, { gate: "A", decision: "approved", by: "sam" });
+    decideShown(t.f, ref, { gate: "A", decision: "approved", by: "sam" });
     here("a_approved");
     const b = await advance(t.f, ref, { runner });
     expect([b.stage, b.status, b.statusMessage]).toEqual(["gate_b", "gate", expect.any(String)]);
     here("gate_b");
-    decideGate(t.f, ref, { gate: "B", decision: "approved", by: "sam", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", by: "sam", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
     here("b_approved");
     const d = await advance(t.f, ref, { runner });
     expect([d.stage, d.status, d.statusMessage]).toEqual(["document", "done", d.statusMessage]);
@@ -282,7 +282,7 @@ async function goOn(f: Factory, runner: Runner = new ScriptedRunner("lookalikes"
     else if (play.status === "gate") {
       try {
         const gate = play.stage === "gate_a" ? "A" : "B";
-        decideGate(f, ref, { gate, decision: "approved", by: "sam", ...(gate === "B" ? { acceptUnverified: "The twin has no holdout data", ackNoStandards: true } : {}) });
+        decideShown(f, ref, { gate, decision: "approved", by: "sam", ...(gate === "B" ? { acceptUnverified: "The twin has no holdout data", ackNoStandards: true } : {}) });
       } catch (e) {
         follow((e as Error).message);
       }
@@ -301,13 +301,13 @@ const named = (stops: string[]) => stops.filter((s) => s.includes("missing from 
 /** What each stop adds to the play's folder, of what a save sends. The base run checks that this is all of it. */
 const FILES: Record<Stop, string[]> = {
   idea: ["breakdown.json", "breakdown.md", "questions.json", "questions.md"],
-  gate_a: ["research.md", "requirements.json", "requirements.mmd", "audiences.json", "audience-counts.json", "spec.md", "contract.json", "plan.md", "prereqs.json", "workflow.mmd"],
+  gate_a: ["research.md", "requirements.json", "requirements.mmd", "audiences.json", "audience-counts.json", "spec.md", "contract.json", "plan.md", "prereqs.json", "golive.md", "workflow.mmd"],
   a_approved: ["approvals/A.json", "setup.json"],
   gate_b: ["build.json", "build.md", "build/graph.json", "workflow.built.mmd", "snapshot.json", "audience-live.json", "live-workflows.json", "verification.md", "verification.json", "audit.md", "audit.json"],
   b_approved: ["approvals/B.json", "next-time.json"],
   done: ["published.json", "function-contracts.json", "ops.md", "deliverables/README.md", "deliverables/workflow.mmd", "deliverables/briefs/reps.md", "deliverables/briefs/crm-admin.md", "deliverables/briefs/decision-maker.md"],
 };
-const MAY_NAME = ["spec.md", "contract.json", "plan.md", "prereqs.json", "audiences.json", "setup.json"];
+const MAY_NAME = ["spec.md", "contract.json", "golive.md", "plan.md", "prereqs.json", "audiences.json", "setup.json"];
 /** The files whose text gw writes into records of its own as a play goes on. */
 const COPIED = ["questions.json", "research.md", "plan.md", "prereqs.json", "needs-ruling.md", "verification.json", "verification.md", "audit.json", "audit.md"];
 /** Without these a play isn't one: gw signs the first, and the other two are its log and what it was asked. */
@@ -375,7 +375,7 @@ for (const stop of STOPS) {
     for (const x of [...SAVED_PLAY_FILES, ...SAVED_PLAY_SAMPLES]) {
       ignore(f, "# mine", `/${x}`);
       const r = saveNow(f, ref);
-      expect([x, r.held, r.problem]).toEqual([x, true, `gw saves a play whole or not at all, and line 2 of plays/acme/p-01/.gitignore (/${x}) keeps ${x} out of git. To save it, delete that line and run gw save acme/p-01`]);
+      expect([x, r.held, r.problem]).toEqual([x, true, `a play is saved whole or not at all, and line 2 of plays/acme/p-01/.gitignore (/${x}) keeps ${x} out of git. To save it, delete that line and run gw save acme/p-01`]);
     }
     nothing(files);
     expect(readFileSync(join(f.root, "index/acme/p-01.md"), "utf8")).toBe("# acme/p-01\n\n- Now: not saved\n");
@@ -481,7 +481,7 @@ cases.unshift(["a question gw deletes once a person ruled on it, and a finding t
       await trouble(f, (stop) => {
         expect(readSave(f, ref)).toMatchObject({ held: true });
         if (stop === (file === "needs-ruling.md" ? "at Gate A" : "at Gate B")) {
-          decideGate(f, ref, stop === "at Gate A" ? { gate: "A", decision: "rejected", by: "sam", comment: "1: yes, they get the tasks. And leave out Canada" } : { gate: "B", decision: "rejected", to: "build", by: "sam", comment: "Leave out the companies the last test named" });
+          decideShown(f, ref, stop === "at Gate A" ? { gate: "A", decision: "rejected", by: "sam", comment: "1: yes, they get the tasks. And leave out Canada" } : { gate: "B", decision: "rejected", to: "build", by: "sam", comment: "Leave out the companies the last test named" });
           if (stop === "at Gate A") expect(existsSync(join(playDir(f, ref), file))).toBe(false);
           expect(saveNow(f, ref).held).toBe(true);
           return "sent back";
@@ -552,7 +552,7 @@ cases.unshift(["the first commit: a play that can't go is named, and nothing it 
   writeFileSync(answers, `${own("p-01", "from the first")}${own("p-02", "from the second")}{"key": "cut sho\n`);
   let lines: string[] = [];
   f = on = await onGitHub(f, (s) => ((lines = sendingLines(s)), true));
-  expect(lines.join("\n")).toContain("Not sent:     acme/p-01: gw saves a play whole or not at all, and line 1 of plays/acme/p-01/.gitignore (/idea.md) keeps idea.md out of git");
+  expect(lines.join("\n")).toContain("Not sent:     acme/p-01: a play is saved whole or not at all, and line 1 of plays/acme/p-01/.gitignore (/idea.md) keeps idea.md out of git");
   expect(lines.join("\n")).toContain("Not sent:     1 entry of clients/acme/answers.jsonl stays here: nothing says which play it is from, and acme/p-01 can't be saved");
   nothing(upTo("done"));
   const there = hub.files("main");
@@ -599,6 +599,25 @@ cases.unshift(["gw save, gw show and the next command say why, and only the firs
   expect(type(on, "gw save").said).toContain(why);
   expect(type(on, "gw save acme/p-01").said).toContain(why);
   expect(loadPlay(on, ref).stage).toBe("publish");
+}]);
+
+cases.unshift(["a file gw keeps out of git itself, because it names a rep, keeps the play here until its line is gone", async () => {
+  const brief = "deliverables/briefs/reps.md";
+  on = await factoryAt("done", (dir) => {
+    appendEvent(reload({ root: join(dir, "../../..") } as Factory), ref, "note", { message: `Greenware keeps ${brief} out of git: it names the client's reps` });
+    keepOutOfGit(dir, beforeRun(dir), [brief], [brief]);
+  });
+  const r = saveNow(on, ref);
+  expect(r.held).toBe(true);
+  expect(r.problem).toBe(`a play is saved whole or not at all, and line 2 of plays/acme/p-01/.gitignore (/${brief}) keeps ${brief} out of git, which gw added because the file names the client's sales reps. To save it, take the reps out of the file if git shouldn't have them, delete that line and run gw save acme/p-01`);
+  const shown = type(on, "gw show acme/p-01").said.replace(/\s+/g, " ");
+  expect(shown).toContain("So gw doesn't save this play to git");
+  expect(shown).not.toContain("rm --cached");
+  nothing(upTo("done"));
+  const at = join(playDir(on, ref), ".gitignore");
+  writeFileSync(at, readFileSync(at, "utf8").replace(`/${brief}\n`, ""));
+  expect(type(on, "gw save acme/p-01").code).toBe(0);
+  same(on);
 }]);
 
 const [part, parts] = (process.env.GW_KEPT_OUT ?? "").split("/").map(Number);

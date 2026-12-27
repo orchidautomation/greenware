@@ -18,7 +18,7 @@ import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { ignoreLinesCheck } from "../src/cli/ignore-lines.ts";
-import { factoryAtGateA, fakeClayBin, type TempFactory } from "./helpers.ts";
+import { decideShown, factoryAtGateA, fakeClayBin, type TempFactory } from "./helpers.ts";
 import { OTHER_NAMES, SECRET_NAMES, SHAPES } from "./private-data-tables.ts";
 
 /** Whole plays on the twin: nothing private is staged, nothing gw decides changes because something was hidden (ORCHID-765). */
@@ -68,7 +68,7 @@ async function toGateB(edits: (wf: string, ctx: StageContext) => void): Promise<
   expect([play.stage, play.statusMessage]).toEqual(["gate_b", play.statusMessage]);
   return snapshotOf(t.f, ref)!;
 }
-const approveB = () => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
+const approveB = () => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
 const write = (path: string, text: string) => (mkdirSync(dirname(join(t.f.root, path)), { recursive: true }), writeFileSync(join(t.f.root, path), text));
 
 describe("what is hidden is still compared, on the values Clay has", () => {
@@ -225,6 +225,14 @@ test("every shape with every name through gw clay-read and a whole play to Gate 
   expect(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8")).toMatch(/"inputs\.api_key\.value":\s*"[0-9a-f]{64}"/);
   Bun.spawnSync(["git", "add", "-A"], { cwd: t.f.root });
   expect(ignoreLinesCheck(t.f)?.detail ?? "").not.toContain("key");
+  // A play's own record is still read: only the hashes gw put under its names are passed over.
+  const approval = `plays/acme/p-01/approvals/A.json`;
+  const was = readFileSync(join(t.f.root, approval), "utf8");
+  for (const more of [{ shown: { "plan.md": KEY } }, { zone: "9f".repeat(32) }]) {
+    write(approval, JSON.stringify({ ...JSON.parse(was), ...more }));
+    expect(ignoreLinesCheck(t.f)!.detail).toContain(`check whether it's a key: ${approval}`);
+  }
+  write(approval, was);
   // One that is there is found: by its name it is a key; for its looks alone it is only to be checked.
   write("plays/acme/p-01/notes.md", `Zone ${KEY}\n`);
   write("clients/acme/crm.json", JSON.stringify({ "Apollo Key": PLAIN }));

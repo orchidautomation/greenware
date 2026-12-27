@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
@@ -7,7 +7,7 @@ import { runPersonAction } from "../src/core/actions.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { addResource } from "../src/clay/resources.ts";
 import { createPlay, readEvents, refString } from "../src/core/play.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { agreeing, fakeClayBin, NOTHING_LIVE, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -27,6 +27,9 @@ function setup(workspaceId = "ws_demo") {
     '"signals create") echo \'{"id":"td_demo","runStatus":"Paused"}\';;',
     '"schedules create") echo \'{"id":"schedule_demo","status":"active"}\';;',
     '"workflows alerts") case "$3" in create) echo \'{"id":"war_demo"}\';; *) echo \'{"workspace":{"id":"ws_demo"}}\';; esac;;',
+    '"signals get") echo \'{"id":"td_demo","runStatus":"Paused","signal":{"id":"sig_demo"}}\';;',
+    '"schedules list") echo \'{"data":[{"id":"schedule_demo","status":"active"}]}\';;',
+    NOTHING_LIVE,
   ].join("\n"));
   const ref = createPlay(t.f, "acme", "Monitor a company", { id: "watch" });
   addResource(t.f, loadClient(t.f, "acme"), { kind: "workflow", id: "wf_demo", name: "Watch", stage: "build", play: refString(ref), createdAt: "2026-01-01" });
@@ -51,15 +54,19 @@ test("a person separately confirms each supported action; no agent or Publish ca
   const entry = readEvents(t.f, ref).at(-1)!.data;
   expect(entry).toMatchObject({ confirmedBy: userInfo().username, args: ["signals", "create"], exitCode: 0 });
   expect(JSON.stringify(entry)).not.toContain("audseg_demo");
+  const file = join(t.f.root, "spec.json");
+  writeFileSync(file, "{}");
+  const schedule = join(t.f.root, "schedule.json");
+  writeFileSync(schedule, '{"prompt":"Say what ran"}');
   for (const cmd of [
     ["signals", "update", "td_demo", "--name", "Watch"], ["signals", "pause", "td_demo"], ["signals", "resume", "td_demo"], ["signals", "delete", "td_demo"],
-    ["schedules", "create", "--input", "schedule.json"], ["schedules", "update", "schedule_demo", "--input", '{"status":"paused"}'], ["schedules", "delete", "schedule_demo"],
-    ["workflows", "alerts", "create", "wf_demo", "--input", "alert.json"], ["workflows", "alerts", "update", "wf_demo", "war_demo", "--input", '{"enabled":false}'],
+    ["schedules", "create", "--input", schedule], ["schedules", "update", "schedule_demo", "--input", '{"status":"paused"}'], ["schedules", "delete", "schedule_demo"],
+    ["workflows", "alerts", "create", "wf_demo", "--input", file], ["workflows", "alerts", "update", "wf_demo", "war_demo", "--input", '{"enabled":false}'],
     ["workflows", "alerts", "subscribe", "wf_demo"], ["workflows", "alerts", "delete", "wf_demo", "war_demo"],
     ["routines", "create", "workflow", "wf_demo", "--name", "Watch a company"], ["routines", "update", "workflow:wf_demo", "--name", "Updated watch"],
     ["workflows", "ensure-audience-writeback", "wf_demo"], ["workflows", "groups", "publish-as-function", "wf_demo", "grp_demo"],
   ]) {
-    expect(runPersonAction(t.f, ref, cmd, true).exitCode).toBe(0);
+    expect(agreeing((agreed) => runPersonAction(t.f, ref, cmd, true, { agreed })).exitCode).toBe(0);
   }
 });
 

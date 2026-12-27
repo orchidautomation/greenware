@@ -6,16 +6,18 @@
  */
 import { decided, ignoredBy } from "../cli/git-asked.ts";
 import { OLD_LOG, readyToCommit } from "../cli/private-files.ts";
+import { SIGNED_RECORDS } from "./artifacts.ts";
 import type { Factory } from "./factory.ts";
 import { gateArtifacts } from "./gates.ts";
 import { readFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
+import { keptOutOfGit } from "./kept-out.ts";
 import { againCommand, writerOf } from "./missing-files.ts";
 import { neededFiles } from "./needed-files.ts";
 import { lessonsPath } from "./next-time.ts";
 import { pipelineFor, stageDef } from "./pipeline.ts";
 import { indexPath } from "./play-card.ts";
 import { SAVED_PLAY_FILES, SAVED_PLAY_SAMPLES } from "./play-files.ts";
-import { loadPlay, type PlayRef, refString } from "./play.ts";
+import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import { printable } from "./printable.ts";
 import type { SavedFile } from "./record-git.ts";
 import { type FactoryGit, SaveProblem } from "./safe-git.ts";
@@ -25,7 +27,7 @@ import type { PlayState } from "./schemas.ts";
 export class HeldBack extends SaveProblem {}
 
 /** Every line of a .gitignore that covers a file a play has or may get. A file that comes and goes would otherwise take its text along to git in another one. */
-export function checkIgnores(git: FactoryGit, ref: PlayRef, here: readonly string[]): void {
+export function checkIgnores(f: Factory, git: FactoryGit, ref: PlayRef, here: readonly string[]): void {
   const dir = `plays/${refString(ref)}/`;
   const paths = [...new Set([...[...SAVED_PLAY_FILES, ...SAVED_PLAY_SAMPLES].map((x) => dir + x), indexPath(ref), lessonsPath(ref), ...here])];
   const rules = decided(git.root, paths, git.privateDir);
@@ -38,9 +40,18 @@ export function checkIgnores(git: FactoryGit, ref: PlayRef, here: readonly strin
     lines.set(at, [...(lines.get(at) ?? []), path.startsWith(dir) ? path.slice(dir.length) : path]);
   }
   if (!lines.size) return;
-  const all = [...lines].map(([at, files]) => `${at} keeps ${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""} out of git`);
-  throw new HeldBack(`gw saves a play whole or not at all, and ${all.slice(0, 3).join("; ")}${all.length > 3 ? `; and ${all.length - 3} more lines` : ""}. To save it, delete ${all.length === 1 ? "that line" : "those lines"} and run gw save ${refString(ref)}`, `gw save ${refString(ref)}`);
+  // A line gw wrote itself (kept-out.ts) is over one file that is there, and never one a stage needs.
+  const listed = keptOutOfGit(playDir(f, ref));
+  const names = (files: readonly string[]) => files.length === 1 && listed.includes(files[0]!);
+  const all = [...lines].map(([at, files]) => `${at} keeps ${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""} out of git${names(files) ? ", which gw added because the file names the client's sales reps" : ""}`);
+  const first = [...lines.values()].some(names) ? "take the reps out of the file if git shouldn't have them, " : "";
+  throw new HeldBack(`a play is saved whole or not at all, and ${all.slice(0, 3).join("; ")}${all.length > 3 ? `; and ${all.length - 3} more lines` : ""}. To save it, ${first}delete ${all.length === 1 ? "that line" : "those lines"} and run gw save ${refString(ref)}`, `gw save ${refString(ref)}`);
 }
+
+const isOver = (play: PlayState): boolean => play.status === "done" || play.status === "retired";
+/** A play that is on its way has to stop before a stage behind it can run again. */
+const stopFirst = (play: PlayState, files: readonly string[]): string =>
+  play.status === "ready" || play.status === "running" ? `stop the play (gw stop ${refString(play)} --comment "write ${files.join(" and ")} again") and run ` : "";
 
 /** The same files, once none holds a login, a key, contacts or rows of data, and none is damaged. Throws naming the file that is. */
 export function check(f: Factory, files: readonly SavedFile[]): SavedFile[] {
@@ -60,8 +71,8 @@ export function check(f: Factory, files: readonly SavedFile[]): SavedFile[] {
 }
 
 const PLAY_FILE = /^plays\/([^/]+)\/([^/]+)\/(.+)$/;
-/** The files of a play that gw signs. */
-const SIGNED = new Set(["state.json", "setup.json", "snapshot.json", "segment-count.json", "search-size.json", "next-time.json", "approvals/A.json", "approvals/B.json"]);
+/** Whether gw signs this file of a play. */
+const isSigned = (file: string): boolean => (SIGNED_RECORDS as readonly string[]).includes(file) || /^approvals\/[AB]\.json$/.test(file);
 
 /** What is wrong with a play's file itself, or null. A log is never "damaged": a line of it nobody can read goes as it is. */
 function damage(f: Factory, { path, bytes }: SavedFile): string | null {
@@ -73,7 +84,7 @@ function damage(f: Factory, { path, bytes }: SavedFile): string | null {
   } catch {
     return `${path} is damaged: it can't be read as JSON`;
   }
-  return SIGNED.has(file) && !(record && typeof record === "object" && verifyRecord(f.root, record as Record<string, unknown>)) ? unverifiedRecordProblem(f.root, path) : null;
+  return isSigned(file) && !(record && typeof record === "object" && verifyRecord(f.root, record as Record<string, unknown>)) ? unverifiedRecordProblem(f.root, path) : null;
 }
 
 /** Files a play can't go on without that core/needed-files.ts doesn't count. */
@@ -95,19 +106,19 @@ function wayOut(f: Factory, path: string, why: string | null): string {
   } catch {
     return byHand; // said without what the play knows
   }
-  const over = play.status === "done" || play.status === "retired";
-  const signed = SIGNED.has(file);
+  const over = isOver(play);
+  const signed = isSigned(file);
   if (!signed && !RUNS_ON.has(file) && !neededFiles(play.deliverable).has(file)) return byHand;
   const order = pipelineFor(play.deliverable);
   const at = order.findIndex((s) => s.id === play.stage);
   // The report is checked against its hash from Verify on, the plan's files from Gate A's approval on.
-  const stop = play.status === "ready" || play.status === "running" ? `stop the play (gw stop ${refString(ref)} --comment "write ${file} again") and run ` : "";
+  const stop = stopFirst(play, [file]);
   const said = `write ${file} again${why === null ? "" : " without names, addresses, phone numbers and keys"}`;
   const approval = /^approvals\/([AB])\.json$/.exec(file)?.[1] ?? (file === "setup.json" ? "A" : file === "next-time.json" ? "B" : null);
   if (approval && !over) return `This file is the record of Gate ${approval}'s approval, so changing it by hand would undo that. Approve the gate again${why === null ? "" : ", without them in your words"}: ${stop}${againCommand(play, approval === "B" ? "build" : order.some((s) => s.id === "plan") ? "plan" : "spec", said)}`;
   const writer = writerOf(play.deliverable, file);
   const gate = (["A", "B"] as const).find((g) => gateArtifacts(play.deliverable, g).some((y) => y.replace(/\?$/, "") === file));
   const read = gate && (gate === "B" || at > order.findIndex((s) => s.gate === "A"));
-  if ((read || signed) && writer && !over) return `${read ? `Gate ${gate} covers this file` : "gw signs this file"}, so changing it by hand would stop the play. Have ${stageDef(writer, play.deliverable).title} write it again: ${stop}${againCommand(play, writer, said)}`;
-  return signed && why !== null ? "gw signs this file, so changing it by hand would break it: this play stays out of git" : byHand;
+  if ((read || signed) && writer && !over) return `${read ? `Gate ${gate} covers this file` : "Greenware signs this file"}, so changing it by hand would stop the play. Have ${stageDef(writer, play.deliverable).title} write it again: ${stop}${againCommand(play, writer, said)}`;
+  return signed && why !== null ? "Greenware signs this file, so changing it by hand would break it: this play stays out of git" : byHand;
 }

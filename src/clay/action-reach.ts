@@ -67,7 +67,24 @@ const TWIN_INSIDE: ReadonlySet<string> = new Set(["find-similar-companies", "enr
 const USE_AI_PACKAGES: ReadonlySet<string> = new Set(["67ba01e9-1898-4e7d-afe7-7ebe24819a57", TWIN_PACKAGE]);
 export const isUseAi = (packageId: string, actionKey: string) => actionKey === "use-ai" && USE_AI_PACKAGES.has(packageId);
 
+/** Whether an action writes a record in Clay's own Audiences, by package too: an ad platform's "audience" is another thing. */
+export const writesAudiences = (packageId: string, actionKey: string) => (packageId === AUDIENCES || packageId === TWIN_PACKAGE) && /^(?:upsert|update)-audiences-(?:record|activity)$/.test(actionKey);
+
 const LABELS: ReadonlyMap<string, readonly string[]> = new Map(catalog.actions.map((a) => [`${a.package}/${a.key}`, a.labels as string[]]));
+
+const PACKAGES: ReadonlyMap<string, string[]> = catalog.actions.reduce((all, a) => all.set(a.key, [...(all.get(a.key) ?? []), a.package]), new Map<string, string[]>());
+/** The packages that have an action, for a place where Clay shows only its key: a tool of a saved Claygent. Empty when nobody knows it. Only simulated Clay (`twin`) has the made-up ones. */
+export const packagesWith = (actionKey: string, twin = false): readonly string[] => PACKAGES.get(actionKey) ?? (twin && TWIN_INSIDE.has(actionKey) ? [TWIN_PACKAGE] : []);
+
+/** Whether a text names a Clay action that is known to send or write outside Clay, by its key alone: `hubspot-create-object`, or an HTTP action with a method that writes. */
+export function namesSend(text: string): boolean {
+  const said = text.toLowerCase().replaceAll("_", "-");
+  if (/(?:^|[^a-z0-9])http(?![a-z0-9])/.test(said) && /\b(?:post|put|patch|delete)\b/.test(said)) return true;
+  return (said.match(/[a-z0-9]+(?:-[a-z0-9]+)+/g) ?? []).some((key) => {
+    const of = HTTP.test(key) ? [] : catalog.actions.filter((a) => a.key === key && a.labels.length);
+    return of.length > 0 && of.every((a) => actionReach(a.package, a.key).reach === "outside");
+  });
+}
 
 const inside = (why: string): ActionReach => ({ reach: "inside", why });
 const outside = (why: string): ActionReach => ({ reach: "outside", why });

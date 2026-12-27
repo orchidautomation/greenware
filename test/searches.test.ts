@@ -7,8 +7,9 @@ import { clientDir, loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
-import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { runSearch, validateSearchContract } from "../src/core/searches.ts";
+import { goesOnByItself } from "../src/core/wait-out.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { fakeClayBin, type TempFactory, tempFactory, wsFacts, callRecord } from "./helpers.ts";
 
@@ -142,19 +143,19 @@ async function approvedAfterGate() {
   return advance(t.f, ref, { runner: runner() });
 }
 
-test("a rate-limited create releases the journal and keeps its code; the retry runs the search (GREE-15 #1, GREE-16 #5)", async () => {
+test("a rate-limited create releases the journal and the play waits; the next try runs the search once (GREE-15 #1, GREE-16 #5)", async () => {
   const flaky = `if [[ ! -f ${t.f.root}/refused ]]; then touch ${t.f.root}/refused; ${refuse("rate_limited", 4)}; fi; ${handle}`;
   liveSearch(flaky, oneRecord);
   await toGate();
   const first = await approvedAfterGate();
-  expect(first.status).toBe("blocked");
-  expect(first.statusMessage).toContain("rate_limited");
-  expect(first.statusMessage).not.toContain("search_sizing_failed");
+  expect(first).toMatchObject({ status: "ready", wait: { kind: "rate_limit", source: "clay" } });
+  const logged = readEvents(t.f, ref).map((e) => JSON.stringify(e.data)).join("\n");
+  expect(logged).toContain("rate_limited");
+  expect(logged).not.toContain("search_sizing_failed");
   expect(existsSync(journal())).toBe(false);
-  expect(nextStep(t.f, first)).toMatchObject({ action: "retry", needsHuman: false });
-  resetForRetry(t.f, ref);
   expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
-  expect(creates()).toBe(2);
+  expect(creates()).toBe(2); // the refused one, then the one that ran
+  expect(pages()).toHaveLength(1);
   expect(JSON.parse(readFileSync(join(dir, "deliverables", "results.json"), "utf8")).count).toBe(1);
 });
 
@@ -176,14 +177,12 @@ test("a create whose outcome is unknown keeps the journal; gw next names reopeni
   expect(creates()).toBe(2);
 });
 
-test("a refused first page leaves the handle unspent: retry pages the same search and creates nothing", async () => {
+test("a refused first page leaves the handle unspent: the play waits, then pages the same search and creates nothing", async () => {
   liveSearch(handle, `if [[ ! -f ${t.f.root}/slow ]]; then touch ${t.f.root}/slow; ${refuse("rate_limited", 4)}; fi; ${oneRecord}`);
   await toGate();
   const first = await approvedAfterGate();
-  expect(first.status).toBe("blocked");
-  expect(first.statusMessage).toContain("no page was used");
+  expect(first).toMatchObject({ status: "ready", wait: { kind: "rate_limit", source: "clay" } });
   expect(existsSync(join(dir, "deliverables", "results.json"))).toBe(false);
-  resetForRetry(t.f, ref);
   expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
   expect(creates()).toBe(1);
   expect(pages()).toHaveLength(2);
@@ -196,6 +195,8 @@ test("a run that paged and then failed is never repeated, and gw next says so in
   const first = await approvedAfterGate();
   expect(first.status).toBe("blocked");
   expect(first.statusMessage).toContain("partial results are saved");
+  expect(first.wait).toBeUndefined(); // waiting can't help: the page it has was paid for, and Clay's iterator only goes forward
+  expect(goesOnByItself(t.f, first)).toBe(false);
   resetForRetry(t.f, ref);
   const again = await advance(t.f, ref, { runner: runner() });
   expect(again.statusMessage).toContain("already started without finishing");

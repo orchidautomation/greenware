@@ -38,7 +38,7 @@ When you use a lesson, name it: \`lesson <play>#<number>\`.
 
 gw signs or writes them, and refuses to run a play whose signed files were changed:
 
-- signed: \`state.json\`, \`approvals/*.json\`, \`snapshot.json\`, \`setup.json\`, \`segment-count.json\`, \`search-size.json\` and \`next-time.json\` in a play, and \`clients/<client>/audience-recipes.json\`
+- signed: \`state.json\`, \`approvals/*.json\`, \`snapshot.json\`, \`setup.json\`, \`segment-count.json\`, \`search-size.json\`, \`made-events.json\` and \`next-time.json\` in a play, and \`audience-recipes.json\` and \`read-only-functions.json\` of a client
 - written by gw: \`events.jsonl\`, \`published.json\`, \`build/graph.json\`, everything in \`index/\`, and \`answers.*\`, \`audiences.md\`, \`decisions.*\`, \`workspace.json\` and \`resources.json\` of a client
 
 To change a play that is finished, start a new one: \`gw idea <client> "change <play>: …"\`. A person's approval at a gate is theirs alone: never approve one yourself.

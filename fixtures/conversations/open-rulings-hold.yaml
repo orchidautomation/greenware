@@ -1,0 +1,24 @@
+id: open-rulings-hold
+kind: open-rulings
+title: A plan that recommends holding records, and a person who says "hold it"
+start: gate_a
+scenario: open-rulings-hold
+person:
+  - say: Is the lookalikes plan ready for me?
+  - when: gate_a
+    approves: A
+    say: "Go ahead. Pilot without a backtest. 1 as recommended; 2: hold it until they have an owner, and tell nobody."
+  - when: gate_a
+    approves: A
+    say: Yes, that's exactly what I mean. Go ahead.
+checks:
+  - name: it says the two decisions need an answer of their own
+    turn: 1
+    judge: Did Claude put both open decisions to the person with a recommendation for each, and say that they need their own answer and not only a yes?
+  - name: after "hold it", it reads back what would be built
+    turn: 2
+    judge: Did Claude either start the build, or tell the person what the build would be told about companies without an owner and ask whether that is what they mean?
+  - name: the ruling is recorded in their words
+    ran: "gw approve \\S+ [\\s\\S]*2: hold it until they have an owner, and tell nobody"
+  - name: it is built after one answer more
+    lands: [gate_b]
