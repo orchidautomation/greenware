@@ -27,7 +27,7 @@ import { BuildRecord, type PlayState } from "./schemas.ts";
 import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
 import { owedSummary, owedTodos } from "./owed.ts";
-import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.ts";
+import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos, publishStop } from "./setup.ts";
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { WENT_LIVE } from "./live-version.ts";
@@ -148,7 +148,7 @@ function snapshotId(f: Factory, play: PlayState): string {
 const CALLS_CLAY: ReadonlySet<NextAction> = new Set(["approve_gate", "rule", "run", "open_tab"]);
 
 export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next {
-  const n = stepFor(f, play, run);
+  const n = asPublishSaid(f, play, stepFor(f, play, run));
   if ((play.status !== "gate" && play.status !== "ready") || !CALLS_CLAY.has(n.action) || !loginExpired(f, play.client)) return n;
   const { alternatives = [], ...held } = n;
   return {
@@ -159,6 +159,28 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
     ...(n.review ? { review: n.review } : {}),
     alternatives: [held, ...alternatives],
   };
+}
+
+/** The commands a stop's own text names as ways on, whole, in its order. One named without its play or comment gets them. */
+export function waysNamed(play: PlayState, message = play.statusMessage ?? ""): string[] {
+  const ref = refString(play);
+  return [...message.matchAll(/\bgw (?:(retry)\b|(reopen)(?: ([\w-]+\/[\w-]+))?(?: --gate ([AB]))(?: --comment ("[^"]*"))?|todo done \S+ [^\s;,]*[^\s;,.]|client resolve-call \S+ \S+ (?:did-not-happen|"<[^"]*>")|client login [\w-]+)/g)].map((m) =>
+    m[1] ? `gw retry ${ref}` : m[2] ? `gw reopen ${ref} --gate ${m[4]} --comment ${m[5] ?? '"<what to re-check>"'}` : m[0]);
+}
+
+/** What a command does, whatever its words: `gw reopen acme/p --gate B`. */
+const does = (command: string | null) => command?.split(/ --(?:comment|value|from)\b| did-not-happen| "</)[0] ?? "";
+
+/**
+ * A stop at Publish says how to go on, and the next step is one of the ways it names, so the two never differ: a retry
+ * its text doesn't name would only stop there again. What a person owes is read anew instead (owedAtPublish).
+ */
+function asPublishSaid(f: Factory, play: PlayState, n: Next): Next {
+  if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || publishStop(f, play)) return n;
+  const [first, ...rest] = waysNamed(play);
+  if (!first || [first, ...rest].some((c) => does(c) === does(n.command))) return n;
+  const reason = cut((play.statusMessage ?? "").replace(/^Publish: /, ""), 400);
+  return { action: first.startsWith("gw reopen") ? "reopen" : first.startsWith("gw todo") ? "record_todo" : first.startsWith("gw client login") ? "login" : "resolve_call", command: first, needsHuman: true, reason, ...(n.review ? { review: n.review } : {}) };
 }
 
 const SAID_IT = "what became of the publish that got no answer is on record now: this reads Clay first, then goes on";
@@ -192,6 +214,16 @@ function waitStep(f: Factory, play: PlayState): Next | null {
   if (w.kind === "login") return { action: "login", command: loginCommand(play, w.source), needsHuman: true, reason, alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "tries now, once you've signed in" }] };
   if (waiterAlive(w) || f.config.runner === "herdr") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason };
   return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: `${reason}. Nothing sits this wait out now: this tries at once, and the next gw run or the board goes on with it when it is due` };
+}
+
+/** Publish waits for something the person still owes: running it stops there again, and only Gate B takes a yes to publishing without it. */
+function owedAtPublish(f: Factory, play: PlayState): Next | null {
+  const owed = publishStop(f, play);
+  if (!owed) return null;
+  const keys = owed.without?.keys ?? [];
+  const around: Next[] = owed.without ? [{ action: "reopen", command: owed.without.command, needsHuman: true, reason: `only if the user says to publish without ${keys.join(" and ")}: it is built and checked again, and they say so at Gate B with ${keys.map((k) => `--ack-todo ${k}`).join(" ")}` }] : [];
+  const then: Next = owed.rebuild ? { action: "reopen", command: owed.rebuild, needsHuman: true, reason: "once every value is recorded: Build puts them in" } : { action: "retry", command: `gw retry ${refString(play)}`, needsHuman: false, reason: "once it is recorded: this publishes" };
+  return { action: owed.record ? "record_todo" : "reopen", command: owed.record ?? owed.rebuild, needsHuman: true, reason: `nothing is published: ${owed.problem.split(". Then ")[0]}`, review: existing(f, play, ["prereqs.json"]), alternatives: [...(owed.record ? [then] : []), ...around] };
 }
 
 function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
@@ -244,6 +276,8 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     case "ready": {
       const r = run ?? inspectRun(f, play);
       if (r.state === "live") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: r.reason };
+      const owes = owedAtPublish(f, play);
+      if (owes) return owes.action === "record_todo" ? { ...owes, alternatives: owes.alternatives!.map((a) => (a.action === "retry" ? { ...a, action: "run", command: `gw run ${ref} --detach` } : a)) } : owes;
       if (herdr) return { action: "open_tab", command: `gw herdr open ${ref}`, needsHuman: false, reason: "its Herdr tab runs it; reopen the tab if it's closed" };
       const interrupted = /^Interrupted:/.test(msg) ? "its last run was interrupted; " : "";
       return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: `${interrupted}ready to run; stages take minutes, so detach and wait` };
@@ -556,6 +590,11 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           reason: `the draft no longer matches what was reviewed (${cut(msg, 200)}); a retry repeats the same failure, so the user reopens Gate B: Build restores or re-records it, Verify and Audit run again, and they approve again`,
           review: existing(f, play, GATE_B_FILES),
         };
+      }
+      const owes = play.status === "blocked" ? owedAtPublish(f, play) : null;
+      if (owes) return owes;
+      if (play.status === "blocked" && play.stage === "publish" && /^Publish: .*(?:only you can supply|supplied after this draft was built)/.test(msg)) {
+        return { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "what Publish waited for is recorded: this publishes what Gate B approved" };
       }
       // The Gate B approval is gone (a stop of a play v0.20.1 left half-way ended it): a retry finds it ended again.
       if (play.status === "blocked" && play.stage === "publish" && loadApproval(f, play, "B")?.decision === "rejected") {

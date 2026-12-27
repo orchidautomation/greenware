@@ -40,7 +40,7 @@ Exit `3` comes from the commands that drive a play (`idea`, `run`, `answer`, `ap
 
 `--json` prints one line of JSON on stdout instead of text, on `status`, `show`, `questions`, `logs` (one event per line, JSONL, with long fields capped), `client status`, `client list`, `client sheet`, `client approve`, `client audience list`, `models`, `version`, `wait`, `stop`, and on the commands that move a play: `{command, ref, ok, created?, from, to:{stage,status,message}, ran:[{stage,attempt,outcome}], detached?:{pid,log}, next}` (`gw run` without a play: `{command, results:[…], held:[…]}`). Progress goes to stderr. An error is `{"ok":false,"error":{"code","message"}}` on stdout with the same exit code; `code` is `usage`, `not_found`, `refused`, `play_busy` (with the `lease`), `timeout` (`gw wait`) or `internal`.
 
-Every play's JSON carries a structured `next` step: `{action, command, needsHuman, reason, review?, alternatives?}`. `needsHuman: true` means only a person can take it: answering questions, a gate decision, a ruling. `command` is `null` when there's nothing to run. The text output prints the same thing as `next: <reason> → <command>`; at a gate it says plainly that the decision is yours.
+Every play's JSON carries a structured `next` step: `{action, command, needsHuman, reason, review?, alternatives?}`. `needsHuman: true` means only a person can take it: answering questions, a gate decision, a ruling. `command` is `null` when there's nothing to run. The text output prints the same thing as `next: <reason> → <command>`; at a gate it says plainly that the decision is yours. An approval always names the review it is for (`--expect`), so only `gw show --json`, which prints that review, gives the `gw approve` command. At a gate, `next` in every other command's JSON is `gw show <client>/<play>`.
 
 ## Long runs, detach and wait
 
@@ -86,6 +86,21 @@ It also warns, per client, about play-scoped entries still in the client's prece
 
 It names each play and client whose files can't be read, with the file and how to put it back ([damaged](/reference/troubleshooting#a-play-or-a-client-is-damaged)), and still checks all the others. A factory with no plays yet has nothing signed, so a missing `.greenware/secret` isn't reported there; once there is a play, it is a failure. A damaged one is a failure either way: where nothing was signed with it, `--fix` makes a new one and keeps the damaged file ([damaged secret](/reference/troubleshooting#the-factorys-signing-secret-greenwaresecret-is-damaged)).
 
+`--fix` is one command for all of it. Whenever a check names it, `gw doctor` first lists everything it may do:
+
+```txt
+What gw doctor --fix does, all in one go, each only where it's needed:
+  · installs the pinned Clay CLI, in ~/.greenware
+  · refreshes the Clay catalog and Clay's official skills
+  · trusts the factory folder in Claude Code, when stages run in Herdr (backs up ~/.claude.json)
+  · deletes stage settings files a killed run left behind
+  · takes the retired agents.mcpStages out of factory.yaml (backs it up)
+  · makes a new signing secret for a damaged one that signed nothing (keeps the damaged file)
+  · adds missing lines at the end of the factory's .gitignore
+  · takes private data out of the event logs git tracks (events.jsonl; every event stays)
+  · collects a client's workspace.json again from Clay when it can't be used
+```
+
 It also fails when the skills your agents see don't match this `gw`: links in `~/.agents/skills` that are missing, broken or from another install, or a Claude Code `greenware` plugin of another version. Not having linked the skills is a note ([`gw skills`](#gw-skills-link-gw-skills-unlink-gw-skills-status)).
 
 ### gw init
@@ -119,7 +134,7 @@ Updates this `gw` (`upgrade` is an alias): an installed copy reinstalls the newe
 gw recheck [--json]
 ```
 
-Checks every play in flight against this `gw`'s rules and lists the ones it can't take forward as they stand: a play waiting at a gate whose approval would be refused on its artifacts, or at Gate B under standards that changed since Gate A (`gw reject … --to plan` or `--to spec`), and a play past Gate A whose contract has no `pathNode` or whose `golive.md` isn't edits (`gw reopen … --gate A`). Each line says where the play is, `replan needed (planned under <version>)` and the failing checks, then the command. It only reads; nothing is migrated or changed, and it exits 0 either way. A play that can't be read is listed as `damaged · couldn't be checked`, never counted as passing. `gw update` runs it for you. The version comes from the gw each stage attempt recorded (or, for attempts from before that, the stage's `stage.started` event). `--json`: `{version, plays:[{ref, where, summary, checks, command, damaged?}]}`.
+Checks every play in flight against this `gw`'s rules and lists the ones it can't take forward as they stand: a play waiting at a gate whose approval would be refused on its artifacts, or at Gate B under standards that changed since Gate A (`gw reject … --to plan` or `--to spec`), a play past Gate A whose contract has no `pathNode` or whose `golive.md` isn't edits (`gw reopen … --gate A`), a play before Build whose plan never says how the workflow is switched on after Gate B ([it goes back to Plan](/reference/troubleshooting#build-goes-back-to-plan-the-plan-didnt-say-how-the-workflow-is-switched-on)), and an approved play that Publish would stop on something only you can supply (`gw todo done …`). Each line says where the play is, `replan needed (planned under <version>)` or `still needs you before it publishes`, and the failing checks, then the command. It only reads; nothing is migrated or changed, and it exits 0 either way. A play that can't be read is listed as `damaged · couldn't be checked`, never counted as passing. `gw update` runs it for you. The version comes from the gw each stage attempt recorded (or, for attempts from before that, the stage's `stage.started` event). `--json`: `{version, plays:[{ref, where, summary, checks, command, todo?, damaged?}]}`; `todo` is `true` when the play needs no replan, only you.
 
 ### gw version
 

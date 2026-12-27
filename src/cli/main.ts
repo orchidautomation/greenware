@@ -506,6 +506,8 @@ Maintenance
   gw doctor [--fix]
       check Bun, Claude Code, Clay, Herdr and the factory
       (the pinned Clay CLI and the clients' Clay logins too)
+      --fix: make every fix gw can make, all at once; gw doctor
+      lists them first
   gw skills link
       link Greenware's skills for Codex and OpenCode
       one link per skill in ~/.agents/skills, into the folder this gw runs from,
@@ -1556,15 +1558,17 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const width = termWidth();
       const damaged = found.filter((x) => x.damaged).length;
-      const replans = found.length - damaged;
+      const todos = found.filter((x) => x.todo).length;
+      const replans = found.length - damaged - todos;
       const parts = [
         ...(replans ? [`${replans} play${replans === 1 ? "" : "s"} in flight need${replans === 1 ? "s" : ""} a replan under gw ${VERSION}`] : []),
+        ...(todos ? [`${todos} approved play${todos === 1 ? "" : "s"} can't publish yet`] : []),
         ...(damaged ? [`${damaged} damaged play${damaged === 1 ? "" : "s"} couldn't be checked`] : []),
       ];
       console.log(bold(`${parts.join(", ")}:`));
       for (const x of found) {
         console.log(`\n${x.ref}  ${x.where} · ${yellow(x.summary)}`);
-        for (const c of x.checks.slice(0, 3)) console.log(dim(wrap(c.length > 300 ? `${c.slice(0, 299)}…` : c, width, "    ").join("\n")));
+        for (const c of x.checks.slice(0, 3)) console.log(dim(wrap(c.length > 300 && !x.todo ? `${c.slice(0, 299)}…` : c, width, "    ").join("\n")));
         if (x.checks.length > 3) console.log(dim(`    and ${x.checks.length - 3} more: gw show ${x.ref}`));
         console.log(nextLine(forPerson(x.command)));
       }

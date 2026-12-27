@@ -219,7 +219,7 @@ export function ignoreLinesCheck(f: Factory): Check | null {
   const fix = isLink(f.root)
     ? copyInPlace(f.root)
     : missing.length
-      ? commented("gw doctor --fix", "adds the missing lines at the end and changes nothing else")
+      ? commented("gw doctor --fix", `adds the missing lines at the end${logs.length ? " and takes the private data out of those event logs" : ""}, with the other fixes gw doctor lists`)
       : byHand.length
         ? `${byHand[0]!.replace(/, which lets .*/, "")}, then run gw doctor again`
         : untrack.length

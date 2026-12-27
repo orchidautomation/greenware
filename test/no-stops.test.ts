@@ -9,6 +9,8 @@ import { clayx } from "../src/clay/clayx.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { inFlightReplans } from "../src/core/gate-replan.ts";
+import { nextStep } from "../src/core/next.ts";
 import { SETTINGS_NODE } from "../src/core/open-settings.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -279,6 +281,12 @@ describe("a value a person owes", () => {
     play = await advance(t.f, ref, { runner: runner({}), maxSteps: 1 });
     expect(play).toMatchObject({ stage: "publish", status: "blocked" });
     expect(play.statusMessage).toContain('gw reopen acme/p --gate B --comment "use the values I supplied"');
+    // Every view names that way too, before Publish has run and after a retry stopped there again: a retry never gets past it.
+    const command = 'gw reopen acme/p --gate B --comment "use the values I supplied"';
+    expect(nextStep(t.f, play)).toMatchObject({ action: "reopen", command });
+    expect(inFlightReplans(t.f, [play])).toMatchObject([{ todo: true, summary: "needs one more build before it publishes", command }]);
+    expect(nextStep(t.f, resetForRetry(t.f, ref)).command).toBe(command);
+    expect(nextStep(t.f, await advance(t.f, ref, { runner: runner({}), maxSteps: 1 })).command).toBe(command);
     expect(existsSync(join(playDir(t.f, ref), "published.json"))).toBe(false);
     reopenGate(t.f, ref, { gate: "B", comment: "use the values I supplied" });
     expect(loadPlay(t.f, ref).stage).toBe("build");
