@@ -13,6 +13,7 @@ import { loadPlay, playDir, playDirs, refString } from "./play.ts";
 import { SAVED_AUDIENCE_ID, SIGNAL_AUDIENCE_REF, type ClientConfig, type WorkspaceAudience, type WorkspaceFacts, WorkspaceFactsSchema } from "./schemas.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { reconcileRecipes } from "./audience-recipes.ts";
+import { audienceItem } from "./audience-opt-outs.ts";
 
 /**
  * Workspace facts (`gw client refresh` → clients/<id>/workspace.json): saved audiences, record counts and
@@ -457,7 +458,7 @@ async function readWorkspace(f: Factory, clientId: string, clay: Reads): Promise
   if (warnings.length > 0) facts.warnings = warnings;
 
   // Filters with opt-outs in them are counted in the committed file; everything below works on Clay's own.
-  writeJson(path, keepFacts(f.root, path, facts));
+  writeJson(path, keepFacts(f.root, path, facts, optedOut(f, clientId, facts)));
   // A recipe whose saved audience changed or is gone is superseded now, before any play reuses it (ORCHID-421).
   reconcileRecipes(f, clientId, facts);
   return facts;
@@ -529,9 +530,27 @@ export function rereadAudiences(f: Factory, client: ClientConfig, facts: Workspa
   return { facts: next };
 }
 
+/** The saved audiences that say who opted out: by their filter or name, or because a person said so on the audience map. */
+function optedOut(f: Factory, clientId: string, facts: WorkspaceFacts): Set<string> {
+  const names = {
+    name: (entity: string, id: string) => facts.fields[entity]?.find((x) => x.id === id)?.name ?? null,
+    type: (entity: string, id: string) => facts.fields[entity]?.find((x) => x.id === id)?.dataType ?? null,
+    concept: () => null,
+  };
+  const ids = new Set((["people", "companies"] as const).flatMap((t) => (facts.audiences[t] ?? []).filter((a) => a.filter && audienceItem(a, t, names).guess !== "rest").map((a) => a.id)));
+  try {
+    const map = JSON.parse(readFileSync(join(clientDir(f, clientId), "audience-map.json"), "utf8")) as { optOuts?: { settled?: { items?: Array<{ id: string; kind: string; out: boolean }> } } };
+    for (const s of map.optOuts?.settled?.items ?? []) if (s.kind === "audience" && s.out) ids.add(s.id);
+  } catch {
+    // No map yet: the filters and names alone say it.
+  }
+  return ids;
+}
+
 /** Keep what `rereadAudiences` found, so a stage reads the filters the map was agreed on. */
 export function saveReread(f: Factory, clientId: string, facts: WorkspaceFacts): void {
-  writeJson(join(clientDir(f, clientId), "workspace.json"), facts);
+  const path = join(clientDir(f, clientId), "workspace.json");
+  writeJson(path, keepFacts(f.root, path, facts, optedOut(f, clientId, facts)));
   reconcileRecipes(f, clientId, facts);
 }
 

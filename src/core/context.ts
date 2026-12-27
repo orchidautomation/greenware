@@ -5,6 +5,7 @@ import { KNOWLEDGE_DIR } from "../runner/prompt.ts";
 import { snapshotBlueprints } from "./blueprints.ts";
 import { CLIENT_FACTS_FILE, clientFactsMarkdown } from "./client-sheet.ts";
 import { clayConfigHome, clientDir, type Factory, loadClient } from "./factory.ts";
+import { writeAudienceMapContext } from "./audience-map.ts";
 import { RECIPES_FILE, writeRecipesContext } from "./audience-recipes.ts";
 import { MEANINGS_FILE, meaningsSnapshot } from "./field-meanings.ts";
 import { writeJson } from "./fsutil.ts";
@@ -93,6 +94,7 @@ export function prepareStageContext(f: Factory, play: PlayState, opts: { include
   const facts = readWorkspaceFacts(join(src, "workspace.json"));
   if (facts && holdsMarker(readFileSync(join(src, "workspace.json"), "utf8"))) writeJson(join(dirs.client, "workspace.json"), facts);
   writeRecipesContext(f, play.client, join(dirs.client, RECIPES_FILE));
+  writeAudienceMapContext(f, play.client, dirs.client);
   const { whole } = play.stage === "research" ? { whole: null } : wholeTargets(playDir(f, play));
   if (whole) {
     mkdirSync(join(root, "research"), { recursive: true });

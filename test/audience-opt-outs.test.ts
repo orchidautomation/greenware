@@ -649,8 +649,8 @@ describe("on a client's Clay", () => {
     const path = join(f.root, "clients/acme/audience-map.json");
     const said = "Greenware compares how many are on a list, not who: when as many people leave it as join it, nothing says so. Nor can it tell somebody whose date was set back from somebody who aged out. On a list of over 20,000 that also holds between your reading this and your yes (never contact).";
     expect(JSON.stringify(audiencesPart.section(f, "acme"))).not.toContain("over 20,000");
-    const m = JSON.parse(readFileSync(path, "utf8"));
-    m.entries.find((e: { key: string }) => e.key === "never_contact").cut.count = 20_001;
+    const m = loadAudienceMap(f, "acme")!;
+    m.entries.find((e) => e.key === "never_contact")!.cut!.count = 20_001;
     writeFileSync(path, JSON.stringify(m));
     expect(audiencesPart.section(f, "acme")!.facts.filter((x) => x.key === "totals").map((x) => x.says)).toEqual([said]);
   });
@@ -1068,8 +1068,8 @@ describe("no reading of Clay lets anybody back in without saying so first", () =
     const { f, clay } = await read(messyWorkspace({ audiences: [aud("un", "Unsubscribed lately", and({ ...person("audf_last", "WithinLast", 30), timeUnit: "day" }), "people")] }));
     accept(f, { never_contact: "also Unsubscribed lately" });
     const path = join(f.root, "clients/acme/audience-map.json");
-    const m = JSON.parse(readFileSync(path, "utf8"));
-    for (const i of m.optOuts.settled.items) delete i.undated;
+    const m = map(f);
+    for (const i of m.optOuts!.settled!.items) delete i.undated;
     writeFileSync(path, JSON.stringify(m));
     clay.edit((x) => { x.records.people[9]!.fields.audf_last = "2020-01-01"; });
     await recheckAudienceMap(f, "acme", {});
@@ -1394,8 +1394,8 @@ test("a field that couldn't be read to its end is a quiet line where a plan is a
   const { f } = await read(withFields());
   accept(f);
   const path = join(f.root, "clients/acme/audience-map.json");
-  const m = JSON.parse(readFileSync(path, "utf8"));
-  m.optOuts.items.find((i: OptOutItem) => i.name === "Bio").partly = true;
+  const m = map(f);
+  m.optOuts!.items.find((i) => i.name === "Bio")!.partly = true;
   writeFileSync(path, JSON.stringify(m));
   expect(audienceMapWarnings(map(f))).toEqual([]);
   expect(audienceMapNotes(map(f)).join(" ")).toContain('Not all values of the field "Bio" could be read');

@@ -53,7 +53,11 @@ export interface Predicate {
 }
 
 /** How a label is written: as now, or as before ORCHID-765, when it listed every value. An older play's files hold those. */
-type Labels = "now" | "before";
+type Labels = "now" | "before" | "all";
+/** `all`: a role that leaves people out, where every text is one of theirs. */
+const labelsFor = (role: string): Labels => (leavesOut(role) ? "all" : "now");
+/** Whether a role of a play says who it leaves out: `suppression`, or one for a group of the audience map (`suppression_customers`). */
+export const leavesOut = (role: unknown): boolean => /^suppression(?:_|$)/i.test(String(role ?? ""));
 
 function predicateLabel(node: unknown): string {
   if (isRecord(node) && typeof node.key === "string" && node.dataPath === undefined && node.type !== "GroupOp") return summarizeAudienceFilter(node);
@@ -75,7 +79,7 @@ export function filterPredicates(filter: unknown, labels: Labels = "now"): Predi
       return;
     }
     const key = canonical(normalizeFilterForComparison(normalizeDates(node)) ?? null);
-    if (!out.has(key)) out.set(key, { key, label: isSaved(node) ? `the filter of ${node.audience}` : labels === "now" ? cutLabel(predicateLabel(hideFilter(node))) : predicateLabel(node) });
+    if (!out.has(key)) out.set(key, { key, label: isSaved(node) ? `the filter of ${node.audience}` : labels === "before" ? predicateLabel(node) : cutLabel(predicateLabel(hideFilter(node, null, labels === "all"))) });
   };
   visit(filter);
   return [...out.values()].sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
@@ -131,7 +135,7 @@ export function inventoryCandidate(
   }
   const a = found.audience;
   if (a.filter === undefined || a.filter === null) return { error: `${role.role} candidate ${id} ("${a.name}") has no saved filter in workspace.json, so its predicates can't be compared; leave it out of the candidates. It counts again once a person has refreshed the workspace (gw client refresh)` };
-  const { missing, extra, shared } = predicateDiff(role.target, a.filter);
+  const { missing, extra, shared } = predicateDiff(role.target, a.filter, labelsFor(role.role));
   const verdict = !missing.length && !extra.length ? "reuse" : "remix";
   if (verdict === "remix" && shared === 0 && filterPredicates(role.target).length > 0) {
     return { error: `${role.role} candidate ${id} ("${a.name}") shares no predicate with the target cut, so it isn't a remix of it; drop it (the new row covers building the cut)`, unrelated: true };
@@ -253,7 +257,7 @@ export function candidateLine(c: AudienceCandidate, chosen: boolean): string {
 }
 
 /** The research.md block for one role. The engine writes it; the validator looks for every line. */
-export function renderRole(r: AudienceRole, labels: Labels = "now"): string[] {
+export function renderRole(r: AudienceRole, labels: Labels = labelsFor(r.role)): string[] {
   // One row is one line, whatever a saved audience's name or the agent's reason holds.
   return roleLines(r, labels).map((l) => l.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " "));
 }
@@ -278,7 +282,7 @@ function roleLines(r: AudienceRole, labels: Labels): string[] {
 }
 
 /** The whole research.md audience-resolution block. */
-export function renderAudienceResolution(res: AudienceResolution, labels: Labels = "now"): string {
+export function renderAudienceResolution(res: AudienceResolution, labels?: Labels): string {
   const reasons = (res.leftIn ?? []).map((x) => `- not left out: ${x.entry}: ${oneLine(x.why)}`);
   return [...res.roles.map((r) => renderRole(r, labels).join("\n")), ...(reasons.length ? [reasons.join("\n")] : [])].join("\n\n");
 }
@@ -301,7 +305,7 @@ const rootOf = (dir: string) => dirname(dirname(dirname(resolve(dir))));
 function shownRoles(dir: string, roles: AudienceRole[]): AudienceRole[] {
   const raw: Record<string, unknown> = {};
   const shown = roles.map((r) => {
-    const target = r.target === undefined ? undefined : hideFilter(r.target, rootOf(dir));
+    const target = r.target === undefined ? undefined : hideFilter(r.target, rootOf(dir), leavesOut(r.role));
     if (target === r.target) return r;
     raw[r.role] = r.target;
     return { ...r, target };
@@ -320,7 +324,7 @@ function rawRoles<T extends { role?: unknown; target?: unknown }>(dir: string, r
   } catch {
     return roles;
   }
-  return roles.map((r) => (isHidden(r.target) && canonical(hideFilter(raw[String(r.role)] ?? null, rootOf(dir))) === canonical(r.target) ? { ...r, target: raw[String(r.role)] } : r));
+  return roles.map((r) => (isHidden(r.target) && [leavesOut(r.role), false].some((every) => canonical(hideFilter(raw[String(r.role)] ?? null, rootOf(dir), every)) === canonical(r.target)) ? { ...r, target: raw[String(r.role)] } : r));
 }
 
 /**

@@ -12,6 +12,7 @@ import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { type AudienceMap, AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
 import { cutId, type Debt, howMany, notApplied, titleOf } from "./audience-exclusions.ts";
 import { exclusionOf } from "./audience-roles.ts";
+import { withoutAddresses } from "./audience-map-hidden.ts";
 import { audienceMapNotes, audienceMapWarnings, groupsChanged, loadAudienceMap, mapLost, readAt } from "./audience-map.ts";
 import { neverKey, optOutUnchecked, standing, todayOnlySays, usesRefused } from "./audience-opt-outs.ts";
 import { overlapLines } from "./overlap.ts";
@@ -448,6 +449,9 @@ export function behindSays({ published, pastGateA, refused, today, others }: Pla
   ];
 }
 
+/** The gates name no address the map holds; `gw client audience map` shows them to whoever answers it. */
+const withoutValues = (map: AudienceMap, lines: ReviewLine[]): ReviewLine[] => withoutAddresses(map, lines.map((l) => l.text)).map((text, i) => ({ ...lines[i]!, text }));
+
 /**
  * What both gates say of the client's audience map: first of all (tone "bad") whom a person agreed to leave out and is no
  * longer, with the plays that concerns; then every group it says to leave out and this play's plan doesn't, with the reject
@@ -465,13 +469,13 @@ export function notLeftOutLines(f: Factory, play: PlayState, gate: "A" | "B"): R
     // What a new reading of Clay found, before anybody has answered it.
     const behind = lost || map.entries.some((e) => exclusionOf(e.key) && e.parts?.some((p) => p.cut.was)) || (o?.settled && standing(o).news.some((x) => !x.unread)) ? behindSays(playsWithoutOptOuts(f, play.client), gate === "B" ? `${play.client}/${play.id}` : undefined) : [];
     const unread = map.entries.find((e) => neverKey(e.key) && e.flag?.kind === "unread")?.flag?.says ?? (o ? optOutUnchecked(o) : null);
-    return [
+    return withoutValues(map, [
       ...(lost ? [line([`${lost} (gw client audience map ${play.client}).`, ...behind].join(" "), "bad"), ...others.map((x) => line(`${x} (gw client audience map ${play.client}).`, "bad"))] : behind.map((x) => line(x))),
       ...(gate === "B" && unread ? [line(`Never contact: ${unread}`)] : []),
       ...(gate === "B" ? groupsChanged(map).map((x) => line(x)) : []),
       ...[...notLeftOut(f, play, map, gate), ...(o ? todayOnlySays(o) : [])].map((x) => line(x)),
       line(readAt(map), "dim"),
-    ];
+    ]);
   } catch (e) {
     return [line((e as Error).message)];
   }
@@ -488,11 +492,11 @@ function audienceMapLines(f: Factory, play: PlayState): ReviewLine[] {
   try {
     const map = loadAudienceMap(f, play.client);
     if (map) {
-      return [
+      return withoutValues(map, [
         ...audienceMapWarnings(map).filter((text) => !mapLost(map).includes(text)).map((text): ReviewLine => ({ text: `Audience map: ${text} (${next})`, tone: "warn" })),
         ...notLeftOutLines(f, play, "A"),
         ...audienceMapNotes(map).map((text): ReviewLine => ({ text: `Audience map: ${text}`, tone: "dim" })),
-      ];
+      ]);
     }
     said = f.config.clay === "live" ? ["Who is already a customer and who must never be contacted aren't confirmed: this client has no audience map"] : [];
   } catch (e) {

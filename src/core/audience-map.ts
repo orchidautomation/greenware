@@ -6,10 +6,12 @@
  * It only ever reads Clay. A change is measured against what was last agreed (`base`), so an audience somebody edits
  * later is flagged and never quietly believed. A yes names what was read (`expect`), and Clay is read again before it counts.
  */
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { allPages, type ClayCallResult, notFound } from "../clay/clayx.ts";
 import { classify } from "../clay/classes.ts";
+import { hiddenMap, withoutHidden } from "./audience-map-hidden.ts";
 import { Reads } from "./client-reads.ts";
 import { readingPart } from "./reading-progress.ts";
 import { countMoved, loadRecipes, recipeLive } from "./audience-recipes.ts";
@@ -76,10 +78,39 @@ const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1)
 
 const mapPath = (f: Factory, clientId: string) => join(clientDir(f, clientId), MAP_FILE);
 
+/** The map with the opt-out values the committed one counts. Like the raw filters of workspace.json, it can be there before the factory has its secret. */
+const wholeDir = (f: Factory, clientId: string) => join(f.root, ".greenware", "audience-maps", clientId);
+/** How many are kept, so a map restored from git, or another branch's, still has its values here. */
+const WHOLE = 20;
+function keepWhole(f: Factory, clientId: string, kept: string, shown: AudienceMap, map: AudienceMap): void {
+  const dir = wholeDir(f, clientId);
+  writeAtomic(join(dir, `${kept}.json`), `${JSON.stringify({ shown: sha256([canonical(AudienceMapSchema.parse(JSON.parse(JSON.stringify(shown))))]), map })}\n`, 0o600);
+  const made = readdirSync(dir).filter((x) => x.endsWith(".json")).map((x) => ({ path: join(dir, x), at: statSync(join(dir, x)).mtimeMs })).sort((a, b) => b.at - a.at);
+  for (const old of made.slice(WHOLE)) rmSync(old.path, { force: true });
+}
+
 /** The client's map, or null when none was collected. A file gw can't read stops the command; it is never "no map". */
 export function loadAudienceMap(f: Factory, clientId: string): AudienceMap | null {
   const path = mapPath(f, clientId);
-  return existsSync(path) ? readJson(path, AudienceMapSchema, `Restore it from git, or delete it and run gw client audience map ${clientId} to read it again.`) : null;
+  if (!existsSync(path)) return null;
+  const { kept, ...shown } = readJson(path, AudienceMapSchema, `Restore it from git, or delete it and run gw client audience map ${clientId} to read it again.`);
+  if (!kept) return shown;
+  try {
+    const whole = JSON.parse(readFileSync(join(wholeDir(f, clientId), `${kept}.json`), "utf8")) as { shown: string; map: unknown };
+    // The committed file is the record: one a person edited or git changed isn't silently read as it was before.
+    return whole.shown === sha256([canonical(shown)]) ? AudienceMapSchema.parse(whole.map) : withoutHidden(shown, clientId, "audience-map.json was edited or merged since Greenware wrote it, so the values that say it can't be matched to it");
+  } catch {
+    // Not on this machine: what it hides is unknown here.
+  }
+  return withoutHidden(shown, clientId);
+}
+
+/** The map for a stage: Research and Plan copy filters from it, so they need the values. The play's context is never committed. */
+export function writeAudienceMapContext(f: Factory, clientId: string, dir: string): void {
+  const map = loadAudienceMap(f, clientId);
+  if (!map) return;
+  writeJson(join(dir, MAP_FILE), map);
+  writeFileSync(join(dir, "audience-map.md"), audienceMapMarkdown(map));
 }
 
 /** Every word in the map on one line without control codes: names come from Clay, and stages and terminals read them. Filters stay as Clay wrote them. */
@@ -110,8 +141,14 @@ function tidy(f: Factory, clientId: string, map: AudienceMap, facts: WorkspaceFa
 /** Under the client's lock. */
 function saveMap(f: Factory, clientId: string, map: AudienceMap, facts?: WorkspaceFacts | null): AudienceMap {
   const saved = tidy(f, clientId, map, facts);
-  writeJson(mapPath(f, clientId), saved);
-  writeAtomic(join(clientDir(f, clientId), "audience-map.md"), audienceMapMarkdown(saved));
+  const shown = hiddenMap(saved, f.root);
+  if (shown !== saved) {
+    // The whole one first: a stop in between reads as a map whose values aren't here, never as one without them.
+    const kept = randomUUID();
+    keepWhole(f, clientId, kept, shown, saved);
+    writeJson(mapPath(f, clientId), { ...shown, kept });
+  } else writeJson(mapPath(f, clientId), saved);
+  writeAtomic(join(clientDir(f, clientId), "audience-map.md"), audienceMapMarkdown(shown));
   rememberShown(f, clientId, saved);
   return saved;
 }
@@ -126,11 +163,12 @@ function settle<T>(f: Factory, clientId: string, build: (prior: AudienceMap | nu
     const made = build(prior);
     const done = withClientLock(f, clientId, () => {
       if (canonical(loadAudienceMap(f, clientId)) !== canonical(prior)) return false;
-      if (made.facts) saveReread(f, clientId, made.facts);
       if (made.next) {
         const saved = saveMap(f, clientId, made.next, made.facts);
         made.after?.(saved);
       }
+      // After the map, which says whose filters are opt-outs.
+      if (made.facts) saveReread(f, clientId, made.facts);
       return true;
     });
     if (done) return made.out;

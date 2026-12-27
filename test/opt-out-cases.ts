@@ -177,10 +177,12 @@ const byPlay = (clay: FakeClay, f: Factory, id: string): number[] => {
   return [...audiences.flatMap((x) => heldBy(clay, x.filter) ?? []), ...(id in REUSE ? (heldBy(clay, null) ?? []) : [])];
 };
 
-/** The cases of the kinds of entry over a window that moves, or of all the others. */
-export function optOutCases(window: boolean): void {
+/** The cases of the kinds of entry over a window that moves, or of all the others: the first or the second half, each in its own file, so CI runs them side by side. */
+export function optOutCases(window: boolean, half: 1 | 2): void {
+  let nth = 0;
   for (const [kindName, kind] of Object.entries(KINDS) as Array<[string, Kind]>) {
     for (const type of ("window" in kind) !== window ? [] : kindName === "a field" ? (["boolean", "text", "select"] as const) : (["boolean", "text"] as const)) {
+      if ((nth++ % 2) + 1 !== half) continue;
       for (const [what, change] of Object.entries(CHANGES)) {
         if ((change.list && !kind.listed) || (change.window && !window)) continue;
         test(`${kindName} (${type}), when ${what}`, async () => {

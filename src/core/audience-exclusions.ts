@@ -10,6 +10,7 @@
 import { conjuncts, covers, disjuncts, exclusionOf, filterKey, holdsEverything, markOf, refuses, ROLE_TITLES, type Role, whose, windowMismatch } from "./audience-roles.ts";
 import { FactoryError } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
+import { hideFilter } from "./kept-filter.ts";
 import { namedBy, savedIn } from "./large-filter.ts";
 import { isPlaceholder, oneLine } from "./reasons.ts";
 import type { AudienceMap, AudienceMapCut, AudienceMapEntry, AudienceMapPart, AudienceMapUnsure, LeftIn, RefusedCut } from "./schemas.ts";
@@ -607,7 +608,7 @@ const cutText = (text: string) => (text.length > 2_000 ? `${text.slice(0, 200)}â
 /** One plain fix for a plan that leaves somebody out by a filter Clay refuses: Clay refuses the whole audience for it. */
 export function refusedErrors(map: AudienceMap | null, applied: Applied, file: string): string[] {
   const refused = map?.optOuts?.refused;
-  return applied.filters.filter((x) => x.filter !== undefined && refuses(refused, x.entityType, x.filter)).map((x) => `${file} leaves ${x.entityType} out by ${x.id ? `the saved audience ${x.id}, whose filter Clay refuses now` : `a filter that Clay refuses now: ${cutText(JSON.stringify(x.filter))}`}. It leaves nobody out: use the filters audience-map.md gives for each group, and none for a group it says can't be left out now`);
+  return applied.filters.filter((x) => x.filter !== undefined && refuses(refused, x.entityType, x.filter)).map((x) => `${file} leaves ${x.entityType} out by ${x.id ? `the saved audience ${x.id}, whose filter Clay refuses now` : `a filter that Clay refuses now: ${cutText(JSON.stringify(hideFilter(x.filter, null, true)))}`}. It leaves nobody out: use the filters audience-map.md gives for each group, and none for a group it says can't be left out now`);
 }
 
 /** What Research or Plan owes: opt-outs, every other exclusion a person confirmed, and customers whenever the play starts from lost deals. */
@@ -622,6 +623,8 @@ export function owedExclusions(map: AudienceMap | null, applied: Applied): Debt[
 export const howMany = (d: Debt): string => (d.people === null ? list(d.missing.map((p) => `${p.cut.count === null ? "the people" : records(p.cut.count, d.entry.entityType)} on ${labelOf(p.cut)}`)) : records(d.people, d.entry.entityType));
 export const titleOf = (e: AudienceMapEntry): string => (ROLE_TITLES[exclusionOf(e.key) as Role] ?? e.title).toLowerCase();
 
+/** A play keeps its errors in files git takes, so a filter that names people is said by where it stands. */
+const filterSaid = (filter: unknown, e: AudienceMapEntry) => (hideFilter(filter, null, exclusionOf(e.key) === "never_contact") === filter ? `the filter ${JSON.stringify(filter)}` : `the filter that the client's audience-map.md has under \`${e.key}\``);
 /** One plain fix per exclusion. */
 export function debtError(d: Debt, where: "research" | "plan" | "data plan"): string {
   const { entry, missing } = d;
@@ -629,7 +632,7 @@ export function debtError(d: Debt, where: "research" | "plan" | "data plan"): st
   const large = missing.filter((p) => savedIn(p.cut.filter).length);
   const filters = missing.flatMap((p) => (p.cut.filter === undefined || large.includes(p) ? [] : [p.cut.filter]));
   const names = missing.flatMap((p) => (p.cut.source.kind === "lists" ? p.cut.source.names : []));
-  const by = names.length ? `the saved list${names.length === 1 ? "" : "s"} ${names.map((x) => `suppression/${x}`).join(", ")}` : filters.length ? `the filter ${JSON.stringify(anyOf(filters))}` : "";
+  const by = names.length ? `the saved list${names.length === 1 ? "" : "s"} ${names.map((x) => `suppression/${x}`).join(", ")}` : filters.length ? filterSaid(anyOf(filters), entry) : "";
   const audiences = list(large.map((p) => (p.cut.source.kind === "audience" ? labelOf(p.cut) : savedIn(p.cut.filter).map((x) => x.audience).join(", "))));
   // A saved audience that already holds them is the shorter fix.
   const saved = missing.length === (entry.parts?.length ?? 1) && entry.cut!.source.kind === "audience" ? [entry.cut!] : missing.every((p) => p.cut.source.kind === "audience") ? missing.map((p) => p.cut) : [];

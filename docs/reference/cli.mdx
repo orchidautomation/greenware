@@ -395,6 +395,8 @@ gw client audience map <id> --values <field> [--json]
 
 Shows the client's audience map: what each audience a play needs is for this client. Its entries are `customers`, `open_deals`, `recent_wins`, `lost_deals`, `fits_profile`, `never_contact` and `contacted_recently`, plus one for each cut an approved play ran on that is none of those. Who opted out comes first, people and companies on one list with one answer, `never_contact`. Each line says who that is, by its filter, and how many. `?` is a question only you can answer: lists disagree, the evidence is weak, or something changed since you agreed. `•` is Greenware's proposal: its filters say it plainly, so there is no question, but it still counts as unconfirmed until your `--accept`. `!` is not known, and `✓` you confirmed. The heading counts the questions, which come first. One `--accept` covers questions and proposals alike, never what is not known, and `--set` corrects any of them. The first run reads Clay and proposes the map. Later runs show what is saved. It never changes an audience in Clay.
 
+This command shows the opt-out values a filter compares with, so you can judge them. The files git takes count them instead: [what the committed records leave out](/guides/factory-in-git).
+
 | Flag | What it does |
 |---|---|
 | `--refresh` | reads Clay again, every count included. Your answers stay; anything that changed since is flagged |

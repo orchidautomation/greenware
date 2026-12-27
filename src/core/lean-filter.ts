@@ -40,7 +40,7 @@ function some(nodes: unknown[], together: "and" | "or", entity: string, names: F
   const said = [...groups.values()].slice(0, PARTS).map(({ asks, node }) => {
     if (asks.length > 1 && asks.every((x) => x.id === asks[0]!.id && x.owner === asks[0]!.owner && x.node.operator === asks[0]!.node.operator)) return onField(asks, disjuncts(node).length > 1 || together === "or" ? "or" : "and");
     if (asks.length > 1) return `${several(asks.length, "condition")} on ${[...new Set(asks.map((x) => `"${cut(oneLine(x.name).replace(/["`]/g, "'"), 40)}"`))].slice(0, 3).join(", ")}`;
-    const words = asks.length && saidIn(asks[0]!.node).join("").length > ONE ? onField(asks, together) : oneLine(inWords(node as Record<string, unknown>, entity, names));
+    const words = asks.length && (typeof [asks[0]!.node.value].flat()[0] === "string" || saidIn(asks[0]!.node).join("").length > ONE) ? onField(asks, together) : oneLine(inWords(node as Record<string, unknown>, entity, names));
     return cut(words, ONE);
   });
   return `${said.join(` ${together} `)}${groups.size > PARTS ? ` ${together} ${several(groups.size - PARTS, "more condition")}` : ""}`;

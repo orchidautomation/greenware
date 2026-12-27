@@ -32,22 +32,25 @@ function conditionOf(n: Record<string, unknown>): { negated: boolean; field: str
 }
 
 /** The values of one condition, hidden when they are people or companies; the same value otherwise. */
-function hideValues(value: unknown, leavesOut: boolean, field: string, root: string | null): unknown {
+function hideValues(value: unknown, leavesOut: boolean, field: string, root: string | null, every = false): unknown {
   const all = valuesOf(value);
   if (!all.length || all.every((v) => holdsMarker(v))) return value;
   const people = all.filter(isPerson).length;
   const who = all.some((v) => ADDRESS.test(v));
-  const hide = people > 0 || (leavesOut ? who || WHO.test(field) || all.length >= 3 : who && all.length >= A_LIST);
+  const hide = every || people > 0 || (leavesOut ? who || WHO.test(field) || all.length >= 3 : who && all.length >= A_LIST);
   if (!hide) return value;
-  const kind = leavesOut ? "opt-out value" : people ? "contact" : "company";
+  const kind = leavesOut || every ? "opt-out value" : people ? "contact" : "company";
   const said = `${all.length} ${all.length === 1 ? kind : kind === "company" ? "companies" : `${kind}s`}`;
   const hash = root === null ? null : keyedHash(root, canonical(value));
   const mark = marker(said, hash ? hash.slice(0, 16) : "");
   return Array.isArray(value) ? [mark] : mark;
 }
 
-/** A filter AST with its opt-out values, contacts and keys hidden, each list by its count and keyed hash. The same object when it holds none. */
-export function hideFilter<T>(filter: T, root: string | null = null): T {
+/**
+ * A filter AST with its opt-out values, contacts and keys hidden, each list by its count and keyed hash. The same object when it holds none.
+ * `every`: the whole filter says who is left out, so each text it compares with is an opt-out value, whatever the operator (ORCHID-746).
+ */
+export function hideFilter<T>(filter: T, root: string | null = null, every = false): T {
   const visit = (node: unknown, leavesOut: boolean): unknown => {
     if (Array.isArray(node)) {
       const next = node.map((x) => visit(x, leavesOut));
@@ -57,10 +60,23 @@ export function hideFilter<T>(filter: T, root: string | null = null): T {
     const n = node as Record<string, unknown>;
     const { negated, field } = conditionOf(n);
     const out = leavesOut || negated;
-    const next = Object.fromEntries(Object.entries(n).map(([k, v]) => [k, k === "value" || k === "values" ? (v && typeof v === "object" && !Array.isArray(v) ? visit(v, out) : hideValues(v, out, field, root)) : visit(v, out)]));
+    const next = Object.fromEntries(Object.entries(n).map(([k, v]) => [k, k === "value" || k === "values" ? (v && typeof v === "object" && !Array.isArray(v) ? visit(v, out) : hideValues(v, out, field, root, every)) : visit(v, out)]));
     return Object.entries(next).every(([k, v]) => v === n[k]) ? node : next;
   };
   return visit(hideClay(filter), false) as T;
+}
+
+/** The texts `hideFilter` takes out of a filter, for the words written about it. */
+export function hiddenIn(filter: unknown, every = false): string[] {
+  const texts = (x: unknown): string[] => (Array.isArray(x) ? x.flatMap(texts) : typeof x === "string" ? [x] : []);
+  const walk = (raw: unknown, shown: unknown): string[] => {
+    if (raw === shown || !raw || typeof raw !== "object") return [];
+    return Object.entries(raw).flatMap(([k, v]) => {
+      const now = (shown as Record<string, unknown>)[k];
+      return (k === "value" || k === "values") && (typeof v !== "object" || Array.isArray(v)) ? (v === now ? [] : texts(v).flatMap((t) => [t, ...valuesOf(t)])) : walk(v, now);
+    });
+  };
+  return walk(filter, hideFilter(filter, null, every));
 }
 
 /** Where a query says `not`, up to the next `and` or `or` of its own level: `not email in (…)`, `not (email in (…) or domain = "…")`. */
@@ -78,15 +94,15 @@ function negatedIn(query: string): Array<[from: number, to: number]> {
 }
 
 /** The same for a DSL count query: `email not_in ("…", "…")`, `not (email in ("…"))`, `domain != "…"`. */
-export function hideQuery(query: string, root: string | null = null): string {
+export function hideQuery(query: string, root: string | null = null, every = false): string {
   const mark = (all: string, start: string, field: string, value: string, end = "") => {
     const items = [...value.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2] ?? "");
-    const safe = hideValues(items, true, field, root);
+    const safe = hideValues(items, true, field, root, every);
     return safe === items ? all : `${start}"${(safe as string[])[0]}"${end}`;
   };
   /** What a comparison lists where a `not` around it leaves those values out. */
   const inside = (text: string, re: RegExp) => {
-    const spans = negatedIn(text);
+    const spans = every ? [[0, text.length] as const] : negatedIn(text);
     return text.replace(re, (all: string, start: string, field: string, value: string, end: string, at: number) => (spans.some(([a, b]) => at >= a && at < b) ? mark(all, start, field, value, end) : all));
   };
   const negated = inside(inside(query, /(([\w.]{1,80})\s{1,8}(?:in|contains|like)\s{0,8}\()([^()]{1,200000})(\))/gi), /(([\w.]{1,80})\s{0,8}(?:=|\b(?:contains|i?like|starts_with|ends_with)\b)\s{0,8})("[^"]{0,2000}"|'[^']{0,2000}')()/gi);
@@ -116,7 +132,7 @@ export function keep<T>(root: string, raw: T, hide: (raw: T) => T): Kept<T> {
   return { shown, hash };
 }
 
-export const keepFilter = (root: string, raw: unknown) => keep(root, raw, (x) => hideFilter(x, root));
+export const keepFilter = (root: string, raw: unknown, every = false) => keep(root, raw, (x) => hideFilter(x, root, every));
 
 /** The recorded value as it was, or undefined when what was hidden isn't on this machine. */
 export function rawOf<T>(root: string, kept: Kept<T>): T | undefined {
@@ -146,11 +162,11 @@ const factsStore = (path: string) => join(dirname(dirname(dirname(path))), ".gre
 
 type Lists = Record<string, Array<{ id: string; filter?: unknown }>>;
 
-/** The facts as workspace.json keeps them, and the raw filters beside the factory's secret. */
-export function keepFacts<T extends { collectedAt: string; audiences: Lists }>(root: string, path: string, facts: T): T {
+/** The facts as workspace.json keeps them, and the raw filters beside the factory's secret. `out`: the audiences that say who opted out. */
+export function keepFacts<T extends { collectedAt: string; audiences: Lists }>(root: string, path: string, facts: T, out: ReadonlySet<string> = new Set()): T {
   const hidden: Record<string, unknown> = {};
   const audiences = Object.fromEntries(Object.entries(facts.audiences).map(([type, list]) => [type, list.map((a) => {
-    const filter = hideFilter(a.filter, root);
+    const filter = hideFilter(a.filter, root, out.has(a.id));
     if (filter === a.filter) return a;
     hidden[a.id] = a.filter;
     return { ...a, filter };

@@ -17,7 +17,7 @@ import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
-import { planLeavesOut } from "./leaves-out.ts";
+import { leavesOutKept } from "./leaves-out.ts";
 import { onRepList, repsGraphErrors } from "./play-reps.ts";
 import { draftSends, planned } from "./send-to.ts";
 import { draftFacts } from "./draft-reach.ts";
@@ -932,7 +932,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       approvedBy: approval?.by ?? null,
       sequencesLaunched: false,
       // Whom this version leaves out: plan.md can change while it goes on sending (ORCHID-746).
-      leavesOut: planLeavesOut(f, play),
+      ...leavesOutKept(f, play),
       ...(applied.length ? { goLive: { testedSnapshotId: snap.snapshotId, edits: applied } } : {}),
       ...(recovered ? { recoveredAfterInterruption: true } : {}),
     });

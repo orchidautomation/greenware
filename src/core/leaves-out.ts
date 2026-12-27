@@ -1,9 +1,11 @@
 /** Whom a play leaves out, as its plan says it and as what was published does, judged by the saved audiences Clay has now (ORCHID-746). */
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import type { Applied } from "./audience-exclusions.ts";
 import { clientDir, type Factory } from "./factory.ts";
+import { hideFilter, keep, rawOf } from "./kept-filter.ts";
+import { hidePeople } from "./private-data.ts";
 import { listPlays, type PlayRef, playDir } from "./play.ts";
 import type { AudienceMap, Prereqs, SetupRecord, WorkspaceFacts } from "./schemas.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
@@ -60,11 +62,24 @@ const LeavesOut = z.object({
   leftIn: z.array(z.object({ entry: z.string(), why: z.string() })),
   gone: z.array(z.object({ id: z.string(), entityType: z.string().optional(), filter: z.unknown().optional() })).optional(),
 });
+const rootOf = (dir: string) => dirname(dirname(dirname(resolve(dir))));
+/** Whom a published play leaves out, as published.json keeps it: each opt-out value is counted there, and listed on this machine only. */
+export function leavesOutKept(f: Factory, play: PlayRef): { leavesOut: Applied; leavesOutHash?: string } {
+  const hide = (x: Applied): Applied => ({
+    ...x,
+    filters: x.filters.map((y) => ({ ...y, filter: hideFilter(y.filter, f.root, true) })),
+    leftIn: x.leftIn.map((y) => ({ ...y, why: hidePeople(y.why) })),
+    ...(x.gone ? { gone: x.gone.map((y) => ({ ...y, ...(y.filter === undefined ? {} : { filter: hideFilter(y.filter, f.root, true) }) })) } : {}),
+  });
+  const { shown, hash } = keep(f.root, JSON.parse(JSON.stringify(planLeavesOut(f, play))) as Applied, hide);
+  return { leavesOut: shown, ...(hash ? { leavesOutHash: hash } : {}) };
+}
 /** By what Publish turned on. Null for a play published before that was recorded. */
 export function publishedApplies(dir: string, saved: Saved): Applied | null {
   try {
-    const file = JSON.parse(readFileSync(join(dir, "published.json"), "utf8")) as { leavesOut?: unknown; publishedAt?: unknown };
-    const was = LeavesOut.parse(file.leavesOut);
+    const file = JSON.parse(readFileSync(join(dir, "published.json"), "utf8")) as { leavesOut?: unknown; leavesOutHash?: string; publishedAt?: unknown };
+    // Null too where whom it leaves out isn't on this machine: then nobody can say here who it still reaches.
+    const was = LeavesOut.parse(rawOf(rootOf(dir), { shown: file.leavesOut, hash: file.leavesOutHash }));
     return asSaved(was, saved, String(file.publishedAt ?? ""));
   } catch {
     return null;

@@ -1467,6 +1467,8 @@ export const AudienceMapSchema = z
     examples: z.array(AudienceMapExample).default([]),
     /** What the last read couldn't tell, in plain words. */
     unread: z.array(z.string()).default([]),
+    /** Set in the file git takes, where opt-out values are counted and not listed: which map in `.greenware/audience-maps/` has them. */
+    kept: z.uuid().optional(),
     /** The saved audiences offered for a required entry nothing establishes. */
     choices: z.object({ key: z.string(), audiences: z.array(z.object({ id: z.string(), name: z.string(), filter: z.unknown() }).strict()) }).strict().optional(),
   })
