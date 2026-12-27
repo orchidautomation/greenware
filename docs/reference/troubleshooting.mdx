@@ -1244,7 +1244,7 @@ These never stop a plan. Each is one line about the plan's lookups and messages:
 prereqs.json "[GREENWARE] prospects": Clay refuses "industry not in (…)". Write industry not_in (…), or not (industry in (…))
 ```
 
-Clay's search language has no `not` after a field. Live and simulated Clay both answer `Search DSL parse error: Expected comparison operator but got NOT (at line 1, col 37)`. The same goes for a field name in quotes (`"industry" not in ("x")`). The message has the spelling that works, and the stage tries once more with it. If you typed the query yourself, change it the same way. A Salesforce query (`Id NOT IN (SELECT …)`) is another language, where `NOT IN` is right.
+Clay's search language has no `not` after a field. Live and simulated Clay both answer `Search DSL parse error: Expected comparison operator but got NOT (at line 1, col 37)`. The same goes for a field name in quotes or brackets (`"industry" not in ("x")`, `"account"."industry"`, `[industry]`). SQL in a plan, such as `SELECT id, count FROM companies WHERE region NOT IN ('US')`, is left alone. The message has the spelling that works, and the stage tries once more with it. If you typed the query yourself, change it the same way. A Salesforce query (`Id NOT IN (SELECT …)`) is another language, where `NOT IN` is right.
 
 ### Plan fails on `neededBy`
 
@@ -3609,7 +3609,13 @@ With nothing read, there is no profile to show and the exit code is 1. The line 
 
 The page you are saying yes to was read from the workspace the client was pinned to before, or by an older gw that didn't note the workspace. gw doesn't use such a reading any more. It has read the client again and shows the page as it is now. Read that one, then run the command under it: your corrections are in it. This happens once per client after an update, unless you ran `gw client sheet <client>` first.
 
-On the page, `approved before, and not counted in this Clay workspace yet` means that a field's meaning still holds as a person approved it, and that its counts were of the other workspace. `gw client refresh <client>` counts it again.
+When it says `It tried to read acme again, and couldn't read all of it ("Its reps")`, part of that reading failed, and the page has a line for what is missing. `gw client sheet <client>` tries that part once more. You can also approve the page as it is: what is missing stays unknown.
+
+On the page, `approved before, and not counted in this Clay workspace yet` means that a field's meaning still holds as a person approved it, and that its counts were of the other workspace. `gw client refresh <client>` counts it again. Until then a plan is held to the approved values as before, and Gate A says that gw didn't read which others there are: `lets in every value of "Status" that gw didn't read, whatever it means`, or `whether "Is Won" fits the client's closed-won deals hasn't been counted in this Clay workspace yet`.
+
+### "gw can't look up a field for … in its workspace.json"
+
+`gw client decide <client> fields.<concept> '<field>'` looks the field up in `clients/<client>/workspace.json`, and that file was read from the workspace the client was pinned to before, or doesn't say from which. A field there may not exist in the new one. Run `gw client refresh <client>`, then decide again.
 
 ### "Nothing is saved yet. Your words would save this"
 
