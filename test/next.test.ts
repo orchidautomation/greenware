@@ -83,7 +83,7 @@ test("gates are the user's decision: review files, approve or reject; rulings go
   const unverified = play("gate_b", "gate", "Gate B");
   expect(nextStep(t!.f, unverified)).toMatchObject({ action: "reject_gate", command: `gw reject acme/${unverified.id} --gate B --to verify --comment "<why>"`, needsHuman: true });
   const b = play("gate_b", "gate", "Gate B");
-  writeFileSync(join(playDir(t!.f, b), "verification.json"), JSON.stringify({ snapshotId: "snap_1", realRecordsTested: 0, runs: [], verdicts: [{ id: "A1", status: "passed", evidence: "x" }] }));
+  writeFileSync(join(playDir(t!.f, b), "verification.json"), JSON.stringify({ snapshotId: "snap_1", realRecordsTested: 0, runs: [], verdicts: [{ id: "A1", status: "passed", confirmedBy: "records", evidence: "x" }] }));
   writeFileSync(join(playDir(t!.f, b), "snapshot.json"), "{}");
   const verified = savePlay(t!.f, { ...b, verifiedReportHash: reportHash(t!.f, b) });
   const nb = nextStep(t!.f, verified);
