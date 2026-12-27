@@ -1881,23 +1881,21 @@ export function gateACommand(state: PlayState, asks: readonly GateAsk[], hash: s
 
 /**
  * A reason gw wrote for a printed command counts only for the checks it names: once others are open, it is refused with
- * the command for those. Somebody's own words are left to refuseReasonInDoubt. True for one that names exactly what is open.
+ * the command for those. Somebody's own words are left to refuseReasonInDoubt.
  */
-function readyNow(f: Factory, state: PlayState, d: GateDecision, flags: ApprovalFlags): Record<ReadyFlag, boolean> {
+function refuseChangedList(f: Factory, state: PlayState, d: GateDecision, flags: ApprovalFlags): void {
   const typed: [ReadyFlag, "acceptUnverified" | "acceptFailed"][] = [["--accept-unverified", "acceptUnverified"], ["--accept-failed", "acceptFailed"]];
   const ours = typed.filter(([flag, key]) => d[key]?.trim() && isReady(flag, d[key]));
-  if (!ours.length) return { "--accept-unverified": false, "--accept-failed": false };
+  if (!ours.length) return;
   const coverage = gateBCoverage(f, state);
   const open = needsReason(coverage);
   const changed = ours.find(([flag, key]) => !fitsNow(flag, d[key]!, open[flag]));
-  if (changed) {
-    refuseUnapprovable(f, state, "B");
-    const [flag, key] = changed;
-    const reasons = Object.fromEntries(typed.map(([x, k]) => [k, open[x].length ? (d[k]?.trim() && !ours.some(([, o]) => o === k) ? d[k] : readyReason(x, open[x])) : undefined]));
-    const besides = typed.filter(([x, k]) => k !== key && open[x].length && !d[k]?.trim()).map(([x]) => ` The command also accepts ${open[x].join(", ")}, ${x === "--accept-failed" ? "which failed" : "which nothing confirmed on real records"}.`).join("");
-    throw listChanged(flag, d[key]!, open[flag], flag === "--accept-unverified" ? acceptanceWhy(coverage) : [], approveCommand(state, "B", { ...asShown(f, state, "B", flags).flags, ...reasons }, d.comment, d.asIs === true), besides);
-  }
-  return { "--accept-unverified": ours.some(([x]) => x === "--accept-unverified"), "--accept-failed": ours.some(([x]) => x === "--accept-failed") };
+  if (!changed) return;
+  refuseUnapprovable(f, state, "B");
+  const [flag, key] = changed;
+  const reasons = Object.fromEntries(typed.map(([x, k]) => [k, open[x].length ? (d[k]?.trim() && !ours.some(([, o]) => o === k) ? d[k] : readyReason(x, open[x])) : undefined]));
+  const besides = typed.filter(([x, k]) => k !== key && open[x].length && !d[k]?.trim()).map(([x]) => ` The command also accepts ${open[x].join(", ")}, ${x === "--accept-failed" ? "which failed" : "which nothing confirmed on real records"}.`).join("");
+  throw listChanged(flag, d[key]!, open[flag], flag === "--accept-unverified" ? acceptanceWhy(coverage) : [], approveCommand(state, "B", { ...asShown(f, state, "B", flags).flags, ...reasons }, d.comment, d.asIs === true), besides);
 }
 
 /** A typed reason to approve past a gap that could mean "not yet", "only some of it" or "no" is refused like a comment. */
@@ -2333,9 +2331,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.decision === "approved" && !d.byRuling) {
     // --waive-gold approves nothing past a result, and Gate B still asks. It says why data is missing, so any reason is kept as typed.
     refuseNoGoldReason(f, state, d, flags);
-    const ready = readyNow(f, state, d, flags);
-    if (!ready["--accept-unverified"]) refuseReasonInDoubt(f, state, d, flags, "--accept-unverified", d.acceptUnverified);
-    if (!ready["--accept-failed"]) refuseReasonInDoubt(f, state, d, flags, "--accept-failed", d.acceptFailed);
+    refuseChangedList(f, state, d, flags);
+    refuseReasonInDoubt(f, state, d, flags, "--accept-unverified", d.acceptUnverified);
+    refuseReasonInDoubt(f, state, d, flags, "--accept-failed", d.acceptFailed);
   }
   // A standing --approve was read when it was given. A cut that just became empty still declines it.
   let read = d.decision === "approved" ? readApproval(f, state, d.gate, d.comment, d.byRuling ? { asIs: true, byRuling: true } : flags) : null;
