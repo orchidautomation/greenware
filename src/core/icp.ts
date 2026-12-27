@@ -1455,7 +1455,7 @@ function correctedValues(reading: Reading, p: "countries" | "industries", text: 
     i = end - 1;
   }
   const missing = keys.filter((k) => !known.has(k));
-  if (missing.length) throw new FactoryError(`Not saved: no company in Clay has the ${WHAT[p].blank} ${orList(missing.map((x) => `"${x}"`))}. The most common: ${[...known].slice(0, 8).map((k) => reading.labels[k] ?? k).join(", ")}.`);
+  if (missing.length) throw new FactoryError(`Not saved: no company in Clay has the ${WHAT[p].blank} ${orList(missing.map((x) => `"${x}"`))}. ${known.size ? `The most common: ${[...known].slice(0, 8).map((k) => reading.labels[k] ?? k).join(", ")}` : `Its companies have no ${WHAT[p].blank} there, so answer that part with "any"`}.`);
   if (!keys.length) throw new FactoryError(`Not saved: ${p} needs one or more names, or "any".`);
   return [...new Set(keys)];
 }

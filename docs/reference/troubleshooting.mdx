@@ -2919,7 +2919,8 @@ The message says why.
 
 - `Clay counts … companies for its filter and … for the same rule as a query`: Clay read the two forms differently, usually because a size field holds text such as `51-200`. gw won't give plays a filter it can't trust. If the client has a number field for size, map it with `gw client decide <id> fields.company_size '<field name>'`, then `gw client icp <id> --refresh`.
 - `it sets no size, country or industry limit`, or that gw reads none in it: give one, for example `--set rule="50-1,000 employees in the United States"`.
-- `no company in Clay has …`: use a value the message lists.
+- `no company in Clay has …`: use a value the message lists. When it lists none, answer that part with `any`.
+- `Clay's companies have no … field to filter on`: answer that part with `any`. If Clay's companies hold no size, country or industry at all, gw can't count a profile. Say who the client sells to yourself, and every plan has to follow those words: `gw client standard <id> icp.company.default --rule '…'`.
 - `what the profile says beyond size, country and industry is … characters`: every play reads those words whole, so gw won't shorten them. Shorten them yourself with `gw client standard <id> icp.company.default --rule '…'`.
 
 ### `gw client icp`: "looks like it holds a password"
