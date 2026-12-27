@@ -18,6 +18,7 @@ import { acknowledge } from "../src/core/inbox-acks.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { AddressError } from "../src/core/kept-addresses.ts";
 import { leasePath } from "../src/core/lease.ts";
+import { pickUpStep } from "../src/core/pick-up.ts";
 import { appendEvent, createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { repsBasis, repsGateLines, repsGraphErrors } from "../src/core/play-reps.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions, questionPrint } from "../src/core/questions.ts";
@@ -482,6 +483,12 @@ test("the same rule for a stop, a reopening, an answer and a correction, and for
   expect(committed()).not.toMatch(ADDRESSED);
   answer({ address: true });
   expect(loadQuestions(t.f, REF)!.questions[0]!.answer).toBe("The owners riley@acme.example knows");
+  // gw was stopped between the record and the move: the same decision again, with a blank where the address was.
+  again();
+  const before = readFileSync(join(dir(), "state.json"), "utf8");
+  reject(line, { asIs: true });
+  writeFileSync(join(dir(), "state.json"), before);
+  expect(pickUpStep(t.f, play())?.command).toBe('gw reject acme/p-01 --gate A --comment "Too early, 2: Riley Novak, <the same address>, active" --as-is');
   // Past Gate A nothing is asked, but what a reopening says is read where the question is asked again.
   again();
   approveShown(t.f, REF, { by: "dana", comment: "1: champions; 2: hold-their-accounts" });
