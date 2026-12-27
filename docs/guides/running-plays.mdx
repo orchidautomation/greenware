@@ -224,7 +224,7 @@ acme/lookalikes-01  Gate A · gate · Gate A: review spec, contract and plan, th
 next: Review plays/acme/lookalikes-01/plan.md, then: gw approve acme/lookalikes-01 --gate A
 ```
 
-Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming both hashes and the changed files; the Herdr popup passes the hash it displayed for you. Approving Gate A without `--expect` still works. At Gate B the hash also covers what Clay shows of the draft's steps, and [approving reads them again](#what-approving-gate-b-checks).
+Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming both hashes and the changed files; the board and the Herdr popup pass the hash of what they showed you. At Gate A the hash also covers the list below: a missing file, a risk or a saved audience can change while the plan stays the same. Approving Gate A without `--expect` works when that list has nothing for you to accept. At Gate B the hash also covers what Clay shows of the draft's steps, and [approving reads them again](#what-approving-gate-b-checks).
 
 ```txt
 $ gw show acme/lookalikes-01
@@ -233,8 +233,13 @@ gate A hash 4bdb7d13…
 next: gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
 
 $ gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
-gw: Gate A changed since you reviewed it: expected 4bdb7d13…, now 3e40f8e0…. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints.
+gw: Gate A changed since you reviewed it: expected 4bdb7d13…, now 3e40f8e0…. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints. Nothing was approved. This is what it needs now:
+…
+If all of that is right, this says yes to each: gw approve acme/lookalikes-01 --gate A --expect 3e40f8e0…
+To change the plan instead: gw reject acme/lookalikes-01 --gate A --comment "<what to change>"
 ```
+
+At Gate A the refusal prints the whole list as it is now, so you can read it and run the new command.
 
 ### One list and one command
 
@@ -263,7 +268,7 @@ Read each line before you run it. A decision takes the plan's recommendation (`-
 | a new field that duplicates one of the client's | `--waive-field-map <token>` |
 | a saved audience the approval would change | `--update-audience <id>` |
 
-Your approval also accepts three things without a flag, once the list has shown them: missing gold data, more new fields than the factory's limit, and an audience cut with no records when the plan expected `0`. The signed decision records them as accepted by your approval, not as something you said. Gate B still asks why there is no gold data, and its command has the place for the reason.
+Your approval also accepts three things without a flag, once the list has shown them: missing gold data, more new fields than the factory's limit, and an audience cut with no records when the plan expected exactly `0`. The signed decision records them as accepted by your approval, not as something you said. Gate B still asks why there is no gold data, and its command has the place for the reason.
 
 **No past results?** Gold data is a list of past results the play can check itself against, such as closed-won deals. Most clients don't have one. Say so in your own words, in the popup, on the board or in `--comment`:
 
@@ -272,7 +277,7 @@ $ gw approve acme/lookalikes-01 --gate A --comment "We have no checked list of p
 Goes ahead without past results, in your words: "We have no checked list of past results". Gate B shows this and asks you for a reason before it publishes.
 ```
 
-"Go ahead without it", "we don't have that list" and "no past results" work too. Your sentence is kept as you typed it, and Gate B shows `Not checked against past results, because "We have no checked list of past results" (A2)`. When Gate A's list has more than the past results on it, "go ahead without it" could mean any of them, so Greenware asks which one, and says what to type for each. A question ("what list?"), a wait or a condition ("without it once legal signs") approves nothing.
+"Go ahead without it", "we don't have that list" and "no past results" work too. Your sentence is kept as you typed it, and Gate B shows `Not checked against past results, because "We have no checked list of past results" (A2)`. When Gate A's list has more than the past results on it, "go ahead without it" could mean any of them, so Greenware asks which one, and says what to type for each. Your sentence is a yes to the missing data only: a risk or anything else on the list that you weren't shown is still shown first, and the command it prints keeps your sentence. A question ("what list?"), a wait or a condition ("without it once legal signs") approves nothing.
 
 If something is missing, nothing is approved, and one message names all of it:
 
@@ -284,6 +289,20 @@ If that is right, this says yes to it: gw approve acme/crm --gate A --ack-todo c
 To change the plan instead: gw reject acme/crm --gate A --comment "<what to change>"
 ```
 
+A yes covers only what you were shown. When the list has something you'd accept without a flag, or a risk, or an answer it says you settled, an approval without the hash is refused once. The refusal prints those lines and the command that says yes to them:
+
+```txt
+$ gw approve acme/lookalikes-01 --gate A
+gw: Gate A has something to show you before you say yes, so nothing was approved. Approving starts Build right away:
+Approving also accepts:
+  no gold data: A2: provide gold/closed_won.csv …. Verify can't prove it, and Gate B asks you for a reason
+If all of that is right, this says yes to each: gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
+```
+
+A reason you type yourself (`--waive-gold "<reason>"`) is your own word for the missing data, so it needs no second yes.
+
+When Greenware sends a plan back by itself, what you had allowed is kept for your next approval, and the list says so: `Kept from your earlier approval: no gold data (your reason: …)`. Once you've decided again, nothing older is kept, and a new plan asks for it anew.
+
 What you settled in Clarify isn't asked again. When the plan keeps your answer, or a default you took, the list shows it as settled, with your words beside the plan's. Check that the two say the same:
 
 ```txt
@@ -292,6 +311,8 @@ What you settled in Clarify isn't asked again. When the plan keeps your answer, 
       AE, with no new CRM records.". The plan: A Slack DM to the AE, with no new CRM records
     To change it: gw reject acme/lookalikes-01 --gate A --to research --comment "Q2: <your answer>"
 ```
+
+After you send a plan back in your own words, those answers are asked again: your words may have changed one, and Greenware can't tell which. The question shows what you said, `before you last sent the plan back`. An answer you give again with its number (`Q2: …`) counts as settled.
 
 When the plan departs from your answer, Gate A does ask, and shows what you said and what changed since:
 
@@ -312,7 +333,7 @@ When the plan itself says Build may stop, or that nothing may be sent or found, 
 
 A `--approve` ruling that approves a replan unseen covers neither: you review that plan at the gate.
 
-The gates popup and the board show the same list. There, `approve` is your yes to every line of it, after your rulings when a decision is open. An agent gets the list as data and reads it to you. Its command has a placeholder for each yes, which it fills in only for what you agreed to.
+The gates popup and the board show the same list. There, `approve` is your yes to every line of it, after your rulings when a decision is open, so neither takes it before the end of the list has been on your screen: `↓` and PgDn scroll it on the board, and Enter shows the next part in the popup. A window too small to read it in takes no approval and names `gw show`. An agent gets the list as data and reads it to you. Its command has a placeholder for each yes, which it fills in only for what you agreed to.
 
 ### What only you can supply
 
@@ -531,7 +552,7 @@ Say so before or after Gate A, or at Gate B, where the same command is printed w
 **A lookup at a web address is asked about once.** Greenware can't tell what a `GET` does on someone else's server. When the plan looks something up at a fixed address, Gate A asks you, and your answer holds for every later play of that client:
 
 ```txt
-  you'd vouch that asking for https://api.example.com/v1/company?domain={row} only looks something up, and sends and changes nothing there. {row} is a value from the record. It holds for every play of acme, for this address only:
+  you'd vouch that asking for https://api.example.com/v1/company?domain={row} only looks something up and changes nothing there. Each record's `domain` is sent to api.example.com. No header is set on the request. If the address answers with a redirect, the step may follow it to another one. It holds for every play of acme, for this address only:
   gw client read-only acme "https://api.example.com/v1/company?domain={row}"
 ```
 
@@ -638,7 +659,7 @@ Gate A also lists every other signal it has on file for the play that the plan d
 
 The same goes for every value you record with `gw todo done`. It carries over to a new plan only while the to-do asks the same thing: its wording, its setting (name, place and kind), whether it's needed, its connection and its reason, in the same Clay workspace. When any of that changed, Gate A lists it as open again, says what changed, and gives the `gw todo done` command that keeps your value.
 
-Gate A reads each audience cut's live size before you decide (free reads) and shows it beside the count Plan expected: `live counts: source audseg_closedwon45d: 41 records (plan expected ~40 seeds)`. An audience the plan reuses that isn't in the workspace stops the approval, and a source or suppression cut with **no records** needs your ruling (`gw approve … --comment "<why run on an empty cut>"`), because an empty source runs the workflow over no one and an empty suppression cut suppresses no one.
+Gate A reads each audience cut's live size before you decide (free reads) and shows it beside the count Plan expected: `live counts: source audseg_closedwon45d: 41 records (plan expected ~40 seeds)`. An audience the plan reuses that isn't in the workspace stops the approval, and a source or suppression cut with **no records** needs your ruling (`gw approve … --comment "<why run on an empty cut>"`), unless the plan expected exactly `0`, because an empty source runs the workflow over no one and an empty suppression cut suppresses no one.
 
 Plan also checks the contract against the design before Gate A. A `cap:<id>` assertion must sit on a node type that provides it, and every function output a node reads must be `$.result.<publishedOutput>` and produced by an earlier numbered node. No workflow node can provide the Clay run id, filesystem or table write; `cap:network` needs a tool, agent or workflow-function-call node. If either check fails, the stage names the node and the fix, and nothing is built. Unknown `cap:` ids fail Spec with the known ids.
 
@@ -657,10 +678,10 @@ gw reject acme/lookalikes-01 --gate A --comment "Q1: EMEA only; Q2: yes add comp
 # Research, Spec and Plan run again; Gate A asks for a fresh review
 ```
 
-Otherwise:
+Otherwise, run the command `gw show` ends with:
 
 ```bash
-gw approve acme/lookalikes-01 --gate A
+gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
 ```
 
 Gate A checks that every holdout the contract names has data under the client's `gold/`, and lists what is missing. Approving goes ahead without it, as in the twin walkthrough, where there is none. With a real client, import the holdout first (`gw client gold`): without it Verify can't prove what it was for, and Gate B asks you why. Or, for a client that has none, record that once (`gw client decide <id> verify.holdouts "none: <reason>"`) so its gates stop asking.
@@ -669,22 +690,23 @@ On approval the engine creates the fields and audiences in `prereqs.json` (never
 
 ### Changing a saved audience
 
-A plan can reuse an audience that already exists, yours or one an earlier play made. If the filter it reviewed differs from the one saved in Clay, Gate A lists the change with both counts, and its command has the flag that allows it. Without the flag nothing is changed:
+A plan can reuse an audience that already exists, yours or one an earlier play made. If the filter it reviewed differs from the one saved in Clay, Gate A lists the change with both counts, and its command has the flag that allows it. Without the flag nothing is changed. If someone changed the filter in Clay after you read the list, it is left as it is, and you are shown the new difference:
 
 ```txt
 $ gw approve acme/lookalikes-01 --gate A
-gw: Gate A won't change a saved audience without your consent. The saved filter differs from the reviewed AST:
+gw: Gate A won't change a saved audience without your consent. No prerequisites were created. The saved filter differs from the reviewed AST:
 audience "Closed won" (audseg_123, companies): saved 1,204 → reviewed 4,812 records
     all of:
   -   account.field.employees GreaterThan 200 entityType="ACCOUNT"
   +   account.field.employees GreaterThanOrEqual 100 entityType="ACCOUNT"
-To apply the reviewed filter, this approves with it: gw approve acme/lookalikes-01 --gate A --update-audience audseg_123 --expect <hash>. Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut). No prerequisites were created.
+To apply the reviewed filter, this approves with it: gw approve acme/lookalikes-01 --gate A --update-audience audseg_123 --expect 4bdb7d13…
+Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut).
 ```
 
-Updating keeps the audience's id, so a signal or workflow already watching it follows the new filter. When another play uses it, the lines say so. To apply it, run the command printed last, after `→`. It is the approval you typed, with the audience named:
+Updating keeps the audience's id, so a signal or workflow already watching it follows the new filter. When another play uses it, the lines say so. To apply it, run the command `gw show` or the refusal ends with, which names the audience and the review you read:
 
 ```bash
-gw approve acme/lookalikes-01 --gate A --update-audience audseg_123
+gw approve acme/lookalikes-01 --gate A --update-audience audseg_123 --expect 4bdb7d13…
 ```
 
 The update and the approval land together: if the decision can't be recorded, the saved filter is put back. Gate B then compares Clay with the new filter. To keep the old audience as it is, reject Gate A and ask for a new audience name. Only you can pass the flag; a play's agents can't change a saved audience's filter.
@@ -777,7 +799,7 @@ Answer each by its number or its name. An answer is one of four things:
 
 - **An option's name**, and nothing else: `1: named`, `seed-scope: closed-won`. Case doesn't matter, nor do quotes, backticks or brackets around it. What the option does then decides what happens. With several numbers on one line (`1-2: named`), each decision is judged on its own.
 - **`as recommended`**: the recommended option.
-- **A plain yes**: goes through at once when the plan marks the option it recommends with `a plain yes picks it`. In every other case `gw` shows what a yes would pick before it counts, because a plan can ask "Email existing customers too?" and recommend keeping them out:
+- **A plain yes**: goes through at once when Gate A marks the option it recommends with `a plain yes picks it`: the plan says so, or the option is the question's own yes ("Skip personal emails?" with "Skip them"). In every other case `gw` shows what a yes would pick before it counts, because a plan can ask "Email existing customers too?" and recommend keeping them out:
 
   ```text
   gw: Nothing was approved yet: Build would be told exactly this, and would start right away: 1. Email existing customers too? yes → "Keep customers out" (the recommended option, `keep-out`). Approve only if that says what should happen. To approve exactly what the gate shows, …: gw approve acme/lookalikes-01 --gate A --comment "1: yes" --expect 4bdb7d13… --as-is. To send it back with your words: gw reject …
@@ -823,7 +845,7 @@ gw approve acme/lookalikes-01 --gate A --comment "1-3 as recommended; 4: use the
     2. skip-personal: Skip personal emails? → yes
     3. send-zone: Which time zone? → America/New_York
   ```
-- "Yes to all", "yes to all three" and "go with your recommendations" take the recommendation of every open decision, and the approval lists each one. Two things stop them. "Yes to all three" while four are open is refused. "Yes to all" doesn't cover a decision whose recommendation is a no, or where the plan says a yes means another option: it could mean either, so that one is asked for.
+- "Yes to all", "yes to all three" and "go with your recommendations" take the recommendation of every open decision, and the approval lists each one. Two things stop them. "Yes to all three" while four are open is refused. "Yes to all" is shown back once, with what each answer comes to, unless a yes can only mean the recommendation on every question it covers: "Should we leave customers out?" can recommend including them. The plan says so for each question, or its option repeats the question; one like "Which time zone?" is shown back too. On a plan made by an older Greenware, every recommendation has to be a yes with no condition. Confirm it with the command `gw` prints, or type `as is` in the popup and on the board. Build is given what each answer came to, never just "yes to all".
 - A number that could count something isn't taken for a question's: `2 weeks is too long` is refused, and `2: weeks` is an answer.
 - `Q1:` is one of Clarify's questions, not question 1.
 - A plan made by an older Greenware has its questions only in `needs-ruling.md`, which `gw` still reads. When that file uses a number twice, or gives a question none, `gw` numbers the questions itself. `gw show`, the popup and the board list them with those numbers; use them. Build gets the list too, so it can't mix two questions up.
@@ -986,7 +1008,7 @@ gw reject acme/lookalikes-01 --gate A --comment "Cap at 25 lookalikes per seed; 
 
 A segment, function, routine or one-off search goes back to Spec by default, or to Decompose with `--to decompose`. A stage that leaves a file as it found it has redone nothing: the run fails with `<file> was not rewritten` and retries once with the error. That rule follows your feedback, not the retry: a plain `gw retry` of a stage that failed for another reason lets it leave alone the files it already wrote, and only a file still untouched since your rejection must be written. `gw retry --from <stage>` starts the stage over, so every file must be written again.
 
-Add `--approve` only to authorize an exact numeric limit change, written as its own comment line (`Plan limit: cap 25 -> 10`). Any other line in the comment is refused with `--approve`, unless you add `--as-is` to leave it on record. A prose ruling can't be approved unseen, because it asks for a change: `--approve` is refused up front, and also when a decision has no answer yet (a new plan could drop it, and nobody would have answered it), when your answer to one isn't the recommendation, when gold data is missing, `prereqs.json` asks for a field budget waiver or existing tables, or a requirement is still blocked. A validation retry, an unanticipated edit, new fields, audiences or assertions, or an open ruling stops the play at Gate A, and the gate's status says why. If Clay is unavailable while the approval is applied, it stays standing and `gw run` tries it again.
+Add `--approve` only to authorize an exact numeric limit change, written as its own comment line (`Plan limit: cap 25 -> 10`). Any other line in the comment is refused with `--approve`, unless you add `--as-is` to leave it on record. A prose ruling can't be approved unseen, because it asks for a change: `--approve` is refused up front, and also when a decision has no answer yet (a new plan could drop it, and nobody would have answered it), when your answer to one isn't the recommendation, when the gate would show an answer back first (such as a "yes to all" that could mean the opposite of a recommendation; write `all as recommended`), when gold data is missing, `prereqs.json` asks for a field budget waiver or existing tables, or a requirement is still blocked. A validation retry, an unanticipated edit, new fields, audiences or assertions, or an open ruling stops the play at Gate A, and the gate's status says why. If Clay is unavailable while the approval is applied, it stays standing and `gw run` tries it again.
 
 ```bash
 gw reject acme/lookalikes-01 --gate A --comment "Plan limit: cap 25 -> 10" --approve
@@ -1593,7 +1615,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 | State | Now shows | Color |
 | --- | --- | --- |
 | Questions waiting | each open question, a blank line apart, with what happens `if you skip:` it, and how many were answered or assumed; `2` then `enter` answers, `d` accepts the default; `next: gw answer <ref> --defaults`, then `or one at a time: gw questions <ref>`. Beside the inbox (`2`), where the questions are already at left: `N questions waiting, answer at left`, then each assumed answer with who assumed it and how to change one, then the same two commands | amber |
-| Gate A | the Clay target, the one limit on test spend, what approving creates, how many answers it builds on; `a` approves (you type `approve`), `x` rejects; `next: gw approve <ref> --gate A` | amber |
+| Gate A | the Clay target, the one limit on test spend, what approving creates, how many answers it builds on; `a` approves (you type `approve`), `x` rejects; `next: gw approve <ref> --gate A … --expect <hash>` | amber |
 | Running a stage | "Nothing needed from you", the stage and how long it has run, the last 3 things it did under `Recent activity (EST)`, on the Log tab's clock (the date too, for anything before today); in Build, Verify and Audit the assertion checklist filling in and the credits spent against the cap | blue |
 | Gate B | the verdicts, the unverified count, what publishing does; `next: gw show <ref> (prints the approve command with its hash)`, because this pane reads nothing from Clay | amber |
 | Stopped partway (its tab or terminal was closed mid-stage) | `Research stopped partway: …`, that it no longer runs, `r` runs the stage again (opening its tab again does too). The header counts it as stopped and the inbox lists it | red |

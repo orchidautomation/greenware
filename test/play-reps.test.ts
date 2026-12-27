@@ -8,6 +8,7 @@ import { addClient, clientDir, type Factory, loadClient, loadFactory, PACKAGE_RO
 import { draftDrift } from "../src/core/freeze.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
+import { askLines, gateAList } from "../src/core/gate-asks.ts";
 import { decisionErrors } from "../src/core/gate-decisions.ts";
 import { approvalWords, approveWith, decideGate, holdRulings, holdWords, loadApproval, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, readEvents } from "../src/core/play.ts";
@@ -19,7 +20,7 @@ import { loadReps, readRep, REPS_NODE, repsPart, type RepsRecord, repsCode, repO
 import { gateReviewLines, gateSummary } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { tempFactory, type TempFactory } from "./helpers.ts";
+import { decideShown, tempFactory, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(110_000);
 const REF = { client: "acme", id: "p-01" };
@@ -319,8 +320,12 @@ test("a to-do that would hold every row leads Gate A until it is done", () => {
     { key: "slack.channel", what: "Pick the review channel", neededBy: "launch", without: { rows: "all", what: "Every handoff holds" } },
     { key: "docs.link", what: "Link the runbook", neededBy: "launch", without: { rows: "some", what: "The card has no link" } },
   ] }));
-  expect(lines()[0]).toBe("Without this, nothing will be handed off: Pick the review channel (slack.channel)");
+  expect(lines()[0]).toBe("Without this, nothing will be handed off: Pick the review channel (slack.channel). Until then: Every handoff holds");
+  // Said once, in the review and in the list --json has.
   expect(lines().filter((l) => l.startsWith("Without this"))).toHaveLength(1);
+  expect(lines().join("\n")).not.toContain("Nothing gets through this play");
+  expect(gateAList(t.f, loadPlay(t.f, REF)).waits).toEqual(nothingHandedOff(t.f, loadPlay(t.f, REF)));
+  expect(askLines(gateAList(t.f, loadPlay(t.f, REF)))[0]!.text).toBe(lines()[0]!);
 });
 
 // ------------------------------------------------------------------------------------------------------- Plan
@@ -429,7 +434,7 @@ test("a corrected owner, or a list that was deleted and confirmed again, sends t
   const built = await advance(t.f, REF, { runner: runner() });
   expect(built.stage).toBe("gate_b");
   expect(draftDrift(t.f, REF, "human")).toEqual([]);
-  const publish = () => decideGate(t.f, REF, { gate: "B", decision: "approved", by: "dana", ackNoStandards: true });
+  const publish = () => decideShown(t.f, REF, { gate: "B", decision: "approved", by: "dana", ackNoStandards: true });
 
   // The owner ID was always Pat's: the draft would write to Riley.
   confirm([RILEY, "Pat Osei, pat@acme.example"]);

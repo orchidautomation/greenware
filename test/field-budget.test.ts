@@ -16,7 +16,7 @@ import { validateStage } from "../src/core/validate.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { rewriteOutputs, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { approveShown, rewriteOutputs, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => { t?.cleanup(); delete process.env.GW_CLAY_BIN; });
@@ -33,7 +33,7 @@ const dropOutputAudience = (dir: string) => writeFileSync(join(dir, "plan.md"), 
 /** Hand-written prereqs.json no longer declares the plan's output audience, so the plan drops it too (Gate A re-runs the Plan validator). */
 const write = (path: string, value: unknown) => {
   const body = path.endsWith("prereqs.json") && value && typeof value === "object" && !("triggers" in value)
-    ? { triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }], ...value }
+    ? { triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }], risks: [], ...value }
     : value;
   writeFileSync(path, JSON.stringify(body));
   if (path.endsWith("prereqs.json")) dropOutputAudience(dirname(path));
@@ -326,7 +326,7 @@ test("a person's approval accepts the new fields the gate lists, and records whi
   const list = gateAList(t.f, loadPlay(t.f, ref)).accepts;
   expect(list.map((x) => x.kind)).toEqual(["field_budget"]);
   expect(list[0]!.what).toContain(six[5]!.name);
-  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  approveShown(t.f, ref);
   const approval = loadApproval(t.f, ref, "A")!;
   expect(approval.acceptedByYes).toEqual(list);
   expect(approval.fieldBudgetWaiver?.newFields.some((x) => x.includes(six[5]!.name))).toBe(true);

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { sha256, writeAtomic } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
-import { openInSpec, optionWorks, plain, short } from "./open-decisions.ts";
+import { openInSpec, optionWorks, plain, setsCondition, short } from "./open-decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { asksToWait, isYes, oneLine, visible } from "./reasons.ts";
 import { blockedRequirements, type ClarifyAnswer, clarifyAnswers } from "./requirements.ts";
@@ -68,7 +68,7 @@ export interface DecisionOption {
   /** Its text could mean a no, a wait or a condition, though its action builds. A guess from words, so it stops nothing: the person who picks it is shown it once first. */
   doubted?: true;
   recommended?: true;
-  /** A plain "yes" picks it, because the plan says so. Without one, gw shows back what a yes would take: "Mail EU contacts?" can have "Leave them out" as its only option. */
+  /** A plain "yes" picks it, because the plan says so or because it repeats the question ("Skip personal emails?", "Skip them"). Without one, gw shows back what a yes would take: "Mail EU contacts?" can have "Leave them out" as its only option. */
   yes?: true;
   /** It is what the person answered in Clarify, as the plan says. */
   answered?: true;
@@ -172,8 +172,9 @@ export function gateDecisions(dir: string, kind: Deliverable, aside?: string): G
 /**
  * Whether the plan keeps the answer the person gave in Clarify, so there is nothing to ask again. Never for one that
  * settles a blocked requirement, which is blocked because that answer didn't do, or whose text could mean a no or a wait.
+ * Nor for an answer from before their words last sent the plan back: those may have changed it, so it is asked.
  */
-const isSettled = (d: GateDecision): boolean => Boolean(d.clarify && d.pick?.answered && d.follow && !d.pick.doubted && d.clarify.changed === null && !d.settles);
+const isSettled = (d: GateDecision): boolean => Boolean(d.clarify && d.pick?.answered && d.follow && !d.pick.doubted && d.clarify.changed === null && !d.clarify.sentBack && !d.settles);
 
 /** The decisions the plan says the person made in Clarify, for Gate A to show with their answer, so a wrong claim is seen. */
 export const settledInClarify = (dir: string, kind: Deliverable): GateDecision[] => planned(dir, kind).filter(isSettled);
@@ -185,7 +186,7 @@ export function clarifyBasis(dir: string, kind: Deliverable): string | null {
 }
 
 /** What the person answered in Clarify, word for word. */
-export const saidInClarify = ({ id, said, byDefault }: ClarifyAnswer): string => `${byDefault ? `you took the default for ${id} in Clarify` : `you answered ${id} in Clarify`}: "${oneLine(said).replace(/"/g, "'")}"`;
+export const saidInClarify = ({ id, said, byDefault, sentBack }: ClarifyAnswer): string => `${byDefault ? `you took the default for ${id} in Clarify` : `you answered ${id} in Clarify`}${sentBack ? ", before you last sent the plan back" : ""}: "${oneLine(said).replace(/"/g, "'")}"`;
 /** For a decision still asked: that answer, and what the plan changes. */
 export const earlierAnswer = (d: GateDecision): string | null => (d.clarify ? `Earlier ${saidInClarify(d.clarify)}.${d.clarify.changed ? ` What changed: ${d.clarify.changed}` : ""}` : null);
 
@@ -207,7 +208,7 @@ function planned(dir: string, kind: Deliverable): GateDecision[] {
     // One for after go-live leaves this version on the recommendation, so that one has to work, and its doubts count.
     const doubts = (o: { action: DecisionAction; what: string }) => (o.action === "later" ? follow && doubtful(options[at]!.what) : o.action === "approve" && doubtful(o.what));
     const clean = options.map((o, i): DecisionOption => ({ id: once(o.id) && isOptionId(o.id, o.action) ? o.id : null, key: bareId(o.id), action: o.action, what: plannerText(o.what), gives: o.action === "later" ? follow : o.action === "approve", ...(doubts(o) ? { doubted: true as const } : {}), ...(i === at ? { recommended: true as const } : {}) }));
-    const meant = yes !== undefined && once(yes) ? options.findIndex((o) => o.id === yes) : -1;
+    const meant = yes !== undefined ? (once(yes) ? options.findIndex((o) => o.id === yes) : -1) : at >= 0 && options.every((o, i) => (i === at ? saysYes(question, o.what) : !saysYes(question, o.what) && !/^\W*yes\b/i.test(o.what))) ? at : -1;
     if (meant >= 0) clean[meant]!.yes = true;
     const said = clarify && answers.get(clarify.question);
     if (said && once(clarify.answer)) clean.forEach((o, i) => options[i]!.id === clarify.answer && (o.answered = true));
@@ -216,9 +217,33 @@ function planned(dir: string, kind: Deliverable): GateDecision[] {
   });
 }
 
+/** What a yes-or-no question asks for, in its own words: "should we skip personal emails?" is `skip personal emails`. Null for one with more in it than that: another sentence, a list, a choice, a no. */
+function askedFor(question: string): string | null {
+  const text = /^([^.?!,;:()\u2013\u2014]+)\?$/.exec(plain(oneLine(question)).toLowerCase())?.[1]!.trim();
+  if (!text || /\b(?:or|not|recommend\w*|suggest\w*|why|how|who|whom|whose|what|which|when|where)\b|n['\u2019]?t\b/.test(text)) return null;
+  return text.replace(/^(?:(?:and|so|then) )?(?:should|shall|can|may|do) (?:we|i) /, "");
+}
+/** Verbs that mean the same with "them" after them. "Keep competitors out?" isn't "Keep them", so `keep`, `leave`, `take` and the like aren't here. */
+const WITH_THEM = /^(skip|exclude|include|drop|remove|add|email|mail|contact|enrich|suppress|block|use|watch|score|sync) (.+)$/;
+/** In what the verb is done to, a word that could turn it around or limit it: "Email customers only after they opt in?" and "Email fewer contacts?" aren't "Email them". A number and a word like "weekly" are limits too. */
+const LIMITS = /^(?:no|none|nobody|nothing|never|only|just|few|and|but|if|unless|while|once|twice|until|till|after|before|since|because|except|without|with|to|for|from|of|in|on|at|by|as|via|per|than|then|out|off|up|down|away|back|over|into|onto|under|again|instead|rather|too|also|even|still|yet|now|later|first|last|both|either|neither|always|often|sometimes|seldom|every|each|per|fewer|less|least|more|most|some|half|max|min|maximum|minimum|sooner|later|faster|slower|longer|shorter|bigger|larger|smaller|higher|lower|\p{L}+ly|.*\d.*)$/u;
+/** What makes a yes less than one: "Yes, but only the US", "Yes, unless they opted out". */
+const HEDGED = /\b(?:but|except|excluding|only|just|unless|if|once|when|while|after|before|until|till|provided|providing|assuming|depending|though|although|however|instead|rather|not|no|never|without)\b|n['\u2019]?t\b/i;
+/** A recommendation that says yes and sets no condition. */
+export const isPlainYes = (what: string): boolean => /^\W*yes(?:$|[\s,.:;!\u2013\u2014-])/i.test(what) && !HEDGED.test(what) && !setsCondition(what);
+/** Whether an option is a yes to its question for certain: it says yes, repeats what was asked, or repeats its verb with "them" ("Skip personal emails?", "Skip them"). In any doubt it isn't. */
+function saysYes(question: string, what: string): boolean {
+  const asked = askedFor(question);
+  const said = plain(oneLine(what)).toLowerCase().replace(/[.!]$/, "").trim();
+  if (!asked || SAYS_NO.test(said)) return false;
+  if (isPlainYes(said) || (said === asked && !HEDGED.test(said) && !setsCondition(said))) return true;
+  const [, verb, about] = WITH_THEM.exec(asked) ?? [];
+  const words = about?.split(" ") ?? [];
+  return words.length > 0 && words.length <= 5 && words.every((w) => /^[\p{L}\p{N}][\p{L}\p{N}'\u2019-]*$/u.test(w) && !LIMITS.test(w)) && new RegExp(`^${verb} (?:them|it|these|those)$`).test(said);
+}
 const doubtful = (what: string) => !optionWorks(plain(oneLine(what)));
 /** An option that opens with a no: a "yes" that picks it is shown back first, whatever the plan says. */
-const SAYS_NO = /^\W*(?:no|nope|none|not|never|nobody|nothing|do not|don\W?t)\b/i;
+export const SAYS_NO = /^\W*(?:no|nope|none|not|never|nobody|nothing|do not|don\W?t)\b/i;
 /** A plain yes goes through at once only for the option the plan both recommends and says a yes means. */
 export const yesIsPlain = (o: DecisionOption): boolean => Boolean(o.yes && o.recommended) && !SAYS_NO.test(o.what);
 

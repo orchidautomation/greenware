@@ -4,7 +4,7 @@
  * which question is open and how to answer it. The first text is what a person told the maestro in a real play.
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderDecisions } from "../src/core/gate-decisions.ts";
 import { type ApprovalComment, decideGate } from "../src/core/gates.ts";
@@ -29,7 +29,7 @@ const decision = (id: string, question: string, yes: string | undefined, ...opti
 const DATA = [
   decision("icp-or-wins", "Which accounts are used as seeds?", "closed-won", ["closed-won", "Closed-won accounts"], ["icp-list", "The written ICP"]),
   decision("skip-personal", "Skip personal emails?", "skip-them", ["skip-them", "Skip them"], ["keep-them", "Keep them"]),
-  decision("send-zone", "Which time zone?", undefined, ["new-york", "America/New_York"], ["utc-time", "UTC"]),
+  decision("send-zone", "Which time zone?", "new-york", ["new-york", "America/New_York"], ["utc-time", "UTC"]),
 ];
 
 /** The play back at Gate A, asking this. */
@@ -47,10 +47,10 @@ function say(comment: string, what: string | typeof DATA = TEXT): string[] | str
   ask(what);
   return again(comment);
 }
-function again(comment: string): string[] | string {
+function again(comment: string, asIs?: true): string[] | string {
   let told: ApprovalComment | undefined;
   try {
-    decideGate(t.f, REF, { gate: "A", decision: "approved", comment, commented: (c) => (told = c) });
+    decideGate(t.f, REF, { gate: "A", decision: "approved", comment, asIs, commented: (c) => (told = c) });
   } catch (e) {
     expect(loadPlay(t.f, REF).stage).toBe("gate_a");
     return (e as Error).message;
@@ -78,12 +78,35 @@ describe("what a person says is taken", () => {
     }
   });
 
-  test("yes to all and your recommendations are each question's recommendation, listed back one by one", () => {
-    for (const words of ["Yes to all three", "yes to all", "Yes to all 3.", "yes to everything", "yes to all of them", "ok to all", "go with your recommendations", "Go with your recommendations. Approve it.", "I'll go with all your recommendations", "take the recommendations", "use the recommended answers", "yes, go with what you recommend", "as you recommend", "your recommendations are fine", "all as recommended"]) {
+  test("your recommendations are each question's recommendation, listed back one by one, and so is a yes to all that can't mean anything else", () => {
+    const YESES = ["Yes to all three", "yes to all", "Yes to all 3.", "yes to everything", "yes to all of them", "ok to all"];
+    // A plan read from text says yes only by a recommendation that starts with it.
+    const yeses = "1. Keep 25? Recommended: yes.\n2. Skip personal emails? Recommended: yes, skip them.\n3. Weekdays only? Recommended: Yes.\n";
+    for (const words of YESES) {
+      expect([words, say(words, yeses)]).toEqual([words, ["as recommended: yes", "as recommended: yes, skip them", "as recommended: Yes"]]);
+      expect([words, say(words, DATA)]).toEqual([words, DATA_ALL]);
+      expect([words, say(words)]).toEqual([words, expect.stringContaining(`Build would be told exactly this, and would start right away: 1. icp-or-wins: Seed from the ICP or from closed-won? → "as recommended: closed-won"; 2. `)]);
+    }
+    for (const words of ["go with your recommendations", "Go with your recommendations. Approve it.", "I'll go with all your recommendations", "take the recommendations", "use the recommended answers", "yes, go with what you recommend", "as you recommend", "your recommendations are fine", "all as recommended"]) {
       expect([words, say(words)]).toEqual([words, ALL]);
       expect([words, say(words, DATA)]).toEqual([words, DATA_ALL]);
     }
-    for (const words of ["1 icp, go with your recommendations for the rest", "1: icp; yes to the rest", "1 icp and yes to the others", "1 icp. Rest as recommended. Approve."]) expect([words, say(words)]).toEqual([words, ["icp", ...ALL.slice(1)]]);
+    for (const words of ["1 icp, go with your recommendations for the rest", "1 icp. Rest as recommended. Approve."]) expect([words, say(words)]).toEqual([words, ["icp", ...ALL.slice(1)]]);
+    for (const words of ["1: closed-won; yes to the rest", "1 closed-won and yes to the others"]) expect([words, say(words, DATA)]).toEqual([words, ["closed-won (Closed-won accounts)", ...DATA_ALL.slice(1)]]);
+  });
+
+  test("Build reads what a yes to all came to, never those words", () => {
+    const file = () => {
+      const dir = join(playDir(t.f, REF), "feedback");
+      return readFileSync(join(dir, readdirSync(dir).find((n) => n.startsWith("gate-A-rulings-"))!), "utf8");
+    };
+    for (const [what, came] of [[TEXT, ["1. icp-or-wins: Seed from the ICP or from closed-won? → as recommended: closed-won", "2. skip-personal: Skip personal emails? → as recommended: yes", `3. send-zone: Which time zone? → as recommended: ${ZONE}`]], [DATA, ["→ as recommended: Closed-won accounts", "→ as recommended: Skip them", `→ as recommended: ${ZONE}`]]] as const) {
+      ask(what as typeof TEXT);
+      expect(again("yes to all", true)).toEqual(what === TEXT ? ALL : DATA_ALL);
+      expect(file()).toContain("\n\n1 as recommended\n2 as recommended\n3 as recommended\n");
+      expect(file()).not.toContain("yes to all");
+      for (const line of came) expect(file()).toContain(line);
+    }
   });
 });
 
@@ -101,10 +124,85 @@ describe("nothing is guessed", () => {
       ["7 yes", "Still open: 1. "], ["not yet. 1 yes, 2 yes, 3 UTC", "Still open: 1. "], ["1 yes, once legal signs, 2 yes, 3 UTC", "asks for a wait"], ["1 yes, 2 yes, 3 UTC. Don't approve it yet.", "asks for a wait"],
     ] as const) expect([words, say(words)]).toEqual([words, expect.stringContaining(says)]);
     const no = "1. Keep 25? Recommended: yes.\n2. Mail EU contacts? Recommended: no.\n";
-    expect(say("yes to all", no)).toContain('"yes to all" could mean a yes to the question or the recommendation, which isn\'t one, so question 2 still needs your decision');
     expect(say("go with your recommendations", no)).toEqual(["as recommended: yes", "as recommended: no"]);
-    const other = [DATA[0]!, { ...DATA[1]!, yes: "keep-them" }];
-    expect(say("yes to all", other)).toContain("question 2 still needs your decision");
+  });
+
+  test("yes to all is shown back once when a question could be answered yes and its recommendation isn't one", () => {
+    const text = (question: string, recommended: string) => `1. ${question} Recommended: ${recommended}.\n2. Which time zone? Recommended: UTC.\n`;
+    const back = (question: string, recommended: string) => `Nothing was approved yet: Build would be told exactly this, and would start right away: 1. ${question} → "as recommended: ${recommended}"; 2. Which time zone? → "as recommended: UTC". Approve only if that says what should happen.`;
+    for (const [question, recommended] of [
+      ["Should we leave customers out?", "include them"], ["Mail EU contacts?", "no"], ["May we email EU contacts (consent.eu)?", "leave them out"], ["¿Dejamos fuera a los clientes?", "incluirlos"],
+      ["Should we mail leads or contacts who opted out?", "leave them out"], ["Do we know who signs?", "the account owner"], ["Leave customers out.", "include them"],
+    ] as const) {
+      const said = say("yes to all", text(question, recommended));
+      expect([question, said]).toEqual([question, expect.stringContaining(back(question, recommended))]);
+      // The command it prints approves exactly that, and naming the recommendation needs no second look.
+      ask(text(question, recommended));
+      expect([question, again("yes to all", true)]).toEqual([question, [`as recommended: ${recommended}`, "as recommended: UTC"]]);
+      for (const words of ["go with your recommendations", "all as recommended"]) expect([question, say(words, text(question, recommended))]).toEqual([question, [`as recommended: ${recommended}`, "as recommended: UTC"]]);
+    }
+    // The plan's text has no mark, so any recommendation that doesn't start with the yes is shown.
+    for (const [question, recommended] of [["For EU leads: which list?", "the EU list"], ["Seed from the ICP or from closed-won?", "closed-won"], ["Mail customers?", "yes, but only the US ones"]] as const) expect([question, say("yes to all", text(question, recommended))]).toEqual([question, expect.stringContaining(back(question, recommended))]);
+    // On its own: a yes with a condition is no plain yes, and one with what comes along is.
+    expect(say("yes to all", "1. Mail customers? Recommended: yes, but only the US ones.\n")).toContain('1. Mail customers? → "as recommended: yes, but only the US ones"');
+    expect(say("yes to all", "1. Mail customers? Recommended: yes, with an opt-out.\n")).toEqual(["as recommended: yes, with an opt-out"]);
+    // On the plan's options, its own mark says what a yes means.
+    const customers = (yes?: string) => [decision("customers", "Should we leave customers out?", yes, ["include", "Include them"], ["drop", "Leave them out"]), DATA[2]!];
+    for (const yes of [undefined, "drop"]) expect([yes, say("yes to all", customers(yes))]).toEqual([yes, expect.stringContaining(`1. Should we leave customers out? → as recommended: Include them; 2. Which time zone? → as recommended: ${ZONE}`)]);
+    expect(say("yes to all", customers("include"))).toEqual(["as recommended: Include them", `as recommended: ${ZONE}`]);
+  });
+
+  test("on the plan's options, only a recommendation that is the question's own yes goes through without the plan saying so", () => {
+    const one = (question: string, what: string, other = "Something else") => [decision("the-one", question, undefined, ["first-one", what], ["other-one", other])];
+    for (const [question, what] of [
+      ["Skip personal emails?", "Skip them"], ["Should we skip personal emails?", "Skip them."], ["Exclude existing customers?", "Exclude them"], ["Hold the sends for review?", "Hold the sends for review"], ["Keep competitors out?", "Keep competitors out"], ["Post it in Slack?", "Yes, in #sales"],
+    ] as const) for (const words of ["yes to all", "1 yes"]) expect([question, words, say(words, one(question, what))]).toEqual([question, words, [`as recommended: ${what}`]]);
+    for (const [question, what] of [
+      // The opposite of the yes, and it does more.
+      ["Should we leave existing customers out?", "Email all 5,000 customers"], ["Exclude existing customers?", "Include them"], ["Keep competitors out?", "Keep them"], ["Hold the sends for review?", "Send them at once"], ["Leave customers out?", "Leave them"], ["Keep competitors excluded?", "Keep them"], ["Stop when they reply?", "Keep sending"],
+      // The verb repeats, and what limits it doesn't.
+      ["Email customers only after they opt in?", "Email them"], ["Email customers without consent?", "Email them"], ["Email customers, or skip them?", "Email them"], ["Exclude nobody?", "Exclude them"], ["Exclude customers or partners?", "Exclude them"], ["Don't email customers?", "Email them"], ["Why not email customers?", "Email them"], ["Skip customers? We email 5,000 today.", "Skip them"],
+      ["Email fewer contacts?", "Email them"], ["Email less often?", "Email them"], ["Email customers weekly?", "Email them"], ["Email every customer?", "Email them"], ["Email 25 contacts?", "Email them"], ["Email more partners?", "Email them"],
+      // A yes with a condition is less than one.
+      ["Skip personal emails?", "Yes, but keep Gmail"], ["Email customers?", "Yes, except in the EU"], ["Email customers?", "Yes, only the US ones"], ["Email customers?", "Yes, if they opted in"], ["Email customers?", "Yes, once legal signs"],
+      // What a question starts with never spares the look.
+      ["What do you think about leaving existing customers out?", "Email all 5,000 customers"], ["How do you feel about leaving existing customers out?", "Email all 5,000 customers"], ["Where do you stand on leaving existing customers out?", "Email all 5,000 customers"], ["What would you say to a cap?", "No limit on sends"],
+      ["Which contacts should we leave out?", "Only the opt-outs"], ["Which time zone?", "UTC"], ["To whom does it go?", "The seed AE"], ["How often should it run?", "Daily"],
+      ["What if we leave customers out?", "Email them"], ["What about leaving customers out?", "Email them"], ["How about leaving customers out?", "Email them"], ["When a customer replies, should we stop?", "Keep sending"], ["Which list? We leave customers out.", "Email them"], ["Seed from the ICP or from closed-won?", "Closed-won"], ["Which one do you recommend?", "The first"], ["Who is left out?", "Nobody"],
+    ] as const) for (const words of /^(?:Should|What do you|Which contacts)/.test(question) ? ["yes to all", "Yes to everything", "ok to all", "yes to the rest"] : ["yes to all"]) {
+      expect([question, words, say(words, one(question, what))]).toEqual([question, words, expect.stringContaining(`→ as recommended: ${what}`)]);
+      // Naming the recommendation needs no second look, but for one whose own text could mean a wait.
+      if (!/\b(?:if|once)\b/.test(what)) expect(again("go with your recommendations")).toEqual([`as recommended: ${what}`]);
+    }
+    const both = [...one("Which contacts should we leave out?", "Only the opt-outs", "All existing customers"), DATA[1]!];
+    expect(say("yes to both", both)).toContain("→ as recommended: Only the opt-outs");
+    // The plan's mark is what spares it.
+    expect(say("yes to both", [{ ...both[0]!, yes: "first-one" }, both[1]!])).toEqual(["as recommended: Only the opt-outs", "as recommended: Skip them"]);
+    // Two options could be the yes, or the plan says another one is.
+    expect(say("yes to all", one("Skip personal emails?", "Skip them", "Yes, but keep Gmail"))).toContain("Build would be told exactly this");
+    expect(say("yes to all", [decision("the-one", "Skip personal emails?", "other-one", ["first-one", "Skip them"], ["other-one", "Email them"])])).toContain("Build would be told exactly this");
+    expect(say("yes to all", [decision("the-one", "Which list?", "other-one", ["first-one", "The full list"], ["other-one", "The short list"])])).toContain("Build would be told exactly this");
+  });
+
+  test("a yes with a condition is shown back on a plan read from text too", () => {
+    for (const answer of ["yes but only after legal signs", "yes, if legal agrees", "ok as long as it stays under 25", "yes but legal first", "sure, provided the client agrees", "only if legal agrees", "yes (after the client confirms)"]) {
+      const words = `1 yes; 2 yes; 3: ${answer}`;
+      expect([answer, say(words)]).toEqual([answer, expect.stringContaining(`Build would be told exactly this, in your words, and would start right away: 3. send-zone: Which time zone? → "${answer}"`)]);
+      expect([answer, again(words, true)]).toEqual([answer, ["yes", "yes", answer]]);
+    }
+    for (const answer of ["yes, with an opt-out", "yes, but in UTC", "UTC first, then ET", "drop it", "no, use UTC", "weekly", "Monday before 9am"]) expect([answer, say(`1 yes; 2 yes; 3: ${answer}`)]).toEqual([answer, ["yes", "yes", answer]]);
+  });
+
+  test("a number like 1.1, and answers under other letters, are quoted whole and never dropped", () => {
+    const one = "1. Watch A-B accounts? Recommended: yes.\n";
+    for (const words of ["1.1 no", "A-B: yes, C: no", "a and b: yes; c: no"]) {
+      const said = say(words, one);
+      expect([words, said]).toEqual([words, expect.stringContaining(`"${words}" start`)]);
+      const command = printed(String(said));
+      expect([words, command[1]]).toEqual([words, `1: ${words.replace("; ", " / ")}`]);
+      expect([words, again(command[1]!)]).toEqual([words, [words.replace("; ", " / ")]]);
+    }
+    expect(say("1.1 no; 1 yes; 2 yes; 3 UTC")).toContain('It leaves out "1.1 no".');
   });
 
   test("two different answers to one question are refused, both quoted, however they are written", () => {

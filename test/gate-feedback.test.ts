@@ -13,7 +13,7 @@ import { injectFault } from "../src/clay/twin-faults.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { fakeClayBin, rewriteOutputs, tempFactory, type TempFactory, callRecord } from "./helpers.ts";
+import { callRecord, decideShown, fakeClayBin, rewriteOutputs, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -42,12 +42,12 @@ test("Gate A shows the holdout it has no data for; a reason given there and one 
   t.f.config.maxUnverifiedShare = 0.2;
   const b = await advance(t.f, ref, { runner: scripted });
   expect(b.statusMessage).toContain("--accept-unverified");
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", comment: "fine", ackNoStandards: true })).toThrow("1/4");
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: " ", ackNoStandards: true })).toThrow("--accept-unverified");
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", comment: "fine", ackNoStandards: true })).toThrow("1/4");
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: " ", ackNoStandards: true })).toThrow("--accept-unverified");
   const report = join(dir, "verification.json");
   const raw = readFileSync(report, "utf8");
   writeFileSync(report, raw.replace('"unverified"', '"passed"'));
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow("report");
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow("report");
   writeFileSync(report, raw);
   await popup("approve", "");
   expect(loadApproval(t.f, ref, "B")).toBeNull();

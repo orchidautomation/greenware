@@ -16,7 +16,7 @@ import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay, setS
 import { acceptAllDefaults, answerQuestion, loadQuestions, openQuestions } from "../src/core/questions.ts";
 import { currentAnswers, forgetPrecedent, recordPrecedent, standingKey } from "../src/core/requirements.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -160,7 +160,7 @@ test("GREE-12 #9: precedent isn't recorded at Gate A; Gate B records verified ro
   play = await advance(t.f, ref, { runner });
   expect({ stage: play.stage, status: play.status }).toEqual({ stage: "gate_b", status: "gate" });
   expect(currentAnswers(t.f, "acme")).toEqual([]);
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   const keys = currentAnswers(t.f, "acme").map((a) => a.key);
   expect(keys).toContain(standingKey(question(ref, "Q1").question));
   expect(keys).toContain("crm.customer.flag");

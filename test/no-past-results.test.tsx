@@ -9,14 +9,14 @@ import { testRender } from "@opentui/solid";
 import { approvalSteps } from "../src/core/approval-steps.ts";
 import { advance } from "../src/core/engine.ts";
 import { renderDecisions } from "../src/core/gate-decisions.ts";
-import { approvalWords, decideGate, type GateDecision, loadApproval } from "../src/core/gates.ts";
+import { approvalWords, decideGate, type GateDecision, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { isNoReason, saysWithout } from "../src/core/no-data.ts";
 import { loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { gateBReport, gateBLines } from "../src/core/review.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
-import { factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { approveShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(90_000);
 const P: PlayRef = { client: "acme", id: "p-01" };
@@ -130,11 +130,40 @@ test("no waiver: a question, a wait, a no, a condition or something else, each r
 test("a plain yes is still no word about the data, and nothing typed is none either", async () => {
   for (const comment of ["ok", undefined]) {
     t = await factoryAtGateA(false);
-    const approval = approve({ comment });
+    // Not shown that the data is missing, a yes covers nothing.
+    expect(refusal({ comment })).toContain("no gold data: A2");
+    const approval = approveShown(t.f, P, { comment });
     expect(approval.waiveGold).toBeUndefined();
     expect(approval.acceptedByYes?.[0]?.kind).toBe("gold");
     t.cleanup();
   }
+});
+
+test("their word about the data is a yes to nothing else: a risk they weren't shown comes first, and the command keeps what they said", async () => {
+  t = await factoryAtGateA(false);
+  const file = join(playDir(t.f, P), "prereqs.json");
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), risks: [{ effect: "nothing_found", what: "No won deal is newer than 45 days", youCan: "Ask for a longer window" }] }));
+  const e = refusal({ comment: "We have no past results" });
+  expect(e).toContain("so nothing was approved");
+  expect(e).toContain("No won deal is newer than 45 days");
+  expect(e).not.toContain("no gold data");
+  const hash = reviewGate(t.f, P, "A").hash;
+  expect(e).toContain(`--waive-gold "We have no past results" --expect ${hash}`);
+  expect(existsSync(join(playDir(t.f, P), "approvals", "gate-a.json"))).toBe(false);
+  expect(approve({ waiveGold: "We have no past results", expectedArtifactHash: hash })).toMatchObject({ waiveGold: "We have no past results" });
+});
+
+test("the question back prints what a yes covers, because its commands carry the hash", async () => {
+  t = await factoryAtGateA(false);
+  withDecision();
+  const e = refusal({ comment: "Go ahead without it" });
+  expect(e).toContain(`--expect ${reviewGate(t.f, P, "A").hash}`);
+  expect(e).toContain("A yes here also covers this:");
+  expect(e).toContain("no gold data: A2");
+  // Beside the hash of a list they read, it isn't said again.
+  expect(refusal({ comment: "Go ahead without it", expectedArtifactHash: reviewGate(t.f, P, "A").hash })).not.toContain("also covers this");
+  // On a list that has changed since, their words are not read at all.
+  expect(refusal({ comment: "We have no past results", expectedArtifactHash: "0".repeat(64) })).toContain("Gate A changed since you reviewed it");
 });
 
 test("the same words where the client has past results are no waiver", async () => {
