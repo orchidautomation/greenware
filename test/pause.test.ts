@@ -657,6 +657,6 @@ test("gw resume starts nothing without a person's yes at a terminal", async () =
   expect(await run({ yes: false, tty: false })).toMatchObject({ code: 1, out: expect.stringContaining("a person says yes to this at a terminal") });
   for (const answer of ["", "n", null]) expect((await run({ yes: false, tty: true, answer })).code).toBe(1);
   expect(status(trigger)).toBe("paused");
-  expect(await run({ yes: false, tty: true, answer: "y" })).toMatchObject({ code: 0, out: expect.stringContaining("✓ Resumed acme/lookalikes.") });
+  expect(await run({ yes: false, tty: true, answer: "y" })).toMatchObject({ code: 0, out: expect.stringContaining("✓ Resumed acme/lookalikes, so it is sending again.") });
   expect(status(trigger)).toBe("live");
 });

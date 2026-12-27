@@ -17,7 +17,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 /** Whole plays on the twin: nothing private is staged, nothing gw decides changes because something was hidden (ORCHID-765). */
 setDefaultTimeout(120_000);
@@ -66,7 +66,7 @@ async function toGateB(edits: (wf: string, ctx: StageContext) => void): Promise<
   expect([play.stage, play.statusMessage]).toEqual(["gate_b", play.statusMessage]);
   return snapshotOf(t.f, ref)!;
 }
-const approveB = () => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
+const approveB = () => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
 const write = (path: string, text: string) => (mkdirSync(dirname(join(t.f.root, path)), { recursive: true }), writeFileSync(join(t.f.root, path), text));
 
 describe("what is hidden is still compared, on the values Clay has", () => {

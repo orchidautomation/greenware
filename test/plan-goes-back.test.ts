@@ -19,7 +19,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { StageContext } from "../src/runner/types.ts";
 import { detailLines } from "../src/tui/model.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 const play = { client: "acme", id: "old-plan" };
@@ -60,16 +60,14 @@ describe("a plan that doesn't say how its writes are switched on", () => {
     expect(loadApproval(t.f, play, "A")).toMatchObject({ decision: "rejected", by: "greenware" });
     expect(readFileSync(join(playDir(t.f, play), "questions.json"), "utf8")).toBe(answers);
     expect(now().statusMessage).toStartWith("The approved plan didn't say how the workflow is switched on after Gate B. Plan wrote it again; your earlier answers are kept.");
-    expect(gateA().slice(0, 2)).toEqual([
-      "The approved plan didn't say how the workflow is switched on after Gate B. Plan wrote it again; your earlier answers are kept.",
-      `Kept from your earlier approval: no gold data (your reason: ${REASON})`,
-    ]);
+    expect(gateA()[0]).toBe("The approved plan didn't say how the workflow is switched on after Gate B. Plan wrote it again; your earlier answers are kept.");
+    expect(gateA()).toContain(`Kept from your earlier approval: no gold data (your reason: ${REASON})`);
     // The gate asks for nothing but the approval, and nothing runs before it.
     expect(nextStep(t.f, now()).command).toBe("gw approve acme/old-plan --gate A");
     await advance(t.f, play, { runner: new ScriptedRunner("lookalikes") });
     expect(now()).toMatchObject({ stage: "gate_a", status: "gate" });
 
-    decideGate(t.f, play, { gate: "A", decision: "approved" });
+    approveShown(t.f, play);
     expect(loadApproval(t.f, play, "A")).toMatchObject({ decision: "approved", waiveGold: REASON });
     expect(gateA().join("\n")).not.toContain("Plan wrote it again");
     await advance(t.f, play, { runner: new ScriptedRunner("lookalikes") });
@@ -80,7 +78,7 @@ describe("a plan that doesn't say how its writes are switched on", () => {
     const old = await approved();
     await advance(t.f, play, { runner: old });
     expect(now()).toMatchObject({ stage: "gate_a", replanned: { unseen: true } });
-    decideGate(t.f, play, { gate: "A", decision: "approved" });
+    approveShown(t.f, play);
     await advance(t.f, play, { runner: old });
     const stopped = now();
     expect(stopped).toMatchObject({ stage: "build", status: "manual" });
@@ -110,7 +108,7 @@ describe("a plan that doesn't say how its writes are switched on", () => {
     const gold = { kind: "gold" as const, what: expect.stringContaining("gold/other.csv") as string };
     expect(nextStep(t.f, now()).reason).toContain("gold/other.csv");
     expect(gateAList(t.f, now()).accepts).toContainEqual(gold);
-    decideGate(t.f, play, { gate: "A", decision: "approved" });
+    approveShown(t.f, play);
     const approval = loadApproval(t.f, play, "A")!;
     expect(approval.acceptedByYes).toContainEqual(gold);
     expect(approval.waiveGold).toBeUndefined();
@@ -136,11 +134,12 @@ describe("a plan that doesn't say how its writes are switched on", () => {
     const contract = JSON.parse(readFileSync(p, "utf8")) as { assertions: { kind: string; statement: string }[] };
     contract.assertions.find((a) => a.kind === "holdout")!.statement = "No existing customer or do-not-contact company is ever messaged";
     writeFileSync(p, JSON.stringify(contract));
-    // The gap is shown as new, so a yes accepts it as shown; the reason they gave for the other check is never recorded for it.
+    // The gap is shown as new, so only a yes to the list that names it accepts it; the reason they gave for the other check is never recorded for it.
     expect(keptWaiver(t.f, now())).toBeUndefined();
     const gold = { kind: "gold" as const, what: expect.any(String) as string };
-    expect(gateAList(t.f, now()).accepts).toContainEqual(gold);
-    decideGate(t.f, play, { gate: "A", decision: "approved" });
+    expect(gateAList(t.f, now()).accepts).toEqual([gold]);
+    expect(() => decideGate(t.f, play, { gate: "A", decision: "approved" })).toThrow("no gold data");
+    approveShown(t.f, play);
     const approval = loadApproval(t.f, play, "A")!;
     expect(approval.acceptedByYes).toContainEqual(gold);
     expect(approval.waiveGold).toBeUndefined();
@@ -153,7 +152,7 @@ describe("a plan that doesn't say how its writes are switched on", () => {
       expect([keptWaiver(t.f, now()), keptTables(t.f, now())]).toEqual([undefined, []]);
       const { command, reason } = nextStep(t.f, now());
       expect(command).toContain("--allow-table");
-      expect(reason).toContain("gold/");
+      expect(reason).toContain("no gold data");
       expect(gateAList(t.f, now()).accepts).toContainEqual({ kind: "gold", what: expect.any(String) as string });
       expect(gateA().join("\n")).not.toContain("Kept from your earlier approval");
       expect(() => decideGate(t.f, play, { gate: "A", decision: "approved" })).toThrow("--allow-table source:t_accounts");

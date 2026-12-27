@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import type { Factory } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
+import { decideShown } from "./helpers.ts";
 import { liveSiblingsAtGateB } from "../src/core/live-workflows.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import type { Machine } from "../src/core/notice-channels.ts";
@@ -30,7 +31,7 @@ export async function publishedPlay(f: Factory, id = "lookalikes"): Promise<{ re
   await advance(f, ref, { runner: scripted });
   // A second published play of the same job would stay live next to the first: keep both, as a person can.
   const ackLive = liveSiblingsAtGateB(f, ref).map((s) => s.id);
-  decideGate(f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, ...(ackLive.length ? { ackLive } : {}) });
+  decideShown(f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, ...(ackLive.length ? { ackLive } : {}) });
   const play = await advance(f, ref, { runner: scripted });
   if (play.status !== "done") throw new Error(`expected the play to publish, got ${play.stage}/${play.status}: ${play.statusMessage}`);
   const pub = JSON.parse(readFileSync(join(playDir(f, ref), "published.json"), "utf8")) as { workflowId: string; publishedSnapshotId: string; publishedAt: string };

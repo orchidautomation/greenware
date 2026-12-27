@@ -113,10 +113,10 @@ export function loadCutCounts(dir: string): CutCount[] {
 }
 
 /**
- * Whether the plan itself expects this cut to hold nobody today ("0", "0 → grows"). Only a plain zero counts: a range
- * from 0, or words, leave it to the person.
+ * Whether the plan itself expects this cut to hold nobody. Only a plain zero counts, with at most "records" or "rows"
+ * and "today" or "now" after it. Anything more ("0 → grows", a range from 0) says something else too, and is the person's to rule on.
  */
-export const expectsNone = (c: Pick<CutCount, "expected">): boolean => /^\s*0(?:\s*(?:(?:→|->|\().*|records?|rows?|today|now))?\s*$/i.test(c.expected);
+export const expectsNone = (c: Pick<CutCount, "expected">): boolean => /^\s*0(?:\s+(?:records|rows))?(?:\s+(?:today|now))?\s*$/i.test(c.expected);
 
 /** Source and suppression cuts that match no records. */
 export function emptyCuts(cuts: CutCount[]): CutCount[] {

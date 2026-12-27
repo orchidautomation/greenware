@@ -85,11 +85,12 @@ test("a play from Clarify to done through the deciding commands, each one styled
   refusal(gw("retry", "acme/la-01"), "gw: acme/la-01 is gate; only blocked, manual or stopped plays can be retried.", "gw approve acme/la-01 --gate B --ack-no-standards");
   refusal(gw("reopen", "acme/la-01", "--gate", "A", "--comment", "use the APAC list"), 'gw: acme/la-01 is at Gate B; reopen is for blocked, manual or stopped plays. To change it: gw reject acme/la-01 --gate B --to plan --comment "use the APAC list"', "gw approve acme/la-01 --gate B --ack-no-standards");
 
+  gw("show", "acme/la-01");
   const b = gw("approve", "acme/la-01", "--gate", "B", "--ack-no-standards");
   expect(b.code).toBe(0);
   expect(b.lines[0]).toBe("✓ Approved Gate B for acme/la-01");
   // Without a hash the answer says which review that covered, after what was recorded.
-  expect(b.lines.slice(1).join(" ")).toStartWith("This approval covers the steps as Clay showed them when the play reached Gate B, at ");
+  expect(b.lines.slice(1).join(" ")).toStartWith("This approval covers the Gate B review shown at ");
   expect(b.lines.some((l) => l.startsWith("acme/la-01 is done"))).toBe(true);
   expect(b.lines.at(-1)).toStartWith("next: gw ");
   for (const l of b.lines) expect(visibleLength(l)).toBeLessThanOrEqual(80);

@@ -18,7 +18,7 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { showJson } from "../src/cli/views.ts";
 import { nowLines } from "../src/tui/now.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(60_000);
@@ -57,7 +57,7 @@ async function atGateB(external: object[], id = "p"): Promise<PlayRef> {
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
   return ref;
 }
-const approveB = (ref: PlayRef, ackTodos?: string[]) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true, ackTodos });
+const approveB = (ref: PlayRef, ackTodos?: string[]) => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true, ackTodos });
 const shown = (ref: PlayRef) => gateReviewLines(t.f, loadPlay(t.f, ref), "B").map((l) => l.text);
 const file = (ref: PlayRef, name: string) => readFileSync(join(playDir(t.f, ref), name), "utf8");
 

@@ -14,7 +14,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadStandards, setStandard, standardsIn } from "../src/core/standards.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { VERSION } from "../src/version.ts";
-import { tempFactory, type TempFactory } from "./helpers.ts";
+import { decideShown, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -173,7 +173,7 @@ test("at Gate B, standards that changed since Gate A say replan needed everywher
   expect(playItems(t.f, play)[0]!).toMatchObject({ title: "Gate B: replan needed", next: r.command });
   expect(nextStep(t.f, play)).toMatchObject({ action: "reject_gate", command: r.command });
   // Refused as that whatever else the yes lacks, and nothing is recorded.
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow(`Gate B: ${r.checks[0]}. Have it planned again: ${r.command}`);
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved" })).toThrow(`Gate B: ${r.checks[0]}. Have it planned again: ${r.command}`);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
   // The printed command is taken, and Plan writes it under the new standards.
   decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "plan", comment: "plan it again under the changed icp.company.default" });
