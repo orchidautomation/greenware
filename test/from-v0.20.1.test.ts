@@ -15,7 +15,7 @@ import { FIX_DOES, printDoctor } from "../src/cli/doctor.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { inFlightReplans, planNeverLive } from "../src/core/gate-replan.ts";
-import { decideGate, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { loadApproval, reopenGate } from "../src/core/gates.ts";
 import { nextStep, waysNamed } from "../src/core/next.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -24,7 +24,7 @@ import { publishStop, recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { StageContext } from "../src/runner/types.ts";
 import { loadBoard } from "../src/tui/model.ts";
-import { approveShown, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, approveShown, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 const ref: PlayRef = { client: "acme", id: "old" };

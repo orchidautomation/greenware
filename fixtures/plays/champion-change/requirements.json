@@ -15,9 +15,9 @@
       "decisions": ["D1"],
       "need": "Which accounts are current customers",
       "status": "blocked",
-      "answer": "Active Customer (audf_customer) is true on 0 and false on 0 of 3 companies, so the default cut (Active Customer true) watches nobody.",
+      "answer": "Active Customer (audf_customer) is true on 0 of 3 companies, and no or not filled in on all 3, so the default cut (Active Customer true) watches nobody.",
       "source": "workspace",
-      "evidence": "gw clay audiences records search-count: audf_customer = true -> 0; = false -> 0; count from companies -> 3; records get 101-103 show no value",
+      "evidence": "gw clay audiences records search-count: audf_customer = true -> 0; = false -> 3; count from companies -> 3; records get 101-103 show no value",
       "recommendation": "Have the CRM owner populate and sync Active Customer before go-live. Until then treat the 2 accounts with a won deal (record ids 101 Northwind, 102 Globex) as the customers.",
       "questions": [],
       "conflict": ""
