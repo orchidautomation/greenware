@@ -164,9 +164,12 @@ Run and watch
       the full-screen board of every play: pick one to see what it needs now
       (plays × stages, inbox, gates, graph, contract, log, cost); --client: one
       client's board (its plays, what needs you, its workflows, onboarding)
-  gw export <client>/<play> [--status completed] [--table t_ID]
+  gw export <client>/<play> [--status completed] [--test-runs] [--table t_ID]
       the play's results as deliverables/results.csv
-      (its [GREENWARE] result node, from Clay's run export)
+      (a row per live run, a column per field its [GREENWARE] result node
+      returned)
+      --test-runs: every run, tests marked in a column greenware_test_run,
+        as deliverables/results-with-tests.csv
   gw brief <client>/<play> --for decision-maker|crm-admin|reps [--flow]
         [--refresh] [--json]
       one reader's brief of the play, opening with its data flow
@@ -1740,8 +1743,19 @@ async function main(argv: string[], io: Io): Promise<number> {
     }
     case "export": {
       const { exportResults } = await import("../core/results.ts");
-      const r = exportResults(f, refArg(need(p.positional[0], "play"), f), { status: p.str("status"), table: p.str("table") });
+      const r = exportResults(f, refArg(need(p.positional[0], "play"), f), { status: p.str("status"), table: p.str("table"), testRuns: p.bool("test-runs") });
+      const s = (n: number) => (n === 1 ? "" : "s");
       console.log(`✓ Results of ${r.workflowId} (node ${r.nodeId}) → ${r.path}`);
+      console.log(`  ${r.rows} row${s(r.rows)}: ${r.columns.join(", ")}`);
+      if (p.bool("test-runs")) console.log(yellow(`  ⚠ ${r.tests} test run${s(r.tests)}${r.unknown ? ` and ${r.unknown} that may be tests` : ""} in it too: greenware_test_run says which. Don't hand it to a client`));
+      else if (r.tests) console.log(`  ${r.tests} test run${s(r.tests)} left out (--test-runs writes them too, marked, to results-with-tests.csv)`);
+      if (p.str("table")) console.log(yellow("  ⚠ This file is for importing into Clay, not for opening: a value from a stranger can run as a formula in a spreadsheet"));
+      if (r.others.length) console.log(yellow(`  ⚠ The file is partial: it has only ${p.str("status") ?? "completed"} runs. Not in it: ${r.others.join(", ")}`));
+      if (r.withoutResult) console.log(`  ${r.withoutResult} run${s(r.withoutResult)} ended before the result step, so ${r.withoutResult === 1 ? "it has" : "they have"} no row`);
+      if (r.escaped) console.log(`  ${r.escaped} cell${s(r.escaped)} that a spreadsheet could read as a formula start${r.escaped === 1 ? "s" : ""} with an apostrophe (')`);
+      if (r.kept) console.log(`  The older file wasn't as Greenware last wrote it, so it's kept: ${r.kept}`);
+      if (r.unnoted) console.log(yellow(`  ⚠ Greenware couldn't note what it wrote in .greenware/exports (${r.unnoted}), so the next export will keep this file under its own date too`));
+      if (r.missing.length) console.log(yellow(`  ⚠ deliverables/README.md names ${r.missing.join(", ")}, which no result has`));
       return 0;
     }
     case "questions": {

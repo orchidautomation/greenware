@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Factory, loadClient } from "../../core/factory.ts";
 import { type Deal, enterWorld, type TwinWorld } from "../twin-records.ts";
+import { readSavedRecords, withSaved } from "../twin-saved-records.ts";
 import { AUDIENCES, DEAL_FIELDS, FIELDS } from "./audiences.ts";
 import { COMPANY_OWNERS, companyOwnersWorld, OWNER_FIELD, SOURCE_FILTER, usersRead } from "./company-owners.ts";
 import { crmOf } from "./crm.ts";
@@ -80,7 +81,8 @@ export const wantedWorkspace = (path: string | null) => (path && existsSync(path
 /** Reads what simulated Clay holds for this client outside a call: what the planner and Gate A are told it can answer. */
 export function inClientsWorkspace<T>(f: Factory, client: string, read: () => T): T {
   const id = f.config.clay === "twin" ? loadClient(f, client).clayWorkspaceId : null;
-  const leave = enterWorld(f.config.clay === "twin" ? worldOf(wantedWorkspace(id && statePath(f.root, id)) ?? "") : undefined);
+  const world = f.config.clay === "twin" ? worldOf(wantedWorkspace(id && statePath(f.root, id)) ?? "") : undefined;
+  const leave = enterWorld(id ? withSaved(readSavedRecords(f.root, id), world) : world);
   try {
     return read();
   } finally {
