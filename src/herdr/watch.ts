@@ -125,7 +125,7 @@ export function activitySentence(e: { type: string; stage?: string | null; data:
       // The driver picked up an update (ORCHID-289) or waits to, or left something open for the person; every other note is bookkeeping.
       if (d.maestro === "left an old pane") return "Left an old maestro pane open: Greenware can't tell that nobody uses it. Close it when you're done with it";
       if (d.stagePane === "left open") return "Left a stage's pane open: it's in use, so it's yours now. Close it when you're done with it";
-      if (d.stagePane === "closed with unsent words") return "Closed a finished stage's pane. You had typed something there and not sent it: it's kept, and shown above";
+      if (d.stagePane === "closed with unsent words") return "Closed a finished stage's pane. You had typed something there and not sent it: it's kept for two weeks in .greenware/panes in the factory's folder";
       if (d.herdr === "left a tab open") return "Left this play's old tab open: it has a pane Greenware didn't make, or one in use";
       if (d.reload === "waiting") return reloadWaitsFor(String(d.file ?? "the file it names"));
       return typeof d.reload === "string" && d.reload !== "failed" ? `Picked up the updated Greenware (${d.reload})` : null;
@@ -248,7 +248,8 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   if (play.attention) now.push(`${c.yellow}${one(`! ${play.attention}`, "  ")}${c.reset}`);
   const step = humanNext(play, nextStep(f, play));
   for (const { words, file } of unsentWords(f, play).slice(0, 1)) {
-    now.push(...wrap(`You hadn't sent this to a stage's agent when its pane closed: "${truncate(oneLine(words), 300)}" It's kept in ${file}.`, width, "  "));
+    const what = words === null ? "You had typed something to a stage's agent and not sent it when its pane closed. It looks like it holds a password or key, so it isn't shown here." : `You hadn't sent this to a stage's agent when its pane closed: "${truncate(oneLine(words), 300)}"`;
+    now.push(...wrap(`${what} It's kept in ${file}.`, width, "  "));
   }
   if (play.status === "done") {
     const made = deliverables(f, play);
@@ -408,6 +409,10 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   const waitsOn = () => reloadWaits?.file;
   let driverError: Error | null = null; // an advance() that failed outside the engine's own handling stops the driver
   let shown: PlayState | null = null; // as last read
+  // In a play's tab, gw's command stays in the pane's history: once this viewer has ended, that line and the prompt after it
+  // say that nobody typed there since (backAtPrompt). So what the pane shows is scrolled up, not wiped, before the first
+  // screen and whenever the size changed: a pane that grows takes lines back from its history.
+  let drawnAt = "";
   let again = false; // read on the next tick though no file moved: a run ended, or what stops this driver changed
   // A run whose process died moves no file, so a running play's lease is looked at every time (not this driver's own).
   const run = () => (shown?.status === "running" && !advancing ? inspectRun(f, shown, { ps: false }).state : "");
@@ -428,8 +433,10 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     chrome?.tick(play, att, creditsToken(priced?.total, priced?.atLeast), n);
     const waits = [reloadWaits?.why, mail?.held].flatMap((why) => (why ? wrap(why, termWidth()) : []));
     const screen = [renderPlay(f, play, { driving, ...(waits.length ? { height: (process.stdout.rows || 40) - waits.length - 1 } : {}) }), ...(waits.length ? ["", ...waits.map((l) => `${C.yellow}${l}${C.reset}`)] : [])].join("\n");
-    if (screen !== last) {
-      (o.render ?? ((s) => process.stdout.write(`\x1b[H\x1b[2J${s}\n`)))(screen);
+    const size = `${process.stdout.columns}x${process.stdout.rows}`;
+    if (screen !== last || (driving && size !== drawnAt)) {
+      (o.render ?? ((s) => process.stdout.write(`${driving && size !== drawnAt ? "\n".repeat(process.stdout.rows || 0) : ""}\x1b[H\x1b[2J${s}\n`)))(screen);
+      drawnAt = size;
       last = screen;
     }
     // The driver keeps the tab's layout: a stage's pane goes once its agent ended, or the play has moved past it.

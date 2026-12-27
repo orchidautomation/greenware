@@ -104,7 +104,9 @@ export function backAtPrompt(text: string, command: string | RegExp): boolean {
   const lines = written(text);
   const prompt = lines.pop();
   if (prompt === undefined || !PROMPT_END.test(prompt)) return false;
-  const typed = lines.filter((l) => l.startsWith(prompt)).at(-1)?.slice(prompt.length).trim();
+  // A shell in a window whose width changed draws its prompt again on the same line, behind what is left of the first.
+  const typedAt = (l: string) => (l.startsWith(prompt) ? l.slice(prompt.length) : typeof command === "string" && l.endsWith(command) && l.slice(0, -command.length).trimEnd().endsWith(prompt) ? command : null);
+  const typed = lines.map(typedAt).filter((x) => x !== null).at(-1)?.trim();
   return typed !== undefined && (typeof command === "string" ? typed === command : command.test(typed));
 }
 
@@ -116,14 +118,14 @@ export function paneUse(h: Herdr, pane: string, o: { command?: string; processes
   if (h.paneTab(pane) === null) return "gone";
   const p = o.processes ?? h.paneProcesses(pane);
   if (!p?.shellPid || !p.foreground.length || !p.foreground.every((x) => x.pid === p.shellPid && bareShell(x)) || hasChildren(p.shellPid) !== false) return "in_use";
-  const text = h.paneTextNow(pane);
+  const text = h.paneTextNow(pane, o.command ? 5000 : undefined); // the command may be far up, above what it printed
   if (text === null) return "in_use";
   if ((o.typed ?? typedSince)(p.shellPid) === false && onlyPrompt(text)) return "unused";
   return [AGENT_LINE, ...(o.command ? [o.command] : [])].some((c) => backAtPrompt(text, c)) ? "unused" : "in_use";
 }
 
 /** A shell needs a moment to reach its prompt, after a restart or once its agent ended: how often, and how far apart, gw looks. */
-const LOOKS = 5;
+export const LOOKS = 5;
 export const LOOK_WAIT_MS = 1000;
 
 /** `paneUse`, looked at again for a few seconds while the pane still seems in use. */

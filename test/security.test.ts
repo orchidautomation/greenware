@@ -9,7 +9,7 @@ import { loadClient, loadFactory } from "../src/core/factory.ts";
 import { decideGate, gateApprovalProblem, isGateApproved } from "../src/core/gates.ts";
 import { verifyRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
-import { paneTextDir, savePaneText, saveUnsent } from "../src/core/pane-text.ts";
+import { paneTextDir, savePaneText, saveUnsent, unsentWords } from "../src/core/pane-text.ts";
 import { STAGES } from "../src/core/schemas.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { setupProblem } from "../src/core/setup.ts";
@@ -406,6 +406,18 @@ describe("what a stage's pane showed", () => {
       setStatus(t.f, loadPlay(t.f, a), status);
       expect([existsSync(paneTextDir(t.f, a)), existsSync(paneTextDir(t.f, b))]).toEqual([false, true]);
     }
+    // The person's own unsent words stay, as the play's window told them, until they are old.
+    kept(a);
+    saveUnsent(t.f, a, "gw-x", "only US accounts");
+    setStatus(t.f, loadPlay(t.f, a), "done");
+    expect(readdirSync(paneTextDir(t.f, a))).toEqual(["gw-x.unsent.txt"]);
+    expect(unsentWords(t.f, a)).toMatchObject([{ words: "only US accounts" }]);
+    sweepStageSettings(t.f);
+    expect(unsentWords(t.f, a)).toHaveLength(1);
+    const past = new Date(Date.now() - 15 * 24 * 3600_000);
+    utimesSync(join(paneTextDir(t.f, a), "gw-x.unsent.txt"), past, past);
+    sweepStageSettings(t.f);
+    expect(readdirSync(paneTextDir(t.f, a))).toEqual([]);
     savePaneText(t.f, b, "build", 1, ["x"]);
     savePaneText(t.f, b, "verify", 2, ["again"]);
     expect(readdirSync(paneTextDir(t.f, b)).sort()).toEqual(["build-1.txt", "verify-2.txt"]);

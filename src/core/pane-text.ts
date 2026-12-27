@@ -3,13 +3,14 @@ import { join, relative } from "node:path";
 import type { Factory } from "./factory.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { type PlayRef, playDirs } from "./play.ts";
+import { findSecrets } from "./secrets.ts";
 import type { StageId } from "./schemas.ts";
 
 /**
  * What a stage's Herdr pane showed, kept once the pane closes (ORCHID-781). Verify's pane can show holdout rows, which no
  * other stage may read and which can be personal data. So these files are never in the play's folder: they are in the
  * factory's private .greenware folder, which every stage and the maestro are denied (runner/stage-policy.ts) and git
- * leaves out, readable by their owner only, and gone once the play is done.
+ * leaves out, readable by their owner only, and gone once the play is done (words somebody hadn't sent: after two weeks).
  */
 const root = (f: Pick<Factory, "root">) => join(f.root, ".greenware", "panes");
 const folder = (ref: PlayRef) => `${ref.client}--${ref.id}`;
@@ -45,8 +46,8 @@ export function saveUnsent(f: Factory, ref: PlayRef, agent: string, words: strin
   writeAtomic(join(paneTextDir(f, ref), `${agent}${UNSENT}`), `${words}\n`, 0o600);
 }
 
-/** The words the person hadn't sent when a stage's pane closed, newest first, with the file each is in (from the factory's folder). */
-export function unsentWords(f: Factory, ref: PlayRef, now = Date.now()): { words: string; file: string }[] {
+/** The words the person hadn't sent when a stage's pane closed, newest first, with the file each is in (from the factory's folder). Null for words that look like a password or key: only the file has them. */
+export function unsentWords(f: Factory, ref: PlayRef, now = Date.now()): { words: string | null; file: string }[] {
   const dir = paneTextDir(f, ref);
   return names(dir)
     .filter((n) => n.endsWith(UNSENT))
@@ -59,12 +60,14 @@ export function unsentWords(f: Factory, ref: PlayRef, now = Date.now()): { words
       }
     })
     .sort((a, b) => b.at - a.at)
-    .map(({ words, file }) => ({ words, file }));
+    .map(({ words, file }) => ({ words: findSecrets(words).length ? null : words, file }));
 }
 
-/** The play is done with: nobody needs what its panes showed. */
+/** The play is done with: nobody needs what its panes showed. The person's own words stay until the sweep, as they were told. */
 export function dropPaneTexts(f: Pick<Factory, "root">, ref: PlayRef): void {
-  rmSync(paneTextDir(f, ref), { recursive: true, force: true });
+  const dir = paneTextDir(f, ref);
+  for (const name of names(dir)) if (!name.endsWith(UNSENT)) rmSync(join(dir, name), { recursive: true, force: true });
+  if (!names(dir).length) rmSync(dir, { recursive: true, force: true });
 }
 
 /** Remove the texts of plays that are no longer there, and any older than two weeks. Every stage's start does this. */

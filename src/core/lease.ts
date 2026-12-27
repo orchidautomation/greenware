@@ -467,7 +467,7 @@ export function liveRuns(f: Pick<Factory, "root">): Array<{ ref: string; lease: 
   const runs = new Map<string, LeaseInfo>();
   for (const name of readdirSync(dir)) {
     const m = name.match(/^(.+?)--(.+?)(?:\.build-test)?\.lock$/);
-    if (!m) continue;
+    if (!m || name.startsWith("--")) continue; // no client: a lock on Herdr's windows (herdr/layout.ts), not a run
     const lease = readLeaseFile(join(dir, name));
     if (lease && !leaseExpiry(lease)) runs.set(m[1] + "/" + m[2], lease);
   }

@@ -91,11 +91,11 @@ Each client gets a workspace named `gw:<client>` the first time one of its plays
 
 When a stage fails and its agent is still there, its pane stays open and its title changes to `stopped · Plan (attempt 1)`, so you can see what the agent did. It closes when you move on: `gw retry` opens the next attempt in the same place, and accepting, rejecting or answering past it closes it at the next gate or question.
 
-A pane whose agent has ended is only a shell, so it closes by itself, within about a minute, and the viewer and the maestro get the room back. What the agent showed last is kept in the factory's folder, in `.greenware/panes/<client>--<play>/<stage>-<attempt>.txt`. Only you can read it: no stage agent and no maestro may, because Verify's pane can show holdout rows, and git leaves it out. A stage's next attempt replaces it, and it's deleted when the play is done or retired, or after two weeks.
+A pane whose agent has ended is only a shell, so it closes by itself, within about a minute, and the viewer and the maestro get the room back. What the agent showed last is kept in the factory's folder, in `.greenware/panes/<client>--<play>/<stage>-<attempt>.txt`. Only you can read it: no stage agent and no maestro may, because Verify's pane can show holdout rows, and git leaves it out. A stage's next attempt replaces it, and it's deleted when the play is done or retired, or after two weeks. Words of yours that a stage's agent never got stay for the two weeks, whatever becomes of the play.
 
 Greenware closes a pane only when it can tell that nobody uses it: it made the pane, nothing runs in its shell and nothing was typed there. If you typed in its shell, or Greenware can't tell, it's yours: it stays open, its title becomes `yours · Plan (attempt 1)`, and the play's Activity says `Left a stage's pane open: it's in use, so it's yours now. Close it when you're done with it`.
 
-A finished stage's Claude Code always ends, even if you were typing to it: the rules that keep it inside its play end with the stage. What you had typed and not sent is kept, and the viewer shows it for a day:
+A finished stage's Claude Code always ends, even if you were typing to it: the rules that keep it inside its play end with the stage. What you had typed and not sent is kept, and the viewer shows it for a day (only the file's name when it looks like a password or key):
 
 ```txt
 You hadn't sent this to a stage's agent when its pane closed: "only count US accounts" It's kept in
@@ -104,7 +104,7 @@ You hadn't sent this to a stage's agent when its pane closed: "only count US acc
 
 Closing the pane of a running stage yourself stops that stage within a few seconds, and the play says so and how to run it again. While the play waits on you (questions, a gate) or is done, the tab holds only the maestro and the viewer.
 
-Reopening a play (`gw herdr open <client>/<play>`, or Herdr starting up) whose viewer pane is gone closes the play's old tab, maestro and any stage pane with it, and builds the tab again with the same layout and split sizes. A tab whose viewer is still running is left as it is.
+Reopening a play (`gw herdr open <client>/<play>`, or Herdr starting up) whose viewer pane is gone closes the play's old tab, maestro and any stage pane with it, and builds the tab again with the same layout and split sizes. A tab whose viewer is still running is left as it is. A viewer that ended and left a shell starts again in the same pane, unless something was typed in that shell, or Greenware can't tell: then the play opens in a new tab, and the old pane stays yours, titled `yours · <play>'s old window`.
 
 The board, in the client's `board` tab and on `prefix+m`, keeps the pane's own background, so it matches your Herdr and terminal theme. Each play shows its ref, then a progress strip with one mark per stage and the current stage by name, then how long it has waited and why:
 

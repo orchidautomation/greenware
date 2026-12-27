@@ -375,4 +375,117 @@ describe("a step longer than the screen (ORCHID-781)", () => {
       else delete (process.stdout as { rows?: number }).rows;
     }
   });
+
+  /** Eight warnings in wide characters; each ends in a mark of its own, which only a row drawn whole shows. */
+  const WIDE = ["警告：この計画は顧客の全レコードを上書きします。元に戻せません", "경고: 이 계획은 모든 기록을 덮어씁니다. 되돌릴 수 없습니다", "👨‍👩‍👧‍👦 👍🏽 🇯🇵 e\u0301 警告：削除されたデータは復元できません"];
+  async function wide(): Promise<{ ref: PlayRef; whats: string[] }> {
+    const ref = await twelve();
+    const whats = Array.from({ length: 8 }, (_, i) => `${WIDE[i % 3]!.repeat(4)}終${i + 1}了`);
+    editPrereqs(ref, (p) => ({ ...p, external: p.external.slice(0, 8).map((x: object, i: number) => ({ ...x, what: whats[i] })) }));
+    return { ref, whats };
+  }
+  const bare = (x: string) => x.replace(/[\s\u200d\ufe0f]/g, "");
+
+  test("the board at 80x24 draws every character of wide text before it takes the word", async () => {
+    const { ref, whats } = await wide();
+    const b = await board({ width: 80, height: 24 });
+    let all = "";
+    await b.key("a");
+    let shown = await b.say("approve");
+    /** The step's rows: from under the board's box to the prompt. */
+    const rows = () => {
+      const lines = setup!.captureCharFrame().split("\n");
+      const end = lines.findIndex((l) => /enter for the rest|Type seen ›/.test(l));
+      return bare(lines.slice(lines.map((l) => l.includes("╯")).lastIndexOf(true) + 1, end).join(""));
+    };
+    for (let i = 0; i < 30 && shown.includes("enter for the rest ("); i++) {
+      all += rows();
+      shown = await b.say("");
+    }
+    all += rows();
+    for (const w of whats) expect(all).toContain(bare(w));
+    await b.say("seen");
+    expect(loadApproval(t.f, ref, "A")?.acknowledgedTodos).toHaveLength(8);
+  });
+
+  test("the popup's pages of wide text fit the screen, prompt included, with nothing left out", async () => {
+    const { whats } = await wide();
+    const was = (["rows", "columns"] as const).map((k) => [k, Object.getOwnPropertyDescriptor(process.stdout, k)] as const);
+    Object.defineProperty(process.stdout, "rows", { value: 24, configurable: true });
+    Object.defineProperty(process.stdout, "columns", { value: 80, configurable: true });
+    try {
+      const out = await popupLines(["approve", ...Array(30).fill("")]);
+      const from = out.findIndex((l) => l.includes("Build needs this from you"));
+      let page = 0;
+      let all = "";
+      for (const l of out.slice(from)) {
+        expect(l.includes(" › ") || Bun.stringWidth(l) <= 80).toBe(true);
+        page += Math.ceil((Bun.stringWidth(l) + (l.includes(" › ") ? 1 : 0)) / 80) || 1; // the cursor stands behind a prompt
+        if (!l.includes(" › ")) all += bare(l);
+        if (l.startsWith("enter for the rest (") || l.includes("(blank = wait)")) {
+          expect(page).toBeLessThanOrEqual(24);
+          page = 0;
+        }
+        if (l.includes("(blank = wait)")) break;
+      }
+      for (const w of whats) expect(all).toContain(bare(w));
+    } finally {
+      for (const [k, d] of was) if (d) Object.defineProperty(process.stdout, k, d);
+      else delete (process.stdout as unknown as Record<string, unknown>)[k];
+    }
+  });
+
+  test("a word typed ahead of the drawing gives nothing, and enters pressed ahead skip no page", async () => {
+    t = tempFactory({ gold: true });
+    reconnect = twinWithout("hubspot");
+    const ref = await gateA();
+    editPrereqs(ref, (p) => ({ ...p, external: [{ key: "crm.hubspot", what: "Connect HubSpot in Clay", neededBy: "build", reason: "connection_missing", connection: "hubspot" }] }));
+    const b = await board({ width: 80, height: 24 });
+    await b.key("a");
+    // One burst, before anything can be drawn.
+    const burst = async (on: typeof b, ...words: string[]) => {
+      for (const w of words) {
+        for (const c of w) setup!.mockInput.pressKey(c);
+        setup!.mockInput.pressEnter();
+      }
+      await Bun.sleep(5);
+      return on.frame();
+    };
+    let shown = await burst(b, "approve", "seen");
+    expect(loadApproval(t.f, ref, "A")).toBeNull();
+    expect(shown).toContain("Not taken yet: you typed it before this was on screen");
+    await b.say("seen");
+    expect(loadApproval(t.f, ref, "A")?.acknowledgedTodos).toEqual(["crm.hubspot"]);
+
+    t.cleanup();
+    reconnect();
+    const long = await twelve();
+    const c = await board({ width: 80, height: 24 });
+    await c.key("a");
+    const first = await c.say("approve");
+    expect(first).toContain("todo.n1:");
+    shown = await burst(c, "", "", "", "", "", "seen");
+    expect(loadApproval(t.f, long, "A")).toBeNull();
+    expect(shown).toContain("enter for the rest (");
+  });
+
+  test("a window too small to draw a step takes nothing for it, and says so", async () => {
+    const ref = await twelve();
+    const b = await board({ width: 80, height: 24 });
+    await b.key("a");
+    await b.say("approve");
+    // Just enough room: the text alone, with nothing showing through it.
+    setup!.resize(80, 7);
+    expect(await b.frame()).toContain("Build needs this from you, and stops until it's done: todo.n1: Connect HubSpot in Clay, thing number 1");
+    setup!.resize(80, 5);
+    expect(await b.frame()).toContain("This window is too small to show it");
+    for (let i = 0; i < 30; i++) await b.say("");
+    await b.say("seen");
+    expect(loadApproval(t.f, ref, "A")).toBeNull();
+    // Larger again, it goes on.
+    setup!.resize(80, 60);
+    expect(await b.frame()).toContain("Type seen ›");
+    await b.say("seen");
+    expect(loadApproval(t.f, ref, "A")?.acknowledgedTodos).toHaveLength(12);
+  });
 });

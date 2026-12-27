@@ -19,7 +19,7 @@ import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
 import { checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
 import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
-import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
+import { bold, columns, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
 import { inboxFooter, inboxItemLines } from "../cli/inbox-view.ts";
 import { listInbox } from "../core/inbox.ts";
 import { FACTORY, type KeyScope, scopeClient } from "./keys.ts";
@@ -335,17 +335,25 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       /** One thing the approval needs them to take on. Null, with the gate left open, unless they typed it. */
       const askStep = async (step: ApprovalStep): Promise<ReturnType<ApprovalStep["gives"]> | null> => {
         // All of it goes past the person, a screen at a time, before anything can be typed for it.
-        const rows = stepLines(step).flatMap((l) => wrapReflow(l, termWidth(), 2));
-        const page = Math.max(3, (process.stdout.rows || 40) - 3);
+        const width = process.stdout.columns || termWidth();
+        const last = " (blank = wait) › ";
+        // What to type is part of the text when it is long (a list of checks), so the prompt under a page stays short.
+        const long = columns(step.ask + last) > 2 * width;
+        const rows = [...stepLines(step), ...(long ? [step.ask] : [])].flatMap((l) => wrapReflow(l, width, 2));
+        const ask = long ? `${step.word ? `Type ${step.word}` : "Your reason"}${last}` : step.ask + last;
+        const goOn = (more: number) => `enter for the rest (${more} more line${more === 1 ? "" : "s"}) · s to stop › `;
+        const under = Math.max(...[ask, goOn(rows.length)].map((x) => Math.ceil((columns(x) + 1) / width)));
+        // A page, the prompt under it, and the line that says a word came too early.
+        const page = Math.max(1, (process.stdout.rows || 40) - under - 1);
         for (let at = 0; at < rows.length; at += page) {
           for (const l of rows.slice(at, at + page)) console.log(l);
           const more = rows.length - at - page;
           if (more <= 0) break;
-          const reply = await r.question(`enter for the rest (${more} more line${more === 1 ? "" : "s"}) · s to stop › `);
+          const reply = await r.question(goOn(more));
           if (reply === null || isSkip(reply)) return leave(), null;
           if (reply.trim()) say("Not taken yet: read to the end first.");
         }
-        const typed = ((await r.question(`${step.ask} (blank = wait) › `)) ?? "").trim();
+        const typed = ((await r.question(ask)) ?? "").trim();
         const took = typed ? takeStep(step, typed) : null;
         if (took && "gives" in took) return took.gives;
         if (took) refused = true;

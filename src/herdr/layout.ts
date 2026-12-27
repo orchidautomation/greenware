@@ -11,7 +11,7 @@ import { z } from "zod";
 import { boxWords, claudeScreen } from "./claude-ready.ts";
 import { Herdr, HerdrError } from "./cli.ts";
 import { maestroName, readMaestroRecord } from "./maestro-settings.ts";
-import { onlyShell, type PaneUse, paneUse, settledUse } from "./pane-use.ts";
+import { LOOK_WAIT_MS, LOOKS, onlyShell, type PaneUse, paneUse, settledUse } from "./pane-use.ts";
 
 /** Single-quote a value for a POSIX shell command line (Herdr `pane run` types the line into a shell). */
 export function shq(v: string): string {
@@ -45,6 +45,9 @@ export function clientBoardCommand(f: Factory, client: string): string {
 
 /** Client = Herdr workspace ("gw:<client>"), created once and reused while it exists, with its board running (see restoreBoard). */
 export function ensureClientWorkspace(f: Factory, h: Herdr, client: string): string {
+  // Its board can wait, a play can't: with the workspace there, another gw at the boards isn't waited for.
+  const known = clientWorkspace(f, h, client);
+  if (known) return onlyOne(f, BOARDS_LOCK, () => ensureWorkspace(f, h, client), () => known, 0);
   return onlyOneAtBoards(f, () => ensureWorkspace(f, h, client), () => {
     throw new FactoryError(`Another gw is opening Herdr's tabs for this factory. Run the command again in a moment.`);
   });
@@ -64,9 +67,11 @@ function ensureWorkspace(f: Factory, h: Herdr, client: string): string {
   return ws.workspaceId;
 }
 
-const BOARDS_WAIT_MS = 10_000;
+const LOCK_WAIT_MS = 10_000;
 /** No client, so its file is neither a play's nor listed as a run (liveRuns). */
 const BOARDS_LOCK: PlayRef = { client: "", id: "boards" };
+/** On a play's own tab. */
+const tabLock = (ref: PlayRef): PlayRef => ({ client: "", id: `tab.${ref.client}.${ref.id}` });
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 
 /**
@@ -74,10 +79,12 @@ const sleeper = new Int32Array(new SharedArrayBuffer(4));
  * together): a start command typed twice reaches the running board as keys, and those retry and create plays. \`busy\` is
  * what happens when another gw stays at it.
  */
-function onlyOneAtBoards<T>(f: Factory, fn: () => T, busy: () => T): T {
-  const deadline = Date.now() + BOARDS_WAIT_MS;
+const onlyOneAtBoards = <T>(f: Factory, fn: () => T, busy: () => T): T => onlyOne(f, BOARDS_LOCK, fn, busy);
+
+function onlyOne<T>(f: Factory, lock: PlayRef, fn: () => T, busy: () => T, waitMs = LOCK_WAIT_MS): T {
+  const deadline = Date.now() + waitMs;
   for (;;) {
-    const lease = acquireLease(f, BOARDS_LOCK, newRunId());
+    const lease = acquireLease(f, lock, newRunId());
     if (!("busy" in lease)) {
       try {
         return fn();
@@ -85,7 +92,7 @@ function onlyOneAtBoards<T>(f: Factory, fn: () => T, busy: () => T): T {
         lease.release();
       }
     }
-    if (Date.now() > deadline) return busy();
+    if (Date.now() >= deadline) return busy();
     Atomics.wait(sleeper, 0, 0, 25);
   }
 }
@@ -123,8 +130,9 @@ function boardPane(f: Factory, h: Herdr, client: string, workspaceId: string): {
   return panes.length === 1 ? { pane: panes[0]!.pane_id, tab: tabs[0]!.tab_id } : null;
 }
 
-/** A board takes this long at most to start in its shell. */
-const BOARD_STARTS_MS = 10_000;
+/** A board, or a play's viewer, takes this long at most to start in its shell: gw types no second line there meanwhile. */
+const STARTS_MS = 10_000;
+const justTyped = (at: number | undefined) => Math.abs(Date.now() - (at ?? 0)) < STARTS_MS;
 
 /**
  * live: the board runs there or is starting, or Herdr can't say. shell: only a shell is left, in a tab still named `board` (Herdr can give
@@ -133,7 +141,7 @@ const BOARD_STARTS_MS = 10_000;
 function boardState(f: Factory, h: Herdr, { pane, tab }: { pane: string; tab: string }, client: string): "live" | "shell" | "busy" {
   // Its command was typed a moment ago: the shell may not have started it yet, and a second one would be read as keys.
   const known = readMap(f).clients[client];
-  if (known?.boardPaneId === pane && Math.abs(Date.now() - (known.boardTypedAt ?? 0)) < BOARD_STARTS_MS) return "live";
+  if (known?.boardPaneId === pane && justTyped(known.boardTypedAt)) return "live";
   const p = h.paneProcesses(pane);
   if (!p || p.foreground.some((x) => x.argv.some((a, i) => a === "board" && x.argv[i + 1] === "--client" && x.argv[i + 2] === client))) return "live";
   return onlyShell(p) && h.tabLabel(tab) === CLIENT_BOARD_TAB ? "shell" : "busy";
@@ -233,8 +241,11 @@ export async function letGoOfStagePane(f: Factory, h: Herdr, ref: PlayRef, pane:
   if (!live && !STAGE_TITLE.test(title)) return "in_use";
   if (live) {
     if ((await claudeScreen(h, agent, pane)) === "draft") {
-      saveUnsent(f, ref, agent, await boxWords(h, pane));
-      appendEvent(f, ref, "note", { stagePane: "closed with unsent words" });
+      const words = await boxWords(h, agent, pane);
+      if (words) {
+        saveUnsent(f, ref, agent, words);
+        appendEvent(f, ref, "note", { stagePane: "closed with unsent words" });
+      }
     }
     h.paneClose(pane);
     return "unused";
@@ -328,6 +339,8 @@ function closeOldTab(f: Factory, h: Herdr, play: PlayState): void {
   const others = panes.filter((p) => !agents.includes(p.pane_id) && !(left.includes(p.pane_id) && titled.test(p.label ?? "") && paneUse(h, p.pane_id) === "unused"));
   if (panes.length && !others.length) return h.tabClose(tab);
   for (const p of panes.filter((x) => !others.includes(x))) h.paneClose(p.pane_id);
+  // The shell its viewer left names no state any more: that is the new tab's.
+  if (others.some((p) => p.pane_id === play.herdr.viewerPaneId)) titlePane(h, play.herdr.viewerPaneId!, `yours · ${play.id}'s old window`);
   appendEvent(f, play, "note", { herdr: "left a tab open", tab, panes: others.map((p) => p.pane_id) });
 }
 
@@ -336,24 +349,45 @@ function closeOldTab(f: Factory, h: Herdr, play: PlayState): void {
  * left once the driver starts, and stage agents open in the working slot. Reopening a play whose board is
  * gone closes its old tab (the maestro and any stage pane in it; see closeOldTab) and builds the layout again from
  * scratch, so a reopened play looks like a new one, never like two half tabs.
+ *
+ * A viewer that died and left a shell (ORCHID-564) is started again in place, so the tab keeps its layout, but only while
+ * nobody uses that shell: gw's command would run whatever stands half typed there. Otherwise it opens in a new tab, and
+ * the shell stays the person's.
  */
-export function ensurePlayTab(f: Factory, h: Herdr, ref: PlayRef): PlayState {
-  let play = loadPlay(f, ref);
-  const workspaceId = ensureClientWorkspace(f, h, play.client);
-  if (play.herdr.tabId && play.herdr.viewerPaneId && play.herdr.workspaceId === workspaceId) {
-    const viewer = viewerState(h, play);
-    if (viewer === "live" || viewer === "busy") return play;
-    // The pane is there but its `gw watch --drive` died and left a shell (ORCHID-564): start the viewer again in
-    // place, so the tab keeps its layout and the play has a driver.
-    if (viewer === "dead") {
-      h.paneRun(play.herdr.viewerPaneId, viewerCommand(f, ref));
-      return play;
-    }
+export function ensurePlayTab(f: Factory, h: Herdr, ref: PlayRef, waitMs = LOOK_WAIT_MS): PlayState {
+  const workspaceId = ensureClientWorkspace(f, h, loadPlay(f, ref).client);
+  const state = (play: PlayState) => (play.herdr.tabId && play.herdr.workspaceId === workspaceId ? viewerState(h, play) : "gone");
+  const unused = (play: PlayState) =>
+    h.paneTab(play.herdr.viewerPaneId!) === play.herdr.tabId && h.tabLabel(play.herdr.tabId!) === play.id && paneUse(h, play.herdr.viewerPaneId!, { command: viewerCommand(f, ref) }) === "unused";
+  // After a restart a shell needs a moment to reach its prompt. Looked at before the lock, so nobody waits for it.
+  for (let i = 1; i < LOOKS; i++) {
+    const play = loadPlay(f, ref);
+    if (state(play) !== "dead" || justTyped(play.herdr.viewerTypedAt) || unused(play)) break;
+    Atomics.wait(sleeper, 0, 0, waitMs);
   }
-  // Tab ids are per session, like workspace ids: close the recorded one only while it is still this play's.
-  if (play.herdr.tabId && play.herdr.workspaceId === workspaceId && h.tabLabel(play.herdr.tabId) === play.id) closeOldTab(f, h, play);
-  const tab = h.tabCreate({ workspaceId, label: play.id, cwd: playDir(f, play) });
-  play = savePlay(f, { ...play, herdr: { workspaceId, tabId: tab.tabId, viewerPaneId: tab.rootPaneId } });
-  h.paneRun(tab.rootPaneId, viewerCommand(f, ref));
-  return play;
+  return onlyOne(
+    f,
+    tabLock(ref),
+    () => {
+      let play = loadPlay(f, ref);
+      const viewer = state(play);
+      if (viewer === "live" || viewer === "busy") return play;
+      if (viewer === "dead" && justTyped(play.herdr.viewerTypedAt)) return play;
+      if (viewer === "dead" && unused(play)) {
+        // Saved first: from the next line on, the play is its viewer's to change.
+        play = savePlay(f, { ...play, herdr: { ...play.herdr, viewerTypedAt: Date.now() } });
+        h.paneRun(play.herdr.viewerPaneId!, viewerCommand(f, ref));
+        return play;
+      }
+      // Tab ids are per session, like workspace ids: close the recorded one only while it is still this play's.
+      if (play.herdr.tabId && play.herdr.workspaceId === workspaceId && h.tabLabel(play.herdr.tabId) === play.id) closeOldTab(f, h, play);
+      const tab = h.tabCreate({ workspaceId, label: play.id, cwd: playDir(f, play) });
+      play = savePlay(f, { ...play, herdr: { workspaceId, tabId: tab.tabId, viewerPaneId: tab.rootPaneId, viewerTypedAt: Date.now() } });
+      h.paneRun(tab.rootPaneId, viewerCommand(f, ref));
+      return play;
+    },
+    () => {
+      throw new FactoryError(`Another gw is opening ${refString(ref)} in Herdr. Run the command again in a moment.`);
+    },
+  );
 }

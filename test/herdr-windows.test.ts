@@ -8,13 +8,13 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSyn
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { acquireLease, liveRuns } from "../src/core/lease.ts";
-import { paneTextDir } from "../src/core/pane-text.ts";
+import { paneTextDir, saveUnsent } from "../src/core/pane-text.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import type { PlayState } from "../src/core/schemas.ts";
-import { type ClaudeScreen, claudeScreen, onlySuggested } from "../src/herdr/claude-ready.ts";
+import { boxWords, type ClaudeScreen, claudeScreen, onlySuggested } from "../src/herdr/claude-ready.ts";
 import { Herdr } from "../src/herdr/cli.ts";
 import { restoreBoards } from "../src/herdr/commands.ts";
-import { clientBoardCommand, ensureClientWorkspace, ensurePlayTab, openClientBoard, restoreBoard } from "../src/herdr/layout.ts";
+import { clientBoardCommand, ensureClientWorkspace, ensurePlayTab, letGoOfStagePane, openClientBoard, restoreBoard, viewerCommand, viewerState } from "../src/herdr/layout.ts";
 import { ensureMaestro, maestroName } from "../src/herdr/maestro.ts";
 import { readMaestroRecord, writeMaestroRecord } from "../src/herdr/maestro-settings.ts";
 import { backAtPrompt, bareShell, onlyPrompt, onlyShell, paneUse, typedSince } from "../src/herdr/pane-use.ts";
@@ -376,6 +376,90 @@ restoreBoard(f, new Herdr({ bin: ${JSON.stringify(FAKE)} }), "acme");`;
     expect(of("tab", "focus").at(-1)![2]).not.toBe(of("tab", "focus")[0]![2]);
   });
 
+  test("with a client's workspace there, a play opens at once while another gw is at the boards", () => {
+    const h = herdr();
+    const ws = ensureClientWorkspace(t.f, h, "acme");
+    const held = acquireLease(t.f, { client: "", id: "boards" }, "run-1");
+    if (!("info" in held)) throw new Error("expected the lock");
+    typedLongAgo();
+    script({ foreground: { "*": [["bash"]] } });
+    const from = Date.now();
+    const play = ensurePlayTab(t.f, h, ref);
+    expect(Date.now() - from).toBeLessThan(5000);
+    expect(play.herdr.workspaceId).toBe(ws);
+    expect(of("pane", "run").map((c) => c[2])).toEqual([expect.any(String), play.herdr.viewerPaneId!]); // no second board
+    held.release();
+  });
+
+  /** A play's window whose viewer ended, leaving `pid`'s shell with `text` on its screen, some time after gw typed there. */
+  const viewerEnded = (pid: number, text: string, ago = 60_000) => {
+    const play = loadPlay(t.f, ref);
+    set({ herdr: { ...play.herdr, viewerTypedAt: Date.now() - ago } });
+    script({ foreground: { [play.herdr.viewerPaneId!]: [["bash", "-i"]] }, shellPids: { [play.herdr.viewerPaneId!]: pid }, paneTexts: { [play.herdr.viewerPaneId!]: text } });
+    expect(viewerState(herdr(), loadPlay(t.f, ref))).toBe("dead");
+    return play.herdr;
+  };
+  const typedInto = (pane: string) => of("pane", "run").filter((c) => c[2] === pane).length;
+
+  test.if(linux)("a play's window whose viewer ended runs it again in place, in a shell nobody uses", async () => {
+    const s = await shell();
+    const first = ensurePlayTab(t.f, herdr(), ref).herdr;
+    const pane = first.viewerPaneId!;
+    // A restart's new shell, and one that is back at the prompt the viewer was started at (drawn again on the same line, too).
+    const c = viewerCommand(t.f, ref);
+    viewerEnded(s.pid, "$ ");
+    expect(ensurePlayTab(t.f, herdr(), ref, 1).herdr).toMatchObject({ tabId: first.tabId!, viewerPaneId: pane });
+    expect(typedInto(pane)).toBe(2);
+    typedIn(s.pid);
+    for (const [i, before] of ["me@box:~$ ", "me@bome@box:~$ "].entries()) {
+      viewerEnded(s.pid, `${before}${c}\nacme/p-01\n✓ done · 3% of it cost $5\nKilled\nme@box:~$ `);
+      expect(ensurePlayTab(t.f, herdr(), ref, 1).herdr.viewerPaneId).toBe(pane);
+      expect(typedInto(pane)).toBe(3 + i);
+    }
+    // Typed a moment ago: its shell may not have started it yet.
+    viewerEnded(s.pid, `me@box:~$ ${c}\nme@box:~$ `, 2000);
+    expect(ensurePlayTab(t.f, herdr(), ref, 1).herdr.viewerPaneId).toBe(pane);
+    expect(typedInto(pane)).toBe(4);
+  });
+
+  test.if(linux).each(["me@box:~$ rm -rf my-old-notes", "me@box:~$ echo >", "me@box:~$ ls\nnotes.md\nme@box:~$ ", "me@box:~$ "])("a command never lands behind what somebody typed in the shell a viewer left: %j", async (text) => {
+    const s = await shell();
+    const h = herdr();
+    const first = ensurePlayTab(t.f, h, ref).herdr;
+    typedIn(s.pid);
+    viewerEnded(s.pid, text.includes("ls") || text === "me@box:~$ " ? text : `me@box:~$ ${viewerCommand(t.f, ref)}\nacme/p-01\n${text}`);
+    const next = ensurePlayTab(t.f, h, ref, 1).herdr;
+    expect(typedInto(first.viewerPaneId!)).toBe(1); // only the first start's
+    expect(next.viewerPaneId).not.toBe(first.viewerPaneId);
+    expect(typedInto(next.viewerPaneId!)).toBe(1);
+    expect(h.paneExists(first.viewerPaneId!)).toBe(true);
+    expect(of("pane", "rename").at(-1)!.slice(2)).toEqual([first.viewerPaneId!, "yours · p-01's old window"]);
+    expect(notes().find((n) => n.herdr === "left a tab open")!.panes).toEqual([first.viewerPaneId]);
+  });
+
+  test.if(linux)("several gw at once start a play's viewer once, and no run is listed meanwhile", async () => {
+    const s = await shell();
+    const h = herdr();
+    const pane = ensurePlayTab(t.f, h, ref).herdr.viewerPaneId!;
+    viewerEnded(s.pid, "$ ");
+    const code = `import { loadFactory } from ${JSON.stringify(join(import.meta.dir, "../src/core/factory.ts"))};
+import { Herdr } from ${JSON.stringify(join(import.meta.dir, "../src/herdr/cli.ts"))};
+import { ensurePlayTab } from ${JSON.stringify(join(import.meta.dir, "../src/herdr/layout.ts"))};
+const f = loadFactory(${JSON.stringify(t.f.root)});
+while (Date.now() < Number(process.argv[1])) {}
+ensurePlayTab(f, new Herdr({ bin: ${JSON.stringify(FAKE)} }), { client: "acme", id: "p-01" });`;
+    const at = String(Date.now() + 1500);
+    const all = Array.from({ length: 4 }, () => Bun.spawn([process.execPath, "-e", code, at], { env: { ...process.env }, stderr: "pipe" }));
+    for (const p of all) expect([await p.exited, await new Response(p.stderr).text()]).toEqual([0, ""]);
+    expect([typedInto(pane), of("tab", "create").length]).toEqual([2, 1]);
+    viewerEnded(s.pid, "$ ");
+    const type = h.paneRun.bind(h);
+    let runs: unknown;
+    h.paneRun = (...a) => ((runs = [readdirSync(join(t.f.root, ".greenware", "locks")), liveRuns(t.f)]), type(...a));
+    ensurePlayTab(t.f, h, ref, 1);
+    expect(runs).toEqual([["--tab.acme.p-01.lock"], []]);
+  });
+
   test("a tab the person added a pane to stays, with that pane, when its play is opened again", () => {
     const h = herdr();
     const play = ensurePlayTab(t.f, h, ref);
@@ -540,7 +624,33 @@ describe("a stage's pane", () => {
     expect(notes().filter((n) => n.stagePane)).toEqual([{ stagePane: "closed with unsent words" }, { stagePane: "closed with unsent words" }]);
     const shown = renderPlay(t.f, loadPlay(t.f, ref), { color: false, width: 200 });
     expect(shown).toContain(`You hadn't sent this to a stage's agent when its pane closed: "hold on, first"`);
-    expect(shown).toContain("Closed a finished stage's pane. You had typed something there and not sent it");
+    expect(shown).toContain("Closed a finished stage's pane. You had typed something there and not sent it: it's kept for two weeks");
+  });
+
+  test("words that look like a password aren't shown, only where they are", () => {
+    saveUnsent(t.f, ref, "gw-x", `use ${["sk", "ant", "api03", "x7Kq9Lm2Vb4Nz8Rt6Yw1Pc3Df5Gh0Js"].join("-")} for it`);
+    const shown = renderPlay(t.f, loadPlay(t.f, ref), { color: false, width: 200 }).replace(/\s+/g, " ");
+    expect(shown).not.toContain("x7Kq9");
+    expect(shown).toContain("It looks like it holds a password or key, so it isn't shown here. It's kept in .greenware/panes/acme--p-01/gw-x.unsent.txt");
+  });
+
+  test("only what stands in Claude's box is ever kept: an empty box is nothing, a box gw can't find is Herdr's preview of it", async () => {
+    const h = herdr();
+    const rows = "Checked: northwind.example is closed_won\nholdout row 7";
+    const line = "─".repeat(40);
+    const look = async (text: string, screen: string) => {
+      script({ agents: { a1: "w1:p7" }, screens: { "*": screen }, paneTexts: { "w1:p7": text } });
+      return boxWords(h, "a1", "w1:p7");
+    };
+    expect(await look(`${rows}\n${line}\n❯ \n${line}\n  ? for shortcuts`, "ready")).toBeNull();
+    expect(await look(`${rows}\n${line}\n❯ first\n  second\n${line}\n  ? for shortcuts`, "draft")).toBe("first\nsecond");
+    expect(await look(rows, "draft")).toBe("hold on, first");
+    expect(await look(rows, "other")).toBeNull();
+    // They sent it, or cleared it, between the two looks: the stage's end writes nothing.
+    script({ agents: { a1: "w1:p7" }, restored: { "w1:p7": { tab: "w1:t1", label: `working · ${TITLE}` } }, screens: { "*": "draft" }, paneTexts: { "w1:p7": `${rows}\n${line}\n❯ \n${line}` } });
+    expect(await letGoOfStagePane(t.f, h, ref, "w1:p7", "a1")).toBe("unused");
+    expect(existsSync(paneTextDir(t.f, ref))).toBe(false);
+    expect(notes()).toEqual([]);
   });
 
   // Herdr can give a closed pane's number to a new one.

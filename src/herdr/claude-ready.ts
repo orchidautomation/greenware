@@ -63,14 +63,24 @@ export function onlySuggested(ansi: string): boolean {
   return seen && cursor <= 1;
 }
 
-/** What the person has typed in Claude's box and not sent, whole: Herdr's own preview of the box may be cut. */
-export async function boxWords(h: Herdr, pane: string): Promise<string> {
+/**
+ * What the person has typed in Claude's box and not sent, or null when the box is empty. Only ever the box: the rest of the
+ * screen may show rows nobody else may read. Where gw can't find it on the screen, Herdr's own preview of it, which may be cut.
+ */
+export async function boxWords(h: Herdr, name: string, pane: string): Promise<string | null> {
   const lines = (await h.paneScreen(pane)).split("\n");
   const from = lines.map((l) => /^\s*❯/.test(l)).lastIndexOf(true);
-  const rest = lines.slice(from + 1);
-  const end = rest.findIndex((l) => /^\s*[─━╌-]{5,}/.test(l));
-  const words = from < 0 ? "" : [inBox(lines[from]!), ...rest.slice(0, end < 0 ? 0 : end).map((l) => l.trim())].join("\n").trim();
-  return words || lines.join("\n").trim(); // a box drawn in a way gw doesn't know: all of it
+  if (from >= 0) {
+    const rest = lines.slice(from + 1);
+    const end = rest.findIndex((l) => /^\s*[─━╌-]{5,}/.test(l));
+    return [inBox(lines[from]!), ...rest.slice(0, end < 0 ? 0 : end).map((l) => l.trim())].join("\n").trim() || null;
+  }
+  try {
+    return inBox(promptBox(await h.agentExplain(name))?.preview ?? "") || null;
+  } catch (e) {
+    if (e instanceof HerdrError) return null;
+    throw e;
+  }
 }
 
 /** What the agent `name` in `pane` shows now. Asked over Herdr's socket, so it can be asked every few seconds. */

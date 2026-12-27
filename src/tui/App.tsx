@@ -1,4 +1,4 @@
-import { type RGBA, type ScrollBoxRenderable, SyntaxStyle } from "@opentui/core";
+import { type BoxRenderable, type RGBA, type ScrollBoxRenderable, SyntaxStyle, type TextRenderable } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { VERSION } from "../version.ts";
@@ -338,12 +338,13 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   /** Ask one thing the approval needs, in plain words. Only its word, typed whole, or a reason gives it. */
   const askStep = (m: Extract<Mode, { kind: "step" }>, problem = "") => {
     // Another step, or a reason asked about again, is read from its top.
-    if (!problem || m.doubt) setStepAt({ top: 0, read: false });
+    if (!problem || m.doubt) setStepAt(TOP);
     setMode(m);
     setNotice(problem);
   };
-  /** Where in a step's text the person is, and whether its end has been on screen: until then nothing typed is taken. */
-  const [stepAt, setStepAt] = createSignal({ top: 0, read: false });
+  /** Where in a step's text the person is, how many of its rows were drawn, from the top on, and whether the window cut the last page. */
+  const TOP = { top: 0, drawn: 0, cut: false };
+  const [stepAt, setStepAt] = createSignal(TOP);
   const stepText = createMemo((): string[] => {
     const m = mode();
     if (m.kind !== "step") return [];
@@ -351,15 +352,33 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     return [...stepLines(step), `${step.ask}${m.doubt ? ", or type as is to keep that reason" : ""}. Nothing typed, or esc, leaves the gate open.`].flatMap((l) => wrapReflow(l, dims().width, 2));
   });
   /** The rows a step's text may take: the rest is the board's header, its tabs, a sliver of the play, and the prompt. */
-  const stepRoom = () => Math.max(3, dims().height - 10);
+  const noticeRows = () => (notice() ? wrapReflow(notice(), dims().width).length : 0);
+  const stepRoom = () => Math.max(3, dims().height - 10 - noticeRows());
   const stepPage = () => stepText().slice(stepAt().top, stepAt().top + stepRoom());
   const stepBelow = () => Math.max(0, stepText().length - stepAt().top - stepRoom());
   // Text wrapped to another width is another text: from its top again.
-  createEffect(on(() => `${dims().width}x${dims().height}`, () => setStepAt({ top: 0, read: false }), { defer: true }));
-  createEffect(() => {
-    if (mode().kind === "step" && stepText().length && !stepBelow() && !stepAt().read) setStepAt((s) => ({ ...s, read: true }));
-  });
-  const turnStep = (pages: number) => setStepAt((s) => ({ ...s, top: Math.max(0, Math.min(s.top + pages * stepRoom(), Math.max(0, stepText().length - stepRoom()))) }));
+  createEffect(on(() => `${dims().width}x${dims().height}`, () => setStepAt(TOP), { defer: true }));
+  // What the window has no room for is tried again once there may be room.
+  createEffect(on(notice, () => setStepAt((s) => (s.cut ? { ...s, cut: false } : s)), { defer: true }));
+  /** No room for the plays above a step's text, which they would show through. */
+  const stepAlone = () => mode().kind === "step" && dims().height < stepRoom() + noticeRows() + 6;
+  /** Its end has been on screen, after all before it: until then nothing typed is taken. */
+  const stepRead = () => stepText().length > 0 && stepAt().drawn >= stepText().length;
+  /** The step's rows were just drawn: they count as read when all of them are inside the window, and so do the ones before. */
+  const stepDrawn = (box: BoxRenderable) => {
+    const rows = box.getChildren() as TextRenderable[];
+    const { top, drawn, cut } = stepAt();
+    const page = stepPage();
+    if (mode().kind !== "step" || rows.length !== page.length || rows.some((r, i) => r.plainText !== (page[i] || " "))) return;
+    const whole = box.screenY >= 0 && rows.every((r, i) => r.screenY === box.screenY + i && r.height === 1 && r.screenY < dims().height - 1 && r.scrollWidth <= Math.min(r.width, dims().width));
+    const to = whole && top <= drawn ? Math.max(drawn, top + page.length) : drawn;
+    if (to !== drawn || cut === whole) queueMicrotask(() => setStepAt((s) => (s.top === top && s.drawn === drawn ? { top, drawn: to, cut: !whole } : s)));
+  };
+  /** Turn its pages. The next one comes only once this one was drawn: keys pressed ahead skip nothing. */
+  const turnStep = (pages: number) => {
+    if (pages > 0 && stepAt().drawn < stepAt().top + stepPage().length) return;
+    setStepAt((s) => ({ ...s, top: Math.max(0, Math.min(s.top + pages * stepRoom(), Math.max(0, stepText().length - stepRoom()))) }));
+  };
 
   /** Approve the review the confirm step opened on, as the popup does, with all the person typed for it. */
   const approve = (m: Extract<Mode, { kind: "approve" }>, stands: boolean) => {
@@ -392,7 +411,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const submit = (value: string) => {
     const m = mode();
     const text = value.trim();
-    const readStep = stepAt().read;
+    const readStep = m.kind === "step" && stepRead();
     setMode({ kind: "normal" });
     setDraft("");
     if (m.kind === "answer") {
@@ -443,7 +462,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       if (!readStep) {
         setMode(m);
         if (!text) return void turnStep(1);
-        return setNotice("Not taken yet: there is more below. Press enter to read on, then type it.");
+        return setNotice(stepAt().cut ? "Not taken yet: this window is too small to show it. Make it larger." : stepBelow() ? "Not taken yet: there is more below. Press enter to read on, then type it." : "Not taken yet: you typed it before this was on screen. Read it, then type it again.");
       }
       const was = m.of.taken ?? { keys: [], gives: {}, asIs: [] };
       if (!text) return setNotice(`Nothing was approved: ${m.ref} stays at Gate ${m.of.gate}.`);
@@ -586,7 +605,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     }
     if (m.kind === "reject") return `Reject Gate ${m.gate} for ${m.ref}: what should change? ›`;
     if (m.kind === "approve") return m.refused ? `${m.refused.canStand ? `${m.refused.words ? "as is · " : ""}approve · ` : m.refused.open.length ? `your ruling on ${m.refused.open.join(", ")} · ` : ""}reject · cancel ›` : `Approve Gate ${m.gate} for ${m.ref}? Type approve to confirm ›`;
-    if (m.kind === "step" && !stepAt().read) return `enter for the rest (${stepBelow()} more line${stepBelow() === 1 ? "" : "s"}) ›`;
+    if (m.kind === "step" && stepAt().cut && !stepRead()) return "This window is too small to show it: make it larger ›";
+    if (m.kind === "step" && !stepRead() && stepBelow()) return `enter for the rest (${stepBelow()} more line${stepBelow() === 1 ? "" : "s"}) ›`;
     if (m.kind === "step") return m.steps[0]!.word ? `Type ${m.steps[0]!.word} ›` : "Your reason ›";
     if (m.kind === "idea") return `New raw idea for ${m.client} ›`;
     if (m.kind === "whose") return `${askWhich(m.client, m.others)} enter = ${m.client} ›`;
@@ -639,7 +659,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         </Show>
       </box>
 
-      <box flexDirection="row" flexGrow={1}>
+      <box flexDirection="row" flexGrow={1} visible={!stepAlone()}>
         <box flexDirection="column" width={leftWidth()} border borderStyle="rounded" borderColor={C.dim} title={view() === "inbox" ? " Questions " : view() === "gates" ? " Waiting at a gate " : props.client ? ` ${props.client}'s plays ` : " Plays "}>
           <Show when={view() === "inbox"}>
             <Show when={inbox().length + stopped().length} fallback={<text fg={C.dim}> Inbox zero. Nothing is waiting on you.</text>}>
@@ -755,8 +775,14 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         <text fg={C.warn} wrapMode="word" flexShrink={0}>{notice()}</text>
       </Show>
       <Show when={mode().kind === "step"}>
-        <box flexDirection="column" flexShrink={0}>
-          <For each={stepPage()}>{(l) => <text fg={C.warn} wrapMode="none">{l || " "}</text>}</For>
+        <box
+          flexDirection="column"
+          flexShrink={0}
+          renderAfter={function (this: BoxRenderable) {
+            stepDrawn(this);
+          }}
+        >
+          <For each={stepAt().cut ? [] : stepPage()}>{(l) => <text fg={C.warn} wrapMode="none" flexShrink={0}>{l || " "}</text>}</For>
         </box>
       </Show>
       <Show when={mode().kind === "approve"}>
