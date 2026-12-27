@@ -27,7 +27,7 @@ const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
 const REF: PlayRef = { client: "acme", id: "p-01" };
 const ORG = { key: "salesforce.org", what: "Confirm the connected Salesforce org is Acme's production one", neededBy: "launch" };
 const MOVES = { key: "gold.moves", what: "Load the past champion moves list", neededBy: "launch" };
-const CHANNEL = { key: "slack.channel", what: "Name the Slack channel", neededBy: "launch", setting: { name: "Slack channel", where: "Slack" } };
+const CHANNEL = { key: "slack.channel", what: "Name the Slack channel", neededBy: "launch", setting: { name: "slack_channel", where: "Slack", kind: "text" } };
 
 const made: string[] = [];
 const bases = new Map<string, Factory>();
@@ -51,6 +51,7 @@ async function atGateB(external: object[], standards: boolean): Promise<Factory>
   await advance(f, REF, { runner });
   acceptAllDefaults(f, REF);
   await advance(f, REF, { runner });
+  if (loadPlay(f, REF).stage !== "gate_a") throw new Error(`stopped at ${loadPlay(f, REF).stage}: ${loadPlay(f, REF).statusMessage}`);
   decideGate(f, REF, { gate: "A", decision: "approved" });
   const play = await advance(f, REF, { runner, maxSteps: 30 });
   if (play.stage !== "gate_b" || play.status !== "gate") throw new Error(`stopped at ${play.stage}: ${play.statusMessage}`);
@@ -58,8 +59,7 @@ async function atGateB(external: object[], standards: boolean): Promise<Factory>
 }
 beforeAll(async () => {
   for (const standards of [true, false]) {
-    bases.set(`plain ${standards}`, await atGateB([ORG, MOVES], standards));
-    bases.set(`value ${standards}`, await atGateB([ORG, CHANNEL], standards));
+    bases.set(String(standards), await atGateB([ORG, MOVES], standards));
   }
 });
 
@@ -82,8 +82,13 @@ function copyOf(f: Factory): Factory {
   return loadFactory(root);
 }
 function play(checks: Checks, todos: Todos, standards: boolean): Factory {
-  const f = copyOf(bases.get(`${todos === "value" ? "value" : "plain"} ${standards}`)!);
+  const f = copyOf(bases.get(String(standards))!);
   verdicts(f, CHECKS[checks]);
+  if (todos === "value") {
+    // A value owed beside the to-do: written in at the gate, because the sample plan has no step to hold one.
+    const p = join(playDir(f, REF), "prereqs.json");
+    writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, "utf8")), external: [ORG, CHANNEL] }));
+  }
   if (todos === "none" || todos === "one") recordPersonTodoDone(f, REF, MOVES.key, { by: "dana" });
   if (todos === "none") recordPersonTodoDone(f, REF, ORG.key, { by: "dana" });
   return f;
