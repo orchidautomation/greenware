@@ -36,8 +36,8 @@ export const USAGE = `usage: bun scripts/release-checks.ts <a|b|c|show> [options
 
 b and c show every command before it is sent, and wait for a yes. Everything lands in one file, safe to hand to an
 agent: .agent-artifacts/release-checks/results.json. A no keeps the result a check already has on this commit, for this
-client. Every run of b reads the balance a few times before its first command and after its last. B10 fails when it fell
-in between, and can't tell when it also falls while nothing runs.
+client. Every run of b reads the balance a few times before its first command and after its last. B10 fails when
+Clay's own answers name a cost. When only the balance fell it can't tell, because the workspace may have spent that itself.
 Exit 0: all passed. 1: something failed. 3: nothing failed, but something is still open. 2: it couldn't start, or it
 stopped halfway.`;
 

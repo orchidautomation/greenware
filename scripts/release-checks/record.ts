@@ -52,6 +52,8 @@ export interface BalanceRun {
   /** How far the balance fell. Null while that isn't known, and `open` says why. */
   spent: { data: number; action: number | null } | null;
   open?: string;
+  /** What Clay's own answers say the Salesforce queries cost. `silent`: so many of them didn't say. */
+  own?: { queries: number; silent: number; data: number; action: number };
   /** How far it fell while this script sent nothing. `after`: only after the last command, where a charge may be booked late. */
   idle?: { data: number; action: number; after?: true };
 }

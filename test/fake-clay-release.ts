@@ -26,7 +26,8 @@
 //   countCost: what one count by a query takes off the balance               balanceIs: the balance it answers with, whatever was spent
 //   drift: { data, action, after }: what each reading of the balance finds gone, whoever spent it, once a command with that word came
 //   topUp: credits that come in with the first query                         killed: the command with this word kills the script that sent it
-//   moveAfter: after this many calls the login opens another workspace     queryCost: what one Salesforce query takes off the balance
+//   moveAfter: after this many calls the login opens another workspace     queryCost: what one Salesforce query takes off the balance, and says it cost
+//   silentCost: a query's answer doesn't say what it cost
 // What goes wrong:
 //   create: how the first create goes wrong though it worked: "exit 1", "exit 5", "cut" (Ctrl-C). It didn't work: "held", "lost"
 //   elsewhere: the action somebody approves in Clay itself, the moment it is held
@@ -316,6 +317,6 @@ if (three === "workflows actions test") {
     : q.includes("NOT IN (SELECT AccountId FROM Opportunity)") && s.is.blanksEmpty ? []
     : q.includes("IsWon = true") ? [{ Id: "006SIM000000001AAA", Name: "Ptarmigan renewal", IsWon: true, CloseDate: new Date().toISOString().slice(0, 10), Account: { Name: "Ptarmigan Ltd", Website: "ptarmigan.example" }, Owner: { Id: "005SIM000000001AAA", Name: "Robin Quill", Email: "robin@client.example", IsActive: true } }]
     : [{ Id: "001SIM000000001AAA" }];
-  ok({ result: records.length ? { success: true, records } : null });
+  ok({ result: records.length ? { success: true, records } : null, ...(s.is.silentCost ? {} : { metadata: { isRefunded: false, upfrontCreditUsage: { totalCost: s.is.queryCost ?? 0 } } }) });
 }
 fail(2, "validation_error", `unknown command ${args.join(" ")}`);

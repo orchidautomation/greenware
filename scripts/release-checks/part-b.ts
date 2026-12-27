@@ -51,8 +51,8 @@ export const CHECKS_B = {
     otherwise: "Make simulated Clay count blanks as live Clay does (src/clay/twin-records.ts), then recheck every count and warning about who gets contacted that uses the filter named here (outcome in src/core/cut-query.ts). When Clay refuses or ignores NotEqual null, or counts nobody by it, #355 must keep asking a dropdown for today's values only.",
   },
   credits: {
-    id: "B10", title: "The credit balance, before and after Part B", settles: "No run of Part B on this commit cost anything, and Clay reports data credits and action credits apart",
-    otherwise: "A check may cost credits, or someone else used the workspace at the same time. When it says that the workspace spends on its own, only one where nothing runs by itself can settle it. The runs under balance in this file say which checks ran in each. When it isn't settled because a query isn't free, nothing is wrong with the check.",
+    id: "B10", title: "What Part B cost: Clay's own answers, and the balance before and after", settles: "No run of Part B on this commit cost anything, and Clay reports data credits and action credits apart",
+    otherwise: "A Salesforce query costs credits: Clay said so in its answer. A balance that only fell is never a failure or a pass, because the workspace may have spent that on its own. The runs under balance in this file say which checks ran in each. When it isn't settled because a query isn't free, nothing is wrong with the check.",
   },
 } satisfies Record<string, Check>;
 
