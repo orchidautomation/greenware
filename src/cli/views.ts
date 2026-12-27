@@ -415,7 +415,6 @@ export function humanNext(play: PlayState, step: Next, view: "board" | "show" | 
     answer: "answer its questions",
     supply_list: "save the suppression list it needs",
     record_todo: "when it is done, with its value",
-    new_play: "a new play, which uses the results quota again",
     retry: play.status === "blocked" && play.stage === "build" && (play.statusMessage ?? "").startsWith(BUILD_BLOCKED) ? "after your to-do is done" : play.status === "blocked" && /clay_session_expired|Clay session expired/.test(play.statusMessage ?? "") ? "after signing in with gw client login" : play.status === "manual" || play.status === "blocked" ? "after fixing the cause" : "recovers the run",
     resume: "resumes a stopped play",
     logs: "what happened in the stage",

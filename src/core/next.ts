@@ -350,7 +350,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           action: "reject_gate",
           command: play.deliverable === "workflow" ? `gw reject ${ref} --gate B --to plan --comment "<what changed>"` : `gw stop ${ref} --comment "Gate A no longer holds" && gw reopen ${ref} --gate A --comment "<what changed>"`,
           needsHuman: true,
-          reason: `what Gate A approved no longer holds, so nothing publishes on it (${cut(gateAArtifactProblem(f, play, play)?.checks.join("; ") ?? gateApprovalProblem(f, play, "A"), 300)}). The user sends it back to Plan, and it is planned, approved at Gate A, built and checked again under what is true now`,
+          reason: `what Gate A approved no longer holds, so nothing publishes on it (${cut(gateAArtifactProblem(f, play, play)?.checks.join("; ") ?? gateApprovalProblem(f, play, "A"), 300)}). Sending it back to Plan has it planned, approved at Gate A, built and checked again under what is true now`,
           review: gateReviewFiles(f, play, "B"),
         };
       }
