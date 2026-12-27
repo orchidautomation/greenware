@@ -251,7 +251,7 @@ for (const [what, opted] of [["values that say who", agreed], ["a yes/no field a
       expect(said).toContain("nothing shows whom this play fails to leave out");
       expect(said).toContain("acme/p-live (published)");
     }
-    expect(gateInShort(f, { ...loadPlay(f, live), stage: "gate_b", status: "awaiting_human" }, "B").warnings).toContain("who opted out can't be told here");
+    expect(gateInShort(f, { ...loadPlay(f, live), stage: "gate_b", status: "gate" }, "B").warnings).toContain("who opted out can't be told here");
     const facts = part.section(f, "acme")!.facts;
     expect(facts.filter((x) => x.state !== "gap")).toEqual([]);
     const said = await page(f);
@@ -280,7 +280,7 @@ for (const [what, opted] of [["values that say who", agreed], ["a yes/no field a
         expect(gate(f, planned, g)).toContain("Opt-outs aren't settled");
         for (const x of unknown) expect(gate(f, planned, g)).toContain(x);
       }
-      expect(gateInShort(f, { ...loadPlay(f, live), stage: "gate_b", status: "awaiting_human" }, "B").warnings).toContain("who opted out isn't settled");
+      expect(gateInShort(f, { ...loadPlay(f, live), stage: "gate_b", status: "gate" }, "B").warnings).toContain("who opted out isn't settled");
       expect(await page(f)).toContain("Greenware can't tell whether these plays leave out everyone who opted out");
     };
     await still();
