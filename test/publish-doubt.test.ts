@@ -13,8 +13,10 @@ import { loadResources } from "../src/clay/resources.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { recordAnswer } from "../src/core/said-done.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
-import { approved, eventAtEveryCall, killedCopy, LOST, World } from "./publish-world.ts";
+import { approved, eventAtEveryCall, killedCopy, LOST, tidyAfterwards, World } from "./publish-world.ts";
 import { decideShown } from "./helpers.ts";
+
+tidyAfterwards();
 
 /**
  * ORCHID-794: approved is only recorded for what gw compared, piece by piece, with what was signed at Gate B; a read that

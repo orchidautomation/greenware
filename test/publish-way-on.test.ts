@@ -20,7 +20,9 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { decideShown, factoryAt } from "./helpers.ts";
-import { approved, copyOf, EVERY_5_MINUTES, killedCopy, LOST, SCENARIO, World } from "./publish-world.ts";
+import { approved, copyOf, EVERY_5_MINUTES, killedCopy, LOST, SCENARIO, tidyAfterwards, World } from "./publish-world.ts";
+
+tidyAfterwards();
 
 /** ORCHID-794: what gw says after a stop at Publish gets a person on, and a play that is done says when it doesn't run. */
 

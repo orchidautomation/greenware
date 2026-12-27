@@ -4,7 +4,9 @@ import type { Factory } from "../src/core/factory.ts";
 import { reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { pausePlay } from "../src/core/pause.ts";
-import { approved, eventAtEveryCall, type Kind, killedCopy, KINDS, LOST, normal, SCENARIO, sends, undisturbed, World } from "./publish-world.ts";
+import { approved, eventAtEveryCall, killedCopy, type Kind, KINDS, LOST, normal, SCENARIO, sends, tidyAfterwards, undisturbed, World } from "./publish-world.ts";
+
+tidyAfterwards();
 
 /**
  * ORCHID-794: Publish puts live only what was approved, once, and always offers a way on. Something happens before and

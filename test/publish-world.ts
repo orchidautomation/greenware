@@ -25,16 +25,20 @@ export const EVERY_5_MINUTES = { frequency: "minutes", interval: 5 };
 
 const realExec = ClayTwin.prototype.exec;
 const clean: (() => void)[] = [];
-afterEach(() => {
-  ClayTwin.prototype.exec = realExec;
-  delete process.env.GW_TWIN_PUBLISH_APPROVAL;
-  delete process.env.GW_SCENARIO;
-  for (const c of clean.splice(0)) c();
-});
 const bases = new Map<Kind, TempFactory>();
-afterAll(() => {
-  for (const b of bases.values()) b.cleanup();
-});
+/** Called once by each test file that uses this one: bun runs a hook only for the file that registers it. */
+export function tidyAfterwards(): void {
+  afterEach(() => {
+    ClayTwin.prototype.exec = realExec;
+    delete process.env.GW_TWIN_PUBLISH_APPROVAL;
+    delete process.env.GW_SCENARIO;
+    for (const c of clean.splice(0)) c();
+  });
+  afterAll(() => {
+    for (const x of bases.values()) x.cleanup();
+    bases.clear();
+  });
+}
 
 const accept = (kind: Kind) => (kind === "workflow" ? { acceptUnverified: "The sample has no holdout data", ackNoStandards: true } : { acceptUnverified: "Fixture holdout is unverified" });
 
