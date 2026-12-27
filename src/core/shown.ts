@@ -21,11 +21,11 @@ import { loadReps } from "./reps.ts";
 import { gateReviewFiles, gateReviewLines } from "./review.ts";
 import type { PlayState } from "./schemas.ts";
 
+const DECISION = "the client decision ";
 /**
  * Every client decision in force (`gw client decide`), field mappings included. A stage reads all of them and a new one
  * can rule out what the play does without a word in common with it, so any that is added, changed or gone counts.
  */
-const DECISION = "the client decision ";
 const clientDecisions = (f: Factory, client: string): [string, unknown][] => Object.entries(decidedNow(f, client)).map(([key, value]) => [DECISION + key, value]);
 /** The keys of those among the parts that changed. */
 export const changedDecisions = (changed: readonly string[]): string[] => changed.filter((k) => k.startsWith(DECISION)).map((k) => k.slice(DECISION.length));
@@ -85,6 +85,13 @@ export const changedParts = (then: Record<string, string>, now: Record<string, s
   Object.keys({ ...then, ...now }).filter((k) => then[k] !== now[k] && !onlyLearned(k, then[k], now[k], most) && !noneShared(k, then[k], now[k]))
     .sort((a, b) => Number(b.startsWith(DECISION)) - Number(a.startsWith(DECISION)))
     .map((k) => (HASH.test(then[k] ?? now[k]!) ? k : `${k}: ${then[k] ?? "not listed"} → ${now[k] ?? "not listed"}`));
+
+/** The client's decisions that were added, changed or taken back since an approval, by name. */
+export function decidedSinceApproval(f: Factory, play: PlayState, then: Record<string, string> | undefined): string[] {
+  if (!then) return [];
+  const now = shownAtGate(f, play, "B");
+  return changedParts(then, now, null).filter((name) => name.startsWith(DECISION));
+}
 
 /** What differs now from what the approval was given on, in words, or null when nothing does. */
 export function shownChanged(then: Record<string, string> | undefined, now: Record<string, string>, most: number | null): string | null {

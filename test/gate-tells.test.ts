@@ -79,7 +79,7 @@ const refusal = (step: () => unknown): string => {
   }
   throw new Error("it wasn't refused");
 };
-const back = (gate: "A" | "B") => `gw reject acme/p-01 --gate ${gate} --to ${gate === "B" ? "plan" : "spec"} --comment "Follow the client's decision contacts.do_not_contact"`;
+const back = (gate: "A" | "B") => `gw reject acme/p-01 --gate ${gate} --to spec --comment "Follow the client's decision contacts.do_not_contact"`;
 /** That a screen names the decision, that it isn't in the play, and how to get it in. */
 function told(gate: "A" | "B", screen: string, where: string): void {
   const flat = screen.replace(/\s+/g, " ");

@@ -102,6 +102,22 @@ for (const gate of ["A", "B"] as const) {
     }, 60_000);
   }
 
+  test(`Gate ${gate}: a review whose writing failed, or that was thrown away, was never shown`, async () => {
+    const root = (await points)[gate];
+    const main = `${process.execPath} ${join(import.meta.dir, "../src/cli/main.ts")}`;
+    const approve = `${main} approve acme/p-01 ${FLAGS[gate].map((x) => `'${x}'`).join(" ")} --no-run`;
+    // `true` is gone long before gw writes its first line.
+    await Promise.all([
+      `${main} show acme/p-01 | true`, `${main} show acme/p-01 >/dev/null`, `${main} show acme/p-01 >&-`, `${main} show acme/p-01 --json >/dev/null`,
+      `${approve} 2>&1 >/dev/null | true`, `${approve} 2>/dev/null`, `${approve} --json 2>/dev/null >/dev/null`,
+    ].map(async (command) => {
+      const f = copy(root);
+      const env = { ...process.env, GW_HOME: f.root, GREENWARE_STATE_DIR: join(f.root, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", NO_COLOR: "1" };
+      await Bun.spawn(["bash", "-c", command], { cwd: f.root, env, stdout: "pipe", stderr: "pipe" }).exited;
+      expect([command, plainYes(f.root, gate)]).toEqual([command, expect.stringContaining(NEWS)]);
+    }));
+  }, 60_000);
+
   test(`Gate ${gate}, the popup: only a review paged to its end counts for a yes given elsewhere`, async () => {
     const f = copy((await points)[gate]);
     const pages: (string | null)[] = [];

@@ -267,13 +267,13 @@ At both gates the hash also covers the client's decisions (`gw client decide`), 
 ```txt
 $ gw client decide acme contacts.do_not_contact 'northwind.example'
 $ gw approve acme/lookalikes-01 --gate B --expect 4bdb7d13…
-gw: Gate B changed since you reviewed it. The client's decisions changed: contacts.do_not_contact is new: "northwind.example". This play was built without that decision, and approving again does not put it in the play. Only going back to Plan does: gw reject acme/lookalikes-01 --gate B --to plan --comment "Follow the client's decision contacts.do_not_contact".
+gw: Gate B changed since you reviewed it. The client's decisions changed: contacts.do_not_contact is new: "northwind.example". This play was built without that decision, and approving again does not put it in the play. Only going back to Spec + Contract does: gw reject acme/lookalikes-01 --gate B --to spec --comment "Follow the client's decision contacts.do_not_contact".
 Nothing was approved. The review now:
 …
 If you want it live as it is, without that decision in it: gw approve acme/lookalikes-01 --gate B --expect 3e40f8e0…
 ```
 
-Choose between the two commands. Approving again publishes the play that was already built and tested, **without** the new decision in it: here it could still contact Northwind. The `gw reject … --to plan` command has Plan, Build and Verify work with the decision and brings you back to Gate B. `verify.holdouts` is the exception: the gates read it themselves, so it counts without a replan, and the message suggests none.
+Choose between the two commands. Approving again publishes the play that was already built and tested, **without** the new decision in it: here it could still contact Northwind. The `gw reject … --to spec` command has Spec write the contract again with the decision, then Plan, and the play waits for you at Gate A before Build, Verify and Gate B follow. `verify.holdouts` is the exception: the gates read it themselves, so it counts without a replan, and the message suggests none.
 
 An approval that was already applied isn't touched by a later decision. Without `--expect`, `gw` compares with the review last shown since the play reached the gate.
 
@@ -283,17 +283,19 @@ The review itself names every decision the plan was made without, at both gates,
 $ gw show acme/lookalikes-01
 …
   NOT IN THIS PLAY: the client's decision contacts.do_not_contact: "northwind.example", which the plan was made without
-  Approving goes ahead with the plan as it is. Only going back to Plan makes the play follow that decision: gw reject acme/lookalikes-01 --gate B --to plan --comment "Follow the client's decision contacts.do_not_contact"
+  Approving goes ahead with the plan as it is. The contract was written without it too, so only going back to Spec + Contract makes the play follow that decision: gw reject acme/lookalikes-01 --gate B --to spec --comment "Follow the client's decision contacts.do_not_contact"
 ```
 
-At Gate A the command goes back to Spec, which writes the contract, and Plan follows. A decision that replaced another one also says what the plan went by. One that says what it said when the play was planned isn't listed, however often it was recorded since. Two more lines can stand there:
+At both gates the command goes back to Spec, which writes the contract, and Plan follows. When only the plan lacks the decision, it goes back to Plan. A field mapping counts with its note, so a changed `--note` is named too. A decision that replaced another one also says what the plan went by. One that says what it said when the play was planned isn't listed, however often it was recorded since. Two more lines can stand there:
 
 - **`STILL IN THIS PLAY: the client's decision …, which is gone since the plan was written`**: somebody removed the decision, or a branch without it was merged, and the play still follows it.
 - **`MAYBE NOT IN THE CONTRACT: the client's decision …`**: it was made while Spec wrote the contract. The plan was made with it, and the contract, which says what Verify checks, may not have been.
 
 If you approve Gate A without `--expect` and without having opened its review, the approval is refused once when there is such a decision. The refusal names it and prints the gate's list; the same command then approves. A plan that a standing `--approve` would approve unseen waits at the gate for you instead, when a decision came after the review you ruled on.
 
-A play that an older `gw` planned has no decisions kept with it. There `gw` goes by the date of each one, so a decision that was made earlier and merged later isn't named until the play is planned again.
+A play that an older `gw` planned has no decisions kept with it. There `gw` goes by the date of each one, so it can miss a decision that was made earlier and merged later. Both gates say so (`Planned by an older gw: a decision merged in later may not be named here.`) until the play is planned again. When only the contract is from an older `gw`, the line says that instead.
+
+Rulings you typed along with a yes that is refused aren't saved. The refusal quotes them, so you can type what still holds again with the new command. A review counts as shown only when it reached you: one whose output was cut off (`| head -1`) or thrown away (`>/dev/null`) doesn't.
 
 ### One list and one command
 
@@ -599,7 +601,7 @@ def handler(context):
     return {"task_release": "live"}
 ```
 
-**The gate has to open at go-live.** Build also fails when a step would still be shut off after `golive.md`'s edits, because it would never run and nobody would notice. A switch a person turns later, like a kill switch, isn't an error: Gate B says `Stays off after go-live` with its name.
+**The gate has to open at go-live.** Build also fails when a check of the run mode would still shut a step off after `golive.md`'s edits: nobody can mean that, and the step would never run. A run mode of its own, such as `backfill`, is fine as long as other steps in the play send or write. Gate B and Publish read the draft for the same thing, and [refuse a step that writes or sends and would stay off](/reference/troubleshooting#would-stay-off-after-go-live-at-gate-b-or-publish). Any other switch may be one you turn on later, such as a kill switch, a pilot that only logs, a true/false `go_live` or an `outreach` that waits for `live`. It is never an error, whatever it's called or asks for: Gate B [shows what it keeps off](#steps-that-stay-off-after-publishing), and you decide.
 
 **A lookup Greenware can't judge needs no gate.** A lookup at a web address, a Use AI step with tools and an action missing from Clay's catalog all pass Build and go live as they are. One that sends or changes something gets the gate, like any other: the plan decides that, because Greenware can't tell. No test runs through such a step, on a real record either, because a test runs a step for real. Never have a gate added just to get a lookup tested. For a table function, a Claygent or a `GET` to a fixed address, you can say that it only looks things up ([`gw client read-only`](/reference/cli#gw-client-read-only)), and then tests run through it. Any other lookup at a web address, and a Use AI step with tools, stays not tested. Gate B lists it [with the other steps no test proves](#steps-no-test-proves), and nothing stops for it.
 
@@ -1224,6 +1226,27 @@ gw reopen acme/lookalikes-01 --gate A --comment 'rewrite golive.md as edits'
 
 Plan rewrites `golive.md` as edits and the play comes back to Gate A. See [the troubleshooting entry](/reference/troubleshooting#a-play-past-gate-a-is-blocked-golivemd-cant-be-applied-as-written--no-stage-ran) for the full message.
 
+#### Steps that stay off after publishing
+
+Some workflows go live with a switch still off: a kill switch, a pilot that only logs, a second phase. When a step that writes or sends would stay off, or one Greenware can't judge, that's the first thing Gate B says, one line for each step:
+
+```txt
+"Tell the account owner" stays off after publishing: `live_sends` is "off" and the step needs "on". To turn it on later, in Clay set `live_sends` to "on" in "Play settings", then publish there.
+Approving publishes snapshot snap_twin27 with golive.md's edits applied by Publish (draft sequences are never launched)
+```
+
+If you want that, approve. If you don't, reject to Plan and say which switch should be on at go-live. When everything that sends or writes stays off, the first line is `Nothing will be sent or written after publishing.`
+
+Two kinds of line don't tell you to turn anything on. A step that `golive.md` switches off `runs only in tests`. A step for a run mode of its own `runs only while run_mode is "backfill"`, and the steps that need `live` don't run then.
+
+A workflow function that the play calls can hold one of its own steps off. Gate B names that step too, and turning it on means changing and publishing the function:
+
+```txt
+"Post the alert", in the function "Alert the team" calls, stays off after publishing: `alerts` is "off" and the step needs "on". To turn it on later, in Clay set `alerts` to "on" in "Alert settings" of the function "Alert the team" calls, then publish there.
+```
+
+Your approval records the steps you were shown. Publish reads the draft again. If another step would stay off, or one of those would run after all, it publishes nothing and the play [goes back to Gate B](/reference/troubleshooting#publish-came-back-and-published-nothing). Once it's live, `gw show` and `ops.md` keep saying which steps are off and how to turn them on.
+
 #### Steps no test proves
 
 A test can't take back a message or a CRM record, so Greenware never runs a step from a test that can send or write outside Clay, or one it can't judge. Verify tests everything before it and checks the message or record it would receive. `gw show` lists each such step once at Gate B, because approving is the first time it runs. The list is what Clay shows of the draft at that moment, with `golive.md`'s edits in. Steps that send, enroll or write outside Clay come first, then those that save to Audiences, then those Greenware can't judge. Each line says why the step is there and what happens once the play is live:
@@ -1231,7 +1254,7 @@ A test can't take back a message or a CRM record, so Greenware never runs a step
 ```txt
 Not proven by a test: 4 steps that send or write, or that Greenware can't judge. Check each before you approve; after publishing, ops.md says how to try them on a few records first:
   "Create account task": writes or sends outside Clay (create-object). Once live, it acts on real people
-  "Tell the team": writes or sends outside Clay (send-message-to-channel-botname). Stays off after go-live: kill_switch is "off" and "Kill switch" asks for "on", and golive.md doesn't change that
+  "Tell the team": writes or sends outside Clay (send-message-to-channel-botname). Stays off after publishing
   "Save the result": writes to Audiences. Once live, it writes to real records in Audiences
   "Look up the domain": calls a web address (GET https://api.example.com/v1/…), and Greenware can't prove that it only reads. Once live, it runs for real people, whatever it does
 ```

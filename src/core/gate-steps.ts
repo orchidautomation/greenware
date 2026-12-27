@@ -9,14 +9,17 @@ import { nowIso, sha256 } from "./fsutil.ts";
 import { goLiveEdits, nodeReach, runModeErrors } from "./golive.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { type JudgedStep, type LeavingStep, readLedger } from "./ledger.ts";
+import { type LiveStep, liveSteps, type Off } from "./made-guard.ts";
 import { lostLines } from "./spent-record.ts";
-import { type LiveStep, liveSteps } from "./made-guard.ts";
 import { oneLineOf } from "./open-settings.ts";
+import { clayPassing, type Passing } from "./passing.ts";
 import { buildsFunction } from "./pipeline.ts";
+import { changeCommand } from "./questions.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import { answered } from "./read-only-functions.ts";
 import type { PlayState } from "./schemas.ts";
 import { snapshotOf } from "./snapshot.ts";
+import { passingOf } from "./wait-out.ts";
 
 /**
  * The steps a person has to look at before they approve Gate B, and try first after publishing (ORCHID-752): one list,
@@ -55,7 +58,8 @@ export interface GateStep {
   starts?: true;
   /** Whether it runs once live; null when that couldn't be read. */
   live?: boolean | null;
-  off?: string;
+  /** It stays off once the play is live: StaysOff says why. */
+  off?: true;
   /** Tests that may have run it for real: nothing was known to hold it off. */
   ran?: Ran;
   /** Tests the guard let run because it stayed inside Clay then. */
@@ -75,8 +79,24 @@ export interface GateStep {
   gone?: true;
 }
 
+/** A step that may send or write and that stays off once the play is live. */
+export interface StaysOff extends Off {
+  id: string;
+  name: string;
+  /** The run mode keeps it off, which nobody can mean, and it is known to send or write: such a draft is never published. */
+  never?: string;
+  /** The step that calls the function it is in. */
+  inside?: string;
+  /** Clay gave no answer about what it calls, so whether it sends or writes at all isn't known. */
+  unread?: true;
+}
+
 export interface DraftSteps {
   steps: GateStep[];
+  /** Every step that stays off after publishing, also one a test proved. None for a function, which runs when something live calls it. */
+  off?: StaysOff[];
+  /** Nothing known to send or write runs once live. The names are the steps that do run and that Greenware can't judge. */
+  idle?: string[];
   /** The play builds a function, so its steps run when something live calls it. */
   function?: true;
   /** Clay didn't show the draft, so the steps are the last ones known. */
@@ -159,14 +179,18 @@ const WAITS_MS = [250, 500, 1000, 1500];
 /** What all the further tries of one reading may take together, so a review still opens when Clay is down. */
 const MORE_MS = 10_000;
 /** Reads as a person, each thing once, and again after a moment when Clay gave no answer. */
-const readAsPerson = (f: Factory, play: PlayState): ReadJson => {
+const readAsPerson = (f: Factory, play: PlayState, failed?: (passing: Passing | null) => void): ReadJson => {
   const client = loadClient(f, play.client);
   const answers = new Map<string, unknown>();
   let spent = 0;
+  let trouble: Passing | null = null;
   const ask = (args: string[]): unknown => {
     try {
-      return answered(args, answerOf(clayx(args, { factory: f, client, stage: "human", play, mode: f.config.clay })));
-    } catch {
+      const r = clayx(args, { factory: f, client, stage: "human", play, mode: f.config.clay });
+      trouble = clayPassing(r);
+      return answered(args, answerOf(r));
+    } catch (e) {
+      trouble = passingOf(e);
       return undefined; // unread: the list then says so itself
     }
   };
@@ -181,6 +205,7 @@ const readAsPerson = (f: Factory, play: PlayState): ReadJson => {
         answer = ask(args);
         spent += Math.max(wait, Date.now() - from);
       }
+      if (answer === undefined) failed?.(trouble);
       answers.set(key, answer);
     }
     return answers.get(key);
@@ -223,14 +248,36 @@ export interface Reading { list: DraftSteps; parts: Part[]; unread: string[]; fi
 const fingerprintOf = (parts: readonly Part[], unread: readonly string[]): string =>
   sha256([canonical({ steps: [...parts].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)), unread: [...new Set(unread)].sort() })]);
 
+/** The steps that stay off once live, and whether that is everything known to send or write. */
+function offIn(now: readonly LiveStep[]): Pick<DraftSteps, "off" | "idle"> {
+  const line = (name: string) => oneLineOf(name).slice(0, 100);
+  const as = (x: { id: string; name: string }, off: Off) => ({ id: x.id, name: line(x.name), why: oneLineOf(off.why), ...(off.how ? { how: oneLineOf(off.how) } : {}) });
+  const known = now.filter((x) => x.writes || x.within?.some((w) => w.writes));
+  return {
+    off: now.flatMap((x): StaysOff[] => [
+      // How to turn on what the run mode holds is in the refusal: here it would read as something to approve.
+      ...(x.off ? [{ ...as(x, x.writes && x.never ? { why: x.off.why } : x.off), ...(x.writes && x.never ? { never: x.never } : {}), ...(!x.writes && x.unread.length ? { unread: true as const } : {}) }] : []),
+      ...(x.within ?? []).map((w) => ({ ...as(w, w.off), inside: line(x.name) })),
+    ]),
+    ...(known.length && known.every((x) => x.off || x.quiet) ? { idle: now.filter((x) => !x.off && !x.quiet).map((x) => line(x.name)) } : {}),
+  };
+}
+
+const planOf = (f: Factory, play: PlayRef): string => {
+  const plan = join(playDir(f, play), "plan.md");
+  return existsSync(plan) ? readFileSync(plan, "utf8") : "";
+};
+
 /** Read the draft and its tests now. `before` is the list this one follows, `arrival` what the play reached Gate B with, `seen` the runs already read. */
 function readSteps(f: Factory, play: PlayState, workflowId: string, before: DraftSteps | null, arrival: readonly Part[] | null, seen: Record<string, SeenRun>): Omit<Reading, "fingerprint"> {
   const read = readAsPerson(f, play);
   const draft = ["workflows", "graph", "get", workflowId, "--mode", "full"];
   const graph = read(draft);
   const golive = goLiveEdits(f, play);
-  const now = liveSteps(graph, draftFacts(f, play, read), typeof golive === "string" ? null : golive);
-  if (!now) return { list: { ...(before ?? { steps: recordedSteps(f, play), unknownRuns: 0 }), unread: true, missing: [inWords(draft.join(" "))] }, parts: [], unread: [draft.join(" ")], runs: {} };
+  const all = liveSteps(graph, draftFacts(f, play, read), typeof golive === "string" ? null : golive);
+  // One that does nothing itself is no news for the list of steps no test proves: only what is off in there is told.
+  const now = all?.filter((x) => !x.quiet);
+  if (!all || !now) return { list: { ...(before ?? { steps: recordedSteps(f, play), unknownRuns: 0 }), idle: undefined, unread: true, missing: [inWords(draft.join(" "))] }, parts: [], unread: [draft.join(" ")], runs: {} };
   const inDraft = new Set((graph as { nodes: Raw[] }).nodes.map((n) => text(n.id) || text(n.nodeId)));
 
   const { runs, unnamed, last } = testsOf(f, play);
@@ -306,7 +353,7 @@ function readSteps(f: Factory, play: PlayState, workflowId: string, before: Draf
     const [last_, here] = [then ? changedSince(then, x)?.why : undefined, met ? changedSince(met, x)?.why : undefined];
     const moved = since?.why ? undefined : last_ ? sinceWhen(last_, "it was last checked for a test") : here ? sinceWhen(here, "the play reached Gate B") : undefined;
     return [{
-      id: x.id, name: line(x.name), why: oneLineOf(x.audiences && starts ? `${x.why}, and ${starts.why}` : x.why), live: x.live, ...(x.writes ? { writes: true } : {}), ...(x.audiences ? { audiences: true } : {}), ...(x.audiences && starts && !starts.failed ? { starts: true } : {}), ...(x.off ? { off: oneLineOf(x.off) } : {}),
+      id: x.id, name: line(x.name), why: oneLineOf(x.audiences && starts ? `${x.why}, and ${starts.why}` : x.why), live: x.live, ...(x.writes ? { writes: true } : {}), ...(x.audiences ? { audiences: true } : {}), ...(x.audiences && starts && !starts.failed ? { starts: true } : {}), ...(x.off ? { off: true } : {}),
       ...history(x.id), ...(since?.why ? { changed: since.why } : {}), ...(moved ? { moved } : {}), ...(since?.unrecorded ? { unrecorded: true } : {}), ...(began ? { began: true } : {}),
     }];
   });
@@ -316,13 +363,14 @@ function readSteps(f: Factory, play: PlayState, workflowId: string, before: Draf
   }
   // First what became a sender behind the tests' back, then what is known to act outside Clay or did, what only writes to Audiences, and what Greenware can't judge.
   const rank = (s: GateStep) => (s.began ? 0 : (s.writes && !s.audiences) || s.past?.sends ? 1 : s.audiences ? 2 : 3);
-  const parts = now.map((x): Part => ({
-    id: x.id, name: x.name, why: x.why, live: x.live, step: x.step, behind: x.behind, unread: x.unread, ...(x.off ? { off: x.off } : {}), ...(x.writes ? { writes: true } : {}), ...(x.audiences ? { audiences: true } : {}),
+  const held = (x: LiveStep) => [...(x.off ? [x.off.why] : []), ...(x.within ?? []).map((w) => `"${oneLineOf(w.name)}": ${w.off.why}`)].join("; ");
+  const parts = all.map((x): Part => ({
+    id: x.id, name: x.name, why: x.why, live: x.live, step: x.step, behind: x.behind, unread: x.unread, ...(held(x) ? { off: held(x) } : {}), ...(x.writes ? { writes: true } : {}), ...(x.audiences ? { audiences: true } : {}),
     // How many tables a workspace has says nothing new about this play.
     ...(x.audiences && starts ? { starts: starts.why.replace(/ has \d+,/, " has too many,"), ...(starts.ids.length ? { among: starts.ids } : {}) } : {}),
   }));
-  const unread = [...new Set([...now.flatMap((x) => x.unread), ...(starts?.unread ?? [])])];
-  return { list: { steps: steps.sort((a, b) => rank(a) - rank(b)), unknownRuns, ...(unread.length ? { missing: [...new Set(unread.map(inWords))] } : {}) }, parts, unread, runs: fresh };
+  const unread = [...new Set([...all.flatMap((x) => x.unread), ...(starts?.unread ?? [])])];
+  return { list: { steps: steps.sort((a, b) => rank(a) - rank(b)), unknownRuns, ...(buildsFunction(play.deliverable) ? {} : offIn(all)), ...(unread.length ? { missing: [...new Set(unread.map(inWords))] } : {}) }, parts, unread, runs: fresh };
 }
 /** "the function behind it (t_1) has changed since" as a sentence that says since when. */
 const sinceWhen = (why: string, when: string) => `${why[0]!.toUpperCase()}${why.slice(1)}${why.endsWith(" since") ? ` ${when}` : ""}`;
@@ -386,44 +434,131 @@ export function noteDraftSteps(f: Factory, play: PlayState): DraftSteps {
 /** The list as it was last read, for a pane that only shows it. It never reads Clay. */
 export const draftSteps = (f: Factory, play: PlayState): DraftSteps => kept(f, play)?.list ?? (play.stage === "gate_b" && play.status === "gate" && draftOf(f, play)?.workflowId ? { ...NO_STEPS, notRead: true } : NO_STEPS);
 
+/** Why a draft isn't published, and what the new plan is told. */
+export interface NeverOn { why: string; replan: string }
+/** True of every such draft: golive.md may set no run mode, set it in another step than the check reads, or the check may ask for another word. */
+export const RUN_MODE_REPLAN = "set the run mode to live at go-live in the step the live-run checks read it from, and have each of them ask for live";
+
 /**
- * Why publishing this draft would leave its writes off for good: golive.md sets a run mode that isn't "live", and a step
- * that writes stays shut with golive.md's edits in. Plan refuses such a plan now (runModeErrors); this is a draft an older
- * gw built. A draft whose check asks for the same word opens, so it passes. Read from the last reading, never from Clay.
+ * Why publishing this draft makes no sense whatever the person wants: the run mode keeps a step that sends or writes off
+ * before and after golive.md's edits. Build refuses that too (neverLiveErrors); this is a draft an older gw built. Read
+ * from the last reading, never from Clay. Anything else that keeps a step off may be meant: staysOffLines shows it.
  */
-export function runModeNeverOpens(f: Factory, play: PlayState): string | null {
-  const wrong = wrongRunMode(f, play);
-  return wrong && neverRuns(wrong, draftSteps(f, play).steps);
+export function neverTurnsOn(f: Factory, play: PlayState): NeverOn | null {
+  return play.deliverable === "workflow" ? neverOn(wrongRunMode(f, play), draftSteps(f, play).off ?? []) : null;
 }
 /** golive.md's lines that set a run mode to something other than "live", or null. */
 function wrongRunMode(f: Factory, play: PlayState): string | null {
   const edits = goLiveEdits(f, play);
-  const plan = join(playDir(f, play), "plan.md");
   if (typeof edits === "string" || !edits.length) return null;
-  return runModeErrors(edits, existsSync(plan) ? readFileSync(plan, "utf8") : "").filter((e) => e.startsWith("golive.md")).join("; ") || null;
+  return runModeErrors(edits, planOf(f, play)).filter((e) => e.startsWith("golive.md")).join("; ") || null;
 }
-function neverRuns(wrong: string, steps: readonly Pick<GateStep, "name" | "writes" | "live" | "off">[]): string | null {
-  const shut = steps.filter((s) => s.writes && s.live === false && !s.off);
-  return shut.length ? `${wrong}. That is ${shut.map((s) => `"${oneLineOf(s.name)}"`).join(", ")}` : null;
+/** How many reasons are told in full. */
+const REASONS = 3;
+const quoted = (steps: readonly { name: string }[]) => steps.map((s) => `"${oneLineOf(s.name)}"`).join(", ");
+function neverOn(wrong: string | null, off: readonly StaysOff[]): NeverOn | null {
+  const shut = off.filter((s) => s.never);
+  if (!shut.length) return null;
+  if (wrong) return { why: `${wrong}. That is ${quoted(shut)}`, replan: RUN_MODE_REPLAN };
+  const reasons = [...new Set(shut.map((s) => s.never!))];
+  return {
+    why: reasons.slice(0, REASONS).map((why) => {
+      const held = shut.filter((s) => s.never === why);
+      return `${quoted(held)} ${held.length === 1 ? "writes or sends" : "write or send"}, and would stay off after go-live: ${why}, and golive.md doesn't change that`;
+    }).join(". ") + (reasons.length > REASONS ? `. So would ${quoted(shut.filter((s) => reasons.indexOf(s.never!) >= REASONS))}` : ""),
+    replan: RUN_MODE_REPLAN,
+  };
 }
+
 /**
- * The same before Publish changes or sends anything, for a play an older gw took through Gate B. That gw kept no reading
- * of the draft, so Clay is read now. `unread`: Clay didn't show enough to tell, and nobody may take that for a yes.
+ * The lines on what stays off, for Gate B before a person approves, and with `live` for gw show and ops.md once it is
+ * published. The one place that words them; every line is a warning.
  */
-export function runModeAtPublish(f: Factory, play: PlayState): { shut: string } | { unread: string } | null {
+export function staysOffLines(d: Pick<DraftSteps, "off" | "idle">, live = false): { text: string; tone: "warn" }[] {
+  if (!d.off?.length) return [];
+  const after = live ? "now" : "after publishing";
+  return [
+    ...(!d.idle ? [] : [d.idle.length
+      ? `Nothing known to send or write runs ${after}. Greenware can't tell what ${quoted(d.idle.map((name) => ({ name })))} ${d.idle.length === 1 ? "does, and that step runs" : "do, and those steps run"}.`
+      : live ? "This workflow is live, and it sends and writes nothing now." : "Nothing will be sent or written after publishing."]),
+    ...d.off.map((s) => `${nameIn(d.off!, s)}${s.inside ? `, in the function "${s.inside}" calls,` : ""} stays off${live ? "" : " after publishing"}: ${s.why}.${s.how ? ` ${s.how}.` : ""}`),
+  ].map((text) => ({ text, tone: "warn" as const }));
+}
+
+/** What Publish finds in the draft before it changes or sends anything. */
+export type AtPublish =
+  | { shut: NeverOn }
+  /** Clay didn't show enough to tell, and nobody may take that for a yes. `passing`: it will when it answers again. */
+  | { unread: string; passing: Passing | null; wrong: boolean }
+  | {
+    /** What stays off, by step. */
+    off: StaysOff[]; idle?: string[];
+    /** The steps that run, by id, when all of what they do could be read. */
+    runs: string[];
+    /** What couldn't be told: whether a step runs, or what something behind one does. It stops nothing. */
+    unsure: string[];
+  };
+/** The same before Publish does anything. An older gw kept no reading of the draft, and golive.md or the draft may be at fault, so Clay is read now. */
+export function neverOnAtPublish(f: Factory, play: PlayState): AtPublish {
+  const workflow = play.deliverable === "workflow" ? draftOf(f, play)?.workflowId : undefined;
+  if (!workflow) return { off: [], runs: [], unsure: [] };
   const wrong = wrongRunMode(f, play);
-  const workflow = wrong && draftOf(f, play)?.workflowId;
-  if (!wrong || !workflow) return null;
-  const read = readAsPerson(f, play);
+  let passing: Passing | null = null;
+  const read = readAsPerson(f, play, (p) => void (passing ??= p));
   const edits = goLiveEdits(f, play);
   const steps = liveSteps(read(["workflows", "graph", "get", workflow, "--mode", "full"]), draftFacts(f, play, read), typeof edits === "string" ? null : edits);
-  const shut = steps && neverRuns(wrong, steps);
+  const found = steps && offIn(steps);
+  const shut = found && neverOn(wrong, found.off!);
   if (shut) return { shut };
-  return !steps || steps.some((s) => s.writes && s.live === null) ? { unread: wrong } : null;
+  // A function or an agent that Clay doesn't show leaves a step unjudged, and the rest of the draft still says what runs.
+  if (!steps || ((passing || wrong) && steps.some((s) => s.writes && s.live === null))) {
+    return { unread: `${wrong ? `${wrong}. ` : ""}Clay didn't show ${steps ? "all of the draft" : "the draft"}, so gw can't tell which steps ${wrong ? "those are" : "would stay off"}`, passing, wrong: !!wrong };
+  }
+  const line = (name: string) => oneLineOf(name).slice(0, 100);
+  const missing = [...new Set(steps.flatMap((s) => s.unread).map(inWords))];
+  return {
+    off: found!.off!, ...(found!.idle ? { idle: found!.idle } : {}), runs: steps.filter((s) => s.live && !s.unread.length).map((s) => s.id),
+    unsure: [
+      ...steps.filter((s) => s.live === null).map((s) => `"${line(s.name)}": ${oneLineOf(s.why)}. Greenware couldn't read whether it runs once live.`),
+      ...(missing.length ? [`Clay gave no answer about ${missing.join(", ")} when this was published, also when asked again, so Greenware can't tell what ${quoted(steps.filter((s) => s.unread.length))} would do.`] : []),
+    ],
+  };
 }
-export const RUN_MODE_REPLAN = "set the run mode to live at go-live";
+
+/**
+ * How the steps that stay off differ from the ones the person saw when they approved Gate B, or null when they don't.
+ * `approved` is undefined in an approval made before Gate B showed them: then any step that stays off is news.
+ */
+export function offUnseen(found: Extract<AtPublish, { off: unknown }>, approved: readonly { id: string; name: string }[] | undefined): string | null {
+  const news = found.off.filter((s) => !s.unread && !approved?.some((x) => x.id === s.id));
+  // A step in a function goes by its caller's id and its own.
+  const runs = (approved ?? []).filter((x) => found.runs.includes(x.id.split("/")[0]!) && !found.off.some((s) => s.id === x.id));
+  return [
+    ...(news.length ? staysOffLines({ off: news }).map((l) => l.text) : []),
+    ...runs.map((x) => `"${oneLineOf(x.name)}" was to stay off when you approved, and would now run after publishing.`),
+  ].join(" ") || null;
+}
+
+const HAVE_IT_PLANNED = "Have it planned again: ";
+const reopenWith = (ref: PlayRef, replan: string) => `gw reopen ${refString(ref)} --gate A --comment "${replan}"`;
 /** How a play past Gate B gets there, and how Publish's refusal ends when nothing else helps. */
-export const runModeReopen = (ref: PlayRef): string => `Have it planned again: gw reopen ${refString(ref)} --gate A --comment "${RUN_MODE_REPLAN}"`;
+export const neverOnReopen = (ref: PlayRef): string => `${HAVE_IT_PLANNED}${reopenWith(ref, RUN_MODE_REPLAN)}`;
+/** The command Publish's refusal ended with, or null: a retry would only be refused again. */
+export const neverOnCommand = (play: PlayState): string | null => (play.statusMessage?.endsWith(`. ${neverOnReopen(play)}`) ? reopenWith(play, RUN_MODE_REPLAN) : null);
+
+/**
+ * What a published play says of the steps that don't run, for gw show and ops.md. A draft the run mode keeps from
+ * sending isn't published, so `shut` means that it already was: by an older gw, or by a publish that was only recorded now.
+ */
+export function liveNotes(play: PlayState, found: AtPublish): PlayState["liveNotes"] {
+  if ("shut" in found) {
+    const anew = changeCommand({ ...play, status: "done" }, found.shut.replan).replace(/^.*?: /, "");
+    return { wrong: true, lines: [`This workflow is live, but not all of it runs. ${found.shut.why}. In Clay, set what holds it off to its live value and publish there. From then on it acts on real people, so try it on a few records first. Or start a new play: ${anew}`] };
+  }
+  if ("unread" in found) return { lines: [], unsure: [`This workflow is live, and gw couldn't check that every step that writes or sends runs. ${found.unread}. Look in Clay at what holds each one off`] };
+  const lines = staysOffLines(found, true).map((l) => l.text);
+  return lines.length || found.unsure.length ? { lines, ...(found.unsure.length ? { unsure: found.unsure } : {}) } : undefined;
+}
 
 /** The review an approval covers: its hash, and when it was shown. */
 export interface Covered { hash?: string; at?: string }
@@ -515,9 +650,8 @@ function saidOf(s: GateStep, isFunction = false, published = false): string {
   const sent = s.past ? !!s.past.sends : !!s.writes && !s.audiences;
   const fate = !s.why
     ? s.gone ? `It isn't in the draft any more${s.past?.why ? "" : ", and Greenware kept no record of what it did"}` : "As it is now, it sends and writes nothing"
-    : s.off ? `Stays off after go-live: ${s.off}, and golive.md doesn't change that`
     : isFunction ? "It runs for real people whenever something live calls this function"
-    : s.live === false ? "Nothing turns it on at go-live, so it won't act on real people"
+    : s.off || s.live === false ? (published ? "It stays off, so nothing starts it until a person turns it on" : "Stays off after publishing")
     : published ? null
     : s.live === null || s.live === undefined ? "Greenware couldn't read whether it runs once live, so count on it acting on real people"
     : s.audiences ? "Once live, it writes to real records in Audiences" : s.writes ? "Once live, it acts on real people" : "Once live, it runs for real people, whatever it does";
@@ -533,7 +667,7 @@ function saidOf(s: GateStep, isFunction = false, published = false): string {
 }
 
 /** Two steps with one name are told apart by the id Clay shows for each. */
-const nameIn = (steps: readonly GateStep[], s: GateStep) => `"${s.name}"${steps.filter((x) => x.name === s.name).length > 1 ? ` (${s.id})` : ""}`;
+const nameIn = (steps: readonly { id: string; name: string }[], s: { id: string; name: string }) => `"${s.name}"${steps.filter((x) => x.name === s.name).length > 1 ? ` (${s.id})` : ""}`;
 
 /** Gate B's lines about those steps: each once, those known to send or write first. */
 export function draftStepLines(d: DraftSteps): { text: string; warn: boolean; heading?: boolean }[] {

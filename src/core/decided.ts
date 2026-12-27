@@ -5,7 +5,7 @@
  */
 import { type Decision, currentDecisions, decisionLog, HOLDOUTS_KEY } from "./decisions.ts";
 import type { Factory } from "./factory.ts";
-import { describeEntry, loadFieldMap } from "./fields.ts";
+import { describeEntry, type FieldEntry, loadFieldMap } from "./fields.ts";
 import { stageDef } from "./pipeline.ts";
 import { movedAudienceLines } from "./plan-audiences.ts";
 import { changeCommand } from "./questions.ts";
@@ -15,12 +15,14 @@ import type { PlayState } from "./schemas.ts";
 import type { TypedFlag } from "./typed-flags.ts";
 
 const worded = (d: Decision): string => d.value + (d.note ? ` (${d.note})` : "");
+/** A field mapping with all of it that a stage reads: a note can change what to do with the field. "none" has its note as the reason already. */
+const wordedEntry = (e: FieldEntry): string => describeEntry(e) + (e.note && !("none" in e && e.none === e.note) ? ` (${e.note})` : "");
 
 /** Every decision in force by key, field mappings included, as the person reads it: never who made it or when. */
 export function decidedNow(f: Factory, client: string): Record<string, string> {
   return Object.fromEntries([
     ...currentDecisions(f, client).map((d) => [d.key, worded(d)]),
-    ...Object.entries(loadFieldMap(f, client)).map(([concept, e]) => [`fields.${concept}`, describeEntry(e)]),
+    ...Object.entries(loadFieldMap(f, client)).map(([concept, e]) => [`fields.${concept}`, wordedEntry(e)]),
   ]);
 }
 
@@ -69,7 +71,7 @@ function lateByTime(f: Factory, play: PlayState): LateDecision[] {
   return [
     ...currentDecisions(f, play.client).filter((d) => d.key !== HOLDOUTS_KEY && d.at >= since && then.get(d.key) !== worded(d)).map((d) => ({ key: d.key, value: worded(d), ...(then.has(d.key) ? { was: then.get(d.key)! } : {}) })),
     // The field map keeps no history: only when an entry was last decided.
-    ...Object.entries(loadFieldMap(f, play.client)).filter(([, e]) => (e.at ?? "") >= since).map(([concept, e]) => ({ key: `fields.${concept}`, value: describeEntry(e) })),
+    ...Object.entries(loadFieldMap(f, play.client)).filter(([, e]) => (e.at ?? "") >= since).map(([concept, e]) => ({ key: `fields.${concept}`, value: wordedEntry(e) })),
   ];
 }
 
@@ -95,21 +97,26 @@ export function decidedSincePlan(f: Factory, play: PlayState, gate: "A" | "B"): 
   const atSpec = play.deliverable === "workflow" ? play.decidedThen?.spec : undefined;
   const contract = atSpec ? against(atSpec).filter((d) => !late.some((x) => x.key === d.key)).map((d): LateDecision => ({ ...d, contractOnly: true })) : [];
   const decisions = [...late, ...contract];
-  return { decisions, reject: goBack(play, gate, decisions.map((d) => d.key)) };
+  return { decisions, reject: goBack(f, play, gate, decisions.map((d) => d.key)) };
 }
 
-/** Whether only Spec, which writes the contract, takes all of these in: from Gate A a rejection can go back that far. */
-const needsSpec = (play: PlayState, gate: "A" | "B"): boolean => gate === "A" && play.deliverable === "workflow" && play.decidedThen?.spec !== undefined;
+/** Whether only Spec takes all of these in: it wrote the contract, which says what Verify checks, without one of them. */
+function needsSpec(f: Factory, play: PlayState, keys: readonly string[]): boolean {
+  const then = play.deliverable === "workflow" ? play.decidedThen?.spec : undefined;
+  if (!then) return false;
+  const now = decidedNow(f, play.client);
+  return keys.some((k) => then[k] !== now[k]);
+}
 
 /** The command that sends the play back to go by these decisions. */
-export function goBack(play: PlayState, gate: "A" | "B", keys: readonly string[], typed?: readonly TypedFlag[]): string {
+export function goBack(f: Factory, play: PlayState, gate: "A" | "B", keys: readonly string[], typed?: readonly TypedFlag[]): string {
   if (!keys.length) return "";
   const command = changeCommand(play, `Follow the client's ${keys.length === 1 ? "decision" : "decisions"} ${keys.join(", ")}`, { typed }).replace(/^To change it: /, "");
-  return needsSpec(play, gate) ? command.replace(/^(gw reject \S+ --gate A)(?! --to)/, "$1 --to spec") : command;
+  return needsSpec(f, play, keys) ? command.replace(/^(gw reject \S+ --gate [AB])(?: --to plan)?/, "$1 --to spec") : command;
 }
 
 /** The stage that goes by the client's decisions. */
-const backTo = (play: PlayState, gate: "A" | "B"): string => stageDef(needsSpec(play, gate) ? "spec" : play.deliverable === "workflow" ? "plan" : gate === "A" ? "spec" : "build", play.deliverable).title;
+const backTo = (f: Factory, play: PlayState, gate: "A" | "B", keys: readonly string[]): string => stageDef(needsSpec(f, play, keys) ? "spec" : play.deliverable === "workflow" ? "plan" : gate === "A" ? "spec" : "build", play.deliverable).title;
 
 export function notInPlay(d: LateDecision): string {
   const what = `the client's decision ${d.key}`;
@@ -123,15 +130,23 @@ export function notInPlay(d: LateDecision): string {
 export function decidedSinceLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   const { decisions, reject } = decidedSincePlan(f, play, gate);
   if (!decisions.length) return [];
-  const one = decisions.length === 1;
+  const that = decisions.length === 1 ? "that decision" : "those decisions";
   const plan = decisions.filter((d) => !d.contractOnly);
-  const spec = stageDef("spec", play.deliverable).title;
-  const onward = gate === "B" && decisions.some((d) => d.contractOnly) ? `. Only ${spec} writes the contract again: at Gate A, reject with --to spec` : "";
+  const keys = decisions.map((d) => d.key);
+  const only = plan.length && needsSpec(f, play, keys) ? `The contract was written without ${decisions.length === 1 ? "it" : "them"} too, so only` : "Only";
   return [
     ...plan.map((d): ReviewLine => ({ text: notInPlay(d), tone: "bad" })),
     ...decisions.filter((d) => d.contractOnly).map((d): ReviewLine => ({ text: notInPlay(d), tone: "warn" })),
-    { text: `  Approving goes ahead with the ${plan.length ? "plan" : "contract"} as it is. ${onward && !plan.length ? "To change that" : `Only going back to ${backTo(play, gate)} makes the play follow ${one ? "that decision" : "those decisions"}`}: ${reject}${onward}`, tone: "warn" },
+    { text: `  Approving goes ahead with the ${plan.length ? "plan" : "contract"} as it is. ${only} going back to ${backTo(f, play, gate, keys)} makes the play follow ${that}: ${reject}`, tone: "warn" },
   ];
+}
+
+/** What nobody can tell of a play whose plan or contract an older gw wrote, which kept no decisions: said, never left out. */
+function olderGw(play: PlayState): ReviewLine[] {
+  const text = !play.decidedThen?.[planner(play)] ? "Planned by an older gw: a decision merged in later may not be named here."
+    : play.deliverable === "workflow" && !play.decidedThen.spec ? "The contract was written by an older gw: a decision made since may not be in it, and isn't named here."
+    : null;
+  return text ? [{ text, tone: "warn" }] : [];
 }
 
 /**
@@ -139,7 +154,7 @@ export function decidedSinceLines(f: Factory, play: PlayState, gate: "A" | "B"):
  * first: the client's decisions the play was made without and, at Gate B, the plan's audiences that hold another number
  * than at Gate A. None of it is in `shownAtGate`'s "warnings", which has the decisions and the numbers by name.
  */
-export const sincePlanLines = (f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] => [...decidedSinceLines(f, play, gate), ...(gate === "B" ? movedAudienceLines(f, play) : [])];
+export const sincePlanLines = (f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] => [...decidedSinceLines(f, play, gate), ...olderGw(play), ...(gate === "B" ? movedAudienceLines(f, play) : [])];
 
 /**
  * What makes decisions count that came after the play was planned: another yes only says the person has seen them. ""
@@ -153,5 +168,5 @@ export function howToCount(f: Factory, play: PlayState, gate: "A" | "B", keys: r
   const late = keys.filter((k) => k !== HOLDOUTS_KEY && (decisions.some((d) => d.key === k && !d.contractOnly) || (byTime && inForce[k] === undefined)));
   if (!late.length) return "";
   const [it, that] = late.length === 1 ? ["it", "that decision"] : ["them", "those decisions"];
-  return `This play was ${gate === "A" ? "planned" : "built"} without ${that}, and approving again does not put ${it} in the play. Only going back to ${backTo(play, gate)} does: ${goBack(play, gate, late, typed)}`;
+  return `This play was ${gate === "A" ? "planned" : "built"} without ${that}, and approving again does not put ${it} in the play. Only going back to ${backTo(f, play, gate, late)} does: ${goBack(f, play, gate, late, typed)}`;
 }

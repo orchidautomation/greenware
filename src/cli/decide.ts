@@ -18,6 +18,7 @@ import { commandOf } from "./args.ts";
 import { docsFor } from "./docs-links.ts";
 import type { Io } from "./drive.ts";
 import { forReader } from "./next-words.ts";
+import { printLine, wasRead } from "./raw-output.ts";
 import { dim, green, headline, nextLine, red, termWidth, truncate, visibleLength, wrapCommand, wrapHanging, wrapReflow, yellow } from "./format.ts";
 
 /** `✓ <what was recorded>`, cut to the width. */
@@ -183,10 +184,10 @@ export function refused(f: Factory, io: Io, ref: PlayRef, e: unknown, typed: rea
   } catch {
     next = nextLine(`gw show ${refString(play)}`);
   }
-  console.error(`gw: ${e.message}`);
+  printLine(2, `gw: ${e.message}`);
   if (!io.json) console.error(`docs: ${docsFor(e.message)}`);
   if (next) io.print(next);
-  refusalPrinted(e);
+  if (wasRead(2)) refusalPrinted(e);
   return 1;
 }
 

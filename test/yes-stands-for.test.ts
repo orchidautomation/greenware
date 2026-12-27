@@ -62,7 +62,7 @@ async function recorded(gate: "A" | "B"): Promise<Factory> {
 const LEGAL = { key: "contacts.do_not_contact", value: "northwind.example", by: "sam" };
 for (const gate of ["A", "B"] as const) {
   const yes = gate === "A" ? A : B;
-  const back = `gw reject acme/p-01 --gate ${gate} --to ${gate === "B" ? "plan" : "spec"} --comment "Follow the client's decision contacts.do_not_contact"`;
+  const back = `gw reject acme/p-01 --gate ${gate} --to spec --comment "Follow the client's decision contacts.do_not_contact"`;
   test(`a client decision made after Gate ${gate} was shown is named to a yes to that review, once, with what makes it count`, async () => {
     const f = copy((await points)[gate === "A" ? "gateA" : "gateB"]);
     const { hash } = reviewGate(f, ref, gate);
@@ -77,7 +77,7 @@ for (const gate of ["A", "B"] as const) {
         said = (e as Error).message;
       }
       expect(said).toContain('The client\'s decisions changed: contacts.do_not_contact is new: "northwind.example".');
-      expect(said).toContain(`This play was ${gate === "A" ? "planned" : "built"} without that decision, and approving again does not put it in the play. Only going back to ${gate === "B" ? "Plan" : "Spec + Contract"} does: ${back}`);
+      expect(said).toContain(`This play was ${gate === "A" ? "planned" : "built"} without that decision, and approving again does not put it in the play. Only going back to Spec + Contract does: ${back}`);
       expect(said.toLowerCase()).toContain("nothing was approved");
       expect([loadPlay(g, ref).status, isGateApproved(g, ref, gate)]).toEqual(["gate", false]);
       const now = /--expect ([0-9a-f]{64})/.exec(said)?.[1];
@@ -88,8 +88,8 @@ for (const gate of ["A", "B"] as const) {
       expect(loadPlay(g, ref).stage).toBe(gate === "A" ? "build" : "publish");
     }
     // Going back is the other way out, as it is printed.
-    decideGate(same, ref, { gate, decision: "rejected", comment: "Follow the client's decision contacts.do_not_contact", to: gate === "B" ? "plan" : undefined });
-    expect(loadPlay(same, ref).stage).toBe("plan");
+    decideGate(same, ref, { gate, decision: "rejected", comment: "Follow the client's decision contacts.do_not_contact", to: "spec" });
+    expect(loadPlay(same, ref).stage).toBe("spec");
   });
 
   test(`Gate ${gate} takes one visit while no decision changed, and a later one doesn't end an approval that was applied`, async () => {

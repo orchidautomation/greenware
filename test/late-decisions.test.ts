@@ -13,12 +13,12 @@ import { decide } from "../src/core/decisions.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { decideGate, type GateDecision, isGateApproved, reviewGate } from "../src/core/gates.ts";
-import { createPlay, loadPlay, type PlayRef, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { readBy, tempFactory } from "./helpers.ts";
+import { readBy, tempFactory, wsFacts } from "./helpers.ts";
 
 const ref: PlayRef = { client: "acme", id: "p-01" };
 const YES = { A: { gate: "A", decision: "approved" }, B: { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true } } as const satisfies Record<string, GateDecision>;
@@ -46,6 +46,16 @@ const agents = (during: (stage: string) => void = () => {}, cap?: number): Runne
   },
 });
 
+/** `gw client decide acme fields.owner "Owner ID" --note …`, with the field in the workspace facts it is looked up in. */
+function owner(f: Factory, note: string): void {
+  const facts = join(f.root, "clients", "acme", "workspace.json");
+  const had = existsSync(facts) ? readFileSync(facts) : null;
+  writeFileSync(facts, JSON.stringify(wsFacts({ fields: { companies: [{ id: "f_owner", name: "Owner ID", dataType: "text" }], people: [], deals: [] } })));
+  decide(f, "acme", { key: "fields.owner", value: "Owner ID", note, by: "sam" });
+  if (had) writeFileSync(facts, had);
+  else rmSync(facts);
+}
+
 /** The play at both gates. It was specified and planned with two decisions and a field mapping, and one more came while Spec ran. */
 const points = (async () => {
   const { f } = tempFactory({ gold: true });
@@ -53,6 +63,7 @@ const points = (async () => {
   decide(f, "acme", { key: "icp.employees", value: "200-2000", by: "sam" });
   decide(f, "acme", { key: "outreach.sequencer", value: "instantly", by: "sam" });
   decide(f, "acme", { key: "fields.icp_score", value: "none", note: "they don't score accounts", by: "sam" });
+  owner(f, "the AE who owns the account");
   createPlay(f, "acme", "lookalikes off the last 45 days of closed-won, routed to AEs", { id: ref.id });
   const runner = agents((stage) => void (stage === "spec" && decide(f, "acme", { key: "reach.cooldown", value: "90 days", by: "sam" })));
   await advance(f, ref, { runner });
@@ -99,6 +110,7 @@ for (const gate of ["A", "B"] as const) {
     rmSync(fields(f));
     expect(lines(f, gate)).toEqual([
       'STILL IN THIS PLAY: the client\'s decision fields.icp_score, which is gone since the plan was written. It said "none (they don\'t score accounts)"',
+      'STILL IN THIS PLAY: the client\'s decision fields.owner, which is gone since the plan was written. It said "Owner ID (companies, f_owner, text, read-only) (the AE who owns the account)"',
       'NOT IN THIS PLAY: the client\'s decision icp.employees: "50-500", which the plan was made without (it went by "200-2000")',
       'STILL IN THIS PLAY: the client\'s decision outreach.sequencer, which is gone since the plan was written. It said "instantly"',
     ]);
@@ -112,17 +124,67 @@ for (const gate of ["A", "B"] as const) {
     const said = gateReviewLines(f, loadPlay(f, ref), gate).slice(0, 2);
     expect(said).toEqual([
       { text: 'MAYBE NOT IN THE CONTRACT: the client\'s decision reach.cooldown: "90 days", which wasn\'t there when Spec started to write it. The plan was made with it', tone: "warn" },
-      { text: `  Approving goes ahead with the contract as it is. ${gate === "A" ? "Only going back to Spec + Contract makes the play follow that decision" : "To change that"}: gw reject acme/p-01 --gate ${gate} --to ${gate === "A" ? "spec" : "plan"} --comment "Follow the client's decision reach.cooldown"${gate === "A" ? "" : ". Only Spec + Contract writes the contract again: at Gate A, reject with --to spec"}`, tone: "warn" },
+      { text: `  Approving goes ahead with the contract as it is. Only going back to Spec + Contract makes the play follow that decision: gw reject acme/p-01 --gate ${gate} --to spec --comment "Follow the client's decision reach.cooldown"`, tone: "warn" },
     ]);
     // They have been told, so the yes counts; and going back to Spec takes the decision in.
     decideGate(copy(f.root), ref, { ...YES[gate], expectedArtifactHash: reviewGate(f, ref, gate).hash });
-    if (gate === "B") return;
-    decideGate(f, ref, { gate: "A", decision: "rejected", to: "spec", comment: "Follow the client's decision reach.cooldown" });
+    decideGate(f, ref, { gate, decision: "rejected", to: "spec", comment: "Follow the client's decision reach.cooldown" });
     const play = await advance(f, ref, { runner: agents() });
     expect(play).toMatchObject({ stage: "gate_a", status: "gate" });
     expect(decidedSincePlan(f, play, "A").decisions).toEqual([]);
   }, 60_000);
+
+  test(`Gate ${gate} names a mapped field whose note changed, and a hash from before the note approves nothing`, async () => {
+    const f = copy((await points)[gate]);
+    const { hash } = reviewGate(f, ref, gate);
+    expect(lines(f, gate)).toEqual([]);
+    owner(f, "NOT for EMEA: route those to nobody");
+    const field = "Owner ID (companies, f_owner, text, read-only)";
+    expect(lines(f, gate)).toEqual([`NOT IN THIS PLAY: the client's decision fields.owner: "${field} (NOT for EMEA: route those to nobody)", which the plan was made without (it went by "${field} (the AE who owns the account)")`]);
+    for (const expectedArtifactHash of [hash, undefined]) {
+      const g = copy(f.root);
+      expect(refusal(() => decideGate(g, ref, { ...YES[gate], expectedArtifactHash }))).toContain("NOT for EMEA: route those to nobody");
+      expect(loadPlay(g, ref).status).toBe("gate");
+    }
+  }, 60_000);
+
+  test(`Gate ${gate} says that a play an older gw planned, or whose contract one wrote, may lack a decision it can't name`, async () => {
+    const f = copy((await points)[gate]);
+    const said = () => gateReviewLines(f, loadPlay(f, ref), gate).map((l) => l.text).filter((l) => l.includes("older gw"));
+    expect(said()).toEqual([]);
+    const { plan } = loadPlay(f, ref).decidedThen!;
+    savePlay(f, { ...loadPlay(f, ref), decidedThen: { plan } });
+    expect(said()).toEqual(["The contract was written by an older gw: a decision made since may not be in it, and isn't named here."]);
+    savePlay(f, { ...loadPlay(f, ref), decidedThen: undefined });
+    expect(said()).toEqual(["Planned by an older gw: a decision merged in later may not be named here."]);
+    expect(showJson(f, loadPlay(f, ref)).gate!.warnings).toContain(said()[0]!);
+  }, 60_000);
+
+  test(`Gate ${gate}: rulings typed with a yes that is refused are said not to be saved, unless the command it prints has them`, async () => {
+    const f = copy((await points)[gate]);
+    const { hash } = reviewGate(f, ref, gate);
+    decide(f, "acme", { key: "contacts.do_not_contact", value: "northwind.example", by: "kim" });
+    if (gate === "B") writeFileSync(join(playDir(f, ref), "verification.md"), "Changed");
+    const words = "Skip accounts in EMEA";
+    const said = refusal(() => decideGate(f, ref, { ...YES[gate], comment: words, expectedArtifactHash: hash }));
+    expect(said).toContain(`What you typed with it wasn't saved: "${words}". Type what still holds of it again.`);
+    expect(refusal(() => decideGate(f, ref, { ...YES[gate], comment: "yes", expectedArtifactHash: hash }))).not.toContain("wasn't saved");
+  }, 60_000);
 }
+
+test("Gate B asks for the yes to no client standards together with the review nobody was shown, so the second try counts", async () => {
+  const f = copy((await points).B);
+  const { ackNoStandards: _, ...yes } = YES.B;
+  const said = refusal(() => decideGate(f, ref, yes));
+  expect(said).toContain("you haven't been shown this review yet");
+  expect(said).toContain("- It also needs your yes to publishing without client standards, because no client standards apply");
+  const command = said.split("\n").at(-1)!;
+  expect(command).toContain(" --ack-no-standards");
+  // With the review read, only the flag is missing, and nothing else is asked.
+  expect(refusal(() => decideGate(copy(f.root), ref, yes))).toStartWith("Gate B: no client standards apply");
+  decideGate(f, ref, { ...yes, ackNoStandards: true, expectedArtifactHash: /--expect (\S+)/.exec(command)![1]! });
+  expect(loadPlay(f, ref).stage).toBe("publish");
+}, 60_000);
 
 const LIMIT = { gate: "A", decision: "rejected", by: "sam", comment: "Plan limit: cap 25 -> 10", approveReplan: true } as const;
 const LATE = { key: "contacts.do_not_contact", value: "northwind.example", by: "kim" };

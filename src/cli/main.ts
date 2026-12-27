@@ -51,7 +51,7 @@ import { type KnownArgs, sameWordsAgain } from "./shell.ts";
 import { gateMissing, refuseSplitRef } from "./slips.ts";
 import { saidYes } from "./yes.ts";
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
-import { printRaw } from "./raw-output.ts";
+import { printLine, printRaw, wasRead } from "./raw-output.ts";
 import { bunProcess, carryOn, detachRun, emit, type Io, KEEP_WAITING, landing, leaveWaiting, nextLines, runHere, waitFor } from "./drive.ts";
 import { awaitsClayLogin, diedLongAgo, goesOnByItself, longDead, loginWait, pendingWait, stillInTurn } from "../core/wait-out.ts";
 import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, soundStep, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
@@ -219,7 +219,7 @@ Decide
       send a gate back with what to change
       To Plan (workflow A), Spec (segment/function A) or Build (B). --to picks
       the stage: A decompose|research|spec|plan (native routes: decompose|spec),
-      B plan|build|verify (workflows). At A, "Qn: <answer>" lines in the comment
+      B spec|plan|build|verify (workflows). At A, "Qn: <answer>" lines in the comment
       replace the assumed answers they name. --rows <ids> (B, to build or
       verify): test rows Verify must re-run, checked against the draft's test
       dataset; ids typed in the comment are only words. --approve (workflow A)
@@ -673,7 +673,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     const gate = stageDef(play.stage).gate;
     const opened = gate ? tryReview(f, ref, gate) : null;
     io.emit(showJson(f, play, opened));
-    opened?.printed();
+    if (wasRead(1)) opened?.printed();
     markShown(f, ref, assumed);
     return 0;
   }
@@ -777,6 +777,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     }
     for (const l of gateReviewLines(f, play, "B", gateB)) say(block(l.text, "  "));
   } else if (existsSync(join(playDir(f, ref), "published.json"))) {
+    for (const l of [...(play.liveNotes?.lines ?? []), ...(play.liveNotes?.unsure ?? [])]) say(`\n${play.liveNotes!.wrong ? red(block(l, "")) : yellow(block(l, ""))}`);
     const owed = [...owedLines(f, play), ...laterLines(f, play)];
     if (owed.length) say("");
     for (const l of owed) say(block(l.text, l.tone === "heading" ? "" : "  "));
@@ -799,7 +800,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const step = humanNext(play, next, "review");
   if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
   // Last: only a review that was printed to its end counts as shown.
-  (gateA ?? gateB)?.printed();
+  if (wasRead(1)) (gateA ?? gateB)?.printed();
   return 0;
 }
 
@@ -854,7 +855,7 @@ function makeIo(argv: string[]): Io {
   const options = rest.includes("--") ? rest.slice(0, rest.indexOf("--")) : rest;
   // version/update print their own JSON; gw clay passes its arguments to Clay untouched.
   const json = cmd !== undefined && !["clay", "version", "update", "upgrade"].includes(cmd) && options.includes("--json");
-  const out = console.log.bind(console);
+  const out = (line: string) => printLine(1, line);
   if (json) console.log = console.error.bind(console);
   return { json, print: (line) => out(line), emit: (obj) => out(JSON.stringify(obj)) };
 }
@@ -2856,13 +2857,14 @@ function reportError(e: unknown, io: Io): number {
     const [line, ...rest] = usageErrorLines(HELP, c.message, argv, subcommands, knownClients);
     console.error([`gw: ${line}`, ...rest, `docs: ${docs}`].join("\n"));
   } else {
-    console.error(`gw: ${c.message}`);
+    printLine(2, `gw: ${c.message}`);
     // --json keeps stderr's one `gw:` line and carries the same URL in the object instead.
     if (!io.json) console.error(`docs: ${docs}`);
   }
   if (c.code === "internal" && process.env.GW_DEBUG) console.error((e as Error)?.stack);
   if (io.json) io.emit({ ok: false, error: { code: c.code, message: c.message, ...c.details, docs } });
-  refusalPrinted(e);
+  // With --json the whole refusal is in the object on stdout too.
+  if (wasRead(2) || (io.json && wasRead(1))) refusalPrinted(e);
   return c.exit;
 }
 
