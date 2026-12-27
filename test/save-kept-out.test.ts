@@ -1,7 +1,7 @@
 /**
- * Every file of a play, kept out of git or holding what git mustn't get, at every stop of the play (ORCHID-753). Each case
- * is saved to GitHub, cloned on a second computer and gone on with there: the play reaches its end, or stops with the
- * true reason and a command that works the first time. Nothing GitHub got has a text of a file that was kept out.
+ * A play is saved whole or not at all (ORCHID-753), at every stop of a play: with a line of .gitignore over one of its
+ * files, with a file git mustn't get or that is damaged, and gone on with on a second computer that lacks a file. What gw
+ * says about it works the first time, and no file GitHub has ever differs from the one here.
  *
  * GW_KEPT_OUT=all runs every case, GW_KEPT_OUT=2/4 the second quarter of them; without it, a spread of them.
  */
@@ -12,12 +12,12 @@ import { join, relative } from "node:path";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
 import type { Factory } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
-import { verifyRecord } from "../src/core/integrity.ts";
 import { neededFiles } from "../src/core/needed-files.ts";
-import { playFileKind } from "../src/core/play-files.ts";
+import { playFileKind, SAVED_PLAY_FILES, SAVED_PLAY_SAMPLES } from "../src/core/play-files.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { playBranch, readSave, saveLine, saveNow } from "../src/core/record-git.ts";
+import { sendingLines } from "../src/core/save-choice.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { tempFactory } from "./helpers.ts";
@@ -113,8 +113,8 @@ function filesIn(dir: string, at = dir): string[] {
   });
 }
 
-const TROUBLED = ["at the audit", "at Gate B", "at the end"] as const;
-/** Takes a troubled play from its idea to the end; `stop` is called at each of its three stops. */
+const TROUBLED = ["at Gate A", "at the audit", "at Gate B", "at the end"] as const;
+/** Takes a troubled play from its idea to the end; `stop` is called at each of its four stops, and ends it with "sent back". */
 async function trouble(f: Factory, stop: (at: (typeof TROUBLED)[number]) => unknown): Promise<void> {
   const runner = new Troubled();
   const go = async (stage: string, status: string) => {
@@ -128,12 +128,13 @@ async function trouble(f: Factory, stop: (at: (typeof TROUBLED)[number]) => unkn
   await go("plan", "blocked");
   resetForRetry(f, ref);
   await go("gate_a", "gate");
+  if (stop("at Gate A") === "sent back") return;
   decideGate(f, ref, { gate: "A", decision: "approved", by: "sam", comment: "1: yes, they get the tasks" });
   await go("audit", "manual");
   stop("at the audit");
   acceptFindings(f, ref, { comment: "The cap is agreed with the client", by: "sam" });
   expect(loadPlay(f, ref).stage).toBe("gate_b");
-  stop("at Gate B");
+  if (stop("at Gate B") === "sent back") return;
   decideGate(f, ref, { gate: "B", decision: "approved", by: "sam", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, ackTodos: ["access.crm"] });
   await go("document", "done");
   stop("at the end");
@@ -224,8 +225,8 @@ function onHub(): string {
   const blobs = Bun.spawnSync(["git", "cat-file", "--batch"], { cwd: hub.bare, stdin: Buffer.from(objects.map((x) => x.split(" ")[0]).join("\n")), env: process.env }).stdout.toString();
   return [objects.join("\n"), blobs, hub.git(["log", "--all", "--format=%an %ae %B"], hub.bare), ...hub.state.pulls.map((p) => `PULL REQUEST ${p.title}\n${p.body}`)].join("\n");
 }
-/** Each file of a play that a save doesn't write itself, by its text. */
-const snapshotOf = (dir: string) => Object.fromEntries([...new Bun.Glob("**/*").scanSync({ cwd: dir, dot: true })].filter((x) => x !== "next-time.json").sort().map((x) => [x, readFileSync(join(dir, x), "utf8")]));
+/** The files of a folder by their text; only those a save sends, when asked. */
+const snapshotOf = (dir: string, only?: "saved") => Object.fromEntries([...new Bun.Glob("**/*").scanSync({ cwd: dir, dot: true })].filter((x) => !only || playFileKind(x) === only).sort().map((x) => [x, readFileSync(join(dir, x), "utf8")]));
 
 /** Where on GitHub a name is, so that a failure says it. */
 function whereOnHub(name: string): string[] {
@@ -235,10 +236,10 @@ function whereOnHub(name: string): string[] {
   return [...inFiles, ...inPulls, ...(inFiles.length + inPulls.length ? [] : ["an older version or a commit message"])];
 }
 
-/** The play's branch on a second computer, which has what the person takes there by hand: gw's secret, the twin, the client's own lists. */
-function secondComputer(f: Factory): Factory {
+/** A branch on a second computer, which has what the person takes there by hand: gw's secret, the twin, the client's own lists. */
+function secondComputer(f: Factory, branch = BRANCH): Factory {
   const root = join(work, `clone-${n}`);
-  hub.git(["clone", "--quiet", "--branch", BRANCH, hub.bare, root]);
+  hub.git(["clone", "--quiet", "--branch", branch, hub.bare, root]);
   for (const x of [".greenware/secret", ".greenware/twin", "clients/acme/gold", "clients/acme/suppression"]) if (existsSync(join(f.root, x))) cpSync(join(f.root, x), join(root, x), { recursive: true });
   return reload({ root } as Factory);
 }
@@ -317,43 +318,77 @@ const needed = neededFiles("workflow");
 type Case = [name: string, run: () => Promise<void>];
 const cases: Case[] = [];
 
-async function keptOut(stop: Stop, files: string[], patterns = files.map((x) => `/${x}`)): Promise<void> {
-  on = await factoryAt(stop, (dir) => writeFileSync(join(dir, ".gitignore"), `${patterns.join("\n")}\n`));
-  const r = saveNow(on, ref);
-  expect(r.problem).toBeUndefined();
-  for (const file of files) {
-    expect(hub.files(BRANCH)).not.toContain(`plays/acme/p-01/${file}`);
-    expect([file, whereOnHub(planted(file))]).toEqual([file, []]);
-  }
+/** The files of the play a save sends, by path from the factory's root. */
+const sentFrom = (f: Factory): string[] => [
+  ...[...new Bun.Glob("**/*").scanSync({ cwd: playDir(f, ref) })].filter((x) => playFileKind(x) === "saved").map((x) => `plays/acme/p-01/${x}`),
+  "index/acme/p-01.md", ...(existsSync(join(playDir(f, ref), "next-time.json")) ? ["clients/acme/lessons/p-01.md"] : []),
+].sort();
+/** GitHub has the whole play, and every file of it is the one here, byte for byte. */
+function same(f: Factory): void {
+  const of = (all: string[]) => all.filter((x) => /^(?:plays|index)\/|\/lessons\//.test(x)).sort();
+  expect(of(hub.files(BRANCH)).filter((x) => !x.includes("p-02"))).toEqual(sentFrom(f));
+  for (const x of sentFrom(f)) expect([x, hub.file(BRANCH, x)]).toEqual([x, readFileSync(join(f.root, x), "utf8")]);
+}
+/** Nothing of the play is on GitHub: no branch, no pull request and none of its texts. */
+function nothing(files: readonly string[]): void {
+  expect(hub.branches()).toEqual(["main"]);
+  expect(hub.state.pulls).toEqual([]);
+  for (const x of files) expect([x, whereOnHub(planted(x))]).toEqual([x, []]);
+}
+const ignore = (f: Factory, ...lines: string[]) => writeFileSync(join(playDir(f, ref), ".gitignore"), lines.map((x) => `${x}\n`).join(""));
+
+/** The play on a second computer without some of its files, as a commit made by hand leaves it: it ends, or stops once and names them. */
+async function without(stop: Stop, files: string[]): Promise<void> {
+  on = await factoryAt(stop, () => {});
+  expect(saveNow(on, ref).problem).toBeUndefined();
+  same(on);
   const f = (on = await onGitHub(secondComputer(on)));
+  for (const x of files) rmSync(join(playDir(f, ref), x));
   const stops = await goOn(f);
-  // One stop at most, for what isn't there, and it names it. Only what gw can't do without stops a play.
   expect(named(stops).length).toBeLessThanOrEqual(1);
   expect(stops).toEqual(named(stops));
   const missing = files.filter((x) => named(stops)[0]?.split(" missing ")[0]!.includes(x));
   for (const x of missing) expect(needed.has(x)).toBe(true);
   if (stop === "done") expect(stops).toEqual([]);
   if (/gate|approved/.test(stop)) for (const x of files) if (["spec.md", "contract.json", "plan.md", "workflow.mmd", "prereqs.json", "requirements.json"].includes(x) || (stop.includes("b") && ["verification.md", "verification.json", "audit.md", "audit.json", "snapshot.json"].includes(x))) expect([x, missing.includes(x)]).toEqual([x, true]);
-  // What the second computer saved on its way holds none of it either.
-  if (readSave(f, ref)) expect((await sent(f, ref)).problem).toBeUndefined();
-  for (const file of files) expect([file, whereOnHub(planted(file))]).toEqual([file, []]);
 }
 
 for (const stop of STOPS) {
   const files = upTo(stop);
-  for (const file of files.filter((x) => needed.has(x))) cases.push([`${stop}: ${file} kept out of git`, () => keptOut(stop, [file])]);
-  const others = files.filter((x) => !needed.has(x) && !x.startsWith("approvals/"));
-  for (const x of files.filter((x) => x.startsWith("approvals/"))) cases.push([`${stop}: ${x} kept out of git`, async () => {
-    on = await factoryAt(stop, (dir) => writeFileSync(join(dir, ".gitignore"), `/${x}\n`));
+  for (const file of files.filter((x) => needed.has(x))) cases.push([`${stop}: ${file} isn't on the second computer`, () => without(stop, [file])]);
+  for (const x of files.filter((x) => x.startsWith("approvals/"))) cases.push([`${stop}: ${x} isn't on the second computer`, async () => {
+    on = await factoryAt(stop, () => {});
     expect(saveNow(on, ref).problem).toBeUndefined();
     on = await onGitHub(secondComputer(on));
+    rmSync(join(playDir(on, ref), x));
     const stops = await goOn(on);
     // An approval that isn't there never counts, whatever else says so: the gate is asked again.
     expect(stops.length).toBe(stop === "done" ? 0 : 1);
     for (const s of stops) expect(s).toContain(`(no ${x}, which another computer may keep out of git)`);
   }]);
-  cases.push([`${stop}: every file kept out that no stage needs`, () => keptOut(stop, others)]);
-  cases.push([`${stop}: everything kept out but the play's state`, () => keptOut(stop, files.filter((x) => !x.startsWith("approvals/")), ["*", "!/state.json", "!/events.jsonl", "!/idea.md", "!/approvals", "!/approvals/*"])]);
+  cases.push([`${stop}: nothing no stage needs is on the second computer`, () => without(stop, files.filter((x) => !needed.has(x) && !x.startsWith("approvals/")))]);
+  cases.push([`${stop}: only the play's state is on the second computer`, () => without(stop, files.filter((x) => !x.startsWith("approvals/")))]);
+
+  cases.push([`${stop}: a line over any file, there or not, keeps the play here; without the line it goes whole`, async () => {
+    on = await factoryAt(stop, () => {});
+    const f = on;
+    for (const x of [...SAVED_PLAY_FILES, ...SAVED_PLAY_SAMPLES]) {
+      ignore(f, "# mine", `/${x}`);
+      const r = saveNow(f, ref);
+      expect([x, r.held, r.problem]).toEqual([x, true, `gw saves a play whole or not at all, and line 2 of plays/acme/p-01/.gitignore (/${x}) keeps ${x} out of git. To save it, delete that line and run gw save acme/p-01`]);
+    }
+    nothing(files);
+    expect(readFileSync(join(f.root, "index/acme/p-01.md"), "utf8")).toBe("# acme/p-01\n\n- Now: not saved\n");
+    ignore(f);
+    expect(type(f, "gw save acme/p-01").code).toBe(0);
+    same(f);
+    const before = hub.git(["rev-parse", BRANCH], hub.bare);
+    // GitHub's copy from before stays as it was.
+    ignore(f, "*.md");
+    writeFileSync(join(playDir(f, ref), "breakdown.md"), "newer\n");
+    expect(saveNow(f, ref)).toMatchObject({ held: true, behind: true });
+    expect(hub.git(["rev-parse", BRANCH], hub.bare)).toBe(before);
+  }]);
 
   cases.push([`${stop}: a rep's name in every file`, async () => {
     on = await factoryAt(stop, (dir) => {
@@ -374,25 +409,20 @@ for (const stop of STOPS) {
       const rows = Array.from({ length: 200 }, (_, i) => ({ first_name: who, last_name: `W${i}`, company: "Northwind" }));
       on = await factoryAt(stop, () => {});
       expect(saveNow(on, ref).problem).toBeUndefined();
-      const before = hub.git(["rev-parse", BRANCH], hub.bare);
       const p = join(playDir(on, ref), file);
       const text = readFileSync(p, "utf8");
+      const signed = file.endsWith(".json") && typeof (JSON.parse(text) as Json).mac === "string";
       writeFileSync(p, file.endsWith(".json") ? text.replace(/^\s*\{/, `{ "rows": ${JSON.stringify(rows)},`) : `${text}\n${rows.slice(0, 6).map((_, i) => `| ${who} | +44 20 7946 0${100 + i} |`).join("\n")}\n`);
-      const r = saveNow(on, ref);
-      const line = saveLine(r);
       // The plan has to hold the people it reaches and leaves out, so these files may name them (cli/private-files.ts).
-      if (MAY_NAME.includes(file) || !r.problem) return expect([r.problem, MAY_NAME.includes(file) || whereOnHub(who).length === 0]).toEqual([undefined, true]);
-      expect(line).toContain(file);
-      expect(line).toContain("GitHub has this play as it was at an earlier save");
-      expect(hub.git(["rev-parse", BRANCH], hub.bare)).toBe(before);
-      expect(whereOnHub(who)).toEqual([]);
-      expect(line.includes("or add the file to .gitignore")).toBe(!needed.has(file) && !file.startsWith("approvals/"));
-      if (!printed(line.replace(/gw save.*/, ""))) return;
-      doAs(on, line);
-      expect(await goOn(on)).toEqual([]);
-      await sent(on, ref);
-      expect(saveLine(saveNow(on, ref))).not.toContain(file);
-      expect(whereOnHub(who)).toEqual([]);
+      if (MAY_NAME.includes(file) && !signed) return expect(saveNow(on, ref).problem).toBeUndefined();
+      await refused(file, who);
+    }]);
+    if (file.endsWith(".json")) cases.push([`${stop}: ${file} is damaged`, async () => {
+      on = await factoryAt(stop, () => {});
+      expect(saveNow(on, ref).problem).toBeUndefined();
+      const p = join(playDir(on, ref), file);
+      writeFileSync(p, readFileSync(p, "utf8").slice(0, -20));
+      await refused(file, "", "is damaged: it can't be read as JSON");
     }]);
   }
 
@@ -408,88 +438,170 @@ for (const stop of STOPS) {
   }]);
 }
 
-for (const stop of TROUBLED) {
-  for (const files of [...COPIED.map((x) => [x]), [...COPIED]]) {
-    cases.push([`a play with trouble, ${stop}: ${files.length > 1 ? "all that gw copies" : files[0]} kept out of git`, async () => {
-      on = await factoryAt(stop, (dir) => writeFileSync(join(dir, ".gitignore"), files.map((x) => `/${x}\n`).join("")));
-      const before = snapshotOf(playDir(on, ref));
-      expect(saveNow(on, ref).problem).toBeUndefined();
-      for (const x of files) expect([x, whereOnHub(planted(x))]).toEqual([x, []]);
-      // What a person typed is there as typed, and the files on this computer are as they were.
-      expect(whereOnHub("they get the tasks")).not.toEqual([]);
-      if (stop !== "at the audit") expect(whereOnHub("The cap is agreed with the client")).not.toEqual([]);
-      expect(snapshotOf(playDir(on, ref))).toEqual(before);
-      // Saved once more with nothing new, nothing changes there.
-      saveNow(on, ref); // the pull request's address, on the play's page
-      const tip = hub.git(["rev-parse", BRANCH], hub.bare);
-      expect(saveNow(on, ref).problem).toBeUndefined();
-      expect(hub.git(["rev-parse", BRANCH], hub.bare)).toBe(tip);
-      // Another computer goes on with that state: gw signed it.
-      expect(loadPlay(secondComputer(on), ref).stage).toBe(loadPlay(on, ref).stage);
-    }]);
-  }
+/** The play isn't saved because of this file, and what gw says to do about it works: its command, or the file put back. */
+async function refused(file: string, who: string, why = ""): Promise<void> {
+  const f = on!;
+  const before = hub.git(["rev-parse", BRANCH], hub.bare);
+  const line = saveLine(saveNow(f, ref));
+  expect(line).toContain(`plays/acme/p-01/${file} ${why}`.trim());
+  expect(line).toContain("GitHub has this play as it was at an earlier save");
+  expect(line).not.toContain("add the file to .gitignore");
+  expect(hub.git(["rev-parse", BRANCH], hub.bare)).toBe(before);
+  if (who) expect(whereOnHub(who)).toEqual([]);
+  if (!printed(line.replace(/gw save.*/, ""))) return;
+  doAs(f, line);
+  expect(await goOn(f)).toEqual([]);
+  await sent(f, ref);
+  expect(saveNow(f, ref).problem).toBeUndefined();
+  if (who) expect(whereOnHub(who)).toEqual([]);
+  same(f);
 }
 
-cases.unshift(["with trouble, saved from the first milestone to the last: nothing gw copies from a kept-out file is there", async () => {
-  const t = tempFactory({ gold: true });
-  try {
-    hub = new PretendGitHub();
-    const f = await onGitHub(t.f);
-    mkdirSync(join(f.root, "plays/acme"), { recursive: true });
-    writeFileSync(join(f.root, "plays/acme/.gitignore"), COPIED.map((x) => `/p-01/${x}\n`).join(""));
-    const stops: string[] = [];
-    await trouble(f, async (stop) => stops.push(stop));
-    expect(stops).toEqual([...TROUBLED]);
-    const r = await sent(f, ref);
-    expect([r.problem, r.left]).toEqual([undefined, undefined]);
-    for (const x of COPIED) expect([x, whereOnHub(planted(x))]).toEqual([x, []]);
-    expect(hub.file(BRANCH, "clients/acme/lessons/p-01.md")).toContain("see audit.md on the computer this play ran on");
-  } finally {
-    t.cleanup();
+for (const stop of TROUBLED) for (const x of COPIED) cases.push([`a play with trouble, ${stop}: a line over ${x}, which gw copies`, async () => {
+  on = await factoryAt(stop, (dir) => writeFileSync(join(dir, ".gitignore"), `/${x}\n`));
+  const f = on;
+  expect(saveNow(f, ref).held).toBe(true);
+  // Gone by hand, it still says so elsewhere.
+  rmSync(join(playDir(f, ref), x), { force: true });
+  expect(saveNow(f, ref).held).toBe(true);
+  nothing(COPIED);
+  ignore(f);
+  expect(saveNow(f, ref).problem).toBeUndefined();
+  same(f);
+}]);
+
+cases.unshift(["a question gw deletes once a person ruled on it, and a finding the play is sent back for: neither goes with a later save", async () => {
+  for (const file of ["needs-ruling.md", "verification.json"]) {
+    const t = tempFactory({ gold: true });
+    try {
+      hub = new PretendGitHub();
+      const f = await onGitHub(t.f);
+      mkdirSync(join(f.root, "plays/acme"), { recursive: true });
+      writeFileSync(join(f.root, "plays/acme/.gitignore"), `/p-01/${file}\n`);
+      await trouble(f, (stop) => {
+        expect(readSave(f, ref)).toMatchObject({ held: true });
+        if (stop === (file === "needs-ruling.md" ? "at Gate A" : "at Gate B")) {
+          decideGate(f, ref, stop === "at Gate A" ? { gate: "A", decision: "rejected", by: "sam", comment: "1: yes, they get the tasks. And leave out Canada" } : { gate: "B", decision: "rejected", to: "build", by: "sam", comment: "Leave out the companies the last test named" });
+          if (stop === "at Gate A") expect(existsSync(join(playDir(f, ref), file))).toBe(false);
+          expect(saveNow(f, ref).held).toBe(true);
+          return "sent back";
+        }
+      });
+      nothing(COPIED);
+    } finally {
+      t.cleanup();
+      hub.close();
+    }
   }
 }]);
 
-cases.unshift(["an approval changed by hand gets no signature from the copy git gets, and a damaged file stays here", async () => {
-  const lines = ["/prereqs.json", "/verification.json"];
+cases.unshift(["an approval changed by hand is named, never left out, and the play's other files stay here too", async () => {
   on = await factoryAt("at Gate B", (dir) => {
-    writeFileSync(join(dir, ".gitignore"), `${lines.join("\n")}\n`);
     const at = join(dir, "approvals/A.json");
     writeFileSync(at, readFileSync(at, "utf8").replace(/"by": "[^"]*"/, '"by": "mallory"'));
-    writeFileSync(join(dir, "contract.json"), '{ "assertions": [ ');
   });
-  expect(saveNow(on, ref).problem).toBeUndefined();
-  expect(hub.files(BRANCH)).toContain("plays/acme/p-01/state.json");
-  for (const x of ["approvals/A.json", "contract.json"]) expect(hub.files(BRANCH)).not.toContain(`plays/acme/p-01/${x}`);
-  // One that gw signed is there, still signed, without what it took from prereqs.json.
-  hub.close();
-  on = await factoryAt("at Gate B", (dir) => writeFileSync(join(dir, ".gitignore"), `${lines.join("\n")}\n`));
-  expect(saveNow(on, ref).problem).toBeUndefined();
-  const there = JSON.parse(hub.file(BRANCH, "plays/acme/p-01/approvals/A.json")) as Json;
-  expect([there.decision, there.acknowledgedTodos, verifyRecord(on.root, there)]).toEqual(["approved", undefined, true]);
+  const r = saveNow(on, ref);
+  expect(r.held).toBe(true);
+  expect(r.problem).toStartWith("plays/acme/p-01/approvals/A.json failed signature verification (edited by hand?). This file is the record of Gate A's approval");
+  expect(r.problem).not.toContain(".gitignore");
+  nothing(COPIED);
 }]);
 
-cases.unshift(["from the first save to the last: the files gw's own texts quote are kept out", async () => {
-  const out = ["breakdown.json", "questions.json", "requirements.json", "audiences.json", "contract.json", "plan.md", "prereqs.json", "verification.json", "audit.json"];
-  const t = tempFactory({ gold: true });
-  try {
-    hub = new PretendGitHub();
-    const f = await onGitHub(t.f);
-    createPlay(f, "acme", "lookalikes off the last 45 days of closed-won", { id: "p-01" });
-    writeFileSync(join(playDir(f, ref), ".gitignore"), out.map((x) => `/${x}\n`).join(""));
-    expect(await goOn(f, new Planting())).toEqual([]);
-    expect(await sent(f, ref)).toMatchObject({ milestone: "done", pushed: expect.any(String) });
-    expect((await sent(f, ref)).problem).toBeUndefined();
-    for (const file of out) {
-      expect(readFileSync(join(playDir(f, ref), file), "utf8")).toContain(planted(file));
-      expect([file, whereOnHub(planted(file))]).toEqual([file, []]);
+cases.unshift(["saved, merged, pulled and gone on with: every file of the play is the one here, byte for byte", async () => {
+  on = await factoryAt("a_approved", () => {});
+  let f = on;
+  const git = (...args: string[]) => hub.git(args, f.root);
+  // A line of the log nobody can read is a line of it all the same.
+  const log = join(playDir(f, ref), "events.jsonl");
+  writeFileSync(log, `${readFileSync(log, "utf8")}{"ts": "2026-01-01T00:0\nnot an event\n`);
+  for (const step of ["here", "on the second computer"]) {
+    expect(saveNow(f, ref).problem).toBeUndefined();
+    same(f);
+    hub.merge(BRANCH);
+    const before = snapshotOf(playDir(f, ref));
+    // The person commits what is here, as git asks before a pull, and takes what was merged.
+    git("add", "--all");
+    git("commit", "--quiet", "--allow-empty", "-m", step);
+    git("pull", "--quiet", "--no-rebase", "--no-edit", "https://github.com/acme-gtm/factory.git", "main");
+    expect(git("status", "--porcelain")).toBe("");
+    expect(snapshotOf(playDir(f, ref))).toEqual(before);
+    if (step === "here") {
+      hub.git(["checkout", "--quiet", "-B", "main"], f.root);
+      expect(readFileSync(log, "utf8")).toContain("\nnot an event\n");
+      f = on = await onGitHub(secondComputer(f, "main"));
+      expect(snapshotOf(playDir(f, ref), "saved")).toEqual(Object.fromEntries(Object.entries(before).filter(([x]) => playFileKind(x) === "saved")));
     }
-    expect(hub.state.pulls[0]!.body).toContain("ept out of git");
-  } finally {
-    t.cleanup();
   }
+  expect(await goOn(f)).toEqual([]);
+  expect((await sent(f, ref)).problem).toBeUndefined();
+  same(f);
+}]);
+
+cases.unshift(["the first commit: a play that can't go is named, and nothing it left elsewhere goes; the client's files and other plays do", async () => {
+  on = await factoryAt("done", (dir) => writeFileSync(join(dir, ".gitignore"), "/idea.md\n"));
+  hub.close();
+  hub = new PretendGitHub();
+  rmSync(join(on.root, ".git"), { recursive: true });
+  const yaml = join(on.root, "factory.yaml");
+  writeFileSync(yaml, readFileSync(yaml, "utf8").replace(/\nsaves:\n(?: .*\n)+/, "\n"));
+  let f = reload(on);
+  createPlay(f, "acme", "a second play for the same client", { id: "p-02" });
+  writeFileSync(join(playDir(f, { client: "acme", id: "p-02" }), "research.md"), "Builds on lesson p-01#1\n");
+  const answers = join(f.root, "clients/acme/answers.jsonl");
+  const own = (play: string, answer: string) => `${JSON.stringify({ key: `crm.${play}`, answer, source: "standing", evidence: "asked", play: `acme/${play}`, at: "2026-01-01T00:00:00.000Z" })}\n`;
+  writeFileSync(answers, `${own("p-01", "from the first")}${own("p-02", "from the second")}{"key": "cut sho\n`);
+  let lines: string[] = [];
+  f = on = await onGitHub(f, (s) => ((lines = sendingLines(s)), true));
+  expect(lines.join("\n")).toContain("Not sent:     acme/p-01: gw saves a play whole or not at all, and line 1 of plays/acme/p-01/.gitignore (/idea.md) keeps idea.md out of git");
+  expect(lines.join("\n")).toContain("Not sent:     1 entry of clients/acme/answers.jsonl stays here: nothing says which play it is from, and acme/p-01 can't be saved");
+  nothing(upTo("done"));
+  const there = hub.files("main");
+  expect(there.filter((x) => x.includes("p-01"))).toEqual([]);
+  expect(there).toContain("plays/acme/p-02/idea.md");
+  expect(there).toContain("clients/acme/client.yaml");
+  expect(hub.file("main", "clients/acme/answers.jsonl")).toBe(own("p-02", "from the second"));
+  expect(hub.file("main", "clients/acme/answers.md")).not.toContain("from the first");
+  expect(there).not.toContain("clients/acme/audience-recipes.json");
+  expect(hub.file("main", "index/acme/p-02.md")).toContain("- Builds on: lesson p-01#1 (not saved)\n");
+  expect(readSave(f, ref)).toMatchObject({ held: true });
+  // The other play's own save says no more, and the first goes whole once its line is gone.
+  expect(saveNow(f, { client: "acme", id: "p-02" }).problem).toBeUndefined();
+  for (const x of upTo("done")) expect([x, whereOnHub(planted(x))]).toEqual([x, []]);
+  ignore(f);
+  expect(saveNow(f, ref).problem).toBeUndefined();
+  same(f);
+  expect(hub.file(BRANCH, "clients/acme/answers.jsonl")).toContain("from the first");
+}]);
+
+cases.unshift(["an audit that stopped the play, on a computer without audit.json: gw accept says what is missing", async () => {
+  on = await factoryAt("at the audit", () => {});
+  expect(saveNow(on, ref).problem).toBeUndefined();
+  on = await onGitHub(secondComputer(on));
+  rmSync(join(playDir(on, ref), "audit.json"));
+  const r = type(on, 'gw accept acme/p-01 --comment "The cap is agreed with the client"');
+  expect(r.code).toBe(1);
+  expect(r.said).toContain("audit.json is missing from plays/acme/p-01/, so nothing goes on without it");
+  expect(r.said).not.toContain("ENOENT");
+  expect(printed(r.said)).toBe('gw retry acme/p-01 --from audit');
+  doAs(on, r.said);
+}]);
+
+cases.unshift(["gw save, gw show and the next command say why, and only the first of them that isn't asked", async () => {
+  on = await factoryAt("gate_b", (dir) => writeFileSync(join(dir, ".gitignore"), "/spec.md\n"));
+  const why = "line 1 of plays/acme/p-01/.gitignore (/spec.md) keeps spec.md out of git";
+  // The gate is approved, and the play goes on.
+  const approved = type(on, 'gw approve acme/p-01 --gate B --no-run --accept-unverified "The twin has no holdout data" --ack-no-standards');
+  expect(approved.said.split(why)).toHaveLength(2);
+  expect(type(on, "gw inbox").said).toContain("not saved yet");
+  expect(type(on, "gw plays").said).not.toContain(why);
+  const oneLine = (x: string) => x.replace(/\s+/g, " ");
+  expect(oneLine(type(on, "gw show acme/p-01").said)).toContain(why);
+  expect(type(on, "gw save").said).toContain(why);
+  expect(type(on, "gw save acme/p-01").said).toContain(why);
+  expect(loadPlay(on, ref).stage).toBe("publish");
 }]);
 
 const [part, parts] = (process.env.GW_KEPT_OUT ?? "").split("/").map(Number);
 const only = process.env.GW_KEPT_OUT_ONLY;
-const chosen = cases.filter(([name], i) => (only ? name.includes(only) : process.env.GW_KEPT_OUT === "all" ? true : parts ? i % parts === part! - 1 : i === 0 || i % 14 === 3));
+const chosen = cases.filter(([name], i) => (only ? name.includes(only) : process.env.GW_KEPT_OUT === "all" ? true : parts ? i % parts === part! - 1 : i < 7 || i % 16 === 3));
 test.each(chosen)("%s", (_, run) => run());

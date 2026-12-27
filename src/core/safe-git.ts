@@ -141,6 +141,12 @@ export class FactoryGit {
     return this.home;
   }
 
+  /** Where the person's ignore lines for this computer alone are, as a person finds it. */
+  get excludeFile(): string {
+    const at = join(this.at.common, "info", "exclude");
+    return at.startsWith(`${this.root}/`) ? at.slice(this.root.length + 1) : at;
+  }
+
   /** The person's own index in this folder: what `git add` changes. */
   get index(): string {
     return join(this.at.gitDir, "index");

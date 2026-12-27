@@ -2,6 +2,7 @@
  * What `gw` prints about plays, as text lines and as `--json` objects. Pure reads through src/core; the
  * engine's rules (next step, run state) come from core, never re-derived here.
  */
+import { readSave } from "../core/record-git.ts";
 import { damageFrom, type GateReplan, gateReplan, type PlayDamage, replanSummary } from "../core/gate-replan.ts";
 import { BUILD_BLOCKED } from "../core/blocked-build.ts";
 import { existsSync } from "node:fs";
@@ -194,6 +195,7 @@ export function showJson(f: Factory, play: PlayState) {
     ...(gateJson ? { gate: gateJson } : {}),
     openTodos: play.deliverable === "workflow" ? owedTodos(f, play).map(({ needsValue: _, ...x }) => x) : [],
     lastAttempt: lastAttemptJson(play),
+    ...(f.config.saves ? { saved: readSave(f, play) } : {}),
     builtBy: builtByStamp(play),
     run: runJson(play, r),
     credits: credits(f, play),

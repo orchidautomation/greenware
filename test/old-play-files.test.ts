@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -183,4 +184,18 @@ test("a file of the approved plan gone after Gate A: the stop names it with a co
     await advance(f, ref, { runner: runner() });
     await toTheEnd(f);
   }
+});
+
+test("golive.md gone after Gate A: gw show gives both ways, and only the retry once the file is back", async () => {
+  const f = oldPlay("a_approved", "golive.md");
+  await advance(f, ref, { runner: runner() });
+  const next = () => nextStep(f, loadPlay(f, ref));
+  const reopen = `gw reopen acme/p-01 --gate A --comment "approve again, golive.md isn't here"`;
+  expect(next()).toMatchObject({ action: "reopen", command: reopen, alternatives: [{ command: "gw retry acme/p-01", reason: "only once golive.md is in plays/acme/p-01/, copied from the computer that has it" }] });
+  const r = Bun.spawnSync(["bun", MAIN, "show", "acme/p-01"], { env: { ...process.env, GW_HOME: f.root, GW_NO_UPDATE_CHECK: "1", GW_RUNNER: "scripted", GW_CLAY: "twin" } });
+  const shown = r.stdout.toString().replace(/\s+/g, " ");
+  for (const x of ["gw reopen acme/p-01 --gate A", "or: gw retry acme/p-01", "copied from the computer that has it"]) expect(shown).toContain(x);
+  writeFileSync(join(playDir(f, ref), "golive.md"), "none\n");
+  expect(next()).toMatchObject({ command: "gw retry acme/p-01" });
+  expect(doAs(f, "gw retry acme/p-01")).toBe("gw retry acme/p-01");
 });

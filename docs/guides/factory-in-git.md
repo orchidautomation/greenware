@@ -183,8 +183,8 @@ Choices, corrections and problems go to `clients/<id>/lessons/<play>.md`, one fi
 ### What it refuses
 
 - **What you type into an idea.** Names, email addresses and phone numbers in an idea go to the private repository with the play's files.
-- **Private data.** Every file is checked before each commit for logins, keys and the signing secret, and for lists of people (emails, phone numbers, LinkedIn profiles) or companies, with the same rules `gw doctor` uses. One bad file stops that save, and `gw` names it. A value that only looks like a key [is named](#let-gw-save-every-play), and stops nothing. The exceptions are the files that must [name the people a play reaches or leaves out](#what-the-committed-records-leave-out): `plan.md`, `spec.md`, `contract.json`, `prereqs.json`, `golive.md`, `setup.json` and `audiences.json`, and the client's `workspace.json` and `audience-recipes.json`. They are sent with those names in them, which is one more reason to keep the repository private. If git has an older version of that file from an earlier save, `gw` says so.
-- **A file you ignore.** `gw` follows every `.gitignore` in the factory, also one in a play's own folder. A file named there stays on this computer, and the rest of the play is saved. [What that means for the play](#a-file-you-keep-out-of-git).
+- **Private data.** Every file is checked before each commit for logins, keys and the signing secret, and for lists of people (emails, phone numbers, LinkedIn profiles) or companies, with the same rules `gw doctor` uses. One bad file stops the save of that play, and `gw` names it. A value that only looks like a key [is named](#let-gw-save-every-play), and stops nothing. The exceptions are the files that must [name the people a play reaches or leaves out](#what-the-committed-records-leave-out): `plan.md`, `spec.md`, `contract.json`, `prereqs.json`, `golive.md`, `setup.json` and `audiences.json`, and the client's `workspace.json` and `audience-recipes.json`. They are sent with those names in them, which is one more reason to keep the repository private.
+- **A play with a file you ignore.** `gw` follows every `.gitignore` in the factory, also one in a play's own folder, and [saves a play whole or not at all](#a-file-you-keep-out-of-git). A client's file you ignore just stays on this computer.
 - **A name that says too much.** File and folder names go through the same check as what is in the files: a client folder named after an email address or a key stops the save. Rename it.
 - **Files it can't read.** One of Greenware's own files that isn't plain text any more (a PDF saved as `ops.md`, say) can hold a contact list nobody can check, so it stops the save too.
 - **A repository that isn't private.** `gw` asks GitHub when a save starts and again right before the push. If it is public, open to a whole organization, moved to another name, or GitHub doesn't say, nothing is sent.
@@ -198,44 +198,27 @@ Until a save gets through, GitHub holds the play as it was at an earlier one, an
 
 ### A file you keep out of git
 
-A line in a `.gitignore`, for example `/audit.md` and `/audit.json` in `plays/acme/lookalikes-01/.gitignore`, keeps those files on this computer:
-
-- **The files you name stay out.** Name both when a file comes as a pair: `verification.md` and `verification.json`, `audit.md` and `audit.json`, `breakdown.md` and `breakdown.json`. The two are written side by side, and `gw` can only keep out what a line names. `questions.md` and `requirements.mmd` are made from their `.json` and stay here with it.
-- **The copies `gw` makes from them stay out too.** `gw` puts parts of a play's files in its own records: a finding you accept, the reason a stage stopped, a to-do. In git those say where to look, and the full text stays in the files on this computer:
-
-  ```text
-  problem: F1: see audit.md on the computer this play ran on → accepted as it is: "The cap is agreed with the client"
-  ```
-
-  | Where `gw` repeats a file | What git gets when that file is kept out |
-  |---|---|
-  | `state.json`, `events.jsonl`, `contract.json`, `approvals/` | A copy without the repeated text. It keeps the stages, times, ids and verdicts, so the play goes on from it on another computer |
-  | the lessons, the play's page in `index/`, the pull request, commit messages, `ops.md`, the client's `answers.*` and audience recipes | "kept out of git", or a finding's id and the file it is in |
-  | fix lists in `feedback/`, `setup.json`, `questions-round-1.json` | Nothing: the file stays here with the one it was made from |
-
-  When you add the line only after the lessons, answers or recipes were written, those files stay here too.
-- **What people type is saved as typed.** The idea, answers to questions, and comments at gates, rulings and stops are part of the play's record, whatever `.gitignore` says. Ignoring `idea.md` doesn't keep the idea out of git, and `spec.md` and `plan.md` repeat answers. Don't type there what git mustn't have.
-- **What an agent writes is saved unless you name its file.** A stage's agent reads the whole play folder. `plan.md` can say what an ignored `research.md` says, and `deliverables/README.md` can say what an ignored `audit.md` says. Name those files too if they must stay here.
-- **A file GitHub already has stays there, as it was.** `gw` never takes a file off GitHub because of `.gitignore`. It names it once:
-
-  ```text
-  Still on GitHub: plays/acme/lookalikes-01/research.md. .gitignore keeps it out of saves, and gw takes nothing away, so it stays there as it was when last saved.
-  ```
-
-  To take it out, **copy it to another folder first**. Then delete it on GitHub, on the play's branch and on the main branch if it is there. The next `git pull` deletes the copy in this folder too, because git removes a file it was tracking. Git's history keeps the old version.
-- **Another computer has the play without it.** A gate counts only for the files it was given for, and later stages read them. If one is missing there, the play stops and names it:
-
-  ```text
-  verification.md is missing from plays/acme/lookalikes-01/, so nothing goes on without it. Another computer may keep it out of git with .gitignore. Either copy it into plays/acme/lookalikes-01/ from the computer that has it, or have Verify write it again: gw reopen acme/lookalikes-01 --gate B --comment "write verification.md again, because this computer doesn't have it".
-  ```
-
-  So don't ignore the files a play runs on. `gw` never suggests it for one: when it can't save such a file, it says which stage can write it again without what was refused. Without `build.json`, Build can't know the workflow it made and makes a second one, and the message says so.
-
-A play made by an older `gw` has no list of its files, so `gw` goes by the stages it finished. The one file it can't know about is `golive.md`, which many plays don't have. When that isn't there, Gate A says so before you approve:
+`gw` saves a play whole or not at all, so a file on GitHub never says something else than the one here. When a line in a `.gitignore` covers any file a play can have, `gw` doesn't save that play, also while the file isn't there yet:
 
 ```text
-golive.md (the changes Publish makes just before going live) isn't in plays/acme/lookalikes-01/. An earlier gw planned this play and kept no list of its files, so gw can't tell whether it had one. If another computer has it, copy it here first
+$ gw save acme/lookalikes-01
+! acme/lookalikes-01  Not saved yet: gw saves a play whole or not at all, and line 2 of plays/acme/lookalikes-01/.gitignore (/audit.json) keeps audit.json out of git. To save it, delete that line and run gw save acme/lookalikes-01. The play goes on; gw tries again at its next milestone
+next: gw save acme/lookalikes-01
 ```
+
+- **The play goes on**, and other plays and the client's own files are still saved. `gw` says it once per cause, and any time in `gw save` and `gw show`.
+- **Nothing from the play goes elsewhere.** Its page in `index/`, and any play that used one of its lessons, say "not saved". Its lessons, answers and audience recipes stay here.
+- **What GitHub has from an earlier save stays as it was**, and `gw` says that it is behind. Don't carry on with the play on another computer until a save gets through.
+- **The same goes for a file `gw` refuses or can't trust:** one with a key or contacts in it, one that is damaged, or a signed one that was changed by hand. The message names the file and what to do: put it right, or run the command that has the stage write it again.
+- **An agent can repeat what it read.** A later play that builds on an unsaved one can quote it in its own `research.md` or `plan.md`, and those are saved with the later play.
+
+**A file that isn't on this computer.** A play from git may lack a file somebody left out of a commit made by hand. A gate counts only for the files it was given for, so the play stops and names it, with a command that has the stage write it again:
+
+```text
+verification.md is missing from plays/acme/lookalikes-01/, so nothing goes on without it. Another computer may keep it out of git with .gitignore. Either copy it into plays/acme/lookalikes-01/ from the computer that has it, or have Verify write it again: gw reopen acme/lookalikes-01 --gate B --comment "write verification.md again, because this computer doesn't have it".
+```
+
+A play made by an older `gw` has no list of its files. The one file `gw` can't know about then is `golive.md`, which many plays don't have, so Gate A says when it isn't there.
 
 ## Put your factory in a private repo yourself
 

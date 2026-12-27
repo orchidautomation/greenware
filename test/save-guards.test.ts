@@ -17,7 +17,7 @@ import { verifyRecord } from "../src/core/integrity.ts";
 import { acquireLease, newRunId, readLease } from "../src/core/lease.ts";
 import { clientLessons, lessonsPath, nextTimeLines, recordNextTime } from "../src/core/next-time.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, playDirs } from "../src/core/play.ts";
-import { newlyNotSent, newlyStaying, newlyStillThere, offerOnce, playBranch, readSave, readSent, savedMayHoldKey, saveLine, saveNow } from "../src/core/record-git.ts";
+import { newlyNotSent, newlyStaying, offerOnce, playBranch, readSave, readSent, savedMayHoldKey, saveLine, saveNow } from "../src/core/record-git.ts";
 import { chooseComputer, chooseGitHub, saveFactoryFiles, type Sending, sendingLines } from "../src/core/save-choice.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { factoryAtGateA, type TempFactory } from "./helpers.ts";
@@ -157,18 +157,18 @@ test("lists of people and companies, and files that can't be read, are refused i
   expect(saveNow(f, ref).problem).toBeUndefined();
 }, 60_000);
 
-test("a refused file says when git has an older version of it", async () => {
+test("a refused file says that GitHub has the play from before", async () => {
   const f = await onGitHub(t.f);
   put("plays/acme/p-01/unchanged.md", "fine\n");
   expect(saveNow(f, ref).problem).toBeUndefined();
   put("plays/acme/p-01/unchanged.md", "ghp_abcdefghijklmnopqrstuvwxyz0123456789\n");
   const r = saveNow(f, ref);
-  expect(r.problem).toStartWith("plays/acme/p-01/unchanged.md holds a key, and gw doesn't put that in git");
-  expect(r.problem).toEndWith("The version of it that git has is an older one, from the last save");
-  put("plays/acme/p-01/ops.md", "ghp_abcdefghijklmnopqrstuvwxyz0123456789\n");
+  expect(r).toMatchObject({ held: true, behind: true });
+  expect(r.problem).toBe("plays/acme/p-01/unchanged.md holds a key, and gw doesn't put that in git. Take it out of the file");
+  expect(saveLine(r)).toContain("GitHub has this play as it was at an earlier save");
+  expect(hub.file(BRANCH, "plays/acme/p-01/unchanged.md")).toBe("fine\n");
   rmSync(join(playDir(f, ref), "unchanged.md"));
-  expect(saveNow(f, ref).problem).not.toContain("older one");
-  rmSync(join(playDir(f, ref), "ops.md"));
+  expect(saveNow(f, ref).problem).toBeUndefined();
 });
 
 // ------------------------------------------------------------------------------------------------ 4: what goes, and who was told
@@ -316,50 +316,44 @@ test("a repository that has a factory: what later saves would send is named befo
   expect(sendingLines({ ...shown!, mayHoldKey: many }).at(-1)).toContain(many.join(", "));
 }, 30_000);
 
-test("a .gitignore in a play's own folder keeps its files out of every save, and stops none", async () => {
-  // As core/kept-out.ts of ORCHID-772 writes it: a stage named the client's reps in these.
-  const reps = Array.from({ length: 9 }, (_, i) => `Riley Novak ${i}, riley${i}@acme.example`).join("\n");
+test("a line of .gitignore over any file of a play keeps the whole play here, is said once, and names what to delete", async () => {
   const dir = "plays/acme/p-01";
-  put(`${dir}/ops.md`, reps);
-  put(`${dir}/.gitignore`, "# by hand\n/ops.md\n");
-  let shown: Sending | undefined;
-  let f = await onGitHub(t.f, (s) => ((shown = s), true));
-  expect(shown!.stays).toEqual([]);
+  let f = await onGitHub(t.f);
   approveA(f);
   expect((await sent(f, ref)).problem).toBeUndefined();
-  expect(hub.files(BRANCH)).toContain(`${dir}/plan.md`);
-
-  // One that GitHub has already stays there as it was: after a merge and a pull, taking it out would delete it here.
-  const before = hub.file(BRANCH, `${dir}/research.md`);
-  put(`${dir}/research.md`, reps);
-  put(`${dir}/.gitignore`, "/ops.md\n/research.md\n");
+  const before = hub.git(["rev-parse", BRANCH, "main"], hub.bare);
+  // golive.md isn't there and may never be: a file that comes and goes would leave its text in another one.
+  put(`${dir}/.gitignore`, "# mine\n/golive.md\n");
   const r = saveNow(f, ref);
-  expect([r.problem, r.left]).toEqual([undefined, undefined]);
-  expect(hub.files(BRANCH)).not.toContain(`${dir}/ops.md`);
-  expect(hub.file(BRANCH, `${dir}/research.md`)).toBe(before);
-  expect(r.stillThere).toEqual([`${dir}/research.md`]);
-  // Named once, by the first command that says anything of it.
-  expect(saveLine(r)).not.toContain("research.md");
-  const named = newlyStillThere(f).join();
-  expect(named).toContain(`Still on GitHub: ${dir}/research.md. .gitignore keeps it out of saves, and gw takes nothing away, so it stays there as it was when last saved.`);
-  expect(named).toContain("the next git pull deletes the copy in this folder too");
-  expect(newlyStillThere(f)).toEqual([]);
-  // Even with every file named.
-  const all = hub.files(BRANCH);
-  put(`${dir}/.gitignore`, "*\n");
-  const none = saveNow(f, ref);
-  expect(none.problem).toBeUndefined();
-  expect(hub.files(BRANCH)).toEqual(all);
-  expect(none.stillThere).toEqual(all.filter((x) => x.startsWith(`${dir}/`)));
-  put(`${dir}/.gitignore`, "/ops.md\n/research.md\n");
-  expect(readFileSync(join(f.root, dir, "research.md"), "utf8")).toBe(reps);
+  expect(r).toMatchObject({ held: true, behind: true, next: "gw save acme/p-01" });
+  expect(saveLine(r)).toStartWith(`Not saved yet: gw saves a play whole or not at all, and line 2 of ${dir}/.gitignore (/golive.md) keeps golive.md out of git. To save it, delete that line and run gw save acme/p-01.`);
+  expect(saveLine(r)).toContain("GitHub has this play as it was at an earlier save: don't carry on with it on another computer");
+  expect(readFileSync(join(f.root, "index/acme/p-01.md"), "utf8")).toBe("# acme/p-01\n\n- Now: not saved\n");
+  expect(newlyNotSent(f).join()).toContain("line 2 of");
+  saveNow(f, ref);
+  expect(newlyNotSent(f)).toEqual([]);
+  // Another cause is news, and so is the first one after a save that worked.
+  put(`${dir}/.gitignore`, "");
+  put(".git/info/exclude", "feedback/\n");
+  expect(saveLine(saveNow(f, ref))).toContain("line 1 of .git/info/exclude (feedback/) keeps feedback/gate-A-1700000000000.md, feedback/gate-B-1700000000000.md,");
+  expect(newlyNotSent(f)).toHaveLength(1);
+  expect(hub.git(["rev-parse", BRANCH, "main"], hub.bare)).toBe(before);
+  put(".git/info/exclude", "");
+  expect(saveNow(f, ref).problem).toBeUndefined();
+  expect(newlyNotSent(f)).toEqual([]);
+  put(".git/info/exclude", "feedback/\n");
+  saveNow(f, ref);
+  expect(newlyNotSent(f)).toHaveLength(1);
 
-  // On this computer only, git keeps the version it has from before, as it does with any file it tracks.
+  // The same on this computer only.
+  put(".git/info/exclude", "");
   f = chooseComputer(f, quiet);
-  expect(saveNow(f, ref)).toMatchObject({ to: "computer", stillThere: [`${dir}/research.md`] });
-  expect(git("ls-tree", "-r", "--name-only", BRANCH)).toContain(`${dir}/plan.md`);
-  expect(git("ls-tree", "-r", "--name-only", BRANCH)).not.toContain("ops.md");
-  expect(everything() + hub.git(["log", "-p", "--all"], f.root)).not.toContain("Riley Novak");
+  expect(saveNow(f, ref).problem).toBeUndefined();
+  const here = git("rev-parse", BRANCH);
+  put(`${dir}/.gitignore`, "*\n!/plan.md\n");
+  expect(saveNow(f, ref)).toMatchObject({ to: "computer", held: true });
+  expect(newlyNotSent(f)).toHaveLength(1);
+  expect(git("rev-parse", BRANCH)).toBe(here);
 }, 60_000);
 
 test("a file name goes through the same check as what is in the file", () => {

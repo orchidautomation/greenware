@@ -25,9 +25,10 @@ import { playFileKind } from "./play-files.ts";
 import { hidePrivate } from "./private-data.ts";
 import { printable } from "./printable.ts";
 import { oneLine } from "./reasons.ts";
-import { blobs, check, commitTree, type Differs, ignored, type Known, partOf, type PullRequest, readKept, readSent, type SavedFile, saveSettings, type Sent, sentPath, sharedFiles, sendLock } from "./record-git.ts";
+import { blobs, commitTree, type Differs, ignored, type Known, partOf, type PullRequest, readKept, readSent, type SavedFile, saveSettings, type Sent, sentPath, sharedFiles, sendLock } from "./record-git.ts";
 import { answersPage } from "./requirements.ts";
 import { FactoryGit, ghApi, githubProblem, SaveProblem } from "./safe-git.ts";
+import { check } from "./whole-play.ts";
 
 // ---------------------------------------------------------------- GitHub
 
@@ -185,7 +186,7 @@ export interface Parcel {
   /** This play's part of the files its client's plays share. */
   shared?: { client: string; play: string; parts: Map<string, string[]>; pages: ReadonlySet<string> };
   known: Known;
-  /** Which of some paths are this save's to write and kept out of it by .gitignore: they stay on GitHub as they are. */
+  /** Which of some paths are kept out of the save by .gitignore: they stay on GitHub as they are. */
   out: (paths: readonly string[]) => ReadonlySet<string>;
   /** The person asked for this one: a play someone removed from GitHub whole is put there again. */
   asked?: boolean;
@@ -807,13 +808,7 @@ function parcelOf(f: Factory, git: FactoryGit, ref: PlayRef, kept: NonNullable<R
   }
   // Any page another of the client's plays put there is gw's too: the plays share it.
   const pages = new Set(playDirs(f, ref.client).flatMap((other) => sharedFiles().flatMap(([, page]) => readSent(f, other, kept.repository)?.versions[`clients/${ref.client}/${page}`] ?? [])));
-  const isOwn = ownPath(ref);
-  // As .gitignore was when it was saved, or as it is now.
-  const out = (paths: readonly string[]) => {
-    const own = paths.filter((x) => isOwn(x) || parts.has(x) || sharedFiles().flat().some((y) => x === `clients/${ref.client}/${y}`));
-    const now = ignored(git, own);
-    return new Set(own.filter((x) => now.has(x) || kept.out?.includes(x)));
-  };
+  const out = (paths: readonly string[]) => ignored(git, paths.filter((x) => sharedFiles().flat().some((y) => x === `clients/${ref.client}/${y}`)));
   return { branch: kept.branch, message: kept.message ?? refString(ref), files, out, shared: { client: ref.client, play: refString(ref), parts, pages }, known: sent ?? { wrote: {}, versions: {} }, ...o };
 }
 

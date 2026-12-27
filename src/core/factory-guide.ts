@@ -47,7 +47,7 @@ Never commit what \`.gitignore\` keeps out: Clay logins, \`.greenware/\` (the si
 
 ## Commits and pull requests
 
-\`gw save\` shows whether plays are saved to git, and where. When they are, gw commits each play to its own branch, \`greenware/<client>/<play>\`, when its idea is accepted, at Gate A, at Gate B and when it is published, and keeps one draft pull request per play up to date. Don't commit play files yourself, and don't add commits to those branches. People merge the pull requests. gw never undoes a change made on GitHub: it leaves that file as it is there and says so.
+\`gw save\` shows whether plays are saved to git, and where. When they are, gw commits each play to its own branch, \`greenware/<client>/<play>\`, when its idea is accepted, at Gate A, at Gate B and when it is published, and keeps one draft pull request per play up to date. Don't commit play files yourself, and don't add commits to those branches. People merge the pull requests. gw never undoes a change made on GitHub: it leaves that file as it is there and says so. A play whose page in \`index/\` says "not saved" is whole only in the folder it ran in: don't go on with a copy of it from GitHub.
 
 For anything else (a client's \`CLAUDE.md\`, a blueprint): make a branch, commit only the files you changed with a plain message ("acme: correct the ICP"), and open a pull request. \`gw client decide\` and \`gw client standard\` do that for you with \`--branch\`.
 `;

@@ -33,7 +33,6 @@ import { draftTriggerTypes, isCommand, recordRealRows, rowlessPassErrors, verify
 import { runSearch } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters, sameDraft } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
-import { asSaved, KEPT_OUT } from "./saved-view.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished } from "./golive-publish.ts";
 import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from "./credits.ts";
@@ -759,11 +758,6 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   };
   const dir = playDir(f, play);
   const approval = loadApproval(f, play, "B");
-  // published.json and ops.md go to git, so they don't repeat a file that is kept out of it.
-  const { by, at, cost, signals, live, editsOut } = asSaved(f, play, (saved) => {
-    const seen = saved.without("approvals/B.json") ? null : approval;
-    return { by: seen?.by ?? KEPT_OUT, at: seen?.at ?? KEPT_OUT, cost: saved.without("plan.md") ? KEPT_OUT : measuredLine(saved.f, play), signals: keptSignals(saved.f, play), live: stillLive(seen), editsOut: saved.without("golive.md") };
-  });
   const record = (confirmed: { publishedSnapshotId: string | null; url: string | null }, version: { id: string; number: number | null } | null, recovered: boolean, applied: AppliedEdit[] = []) => {
     writeJson(join(dir, "published.json"), {
       workflowId: snap.workflowId,
@@ -771,20 +765,20 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       version,
       url: confirmed.url,
       publishedAt: nowIso(),
-      approvedBy: by,
+      approvedBy: approval?.by ?? null,
       sequencesLaunched: false,
-      ...(applied.length ? { goLive: { testedSnapshotId: snap.snapshotId, ...(editsOut ? { note: `golive.md is ${KEPT_OUT}, and so are its edits` } : { edits: applied }) } } : {}),
+      ...(applied.length ? { goLive: { testedSnapshotId: snap.snapshotId, edits: applied } } : {}),
       ...(recovered ? { recoveredAfterInterruption: true } : {}),
     });
     const publishedLine = recovered
       ? `Published from snapshot ${confirmed.publishedSnapshotId}. Clay already showed it live when Greenware recorded it (an earlier run published it and stopped before saving this record), so the version number is unknown`
       : `Published version: ${version?.number ?? "?"} from snapshot ${confirmed.publishedSnapshotId}`;
     const wentLive = applied.length
-      ? `\n## Went live as\n\nThe tested draft was snapshot ${snap.snapshotId}. After Gate B, Publish applied golive.md's edits and read each one back from Clay after publishing${editsOut ? `. The file is ${KEPT_OUT}, and so are its edits.` : `:\n\n${applied.map((a) => `- ${a.edit} (${a.target}; reads back ${JSON.stringify(a.readBack)})`).join("\n")}`}\n`
+      ? `\n## Went live as\n\nThe tested draft was snapshot ${snap.snapshotId}. After Gate B, Publish applied golive.md's edits and read each one back from Clay after publishing:\n\n${applied.map((a) => `- ${a.edit} (${a.target}; reads back ${JSON.stringify(a.readBack)})`).join("\n")}\n`
       : "";
     writeAtomic(
       join(dir, "ops.md"),
-      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${by} at ${at}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n${signals.map((x) => `- Signal it listens to, kept by a person in place of the plan's own: ${x}\n`).join("")}- Measured credits per run: ${cost}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${live}`,
+      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n${keptSignals(f, play).map((x) => `- Signal it listens to, kept by a person in place of the plan's own: ${x}\n`).join("")}- Measured credits per run: ${measuredLine(f, play)}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${stillLive(approval)}`,
     );
     // The functions this workflow calls, as Gate B approved them: gw check warns when one changes (ORCHID-294).
     recordFunctionContracts(f, play, snap.workflowId, (args) => {

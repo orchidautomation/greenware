@@ -17,11 +17,13 @@ export const SAVED_PLAY_FILES: readonly string[] = [
   "deliverables/README.md", "deliverables/workflow.mmd", "deliverables/briefs/decision-maker.md", "deliverables/briefs/crm-admin.md", "deliverables/briefs/reps.md",
 ];
 
+const FEEDBACK = ["gate-A", "gate-B", "gate-A-reopened", "gate-B-reopened", "gate-A-rulings", "gate-reading", "verify", "audit", "accepted-verify", "accepted-audit", "golive-restore", "stop"];
+
 /** Saved, by an exact pattern: files gw numbers or dates (milliseconds since 1970). */
-export const SAVED_PLAY_PATTERNS: readonly RegExp[] = [
-  /^questions-round-\d{1,3}\.json$/,
-  /^feedback\/(?:gate-[AB]|gate-[AB]-reopened|gate-A-rulings|gate-reading|verify|audit|accepted-verify|accepted-audit|golive-restore|stop)-\d{13}\.md$/,
-];
+export const SAVED_PLAY_PATTERNS: readonly RegExp[] = [/^questions-round-\d{1,3}\.json$/, new RegExp(`^feedback/(?:${FEEDBACK.join("|")})-\\d{13}\\.md$`)];
+
+/** A name of each of those, for what is asked about files that may not be there yet. */
+export const SAVED_PLAY_SAMPLES: readonly string[] = ["questions-round-1.json", "questions-round-2.json", ...FEEDBACK.map((x) => `feedback/${x}-1700000000000.md`)];
 
 /** Greenware's own files that always stay on this computer: client data, scratch and payloads. A factory's .gitignore says the same. */
 export const KEPT_HERE_PATTERNS: readonly RegExp[] = [

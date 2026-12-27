@@ -6,7 +6,6 @@ import { appendJsonl, nowIso, writeAtomic } from "./fsutil.ts";
 import { personsWords } from "./open-decisions.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { loadQuestions } from "./questions.ts";
-import { asSaved } from "./saved-view.ts";
 import { type Question, QuestionsFile } from "./schemas.ts";
 
 /**
@@ -346,11 +345,8 @@ export function recordPrecedent(f: Factory, ref: PlayRef): { recorded: number; s
   return { recorded, skipped: renderAnswers(f, play.client) };
 }
 
-/** What recordPrecedent would keep from this play, as it stands now. answers.md goes to git: nothing comes from a file that is kept out of it. */
-export const precedentOf = (f: Factory, ref: PlayRef): Array<Omit<Answer, "play" | "at">> => asSaved(f, ref, (saved) => precedentIn(saved.f, ref));
-
-/** The same, whatever git has of the play. */
-export function precedentIn(f: Factory, ref: PlayRef): Array<Omit<Answer, "play" | "at">> {
+/** What recordPrecedent would keep from this play, as it stands now. */
+export function precedentOf(f: Factory, ref: PlayRef): Array<Omit<Answer, "play" | "at">> {
   const entries: Array<Omit<Answer, "play" | "at">> = (loadRequirements(playDir(f, ref))?.requirements ?? [])
     .filter((r) => r.status === "verified" && r.answer.trim() && isClientLevelKey(r.key))
     .map((r) => ({ key: r.key, answer: r.answer, source: r.source, evidence: r.evidence }));

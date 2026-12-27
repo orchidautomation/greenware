@@ -8,7 +8,7 @@ import { gateBCoverage, gateBStandards, hasPendingRulings, listedAfterGateA, mis
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { reportHash } from "./verify-evidence.ts";
-import { missingFiles } from "./missing-files.ts";
+import { againCommand, maybeMissing, missingFiles } from "./missing-files.ts";
 import { gateReviewFiles } from "./review.ts";
 import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
 import { unconfirmedGate } from "./journal.ts";
@@ -165,6 +165,19 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       needsHuman: true,
       reason: `${gone.message} The user says which`,
       review: existing(f, play, ["plan.md", "spec.md"]),
+    };
+  }
+
+  // An older play's golive.md may be the one file gw can't know about: only the person can say whether there was one.
+  if (play.status === "blocked" && /^Gate A's approval doesn't cover the plan as it is here/.test(play.statusMessage ?? "") && maybeMissing(f, play)) {
+    const again = againCommand(play, "plan", "approve again, golive.md isn't here");
+    return {
+      action: "reopen",
+      command: again,
+      needsHuman: true,
+      reason: `${play.statusMessage} The user says which`,
+      review: existing(f, play, ["plan.md", "spec.md"]),
+      alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `only once golive.md is in plays/${ref}/, copied from the computer that has it` }],
     };
   }
 

@@ -10,14 +10,16 @@ import { mayHoldKeys, readyToCommit } from "../cli/private-files.ts";
 import { addMissingIgnores, type Factory, FactoryError, listClients, missingIgnores } from "./factory.ts";
 import { guideFiles, writeFactoryGuide } from "./factory-guide.ts";
 import { nowIso, readText, writeAtomic, writeJson } from "./fsutil.ts";
-import { alreadyQuoted, lessonsPath } from "./next-time.ts";
+import { lessonsPath } from "./next-time.ts";
 import { loadPlay, type PlayRef, playDirs, refString } from "./play.ts";
-import { indexPath, writeIndexEntry } from "./play-card.ts";
+import { RECIPES_FILE, readRecipesFile } from "./audience-recipes.ts";
+import { indexPath, writeIndexEntry, writeUnsavedEntry } from "./play-card.ts";
 import { printable, shellArg } from "./printable.ts";
-import { asGitGets, blobs, check, commitFiles, commitTree, type Differs, gather, ignored, type Known, lessonsFile, mayHoldKeyLine, type Milestone, milestoneOf, namedStaying, newlyMayHoldKey, noteMissedMilestone, partOf, playBranch, playFiles, type PullRequest, readSent, readSentAt, recordFirst, rememberRepository, type SavedFile, savesDir, saveSettings, type SaveRecord, saveNow, type Sent, sentPath, sharedFiles, treeOf } from "./record-git.ts";
+import { blobs, commitFiles, commitTree, type Differs, gather, ignored, isHeldBack, type Known, mayHoldKeyLine, type Milestone, milestoneOf, namedStaying, newlyMayHoldKey, noteMissedMilestone, ownFiles, partOf, playBranch, playFiles, type PullRequest, readSent, readSentAt, recordFirst, recordHeldBack, rememberRepository, type SavedFile, savesDir, saveSettings, type SaveRecord, saveNow, type Sent, sentPath, sharedFiles, treeOf } from "./record-git.ts";
 import { FactoryGit, gh, ghApi, NoRepository, said, SaveProblem } from "./safe-git.ts";
 import { FactoryConfig } from "./schemas.ts";
-import { deliver, fetchFrom, pullRequest, push, readRepository, recognize, recognizePlay, type Remote, type Seen, sharedMarks, treeAt } from "./send-save.ts";
+import { deliver, fetchFrom, pullRequest, push, readRepository, recognize, recognizePlay, type Remote, type Seen, mergeShared, sharedMarks, treeAt } from "./send-save.ts";
+import { check, HeldBack } from "./whole-play.ts";
 
 type Say = (line: string) => void;
 
@@ -102,37 +104,72 @@ function factoryPaths(f: Factory): string[] {
   ];
 }
 
-interface First {
-  files: SavedFile[];
-  clients: string[];
+interface Plays {
   /** Each with the milestone its files are from, and what stays in its folder. */
-  plays: { ref: PlayRef; milestone: Milestone; stays: string[]; mayHoldKey: Record<string, string[]> }[];
+  plays: { ref: PlayRef; milestone: Milestone; stays: string[]; files: SavedFile[]; mayHoldKey: Record<string, string[]> }[];
+  /** The plays that can't be saved whole, and why. One without a milestone can't be read at all. */
+  held: { ref: PlayRef; milestone?: Milestone; why: string; next: string }[];
 }
 
-/** The factory as gw may put it in git the first time: its own files, and every play that no stage is running. */
-function firstFiles(f: Factory, git: FactoryGit): First {
-  const found: SavedFile[] = [];
-  const plays = playDirs(f).flatMap((ref) => {
+/** Every play that no stage is running, as gw would save it now. */
+function wholePlays(f: Factory, git: FactoryGit): Plays {
+  const out: Plays = { plays: [], held: [] };
+  for (const ref of playDirs(f)) {
+    let milestone: Milestone | undefined;
     try {
       const play = loadPlay(f, ref);
-      if (play.status === "running") return [];
-      const { saved, stays } = playFiles(git, ref);
-      const files = asGitGets(f, ref, gather(git, saved));
+      if (play.status === "running") continue;
+      milestone = milestoneOf(f, play);
       // Plays from before there was an index get their page now, so the commit is whole.
-      writeIndexEntry(f, ref);
-      const all = [...files, ...gather(git, [indexPath(ref)])];
-      found.push(...all);
-      return [{ ref, milestone: milestoneOf(f, play), stays, mayHoldKey: mayHoldKeys(readyToCommit(all).files) }];
+      writeIndexEntry(f, ref, (x) => isHeldBack(f, git, x));
+      const files = ownFiles(f, git, ref);
+      out.plays.push({ ref, milestone, stays: playFiles(git, ref).stays, files, mayHoldKey: mayHoldKeys(files) });
     } catch (e) {
-      if (e instanceof SaveProblem) throw e;
-      return []; // a damaged play isn't put in git as if it were whole
+      if (e instanceof SaveProblem && !(e instanceof HeldBack)) throw e;
+      if (milestone) writeUnsavedEntry(f, ref);
+      out.held.push({ ref, ...(milestone ? { milestone } : {}), why: (e as Error).message.split("\n")[0]!, next: `gw save ${refString(ref)}` });
     }
-  });
+  }
+  return out;
+}
+
+interface First extends Plays {
+  files: SavedFile[];
+  clients: string[];
+  /** What is left out beside the plays in `held`. */
+  notes: string[];
+}
+
+/** The factory as gw may put it in git the first time: its own files, and every play that can be saved. */
+function firstFiles(f: Factory, git: FactoryGit): First {
+  const all = wholePlays(f, git);
   const clients = listClients(f);
-  found.push(...gather(git, [...factoryPaths(f), ...clients.flatMap((c) => sharedFiles().flat().map((x) => `clients/${c}/${x}`))]));
-  // The client's shared files hold every play's part: one that quotes a file kept out keeps them out whole, this once.
-  const quoted = new Set(plays.flatMap(({ ref }) => alreadyQuoted(f, ref)));
-  return { files: check(f, [...found, ...plays.flatMap(({ ref }) => lessonsFile(f, ref))].filter((x) => !quoted.has(x.path))), clients, plays };
+  const notes: string[] = [];
+  const shared = clients.flatMap((c) => sharedFirst(f, git, c, new Set(all.held.flatMap((x) => (x.ref.client === c ? [refString(x.ref)] : []))), notes));
+  return { ...all, files: [...all.plays.flatMap((x) => x.files), ...check(f, [...gather(git, factoryPaths(f)), ...shared])], clients, notes };
+}
+
+/** The files a client's plays share, without what a play that can't be saved put there. What can't be told apart stays here, and `notes` says so. */
+function sharedFirst(f: Factory, git: FactoryGit, client: string, held: ReadonlySet<string>, notes: string[]): SavedFile[] {
+  return sharedFiles().flatMap(([file, page]) => {
+    const path = `clients/${client}/${file}`;
+    const both = gather(git, [path, `clients/${client}/${page}`]);
+    if (!held.size || !both.length) return both;
+    const { others: items } = partOf(file, readText(join(git.root, path)), "");
+    const problem = file === RECIPES_FILE ? readRecipesFile(join(git.root, path), f.root).problem : null;
+    const from = (x: string): string | null => {
+      try {
+        const { play } = JSON.parse(x) as { play?: unknown };
+        return typeof play === "string" && play.startsWith(`${client}/`) ? play : null;
+      } catch {
+        return null;
+      }
+    };
+    const unknown = problem ? items.length : items.filter((x) => from(x) === null).length;
+    if (unknown || problem) notes.push(`${problem ? path : `${count(unknown, "entry").replace("entrys", "entries")} of ${path}`} stays here: ${problem ?? "nothing says which play it is from"}, and ${[...held].join(", ")} can't be saved`);
+    const keep = problem ? [] : items.filter((x) => from(x) !== null && !held.has(from(x)!));
+    return keep.length === items.length && !problem ? both : keep.length ? mergeShared(f, client, file, page, keep, []) : [];
+  });
 }
 
 /**
@@ -185,6 +222,8 @@ export function chooseComputer(f: Factory, say: Say): Factory {
       const commit = commitTree(git, treeOf(git, first.files), [], "factory: the first commit");
       if (!firstCommitHere(git, commit)) throw new SaveProblem("something is staged in this repository and it has no commit yet, so gw left it alone. Make the first commit yourself", `git -C ${shellArg(git.root)} commit -m "factory: initial"`);
       for (const x of first.plays) recordFirst(f, x.ref, { ...x, commit });
+      for (const x of first.held) recordHeldBack(f, x);
+      first.notes.forEach(say);
       say(`Committed the factory's own files and ${count(first.plays.length, "play")}, on ${git.headBranch()!.replace("refs/heads/", "")}`);
     });
     return next;
@@ -220,6 +259,8 @@ export interface Sending {
   readers: string[] | null;
   /** Files in plays' folders that Greenware didn't write, from the factory's root: they stay here. */
   stays: string[];
+  /** Plays that can't be saved, and what else is left out for that, each as a line that says why. */
+  notSaved: string[];
   /** Files that aren't the same here and on GitHub, when this folder's git log can't say who made GitHub's. */
   unsure: string[];
   /** Files that hold a value that only looks like a key, so gw doesn't refuse them. */
@@ -244,6 +285,7 @@ export function sendingLines(s: Sending): string[] {
     "A play's plan, spec.md, contract.json and golive.md can name the people and companies it reaches or leaves out, so those names go too.",
     "Only files Greenware writes are sent. Your other files in this folder stay here.",
     ...(s.stays.length ? [`Staying here, from plays' folders: ${s.stays.slice(0, 20).map((x) => printable(x)).join(", ")}${s.stays.length > 20 ? ` and ${s.stays.length - 20} more` : ""}`] : []),
+    ...s.notSaved.map((x) => `Not sent:     ${x}`),
     ...(s.unsure.length ? [`Replaced there by what is here, at the next save: ${s.unsure.slice(0, 20).map((x) => printable(x)).join(", ")}${s.unsure.length > 20 ? ` and ${s.unsure.length - 20} more` : ""}. GitHub has another version of ${s.unsure.length === 1 ? "it" : "each"}, and this folder's git log doesn't say who made ${s.unsure.length === 1 ? "it" : "them"}. Say no if someone else may have, and compare them first.`] : []),
     ...(s.mayHoldKey.length ? [mayHoldKeyLine(s.mayHoldKey, true)] : []),
   ];
@@ -263,18 +305,19 @@ export async function chooseGitHub(f: Factory, repository: string, opts: { creat
     if (!create) readRepository(gh, repository);
     ensureRepository(f, say);
     prepare(f, say);
-    const { first, held, sending } = withGit(f.root, (git) => {
+    const { first, held, heldBack, sending } = withGit(f.root, (git) => {
       const to = create ? null : readRepository((a, o) => git.gh(a, o), repository);
       const first = to && fetchFrom(git, to).base !== null ? null : firstFiles(f, git);
       const plays = playDirs(f);
       const unsure = new Set<string>();
       if (to && !first) recognizeAll(f, git, to, (path) => (unsure.add(path), false), false);
-      const all = plays.map((ref) => ({ ref, ...playFiles(git, ref) }));
-      const stays = all.flatMap((x) => x.stays.map((p) => `plays/${refString(x.ref)}/${p}`));
+      const stays = plays.flatMap((ref) => playFiles(git, ref).stays.map((p) => `plays/${refString(ref)}/${p}`));
+      const now: Plays = first ?? wholePlays(f, git);
+      const notSaved = [...now.held.map((x) => `${refString(x.ref)}: ${x.why}`), ...(first?.notes ?? [])];
       // What goes now, or, to a repository that has a factory, what the next saves send.
-      const goes = first?.files ?? readyToCommit([...all.flatMap((x) => asGitGets(f, x.ref, gather(git, [...x.saved, indexPath(x.ref), lessonsPath(x.ref)]))), ...gather(git, [...factoryPaths(f), ...listClients(f).flatMap((c) => sharedFiles().flat().map((x) => `clients/${c}/${x}`))])]).files;
+      const goes = first?.files ?? readyToCommit([...now.plays.flatMap((x) => x.files), ...gather(git, [...factoryPaths(f), ...listClients(f).flatMap((c) => sharedFiles().flat().map((x) => `clients/${c}/${x}`))])]).files;
       const held = mayHoldKeys(goes);
-      return { first, held, sending: { repository, create, clients: listClients(f), now: { files: first?.files.length ?? 0, plays: first?.plays.length ?? 0 }, plays: plays.length, readers: to && readersOf(to), stays, unsure: [...unsure].sort(), mayHoldKey: Object.keys(held).sort() } satisfies Sending };
+      return { first, held, heldBack: now.held, sending: { repository, create, clients: listClients(f), now: { files: first?.files.length ?? 0, plays: first?.plays.length ?? 0 }, plays: plays.length, readers: to && readersOf(to), stays, notSaved, unsure: [...unsure].sort(), mayHoldKey: Object.keys(held).sort() } satisfies Sending };
     });
     if (!(await opts.agree(sending))) throw new NotAgreed("Nothing was sent, and nothing was chosen.");
     if (create) {
@@ -305,6 +348,7 @@ export async function chooseGitHub(f: Factory, repository: string, opts: { creat
     rememberRepository(f.root, repository);
     const next = setSaves(f, saves);
     namedStaying(next, sending.stays);
+    for (const x of heldBack) recordHeldBack(next, x, repository);
     newlyMayHoldKey(next, held);
     // From here a milestone saves its play by itself. One that passed while gw was asking is in no commit yet.
     if (commit) for (const { ref } of first!.plays) noteMissedMilestone(next, ref, commit);
@@ -361,8 +405,8 @@ function recognizeAll(f: Factory, git: FactoryGit, to: Remote, told: Seen["told"
     return { ...same, branch: side(tip), parted: treeAt(git, git.own(["merge-base", base, tip]).out.trim() || null) };
   };
   /** The files as a save would send them, by version. Nothing is sent here, so one a save would refuse is only left out. */
-  const versionsOf = (paths: string[], ref?: PlayRef) => {
-    const files = readyToCommit(ref ? asGitGets(f, ref, gather(git, paths)) : gather(git, paths)).files;
+  const versionsOf = (paths: string[]) => {
+    const files = readyToCommit(gather(git, paths)).files;
     return new Map(blobs(git, files).map((id, i) => [files[i]!.path, `100644 ${id}`]));
   };
   const at = { repository: to.repository, at: nowIso() };
@@ -370,7 +414,7 @@ function recognizeAll(f: Factory, git: FactoryGit, to: Remote, told: Seen["told"
     const pages = sharedFiles().map(([, page]) => `clients/${ref.client}/${page}`);
     const parts = new Map(sharedFiles().map(([file]) => [`clients/${ref.client}/${file}`, partOf(file, readText(join(git.root, "clients", ref.client, file)), refString(ref)).own]));
     const had = readSent(f, ref, to.repository);
-    const known = recognizePlay(git, ref, seen(playBranch(ref)), versionsOf([...playFiles(git, ref).saved, indexPath(ref), lessonsPath(ref), ...pages], ref), parts, had ?? undefined);
+    const known = recognizePlay(git, ref, seen(playBranch(ref)), versionsOf([...playFiles(git, ref).saved, indexPath(ref), lessonsPath(ref), ...pages]), parts, had ?? undefined);
     if (write && Object.keys(known.versions).length) writeJson(sentPath(f, ref), { play: refString(ref), of: "", ...at, ...had, ...known } satisfies Sent);
   }
   const mine = factoryPaths(f);

@@ -13,11 +13,10 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { currentDecisions } from "./decisions.ts";
-import { type Factory, FactoryError } from "./factory.ts";
+import type { Factory } from "./factory.ts";
 import { sha256, writeAtomic } from "./fsutil.ts";
 import { measuredLine } from "./credits.ts";
-import { playDir, refString } from "./play.ts";
-import { keptOutIn } from "./saved-view.ts";
+import { playDir } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
 import { loadStandards } from "./standards.ts";
 
@@ -522,19 +521,8 @@ export function renderBrief(f: Factory, play: PlayState, role: BriefRole): strin
   return `${inputs ? withStamp(body, inputs) : body}\n`;
 }
 
-/** What a brief is made from. */
-const BRIEF_SOURCES = ["workflow.built.mmd", "deliverables/workflow.mmd", "workflow.mmd", "breakdown.json", "prereqs.json", "spec.md", "plan.md", "deliverables/README.md", "published.json", "idea.md"];
-
-/** A brief goes to git and repeats its sources: with one of them kept out, a brief that isn't would bring its text there. */
-function refuseToRepeat(f: Factory, play: PlayState, roles: readonly BriefRole[]): void {
-  const out = keptOutIn(f, play, BRIEF_SOURCES).filter((x) => existsSync(join(playDir(f, play), x)));
-  if (!out.length || keptOutIn(f, play, roles.map((x) => `deliverables/briefs/${x}.md`)).length === roles.length) return;
-  throw new FactoryError(`The briefs repeat what ${out.join(", ")} of ${refString(play)} ${out.length === 1 ? "says" : "say"}. .gitignore keeps ${out.length === 1 ? "that file" : "those files"} out of git, and the briefs would go there, so none was written. To have them on this computer only, add the line deliverables/briefs/ to plays/${refString(play)}/.gitignore and run the command again.`);
-}
-
 /** Regenerate briefs deterministically from the play's current files and stamp them. Only for published plays. */
 export function refreshBriefs(f: Factory, play: PlayState, roles: readonly BriefRole[] = BRIEF_ROLES): string[] {
-  refuseToRepeat(f, play, roles);
   const dir = playDir(f, play);
   mkdirSync(join(dir, "deliverables", "briefs"), { recursive: true });
   return roles.map((role) => {

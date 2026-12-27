@@ -25,3 +25,6 @@ export function decided(cwd: string, paths: string[], gitDir?: string): Map<stri
   for (let i = 0; i + 3 < cells.length; i += 4) found.set(cells[i + 3]!, cells[i] ? { file: cells[i]!, line: Number(cells[i + 1]), pattern: cells[i + 2]! } : null);
   return found;
 }
+
+/** Whether the line that decides this path keeps it out. */
+export const ignoredBy = (rules: ReturnType<typeof decided>, path: string): boolean => Boolean(rules?.get(path) && !rules.get(path)!.pattern.startsWith("!"));

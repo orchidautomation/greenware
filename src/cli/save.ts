@@ -4,7 +4,7 @@ import { type Factory, FactoryError, loadFactory } from "../core/factory.ts";
 import { type PlayRef, playDirs, refString } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
 import { refuseInStage } from "../core/questions.ts";
-import { answeredOffer, currentSaves, leftLine, mayHoldKeyLine, newlyMayHoldKey, newlyStaying, newlyStillThere, offerAnswered, onlyThereLine, type Differs, readSave, readSent, type SaveRecord, saveLine, saveNow, savedMayHoldKey, saveSettings, shownBefore, stillThereOnce, unsureLine } from "../core/record-git.ts";
+import { answeredOffer, currentSaves, leftLine, mayHoldKeyLine, newlyMayHoldKey, newlyNotSent, newlyStaying, offerAnswered, onlyThereLine, type Differs, readSave, readSent, type SaveRecord, saveLine, saveNow, savedMayHoldKey, saveSettings, shownBefore, stillThereLine, unsureLine } from "../core/record-git.ts";
 import { chooseComputer, chooseGitHub, githubLogin, NoSuchRepository, NotAgreed, originOf, parseRepository, saveAll, saveFactoryFiles, type Sending, sendingLines } from "../core/save-choice.ts";
 import { differences } from "../core/send-save.ts";
 import { UsageError } from "./args.ts";
@@ -37,7 +37,6 @@ export async function cmdSave(f: Factory, io: Io, o: SaveFlags): Promise<number>
   const code = await save(f, io, o);
   if (io.json) return code;
   const now = currentSaves(f);
-  for (const l of newlyStillThere(now)) io.print(yellow(`! ${l}`));
   for (const l of savedMayHoldKey(now)) io.print(yellow(`! ${l}`));
   for (const l of newlyStaying(now)) io.print(dim(`· ${l}`));
   return code;
@@ -67,8 +66,7 @@ async function save(f: Factory, io: Io, o: SaveFlags): Promise<number> {
     else say(`Saved the factory's settings and client files: ${r.pullRequest ? `pull request ${r.pullRequest.url}` : `git branch ${r.branch} on this computer`}`);
     if (!io.json) sayKeys(f, io, r.mayHoldKey);
     if (!io.json && r.unsure) io.print(yellow(`! ${unsureLine(r.unsure)}`));
-    const still = io.json ? null : stillThereOnce(currentSaves(f), { to: "github", branch: r.branch, stillThere: r.stillThere }, "the factory's files");
-    if (still) io.print(yellow(`! ${still}`));
+    if (!io.json && r.stillThere) io.print(yellow(`! ${stillThereLine(r.stillThere)}`));
     if (!io.json && r.onlyThere) io.print(yellow(`! ${onlyThereLine(r.onlyThere)}`));
     if (!io.json && r.left.length) {
       io.print(yellow(`! But ${leftLine(r.left)}`));
@@ -231,6 +229,8 @@ async function choose(f: Factory, io: Io, o: SaveFlags, say: (l: string) => void
   if (io.json) io.emit({ command: "save", ok: true, to: next.config.saves!.to, repository: next.config.saves!.repository ?? null, unsaved: waiting });
   else {
     for (const l of chosenLines(next)) say(l);
+    // For GitHub these were among the lines before the yes.
+    for (const l of newlyNotSent(next)) if (o.to === "computer") io.print(yellow(`! ${l}`));
     if (waiting.length) {
       io.print(`${plural(waiting.length, "play")} here already: each is saved at its next milestone, and a finished one only when you ask. Or now:`);
       io.print(nextLine("gw save --all"));

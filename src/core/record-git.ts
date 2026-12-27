@@ -14,28 +14,24 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { decided } from "../cli/git-asked.ts";
+import { decided, ignoredBy } from "../cli/git-asked.ts";
 import { mayHoldKeys, readyToCommit } from "../cli/private-files.ts";
 import { AUDIENCES_MD, readRecipesFile, RECIPES_FILE, recipesWayOut } from "./audience-recipes.ts";
 import { type Factory, FactoryError, stateDir } from "./factory.ts";
 import { nowIso, readText, writeJson } from "./fsutil.ts";
-import { gateArtifacts, loadApproval } from "./gates.ts";
-import { readFactorySecret } from "./integrity.ts";
+import { loadApproval } from "./gates.ts";
 import { leaseExpiry, PlayBusyError, readLease, withPlayLease } from "./lease.ts";
-import { againCommand, writerOf } from "./missing-files.ts";
-import { neededFiles } from "./needed-files.ts";
-import { alreadyQuoted, lessonsPage, lessonsPath, recordNextTime } from "./next-time.ts";
-import { pipelineFor, stageDef } from "./pipeline.ts";
+import { lessonsPath, recordNextTime } from "./next-time.ts";
 import { playFileKind } from "./play-files.ts";
-import { indexPath, pullRequestBody, pullRequestTitle, writeIndexEntry } from "./play-card.ts";
+import { indexPath, pullRequestBody, pullRequestTitle, writeIndexEntry, writeUnsavedEntry } from "./play-card.ts";
 import { appendEvent, loadPlay, type PlayRef, playDirs, refString } from "./play.ts";
 import { hidePrivate } from "./private-data.ts";
 import { printable, shellArg } from "./printable.ts";
 import { oneLine } from "./reasons.ts";
 import { FactoryGit, SaveProblem } from "./safe-git.ts";
-import { asSaved, ignoredBy, keptOutOf } from "./saved-view.ts";
 import { FactoryConfig, type PlayState } from "./schemas.ts";
 import { mergeShared, recordedHere, sendLater, sendSave, signedHere } from "./send-save.ts";
+import { check, checkIgnores, HeldBack } from "./whole-play.ts";
 
 export type Milestone = "idea" | "gate_a" | "gate_b" | "done" | "retired";
 
@@ -70,10 +66,8 @@ interface Kept {
   stays?: string[];
   /** Why the client's audience-recipes.json is left out of the save, when gw can't trust the one here. */
   recipesOut?: string;
-  /** Files of the play that .gitignore kept out of this save, from the factory's root. */
-  out?: string[];
-  /** Those of them that the branch on this computer has from before. */
-  stillThere?: string[];
+  /** The play can't be saved whole (core/whole-play.ts), so nothing of it is. */
+  held?: true;
   /** Files of this save that hold a value that only looks like a key, with a hash of each value: `mayHoldKeys`. */
   mayHoldKey?: Record<string, string[]>;
   problem?: string;
@@ -115,7 +109,7 @@ export interface Sent extends Known {
   replaced?: string[];
   /** Files whose version on GitHub made way for this one, when the folder's git log can't say who made it. */
   unsure?: string[];
-  /** Files .gitignore keeps out of the save, and GitHub has from before: they stay there as they are. */
+  /** The client's files that .gitignore keeps out of the save, and GitHub has from before: they stay there as they are. */
   stillThere?: string[];
   /** Pushed, and its pull request isn't done yet. */
   sending?: true;
@@ -124,7 +118,7 @@ export interface Sent extends Known {
 }
 
 /** Both, as a person sees them. */
-export interface SaveRecord extends Omit<Kept, "saving" | "message" | "title" | "body" | "mayHoldKey" | "out"> {
+export interface SaveRecord extends Omit<Kept, "saving" | "message" | "title" | "body" | "mayHoldKey"> {
   mayHoldKey?: string[];
   pushed?: string;
   /** GitHub has the play from an earlier save, and not what is here now. */
@@ -133,6 +127,7 @@ export interface SaveRecord extends Omit<Kept, "saving" | "message" | "title" | 
   left?: string[];
   replaced?: string[];
   unsure?: string[];
+  stillThere?: string[];
   /** Kept on this computer, and on its way to GitHub. Or being saved at this moment. */
   waiting?: true;
 }
@@ -237,7 +232,7 @@ const STARTS_MS = 30_000;
 export function readSave(f: Factory, ref: PlayRef): SaveRecord | null {
   const kept = readKept(f, ref);
   if (!kept) return null;
-  const { saving, message: _, title: __, body: ___, out: _o, mayHoldKey, ...own } = kept;
+  const { saving, message: _, title: __, body: ___, mayHoldKey, ...own } = kept;
   const rec: SaveRecord = { ...own, ...(mayHoldKey ? { mayHoldKey: Object.keys(mayHoldKey) } : {}) };
   const again = `gw save ${refString(ref)}`;
   // Whoever saves holds the play. Only when nobody does was it cut short: a closed terminal, a computer that went off.
@@ -273,15 +268,8 @@ export const unsureLine = (files: readonly string[]): string => `What is here to
 
 export const onlyThereLine = (clients: readonly string[]): string => `Still on GitHub, and not in this folder: ${clients.length === 1 ? "client" : "clients"} ${named(clients, 10)}. What is there stays: if ${clients.length === 1 ? "it has" : "they have"} to go, delete ${clients.length === 1 ? "its" : "their"} folders under clients/, plays/ and index/ on GitHub`;
 
-/**
- * A save takes no file away because .gitignore names it: it would leave the branch, and the next `git pull` after the
- * merge would delete the person's own copy. So that is theirs to do, knowing it.
- */
-const stillThereLine = (r: Pick<SaveRecord, "to" | "branch" | "stillThere">): string => {
-  const [it, was] = r.stillThere!.length === 1 ? ["it", "it was"] : ["them", "they were"];
-  const where = r.to === "github" ? "on GitHub" : "in git on this computer";
-  return `Still ${where}: ${named(r.stillThere!, 20)}. .gitignore keeps ${it} out of saves, and gw takes nothing away, so ${it === "it" ? "it stays" : "they stay"} there as ${was} when last saved. To take ${it} out, copy ${it} to another folder first, then delete ${it} ${r.to === "github" ? `on GitHub, on branch ${r.branch} and on the main branch if ${it === "it" ? "it is" : "they are"} there` : `from branch ${r.branch}, and from yours if you merged it`}: ${r.to === "github" ? "the next git pull" : "the next merge or checkout of that branch"} deletes the copy in this folder too`;
-};
+/** A save takes no file away because .gitignore names it. */
+export const stillThereLine = (files: readonly string[]): string => `.gitignore keeps ${named(files, 20)} out of saves, so GitHub keeps ${files.length === 1 ? "it as it was" : "them as they were"} when last sent`;
 
 /** The command that shows how GitHub's copy differs, and puts this computer's there after a yes. */
 export const useMine = (play: string): string => `gw save ${play} --use-mine`;
@@ -301,7 +289,7 @@ export function saveLine(r: SaveRecord): string {
   if (r.waiting) return r.commit ? `Saved on this computer, and on its way to GitHub: ${pr ?? `${r.repository}, branch ${r.branch}`}` : "Being saved now";
   const where = pr ?? (r.onMain ? "in the main branch" : r.to === "github" ? `branch ${r.branch} in ${r.repository}` : `git branch ${r.branch} on this computer`);
   const took = r.replaced ? `. An audience this play recorded later took the place of another play's in ${named(r.replaced)}` : "";
-  const more = `${r.recipesOut ? `. But ${recipesOutLine(r)}` : ""}${r.unsure ? `. ${unsureLine(r.unsure)}` : ""}`;
+  const more = `${r.recipesOut ? `. But ${recipesOutLine(r)}` : ""}${r.unsure ? `. ${unsureLine(r.unsure)}` : ""}${r.stillThere ? `. ${stillThereLine(r.stillThere)}` : ""}`;
   return `Saved: ${where}${took}${more}${r.left ? `. But ${leftLine(r.left)}. To compare them and use this computer's: ${useMine(r.play)}` : ""}`;
 }
 
@@ -325,17 +313,28 @@ function untold(f: Factory, now: Record<string, string>): string[] | null {
 }
 
 /**
- * Saves that didn't reach GitHub, left a file there or took another play's audience over, since a person was last told. The process that sends has no terminal, so
- * the next command says it, once.
+ * Saves that didn't reach GitHub, left a file there or took another play's audience over, and plays that can't be saved
+ * whole, since a person was last told. The process that sends has no terminal, so the next command says it, once.
  */
 export function newlyNotSent(f: Factory): string[] {
-  if (f.config.saves?.to !== "github") return [];
+  if (!f.config.saves) return [];
   const all = new Map(playDirs(f).flatMap((ref) => {
     const r = readSave(f, ref);
-    return r?.commit && (r.problem || r.left || r.replaced || r.unsure || r.recipesOut) ? [[r.play, r] as const] : [];
+    return r ? [[r.play, r] as const] : [];
   }));
-  const news = untold(f, Object.fromEntries([...all].map(([play, r]) => [play, `${r.commit} ${r.problem ?? [...(r.left ?? []), ...(r.replaced ?? []), ...(r.unsure ?? []), ...(r.recipesOut ? [r.recipesOut] : [])].join()}`])));
-  return (news ?? []).map((play) => `${play}  ${saveLine(all.get(play)!)}`);
+  const news = untold(f, Object.fromEntries([...all].map(([play, r]) => [play, tellOf(r)])));
+  return (news ?? []).flatMap((play) => (tellOf(all.get(play)!) ? [`${play}  ${saveLine(all.get(play)!)}`] : []));
+}
+
+/** Notes what a command has just shown of a play's save, so the next one doesn't say it again. */
+export const noteShown = (f: Factory, r: SaveRecord): void => void untold(f, { [r.play]: tellOf(r) });
+
+/** What there is to tell of a save, as a text that changes with it; "" when all went well. */
+function tellOf(r: SaveRecord): string {
+  if (r.held) return r.problem!;
+  if (r.to !== "github" || !r.commit) return "";
+  const said = r.problem ?? [...(r.left ?? []), ...(r.replaced ?? []), ...(r.unsure ?? []), ...(r.recipesOut ? [r.recipesOut] : [])].join();
+  return said && `${r.commit} ${said}`;
 }
 
 /** Files in plays' folders that no save takes, because Greenware didn't write them. Each is named once. */
@@ -346,25 +345,6 @@ export function newlyStaying(f: Factory): string[] {
   return [...new Set(all.map(([, play]) => play))].flatMap((play) => {
     const files = all.filter(([key, p]) => p === play && news.has(key)).map(([, , x]) => x);
     return files.length ? [`${play}  ${staysLine(files)}`] : [];
-  });
-}
-
-/** What a person reads of files .gitignore names that git has from before. Each is named once per `of`; null when all of them were. */
-export function stillThereOnce(f: Factory, r: Pick<SaveRecord, "to" | "branch" | "stillThere">, of: string): string | null {
-  const key = (x: string) => `still there ${r.to} ${of} ${x}`;
-  const all = r.stillThere ?? [];
-  const news = new Set(untold(f, Object.fromEntries(all.map((x) => [key(x), "named"]))) ?? []);
-  const files = all.filter((x) => news.has(key(x)));
-  return files.length ? stillThereLine({ ...r, stillThere: files }) : null;
-}
-
-/** The same for every play's last save. */
-export function newlyStillThere(f: Factory): string[] {
-  if (!f.config.saves) return [];
-  return playDirs(f).flatMap((ref) => {
-    const r = readSave(f, ref);
-    const line = r && stillThereOnce(f, r, refString(ref));
-    return line ? [`${refString(ref)}  ${line}`] : [];
   });
 }
 
@@ -390,7 +370,7 @@ export function willMayHoldKey(f: Factory, ref: PlayRef): string[] {
   try {
     const all = { ...readKept(f, ref)?.mayHoldKey };
     if (!loadPlay(f, ref).attempts.length) {
-      writeIndexEntry(f, ref);
+      writeIndexEntry(f, ref, () => false);
       const idea = [...["idea.md", "state.json", "events.jsonl"].map((x) => `plays/${refString(ref)}/${x}`), indexPath(ref)];
       Object.assign(all, mayHoldKeys(readyToCommit(idea.map((path) => ({ path, bytes: readFileSync(join(f.root, path)) }))).files));
     }
@@ -445,29 +425,17 @@ export function playFiles(git: FactoryGit, ref: PlayRef): { saved: string[]; sta
   return { saved: of("saved").map((p) => `${dir}/${p}`), stays: loose.filter((p) => !ignoredBy(rules, `${dir}/${p}`)) };
 }
 
-/** Which of these paths .gitignore keeps out of a save. */
+/** Which of these paths .gitignore keeps out of a save. A client's shared file and the page made from it stay out together. */
 export function ignored(git: FactoryGit, paths: readonly string[]): Set<string> {
-  const out = keptOutOf(git.root, paths, git.privateDir);
-  if (!out) throw new SaveProblem("git couldn't say which files .gitignore keeps out");
-  return out;
+  if (!paths.length) return new Set();
+  const both = (path: string): string[] => {
+    const [, dir, file] = /^(clients\/[^/]+\/)([^/]+)$/.exec(path) ?? [];
+    return sharedFiles().find((x) => (x as readonly string[]).includes(file ?? ""))?.map((x) => dir + x) ?? [path];
+  };
+  const rules = decided(git.root, [...new Set(paths.flatMap(both))], git.privateDir);
+  if (!rules) throw new SaveProblem("git couldn't say which files .gitignore keeps out");
+  return new Set(paths.filter((p) => both(p).some((x) => ignoredBy(rules, x))));
 }
-
-/** Which of these paths a save of this play leaves out: what .gitignore names, and gw's own files that quote it already. */
-export function leftOut(f: Factory, git: FactoryGit, ref: PlayRef, paths: readonly string[]): Set<string> {
-  const out = ignored(git, paths);
-  const quoted = alreadyQuoted(f, ref);
-  for (const p of paths) if (quoted.includes(p)) out.add(p);
-  asSaved(f, ref, ({ copies }) => copies.forEach((text, file) => text === null && paths.includes(`plays/${refString(ref)}/${file}`) && out.add(`plays/${refString(ref)}/${file}`)));
-  return out;
-}
-
-/** The play's files with the text git gets, where that isn't what is on this computer (core/saved-copy.ts). Others stay as they are. */
-export const asGitGets = (f: Factory, ref: PlayRef, files: readonly SavedFile[]): SavedFile[] =>
-  asSaved(f, ref, ({ copies }) => files.flatMap((x) => {
-    const dir = `plays/${refString(ref)}/`;
-    const text = x.path.startsWith(dir) ? copies.get(x.path.slice(dir.length)) : undefined;
-    return text === undefined ? [x] : text === null ? [] : [{ ...x, bytes: Buffer.from(text) }];
-  }));
 
 /** The files under `paths` (from the factory's root) that .gitignore lets in. Throws on a link: it would take in a file from somewhere else. */
 export function gather(git: FactoryGit, paths: readonly string[]): SavedFile[] {
@@ -485,51 +453,6 @@ export function gather(git: FactoryGit, paths: readonly string[]): SavedFile[] {
   const link = links.find(kept);
   if (link) throw new SaveProblem(`${printable(link)} ${NOT_ITS_OWN}`);
   return files.filter(kept).map((path) => ({ path, bytes: readFileSync(join(git.root, path)) }));
-}
-
-/** The same files, once none holds a login, a key, contacts or rows of data. Throws naming the file that does. `older` says whether git has the file from before. */
-export function check(f: Factory, files: readonly SavedFile[], older: (path: string) => boolean = () => false): SavedFile[] {
-  const { files: ready, refused } = readyToCommit(files);
-  const secret = readFactorySecret(f.root)?.toString("hex");
-  const signing = secret ? ready.find((x) => x.bytes.includes(secret)) : undefined;
-  if (signing) refused.unshift({ path: signing.path, why: "holds this factory's signing secret" });
-  if (!refused.length) return ready;
-  const [first, ...rest] = refused;
-  const more = rest.length ? ` (${rest.length} more: ${rest.slice(0, 3).map((x) => printable(x.path)).join(", ")}${rest.length > 3 ? ", …" : ""})` : "";
-  throw new SaveProblem(`${printable(first!.path)} ${first!.why}, and gw doesn't put that in git${more}. ${wayOut(f, first!)}${older(first!.path) ? ". The version of it that git has is an older one, from the last save" : ""}`);
-}
-
-/** Files a play can't go on without that core/needed-files.ts doesn't count: what gw signs, and what it runs on. */
-const RUNS_ON = new Set(["state.json", "setup.json", "events.jsonl", "idea.md", "approvals/A.json", "approvals/B.json"]);
-
-/**
- * What a person does about a file that isn't let into git. Keeping it out with .gitignore is said only of one that no
- * gate or stage needs: another computer would have the play without it. One a gate has read already can't be changed by
- * hand either, so the stage that wrote it writes it again.
- */
-function wayOut(f: Factory, x: { path: string; why: string }): string {
-  const [, client, id, file] = /^plays\/([^/]+)\/([^/]+)\/(.+)$/.exec(x.path) ?? [];
-  let play: PlayState | null = null;
-  try {
-    play = client && id ? loadPlay(f, { client, id }) : null;
-  } catch {
-    /* said without what the play knows */
-  }
-  const byHand = /in its name$/.test(x.why) ? "Rename it" : `Take it out of the ${/^isn't plain text|^is too large/.test(x.why) ? "folder" : "file"}`;
-  if (!play || !file) return `${byHand}, or add the file to .gitignore`;
-  if (!neededFiles(play.deliverable).has(file) && !RUNS_ON.has(file)) return `${byHand}, or add the file to .gitignore`;
-  const writer = writerOf(play.deliverable, file);
-  const order = pipelineFor(play.deliverable);
-  const at = order.findIndex((s) => s.id === play.stage);
-  const gate = (["A", "B"] as const).find((g) => gateArtifacts(play.deliverable, g).some((y) => y.replace(/\?$/, "") === file));
-  // The report is checked against its hash from Verify on, the plan's files from Gate A's approval on.
-  const stop = play.status === "ready" || play.status === "running" ? `stop the play (gw stop ${refString(play)} --comment "write ${file} again") and run ` : "";
-  const signed = /^approvals\/([AB])\.json$/.exec(file)?.[1] ?? (file === "setup.json" ? "A" : null);
-  if (signed && play.status !== "done" && play.status !== "retired") return `This file is the record of Gate ${signed}'s approval, so changing it by hand would undo that. Approve the gate again, without them in your words: ${stop}${againCommand(play, signed === "A" && order.some((s) => s.id === "plan") ? "plan" : signed === "A" ? "spec" : "build", `write ${file} again without names, addresses, phone numbers and keys`)}`;
-  const read = gate && (gate === "B" || at > order.findIndex((s) => s.gate === "A"));
-  if (!read || !writer || play.status === "done" || play.status === "retired") return `${byHand}. The play needs this file, so don't keep it out with .gitignore`;
-  const again = againCommand(play, writer, `write ${file} again without names, addresses, phone numbers and keys`);
-  return `Gate ${gate} covers this file, so changing it by hand or keeping it out with .gitignore would stop the play. Have ${stageDef(writer, play.deliverable).title} write it again: ${stop}${again}`;
 }
 
 /** Lines of answers.jsonl, or recipes of audience-recipes.json, each as one text, split into this play's and everyone else's. */
@@ -560,15 +483,21 @@ function recipesIn(text: string): string[] {
 /** The client's files that every play adds to at Gate B, each with the page gw writes from it. */
 export const sharedFiles = () => [["answers.jsonl", "answers.md"], [RECIPES_FILE, AUDIENCES_MD]] as const; // asked for when used: these modules import each other
 
-/** The play's own files: those of its folder that Greenware writes, its page in the index and, once accepted at Gate B, its lessons as they were accepted. */
-function ownFiles(f: Factory, git: FactoryGit, ref: PlayRef): SavedFile[] {
-  const out = leftOut(f, git, ref, [lessonsPath(ref), `plays/${refString(ref)}/next-time.json`]);
-  return [...asGitGets(f, ref, gather(git, [...playFiles(git, ref).saved, indexPath(ref)])), ...lessonsFile(f, ref)].filter((x) => !out.has(x.path));
+/** The play's own files, as they are here: those of its folder that Greenware writes, its page in the index and, once accepted at Gate B, its lessons. Throws HeldBack when they can't all go. */
+export function ownFiles(f: Factory, git: FactoryGit, ref: PlayRef): SavedFile[] {
+  const { saved } = playFiles(git, ref);
+  checkIgnores(git, ref, saved);
+  const accepted = saved.includes(`plays/${refString(ref)}/next-time.json`);
+  return check(f, gather(git, [...saved, indexPath(ref), ...(accepted ? [lessonsPath(ref)] : [])]));
 }
 
-export function lessonsFile(f: Factory, ref: PlayRef): SavedFile[] {
-  const text = lessonsPage(f, ref);
-  return text === null ? [] : [{ path: lessonsPath(ref), bytes: Buffer.from(text) }];
+/** Whether a play can't be saved whole, so that nothing gw writes elsewhere repeats what is in it. */
+export function isHeldBack(f: Factory, git: FactoryGit, ref: PlayRef): boolean {
+  try {
+    return !ownFiles(f, git, ref);
+  } catch {
+    return true;
+  }
 }
 
 // ---------------------------------------------------------------- one commit on this computer
@@ -602,14 +531,11 @@ export interface CommitPlan {
   /** The main branch the commit goes on top of. */
   base: string | null;
   message: string;
-  /** A folder whose files this commit owns whole: one of its files that isn't on disk any more is taken out, unless .gitignore keeps it out of the save. */
+  /** A folder whose files this commit owns whole: one of its files that isn't on disk any more is taken out. */
   owns?: string;
   /** What the commit holds, given the commit it starts from. */
   files: (start: string | null) => SavedFile[];
 }
-
-/** The files a play's save writes: its own, its page, its lessons, and the ones its client's plays share. */
-const writes = (ref: PlayRef, own: readonly string[]): string[] => [...own, indexPath(ref), lessonsPath(ref), ...sharedFiles().flat().map((x) => `clients/${ref.client}/${x}`)];
 
 /**
  * Commits the plan's files on a branch of this computer, on top of the branch that is checked out, without touching the
@@ -630,9 +556,7 @@ export function commitFiles(git: FactoryGit, plan: CommitPlan): { commit: string
   const files = plan.files(start);
   if (start) git.must("read the branch", ["read-tree", start]);
   else git.must("start an index", ["read-tree", "--empty"]);
-  const absent = start && plan.owns ? git.must("list the branch's files", ["ls-tree", "-r", "-z", "--name-only", start, "--", `${plan.owns}/`]).split("\0").filter((p) => p && !lstatSync(join(git.root, p), { throwIfNoEntry: false })) : [];
-  const out = ignored(git, absent);
-  const gone = absent.filter((p) => !out.has(p));
+  const gone = start && plan.owns ? git.must("list the branch's files", ["ls-tree", "-r", "-z", "--name-only", start, "--", `${plan.owns}/`]).split("\0").filter((p) => p && !lstatSync(join(git.root, p), { throwIfNoEntry: false })) : [];
   const ids = blobs(git, files);
   const zero = "0".repeat((start ?? ids[0] ?? "0".repeat(40)).length);
   git.must("list the files", ["update-index", "-z", "--index-info"], { input: [...gone.map((p) => `0 ${zero}\t${p}\0`), ...files.map((x, i) => `100644 ${ids[i]}\t${x.path}\0`)].join("") });
@@ -673,13 +597,13 @@ export function milestoneOf(f: Factory, play: PlayState): Milestone {
 
 function messageFor(f: Factory, ref: PlayRef, milestone: Milestone): string {
   const gate = milestone === "gate_a" ? "A" : milestone === "gate_b" ? "B" : null;
-  const a = gate && asSaved(f, ref, (saved) => loadApproval(saved.f, ref, gate));
+  const a = gate && loadApproval(f, ref, gate);
   return `${refString(ref)}: ${MILESTONE_WORDS[milestone]}${a ? `\n\nApproved by ${oneLine(hidePrivate(a.by))} on ${a.at.slice(0, 10)}.` : ""}`;
 }
 
 /** The part of the client's shared files this play recorded, as files that hold only that. */
 function sharedParts(f: Factory, git: FactoryGit, ref: PlayRef): SavedFile[] {
-  const out = leftOut(f, git, ref, sharedFiles().map(([file]) => `clients/${ref.client}/${file}`));
+  const out = ignored(git, sharedFiles().map(([file]) => `clients/${ref.client}/${file}`));
   return sharedFiles().flatMap(([file]) => {
     if (out.has(`clients/${ref.client}/${file}`)) return [];
     const { own } = partOf(file, readText(join(git.root, "clients", ref.client, file)), refString(ref));
@@ -704,42 +628,35 @@ function saveHeld(f: Factory, ref: PlayRef, milestone: Milestone, settings: Save
   try {
     if (loadPlay(f, ref).status === "running") throw new SaveProblem("a stage was running");
     const known = settings.repository ? readSent(f, ref, settings.repository) : null;
-    writeIndexEntry(f, ref, known?.pullRequest?.url);
     const g = (git = new FactoryGit(f.root));
-    const { saved: own, stays } = playFiles(g, ref);
+    const unsaved = (x: PlayRef) => isHeldBack(f, g, x);
+    writeIndexEntry(f, ref, unsaved, known?.pullRequest?.url);
+    const { stays } = playFiles(g, ref);
     if (stays.length) rec.stays = stays;
-    const out = [...leftOut(f, g, ref, writes(ref, own))];
-    if (out.length) rec.out = out;
     const { problem: recipesOut } = readRecipesFile(join(f.root, "clients", ref.client, RECIPES_FILE), f.root);
     if (recipesOut) rec.recipesOut = recipesOut;
     if (settings.to === "github") {
       if (!settings.repository) throw new SaveProblem("no repository is chosen", "gw save --to github --repo <owner/name>");
       if (!settings.chosenHere) throw new SaveProblem(`factory.yaml names ${settings.repository}, and nobody chose it on this computer`, `gw save --to github --repo ${settings.repository}`);
-      const files = check(f, [...ownFiles(f, g, ref), ...sharedParts(f, g, ref)], (path) => Boolean(known?.versions[path]?.length));
+      const files = [...ownFiles(f, g, ref), ...check(f, sharedParts(f, g, ref))];
       const name = `refs/greenware/saves/${refString(ref)}`;
       rec.message = messageFor(f, ref, milestone);
       const commit = commitTree(g, treeOf(g, files), [], rec.message);
       g.setRef(name, commit, g.ref(name));
       // GitHub gets the pages made from the shared files too.
       noteKeys([...files, ...readyToCommit(gather(g, sharedFiles().map(([, page]) => `clients/${ref.client}/${page}`))).files]);
-      Object.assign(rec, { commit, title: pullRequestTitle(f, ref), body: pullRequestBody(f, ref) });
+      Object.assign(rec, { commit, title: pullRequestTitle(f, ref), body: pullRequestBody(f, ref, unsaved) });
     } else {
       const base = g.head();
-      const older = (path: string) => [g.ref(`refs/heads/${branch}`), base].some((c) => c !== null && g.own(["cat-file", "-e", `${c}:${path}`]).ok);
       let files: SavedFile[] = [];
       const saved = commitFiles(g, {
         branch, base,
         message: messageFor(f, ref, milestone),
         owns: `plays/${refString(ref)}`,
-        files: (start) => (files = check(f, [...ownFiles(f, g, ref), ...sharedHere(f, g, ref, start)], older)),
+        files: (start) => (files = [...ownFiles(f, g, ref), ...check(f, sharedHere(f, g, ref, start))]),
       });
       noteKeys(files);
-      if (saved.commit) {
-        rec.commit = saved.commit;
-        const has = g.must("list the branch's files", ["ls-tree", "-r", "-z", "--name-only", saved.commit, "--", `plays/${refString(ref)}/`, ...writes(ref, [])]).split("\0").filter(Boolean);
-        const still = [...leftOut(f, g, ref, has.filter((x) => !x.startsWith("plays/") || playFileKind(x.split("/").slice(3).join("/")) === "saved"))];
-        if (still.length) rec.stillThere = still.sort();
-      }
+      if (saved.commit) rec.commit = saved.commit;
       if (saved.onMain) rec.onMain = true;
     }
   } catch (e) {
@@ -747,6 +664,10 @@ function saveHeld(f: Factory, ref: PlayRef, milestone: Milestone, settings: Save
     rec.problem = p ? p.message : `something went wrong (${oneLine(hidePrivate((e as Error).message)).slice(0, 200)})`;
     rec.next = p?.next ?? `gw save ${refString(ref)}`;
     delete rec.commit; // the one from before isn't this milestone
+    if (e instanceof HeldBack) {
+      rec.held = true;
+      writeUnsavedEntry(f, ref);
+    }
   } finally {
     git?.close();
   }
@@ -755,7 +676,7 @@ function saveHeld(f: Factory, ref: PlayRef, milestone: Milestone, settings: Save
 
 /** The shared files for a branch of this computer: what it has, with this play's part as it is on disk. */
 function sharedHere(f: Factory, git: FactoryGit, ref: PlayRef, start: string | null): SavedFile[] {
-  const out = leftOut(f, git, ref, sharedFiles().map(([file]) => `clients/${ref.client}/${file}`));
+  const out = ignored(git, sharedFiles().map(([file]) => `clients/${ref.client}/${file}`));
   return sharedFiles().flatMap(([file, page]) => {
     const path = `clients/${ref.client}/${file}`;
     if (out.has(path)) return [];
@@ -772,6 +693,11 @@ function sharedHere(f: Factory, git: FactoryGit, ref: PlayRef, start: string | n
 /** Writes that a play the first commit holds is in the main branch already: that is its first save, of the milestone it had then. */
 export function recordFirst(f: Factory, ref: PlayRef, first: { commit: string; milestone: Milestone; stays: string[]; mayHoldKey: Record<string, string[]> }, repository?: string): void {
   writeJson(keptPath(f, ref), { play: refString(ref), milestone: first.milestone, at: nowIso(), to: repository ? "github" : "computer", branch: playBranch(ref), commit: first.commit, onMain: true, ...(first.stays.length ? { stays: first.stays } : {}), ...(Object.keys(first.mayHoldKey).length ? { mayHoldKey: first.mayHoldKey } : {}), ...(repository ? { repository } : {}) } satisfies Kept);
+}
+
+/** Writes that a play here when the person chose can't be saved whole. */
+export function recordHeldBack(f: Factory, x: { ref: PlayRef; milestone?: Milestone; why: string; next: string }, repository?: string): void {
+  if (x.milestone) writeJson(keptPath(f, x.ref), { play: refString(x.ref), milestone: x.milestone, at: nowIso(), to: repository ? "github" : "computer", branch: playBranch(x.ref), ...(repository ? { repository } : {}), held: true, problem: x.why, next: x.next } satisfies Kept);
 }
 
 /** A play that passed a milestone while gw asked where to save: what the first commit holds is from before, and says so. */
@@ -794,6 +720,29 @@ export function currentSaves(f: Factory): Factory {
   }
 }
 
+/** The play's page while gw saves nothing. The person may commit the folder themselves, so it says nothing of a play they keep a file of out of git. */
+function writePageAlone(f: Factory, ref: PlayRef): void {
+  let git: FactoryGit;
+  try {
+    git = new FactoryGit(f.root);
+  } catch {
+    return writeIndexEntry(f, ref, () => false);
+  }
+  const unsaved = (x: PlayRef): boolean => {
+    try {
+      return checkIgnores(git, x, playFiles(git, x).saved) !== undefined;
+    } catch {
+      return true;
+    }
+  };
+  try {
+    if (unsaved(ref)) writeUnsavedEntry(f, ref);
+    else writeIndexEntry(f, ref, unsaved);
+  } finally {
+    git.close();
+  }
+}
+
 /**
  * A play has passed a milestone: its index entry is written, it is saved in git here, and for GitHub a process of its own
  * starts to send it. Never throws, never stops the play and never waits for a network.
@@ -803,7 +752,7 @@ export function saveMilestone(asked: Factory, ref: PlayRef, milestone: Milestone
   const f = currentSaves(asked);
   const settings = saveSettings(f);
   try {
-    if (!settings.to) return writeIndexEntry(f, ref);
+    if (!settings.to) return writePageAlone(f, ref);
     withPlayLease(f, ref, () => saveHeld(f, ref, milestone, settings));
     if (settings.to === "github" && !readKept(f, ref)?.problem) sendLater(f, ref);
   } catch (e) {

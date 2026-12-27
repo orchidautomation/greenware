@@ -1568,7 +1568,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     // Its source and suppression cuts become the client's audience recipes (ORCHID-421), the same way: only on a
     // person's Gate B approval, and a failure is a note, never an undone approval.
     try {
-      const { recorded, skipped } = recordRecipes(f, ref, loadSetup(f, ref));
+      const { recorded, skipped } = recordRecipes(f, ref, loadPrereqs(playDir(f, ref)), loadSetup(f, ref));
       if (recorded.length) precedentNote += ` · audience recipes: ${recorded.join(", ")}`;
       if (skipped.length) {
         appendEvent(f, ref, "note", { recipesSkipped: skipped }, gateStage);

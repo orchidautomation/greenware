@@ -14,7 +14,7 @@ import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { oneLine } from "../core/reasons.ts";
-import { newlyNotSent, newlyStaying, newlyStillThere, offerOnce, savedMayHoldKey } from "../core/record-git.ts";
+import { newlyNotSent, newlyStaying, noteShown, offerOnce, readSave, saveLine, savedMayHoldKey } from "../core/record-git.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
@@ -610,6 +610,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const spent = spentCredits(f, play);
   const others = othersLine(f, play);
   const stamp = builtByStamp(play);
+  const unsaved = f.config.saves ? [readSave(f, ref)].find((r) => r?.problem) : undefined;
+  if (unsaved) noteShown(f, unsaved);
   say(
     cleanFields(
       [
@@ -622,6 +624,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
         ...runLines(play, run).map((l): [string, string] => ["run", l.replace(/^run: /, "")]),
         ["folder", playDir(f, ref)],
         ["artifacts", ARTIFACTS.filter((x) => existsSync(join(playDir(f, ref), x))).join(", ") || "(none)"],
+        ...(unsaved ? [["git", saveLine(unsaved)] as [string, string]] : []),
       ],
       width,
     ),
@@ -2567,7 +2570,6 @@ function tellNotSent(argv: string[]): void {
   try {
     const f = loadFactory();
     for (const l of newlyNotSent(f)) console.error(yellow(`! ${l}`));
-    for (const l of newlyStillThere(f)) console.error(yellow(`! ${l}`));
     for (const l of savedMayHoldKey(f)) console.error(yellow(`! ${l}`));
     for (const l of newlyStaying(f)) console.error(dim(`· ${l}`));
   } catch {

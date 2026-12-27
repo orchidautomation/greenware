@@ -854,6 +854,8 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
   if (play.status !== "manual" || (play.stage !== "verify" && play.stage !== "audit")) {
     throw new FactoryError(`${refString(play)} is ${play.stage} · ${play.status}; accept applies to a play that Verify or Audit stopped for a human`);
   }
+  const gone = missingFiles(f, play);
+  if (gone) throw new FactoryError(gone.message);
   const title = stageDef(play.stage).title;
   if (buildsFunction(play.deliverable) && lastAttempt(play)?.outcome !== "success") {
     throw new FactoryError("Function testing did not complete successfully; retry Verify instead of accepting invalid or missing test evidence.");

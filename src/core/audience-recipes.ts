@@ -9,8 +9,6 @@ import { unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { hideFilter, hideQuery, keep, rawOf } from "./kept-filter.ts";
 import { holdsMarker } from "./private-data.ts";
 import { loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
-import { asSaved } from "./saved-view.ts";
-import { loadPrereqs } from "./setup.ts";
 import { type AudienceRecipe, AudienceRecipesFile, type Prereqs, SAVED_AUDIENCE_ID, type WorkspaceAudience, type WorkspaceFacts } from "./schemas.ts";
 import { audienceTable, type AudienceRow, section } from "./validate.ts";
 import { collectLocalAudienceUsage, readWorkspaceFacts } from "./workspace.ts";
@@ -287,14 +285,9 @@ function reusedFunctions(planText: string): string[] {
  * from prereqs.json (or the recipe the plan reused), and the justification and its `std:` keys from plan.md. A recipe
  * with the same key is replaced: the newest approved play wins. Returns what it recorded and what it couldn't.
  */
-export function recordRecipes(f: Factory, ref: PlayRef, setup: { audiences: Record<string, string> } | null): { recorded: string[]; skipped: string[] } {
+export function recordRecipes(f: Factory, ref: PlayRef, prereqs: Prereqs | null, setup: { audiences: Record<string, string> } | null): { recorded: string[]; skipped: string[] } {
   const play = loadPlay(f, ref);
-  // The recipes go to git, so they take nothing from a file that is kept out of it.
-  const { planText, prereqs, out } = asSaved(f, ref, (saved) => ({
-    planText: readText(join(playDir(saved.f, ref), "plan.md")), prereqs: loadPrereqs(playDir(saved.f, ref)),
-    out: ["plan.md", "prereqs.json"].filter(saved.without),
-  }));
-  if (out.length) return { recorded: [], skipped: [`.gitignore keeps ${out.join(" and ")} of this play out of git, and the client's audience recipes go to git`] };
+  const planText = readText(join(playDir(f, ref), "plan.md"));
   if (!planText) return { recorded: [], skipped: [] };
   const rows = audienceTable(section(planText, "## Audiences")).rows.filter((r) => (RECIPE_ROLES as readonly string[]).includes(r.role.toLowerCase()) && RECIPE_KEY.test(r.key));
   if (!rows.length) return { recorded: [], skipped: [] };

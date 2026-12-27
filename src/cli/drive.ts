@@ -73,7 +73,8 @@ export function landing(f: Factory, l: Landing): Result {
   // What this command saved, if it passed a milestone; an older save isn't news.
   const last = f.config.saves ? readSave(f, l.ref) : null;
   const saved = last && last.at >= l.t0 ? last : null;
-  const savedLines = saved ? [saveLine(saved)] : [];
+  // That a play can't be saved whole is said once, after the command (tellNotSent), and not at every milestone.
+  const savedLines = saved && !saved.held ? [saveLine(saved)] : [];
   if (l.detached) {
     const next: Next = { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: "running in the background; wait for it (exit 124 means still running: wait again)" };
     return {

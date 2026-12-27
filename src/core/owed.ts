@@ -6,7 +6,6 @@ import { sha256, writeAtomic } from "./fsutil.ts";
 import { loadApproval } from "./gates.ts";
 import { CONNECTIONS, holdsEveryRow, oneLineOf, openTodos, rawPrereqs } from "./open-settings.ts";
 import { appendEvent, loadPlay, playDir, type PlayRef, readEvents, refString, savePlay } from "./play.ts";
-import { asSaved } from "./saved-view.ts";
 import type { PlayState } from "./schemas.ts";
 import { pipelineFor } from "./pipeline.ts";
 import { loadPrereqs, loadSetup, type PersonTodo, personTodos, recordTodoDone } from "./setup.ts";
@@ -280,8 +279,7 @@ export function refreshOwedDocs(f: Factory, ref: PlayRef): void {
   const play = loadPlay(f, ref);
   const dir = playDir(f, ref);
   if (play.deliverable !== "workflow" || !existsSync(join(dir, "published.json"))) return;
-  // Both go to git, so a to-do that only a file kept out of it names isn't in them. gw show has every one.
-  const owed = asSaved(f, ref, (saved) => owedTodos(saved.f, ref));
+  const owed = owedTodos(f, ref);
   for (const file of ["ops.md", join("deliverables", "README.md")]) {
     const p = join(dir, file);
     if (!existsSync(p)) continue;

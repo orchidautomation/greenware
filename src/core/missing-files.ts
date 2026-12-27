@@ -73,9 +73,11 @@ export function missingFiles(f: Factory, play: PlayState): Missing | null {
     // What only the stages before Gate A read stops the play there; past it, the approved files say all of it.
     return order.indexOf(writerOf(kind, x)!) < at && (stops.has(x) || at < order.indexOf("gate_a"));
   };
-  // A play that waits for answers has asked: Clarify counts as finished only once they are in.
-  const asked = play.stage === "clarify" && play.status === "waiting_human" && play.attempts.some((a) => a.stage === "clarify" && a.outcome === "needs_clarification") ? ["questions.json"] : [];
-  const files = [...new Set([...madeSoFar(play), ...asked])].filter((x) => writerOf(kind, x) && due(x) && !existsSync(join(playDir(f, play), x)));
+  // A stage that stopped for a person wrote what it asks about, though it counts as finished only once they have said.
+  const last = play.attempts.at(-1);
+  const asks = play.stage === "clarify" && play.status === "waiting_human" && play.attempts.some((a) => a.stage === "clarify" && a.outcome === "needs_clarification") ? "questions.json"
+    : play.status === "manual" && last?.stage === play.stage && last.outcome === "success" ? { verify: "verification.json", audit: "audit.json" }[play.stage as string] : undefined;
+  const files = [...new Set([...madeSoFar(play), ...(asks ? [asks] : [])])].filter((x) => writerOf(kind, x) && (x === asks || due(x)) && !existsSync(join(playDir(f, play), x)));
   if (!files.length) return null;
   const to = order[Math.min(...files.map((x) => order.indexOf(writerOf(kind, x)!)))]!;
   const command = to === "publish" ? null : againCommand(play, to, `write ${files.join(" and ")} again, because this computer doesn't have ${files.length === 1 ? "it" : "them"}`);

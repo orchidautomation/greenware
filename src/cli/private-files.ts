@@ -348,11 +348,11 @@ function rewriteLog(file: string): { lines: number; kinds: Set<string> } | null 
   }
 }
 
-/** Takes private data out of the event logs git tracks, each as the only process running its play. One line for a person per outcome. */
+/** Takes private data out of the event logs git tracks, or would get when gw saves plays, each as the only process running its play. One line for a person per outcome. */
 export function hideOldLogs(f: Factory): string[] {
   const lines: string[] = [];
   let cleaned = 0;
-  for (const path of git(f.root, ["ls-files", "-z", "--", "plays"])?.split("\0").filter((p) => LOG.test(p)) ?? []) {
+  for (const path of git(f.root, ["ls-files", "-z", "--cached", ...(f.config.saves ? ["--others", "--exclude-standard"] : []), "--", "plays"])?.split("\0").filter((p) => LOG.test(p)) ?? []) {
     const [, client, id] = LOG.exec(path)!;
     const file = join(f.root, path);
     const before = textOf(file, LOG_MAX);
@@ -367,7 +367,7 @@ export function hideOldLogs(f: Factory): string[] {
       lines.push(`· ${printable(path)} is in use by a running play; run gw doctor --fix again when it stops`);
     }
   }
-  if (cleaned) lines.push(`  Commit ${cleaned === 1 ? "that event log" : "those event logs"}; what git already recorded stays in its history`);
+  if (cleaned) lines.push(f.config.saves ? "  To save their plays now: gw save --all" : `  Commit ${cleaned === 1 ? "that event log" : "those event logs"}; what git already recorded stays in its history`);
   return lines;
 }
 
@@ -386,10 +386,12 @@ function wholeText(path: string, bytes: Buffer): string | null {
   }
 }
 
+/** Why an event log from an earlier gw isn't ready: `gw doctor --fix` takes the private data out of it, here first. */
+export const OLD_LOG = "holds private data that an earlier gw wrote down";
+
 /**
  * The same rules for files gw is about to commit by itself (core/record-git.ts), on the very bytes it will commit.
- * `files` are the ones a factory's .gitignore lets in, an old event log without its private data; `refused` says which
- * file git shouldn't have, and why.
+ * `files` are the ones a factory's .gitignore lets in, as they are; `refused` says which file git shouldn't have, and why.
  */
 export function readyToCommit(files: readonly { path: string; bytes: Buffer }[]): { files: { path: string; bytes: Buffer }[]; refused: { path: string; why: string }[] } {
   const ignored = matchesIgnores(files.map((x) => x.path));
@@ -412,8 +414,8 @@ export function readyToCommit(files: readonly { path: string; bytes: Buffer }[])
       continue;
     }
     if (log) {
-      const clean = cleanLog(text).text;
-      ready.push({ path, bytes: clean === text ? bytes : Buffer.from(clean) });
+      if (cleanLog(text).text !== text) refused.push({ path, why: OLD_LOG });
+      else ready.push({ path, bytes });
       continue;
     }
     const why = holdsPrivate(path, text);
