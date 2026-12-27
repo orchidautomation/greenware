@@ -212,13 +212,13 @@ export function ignoreLinesCheck(f: Factory): Check | null {
   // The files stay where they are; git only stops following them. What it recorded before stays in its history.
   const untrack = [...new Set([...had.map(dirname), ...others.filter((t) => t.why !== "a key").map((t) => t.path)])];
   // A file no line of the factory's matches needs one of its own, or the next `git add -A` takes it again.
-  const own = [...others, ...waiting].filter((t) => t.why === "people's contacts" || t.why === "a list of companies").map((t) => t.path).slice(0, 5);
+  const own = [...others, ...waiting].filter((t) => t.why === "people's contacts" || t.why === "a list of companies" || t.why === "opt-outs").map((t) => t.path).slice(0, 5);
   const ownLines = own.length ? `printf '%s\\n' ${own.map((p) => shellArg(`/${p.replace(/[\\*?[\]!# ]/g, "\\$&")}`)).join(" ")} >> ${shellArg(join(f.root, ".gitignore"))}` : "";
   const keyed = [...others, ...waiting].find((t) => t.why === "a key")?.path;
   const fix = isLink(f.root)
     ? copyInPlace(f.root)
     : missing.length
-      ? commented("gw doctor --fix", "adds the missing lines at the end and changes nothing else")
+      ? commented("gw doctor --fix", "adds the missing lines at the end, and takes private data out of older event logs")
       : byHand.length
         ? `${byHand[0]!.replace(/, which lets .*/, "")}, then run gw doctor again`
         : untrack.length

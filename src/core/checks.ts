@@ -39,6 +39,7 @@ import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from 
 import { keptSignals } from "./engine-signals.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { recordFunctionContracts } from "./function-records.ts";
+import { readPlan } from "./plan-people.ts";
 
 /**
  * Deterministic checks the engine runs itself after an agent stage. Agents claim; the engine verifies.
@@ -227,7 +228,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     planDiff = { source: plan.source, differences: differences.map((d) => differenceLine(d, reasons.get(`${d.kind}:${d.key}`))) };
     // ORCHID-249: every planned factory suppression list must sit in the built workflow with its generated code verbatim and wired downstream.
     if (planDescribesData(dir) && existsSync(join(dir, "plan.md"))) {
-      const lists = planSuppressionLists(readFileSync(join(dir, "plan.md"), "utf8"));
+      const lists = planSuppressionLists(readPlan(join(dir, "plan.md")));
       if (lists.length) {
         // Node and edge reads go through builtGraph, the one parser of Clay's graph shapes; only `code` comes from the raw node.
         const graphBody = graphRead.json as { nodes?: unknown[]; summary?: { nodes?: unknown[] } } | undefined;

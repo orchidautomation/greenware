@@ -5,8 +5,11 @@ export const SHORT = "abc12345";
 export const SLACK = `https://hooks.slack.com/${["services", "T0AAAA1AA", "B0BBBB2BB", "cccc3333dddd4444eeee5555"].join("/")}`; // joined, so a scanner of this repository sees no webhook
 const LOGIN = Buffer.from("ops:Winter2026!").toString("base64");
 
-/** [what it is, the value from Clay, the text that must be gone] */
-export const ALWAYS_HIDDEN: ReadonlyArray<[what: string, value: unknown, gone: string]> = [
+/** Column settings as Clay gives them: each input of an action is an entry with its value in a formula. */
+const column = (...inputsBinding: unknown[]) => ({ field: { id: "f_0t1a2b3c4d5e6f", name: "Enrich", typeSettings: { actionKey: "http-api-v2", inputsBinding } } });
+
+/** [what it is, the value from Clay, every text that must be gone] */
+export const ALWAYS_HIDDEN: ReadonlyArray<[what: string, value: unknown, ...gone: string[]]> = [
   ["a header by its name", { headers: { "X-Api-Key": KEY } }, KEY],
   ["a header with a name of its own", { headers: { "X-Acme-Thing": SHORT } }, SHORT],
   ["a header as an entry", { headers: [{ name: "X-Acme-Thing", value: SHORT }] }, SHORT],
@@ -22,7 +25,24 @@ export const ALWAYS_HIDDEN: ReadonlyArray<[what: string, value: unknown, gone: s
   ["an input by inputName", { inputMappings: [{ inputName: "api_key", value: SHORT }] }, SHORT],
   ["a parameter by paramName", { config: [{ paramName: "access_token", staticValue: SHORT }] }, SHORT],
   ["an input whose value is an object", { inputs: [{ name: "apiKey", value: { static: SHORT } }] }, SHORT],
-  ["Clay's own joined names", { inputsBinding: [{ name: "headers|X-Acme-Thing", formulaText: `"${SHORT}"` }], "headers|X-Api-Key": SHORT }, `"headers|X-Api-Key":"${SHORT}`],
+  ["Clay's own joined names", { inputsBinding: [{ name: "headers|X-Acme-Thing", formulaText: `"${SHORT}"` }], "headers|X-Api-Key": KEY }, SHORT, KEY],
+  ["a column's input, as a formula's text", column({ name: "url", formulaText: '"https://api.example.com"' }, { name: "apiKey", formulaText: `"${KEY}"` }, { name: "password", formulaText: '"Winter horses"' }, { name: "headers|X-Api-Key", formulaText: `"${SHORT}"` }), KEY, "Winter horses", SHORT],
+  ["a column's input, as a formula's map", column({ name: "apiKey", formulaMap: { value: `"${KEY}"` } }, { name: "password", formulaMap: { a: '"Winter horses"' } }, { name: "headers|X-Api-Key", formulaMap: { value: SHORT } }), KEY, "Winter horses", SHORT],
+  ["a column's headers, as a map", column({ name: "headers", formulaMap: { "X-Api-Key": `"${KEY}"`, "X-Acme-Thing": `"${SHORT}"`, Accept: '"application/json"' } }), KEY, SHORT],
+  ["a column's headers, as JSON in a formula's text", column({ name: "headers", formulaText: `{"X-Api-Key": "${KEY}", "X-Acme-Thing": "${SHORT}"}` }), KEY, SHORT],
+  ["a column's headers, as an object with a reference in it", column({ name: "headers", formulaText: `{"X-Acme-Thing": "${SHORT}", "X-Domain": {{f_1}}}` }), SHORT],
+  ["a column's headers, as JSON quoted once more", column({ name: "headers", formulaText: JSON.stringify(JSON.stringify({ "X-Acme-Thing": SHORT })) }), SHORT],
+  ["a value under a name nobody listed", column({ name: "apiKey", someNewSetting: KEY }, { name: "clientSecret", nested: [{ deeper: { still: "Winter horses" } }] }), KEY, "Winter horses"],
+  ["a key as a fallback in a formula", column({ name: "apiKey", formulaText: `{{f_1}} || "${SHORT}"` }), SHORT],
+  ["an entry by displayName", { config: [{ displayName: "apiKey", value: SHORT }, { displayName: "API key", value: KEY }] }, SHORT, KEY],
+  ["code: a typed name in Python", { code: `api_key: str = "${KEY}"` }, KEY],
+  ["code: a typed name in TypeScript", { code: `const apiKey: string = "${KEY}";` }, KEY],
+  ["code: a fallback", { code: `const k = env.API_KEY ?? "${KEY}";\nconst t = process.env.API_TOKEN || "${SHORT}";\nconst apiKey = env.K ?? "Winter-horses";` }, KEY, SHORT, "Winter-horses"],
+  ["code: a fallback in Python", { code: `api_key = os.getenv("K") or "${KEY}"` }, KEY],
+  ["code: a value in brackets", { code: `api_key = ("${KEY}")` }, KEY],
+  ["code: a value in three quotes", { code: `api_key = """${KEY}"""\nauth_token = '''\n${SHORT}\n'''` }, KEY, SHORT],
+  ["code: a header of its own", { code: `fetch(u, { headers: { "X-Acme-Thing": "${SHORT}", "X-Domain": \`${"$"}{d}\` } });\nheaders["X-Acme-Other"] = "Winter-horses";\nreq.headers.set("X-Acme-Third", "${KEY}")` }, SHORT, "Winter-horses", KEY],
+  ["appid in a URL", { url: "https://api.example.com/weather?q=Oslo&appid=9f8b2c3d4e5f60718293a4b5c6d7e8f9" }, "9f8b2c3d4e5f"],
   ["a password field", { settings: { password: "correct horse battery staple" } }, "horse battery"],
   ["a number as a passcode", { settings: { passcode: 48151623 } }, "48151623"],
   ["code that assigns one", { code: `const apiKey = "${KEY}";\nreturn call(apiKey);` }, KEY],
@@ -81,6 +101,15 @@ export const NEVER_HIDDEN: ReadonlyArray<[what: string, value: unknown]> = [
   ["a link with a slug", { url: "https://acme.example.com/blog/how-we-use-webhooks-in-2026?utm_source=newsletter" }],
   ["a link written for a URL", { url: "https://www.google.com/search?q=acme%20corp%20%22series%20b%22" }],
   ["JSON with a name in two objects", { body: '{ "a": {"name": "x"},  "b": {"name": "y"} }' }],
+  ["a step called for a token, in code", { nodes: [{ id: "wfn_0abc", name: "get_token", type: "code", code: "return row.domain", timeout: 3000 }, { name: "auth", type: "http", url: "https://api.example.com/v1/session", method: "POST" }] }],
+  ["a column called for a token", { fields: [{ id: "f_0t1a2b3c4d5e6f", name: "auth_token", type: "action", typeSettings: { actionKey: "http-api-v2", inputsBinding: [{ name: "url", formulaText: '"https://api.example.com/v1/session"' }], dataTypeSettings: { type: "json" } } }] }],
+  ["a formula that works a token out", { fields: [{ id: "f_0t1a2b3c4d5e6f", name: "first_token", typeSettings: { formulaText: '{{f_1}}?.split("-")[0]', formulaType: "text" } }] }],
+  ["what an entry for a key says of itself", { inputs: [{ name: "apiKey", type: "string", required: true, group: "Authentication", inputType: "password", description: "The key of the account", position: 1200, formulaText: "{{inputs.api_key}}" }] }],
+  ["plain text in a field about security", { fields: [{ name: "Security token", value: "Issued by the client's IT team" }], "Security token": "Not required for this vendor" }],
+  ["what a company signs in with", { auth: "Auth0 and Okta", settings: { auth: "Auth0 and Okta" } }],
+  ["the allowed values of a token", { properties: { token: { type: "string", enum: ["primary", "secondary"], options: [{ label: "Primary", value: "primary" }] } } }],
+  ["an open header in code", { code: 'fetch(u, { headers: { "Content-Type": "application/json", Accept: "application/json" } })' }],
+  ["code with a type and a fallback", { code: 'const label: string = "Tier one";\nconst name = row.name ?? "Unknown company";' }],
   ["people a step works on", { email: "jo@acme.example.com", phone: "+1 415 555 0132" }],
 ];
 

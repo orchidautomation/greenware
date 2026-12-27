@@ -7,6 +7,7 @@ import { writeSignedRecord } from "./artifacts.ts";
 import { nowIso, writeAtomic, writeJson } from "./fsutil.ts";
 import { unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { hideFilter, hideQuery, keep, rawOf } from "./kept-filter.ts";
+import { readPlan } from "./plan-people.ts";
 import { loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
 import { type AudienceRecipe, AudienceRecipesFile, type Prereqs, SAVED_AUDIENCE_ID, type WorkspaceAudience, type WorkspaceFacts } from "./schemas.ts";
 import { audienceTable, type AudienceRow, section } from "./validate.ts";
@@ -255,7 +256,7 @@ export function recordRecipes(f: Factory, ref: PlayRef, prereqs: Prereqs | null,
   const dir = playDir(f, ref);
   const planPath = join(dir, "plan.md");
   if (!existsSync(planPath)) return { recorded: [], skipped: [] };
-  const planText = readFileSync(planPath, "utf8");
+  const planText = readPlan(planPath);
   const rows = audienceTable(section(planText, "## Audiences")).rows.filter((r) => (RECIPE_ROLES as readonly string[]).includes(r.role.toLowerCase()) && RECIPE_KEY.test(r.key));
   if (!rows.length) return { recorded: [], skipped: [] };
   const read = loadRecipes(f, play.client);
@@ -376,7 +377,7 @@ export function recipeReviewEntries(f: Factory, ref: PlayRef, prereqs: Prereqs, 
   const dir = playDir(f, ref);
   const planPath = join(dir, "plan.md");
   if (!existsSync(planPath)) return [];
-  const rows = audienceTable(section(readFileSync(planPath, "utf8"), "## Audiences")).rows.filter((r) => citedRecipes(r.justification).length);
+  const rows = audienceTable(section(readPlan(planPath), "## Audiences")).rows.filter((r) => citedRecipes(r.justification).length);
   if (!rows.length) return [];
   const read = loadRecipes(f, ref.client);
   if (!read.exists) return [];
@@ -433,7 +434,7 @@ export function recipeAudienceKeep(f: Factory, clientId: string, audienceId: str
     }
     const plan = join(playDir(f, other), "plan.md");
     if (!existsSync(plan)) continue;
-    const cites = audienceTable(section(readFileSync(plan, "utf8"), "## Audiences")).rows.some((r) => citedRecipes(r.justification).some((c) => c === recipe.key || c === slug));
+    const cites = audienceTable(section(readPlan(plan), "## Audiences")).rows.some((r) => citedRecipes(r.justification).some((c) => c === recipe.key || c === slug));
     if (cites) plays.add(`${name} (cites recipe ${slug})`);
   }
   const pins = new Set([...(usage.pinnedBy.get(audienceId)?.values() ?? [])]);

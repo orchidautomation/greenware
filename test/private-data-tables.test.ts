@@ -1,19 +1,24 @@
 import { describe, expect, test } from "bun:test";
 import { hideArgs, hideClay, hideClayAnswer, hideCommand, hidePrivate, hideToolInput, holdsMarker } from "../src/core/private-data.ts";
 import { hideFilter, hideQuery } from "../src/core/kept-filter.ts";
+import catalog from "../src/clay/action-catalog.json";
+import { signRecord } from "../src/core/integrity.ts";
+import { changedSettings, recordTrigger } from "../src/core/trigger-record.ts";
+import { tempFactory } from "./helpers.ts";
 import { ALWAYS_HIDDEN, NEVER_HIDDEN, PEOPLE_HIDDEN, SHORT, TEXT_KEPT } from "./private-data-tables.ts";
 
 const said = (value: unknown) => JSON.stringify(value);
 
 describe("what must never reach a model, in every shape it comes in (ORCHID-754)", () => {
-  for (const [what, value, gone] of ALWAYS_HIDDEN) {
+  for (const [what, value, ...gone] of ALWAYS_HIDDEN) {
     test(what, () => {
       const shown = said(hideClay(value));
-      expect(shown).not.toContain(gone);
+      expect(gone.filter((x) => shown.includes(x))).toEqual([]);
       expect(holdsMarker(shown)).toBe(true);
       expect(said(hideClay(JSON.parse(shown)))).toBe(shown); // run again on its own answer, nothing changes
       // The same inside a list, and as what `gw clay` prints.
-      expect(hideClayAnswer({ exitCode: 0, stdout: said({ data: [value] }), stderr: "" }).stdout).not.toContain(gone);
+      const { stdout } = hideClayAnswer({ exitCode: 0, stdout: said({ data: [value] }), stderr: "" });
+      expect(gone.filter((x) => stdout.includes(x))).toEqual([]);
     });
   }
 
@@ -31,6 +36,7 @@ describe("what comes through as it was written", () => {
       expect(hideClay(value)).toBe(value); // the same object: nothing in it was even rewritten
     });
   }
+  test("Clay's whole action catalog, an action called for a JWT included", () => expect(hideClay(catalog)).toBe(catalog));
   for (const text of TEXT_KEPT) test(`in the event log: ${text}`, () => expect(hidePrivate(text)).toBe(text));
 });
 
@@ -61,6 +67,22 @@ describe("audience filters in a committed file (ORCHID-765)", () => {
     const plain = 'count from companies where industry != "Consulting" and employees > 100';
     expect(hideQuery(plain)).toBe(plain);
   });
+});
+
+test("a long setting that changed near its end shows the change, not the same start twice", () => {
+  const t = tempFactory();
+  try {
+    signRecord(t.f.root, {});
+    const inputs = (run_mode: string) => ({ inputs: { description: "Scores each account against the closed-won list, then routes it to its owner for review", run_mode, source: "website" } });
+    const [change] = changedSettings(t.f.root, "trg_1", recordTrigger(t.f.root, "trg_1", inputs("test")), inputs("production"));
+    const [before, after] = change!.text.split(" → ");
+    expect(before).toContain('run_mode":"test"');
+    expect(after).toContain('run_mode":"production"');
+    const [short] = changedSettings(t.f.root, "trg_1", recordTrigger(t.f.root, "trg_1", { enabled: true }), { enabled: false });
+    expect(short!.text).toBe("enabled true → false");
+  } finally {
+    t.cleanup();
+  }
 });
 
 test("the check on what goes to Clay knows every mark gw makes", () => {

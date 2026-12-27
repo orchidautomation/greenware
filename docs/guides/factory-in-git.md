@@ -134,7 +134,7 @@ In a folder that already has a `.gitignore`, `gw init` keeps it and adds only th
                                lines are missing or undone further down: clients/*/clay-login/,
                                plays/*/*/deliverables/results.json
                                → gw doctor --fix
-                                 # adds the missing lines at the end and changes nothing else
+                                 # adds the missing lines at the end, and takes private data out of older event logs
 ```
 
 In a git repository, a login or the signing secret that git would commit is a failure (`✗`), not a note. When a line in another `.gitignore` is at fault, adding lines can't help, so `gw doctor` names that file and line for you to delete ([every case](/reference/troubleshooting#gw-doctor-says-git-would-commit-files-that-hold-client-data-or-logins)).
@@ -180,7 +180,8 @@ clay.call   {"args":["workflows","nodes","update","wf_1","wfn_2","--input","[hid
 - **Audience filters keep their rule, not who they leave out.** A saved filter that lists opt-outs is written as `domain NotEqual "[hidden-by-greenware: 1 opt-out value, 3f9c…]"` in `workspace.json`, `audience-recipes.json`, `audiences.md` and a play's `setup.json`, `audiences.json`, `research.md` and log. The filter as Clay has it stays in `.greenware/filters/` and `.greenware/workspace/`, which git ignores, and that is what `gw` compares. On another machine, run `gw client refresh <id>` to read it again, or copy `.greenware/filters/` with the secret.
 - **`snapshot.json` keeps each trigger's settings without keys, private addresses, emails and phone numbers**, and beside them hashes made with the factory's secret. A hidden value that changes after Build still stops Gate B and Publish.
 - **Your own words stay as you wrote them:** ideas, answers and gate comments are the audit trail, names and addresses included. `gw` refuses them when they hold a key.
-- **Read before you commit:** the plan you approve (`plan.md`, `prereqs.json`) lists a filter in full, opt-outs included, because Gate A shows it to you. Documents a stage writes for people (`research.md`, `spec.md`, `verification.md`) can name a person or an example company, as can a prompt in `build/graph.json`, and `clients/<id>/research/deals-profile.json` lists deal owners as Clay stores them.
+- **The plan counts people and names companies.** Where `plan.md` or `prereqs.json` names people's email addresses or phone numbers, the file says `[hidden-by-greenware: 2 email addresses, 3f9c…]`. The addresses stay in the play's `.greenware/people.json`, which git ignores. At Gate A, `gw show` lists them for you (`prereqs.json, 2 email addresses: …`), and Clay gets the whole filter you approved. Company names stay in the file, opted-out ones included.
+- **Read before you commit:** documents a stage writes for people (`research.md`, `spec.md`, `verification.md`) can name a person or an example company, as can a prompt in `build/graph.json`, and `clients/<id>/research/deals-profile.json` lists deal owners as Clay stores them.
 
 An older `gw` logged more. When git tracks such a log, `gw doctor` says so, and `gw doctor --fix` takes the private data out of the file and keeps every event. Then commit it.
 

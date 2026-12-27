@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readPlan } from "./plan-people.ts";
 import { type PlanNode, primitiveNodes } from "./standard-constraints.ts";
 
 /**
@@ -257,7 +258,7 @@ export function checkContractCapabilityTags(dir: string): string[] {
 export function checkContractAgainstPlan(dir: string): string[] {
   const planFile = join(dir, "plan.md");
   if (!existsSync(planFile)) return [];
-  const nodes = analyze(dir, readFileSync(planFile, "utf8"));
+  const nodes = analyze(dir, readPlan(planFile));
   const errors = checkContractCapabilityTags(dir);
 
   for (const assertion of readAssertions(dir)) {

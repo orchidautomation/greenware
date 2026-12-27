@@ -9,12 +9,13 @@ import { FACTORY_GITIGNORE, type Factory } from "../core/factory.ts";
 import { PlayBusyError, withPlayLease } from "../core/lease.ts";
 import type { PlayRef } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
-import { hideCredentials, hideEvent, hidePrivate } from "../core/private-data.ts";
+import { hideFilter, hideQuery } from "../core/kept-filter.ts";
+import { hideClay, hideCredentials, hideEvent, hidePeople, hidePrivate } from "../core/private-data.ts";
 import { decided, git } from "./git-asked.ts";
 
 export interface PrivateFile {
   path: string;
-  why: "login" | "a key" | "client data" | "people's contacts" | "a list of companies";
+  why: "login" | "a key" | "client data" | "people's contacts" | "a list of companies" | "opt-outs";
 }
 
 const LOG = /^plays\/([^/]+)\/([^/]+)\/events\.jsonl$/;
@@ -44,9 +45,40 @@ const listed = (text: string, rule: RegExp) => {
   return false;
 };
 
+/** A play's files that say which audience it runs on. An older gw wrote who opted out in them, by name. */
+const NAMES_OPT_OUTS = /^plays\/[^/]+\/[^/]+\/(?:audiences\.json|research\.md)$/;
+
+/** A condition as research.md says it: `email NotEqual "…"`, `domain NotContain ["…","…"]`. */
+const SAID_CONDITION = /([\w.=]{1,120}) ((?:Not|DoesNot|Exclud)\w{0,40}) (\[[^[\]\n]{0,100000}\]|"(?:[^"\\\n]|\\.){0,2000}")/g;
+
+/** Whether a filter or a count query in this file leaves people or companies out by name. */
+function namesOptOuts(value: unknown, text: string): boolean {
+  if (value !== undefined) return hideFilter(value) !== value;
+  if (hideQuery(text) !== hidePeople(text)) return true;
+  return [...text.matchAll(SAID_CONDITION)].some(([, key, operator, said]) => {
+    try {
+      const condition = { key, operator, value: JSON.parse(said!) as unknown };
+      return hideFilter(condition) !== condition;
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** What a file anywhere in the factory holds that git shouldn't have, or null. */
-function holdsPrivate(path: string, text: string): "a key" | "people's contacts" | "a list of companies" | null {
+function holdsPrivate(path: string, text: string): Exclude<PrivateFile["why"], "login" | "client data"> | null {
   if (hideCredentials(text) !== text) return "a key";
+  let value: unknown;
+  if (/\.json$/i.test(path)) {
+    try {
+      value = JSON.parse(text);
+    } catch {
+      // Not JSON after all: read as text, above and below.
+    }
+    // A key with no shape of its own is known by the setting it stands in.
+    if (value !== undefined && hideClay(value) !== value) return "a key";
+  }
+  if (NAMES_OPT_OUTS.test(path) && namesOptOuts(value, text)) return "opt-outs";
   if (listed(text, /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}/g)) return "people's contacts";
   if (/\.(?:json|jsonl|txt|bak)$/i.test(path) && !path.startsWith("plays/") && !NOT_LISTS.test(path) && listed(text, /"(?:[a-z_]{0,20}domain|website|linkedin(?:_?url)?)"\s{0,4}:\s{0,4}"[^"\n]{4,200}"/gi)) return "a list of companies";
   return null;

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseMermaid } from "./briefs.ts";
 import { constraintDecisionsIn, parseConstraintValue } from "./decisions.ts";
+import { readPlan } from "./plan-people.ts";
 import {
   catalogNames,
   checkPrecedes,
@@ -24,7 +25,7 @@ export function checkDecisionConstraints(dir: string): string[] {
   const planFile = join(dir, "plan.md");
   // Plan's own missing-artifact error names plan.md; there is no plan to check against here.
   if (!existsSync(planFile)) return [];
-  const planText = readFileSync(planFile, "utf8");
+  const planText = readPlan(planFile);
   const nodes = primitiveNodes(planText);
   const names = catalogNames(dir);
   const mmdFile = join(dir, "workflow.mmd");

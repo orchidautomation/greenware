@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { FactoryError } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { Contract } from "./schemas.ts";
+import { readPlan } from "./plan-people.ts";
 
 type Fingerprints = Record<string, string | null>;
 
@@ -84,7 +85,7 @@ function ruledPlan(plan: Buffer, directive: string): string {
   return withoutEstimate(edited.join(""));
 }
 
-export function expectedReplan(dir: string, gateArtifacts: readonly string[], ruling: string, coversEstimate = false): Fingerprints {
+export function expectedReplan(dir: string, gateArtifacts: readonly string[], ruling: string, coversEstimate = false, read: (path: string) => Buffer = (path) => readFileSync(path)): Fingerprints {
   const directives = planLimitLines(ruling);
   if (directives.length > 1) throw new FactoryError("Only one Plan limit directive can be approved at a time.");
   const expected: Fingerprints = {};
@@ -93,7 +94,7 @@ export function expectedReplan(dir: string, gateArtifacts: readonly string[], ru
     const file = optional ? entry.slice(0, -1) : entry;
     let bytes: Buffer;
     try {
-      bytes = readFileSync(join(dir, file));
+      bytes = read(join(dir, file));
     } catch (e) {
       if (optional && (e as NodeJS.ErrnoException).code === "ENOENT") {
         expected[file] = null;
@@ -126,7 +127,12 @@ export function replanScopeIssue(dir: string, gateArtifacts: readonly string[], 
   if (files.length !== Object.keys(expected).length || files.some((file) => !Object.hasOwn(expected, file))) {
     return "The set of artifacts covered by the ruling has changed.";
   }
-  const changed = files.filter((file) => current[file] !== expected[file]);
+  let changed = files.filter((file) => current[file] !== expected[file]);
+  // A ruling an older gw recorded covers the plan as it was written, people included.
+  if (changed.some((file) => file === "plan.md" || file === "prereqs.json")) {
+    const whole = expectedReplan(dir, gateArtifacts, "", limited, (path) => (/(?:plan\.md|prereqs\.json)$/.test(path) ? Buffer.from(readPlan(path)) : readFileSync(path)));
+    changed = changed.filter((file) => whole[file] !== expected[file]);
+  }
   return changed.length ? `Outside the ruling's scope: ${changed.join(", ")}.` : null;
 }
 

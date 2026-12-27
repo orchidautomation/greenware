@@ -101,8 +101,8 @@ export function writeJson(path: string, value: unknown): void {
  * Read and validate a JSON file. A missing file throws the usual ENOENT error (callers check existence);
  * invalid JSON or a schema mismatch throws a FactoryError naming the file.
  */
-export function readJson<S extends z.ZodType>(path: string, schema: S, fix?: string): z.infer<S> {
-  const text = readFile(path);
+export function readJson<S extends z.ZodType>(path: string, schema: S, fix?: string, whole: (text: string) => string = (text) => text): z.infer<S> {
+  const text = whole(readFile(path));
   try {
     return schema.parse(JSON.parse(text));
   } catch (e) {
