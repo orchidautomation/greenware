@@ -203,6 +203,7 @@ next: gw client approve acme --expect 2825dc05a296
 - When every deal at a stage you approved as lost or open has since been won, or every one at an open stage has been closed, the next refresh asks how that stage counts now.
 - A deal stage means one thing: closed-won, closed-lost, open, or none of these. When you count one as won, gw takes it out of the others and prints that under `Changed with it:`.
 - Every line is shown whole, however long, and no rule is ever left off the page. When a field holds more values than fit in a sentence, the line says how many more, and `--all` lists each one with its count.
+- An ideal customer gw can't turn into limits it can count ("founders we like") is shown as a rule instead, and plays follow the words as they stand. Give the limits to replace it: `--correct "icp.size=50-1,000"`.
 - A **gap** is something nobody could read or tell. It counts as nothing, and doesn't hold up the rest. If Clay couldn't be read, the page is read again the next time you open it. Approving while a rule is not set says so, because plays then leave nobody out by it.
 
 Fix lines and approve in one command. Name each line by its key:

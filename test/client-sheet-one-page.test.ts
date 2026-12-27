@@ -29,7 +29,7 @@ afterEach(() => {
 });
 
 /** A live client whose Clay answers only with the login in the client's own folder, as the real CLI does. */
-async function live(s: Scenario["name"], stated = "200-2,000 employees"): Promise<void> {
+async function live(s: Scenario["name"], stated: string | null = "200-2,000 employees"): Promise<void> {
   t.f.config.clay = "live";
   const crm = fakeCrm(t.f.root, { name: s });
   log = crm.log;
@@ -39,7 +39,7 @@ async function live(s: Scenario["name"], stated = "200-2,000 employees"): Promis
   process.env.GW_CLAY_BIN = guarded;
   mkdirSync(file(".clay"), { recursive: true });
   writeFileSync(file(".clay/login"), "a login");
-  setStandard(t.f, "acme", { key: ICP_STANDARD, rule: stated });
+  if (stated) setStandard(t.f, "acme", { key: ICP_STANDARD, rule: stated });
   await collectSheet(t.f, "acme");
 }
 const calls = () => readFileSync(log, "utf8").split("\n").length;
@@ -198,4 +198,37 @@ test("a section with only gaps doesn't stop the yes to the rest", async () => {
   if (fact("icp.rule")!.state !== "gap") throw new Error("the scenario has a profile to approve");
   expect(yes().kind).toBe("approved");
   expect(loadStandards(t.f, "acme").find((s) => s.key === ICP_STANDARD)!.version).toBe(before);
+});
+
+describe("a stated profile gw can't make a filter from", () => {
+  const WORDS = "Founders we like, whoever they are";
+  const propose = () => writeFileSync(file("standards.proposed.json"), JSON.stringify({ standards: [{ key: ICP_STANDARD, rule: WORDS }] }));
+  const standard = () => loadStandards(t.f, "acme").find((s) => s.key === ICP_STANDARD)?.rule;
+  beforeEach(async () => {
+    process.env.GW_TWIN_WORKSPACE = "seeded";
+    propose();
+    await collectSheet(t.f, "acme");
+  });
+  afterEach(() => { delete process.env.GW_TWIN_WORKSPACE; });
+
+  test("is on the page as the rule plays follow, and the one yes adopts it", () => {
+    expect(fact("icp.rule")!.state).toBe("gap");
+    expect(fact(`rules.${ICP_STANDARD}`)).toMatchObject({ state: "proposed", says: expect.stringContaining(WORDS), evidence: expect.stringContaining("plays follow the words as they stand") });
+    expect(yes().kind).toBe("approved");
+    expect(standard()).toBe(WORDS);
+    expect(existsSync(file("standards.proposed.json"))).toBe(false);
+    expect(approvedProfile(t.f, "acme")).toBeNull();
+  });
+
+  test("gives way to the profile a person words in the same yes", async () => {
+    await live("few", null);
+    expect(fact(`rules.${ICP_STANDARD}`)!.says).toContain(WORDS);
+    const first = await approve(t.f, "acme", { expect: sheet().hash, corrections: ["icp.size=50-1,000"], width: 80 });
+    expect(first.outcome.kind).toBe("read");
+    expect(standard()).toBeUndefined();
+    expect(yes(["icp.size=50-1,000"], /--expect (\w+)/.exec(first.next)![1]!).kind).toBe("approved");
+    expect(approvedProfile(t.f, "acme")!.rule.size).toEqual({ min: 50, max: 1000 });
+    expect(standard()).toBe(approvedProfile(t.f, "acme")!.sentence);
+    expect(existsSync(file("standards.proposed.json"))).toBe(false);
+  });
 });

@@ -166,6 +166,7 @@ export function buildSheet(f: Factory, clientId: string, parts: readonly ClientP
   }
   // A fact has one line on the page: a standard another part writes is that part's to show, correct and adopt. While that
   // part has nothing to show, the rules keep the line of one already in force, and leave research's proposal waiting for it.
+  // Once it was read and offers nothing to say yes to, the words themselves are what plays follow, so the rules show them.
   const owner = new Map(parts.flatMap((p) => (p.standards ?? []).map((key) => [key, p.id] as const)));
   const rules = sections.findIndex((s) => s.id === "rules");
   if (rules >= 0 && sections[rules]!.facts.some((x) => owner.has(x.key))) {
@@ -174,7 +175,10 @@ export function buildSheet(f: Factory, clientId: string, parts: readonly ClientP
       const by = owner.get(x.key);
       if (!by) return [x];
       const { ask: _, ...line } = x;
-      if (sections.some((s) => s.id === by)) return [];
+      const own = sections.find((s) => s.id === by);
+      if (own?.facts.some((y) => y.state !== "gap")) return [];
+      if (own && x.state !== "gap") return [{ ...x, evidence: `${x.evidence}; gw can't count or filter by it yet (see "${own.title}"), so plays follow the words as they stand` }];
+      if (own) return [];
       if (!inForce.has(x.key)) {
         const gap = gaps.find((g) => g.id === by);
         if (gap && x.state === "proposed") gap.why += `; research's proposal for ${x.key} waits for it, and approving doesn't save it`;
