@@ -11,14 +11,14 @@ import { acquireLease } from "../src/core/lease.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, changeCommand, loadQuestions } from "../src/core/questions.ts";
-import { askedIn, openInSpec } from "../src/core/open-decisions.ts";
+import { askedIn, openInSpec, personsWords } from "../src/core/open-decisions.ts";
 import { changesWho, classifyReply, isBareAcknowledgement, isYes, numberedBlank, oneLine, reasonInDoubt, rulingAnswers, unsettled } from "../src/core/reasons.ts";
 import { gateBLines, gateBReport, gateReviewLines, gateSummary, plainText } from "../src/core/review.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { gatesPopup, inboxPopup } from "../src/herdr/interactive.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, decideShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -162,7 +162,7 @@ test("as-is: at Gate B every other comment publishes nothing, writes nothing, an
   await atGateB();
   const calls = clayCalls();
   for (const comment of NOT_YES) {
-    const said = refusal(() => decideGate(t.f, REF, { gate: "B", decision: "approved", comment, ...TWIN }));
+    const said = refusal(() => decideShown(t.f, REF, { gate: "B", decision: "approved", comment, ...TWIN }));
     expect([comment, said]).toEqual([comment, expect.stringMatching(/^Nothing was approved: ".*" isn't a plain yes, and approving publishes the draft right away\./)]);
     expect([comment, said]).toEqual([comment, expect.stringMatching(/ --as-is\. To send it back with your words: .*gw reject acme\/p-01 --gate B /)]);
     // A rejection has to say something: words that don't aren't printed as a command that would be refused.
@@ -189,7 +189,7 @@ test("as-is: a plain yes approves either gate, and nothing is said about it", as
   let called = false;
   decideGate(t.f, REF, { gate: "A", decision: "approved", comment: "Looks good.", commented: () => (called = true) });
   expect(await advance(t.f, REF, { runner })).toMatchObject({ stage: "gate_b" });
-  decideGate(t.f, REF, { gate: "B", decision: "approved", comment: "publish the draft", ...TWIN, commented: () => (called = true) });
+  decideShown(t.f, REF, { gate: "B", decision: "approved", comment: "publish the draft", ...TWIN, commented: () => (called = true) });
   expect([loadPlay(t.f, REF).stage, called]).toEqual(["publish", false]);
 });
 
@@ -214,7 +214,7 @@ test("as-is: the words go on the signed record, change nothing, reach no stage, 
   expect(lines[at + 1]).toContain("no assertion tests it");
   expect(lines[at + 2]).toStartWith("  What was built, to compare: ");
   // Gate B: on record too, with no command to undo a publish.
-  decideGate(t.f, REF, { gate: "B", decision: "approved", comment: "hold off until the client signs", asIs: true, ...TWIN, commented: (c) => (data = c) });
+  decideShown(t.f, REF, { gate: "B", decision: "approved", comment: "hold off until the client signs", asIs: true, ...TWIN, commented: (c) => (data = c) });
   expect(data).toMatchObject({ gate: "B", standing: "record", change: [], message: 'Approved as shown. These words are on record and change nothing: "hold off until the client signs".' });
   expect(loadApproval(t.f, REF, "B")).toMatchObject({ comment: "hold off until the client signs" });
   expect(loadPlay(t.f, REF).stage).toBe("publish");
@@ -288,7 +288,7 @@ test("as-is: a short ruling that decides is still a ruling", async () => {
   ask(ASKED);
   decideGate(t.f, REF, { gate: "A", decision: "approved", comment: "1. EMEA only\n10) as recommended\nconsent.eu: no" });
   expect(loadPlay(t.f, REF).stage).toBe("build");
-  expect(feedback()).toEndWith("\n\n1. EMEA only\n10) as recommended\nconsent.eu: no\n");
+  expect(ruledOnly()).toEndWith("\n\n1. EMEA only\n10) as recommended\nconsent.eu: no\n");
 });
 
 // Every open decision is answered, however many there are ------------------------------------------------------------
@@ -324,7 +324,7 @@ test("rulings: an approval that leaves one open is refused, lists it, and prints
   sayA("1: no; rest as recommended", { report: (l) => said.push(l), commented: (c) => (data = c) });
   expect(said).toEqual(expect.arrayContaining(["  1. Cap per seed. Keep 25? → no", "  2. Mail EU contacts? → as recommended: no: consent is missing", "  3. Post to Slack? → as recommended: yes"]));
   expect(data!.rulings).toMatchObject([{ name: "1", ruling: "no" }, { name: "2", ruling: "as recommended: no: consent is missing" }, { name: "3" }]);
-  expect(feedback()).toEndWith("\n\n1: no\nrest as recommended\n");
+  expect(ruledOnly()).toEndWith("\n\n1: no\nrest as recommended\n");
 });
 
 test("rulings: every short way to finish works, one ruling for each question, and Q1 isn't question 1", async () => {
@@ -349,7 +349,7 @@ test("rulings: every short way to finish works, one ruling for each question, an
     await atGateA();
     ask(THREE);
     sayA(comment);
-    expect([comment, feedback()]).toEqual([comment, expect.stringMatching(new RegExp(`\n\n${written.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n$`))]);
+    expect([comment, ruledOnly()]).toEqual([comment, expect.stringMatching(new RegExp(`\n\n${written.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n$`))]);
     t.cleanup();
   }
   await atGateA();
@@ -462,7 +462,7 @@ test("rulings: the popup keeps what is settled and asks only for the rest", asyn
   await atGateA();
   ask(THREE);
   await popup(gatesPopup, ["approve", "1: no", "rest as recommended"]);
-  expect(feedback()).toEndWith("\n\n1: no\nrest as recommended\n");
+  expect(ruledOnly()).toEndWith("\n\n1: no\nrest as recommended\n");
   t.cleanup();
   // Approving past words that aren't rulings sets only those aside.
   await atGateA();
@@ -559,7 +559,7 @@ test("\"build it\" and \"approve the plan\" are a yes at Gate A, and not at Gate
     t.cleanup();
   }
   await atGateB();
-  for (const words of ["build it", "approve the plan"]) expect(refusal(() => decideGate(t.f, REF, { gate: "B", decision: "approved", comment: words, ...TWIN }))).toContain("isn't a plain yes");
+  for (const words of ["build it", "approve the plan"]) expect(refusal(() => decideShown(t.f, REF, { gate: "B", decision: "approved", comment: words, ...TWIN }))).toContain("isn't a plain yes");
 });
 
 test("as-is: a reason that could mean a wait, a limit or a no is in doubt; a plain one isn't", () => {
@@ -570,11 +570,11 @@ test("as-is: a reason that could mean a wait, a limit or a no is in doubt; a pla
 test("as-is: a reason in doubt publishes nothing and starts nothing until the person adds the flag", async () => {
   await atGateB();
   for (const acceptUnverified of DOUBTFUL) {
-    const said = refusal(() => decideGate(t.f, REF, { gate: "B", decision: "approved", acceptUnverified, ackNoStandards: true }));
+    const said = refusal(() => decideShown(t.f, REF, { gate: "B", decision: "approved", acceptUnverified, ackNoStandards: true }));
     expect([acceptUnverified, said]).toEqual([acceptUnverified, expect.stringMatching(/^Nothing was approved: --accept-unverified ".*" could mean a wait, a limit or a no, and approving publishes the draft right away\. .* --ack-no-standards --as-is\. To send it back with your words: gw reject /)]);
   }
-  expect(refusal(() => decideGate(t.f, REF, { gate: "B", decision: "approved", ...TWIN, acceptFailed: "once Sam is back" }))).toContain('--accept-failed "once Sam is back" could mean');
-  decideGate(t.f, REF, { gate: "B", decision: "approved", acceptUnverified: "the backtest runs next month", ackNoStandards: true, asIs: true });
+  expect(refusal(() => decideShown(t.f, REF, { gate: "B", decision: "approved", ...TWIN, acceptFailed: "once Sam is back" }))).toContain('--accept-failed "once Sam is back" could mean');
+  decideShown(t.f, REF, { gate: "B", decision: "approved", acceptUnverified: "the backtest runs next month", ackNoStandards: true, asIs: true });
   expect(loadApproval(t.f, REF, "B")).toMatchObject({ acceptUnverified: "the backtest runs next month" });
 });
 
@@ -709,7 +709,7 @@ test("a decision moves the play and its status in one write, so a kill can't lea
     }
     return [...new Set(seen)];
   };
-  expect(decide(() => decideGate(t.f, REF, { gate: "B", decision: "approved", ...TWIN }))).toEqual(["publish · ready"]);
+  expect(decide(() => decideShown(t.f, REF, { gate: "B", decision: "approved", ...TWIN }))).toEqual(["publish · ready"]);
   setStatus(t.f, { ...loadPlay(t.f, REF), stage: "gate_b" }, "gate", "Gate B");
   expect(decide(() => decideGate(t.f, REF, { gate: "B", decision: "rejected", comment: "only US" }))).toEqual(["build · ready"]);
   setStatus(t.f, loadPlay(t.f, REF), "stopped", "stopped");
@@ -732,6 +732,8 @@ function liveCount(records: 0 | 3): void {
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, JSON.stringify({ ...state, audiences: records ? others : [...others, { id: SOURCE, name: "Closed-won last 45d", description: null, entityType: "companies", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", filter: none }] }));
 }
+/** The rulings alone, without the list of what each came to that follows them. */
+const ruledOnly = () => personsWords("gate-A-rulings-1.md", feedback());
 const feedback = () => {
   const dir = join(playDir(t.f, REF), "feedback");
   return existsSync(dir) ? readdirSync(dir).map((n) => readFileSync(join(dir, n), "utf8")).join("\n") : "";
@@ -774,7 +776,9 @@ test("a cut that becomes empty as the plan expected is a person's yes, never a s
   expect(() => approve(true)).toThrow("an audience cut has become empty since you were shown the counts");
   expect(loadApproval(t.f, REF, "A")).toBeNull();
   recordedCounts(40);
-  approve();
+  // The count moved, so the refusal shows the list as it is now; the yes is to that list.
+  expect(() => approve()).toThrow("--expect");
+  approveShown(t.f, REF, { waiveGold: "Twin demo has no holdouts" });
   expect(loadApproval(t.f, REF, "A")!.acceptedByYes).toMatchObject([{ kind: "empty_cut" }]);
 });
 
@@ -878,7 +882,7 @@ test("review 4: agent-written files the popup prints whole keep their lines and 
 
 test("review 5: a play whose Publish left a record is published, whatever its status, so it isn't reopened", async () => {
   await atGateB();
-  decideGate(t.f, REF, { gate: "B", decision: "approved", ...TWIN });
+  decideShown(t.f, REF, { gate: "B", decision: "approved", ...TWIN });
   const published = join(playDir(t.f, REF), "published.json");
   const refused = (what: string) => {
     for (const gate of ["A", "B"] as const) {
@@ -909,7 +913,7 @@ test("review 5: a play whose Publish left a record is published, whatever its st
 
 test("review 5: a publish Clay may have accepted isn't reopened either; one Clay refused is", async () => {
   await atGateB();
-  decideGate(t.f, REF, { gate: "B", decision: "approved", ...TWIN });
+  decideShown(t.f, REF, { gate: "B", decision: "approved", ...TWIN });
   setStatus(t.f, loadPlay(t.f, REF), "blocked", "publish failed");
   const ledger = join(t.f.root, "clients", "acme", "ledger.jsonl");
   const before = readFileSync(ledger, "utf8");

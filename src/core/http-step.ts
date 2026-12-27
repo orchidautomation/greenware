@@ -139,9 +139,13 @@ export function columnCall(settings: Raw): string {
 /** A key, a token or an id rather than a word. */
 const looksSecret = (s: string) => !/^(?:v\d+(?:\.\d+)*|[A-Za-z][a-z]{0,15}(?:[-_.][a-z]{1,16})*)$/.test(s) || s.length > 24 || /key|tok|secret|pass|auth|hook|sig|cred|^(?:sk|pk|rk|pat|ghp|xox[a-z]?)[-_]|^(?:catch|trigger|services)$/i.test(s);
 
-/** Whether an address may hold a key: a webhook's host, a part of the path that isn't a word, or a query field that names one or holds a long one. It is never shown whole, so nobody is asked to vouch for it. */
+/**
+ * Whether an address may be a webhook or carry a long unnamed value: whoever holds such an address can use it, and what
+ * it holds is never shown whole, so nobody is asked to vouch for it. A key's own shape anywhere else in it is
+ * lookup-address.ts's to find.
+ */
 export const mayHoldKey = (host: string, path: string, fields: readonly (readonly [string, string | null])[]): boolean =>
-  /hook/i.test(host) || path.split("/").some((x) => x !== "" && looksSecret(decoded(x))) || fields.some(([name, value]) => /key|token|secret|pass|auth|sig|cred/i.test(name) || (value !== null && value.length > 15 && looksSecret(value)));
+  /hook/i.test(host) || path.split("/").some((x) => /^(?:web)?hooks?$/i.test(decoded(x))) || fields.some(([, value]) => value !== null && value.length > 15 && looksSecret(value));
 
 /**
  * An address as a person may see it: the host and the first part of the path, and `…` for whatever else there is. Never

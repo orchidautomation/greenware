@@ -16,7 +16,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { loadSetup, personTodos, recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext, StageRunResult } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(60_000);
@@ -159,7 +159,7 @@ test("an old play's before-Build to-do doesn't stop Build, and Gate B and Publis
   expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
   expect(prompt).toContain("Not done yet, and not a reason to stop");
   expect(play.statusMessage).toContain("only you can supply form.sample, and nothing publishes without it: once it's done, gw todo done acme/p form.sample");
-  const approve = () => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true });
+  const approve = () => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true });
   expect(approve).toThrow("Gate B: one thing only you can supply is still missing: form.sample (Send a sample submission): gw todo done acme/p form.sample");
   // Past Gate B by an older version: Publish itself refuses.
   recordPersonTodoDone(t.f, ref, "form.sample", { by: "dana" });
@@ -262,7 +262,7 @@ describe("a value a person owes", () => {
     expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
     expect(prompt).toContain("`review_channel` (id): The Slack channel id reviews go to. Empty: only they can supply it");
     expect(prompt).toContain("`test-rows/closed-won.json`, 1 row");
-    const approve = () => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true });
+    const approve = () => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true });
     expect(approve).toThrow('review_channel (The Slack channel id reviews go to; find it in Slack > the channel > About): gw todo done acme/p slack.channel --value "<value>"');
     expect(() => recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana" })).toThrow("needs --value");
     expect(() => recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", value: "the ops channel" })).toThrow("has spaces");

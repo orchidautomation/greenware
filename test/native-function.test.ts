@@ -13,7 +13,7 @@ import { setStandard } from "../src/core/standards.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { tempFactory, type TempFactory, callRecord } from "./helpers.ts";
+import { callRecord, decideShown, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 const runner = new ScriptedRunner("function");
@@ -89,7 +89,7 @@ test("Build target edits before Gate B approval cannot retarget the signed test 
   expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
   expect(json(ref, "snapshot.json").functionTarget.tested.runIds).toHaveLength(3);
   writeFileSync(file(ref, "build.json"), JSON.stringify({ ...json(ref, "build.json"), functionGroupId: "wfg_other" }));
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
   expect((await advance(t.f, ref, { runner })).status).toBe("blocked");
   expect(ledger().some((e) => e.args.includes("publish-as-function"))).toBe(false);
 });
@@ -105,7 +105,7 @@ test("standards that changed since Gate A send a function at Gate B back to Gate
   expect(replanLines(loadPlay(t.f, ref), replan, "Press x").join("\n")).toEndWith(command);
   expect(replanLines(loadPlay(t.f, ref), replan, "Press x").join("\n")).not.toContain("Press x");
   expect(checks[0]).toContain("the client's standards changed since Gate A was approved (icp.company.default)");
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" })).toThrow(command);
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" })).toThrow(command);
   Bun.spawnSync(["sh", "-c", command.replaceAll("gw ", `bun ${join(import.meta.dir, "..", "src", "cli", "main.ts")} `)], { cwd: t.f.root, env: { ...process.env, HOME: t.f.root, GW_HOME: t.f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" } });
   // Both halves were taken: Gate A is open again and Spec writes the contract under the new standards.
   expect(readEvents(t.f, ref).filter((e) => e.type === "gate.reopened").map((e) => e.data.gate)).toEqual(["A"]);
@@ -116,7 +116,7 @@ test("a held conversion is read on retries; only the human decides it and the pa
   t = tempFactory({ gold: true });
   const ref = await atBuild();
   expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
   process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
   const held = await advance(t.f, ref, { runner });
   expect(held).toMatchObject({ stage: "publish", status: "blocked" });
@@ -166,7 +166,7 @@ test("malformed success never creates a receipt or triggers a second conversion"
   respond({ "workflows groups publish-as-function": { out: { ok: true } } });
   const ref = await atBuild();
   expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
   expect((await advance(t.f, ref, { runner })).statusMessage).toContain("did not confirm");
   resetForRetry(t.f, ref);
   expect((await advance(t.f, ref, { runner })).statusMessage).toContain("will not resubmit");
@@ -225,7 +225,7 @@ test("held bounded tests require the exact approved rows, completed member steps
   respond({ ["approvals get " + id]: { out: { ...request, result } } });
   expect((await advance(t.f, ref, { runner: reports })).stage).toBe("gate_b");
   expect(json(ref, "snapshot.json").functionTarget.tested.runIds).toEqual([startedRunId]);
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
   process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
   const held = await advance(t.f, ref, { runner });
   const publishId = /approval (aar_[a-zA-Z0-9]+) is pending/.exec(held.statusMessage!)![1]!;

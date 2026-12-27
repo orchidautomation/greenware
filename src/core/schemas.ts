@@ -908,6 +908,18 @@ export type AuditRecord = z.infer<typeof AuditRecord>;
 export const AcceptedByYes = z.object({ kind: z.enum(["gold", "field_budget", "empty_cut"]), what: z.string().min(1) });
 export type AcceptedByYes = z.infer<typeof AcceptedByYes>;
 
+/** What a yes at Gate A covers with no word of the person's on it, as a surface showed it. */
+export const Covered = z.object({
+  risks: z.array(z.string()),
+  /** What leaves every row with nobody until the person does it. */
+  waits: z.array(z.string()).default([]),
+  settled: z.array(z.string()),
+  accepts: z.array(AcceptedByYes),
+  kept: z.array(z.object({ kind: z.enum(["gold", "todo", "table"]), key: z.string(), text: z.string() })),
+  audiences: z.array(z.object({ id: z.string(), saved: z.string(), reviewed: z.string() })),
+});
+export type Covered = z.infer<typeof Covered>;
+
 export const Approval = z.object({
   gate: z.enum(["A", "B"]),
   decision: z.enum(["approved", "rejected"]),
@@ -935,6 +947,10 @@ export const Approval = z.object({
   artifactHash: z.string(),
   /** Gate B: the review of the draft's steps this approval covers, and when it was shown. Without a hash it is what the play reached the gate with. */
   review: z.object({ hash: z.string().optional(), at: z.string().optional() }).optional(),
+  /** Gate A: the hash the person approved with (--expect), which also holds what the gate's list said a yes covers. Finishing this approval again takes this one. */
+  reviewHash: z.string().optional(),
+  /** Gate A: the saved audiences whose filter the person let this approval change (--update-audience). */
+  updatedAudiences: z.array(z.string()).optional(),
   fieldBudgetWaiver: z.object({ limit: z.number().int(), newFields: z.array(z.string()), playFields: z.array(z.string()), token: z.string() }).optional(),
   /** The new fields that duplicate mapped client fields, which a person allowed at Gate A (ORCHID-286). */
   fieldMapWaiver: z.object({ token: z.string(), fields: z.array(z.object({ field: z.string(), concept: z.string(), reason: z.string() })) }).optional(),
