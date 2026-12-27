@@ -306,22 +306,18 @@ export function liveSteps(graph: unknown, facts: DraftFacts, edits: readonly GoL
 const FREE: ReadonlySet<unknown> = new Set(["trigger", "code", "conditional", "delay", "merge"]);
 
 /**
- * The steps that publishing turns on and no whole test of the draft ran: behind a check that golive.md opens, or a call it
- * takes out of its dry run. What the tests measured has none of their cost in it. Null when that can't be read.
+ * The steps that publishing turns on and no whole test of the draft ran, because a check that golive.md opens stands before
+ * them. One that ran with another setting isn't among them. Null when that can't be read.
  */
-export function onlyLive(graph: unknown, facts: DraftFacts, edits: readonly GoLiveEdit[]): { id: string; name: string }[] | null {
+export function onlyLive(graph: unknown, edits: readonly GoLiveEdit[]): { id: string; name: string }[] | null {
   if (!edits.length) return [];
   if (!isRecord(graph)) return null;
-  const live = withGoLive(graph, edits);
   // As in liveSteps: a Publish that stopped halfway left golive.md's values in the draft.
-  const tested = withGoLive(graph, edits.map((e) => ({ ...e, from: e.to, to: e.from })), true);
-  const [on, before] = [stepsRun(live), stepsRun(tested)];
+  const [on, before] = [stepsRun(withGoLive(graph, edits)), stepsRun(withGoLive(graph, edits.map((e) => ({ ...e, from: e.to, to: e.from })), true))];
   if (!on || !before) return null;
-  const acts = (of: unknown) => new Set(draftWrites(of, null, facts).flatMap((w) => (w.id ? [w.id] : [])));
-  const [now, then] = [acts(live), acts(tested)];
   return list(graph.nodes).filter((n) => !FREE.has(n.nodeType)).flatMap((n) => {
     const id = String(n.id ?? n.nodeId ?? "");
-    return (on.has(id) && !before.has(id)) || (now.has(id) && !then.has(id)) ? [{ id, name: typeof n.name === "string" && n.name.trim() ? n.name : id }] : [];
+    return on.has(id) && !before.has(id) ? [{ id, name: typeof n.name === "string" && n.name.trim() ? n.name : id }] : [];
   });
 }
 

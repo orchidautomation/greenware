@@ -629,7 +629,7 @@ describe("what Build must hold off", () => {
     });
 
     test("every step that publishing turns on and no whole test ran is named, a lookup too, and nothing that costs nothing", () => {
-      const names = (graph: unknown, edits: GoLiveEdit[] = RUN_MODE, facts = factsOf()) => onlyLive(graph, facts, edits)?.map((x) => x.name) ?? null;
+      const names = (graph: unknown, edits: GoLiveEdit[] = RUN_MODE) => onlyLive(graph, edits)?.map((x) => x.name) ?? null;
       const chain = (open: Body = {}) => {
         const g = behindGate({ ...READ, ...open }) as { nodes: Record<string, unknown>[] };
         const after = (name: string, from: string, body: object) => g.nodes.push({ id: name, name, ...body, incomingEdges: [{ sourceNode: from }] });
@@ -641,6 +641,8 @@ describe("what Build must hold off", () => {
       expect(names(chain())).toEqual(["Step", "Create the task"]);
       // Publish stopped halfway: golive.md's value is in the draft already, and the tests ran without it.
       expect(names(withGoLive(chain(), RUN_MODE))).toEqual(["Step", "Create the task"]);
+      // The tests ran this step with another action: it wasn't skipped.
+      expect(names(chain(), [{ line: 1, target: { kind: "node", name: "Look first" }, path: ["tools", "0", "actionKey"], from: "find-people", to: "find-people-and-phones" }] as GoLiveEdit[])).toEqual([]);
       // Nothing opens it, or nothing changes: publishing turns nothing on.
       expect([names(chain(), []), names(behindGate(TASK, "kill_switch", "on"))]).toEqual([[], []]);
       // Without the connections nobody can tell.

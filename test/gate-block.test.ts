@@ -17,7 +17,12 @@ import { KEPT_FREE, pageOf } from "../src/cli/read-to-end.ts";
  */
 const DIR = join(import.meta.dir, "fixtures", "gate-block");
 const NAMES = readdirSync(DIR).map((x) => x.replace(/\.json$/, "")).sort();
-const saved = (name: string): { facts: GateFacts; mustSay: string[] } => JSON.parse(readFileSync(join(DIR, `${name}.json`), "utf8"));
+const saved = (name: string): { facts: GateFacts; mustSay: string[] } => {
+  const x = JSON.parse(readFileSync(join(DIR, `${name}.json`), "utf8")) as { facts: GateFacts; mustSay: string[] };
+  // Clay's estimate of the whole draft, no higher than what its tests cost. test/first-run.test.ts has the others.
+  if (x.facts.gate === "B") (x.facts as GateBFacts).untested ??= { skipped: [], estimate: { total: 1, atLeast: false } };
+  return x;
+};
 const block = (name: string, change: (f: GateFacts) => void = () => {}): GateBlock => {
   const { facts } = saved(name);
   change(facts);
@@ -267,9 +272,12 @@ test("where go-live changes how much a run does, the cost says it is for the tes
   // 14 credits measured at 10, for the 3 records Clay holds, every week.
   const b = cost("small.B", LIMIT);
   expect(b[1]!.text).toContain("One record through the workflow, a run, costs, at the tested setting, 14 credits");
-  expect(live(b)).toEqual([{ severity: "info", text: `Go-live changes how much it does: the limit of "Find companies" from 10 to 500. The measured cost is for the tested setting. At the live one expect up to about 700 credits a run and 9,125 a month, if the cost follows that number` }]);
+  expect(live(b)).toEqual([{ severity: "info", text: `Go-live changes how much it does: the limit of "Find companies" from 10 to 500. The measured cost is for the tested setting. What it costs at the live one isn't known` }]);
   // Nothing says what a batch, a schedule, two limits together or no limit at all would cost.
-  for (const lines of [[DAILY], ['- trigger audience_scheduled batchProcessing: {"batchSize":10} → {"batchSize":1000}'], [LIMIT, '- node "Find people" tools.0.inputMappingConfig.max_results.value: 3 → 30'], ['- node "Find companies" tools.0.inputMappingConfig.limit.value: 10 → null']]) {
+  for (const lines of [[DAILY], ['- trigger audience_scheduled batchProcessing: {"batchSize":10} → {"batchSize":1000}']]) {
+    expect(live(cost("small.B", ...lines))[0]!.text).toEndWith("The costs of a pass and of a month go by the live setting, where they can be told");
+  }
+  for (const lines of [[LIMIT, '- node "Find people" tools.0.inputMappingConfig.max_results.value: 3 → 30'], ['- node "Find companies" tools.0.inputMappingConfig.limit.value: 10 → null']]) {
     expect(live(cost("small.B", ...lines))[0]!.text).toEndWith("The measured cost is for the tested setting. What it costs at the live one isn't known");
   }
 });
@@ -444,7 +452,7 @@ test("Gate B says how many records it reaches now, and a month costs what that m
   expect(b.sections.find((s) => s.id === "cost")!.lines.slice(0, 3)).toEqual([
     { severity: "info", text: "Testing, once: used 42 of 500 credits. The limit covers all of this play's tests" },
     { severity: "info", short: "About 1,484 credits a scheduled pass, for the 106 records it takes now", text: "One scheduled pass: about 1,484 credits, for the 106 records it takes now. One record through the workflow, a run, costs 14 credits (5 data + 9 action), the mean of 3 completed test runs" },
-    { severity: "warn", short: "About 6,448 credits a month once on, every week for the 106 records it reaches now", text: "A month, once it is on: about 6,448 credits, every week for the 106 records it reaches now. The plan's own number, for about 5: 140 credits a month at the plan's 10 runs a month" },
+    { severity: "warn", short: "About 6,448 credits a month once on, every week for the 106 records it reaches now", text: "A month, once it is on: about 6,448 credits, every week for the 106 records it reaches now. The plan counts on 10 runs a month for about 5" },
   ]);
 });
 
@@ -453,15 +461,16 @@ test("a monthly limit a person set is checked at the pace the draft starts, or i
     const x = f as GateBFacts;
     asPlanned(f);
     x.starts!.built[0]!.schedule = unit && { recurrenceType: "simple", value: { periodUnit: unit } };
-    Object.assign(x, { people: [], measured: { total: 14, perMonth: 140 }, monthCaps: [{ id: "A9", credits }], overCap: ["A8: measured 14 credits a run (from 3 runs), above the 1 a person set", ...(credits < 140 ? [`A9: measured about 140 credits a month (from 3 runs), above the ${credits} a person set`] : [])] });
+    Object.assign(x, { people: [], measured: { total: 14, perMonth: 140 }, runCaps: [{ id: "A8", credits: 1 }], monthCaps: [{ id: "A9", credits }] });
     x.cost!.measured = "14 credits (5 data + 9 action), the mean of 3 completed test runs; about 140 credits a month at the plan's 10 runs a month";
   })).filter((l) => /A8|A9/.test(l));
-  const run = "Over a cost limit a person set: A8: measured 14 credits a run (from 3 runs), above the 1 a person set";
-  expect(limits("weekly")).toEqual([run]);
-  expect(limits("weekly", 100)).toEqual([run, "Over a cost limit a person set: A9: measured about 140 credits a month (from 3 runs), above the 100 a person set"]);
-  expect(limits("hourly")).toEqual([run, "Over a cost limit a person set: A9: about 23,520 credits a month as often as the draft starts, above the 5,000 a person set"]);
+  const run = "Over a cost limit a person set: A8: about 14 credits a run, above the 1 a person set";
+  const today = "How many records it holds today isn't known";
+  expect(limits("weekly")).toEqual([run, `Can't tell whether it keeps a cost limit a person set: A9: about 140 credits a month at the plan's 10 runs a month. The limit is 5,000. ${today}`]);
+  expect(limits("weekly", 100)).toEqual([run, `Over a cost limit a person set: A9: about 140 credits a month at the plan's 10 runs a month, above the 100 a person set. ${today}`]);
+  expect(limits("hourly")).toEqual([run, `Over a cost limit a person set: A9: about 23,520 credits a month, every hour for the plan's 3 records a start, above the 5,000 a person set. ${today}`]);
   expect(limits("hourly", 100)).toHaveLength(2);
-  expect(limits(null)).toEqual([run, "A9: Greenware can't check the limit of 5,000 credits a month that a person set, because what a month costs can't be told"]);
+  expect(limits(null)).toEqual([run, "Can't tell whether it keeps a cost limit a person set: A9: what a month costs isn't known, because Greenware can't tell whether the draft starts as often, and for the same records, as the plan counted on. The limit is 5,000"]);
 });
 
 test("both gates show the person's own idea right above what the play does, cut only with a word on where the rest is", () => {

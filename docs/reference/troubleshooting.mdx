@@ -1311,7 +1311,7 @@ The plan has the step and doesn't name the Clay action it was built with, or it 
 
 ### Gate B says "Not as you approved it: what starts this play", or marks "Starts by …"
 
-The draft starts by another trigger, on another audience or signal, or at another pace than the plan says: `Planned: every week. Built: every hour`. That decides who enters the play and what a month costs, so the monthly cost no longer uses the plan's runs. To have it built as planned: `gw reject <client>/<play> --gate B --to build --comment 'Build the trigger as planned: weekly'`. "Greenware can't tell whether that is as planned" means the plan or the draft leaves that part out, or has it in a form Greenware can't read. "Greenware can't read how often in the plan's words" is said of every phrase that isn't one of the forms it knows ("weekly", "every Monday", "every 6 hours"), such as "every other Monday". Look at the trigger in Clay. In simulated Clay a draft often names no audience and no schedule.
+The draft starts by another trigger, on another audience or signal, or at another pace than the plan says: `Planned: every week. Built: every hour`. That decides who enters the play and what a month costs, so the monthly cost goes by the draft's schedule, or can't be told. To have it built as planned: `gw reject <client>/<play> --gate B --to build --comment 'Build the trigger as planned: weekly'`. "Greenware can't tell whether that is as planned" means the plan or the draft leaves that part out, or has it in a form Greenware can't read. "Greenware can't read how often in the plan's words" is said of every phrase that isn't one of the forms it knows ("weekly", "every Monday", "every 6 hours"), such as "every other Monday". Look at the trigger in Clay. In simulated Clay a draft often names no audience and no schedule.
 
 ### Gate B says "Greenware can't tell from its trigger's settings when the first run would be"
 
@@ -1341,7 +1341,11 @@ A record in the play's folder was deleted, moved or changed, and the line says w
 
 The review says it under `COST`, as `Over a cost limit a person set`. The measured credits are above a cap you set for the client or the play (`cost:12/run` or `cost:600/month` in `contract.json`). It doesn't stop the play: approve it as it is, or reject for a cheaper design.
 
-`May go over a cost limit a person set` means that the tests stayed within the cap, but the play once live may not: publishing turns on steps that the tests skipped, or `golive.md` raises a limit. The line has [both figures](/guides/running-plays#when-the-tests-ran-less-than-what-goes-live). `Can't tell whether it keeps a cost limit a person set` means that nobody knows the upper one, for example because Clay gave no estimate. Look at the steps the line names in Clay before you approve.
+`May go over a cost limit a person set` means that the tests cost less than the cap on average, but the most a run can cost is above it: a test that cost more than the others, or Clay's own estimate of the whole draft. The line has [both figures](/guides/running-plays#when-the-tests-ran-less-than-what-goes-live). `Can't tell whether it keeps a cost limit a person set` means that nobody knows the most it can cost: Clay gave no estimate, or `golive.md` changes a setting of a step that no test ran that way. It is said however low the known figure is. Look at the steps the line names in Clay before you approve.
+
+### The gates popup says "… left Gate A while you had it open here"
+
+Somebody approved, rejected or stopped the play elsewhere while you read its review: in another window, on the board or with `gw`. What was on your screen decides nothing, so the popup says so and goes on with the next play. `… isn't waiting at a gate any more` is the same for a play whose turn hadn't come. `gw show <client>/<play>` says where it is now.
 
 ### The gates popup says "An answer that nobody typed changed while you read …"
 

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { decideGate, loadApproval } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
-import { acceptAllDefaults } from "../src/core/questions.ts";
+import { acceptAllDefaults, loadQuestions, questionsPath } from "../src/core/questions.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -161,3 +161,54 @@ test("the popup shows an answer about the planner's text back before it counts, 
   await popupWithWalkAway(["1: leave them out", "as is"], () => {});
   expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "approved", comment: "1: leave them out" });
 }, 30_000);
+
+/** Two plays at Gate A; `meanwhile` runs at the first key press while the first one is read. */
+async function twoPlays(meanwhile: (first: Ref, second: Ref) => void) {
+  const first = await atGateA();
+  const second = createPlay(t.f, "acme", "lookalikes off the last 45 days of closed-won, routed to AEs by territory", { id: "zz-second" });
+  const scripted = new ScriptedRunner("lookalikes");
+  await advance(t.f, second, { runner: scripted });
+  acceptAllDefaults(t.f, second);
+  await advance(t.f, second, { runner: scripted });
+  expect(loadPlay(t.f, second).status).toBe("gate");
+  const asked: string[] = [];
+  const lines: string[] = [];
+  let pressed = 0;
+  const log = console.log;
+  console.log = (...a: unknown[]) => void lines.push(a.join(" "));
+  try {
+    const question = async (q: string) => {
+      asked.push(q);
+      if (!pressed++) meanwhile(first, second);
+      return q.includes("enter for more") ? "" : "s";
+    };
+    await gatesPopup(t.f, { asker: { question, close() {} }, size: () => ({ columns: 100, rows: 20 }) } as never);
+  } finally {
+    console.log = log;
+  }
+  return { first, second, asked, text: lines.join(" ").replace(/\s+/g, " ") };
+}
+type Ref = ReturnType<typeof createPlay>;
+/** Somebody rejects it elsewhere, and the new run writes other answers. */
+const sentBack = (ref: Ref) => {
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "only accounts in the US" });
+  const now = loadQuestions(t.f, ref)!;
+  writeFileSync(questionsPath(t.f, ref), JSON.stringify({ ...now, questions: now.questions.map((q) => ({ ...q, answer: "something else" })) }));
+};
+
+test("a play that leaves its gate while it is read in the popup is skipped, and the next one is shown", async () => {
+  const { text, asked } = await twoPlays((first) => sentBack(first));
+  expect(text).toContain("acme/lookalikes left Gate A while you had it open here, so nothing was decided. gw show acme/lookalikes says where it is now.");
+  expect(text).not.toContain("here is its review again");
+  expect(text).toContain("Gate A · acme/zz-second");
+  expect(text).toContain("acme/zz-second stays at Gate A");
+  expect(asked.at(-1)).toContain("Enter to close");
+}, 60_000);
+
+test("a play that left its gate before its turn in the popup is named, not reviewed", async () => {
+  const { text, second } = await twoPlays((_, other) => sentBack(other));
+  expect(text).toContain("acme/lookalikes stays at Gate A");
+  expect(text).toContain("acme/zz-second isn't waiting at a gate any more, so there is nothing to decide on it here.");
+  expect(text).not.toContain("Gate A · acme/zz-second");
+  expect(loadPlay(t.f, second).status).not.toBe("gate");
+}, 60_000);

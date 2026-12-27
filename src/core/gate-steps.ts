@@ -365,9 +365,8 @@ function readSteps(f: Factory, play: PlayState, workflowId: string, before: Draf
   const draft = ["workflows", "graph", "get", workflowId, "--mode", "full"];
   const graph = read(draft);
   const golive = goLiveEdits(f, play);
-  const facts = draftFacts(f, play, read);
-  const all = liveSteps(graph, facts, typeof golive === "string" ? null : golive);
-  const untested = typeof golive === "string" ? null : onlyLive(graph, facts, golive);
+  const all = liveSteps(graph, draftFacts(f, play, read), typeof golive === "string" ? null : golive);
+  const untested = typeof golive === "string" ? null : onlyLive(graph, golive);
   // One that does nothing itself is no news for the list of steps no test proves: only what is off in there is told.
   const now = all?.filter((x) => !x.quiet);
   if (!all || !now) return { list: { ...(before ?? { steps: recordedSteps(f, play), unknownRuns: 0 }), idle: undefined, unread: true, missing: [inWords(draft.join(" "))] }, parts: [], unread: [draft.join(" ")], runs: {} };

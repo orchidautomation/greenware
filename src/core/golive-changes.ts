@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { changesCall, editLine, type GoLiveEdit, isRunMode, runModeSetBy, show } from "./golive.ts";
 
 /**
@@ -12,6 +13,8 @@ export interface GoLiveChange {
   says: string;
   /** It sets the run mode, by its path or in the value it replaces. */
   runMode: boolean;
+  /** It changes something besides the run mode. */
+  other?: boolean;
   /** It changes what a step calls, so nothing tested shows what it does. */
   call: boolean;
   /**
@@ -79,6 +82,9 @@ function opensUp(path: readonly string[], from: unknown, to: unknown): boolean {
   return FILTERS.test(field) && now === null && filled(to) < filled(from);
 }
 
+/** A value without the run modes in it. */
+const besidesMode = (v: unknown): unknown => (Array.isArray(v) ? v.map(besidesMode) : isRecord(v) ? Object.fromEntries(Object.entries(v).flatMap(([k, x]) => (isRunMode(k) ? [] : [[k, besidesMode(x)]]))) : v ?? null);
+
 export function goLiveChange(e: GoLiveEdit): GoLiveChange {
   const t = e.target;
   const path = e.path.map(words);
@@ -94,7 +100,7 @@ export function goLiveChange(e: GoLiveEdit): GoLiveChange {
     : unset(e.from) ? `sets the ${key} of ${where} to ${plain(e.to)}, tested with none`
     : `${mode ? "switches" : "changes"} the ${key} of ${where} from ${plain(e.from)} to ${plain(e.to)}`;
   return {
-    raw: editLine(e), says, runMode: runModeSetBy(e).length > 0, call: !mode && changesCall(e),
+    raw: editLine(e), says, runMode: runModeSetBy(e).length > 0, other: !mode && !isDeepStrictEqual(besidesMode(e.from), besidesMode(e.to)), call: !mode && changesCall(e),
     volume: caps || often || looser ? { ratio: caps && t.kind === "node" && from && to ? to / from : null, tested: plain(e.from), live: plain(e.to), ...(looser && !caps && !often ? { looser: true as const } : {}) } : null,
   };
 }

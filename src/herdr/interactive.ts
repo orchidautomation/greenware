@@ -22,7 +22,7 @@ import { withConsents } from "../core/gate-asks.ts";
 import { type ApprovalStep, StepNeeded } from "../core/setup.ts";
 import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
 import { refusalPrinted } from "../core/printed.ts";
-import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
+import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, type PlayRef, playDir, readingLines, refString } from "../core/play.ts";
 import { AnswerLeftOpen, answerQuestion, assumedAnswers, loadQuestions, markShown, openQuestions, questionPrint, questionsPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
@@ -478,6 +478,17 @@ function reviewedHash(f: Factory, play: PlayState, gate: "A" | "B"): string | nu
   }
 }
 
+/** The play as it is now, or null when it doesn't wait at a gate any more or can't be read. */
+function atGate(f: Factory, ref: PlayRef): PlayState | null {
+  try {
+    const now = loadPlay(f, ref);
+    return now.status === "gate" ? now : null;
+  } catch (e) {
+    if (e instanceof FactoryError) return null;
+    throw e;
+  }
+}
+
 /**
  * Review and decide every play waiting at a gate, or only those in a scope: the key pressed in a play's tab opens
  * that play's review directly. Opening the popup decides nothing; a decision is always typed here.
@@ -506,8 +517,23 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
   try {
     // One whose assumed answers change while it is read comes again, right after itself.
     const queue = [...plays];
-    for (const play of queue) {
-      const gate = stageDef(play.stage).gate!;
+    for (const listed of queue) {
+      // Read again when its turn comes: it may have been decided, held or replanned while the one before was read.
+      const play = atGate(f, listed);
+      const gate = play && stageDef(play.stage).gate;
+      if (!play || !gate) {
+        say(`${refString(listed)} isn't waiting at a gate any more, so there is nothing to decide on it here. gw show ${refString(listed)} says where it is now.`, bold);
+        refused = true;
+        continue;
+      }
+      /** Whether it left this gate since its review was opened. What is on screen then decides nothing, so gw says so and goes on with the next play. */
+      const gone = (): boolean => {
+        const now = atGate(f, play);
+        if (now && stageDef(now.stage).gate === gate) return false;
+        say(`${refString(play)} left Gate ${gate} while you had it open here, so nothing was decided. gw show ${refString(play)} says where it is now.`, bold);
+        refused = true;
+        return true;
+      };
       const leave = (why = "") => say(`${why}Nothing was decided: ${refString(play)} stays at Gate ${gate}.`, dim);
       const dir = playDir(f, play);
       /** Whether the end of the review below has been on screen: no approval counts before that. */
@@ -684,12 +710,13 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       if (opened) show(`gate hash ${opened.hash} · the approval is bound to exactly this review`, dim);
       show(`d: every check, setting and id · the files, in ${dir}: ${gateReviewFiles(f, play, gate).join(", ")}`, dim);
       seen = await readAll(lines);
+      if (gone()) continue;
       if (seen) {
         const now = gate === "A" ? assumedAnswers(loadQuestions(f, play)) : [];
         const asRead = (xs: typeof assumed) => JSON.stringify(xs.map((q) => [q.id, questionPrint(q), q.answer, q.answeredBy]));
         if (asRead(now) !== asRead(assumed)) {
           say(`An answer that nobody typed changed while you read ${refString(play)}, so here is its review again.`, bold);
-          queue.splice(queue.indexOf(play) + 1, 0, loadPlay(f, play));
+          queue.splice(queue.indexOf(listed) + 1, 0, { ...listed });
           continue;
         }
         opened?.printed();
@@ -729,6 +756,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         return { d, raw, why };
       };
       let reply = await ask();
+      if (reply.d !== "s" && gone()) continue;
       // Rulings typed after approve, or words the person let stand or set aside: they go along with the approval.
       let held: HeldWords | undefined;
       let how: "as is" | "approve" = "approve";

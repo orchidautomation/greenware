@@ -391,7 +391,7 @@ describe("what starts the play", () => {
     expect(month(g)).not.toMatch(/\b462\b|33 runs/);
   });
   test("a schedule that is known says what it means for the month", () => {
-    expect(month(at({ schedule: simple("hourly") }))).toBe("A month, once it is on: about 77,616 credits, if every start takes as many records as the plan counted on. The draft starts every hour and the plan counted on every week, so that is 168 times what you approved");
+    expect(month(at({ schedule: simple("hourly") }))).toBe("A month, once it is on: more than 77,616 credits, every hour for the plan's 8 records a start; nobody knows how much more. Clay gave no estimate of the whole draft. The draft starts every hour and the plan counted on every week: 168 times as often as you approved. How many records it holds today isn't known");
     expect(month(at({ schedule: simple("hourly"), on: elsewhere }))).toContain("can't be told");
   });
   test.each(["every other Monday", "first Monday of the month", "every second Tuesday", "twice weekly", "three times daily", "monthly on the 1st and 15th", "weekly, but only in term time"])("a plan that says \"%s\" is never read as a pace, and no month is reckoned from it", (says) => {
@@ -407,8 +407,8 @@ describe("what starts the play", () => {
     // 3 records there now, and the plan counted on 33.
     const few = { people: [{ name: "Closed-won last 45d", now: 3, expected: "33" }], monthCaps: [{ id: "A3", credits: 20_000 }] } as Partial<GateBFacts>;
     const g = gate(plan, draftOf(sound()), undefined, hourly, undefined, few);
-    expect(month(g)).toContain("about 77,616 credits, if every start takes as many records as the plan counted on");
-    expect(g.text(g.block.sections.find((s) => s.id === "cost")!.lines)).toContain("Over a cost limit a person set: A3: about 77,616 credits a month as often as the draft starts, above the 20,000 a person set");
+    expect(month(g)).toContain("more than 77,616 credits, every hour for the plan's 8 records a start (it reaches 3 now)");
+    expect(g.text(g.block.sections.find((s) => s.id === "cost")!.lines)).toContain("Over a cost limit a person set: A3: more than 77,616 credits a month, every hour for the plan's 8 records a start (it reaches 3 now); nobody knows how much more, above the 20,000 a person set");
   });
   test.each([
     ["no schedule", { schedule: null }, "the draft has no schedule"],
