@@ -16,6 +16,7 @@ import { canonical, fingerprintOf, withKeyOf } from "./integrity.ts";
 import { ICP_STANDARD } from "./icp.ts";
 import { bootId, hostName, procStartTime, sameProcess } from "./lease.ts";
 import { listPlays, refString } from "./play.ts";
+import { readingPart } from "./reading-progress.ts";
 import { isPlaceholder, oneLine } from "./reasons.ts";
 import { type AffectedPlay, ownerKey, REPS_DIR, repsInForce } from "./reps.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
@@ -57,6 +58,8 @@ export interface ClientSheet {
   hash: string;
   /** The last yes, and whether the page still says what it said then. */
   approved: { at: string; by: string; current: boolean } | null;
+  /** When each part on the page was last read from Clay. */
+  readAt: Partial<Record<SheetSection["id"], string>>;
   /** An approval that stopped partway (the process was killed): some of its lines may be saved, and nothing says it was approved. */
   interrupted: { at: string; by: string } | null;
 }
@@ -67,7 +70,7 @@ const Fact = z.object({ key: z.string(), says: z.string(), evidence: z.string().
 const Shown = z.object({ hash: z.string(), /** For the code of a reading: the page it was shown on. */ page: z.string().optional(), at: z.string(), sections: z.array(z.object({ id: z.string(), title: z.string(), hash: z.string(), facts: z.array(Fact) })) });
 const Notes = z.object({
   /** When each part was last read, and what couldn't be. */
-  read: z.record(z.string(), z.object({ at: z.string(), problems: z.array(z.string()), /** Why nothing at all could be read, as a sentence. */ stopped: z.string().optional() })).default({}),
+  read: z.record(z.string(), z.object({ at: z.string(), problems: z.array(z.string()), /** What it says beside what it read, which reading again wouldn't change. */ lasting: z.array(z.string()).optional(), /** Why nothing at all could be read, as a sentence. */ stopped: z.string().optional() })).default({}),
   /** The pages last shown, newest first, so an approval of an older one can name what changed. */
   shown: z.array(Shown).default([]),
   /** When an existing client was offered the sheet. */
@@ -123,26 +126,36 @@ function wellRead(f: Factory, clientId: string, part: ClientPart): boolean {
 
 /**
  * Read the client's Clay for each part, with free calls. One part's failure is noted and never stops the others.
- * `onlyMissing`: leave the parts alone that were read whole; one that failed is always tried again.
+ * `onlyMissing`: leave the parts alone that were read whole; one that failed is always tried again. A part is noted as read
+ * only once all of it is saved, so one that was stopped halfway is read again the next time.
  */
 export async function collectSheet(f: Factory, clientId: string, opts: { parts?: readonly ClientPart[]; onlyMissing?: boolean } = {}): Promise<void> {
   const client = loadClient(f, clientId);
   clearOldCopies(f);
-  for (const part of opts.parts ?? clientParts()) {
-    if (opts.onlyMissing && wellRead(f, clientId, part)) continue;
+  const read = async (part: ClientPart) => {
+    if (opts.onlyMissing && wellRead(f, clientId, part)) return;
+    const done = part.id === "rules" ? () => {} : readingPart(PART_NAMES[part.id].toLowerCase());
     let last: Omit<Notes["read"][string], "at">;
     try {
-      last = { problems: await part.collect(f, client) };
+      const said = await part.collect(f, client);
+      const lasting = said.flatMap((x) => (typeof x === "string" ? [] : [x.lasting]));
+      last = { problems: said.filter((x) => typeof x === "string"), ...(lasting.length ? { lasting } : {}) };
     } catch (e) {
       last = { problems: [], stopped: oneLine((e as Error).message).replace(/\.$/, "") };
     }
     saveNotes(f, clientId, (n) => ({ ...n, read: { ...n.read, [part.id]: { at: nowIso(), ...last } } }));
-  }
+    done();
+  };
+  const parts = opts.parts ?? clientParts();
+  const inTurn = async () => {
+    for (const part of parts) if (!part.alone) await read(part);
+  };
+  await Promise.all([inTurn(), ...parts.filter((x) => x.alone).map(read)]);
 }
 
 /** A part names what it couldn't read ("the deals fields"), or says it in a sentence of its own. */
-const unreadWhy = (problems: readonly string[]): string => {
-  const [told, named] = [problems.filter((x) => /^\p{Lu}/u.test(x)), problems.filter((x) => !/^\p{Lu}/u.test(x))];
+const unreadWhy = (problems: readonly string[], lasting: readonly string[] = []): string => {
+  const [told, named] = [[...problems.filter((x) => /^\p{Lu}/u.test(x)), ...lasting], problems.filter((x) => !/^\p{Lu}/u.test(x))];
   return [...(named.length ? [`couldn't read ${named.join("; ")}`] : []), ...told].join("; ");
 };
 
@@ -155,7 +168,7 @@ export function buildSheet(f: Factory, clientId: string, parts: readonly ClientP
   for (const part of parts) {
     const title = PART_NAMES[part.id];
     const last = read[part.id];
-    const failed = last?.stopped ? `couldn't read it: ${last.stopped}` : last?.problems.length ? unreadWhy(last.problems) : "";
+    const failed = last?.stopped ? `couldn't read it: ${last.stopped}` : last?.problems.length || last?.lasting?.length ? unreadWhy(last.problems, last.lasting) : "";
     let section: SheetSection | null = null;
     let broken = "";
     try {
@@ -203,6 +216,7 @@ export function buildSheet(f: Factory, clientId: string, parts: readonly ClientP
     gaps,
     unread,
     hash: sha256([canonical([sections.map((s) => [s.id, s.title, s.facts.map(({ asOf, ...x }) => x)]), gaps, unread])]).slice(0, 12),
+    readAt: Object.fromEntries(parts.flatMap((p) => (p.id !== "rules" && read[p.id] ? [[p.id, read[p.id]!.at]] : []))),
     approved: last ? { at: last.at, by: last.by, current: !sinceApproval(f, last, sections, parts).length } : null,
     interrupted: interruptedApproval(f, clientId, last?.at),
   };
@@ -629,7 +643,7 @@ function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetO
         // A line of the part that saved it and that is gone (a stage that isn't unclear any more) is listed too, with nothing after.
         const gone = (c: SheetChange) => c.after === null && again.some((p) => c.key.startsWith(`${p.id}.`));
         const changed = changesSince(sheet.sections, now).filter((c) => gone(c) || (settled.has(c.key) && c.before !== c.after));
-        return { kind: "reread", changed, parts: parts.slice(parts.indexOf(again[0]!)), asksAgain: reopened(), saved: typed.filter((_, i) => first[i]), kept: typed.filter((_, i) => !first[i]) };
+        return { kind: "reread", changed, parts: parts.slice(parts.indexOf(again[0]!)).filter((p) => again.includes(p) || !p.alone), asksAgain: reopened(), saved: typed.filter((_, i) => first[i]), kept: typed.filter((_, i) => !first[i]) };
       }
       for (const part of parts) {
         const section = sheet.sections.find((s) => s.id === part.id);

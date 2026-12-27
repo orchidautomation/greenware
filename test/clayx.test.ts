@@ -559,13 +559,27 @@ echo '{"workspace":{"id":"ws_demo"},"id":"'"$3"'","ok":true}'
   const counts = (n: number) => Array.from({ length: n }, (_, i) => ["audiences", "records", "search-count", "--query", `count from people where employees = ${i}`]);
   const mostAtOnce = () => { let [open, most] = [0, 0]; for (const x of readFileSync(join(t.f.root, "open.txt"), "utf8").trim().split("\n")) most = Math.max(most, (open += x === "+" ? 1 : -1)); return most; };
 
-  test("record searches go out two at a time, whoever asks, and small reads don't wait for them", async () => {
+  test("searches of companies and people go out two at a time, whoever asks, and small reads don't wait for them", async () => {
     t = tempFactory();
     process.env.GW_CLAY_BIN = searches(0);
     const o = { factory: t.f, client: loadClient(t.f, "acme"), stage: "human" as const, mode: "live" as const };
     const [a, b] = await Promise.all([clayxReads([...counts(5), ["functions", "get", "t_1"]], o), clayxReads(counts(3), o, 6)]);
     expect([...a.slice(0, 5), ...b].map((r) => (r.json as { count: number }).count)).toEqual(Array(8).fill(7));
     expect((a[5]!.json as { id: string }).id).toBe("t_1");
+    expect(mostAtOnce()).toBe(2);
+  });
+
+  test("counts of deals are small: they don't wait for the large ones, and no more than six small reads go out at once", async () => {
+    t = tempFactory();
+    process.env.GW_CLAY_BIN = searches(0);
+    const o = { factory: t.f, client: loadClient(t.f, "acme"), stage: "human" as const, mode: "live" as const };
+    const deals = (where: string) => ["audiences", "records", "search-count", "--query", `count from opportunities where ${where}`];
+    const eight = Array.from({ length: 8 }, (_, i) => deals(`stage = "${i}"`));
+    await Promise.all([clayxReads(eight, o, 8), clayxReads(eight, o, 8)]);
+    expect(mostAtOnce()).toBe(6);
+    rmSync(join(t.f.root, "open.txt"));
+    // By companies that have such a deal, it is a search of the companies.
+    await clayxReads(Array.from({ length: 5 }, () => ["audiences", "records", "search-count", "--query", "count from companies where opportunities.exists(is_won = true)"]), o, 6);
     expect(mostAtOnce()).toBe(2);
   });
 

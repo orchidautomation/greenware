@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { clayxReads, loginRejected } from "../clay/clayx.ts";
-import { type Against, type ClientPart, factsHash, MADE_FROM, madeFrom, type SheetFact, type SheetSection } from "./client-facts.ts";
+import { type Against, type ClientPart, factsHash, MADE_FROM, madeFrom, type SheetFact, type SheetSection, type Unread } from "./client-facts.ts";
 import { clayText, plainId, showable } from "./client-text.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { COMMON_CONCEPTS, decideField, describeEntry, type FieldEntity, type FieldMap, isMapped, loadFieldMap, parseFieldMap, resolveFieldProposal } from "./fields.ts";
@@ -248,9 +248,10 @@ function choice(question: string, sets: string[][]): Choice {
 }
 
 /** Read what the client's fields hold. Returns what couldn't be read, in plain words. */
-export async function collectFieldMeanings(f: Factory, client: ClientConfig): Promise<string[]> {
+export async function collectFieldMeanings(f: Factory, client: ClientConfig): Promise<Unread[]> {
   const o = { factory: f, client, stage: "human" as const, mode: f.config.clay };
   const problems: string[] = [];
+  const lasting: Unread[] = [];
   const own = client.domain ? [client.domain] : [];
 
   const lists = await clayxReads(ENTITIES.map((t) => ["audiences", "fields", "list", "--entity-type", t, "--include-system"]), o);
@@ -312,7 +313,7 @@ export async function collectFieldMeanings(f: Factory, client: ClientConfig): Pr
   const types = await values((mapped.length ? mapped.slice(0, 1) : plain(/\b(?:record|deal|opportunity) type\b|^type$|^dealtype$/).slice(0, 4)).map((field) => ({ entityType: "deals" as const, field })));
   const stage = best(stages, isWonName);
   const type = best(types, isNewBusiness);
-  if (fields.deals && !stage && !problems.some((p) => p.includes("deals field"))) problems.push("which deals are won: the workspace has no deal stage field");
+  if (fields.deals && !stage && !problems.some((p) => p.includes("deals field"))) lasting.push({ lasting: "Which deals are won isn't known: the workspace has no deal stage field" });
 
   const wonFlag = deals.find((x) => isFlag(x) && named(x, /^(?:is )?won$/));
   const closedFlag = deals.find((x) => isFlag(x) && named(x, /^(?:is )?closed$/));
@@ -335,10 +336,10 @@ export async function collectFieldMeanings(f: Factory, client: ClientConfig): Pr
 
   if (stage?.seen.length) {
     const checked = stage.seen.filter((v) => v.count > 0);
-    for (const [flag, as] of [[wonFlag, "won"], [closedFlag, "closed"]] as const) {
-      if (!flag) continue;
-      // `= true` alone: every other deal is no or not filled in, and Clay answers those two alike (ORCHID-798).
-      const counts = await count(checked.map((v) => `count from opportunities where ${stage.field.id} = ${JSON.stringify(v.value)} and ${flag.id} = true`), `how many deals of each stage "${flag.name}" is on for`);
+    // `= true` alone: every other deal is no or not filled in, and Clay answers those two alike (ORCHID-798).
+    const ofEach = ([[wonFlag, "won"], [closedFlag, "closed"]] as const).flatMap(([flag, as]) => (flag ? [{ as, counts: count(checked.map((v) => `count from opportunities where ${stage.field.id} = ${JSON.stringify(v.value)} and ${flag.id} = true`), `how many deals of each stage "${flag.name}" is on for`) }] : []));
+    for (const { as, counts: asked } of ofEach) {
+      const counts = await asked;
       checked.forEach((v, i) => {
         const yes = counts[i];
         if (yes == null) return;
@@ -418,7 +419,7 @@ export async function collectFieldMeanings(f: Factory, client: ClientConfig): Pr
 
   // Under the client's lock, so an approval never sees half of one reading and half of the next.
   withClientLock(f, client.id, () => writeJson(readingPath(f, client.id), Reading.parse({ collectedAt, meanings, on, ...(dealFields ? { dealFields } : {}), fields: Object.fromEntries(ENTITIES.map((t) => [t, fields[t]?.map((x) => x.id) ?? null])) })));
-  return problems;
+  return [...problems, ...lasting];
 }
 
 // ------------------------------------------------------------------ the sheet

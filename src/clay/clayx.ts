@@ -1,3 +1,4 @@
+import { readBack, readsAsked } from "../core/reading-progress.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
@@ -490,12 +491,17 @@ function startRefusal(o: ClayCallOptions): { exitCode: number; stdout: string; s
 type Raw = { exitCode: number; stdout: string; stderr: string };
 
 /**
- * Searches of a whole group of records. Five counts at once over some 700,000 people all came back as "Internal server
+ * Searches of a whole group of companies or people. Five counts at once over some 700,000 people all came back as "Internal server
  * error"; one at a time each took a few seconds and worked (seen in live Clay, ORCHID-798). So at most two go out at once.
  */
 const SEARCHES = /^audiences records search-(?:count|ids)$/;
 const AT_ONCE = 2;
 const isSearch = (args: readonly string[]) => SEARCHES.test(args.slice(0, 3).join(" "));
+/** A client has far fewer deals than companies or people, and none of the small counts read that day broke. */
+const OF_DEALS = /^\s*(?:select|count)\s+from\s+(?:opportunities|deals)\b/i;
+const isLarge = (args: readonly string[]) => isSearch(args) && !args.some((a, i) => (args[i - 1] === "--query" && OF_DEALS.test(a)) || (args[i - 1] === "--entity-type" && a === "deals"));
+/** All other reads, whoever asked for them: parts of a client's page are read side by side, and Clay breaks more often the more go out. */
+const SMALL_AT_ONCE = 6;
 /**
  * Clay breaks now and then on any read when several go out together (5 of 550, four at a time), and answers the same one
  * when it is asked alone. It is asked again after each of these waits before the failure is reported.
@@ -3002,23 +3008,27 @@ function send(args: string[], o: ClayCallOptions, human: HumanTestData | undefin
   return result;
 }
 
-let searching = 0;
-const waiting: Array<() => void> = [];
-/** Runs `search` once fewer than two others are out, whoever asked for them. */
-async function inTurn<T>(search: () => Promise<T>): Promise<T> {
-  if (searching >= AT_ONCE) await new Promise<void>((go) => waiting.push(go));
-  else searching++;
-  try {
-    return await search();
-  } finally {
-    // The place goes straight to the next in line, so nobody else can take it in between.
-    const next = waiting.shift();
-    if (next) next();
-    else searching--;
-  }
+/** Runs what it is given once fewer than `most` others are out, whoever asked for them. */
+function atMost(most: number) {
+  let out = 0;
+  const waiting: Array<() => void> = [];
+  return async <T>(run: () => Promise<T>): Promise<T> => {
+    if (out >= most) await new Promise<void>((go) => waiting.push(go));
+    else out++;
+    try {
+      return await run();
+    } finally {
+      // The place goes straight to the next in line, so nobody else can take it in between.
+      const next = waiting.shift();
+      if (next) next();
+      else out--;
+    }
+  };
 }
+const largeInTurn = atMost(AT_ONCE);
+const smallInTurn = atMost(SMALL_AT_ONCE);
 
-const execAsync = (args: string[], o: ClayCallOptions): Promise<Raw> => (isSearch(args) ? inTurn(() => execAsyncOnce(args, o)) : execAsyncOnce(args, o));
+const execAsync = (args: string[], o: ClayCallOptions): Promise<Raw> => (isLarge(args) ? largeInTurn : smallInTurn)(() => execAsyncOnce(args, o));
 
 function execAsyncOnce(args: string[], o: ClayCallOptions): Promise<Raw> {
   const refusal = tooLong(args);
@@ -3055,8 +3065,8 @@ function execAsyncOnce(args: string[], o: ClayCallOptions): Promise<Raw> {
 
 /**
  * Many read-only calls at once (bulk reads such as `functions get` for every function). Each call passes
- * the same guards as clayx; anything that isn't a read is refused. Results come back in input order. Record searches go
- * out two at a time (`inTurn`), beside the small reads and not in their way. One that Clay breaks on is asked again once
+ * the same guards as clayx; anything that isn't a read is refused. Results come back in input order. Searches of companies
+ * and people go out two at a time (`isLarge`), beside the small reads and not in their way. One that Clay breaks on is asked again once
  * the others are back, alone. When `GIVE_UP` of them stay broken after every wait, Clay is down and the rest aren't asked again.
  */
 const GIVE_UP = 3;
@@ -3079,14 +3089,19 @@ export async function clayxReads(argsList: string[][], o: ClayCallOptions, concu
         const asked = Date.now();
         const raw = o.mode === "twin" && p.classified.help ? twinHelp(o, p.classified) : await execAsync(p.runArgs, o);
         const settle = (raw: Raw) => void (results[i] = complete(args, o, p.classified, p.expected, raw, asked));
-        if (brokeInClay(raw)) broken.push({ i, raw, again: () => execAsync(p.runArgs, o), settle });
-        else settle(raw);
+        if (brokeInClay(raw)) {
+          broken.push({ i, raw, again: () => execAsync(p.runArgs, o), settle });
+          continue;
+        }
+        settle(raw);
       }
+      readBack();
     }
   };
+  readsAsked(argsList.length);
   const all = argsList.map((_, i) => i);
-  const [searches, small] = [all.filter((i) => isSearch(argsList[i]!)), all.filter((i) => !isSearch(argsList[i]!))];
-  await Promise.all([...Array.from({ length: Math.min(concurrency, small.length) }, worker(small)), ...Array.from({ length: Math.min(concurrency, AT_ONCE, searches.length) }, worker(searches))]);
+  const [large, small] = [all.filter((i) => isLarge(argsList[i]!)), all.filter((i) => !isLarge(argsList[i]!))];
+  await Promise.all([...Array.from({ length: Math.min(concurrency, small.length) }, worker(small)), ...Array.from({ length: Math.min(concurrency, AT_ONCE, large.length) }, worker(large))]);
   let gone = 0;
   for (const { raw: first, again, settle } of broken.sort((a, b) => a.i - b.i)) {
     let raw = first;
@@ -3097,6 +3112,7 @@ export async function clayxReads(argsList: string[][], o: ClayCallOptions, concu
     }
     if (brokeInClay(raw)) gone++;
     settle(raw);
+    readBack();
   }
   return results;
 }

@@ -427,9 +427,9 @@ prereqs.json: audience "[GREENWARE] Fit" compares email with a list under NotEqu
 An audience meant to leave several people out may leave out none of them. The message shows the conditions to write instead. Several addresses or domains in one text (`"stop@globex.example, never@initech.example"`) are a list too, and the message then says `(several values in one text)`. A name with a comma, such as `Globex, Inc.`, is one value.
 
 - **At Plan,** the next attempt gets the message and corrects the plan. The message is saved with the play, so it says `<value 1>` in place of each value.
-- **At Gate A,** the message ends with the command that plans it again: `gw reject <client>/<play> --gate A --to plan --comment "write one condition per value, or use ContainAny"`.
-- **At Gate B,** for a plan an older `gw` approved: the approval is refused, because Publish would stop. `gw show` leads with `gw reject <client>/<play> --gate B --to plan --comment "…"`.
-- **At Build, Verify, Audit or Publish,** for such a plan: the stage stops with `gw reopen <client>/<play> --gate A --comment "…"`, which is also the play's next step. `gw retry` would stop again in the same place. A play whose publish was already sent to Clay finishes.
+- **At Gate A,** the message ends with the command that plans it again: `gw reject <client>/<play> --gate A --to plan --comment 'write one condition per value, or use ContainAny'`.
+- **At Gate B,** for a plan an older `gw` approved: the approval is refused, because Publish would stop. `gw show` leads with `gw reject <client>/<play> --gate B --to plan --comment '…'`.
+- **At Build, Verify, Audit or Publish,** for such a plan: the stage stops with `gw reopen <client>/<play> --gate A --comment '…'`, which is also the play's next step. `gw retry` would stop again in the same place. A play whose publish was already sent to Clay finishes.
 
 Before you send a play back from Gate B or later, know what it costs: the play is planned, built and verified again, and the tests are run and paid for again. `gw recheck` lists every play in flight that this stops.
 
@@ -1018,7 +1018,7 @@ Read the plan and approve it: `gw approve <client>/<play> --gate A`. After an up
 If the new plan doesn't say it either, the play stops at Build, and the message, `gw show`, `gw inbox` and the board all name the same command:
 
 ```txt
-Build can't finish on this plan: it doesn't say how the workflow is switched on after Gate B, and only a new plan can. Run: gw reopen acme/lookalikes-01 --gate A --comment "add the go-live edit that opens 'Live run?'"
+Build can't finish on this plan: it doesn't say how the workflow is switched on after Gate B, and only a new plan can. Run: gw reopen acme/lookalikes-01 --gate A --comment 'add the go-live edit that opens 'Live run?''
 ```
 
 `gw retry` can't help there, so it is refused with that same command: Build would stop on the same plan again.
@@ -1452,7 +1452,7 @@ next: gw show acme/lookalikes-01   # Gate A needs a replan: see why, then reject
 Gate A can't be approved: it fails today's checks, so only a replan fixes it. It was planned under
 gw 0.16.2; this is 0.17.0.
   - prereqs.json: triggers is missing; list every trigger this plan builds as …
-replan: gw reject acme/lookalikes-01 --gate A --to plan --comment "<your rulings for the replan>"
+replan: gw reject acme/lookalikes-01 --gate A --to plan --comment '<your rulings for the replan>'
 ```
 
 Run that command. `--to plan` reruns Plan, which writes the plan again under this `gw` and stops at Gate A for you; when a Spec check fails (a contract problem) the command says `--to spec` instead. If you'd already decided anything about the plan (rulings on the planner's questions, a limit), put it in `--comment` so the replan keeps it. `gw retry` doesn't apply: a play waiting at a gate moves only on your decision.
@@ -1469,7 +1469,7 @@ The play was planned before Greenware 0.15.0, whose Plan wrote `golive.md` as no
 $ gw retry acme/lookalikes-01
 ✓ Retrying acme/lookalikes-01 at Verify
 acme/lookalikes-01 is blocked at Verify: golive.md can't be applied as written
-next: gw reopen acme/lookalikes-01 --gate A --comment "rewrite golive.md as edits"
+next: gw reopen acme/lookalikes-01 --gate A --comment 'rewrite golive.md as edits'
 ```
 
 `gw show` prints the whole message under `detail:`: which line is not an edit (`golive.md line 3 has an arrow but is not an edit ("- Run mode: test → production")`), the shape an edit takes, "No stage ran.", and the same command.
@@ -1497,7 +1497,7 @@ You have nothing to do while Plan retries. If a play planned on an older Greenwa
 A check of the run mode keeps a step that writes or sends off, and nothing opens it at go-live. The workflow would run and that step never would. Greenware reads this from the draft in Clay, whatever `golive.md` says. Build is told first and tries once more, so you only meet this on a play an older Greenware built. Approving Gate B is refused, and a play that an older Greenware already took past Gate B stops at Publish:
 
 ```text
-Publish: "Create AE task" writes or sends, and would stay off after go-live: run_mode is "test" and "Mode gate" asks for "live", and golive.md doesn't change that. gw published nothing now. Clay shows no version live. Have it planned again: gw reopen acme/lookalikes-01 --gate A --comment "set the run mode to live at go-live in the step the live-run checks read it from, and have each of them ask for live"
+Publish: "Create AE task" writes or sends, and would stay off after go-live: run_mode is "test" and "Mode gate" asks for "live", and golive.md doesn't change that. gw published nothing now. Clay shows no version live. Have it planned again: gw reopen acme/lookalikes-01 --gate A --comment 'set the run mode to live at go-live in the step the live-run checks read it from, and have each of them ask for live'
 ```
 
 Run the command it ends with. Plan and Build then have one run mode that `golive.md` sets to `live` and that every live-run check reads, and you approve again.
@@ -2363,7 +2363,7 @@ gw: Gate A has something to show you before you say yes, so nothing was approved
 Approving also accepts:
   no gold data: A2: provide gold/closed_won.csv …. Verify can't prove it, and Gate B asks you for a reason
 If all of that is right, this says yes to each: gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
-To change the plan instead: gw reject acme/lookalikes-01 --gate A --comment "<what to change>"
+To change the plan instead: gw reject acme/lookalikes-01 --gate A --comment '<what to change>'
 ```
 
 You approved without the hash of a review, and a yes covers something: a client decision the play was planned without, missing gold data, a risk, more new fields than the limit, an empty audience, an answer the plan says you settled, or what you had allowed before the plan went back by itself. Read the lines, then run the command. In a script, give your own reason for missing gold data with `--waive-gold '<reason>'`; the other lines need a person who has read them.
@@ -2385,7 +2385,7 @@ gw: Gate A needs your yes to 2 more things, so nothing was approved. Approving s
 - crm.hubspot: Build stops until you do this: Connect HubSpot in Clay, so Build can write to it
 - source:t_abc123: the workflow reads this table's rows
 If all of that is right, this says yes to each: gw approve acme/crm --gate A --ack-todo crm.hubspot --allow-table source:t_abc123 --expect 4bdb7d13…
-To change the plan instead: gw reject acme/crm --gate A --comment "<what to change>"
+To change the plan instead: gw reject acme/crm --gate A --comment '<what to change>'
 ```
 
 A yes to the plan isn't a yes to these, so each has a flag of its own: a to-do that stops Build, a table, a new field that duplicates one of the client's, a saved audience the approval would change. Nothing was approved or created. Read each line, then run the command: it keeps the comment you typed. `gw show` ends with the same command before you approve ([one list and one command](/guides/running-plays#one-list-and-one-command)). When a decision is open too, one message names both and its one command settles both.

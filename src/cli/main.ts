@@ -2049,7 +2049,8 @@ async function printToEnd(client: string, lines: readonly string[], send: string
 async function sheetSince(f: Factory, cid: string): Promise<void> {
   const { cutShortSays, offerSheetOnce, recordShown, refreshSheet } = await import("../core/client-sheet.ts");
   const { dim, nextCommand, termWidth } = await import("./format.ts");
-  const { sheet, changes, grown } = await refreshSheet(f, cid);
+  const { showReading } = await import("./progress.ts");
+  const { sheet, changes, grown } = await showReading(`${cid}'s Clay`, () => refreshSheet(f, cid));
   const unread = [...sheet.gaps, ...sheet.unread].filter((g) => g.why.includes("couldn't read"));
   if (sheet.interrupted) {
     console.log(wrapHanging(`! ${cutShortSays(sheet.interrupted)}`, termWidth()).join("\n"));
@@ -2325,7 +2326,8 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "refresh") {
     const { audiencesNote, refreshWorkspace } = await import("../core/workspace.ts");
-    const w = await refreshWorkspace(f, cid);
+    const { showReading } = await import("./progress.ts");
+    const w = await showReading(`${cid}'s Clay`, () => refreshWorkspace(f, cid));
     const n = (o: Record<string, unknown[]>) => Object.values(o).reduce((a, x) => a + x.length, 0);
     const note = audiencesNote(w);
     if (note) {

@@ -10,6 +10,7 @@ import { oneLine } from "../core/reasons.ts";
 import type { AffectedPlay } from "../core/reps.ts";
 import { SecretError, type Vouched } from "../core/secrets.ts";
 import { bold, dim, green, nextCommand, termWidth, wrap, yellow } from "./format.ts";
+import { showReading } from "./progress.ts";
 import { type Screen, showToEnd } from "./read-to-end.ts";
 
 /** The client sheet as a person reads it (ORCHID-763). Every rule about it is in src/core/client-sheet.ts. */
@@ -125,17 +126,30 @@ function sectionLines(g: ReturnType<typeof groups>[number], sheet: ClientSheet, 
   const facts = g.facts.filter((x) => !x.ask);
   if (!facts.length) return [];
   // What a part calls a detail is counted and waits in --all. Never a gap, and never a rule: those are what a person must see.
-  const behind = all ? [] : facts.filter((x) => x.detail && x.state !== "gap" && !x.full.startsWith("rules."));
+  // Nor a guess: a yes covers every line, so nobody says yes to a guess they weren't shown (ORCHID-798).
+  const behind = all ? [] : facts.filter((x) => x.detail && standing(x) === "known" && !x.full.startsWith("rules."));
   const order = { guess: 0, gap: 1, known: 2 } as const;
   const shown = facts.filter((x) => !behind.includes(x));
   if (!all) shown.sort((a, b) => order[standing(a)] - order[standing(b)]);
-  const guesses = behind.filter((x) => standing(x) === "guess").length;
   return [
     "",
     bold(g.title),
     ...shown.flatMap((x) => factLines(x, width, read, all)),
-    ...(behind.length ? [...wrap(`and ${count(behind.length, "more line")}${guesses ? `, ${count(guesses, "guess", "guesses")} among them` : ""}, which approving covers too:`, width, "         "), `         gw client sheet ${sheet.client} --all`].map(dim) : []),
+    ...(behind.length ? [...wrap(`and ${count(behind.length, "more line")}, ${behind.length === 1 ? "known" : "all known"}, which approving covers too:`, width, "         "), `         gw client sheet ${sheet.client} --all`].map(dim) : []),
   ];
+}
+
+const ago = (ms: number): string => {
+  const [n, one] = ms < 3_600_000 ? [ms / 60_000, "minute"] as const : ms < 86_400_000 ? [ms / 3_600_000, "hour"] as const : [ms / 86_400_000, "day"] as const;
+  return count(Math.max(1, Math.floor(n)), one);
+};
+/** How old the reading under the page is, when it isn't the one just made. */
+function ageLines(sheet: ClientSheet, width: number): string[] {
+  const ages = Object.values(sheet.readAt).map((at) => Date.now() - Date.parse(at));
+  const [newest, oldest] = [Math.min(...ages), Math.max(...ages)];
+  if (!ages.length || oldest < 60_000) return [];
+  const says = ago(newest) === ago(oldest) ? `${ago(oldest)} ago` : newest < 60_000 ? `just now, and in part ${ago(oldest)} ago` : `between ${ago(oldest)} and ${ago(newest)} ago`;
+  return wrap(`Read from Clay ${says}. To read it again: gw client refresh ${sheet.client}`, width).map(dim);
 }
 
 /** The page without how to approve it: what every way of showing it shares. `all` leaves nothing out. */
@@ -150,6 +164,7 @@ export function pageLines(sheet: ClientSheet, width = termWidth(), all = false):
   const more = facts.some((x) => !x.ask && standing(x) === "known" && !x.words) || facts.some((x) => x.rest || x.ask);
   return [
     bold(`${sheet.name}: ${n("known")} known, ${count(n("guess"), "guess", "guesses")}, ${count(missing, "gap")}`) + (read ? dim(` (read ${read})`) : ""),
+    ...ageLines(sheet, width),
     ...wrap(
       approved?.current
         ? `Approved by ${approved.by} on ${day(approved.at)}, and nothing changed since. Every play started after that uses it.`
@@ -219,7 +234,7 @@ function readLines(reads: readonly SheetRead[], width: number): string[] {
 
 /** Show the page, reading first what nobody has read yet or what failed the last time. `again`: read everything. */
 export async function showSheet(f: Factory, client: string, { parts, again = false }: { parts?: readonly ClientPart[]; again?: boolean } = {}): Promise<ClientSheet> {
-  await collectSheet(f, client, { parts, onlyMissing: !again });
+  await showReading(`${client}'s Clay`, () => collectSheet(f, client, { parts, onlyMissing: !again }));
   const sheet = buildSheet(f, client, parts);
   recordShown(f, sheet);
   return sheet;
@@ -312,7 +327,7 @@ export async function approve(f: Factory, client: string, a: { expect: string; c
   }
   if (outcome.kind === "approved") return { outcome, lines: approvedLines(f, outcome, width), next: `gw idea ${client} "<the ask, in the client's words>"` };
   if (outcome.kind === "reread") {
-    await collectSheet(f, client, { parts: outcome.parts });
+    await showReading(`${client}'s Clay`, () => collectSheet(f, client, { parts: outcome.parts }));
     const sheet = buildSheet(f, client, a.parts);
     recordShown(f, sheet);
     const { kept, dropped } = stillAnswers(before.sections, sheet, outcome.kept);
