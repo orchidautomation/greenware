@@ -1210,11 +1210,27 @@ The plan doesn't declare what that step does: it is an agent, it calls a functio
 
 ### Gate B says "Not in the plan you approved"
 
-Build added that step, and it sends, writes or can't be judged. The line says what it does and gives Build's reason. If you want it, nothing more is needed. If not: `gw reject <client>/<play> --gate B --to build --comment 'Remove <step>'`. "Not built, though you approved it" is the other way round: the plan has the step and the draft doesn't. A reason such as "you agreed to this" is Build's own claim. What you typed at Gate A stands right under it.
+Build added that step, and it sends, writes or can't be judged. The line says what it does and gives Build's reason. If you want it, nothing more is needed. If not: `gw reject <client>/<play> --gate B --to build --comment 'Remove <step>'`. "Not built, though you approved it" is the other way round: the plan has the step and the draft doesn't. "Changed from the plan you approved" lists the other conditions, waits and lookups that weren't built or were added. A reason such as "you agreed to this" is Build's own claim. What you typed at Gate A stands right under it.
+
+### Gate B says "Not as you approved it", "Not where you approved it" or "can't tell which is which"
+
+The step has the name you approved, and the draft's one has another type, action, app, function or target (`Planned: … Built: …`), or a run can get to it without the check, the wait or the person's yes the plan put before it. When two steps have one name, Greenware can't say which one you approved. If it is what you want, nothing more is needed. If not: `gw reject <client>/<play> --gate B --to build --comment 'Build <step> as planned'`.
+
+### Gate B says "The plan doesn't name what … uses" or "Check where … goes"
+
+The plan has the step and doesn't name the Clay action it was built with, or it names a channel or campaign while the draft holds its id. Greenware can't tell whether it is what you approved, so look at the step in Clay. To have the plan say it next time, name the action and the id in the step's sentence.
+
+### Gate B says "Build recorded a difference that Greenware can't match with the plan and the draft"
+
+Build wrote down that a step was added or left out, and the plan and the draft, as they are now, don't show that. One of them was changed since, or the play's folder is missing `plan.md`. Compare the two in Clay, or have Build record the draft again: `gw reject <client>/<play> --gate B --to build --comment 'Record the draft again'`.
 
 ### A gate says `golive.md` is gone, or that there is none
 
 `golive.md` in the play's folder says what Publish changes after Gate B, and Publish changes nothing without it. A plan that changes nothing may leave it out. If this plan had it, put the file back as it was, or have it written again: `gw reject <client>/<play> --gate A --comment 'write golive.md again'` (at Gate B, `--gate B --to plan`).
+
+### Gate B says "Greenware can't read the steps of the plan you approved (plan.md)"
+
+`plan.md` is missing, or its table of steps can't be read, so nothing in the draft can be called planned or unplanned. Restore the file from git, or send the play back with `gw reject <client>/<play> --gate B --to plan --comment "<your words>"`. "Greenware can't read which steps the draft has" is the same from the other side: send the play back to Build.
 
 ### A gate says `snapshot.json` or `audience-counts.json` is missing or can't be read
 

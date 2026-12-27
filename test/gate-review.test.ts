@@ -278,7 +278,7 @@ test("gate.warnings has every line Gate B marks, and each planned step the draft
   const differences = report!.planGraph!.differences;
   const dropped = differences.flatMap((d) => /has node "(.+?)", which the draft does not build/.exec(d)?.[1] ?? []);
   expect(dropped.length).toBeGreaterThan(0);
-  for (const name of dropped) expect(warnings.filter((w) => w.includes(`"${name}". Build says: `) || w.startsWith(`"${name}": Build says: `)), name).toHaveLength(1);
+  for (const name of dropped) expect(warnings.filter((w) => (w.startsWith(`Not built, though you approved it: "${name}"`) || w.startsWith(`"${name}": `)) && w.includes("Build says: ")), name).toHaveLength(1);
   // The other differences stand in the details, all of them and whole.
   for (const d of differences.filter((x) => !x.includes("does not build"))) expect(summary.map((l) => l.trim())).toContain(`Δ ${d}`);
   expect(warnings).toEqual(gateWarnings(block));

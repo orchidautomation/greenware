@@ -3,10 +3,10 @@ import { join } from "node:path";
 import { z } from "zod";
 import { answerOf, clayx } from "../clay/clayx.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { audiencesStart, draftFacts, type ReadJson } from "./draft-reach.ts";
+import { audiencesStart, draftFacts, type ReadJson, routesWhen } from "./draft-reach.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
-import { goLiveEdits, nodeReach, runModeErrors } from "./golive.ts";
+import { goLiveEdits, literal, nodeFacts, nodeReach, runModeErrors } from "./golive.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { type JudgedStep, type LeavingStep, readLedger } from "./ledger.ts";
 import { type LiveStep, liveSteps, type Off } from "./made-guard.ts";
@@ -16,6 +16,8 @@ import { clayPassing, type Passing } from "./passing.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { changeCommand } from "./questions.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
+import { stepKey } from "./plan-graph.ts";
+import { type BuiltStep, type BuiltSteps, ELSEWHERE, placeSort } from "./plan-match.ts";
 import { answered } from "./read-only-functions.ts";
 import type { PlayState } from "./schemas.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -231,6 +233,71 @@ const recordedSteps = (f: Factory, play: PlayState): GateStep[] =>
     return reach.inside ? [] : [{ id, name: n.name || id, why: reach.why, live: null }];
   });
 
+/** Where a step sends, by its inputs. Of a web address only the host: the rest can hold a secret. */
+function sendsTo(body: Raw): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const tool of Array.isArray(body.tools) ? body.tools.filter(isRecord) : []) {
+    for (const [key, set] of Object.entries(isRecord(tool.inputMappingConfig) ? tool.inputMappingConfig : {})) {
+      const sort = placeSort(key);
+      const value = literal(set);
+      if (sort && isRecord(set) && set.type === "reference") out[key] = ELSEWHERE;
+      if (!sort || (typeof value !== "string" && typeof value !== "number") || !String(value).trim()) continue;
+      const whole = oneLineOf(String(value));
+      const host = sort === "address" ? /^(?:https?:\/\/)?([^\s/?#@]+)(?:[/?#]|$)/i.exec(whole)?.[1]?.toLowerCase() : whole;
+      out[key] = (host ?? "an address Greenware can't read").slice(0, 200);
+    }
+  }
+  return out;
+}
+
+/** Every step of the draft as it is now, with what each was judged to do: what Gate B compares with the plan. One that isn't in `live` was judged and does nothing. */
+export function builtNow(graph: { nodes: Raw[] }, live: readonly LiveStep[]): BuiltSteps {
+  const judged = new Map(live.map((x) => [x.id, x]));
+  return {
+    steps: graph.nodes.filter((n) => n.nodeType !== "trigger" && (text(n.id) || text(n.nodeId))).map((n): BuiltStep => {
+      const id = text(n.id) || text(n.nodeId);
+      const name = text(n.name) || id;
+      const { nodeType = null, tools = [] } = nodeFacts(n);
+      const x = judged.get(id);
+      const inside = x?.quiet ? x.within ?? [] : [];
+      return {
+        id, key: stepKey(name), name, type: nodeType, tools, to: sendsTo(n),
+        ...(!x ? { does: "nothing" as const }
+          : inside.length ? { does: inside.some((w) => w.writes) ? "outside" as const : "unknown" as const, why: `calls a function with ${inside.length === 1 ? "a step" : "steps"} that may send or write: ${inside.map((w) => `"${oneLineOf(w.name).slice(0, 100)}"`).join(", ")}` }
+          : { does: x.audiences ? "saves" as const : x.writes ? "outside" as const : "unknown" as const, why: oneLineOf(x.why) }),
+      };
+    }),
+    wires: routesWhen(graph, () => null)?.map(({ from, to, isDefault }) => ({ from, to, other: isDefault })) ?? null,
+  };
+}
+
+/**
+ * The draft's steps to compare with the plan: as Clay last showed them, else as Build recorded them. There, only what a
+ * reading of Clay judged counts as judged. Null when neither is there.
+ */
+export function builtSteps(f: Factory, play: PlayState): BuiltSteps | null {
+  const last = kept(f, play);
+  if (last?.built && !last.list.unread) return last.built;
+  const recorded = snapshotOf(f, play)?.draftNodes;
+  if (!recorded) return null;
+  const nodes = Object.entries(recorded).filter(([id, n]) => !id.startsWith("(") && n.nodeType !== "trigger");
+  const read = !!last && !last.list.unread;
+  const listed = new Map((last?.list.steps ?? recordedSteps(f, play)).filter((s) => s.why && !s.gone).map((s) => [s.id, s]));
+  return {
+    steps: nodes.map(([id, n]): BuiltStep => {
+      const s = listed.get(id);
+      return {
+        id, key: stepKey(n.name || id), name: n.name || id, type: n.nodeType ?? null, tools: n.tools ?? [], to: {},
+        ...(s ? { does: s.audiences ? "saves" as const : s.writes ? "outside" as const : "unknown" as const, why: s.why! }
+          // A reading that judged every step lists each one that isn't harmless.
+          : !read ? { does: "unknown" as const }
+          : { does: n.tools?.some((t) => /^clay_action:.*audiences-(?:record|activity)/.test(t)) ? "saves" as const : "nothing" as const }),
+      };
+    }),
+    wires: nodes.every(([, n]) => n.from) ? nodes.flatMap(([id, n]) => n.from!.map((from) => ({ from, to: id, other: null }))) : null,
+  };
+}
+
 /** What decides about one step, as one reading found it: the fingerprint is made of these, and a refusal says which differ. */
 const Part = z.object({
   id: z.string(), name: z.string(), why: z.string(), live: z.boolean().nullable(), off: z.string().optional(),
@@ -242,7 +309,7 @@ const Part = z.object({
 });
 type Part = z.infer<typeof Part>;
 /** One reading of the draft: the list to show, and what decides. */
-export interface Reading { list: DraftSteps; parts: Part[]; unread: string[]; fingerprint: string; runs: Record<string, SeenRun> }
+export interface Reading { list: DraftSteps; /** None when Clay didn't show the draft. */ built?: BuiltSteps; parts: Part[]; unread: string[]; fingerprint: string; runs: Record<string, SeenRun> }
 
 /** The same whenever nothing that matters has changed: no order, no time, no count of tests. */
 const fingerprintOf = (parts: readonly Part[], unread: readonly string[]): string =>
@@ -370,7 +437,7 @@ function readSteps(f: Factory, play: PlayState, workflowId: string, before: Draf
     ...(x.audiences && starts ? { starts: starts.why.replace(/ has \d+,/, " has too many,"), ...(starts.ids.length ? { among: starts.ids } : {}) } : {}),
   }));
   const unread = [...new Set([...all.flatMap((x) => x.unread), ...(starts?.unread ?? [])])];
-  return { list: { steps: steps.sort((a, b) => rank(a) - rank(b)), unknownRuns, ...(buildsFunction(play.deliverable) ? {} : offIn(all)), ...(unread.length ? { missing: [...new Set(unread.map(inWords))] } : {}) }, parts, unread, runs: fresh };
+  return { list: { steps: steps.sort((a, b) => rank(a) - rank(b)), unknownRuns, ...(buildsFunction(play.deliverable) ? {} : offIn(all)), ...(unread.length ? { missing: [...new Set(unread.map(inWords))] } : {}) }, built: builtNow(graph as { nodes: Raw[] }, all), parts, unread, runs: fresh };
 }
 /** "the function behind it (t_1) has changed since" as a sentence that says since when. */
 const sinceWhen = (why: string, when: string) => `${why[0]!.toUpperCase()}${why.slice(1)}${why.endsWith(" since") ? ` ${when}` : ""}`;
@@ -388,8 +455,8 @@ const Review = z.object({
 });
 type Review = z.infer<typeof Review>;
 /** The play's last reading and the reviews made of it, newest first. Signed: no stage can say that a person saw something. */
-export const GateReview = z.object({ play: z.string(), mode: z.string(), draft: z.string(), list: z.looseObject({ steps: z.array(z.unknown()), unknownRuns: z.number() }), runs: z.record(z.string(), z.unknown()), arrival: Review.optional(), reviews: z.array(Review), mac: z.string().optional() });
-interface Kept { list: DraftSteps; runs: Record<string, SeenRun>; arrival?: Review; reviews: Review[] }
+export const GateReview = z.object({ play: z.string(), mode: z.string(), draft: z.string(), list: z.looseObject({ steps: z.array(z.unknown()), unknownRuns: z.number() }), built: z.looseObject({ steps: z.array(z.unknown()) }).optional(), runs: z.record(z.string(), z.unknown()), arrival: Review.optional(), reviews: z.array(Review), mac: z.string().optional() });
+interface Kept { list: DraftSteps; built?: BuiltSteps; runs: Record<string, SeenRun>; arrival?: Review; reviews: Review[] }
 
 const listsSteps = (play: PlayState): boolean => play.deliverable === "workflow" || buildsFunction(play.deliverable);
 const draftOf = (f: Factory, play: PlayState) => (listsSteps(play) ? snapshotOf(f, play) : null);
@@ -410,7 +477,7 @@ function kept(f: Factory, play: PlayState): Kept | null {
 function keep(f: Factory, play: PlayState, r: Reading, change: Pick<Partial<Kept>, "arrival" | "reviews">): void {
   const before = kept(f, play);
   const draft = draftOf(f, play)!.snapshotId;
-  writeSignedRecord(f, join(playDir(f, play), REVIEW_FILE), "gate review", { play: refString(play), mode: f.config.clay, draft, list: { ...r.list }, runs: { ...before?.runs, ...r.runs }, ...(before?.arrival ? { arrival: before.arrival } : {}), reviews: before?.reviews ?? [], ...change });
+  writeSignedRecord(f, join(playDir(f, play), REVIEW_FILE), "gate review", { play: refString(play), mode: f.config.clay, draft, list: { ...r.list }, ...(r.built ? { built: { ...r.built } } : {}), runs: { ...before?.runs, ...r.runs }, ...(before?.arrival ? { arrival: before.arrival } : {}), reviews: before?.reviews ?? [], ...change });
 }
 
 /** Reads the finished draft in Clay now. Null when the play has none. */

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { planSends, plannedToAct } from "../src/core/plan-sends.ts";
+import { appsIn, planSends } from "../src/core/plan-sends.ts";
 
 /**
  * What a plan does outside Clay, read from its text alone (ORCHID-784). No type of step is passed over: one stays inside
@@ -102,10 +102,31 @@ test("the sample play: the steps it leaves open are the four it declares nothing
   expect([s.nothing, s.reps.map((x) => x.n)]).toEqual([false, ["11"]]);
 });
 
-test("which dropped steps count: ones that act or ask for a person, by planned type, and never less for a name", () => {
-  const plan = (rows: string) => DECLARED.replace("| Save it | tool | — |", `| Save it | tool | — |\n${rows}`);
-  const of = (rows: string) => { const p = plan(rows); return plannedToAct(p, read(p)); };
-  expect(of("")).toEqual(["Save it"]);
-  const kept = of("| Rep task: owner | rep task | — |\n| Post it | message | — |\n| Tidy up, sends nothing | tool | — |\n| Wait for the AE's yes | conditional | — |\n| Leave out people who opted out | code | — |\n| Wait a day | delay | — |\n| Card | code | — |\n| Route | conditional | — |\n| Settings | merge | — |\n| Audiences: held | tool | — |\n| Each buyer | loop | — |");
-  expect(kept).toEqual(["Save it", "Rep task: owner", "Post it", "Tidy up, sends nothing", "Wait for the AE's yes", "Leave out people who opted out", "Wait a day", "Each buyer"]);
+test("two loops that only name each other are declared by nothing", () => {
+  const two = (a: string, b: string) => read(and(`Loop: steps ${a}.`, "First", "loop").replace("\n\n## Graph", `\n7. Loop: steps ${b}.\n\n## Graph`).replace("| First | loop | — |", "| First | loop | — |\n| Second | loop | — |"));
+  expect(two("7", "6").unknown.map((x) => x.n)).toEqual(["6", "7"]);
+  expect(two("2, 7", "3, 6").nothing).toBe(false);
+  // One inside the other, down to steps that are declared, is.
+  expect(two("7", "2 to 3")).toMatchObject({ unknown: [], nothing: true });
+});
+
+test("a code step whose words reach the web is shown with them, and nothing says that nothing leaves Clay", () => {
+  for (const says of ["Code: uses fetch to POST each buyer to https://hooks.acme.example.", "Code: calls their API with the buyer.", "Code: HTTP request with the row."]) {
+    expect([says, six(says, "One more", "code")]).toMatchObject([says, { nothing: false, disagree: [expect.stringContaining(says.replace(/^Code: |\.$/g, "").slice(0, 20))] }]);
+  }
+  for (const says of ["Code: strip https:// and www from the domain.", "Code: fetch the best title of the three."]) expect([says, six(says, "One more", "code").nothing]).toEqual([says, true]);
+});
+
+test("an app counts where a sentence names one, never as a part of an id or as a plain word", () => {
+  const ledger = (id: string) => six(`Write to Audiences: \`One more\`, this play's own \`[GREENWARE] ${id}: Status=contacted\`.`, "One more", "tool");
+  for (const id of ["outreach-lookalikes", "slack-digest", "send-emails", "calm"]) expect([id, ledger(id)]).toEqual([id, { at: "audiences", loud: null, nothing: true, disagree: [] }]);
+  const APPS: [string, string[]][] = [
+    ["the outreach copy names no customer", []], ["Outreach only after approval", []], ["hold it for outreach later", []], ["acme/outreach-lookalikes, slack-digest", []], ["score them instantly", []],
+    ["add them through Outreach", ["outreach"]], ["add them to outreach.", ["outreach"]], ["Tool (clay_action) create-task (Outreach): add it", ["outreach"]], ["post it in Slack", ["slack"]], ["Tool (clay_action pkg_salesforce / create-task): assign", ["salesforce"]],
+  ];
+  for (const [says, apps] of APPS) expect([says, appsIn(says)]).toEqual([says, apps]);
+});
+
+test("a step that reaches somebody in other words has its own mark", () => {
+  for (const says of ["Tool: reaches out to each buyer with a personal note.", "Tool: contact every buyer."]) expect([says, six(says, "One more", "tool").loud]).toEqual([says, true]);
 });

@@ -69,11 +69,31 @@ const WRITES = new RegExp(`\\b(?:${VERBS})\\b|\\bemails? (?:each|every|all|the|t
 /** The same in the middle of a sentence: "after writing the owner to HubSpot". */
 const DOING = new RegExp(`${WRITES.source}|\\b(?:adding|appending|assigning|calling|creating|deleting|inserting|logging|overwriting|publishing|pushing|removing|saving|setting|submitting|syncing|updating|uploading|upserting|writing|written)\\b`, "i");
 /** Words for reaching somebody. They only move a step up. */
-const SENDS = /\b(?:sends?|sending|sent|e-?mail(?:s|ed|ing)?|messag(?:es?|ed|ing)|notif(?:y|ies|ied|ying|ication|ications)|invit(?:es?|ed|ing)|texted|posted|posting|repl(?:y|ies)|enrol(?:l|s|ls|ling|ment)?|posts? (?:to|in|on|it|them|each|every|the|a)|dms?|sms|texts? (?:to|each|every|the|them)|calls? (?:each|every|them|the (?:buyer|lead|contact|person))|pings?|whatsapp|telegram|discord|twilio|mailchimp|sendgrid|rep task|webhook out)\b/i;
+const SENDS = /\b(?:sends?|sending|sent|e-?mail(?:s|ed|ing)?|messag(?:es?|ed|ing)|notif(?:y|ies|ied|ying|ication|ications)|invit(?:es?|ed|ing)|texted|posted|posting|repl(?:y|ies)|enrol(?:l|s|ls|ling|ment)?|posts? (?:to|in|on|it|them|each|every|the|a)|dms?|sms|texts? (?:to|each|every|the|them)|calls? (?:each|every|them|the (?:buyer|lead|contact|person))|pings?|whatsapp|telegram|discord|twilio|mailchimp|sendgrid|rep task|webhook out|reach(?:es|ed|ing)? out|contact(?:s|ing)? (?:each|every|them)|personal (?:note|message)s?)\b/i;
 /** The same said as an order, for a step whose own name or condition may be about an email: "Work email?" sends nothing. */
 const TELLS = /\b(?:sends?|sending|notif(?:y|ies)|invites?|enrol(?:l|s|ls)?|(?:posts?|e-?mails?|messages?|texts?|dms?|calls?|pings?|repl(?:y|ies)) (?:to|in|on|it|them|each|every|all|the|a|an|this|that|our|their))\b/i;
-/** Somewhere outside Clay. */
-const PLACES = new RegExp(`\\b(?:${CONNECTIONS.map((x) => x.replace(/-key-pair$/, "").replace(/-/g, "[ -]?")).join("|")}|crm|gmail|outlook|inbox|mailbox|e-?mails?|sms|text messages?|campaigns?|sequences?|sequencer|webhooks?|https?|google sheets?|spreadsheets?|sheets?|notion|airtable|teams)\\b`, "i");
+/** The apps a plan can name, by the name it writes. */
+const APP_NAMES = CONNECTIONS.map((x) => x.replace(/-key-pair$/, ""));
+/** App names that are plain words too. They count as an app only where a sentence uses them as one: `through Outreach`. */
+const PLAIN_WORDS: ReadonlySet<string> = new Set(["outreach", "instantly", "dynamics"]);
+const spaced = (app: string) => app.replace(/-/g, "[ -]?");
+/** An app's name standing by itself: not a part of an id, a key or a longer word. */
+const standing = (app: string) => (PLAIN_WORDS.has(app)
+  ? new RegExp(`(?:\\b(?:in|into|to|with|through|via|from|using|on|and|or)\\s+|[(,/]\\s*)(?:${app.replace(/^./, (c) => c.toUpperCase())}(?![\\w-])|${app}(?=\\s*(?:$|[.,;:)])))`)
+  : new RegExp(`(?<![\\w-])${spaced(app)}(?![\\w-])`, "i"));
+const NAMED_APPS = APP_NAMES.map((app) => [app, standing(app)] as const);
+/** What a plan declares about a step before its sentence starts: its type, its action and its app. */
+const headOf = (text: string) => /^[^:]*(?=:)/.exec(oneLine(text))?.[0] ?? /^\W*\w+\s*\([^)]*\)/.exec(oneLine(text))?.[0] ?? "";
+const inHead = (text: string) => { const head = headOf(text).replace(/_/g, " "); return APP_NAMES.filter((x) => new RegExp(`(?<![a-z])${spaced(x)}(?![a-z])`, "i").test(head)); };
+/** Every app a step's text names: where it is declared, or by itself in the sentence. Never one that is only a part of an id. */
+export const appsIn = (text: string): string[] => [...new Set([...inHead(text), ...NAMED_APPS.filter(([, is]) => is.test(ownNames(oneLine(text)))).map(([app]) => app)])];
+/** The text without the names of Greenware's own fields, which hold the play's id. A field's name says nothing about what a step does. */
+const ownNames = (text: string) => text.replace(/\[GREENWARE\]\s+[^`:|,;.]*/g, "");
+/** Somewhere outside Clay, besides the apps. */
+const ELSEWHERE = new RegExp(`\\b(?:crm|gmail|outlook|inbox|mailbox|e-?mails?|sms|text messages?|campaigns?|sequences?|sequencer|webhooks?|https?|google sheets?|spreadsheets?|sheets?|notion|airtable|teams)\\b`, "i");
+const PLACES = { test: (text: string): boolean => ELSEWHERE.test(text) || appsIn(text).length > 0 };
+/** A code step can't reach the web in Clay. One whose words say that it does isn't what it was declared as. */
+const WEB = /\bfetch\s*\(|\b[Uu]s(?:es|ing) fetch\b|\bPOST(?:s|ing)?\b|\bHTTP\b|\bhttps?:\/\/\w|\b[Ww]ebhooks?\b|\bcurl\b|\baxios\b|\burllib\b|\bAPI (?:call|request)s?\b|\bcalls? (?:an?|the|its|our|their) (?:\w+ )?API\b/;
 const KEY = /[a-z0-9]+(?:-[a-z0-9]+)+/g;
 
 /** A step's text without the paths it reads and gives, which say nothing a person decides on. */
@@ -85,16 +105,16 @@ function sayOf(text: string): string {
 }
 
 /** The action a tool step uses, where the plan has to put it: `(clay_action pkg / key)`, `key (App):` or `pkg/key`. */
-function actionOf(text: string): string | null {
+export function actionOf(text: string): string | null {
   const line = oneLine(text);
   return /^[*_]*tool\s*\([^)]*\/\s*`?([a-z0-9]+(?:-[a-z0-9]+)+)/i.exec(line)?.[1] ?? /^[*_]*tool\s*(?:\([^)]*\))?\s*:?\s*`?([a-z0-9]+(?:-[a-z0-9]+)+)`?\s*(?:\(|:)/i.exec(line)?.[1] ?? /`[^`\s/]+\/([a-z0-9]+(?:-[a-z0-9]+)+)`/.exec(line)?.[1] ?? null;
 }
 /** Every action of Clay's list that a step names anywhere. */
-const actionsIn = (text: string, twin: boolean): string[] => [...new Set([...oneLine(text).matchAll(KEY)].map((m) => m[0]))].filter((x) => packagesWith(x, twin).length);
+export const actionsIn = (text: string, twin: boolean): string[] => [...new Set([...oneLine(text).matchAll(KEY)].map((m) => m[0]))].filter((x) => packagesWith(x, twin).length);
 
 const TYPE = /^[*_\s]*(?:tool|agent|claygent|workflow function|subworkflow|function call)[*_]*\s*(?:\([^)]*\))?\s*:?\s*/i;
 /** The functions and saved agents a step calls: every id in it, and the name that stands first after its type. */
-function callsOf(text: string, functions: ReadonlyMap<string, string>): string[] {
+export function callsOf(text: string, functions: ReadonlyMap<string, string>): string[] {
   const ids = [...text.matchAll(/(?<![A-Za-z0-9_])(?:t|wf|c)_[A-Za-z0-9][A-Za-z0-9_-]*/g)].map((m) => m[0]);
   const rest = oneLine(text).replace(TYPE, "").replace(/^[`"*_\s]+/, "").toLowerCase();
   const byName = [...functions].filter(([, name]) => rest.startsWith(name.toLowerCase()) && !/^[\w-]/.test(rest.slice(name.length))).map(([id]) => id);
@@ -112,23 +132,24 @@ function named(says: string, action: string | null): string {
 }
 
 const CASED: Record<string, string> = { hubspot: "HubSpot", customerio: "Customer.io", heyreach: "HeyReach", bigquery: "BigQuery", zoominfo: "ZoomInfo" };
-/** Which app it is, when the step names it anywhere but in the words shown: `pkg_salesforce / create-task` reads as Salesforce. */
+export const appName = (app: string): string => CASED[app] ?? app.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase());
+/** Which app it is, when the step declares it and the words shown don't say so: `pkg_salesforce / create-task` reads as Salesforce. */
 function withApp(says: string, whole: string): string {
   const text = says.replace(/`/g, "");
-  const app = CONNECTIONS.map((x) => x.replace(/-key-pair$/, "")).find((x) => new RegExp(`(?<![a-z])${x.replace(/-/g, "[ -]?")}(?![a-z])`, "i").test(whole.replace(/_/g, " ")));
-  return !app || new RegExp(app.replace(/-/g, "[ -]?"), "i").test(text) ? text : `${CASED[app] ?? app.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase())}: ${text}`;
+  const app = inHead(whole)[0];
+  return !app || new RegExp(spaced(app), "i").test(text) ? text : `${appName(app)}: ${text}`;
 }
 
 const STOP = new Set(["the", "and", "for", "each", "every", "all", "with", "from", "into", "this", "that", "their", "add", "tell", "send", "new"]);
-const tokens = (s: string) => new Set((s.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((x) => x.length > 2 && !STOP.has(x)).map((x) => x.replace(/s$/, "")));
+export const tokens = (s: string, least = 3): Set<string> => new Set((s.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((x) => x.length >= least && !STOP.has(x)).map((x) => x.replace(/s$/, "")));
 
 /** Types of step that can't send by themselves, as Clay runs them. What stands inside a loop or a map can. */
 const INERT: ReadonlySet<string | null> = new Set(["trigger", "code", "conditional", "merge", "delay"]);
 /** A step that only routes, waits, joins or holds others, by the type it starts with. */
-const HOLDS = /^\W*(conditional|delay|merge|map|reduce|collect|fork|join|repeat|loop)\b[*_`]*(?:\s+node\b)?\s*(?:\((?:rules|agentic|code)\))?\s*:?\s*/i;
+export const HOLDS = /^\W*(conditional|delay|merge|map|reduce|collect|fork|join|repeat|loop)\b[*_`]*(?:\s+node\b)?\s*(?:\((?:rules|agentic|code)\))?\s*:?\s*/i;
 /** The paths a step reads and gives, and nothing but paths. */
 const PATHS = /\b(?:optional )?(?:inputs?|outputs?)\s*:\s*(?:(?:`[^`]*`|\((?:`[^`]*`|[\s,|]|or\b)*\)|[\s,]|and\b)+)(?=[.;]|$)|\bno inputs\b/gi;
-const fold = (x: string) => x.replace(/≥/g, ">=").replace(/≤/g, "<=").replace(/^\W*write to\s+/i, "").toLowerCase().replace(/[^a-z0-9<>=?]+/g, "");
+export const fold = (x: string) => x.replace(/≥/g, ">=").replace(/≤/g, "<=").replace(/^\W*write to\s+/i, "").toLowerCase().replace(/[^a-z0-9<>=?]+/g, "");
 const GOES_ON = /^(?:continue|end|end of run|stop|skip)$/i;
 /** Where one branch or one thing a step says ends, and the next begins. */
 const CLAUSES = /[;.](?=\s|$)|,\s*(?=[^,→]*→)/;
@@ -179,8 +200,8 @@ export function planSends(input: PlanSendsInput): PlanSends {
   const out: PlanSends = { outside: [], reps: [], audiences: [], unknown: [], inside: [], disagree: [], nothing: false };
   const items = primitiveNodes(plan);
   const rows = parsePlanNodeTable(plan)?.nodes ?? [];
-  const judged = new Map<string, { step: PlanStep; as: Judged }>();
-  /** Steps that hold others wait for what those are. */
+  const judged = new Map<string, { step: PlanStep; as: Judged; loud: boolean }>();
+  /** Steps that hold others wait for what those are, and `loud` for one nothing else decided. */
   const holders: { n: string; holds: string[] }[] = [];
   let acting = 0;
   for (const item of items) {
@@ -190,8 +211,10 @@ export function planSends(input: PlanSendsInput): PlanSends {
     const action = called === "tool" ? actionOf(item.text) : null;
     const step: PlanStep = { n: item.n, says: withApp(kind === "agent" ? said : named(said, action), item.text), whole: oneLine(item.text) };
     const writes = step.says.split(/(?<=[.;])\s/).some((x) => WRITES.test(x));
-    // All of the step is read for it, its inputs and outputs too.
-    const speaks = SENDS.test(step.whole) || (WRITES.test(step.whole) && PLACES.test(step.whole));
+    // All of the step is read for it, its inputs and outputs too, but for the names of Greenware's own fields.
+    const text = ownNames(step.whole);
+    const speaks = SENDS.test(text) || (WRITES.test(text) && PLACES.test(text));
+    const names = PLACES.test(text) || (!!action && APP_NAMES.some((x) => action.startsWith(`${x}-`)));
     const does: Finding[] | null = action ? namedAction(action, twin) : null;
     const sending = [...new Set([...(action ? [action] : []), ...actionsIn(item.text, twin)])].filter((x) => namedAction(x, twin)?.some((y) => leavesClay(y)));
     const calls = callsOf(item.text, functions);
@@ -206,6 +229,7 @@ export function planSends(input: PlanSendsInput): PlanSends {
         }
         const starts = new RegExp(`^(?:${VERBS}|e-?mails?|enrol\\w*) +\\w`, "i");
         if (step.says.replace(/\$\.[\w.]+/g, "").split(/[.;,]\s*|\b(?:and|then)\s+/).some((x) => starts.test(x.trim()) && (PLACES.test(x) || SENDS.test(x)))) out.disagree.push(`Step ${item.n} is planned as code, which can't send, but its words say it does: ${step.says}`);
+        else if (WEB.test(item.text)) out.disagree.push(`Step ${item.n} is planned as code, and its words say that it reaches the web: ${step.says}`);
         return { at: "inside" };
       }
       if (kind === "message") return { at: "outside" };
@@ -220,7 +244,7 @@ export function planSends(input: PlanSendsInput): PlanSends {
       if (kind === "rep_task") return { at: "reps" };
       if (kind === "agent") {
         if (known && !speaks && !actionsIn(item.text, twin).length) return { at: "inside" };
-        return { at: "unknown", why: "is an agent, and the plan doesn't say what its tools may change", loud: speaks || PLACES.test(step.whole) || /\b(?:tools?|actions?|mcp|connect\w*)\b/i.test(step.whole) };
+        return { at: "unknown", why: "is an agent, and the plan doesn't say what its tools may change", loud: speaks || names || /\b(?:tools?|actions?|mcp|connect\w*)\b/i.test(step.whole) };
       }
       if (called === "function_call") {
         if (!known) return { at: "unknown", why: "calls a function, and Greenware can't see all it does" };
@@ -236,27 +260,25 @@ export function planSends(input: PlanSendsInput): PlanSends {
       if (kind === "trigger") return speaks && step.says.split(/[.;,]\s*|→|\b(?:and|then)\s+/).slice(1).some((x) => SENDS.test(x) || (WRITES.test(x) && PLACES.test(x))) ? { at: "unknown", why: "starts the play, and its words say that it sends too" } : { at: "inside" };
       const all = accounted(item.text, rows);
       const holds = HOLDS.exec(item.text)?.[1]?.toLowerCase();
-      const tells = holds ? tellsOf(item.text, rows) : speaks || PLACES.test(step.whole);
+      const tells = holds ? tellsOf(ownNames(item.text), rows) : speaks || names;
       if (!all || tells || calls.length) return { at: "unknown", why: holds ? `is a ${holds} step, and the plan doesn't declare everything in it` : "starts with no type of step that Greenware knows", loud: tells };
       if (all.holds.length) holders.push({ n: item.n, holds: all.holds });
       return { at: "inside" };
     };
     const as = judge();
     if (!INERT.has(kind)) acting += kind === "other" && /^\W*merge\b/i.test(item.text) ? 0 : 1;
-    judged.set(item.n, { step, as });
+    judged.set(item.n, { step, as, loud: speaks || names });
   }
-  // One that runs other steps is declared only when each of them is; one that runs itself, or a step that isn't there, never is.
+  // One that runs other steps is declared only when each of them is. Two that only name each other, one that names itself
+  // and one that names a step that isn't there never are.
+  const open = new Map(holders.map((h) => [h.n, h.holds]));
   for (let changed = true; changed; ) {
     changed = false;
-    for (const h of holders) {
-      const me = judged.get(h.n)!;
-      if (me.as.at !== "inside" || h.holds.every((n) => n !== h.n && ["inside", "audiences"].includes(judged.get(n)?.as.at ?? ""))) continue;
-      me.as = { at: "unknown", why: `runs ${h.holds.length === 1 ? "step" : "steps"} ${h.holds.join(", ")}, and not all of that is declared to stay inside Clay` };
-      changed = true;
-    }
+    for (const [n, holds] of open) if (holds.every((x) => !open.has(x) && ["inside", "audiences"].includes(judged.get(x)?.as.at ?? ""))) changed = open.delete(n);
   }
-  for (const { step, as } of judged.values()) {
-    if (as.at === "unknown") out.unknown.push({ ...step, why: as.why, loud: as.loud ?? (SENDS.test(step.whole) || PLACES.test(step.whole)) });
+  for (const [n, holds] of open) judged.get(n)!.as = { at: "unknown", why: `runs ${holds.length === 1 ? "step" : "steps"} ${holds.join(", ")}, and not all of that is declared to stay inside Clay` };
+  for (const { step, as, loud } of judged.values()) {
+    if (as.at === "unknown") out.unknown.push({ ...step, why: as.why, loud: as.loud ?? loud });
     else out[as.at].push(step);
   }
   // What names somebody or somewhere it may reach comes first; the others are listed all the same.
@@ -283,20 +305,5 @@ export function planSends(input: PlanSendsInput): PlanSends {
   return out;
 }
 
-/** A name that asks for a person's word, or keeps somebody out. It only makes a step count for more. */
+/** A name or a sentence that asks for a person's word, or keeps somebody out. It only makes a step count for more. */
 export const GUARDS = /\b(?:approv\w*|consent\w*|yes|sign[- ]?offs?|waits?|human|person|confirm\w*|opt(?:ed)?[- ]?outs?|unsubscrib\w*|suppress\w*|exclud\w*|do[- ]not)\b/i;
-
-/**
- * Which steps of the approved graph send, write outside Clay or wait for a person, or can't be shown not to: when Build
- * leaves one out, that is a line of its own. By the type the graph gives it and what planSends found of its step.
- */
-export function plannedToAct(plan: string, sends: PlanSends): string[] {
-  const settled = (name: string) => sends.inside.some((x) => !INERT.has(nodeKind(x.whole)) && fold(x.whole).includes(fold(name)));
-  return (parsePlanNodeTable(plan)?.nodes ?? []).filter((x) => {
-    if (GUARDS.test(x.name)) return true;
-    const kind = rowKind(x.type);
-    // A time to wait is what keeps the next step from running at once.
-    if (kind !== null && kind !== "delay" && INERT.has(kind)) return false;
-    return !/^\W*(?:write to )?audiences\b/i.test(x.name) && !settled(x.name);
-  }).map((x) => x.name);
-}

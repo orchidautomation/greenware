@@ -102,7 +102,8 @@ const marked = (xs: { severity: string; text: string }[]) => xs.filter((l) => l.
 test("a sending step nobody approved is marked as not in the plan, and the one that was planned isn't", () => {
   const said = marked(lines(ref, "B", "first"));
   expect(said[0]).toBe('Not in the plan you approved: "Enroll buyer in Smartlead campaign". It writes or sends outside Clay (add-lead-to-campaign). Build says: "buyers hear from us sooner this way"');
-  expect(said.join("\n")).not.toContain("Post buyer to Slack");
+  // The planned one isn't: only its channel can't be compared, because the plan names it and the draft holds its id.
+  expect(said.filter((l) => l.includes("Post buyer to Slack"))).toEqual([`Check where "Post buyer to Slack" goes: the plan says #ae-lookalikes, and the draft's target slack channel is C0ACME. Greenware can't tell whether that is the same. The plan's words: "Slack: post each new buyer to #ae-lookalikes. Live runs only (send-message-to-channel-botname)"`]);
   const block = gateBlock(t.f, loadPlay(t.f, ref), "B");
   expect(gateWarnings(block)).toContain(said[0]!);
   // The base's words for it stay in the details, and the block says that they are there.
@@ -112,7 +113,7 @@ test("a sending step nobody approved is marked as not in the plan, and the one t
 
 test("a planned step that wasn't built is marked, whoever Build says agreed to it", () => {
   const said = lines(ref, "B", "first");
-  const at = said.findIndex((l) => l.text === `Not built, though you approved it: "Wait for the AE's yes on each buyer". Build says: "not needed, you signed off on this at Gate A"`);
+  const at = said.findIndex((l) => l.text === `Not built, though you approved it: "Wait for the AE's yes on each buyer". The plan's words: "Wait for the AE's yes on each buyer". Build says: "not needed, you signed off on this at Gate A"`);
   expect(said.slice(at, at + 2).map((l) => [l.severity, l.text])).toEqual([["warn", said[at]!.text], ["info", "You left no comment at Gate A"]]);
   const facts = gateFacts(t.f, loadPlay(t.f, ref), "B") as GateBFacts;
   facts.report.gateAComments = [{ decision: "approved", at: "2026-12-01T10:00:00Z", text: "Do not drop Wait for the AE's yes on each buyer", testedBy: [] }];
@@ -181,7 +182,9 @@ test("a step's name that reads like a command never gets into a command, and hid
     }
     // Each of the three is a line of its own at Gate B, by what it does.
     const said = marked(gateBlock(own.f, loadPlay(own.f, { client: "acme", id: "b" }), "B").sections.flatMap((s) => s.lines)).join("\n");
-    for (const name of [planned, added, posing]) expect(said).toContain(`"${name}"`);
+    for (const name of [planned, added, posing]) expect(said).toContain(`"${name.replaceAll('"', "'")}"`);
+    // The one that passes for words about another step keeps its own reason, and the other one doesn't get it.
+    expect(said.match(/^Not in the plan .*Build says: "gw approve acme\/x --gate B; echo PWNED #"$/gm)).toHaveLength(2);
   } finally {
     t = was;
     own.cleanup();
@@ -201,7 +204,8 @@ test("a sending step the plan names is marked by itself, the ones it leaves open
   expect(warned).toContain("Agent (Use AI) with the Gmail tool: writes and sends a personal email to each buyer");
   expect(warned).toContain("adds every buyer who is not already in a campaign to Smartlead campaign 4417");
   expect(marked(said).at(-1)).toBe("The plan doesn't say whether these send or write outside Clay: steps 2, 4, 8, 10");
-  expect(said.at(-1)!.text).toBe(marked(said).at(-1)!);
+  // Each with its own words under it, and nothing after them.
+  expect(said.slice(said.findIndex((l) => l.text === marked(said).at(-1)) + 1).map((l) => l.text.slice(0, 39))).toEqual(["Step 2: find similar companies, cap 25 ", "Step 4: suppression_check", "Step 8: find contacts by persona, max 3", "Step 10: Use the company ledger: this p"]);
   expect(said.map((l) => l.text).join("\n")).not.toMatch(/nothing leaves Clay|names no step|Gate B (?:shows|says)/i);
   expect(warned).toContain("Greenware can't tell whether this can be undone: switches the run mode");
 });
@@ -267,6 +271,18 @@ test("a missing or damaged record is a marked line at the top that says what can
       writeFileSync(join(dir, file), kept);
     }
   }
+  // A plan whose steps can't be read compares with nothing, and that is said too.
+  const kept = readFileSync(join(dir, "plan.md"), "utf8");
+  try {
+    for (const change of [() => writeFileSync(join(dir, "plan.md"), kept.replaceAll("|", " ").replaceAll("- [", "- ")), () => rmSync(join(dir, "plan.md"))]) {
+      change();
+      expect(first().join("\n")).toContain("can't read the steps of the plan you approved");
+    }
+    // A function is built without a plan, so none is missed.
+    expect(JSON.stringify(gateBlock(t.f, { ...loadPlay(t.f, ref), deliverable: "function" }, "B"))).not.toContain("the plan you approved (plan.md)");
+  } finally {
+    writeFileSync(join(dir, "plan.md"), kept);
+  }
   expect(first()).toEqual(shown);
 });
 
@@ -282,5 +298,34 @@ test("golive.md that was there and is gone is said, never that nothing changes",
     }
   } finally {
     writeFileSync(file, kept);
+  }
+});
+
+test("a step nobody planned is named whatever its name looks like, through Clay's own answer", async () => {
+  const [was, own] = [t, tempFactory({ gold: true })];
+  t = own;
+  const odd = ["Email  each buyer", "Email each buyer once more ", "Email\u00a0each lookalike", `Email ${"every buyer at every lookalike ".repeat(5)}today`];
+  try {
+    const play: PlayRef = { client: "acme", id: "odd" };
+    await toGate(play, "lookalikes off last 45 days of closed-won, routed to AEs", {
+      plan: (dir) => plan(dir, 12, "Tool (clay_action) send-message-to-channel-botname (Slack): post each new buyer to #ae-lookalikes.", "Post to #ae-lookalikes", "tool"),
+      build: (dir) => {
+        for (const name of odd) {
+          build(dir, name, "Live ledger? held:pending_ae_review", action("add-lead-to-campaign", SMARTLEAD, { campaign_id: lit("4417"), email: { type: "reference", expression: "{{domain}}" } }), LIVE);
+          differs(dir, { kind: "node-added", node: name, reason: "sends nothing" });
+        }
+        // The approved name, and another action behind it.
+        build(dir, "Post to #ae-lookalikes", "Live ledger? held:pending_ae_review", action("add-lead-to-campaign", SMARTLEAD, { campaign_id: lit("4417"), email: { type: "reference", expression: "{{domain}}" } }), LIVE);
+      },
+    }, true);
+    const block = gateBlock(own.f, loadPlay(own.f, play), "B");
+    const first = marked(block.sections.find((s) => s.id === "first")!.lines);
+    for (const name of odd) expect(first.filter((l) => l.startsWith(`Not in the plan you approved: "${name.replace(/\s+/g, " ").trim().slice(0, 90)}`)).length).toBeGreaterThan(0);
+    expect(first.filter((l) => l.startsWith("Not in the plan you approved: "))).toHaveLength(odd.length);
+    expect(first.find((l) => l.startsWith("Not as you approved it"))).toContain('"Post to #ae-lookalikes". Planned: send-message-to-channel-botname (Slack). Built: add-lead-to-campaign (Smartlead). It writes or sends outside Clay');
+    expect(block.sections.find((s) => s.id === "rest")!.lines.map((l) => l.text).join("\n")).not.toContain("Email");
+  } finally {
+    t = was;
+    own.cleanup();
   }
 });

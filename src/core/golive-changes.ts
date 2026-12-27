@@ -26,6 +26,11 @@ const HOW_MUCH = /\blimits?\b|\bmax(?:imum)?\b|\bcap\b|\bbatch(?:es)?\b|\b(?:pag
 const NAMES_ONE = /\b(?:ids?|code|phone|zip|name|url|key|type|date)$/i;
 /** What a record has to reach to go on. */
 const PASSES = /\bthreshold\b|\bcut ?off\b|\bmin(?:imum)?\b|\bscore\b/i;
+/** What decides which records go on, by the setting's own name. */
+const FILTERS = /\b(?:filters?|criteria|exclu\w*|suppress\w*|block ?list|deny ?list|conditions?)\b/i;
+/** Something that keeps records or people out, and the word that turns it off. */
+const KEEPS_OUT = /\b(?:suppress\w*|exclu\w*|opt(?:ed)? ?outs?|unsubscrib\w*|consent\w*|approv\w*|dedup\w*|filters?|do not (?:contact|call|e ?mail)|block ?list|checks?)\b/i;
+const TURNS_OFF = /\b(?:skip\w*|bypass\w*|ignor\w*|disabl\w*|without|no|off|include (?:suppressed|excluded|unsubscribed))\b/i;
 const HOW_OFTEN = /schedule|period|interval|cron|times? of day|frequency|recurrence/i;
 const WHEN = /start date|end date|timezone/i;
 const WHO = /segment id|audience id/i;
@@ -62,6 +67,18 @@ function moved(path: readonly string[], from: unknown, to: unknown): { caps: boo
   };
 }
 
+const isOn = (v: unknown): boolean | null => (typeof v === "boolean" ? v : typeof v === "string" && /^(?:true|yes|on|false|no|off)$/i.test(v.trim()) ? /^(?:true|yes|on)$/i.test(v.trim()) : null);
+/** How much a value holds: nothing in an empty list, and each value of a full one. */
+const filled = (v: unknown): number => (unset(v) || v === "" ? 0 : Array.isArray(v) ? v.reduce((n: number, x) => n + filled(x), 0) : isRecord(v) ? Object.values(v).reduce((n: number, x) => n + filled(x), 0) : 1);
+
+/** An edit after which less is kept out: a filter with less in it, or a switch that turns a check off. */
+function opensUp(path: readonly string[], from: unknown, to: unknown): boolean {
+  const field = path.join(" ");
+  const now = isOn(to);
+  if (now !== null && isOn(from) !== now && KEEPS_OUT.test(field)) return now === TURNS_OFF.test(field);
+  return FILTERS.test(field) && now === null && filled(to) < filled(from);
+}
+
 export function goLiveChange(e: GoLiveEdit): GoLiveChange {
   const t = e.target;
   const path = e.path.map(words);
@@ -70,7 +87,8 @@ export function goLiveChange(e: GoLiveEdit): GoLiveChange {
   const mode = e.path.some(isRunMode);
   const [from, to] = [numberIn(e.from), numberIn(e.to)];
   const field = path.join(" ");
-  const { caps, looser } = mode ? { caps: false, looser: false } : moved(path, e.from, e.to);
+  const { caps, looser: lower } = mode ? { caps: false, looser: false } : moved(path, e.from, e.to);
+  const looser = lower || (!mode && opensUp(path, e.from, e.to));
   const often = !mode && t.kind === "trigger" && !(WHEN.test(key) && !HOW_OFTEN.test(key)) && (HOW_OFTEN.test(field) || WHO.test(field));
   const says = unset(e.to) && !unset(e.from) ? `removes the ${key} of ${where}, tested at ${plain(e.from)}`
     : unset(e.from) ? `sets the ${key} of ${where} to ${plain(e.to)}, tested with none`

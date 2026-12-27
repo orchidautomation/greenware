@@ -18,7 +18,7 @@ import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBlock, inShort } from "../src/core/gate-block.ts";
-import { gateBLines, gateBReport } from "../src/core/review.ts";
+import { gateBLines, gateBReport, gateReviewLines } from "../src/core/review.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { systemClock } from "../src/core/wait-out.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
@@ -404,7 +404,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
     };
     const TASK = { nodeType: "tool", repTask: { title: "Call the champion" } };
     const ops = (ref: PlayRef) => readFileSync(join(playDir(t.f, ref), "ops.md"), "utf8");
-    const gateLines = (ref: PlayRef) => gateBLines(gateBReport(t.f, loadPlay(t.f, ref)));
+    const gateLines = (ref: PlayRef) => gateReviewLines(t.f, loadPlay(t.f, ref), "B");
     /** The lines Gate B marks, in its order, as they were written. */
     const marked = (ref: PlayRef) => gateLines(ref).filter((l) => l.tone === "warn" || l.tone === "bad").map((l) => l.text.replace(/^ *(?:! )?/, ""));
     /** The same without the steps nobody planned, which come before them. */

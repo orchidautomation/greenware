@@ -116,7 +116,10 @@ async function askAtGate(r: Asker, prompt: string, about: Drawn, details: Drawn,
     const typed = await r.question(prompt, { redraw, text });
     text = undefined;
     const key = word(typed);
-    if (key === "u" && from > 0) [from, to] = [pageUpTo(from), from];
+    if (key === "u" && from > 0) {
+      [from, to] = [pageUpTo(from), from];
+      if (from === 0) to = pageFrom(0); // the first page is a full one, not what was left over
+    }
     else if (asksDetails(typed)) {
       detailed = !detailed;
       lines = all();
