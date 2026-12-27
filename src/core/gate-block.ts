@@ -663,8 +663,8 @@ const letsOut = (r: GateBReport) => (r.draftSteps?.steps ?? []).filter((s) => s.
 /** Those of them that publishing sets going: one that stays off sends nothing until a person turns it on. */
 const goesOn = (r: GateBReport) => letsOut(r).filter((s) => !s.off && (s.live !== false || r.draftSteps?.function));
 
-/** Saves to Clay's own Audiences that start nothing else and that nothing changed: what every play does. */
-const ownSaves = (r: GateBReport) => (r.draftSteps?.steps ?? []).filter((s) => s.audiences && !s.starts && !s.moved && !s.changed && !s.began && !s.ran && !s.gone && s.live !== null);
+/** Saves to Clay's own Audiences that start nothing else, that nothing changed and that no test leaves in doubt: what every play does. */
+const ownSaves = (r: GateBReport) => (r.draftSteps?.steps ?? []).filter((s) => s.audiences && !s.starts && !s.moved && !s.changed && !s.began && !s.ran && !s.gone && !s.unprovenSave && !s.untestedInside && s.live !== null);
 
 /** What publishing starts, by the triggers' settings. Marked when they don't say, unless the line on what starts the play is marked for that. */
 function whenItStarts(x: GateBFacts): BlockLine[] {

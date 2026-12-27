@@ -6,6 +6,7 @@ import { handoffAnswer } from "../src/clay/twin-crm.ts";
 import { directoryAnswer } from "../src/clay/twin-directory.ts";
 import { enterWorld, RECORDS } from "../src/clay/twin-records.ts";
 import { savedRecordsPath, withSaved } from "../src/clay/twin-saved-records.ts";
+import { blockLines, gateBlock } from "../src/core/gate-block.ts";
 import { draftStepLines, openSteps } from "../src/core/gate-steps.ts";
 import { loadPlay } from "../src/core/play.ts";
 import { runNodes, provenNodes, unprovenNodeTest } from "../src/core/verify-evidence.ts";
@@ -235,6 +236,12 @@ const saveIndustry = (value: unknown, more: object = {}) => ({ nodeType: "tool",
 const add = (d: Draft, name: string, spec: object) => d.twin("workflows", "nodes", "create", d.wf, "--input", JSON.stringify({ name, incomingEdges: [{ sourceNode: d.twin("workflows", "graph", "get", d.wf, "--mode", "full").summary.triggers[0].nodeId }], ...spec })).nodeId as string;
 const saves = (d: Draft, value: unknown) => add(d, "Save briefed on", saveIndustry(value));
 
+/** What the part of Gate B a person decides on says of one step's tests: the details below it are read only on request. */
+const decides = (d: Awaited<ReturnType<typeof builtDraft>>, name: string): string[] => {
+  const play = loadPlay(d.t.f, d.play);
+  return blockLines(gateBlock(d.t.f, play, "B", { steps: openSteps(d.t.f, play, "files")!.list }), "decide").map((l) => l.text.trim()).filter((l) => l.startsWith(`"${name}":`));
+};
+
 test("a saving step that completes and saves nothing is no proof at Verify, and Gate B names it", async () => {
   for (const [value, broken] of [[lit("Briefed"), false], [ref("{{briefed_on}}"), true]] as const) {
     const d = await builtDraft("brief-once");
@@ -249,8 +256,9 @@ test("a saving step that completes and saves nothing is no proof at Verify, and 
       const why = '"Save briefed on" completed, but it saved nothing on companies record 101: "industry" was blank, and Clay keeps what a record holds when the new value is blank. Whatever reads that record later finds no trace of this step';
       expect(unproven.get(step)).toBe(broken ? why : undefined);
       expect(unprovenNodeTest(d.t.f, step, [run], () => nodes)).toEqual(broken ? expect.stringContaining("completed, but it saved nothing") : undefined);
-      const named = draftStepLines(openSteps(d.t.f, loadPlay(d.t.f, d.play), "files")!.list).map((l) => l.text).filter((l) => l.includes("Save briefed on"));
+      const named = draftStepLines(openSteps(d.t.f, loadPlay(d.t.f, d.play), "files")!.list).map((l) => l.text.trim()).filter((l) => l.includes("Save briefed on"));
       expect(named).toEqual(broken ? [expect.stringContaining('Tests ran it for 1 test row. It completed there, but it saved nothing on companies record 101')] : []);
+      expect(decides(d, "Save briefed on")).toEqual(named);
     } finally {
       d.t.cleanup();
     }
@@ -280,6 +288,7 @@ test("a save inside a function that proves nothing counts against the step that 
       expect(unproven.get(id) ?? null, name).toEqual(why && expect.stringContaining(why));
       expect(unprovenNodeTest(d.t.f, id, [run], () => nodes) ?? null, name).toEqual(why && expect.stringContaining(why));
       expect(lines.filter((l) => l.includes(name)), name).toEqual(why ? [expect.stringContaining(`It completed there, but ${why}`)] : []);
+      expect(decides(d, name), name).toEqual(why ? [expect.stringContaining(`It completed there, but ${why}`)] : []);
     }
   } finally {
     d.t.cleanup();
@@ -311,7 +320,7 @@ test("a save inside a function that ran in no test stays on Gate B's list by nam
       deep: add(d, "Call deep", asFunction(d.twin, { domain: ref("{{domain}}") }, { domain: "string" }, [{ name: "Call inside", ...branches(mark, rest) }])),
     };
     const row = (record: number) => d.twin("workflows", "test-data", "add", d.wf, "--trigger", d.segment, "--rows", JSON.stringify([{ recordId: record }])).data[0].id as string;
-    const lines = () => draftStepLines(openSteps(d.t.f, loadPlay(d.t.f, d.play), "files")!.list).map((l) => l.text);
+    const lines = () => draftStepLines(openSteps(d.t.f, loadPlay(d.t.f, d.play), "files")!.list).map((l) => l.text.trim());
     const about = (name: string) => lines().filter((l) => l.includes(`"${name}":`));
     const never = 'It completed there, but inside the function: "Mark handled" ran in no test';
 
@@ -321,6 +330,7 @@ test("a save inside a function that ran in no test stays on Gate B's list by nam
     const { proven, unproven } = provenNodes(nodes);
     for (const [name, id] of Object.entries(made)) expect([name, proven.some((n) => n.nodeId === id), unproven.get(id), unprovenNodeTest(d.t.f, id, [run], () => nodes)]).toEqual([name, true, undefined, undefined]);
     for (const name of ["Call branch", "Call two saves", "Create or update"]) expect(about(name)).toEqual([expect.stringContaining(never)]);
+    for (const name of ["Call branch", "Call two saves", "Create or update", "Call deep"]) expect(decides(d, name)).toEqual(about(name));
     expect(about("Call two saves")[0]).not.toContain('"Save the other" ran in no test');
     expect(about("Call deep")).toEqual([expect.stringContaining('It completed there, but inside the function: Call inside: inside the function: "Mark handled" ran in no test')]);
 
@@ -337,7 +347,7 @@ test("where a run doesn't say what ran inside a function, as on real Clay, Gate 
   try {
     add(d, "Call saver", asFunction(d.twin, { domain: ref("{{domain}}") }, { domain: "string" }, [{ name: "Mark handled", ...saveIndustry(lit("Handled")) }]));
     const row = (record: number) => d.twin("workflows", "test-data", "add", d.wf, "--trigger", d.segment, "--rows", JSON.stringify([{ recordId: record }])).data[0].id as string;
-    const about = () => draftStepLines(openSteps(d.t.f, loadPlay(d.t.f, d.play), "files")!.list).map((l) => l.text).filter((l) => l.includes('"Call saver":'));
+    const about = () => draftStepLines(openSteps(d.t.f, loadPlay(d.t.f, d.play), "files")!.list).map((l) => l.text.trim()).filter((l) => l.includes('"Call saver":'));
     const run = d.ran(row(101));
     const [path] = [...new Bun.Glob(`**/runs/*/${run}.json`).scanSync({ cwd: d.t.f.root, dot: true })];
     const file = join(d.t.f.root, path!);
@@ -345,6 +355,7 @@ test("where a run doesn't say what ran inside a function, as on real Clay, Gate 
     expect(record.steps.some((s) => s.savesInside)).toBe(true);
     writeFileSync(file, JSON.stringify({ ...record, steps: record.steps.map(({ savesInside: _, ...s }) => s) }));
     expect(about()).toEqual([expect.stringContaining("Tests ran it for 1 test row. Clay's runs don't show what ran inside what it calls, so Greenware can't tell whether the saves in there were tested")]);
+    expect(decides(d, "Call saver")).toEqual(about());
     // A run that does say settles it.
     d.ran(row(102));
     expect(about()).toEqual([]);
