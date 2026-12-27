@@ -80,6 +80,9 @@ describe("audience filters in a committed file (ORCHID-765)", () => {
   test("an ordinary rule is the same object", () => {
     for (const f of [and(is("industry", "NotEqual", "Consulting"), is("employees", "GreaterThan", 100)), is("last_seen", "NotWithinLast", 90), is("title", "ContainAny", ["VP", "Head", "Director"]), is("domain", "EndsWith", ".example"), is("email", "NotEmpty", null)]) expect(hideFilter(f)).toBe(f);
   });
+  test("a count query of who is left out keeps no text it compares with, whatever it asks", () => {
+    expect(hideQuery('count from people where industry = "Software" and (region in ("EU", "US") or stage != "Lead")', null, true)).toBe('count from people where industry = "[hidden-by-greenware: 1 value]" and (region in ("[hidden-by-greenware: 2 values]") or stage != "[hidden-by-greenware: 1 value]")');
+  });
   test("a count query: the list goes, the rule stays", () => {
     const shown = hideQuery('count from people where industry = "Software" and email not in ("jo@northwind.example", "sam@globex.example") and domain != "initech.example"');
     expect(shown).toBe('count from people where industry = "Software" and email not in ("[hidden-by-greenware: 2 opt-out values]") and domain != "[hidden-by-greenware: 1 opt-out value]"');

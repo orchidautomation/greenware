@@ -11,6 +11,7 @@ import { draftDrift } from "../src/core/freeze.ts";
 import { decideGate, isGateApproved } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents } from "../src/core/play.ts";
+import { publishedApplies, savedNow } from "../src/core/leaves-out.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { standardsIn } from "../src/core/standards.ts";
@@ -85,6 +86,25 @@ describe("a saved audience the plan changes", () => {
     for (const value of [STOP, NEVER]) expect(drift).not.toContain(value);
     inClay("audiences", "update", id, "--filter", JSON.stringify(REVIEWED));
     expect(draftDrift(t.f, ref, "human")).toEqual([]);
+  });
+
+  test("what Publish records of a new audience of opt-outs counts them, and the whole of it is on this machine", async () => {
+    t = await factoryAtGateA();
+    const path = join(playDir(t.f, ref), "prereqs.json");
+    const prereqs = JSON.parse(readFileSync(path, "utf8")) as { audiences: unknown[] };
+    const said = and(leaf("domain", "Equal", STOP));
+    writeFileSync(path, JSON.stringify({ ...prereqs, audiences: [...prereqs.audiences, { entityType: "companies", name: "[GREENWARE] Said no", role: "suppression", description: "who said no", query: `count from companies where domain = "${STOP}"`, filter: said }] }));
+    const plan = join(playDir(t.f, ref), "plan.md");
+    writeFileSync(plan, readFileSync(plan, "utf8").replace(/(\n## Audiences\n[\s\S]*?\|[-| ]+\|\n)/, "$1| suppression | `[GREENWARE] Said no` | audience.suppression.said-no | new | who said no | no candidate fits: nothing saved holds who said no | 1 |\n"));
+    expect(() => approveA()).toThrow("0 records");
+    decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "[GREENWARE] Said no: ok", asIs: true });
+    expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_b");
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+    await advance(t.f, ref, { runner: scripted });
+    const published = readFileSync(join(playDir(t.f, ref), "published.json"), "utf8");
+    expect(published).toContain("[hidden-by-greenware: 1 value");
+    expect(committedWith(STOP)).toEqual([]);
+    expect(JSON.stringify(publishedApplies(playDir(t.f, ref), savedNow(t.f, "acme")))).toContain(STOP);
   });
 
   test("a setup.json an older gw wrote, with the filter in it, is compared as it stands", async () => {

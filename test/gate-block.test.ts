@@ -7,7 +7,7 @@ import { goLiveChange } from "../src/core/golive-changes.ts";
 import { parseGoLive } from "../src/core/golive.ts";
 import { stepKey } from "../src/core/plan-graph.ts";
 import type { BuiltStep, PlannedStep } from "../src/core/plan-match.ts";
-import { gateLines, gateRows, problemRow } from "../src/cli/gate-view.ts";
+import { gateLines, gateRows, problemRow, problemRows } from "../src/cli/gate-view.ts";
 import { KEPT_FREE, pageOf } from "../src/cli/read-to-end.ts";
 
 /**
@@ -646,14 +646,15 @@ test("both gates name the client's other plays that overlap or weren't compared,
   }
 });
 
-test("people who said no and aren't left out stand among the first lines at both gates, right after unplanned steps that send", () => {
-  const notLeftOut = [{ text: "northwind.example asked not to be contacted, and the plan doesn't leave it out", tone: "warn" as const }];
-  const first = (name: string) => heavy(buildGateBlock({ ...saved(name).facts, notLeftOut } as GateFacts));
-  expect(first("small.A")[0]).toBe(notLeftOut[0]!.text);
-  const b = first("sends.B");
-  const at = b.indexOf(notLeftOut[0]!.text);
-  expect(b.slice(0, at).every((l) => l.startsWith("Not in the plan you approved") || l.startsWith("Not as you approved it"))).toBe(true);
-  expect(b[at + 1]).toStartWith("Check where ");
+test("people who are left out no longer stand first at both gates, whom the plan misses with what could go wrong, and each short word has its row", () => {
+  const [lost, missed, read] = [{ text: "10 people you agreed to leave out no longer are", tone: "bad" as const }, { text: "northwind.example asked not to be contacted, and the plan doesn't leave it out", tone: "warn" as const }, { text: "Clay was read for it on 2026-12-20", tone: "dim" as const }];
+  for (const name of ["small.A", "sends.B"]) {
+    const b = buildGateBlock({ ...saved(name).facts, notLeftOut: [missed, lost, read], notLeftOutShort: ["people no longer are", "who isn't settled"], movedShort: ["a decision"] } as GateFacts);
+    expect([heavy(b)[0], inSection(b, "first")[0]]).toEqual([lost.text, lost.text]);
+    expect(inSection(b, "risks").filter((l) => l === missed.text || l === read.text)).toEqual([missed.text, read.text]);
+    for (const x of [lost, missed, read]) expect(every(b).filter((l) => l.text === x.text)).toHaveLength(1);
+    expect(problemRows(b, 80).slice(0, 3)).toEqual(["! people no longer are", "! who isn't settled", expect.stringMatching(/^! a decision/)]);
+  }
 });
 
 test("what moved since the plan stands first of what could go wrong at both gates, whole, and an agent hears it", () => {

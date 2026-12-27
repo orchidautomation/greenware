@@ -102,7 +102,7 @@ export function recipesHere(f: Factory, clientId: string): ReadRecipes {
   return { ...read, recipes: read.recipes.map((r) => {
     const live = r.cutHash ? liveAudience(r, facts) : null;
     if (!live?.filter) return r;
-    if (!sameFilter(hideFilter(live.filter, f.root), r.filter)) return r.status === "superseded" ? r : { ...r, status: "superseded" as const, supersededWhy: `the saved filter of ${r.audienceId} changed since ${r.play} recorded it` };
+    if (![r.role === "suppression", false].some((every) => sameFilter(hideFilter(live.filter, f.root, every), r.filter))) return r.status === "superseded" ? r : { ...r, status: "superseded" as const, supersededWhy: `the saved filter of ${r.audienceId} changed since ${r.play} recorded it` };
     const { cutHash: _, ...recipe } = r;
     return { ...recipe, filter: live.filter as AudienceRecipe["filter"], dsl: r.dsl && holdsMarker(r.dsl) ? null : r.dsl };
   }) };
@@ -115,7 +115,7 @@ export function lostRecipes(f: Factory, clientId: string): { why: string; keys: 
   return lost.length ? { keys: lost, live, why: `${RECIPES_FILE} counts who ${lost.join(" and ")} ${lost.length === 1 ? "leaves" : "leave"} out, and this machine doesn't have the names, so a plan written here could reach someone who opted out` } : null;
 }
 
-const shownCut = (root: string, r: AudienceRecipe) => ({ filter: hideFilter(r.filter, root), dsl: r.dsl && hideQuery(r.dsl, root) });
+const shownCut = (root: string, r: AudienceRecipe) => ({ filter: hideFilter(r.filter, root, r.role === "suppression"), dsl: r.dsl && hideQuery(r.dsl, root, r.role === "suppression") });
 
 /** The recipe as the committed file keeps it: opt-outs and contacts counted, the cut itself in `.greenware/`. */
 function keptRecipe(root: string, r: AudienceRecipe): AudienceRecipe {

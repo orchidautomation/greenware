@@ -11,17 +11,24 @@
  */
 import { existsSync, lstatSync, readFileSync, renameSync, statSync, utimesSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { z } from "zod";
 import { filterLines, normalizeDates } from "./audience-filter.ts";
+import { debtError, owedExclusions, refusedErrors } from "./audience-exclusions.ts";
+import { entryOf, filterKey, usableEntries } from "./audience-roles.ts";
+import { isSaved, savedIn } from "./large-filter.ts";
 import { writeAtomic } from "./fsutil.ts";
+import { oneLine } from "./reasons.ts";
 import { canonical } from "./integrity.ts";
 import { hideFilter } from "./kept-filter.ts";
-import { holdsMarker } from "./private-data.ts";
+import { hidePeople, holdsMarker } from "./private-data.ts";
 import {
   AUDIENCE_VERDICTS,
   type AudienceCandidate,
+  type AudienceMap,
   type AudienceResolution,
   AudienceResolutionSchema,
   type AudienceRole,
+  LeftIn,
   type WorkspaceAudience,
   type WorkspaceFacts,
 } from "./schemas.ts";
@@ -38,20 +45,25 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 /**
  * One predicate of a filter: a comparison key (canonical, order- and relative-date-spelling-free) and a label for people.
  * The key is made from the values as Clay has them. The label is written to audiences.json and research.md, which are
- * committed, so it counts opt-outs and contacts instead of listing them.
+ * committed, so it says which field is compared and how, and never with what.
  */
 export interface Predicate {
   key: string;
   label: string;
 }
 
-/** How a label is written: as now, or as before ORCHID-765, when it listed every value. An older play's files hold those. */
+/** How a label is written: without its values, or as before ORCHID-765, when it listed them. An older play's files hold those. */
 type Labels = "now" | "before";
+/** Whether a role of a play says who it leaves out: `suppression`, or one for a group of the audience map (`suppression_customers`). */
+export const leavesOut = (role: unknown): boolean => /^suppression(?:_|$)/i.test(String(role ?? ""));
 
 function predicateLabel(node: unknown): string {
   if (isRecord(node) && typeof node.key === "string" && node.dataPath === undefined && node.type !== "GroupOp") return summarizeAudienceFilter(node);
   return filterLines(node).map((l) => l.trim()).join(" › ");
 }
+/** The most of one predicate that a play's files say: some saved audiences list thousands of records in one. */
+const LABEL = 2_000;
+const cutLabel = (label: string) => (label.length > LABEL ? `${label.slice(0, 200)}… (${label.length.toLocaleString("en-US")} characters in all)` : label);
 
 /**
  * The predicates a filter ANDs together: the items of its top-level And group (nested And groups flattened), or the
@@ -65,7 +77,7 @@ export function filterPredicates(filter: unknown, labels: Labels = "now"): Predi
       return;
     }
     const key = canonical(normalizeFilterForComparison(normalizeDates(node)) ?? null);
-    if (!out.has(key)) out.set(key, { key, label: predicateLabel(labels === "now" ? hideFilter(node) : node) });
+    if (!out.has(key)) out.set(key, { key, label: isSaved(node) ? `the filter of ${node.audience}` : labels === "before" ? predicateLabel(node) : cutLabel(predicateLabel(hideFilter(node, null, true))) });
   };
   visit(filter);
   return [...out.values()].sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
@@ -73,6 +85,8 @@ export function filterPredicates(filter: unknown, labels: Labels = "now"): Predi
 
 /** The target's predicates the candidate lacks (`missing`) and the candidate's the target lacks (`extra`). */
 export function predicateDiff(target: unknown, candidate: unknown, labels: Labels = "now"): { missing: string[]; extra: string[]; shared: number } {
+  // A large filter is named by the audience that has it, and is that one or another.
+  if (isSaved(target)) return filterKey(target) === filterKey(candidate) ? { missing: [], extra: [], shared: 1 } : { missing: [`the filter of ${target.audience}`], extra: [], shared: 0 };
   const t = filterPredicates(target, labels);
   const c = filterPredicates(candidate, labels);
   const tk = new Set(t.map((p) => p.key));
@@ -128,7 +142,8 @@ export function inventoryCandidate(
   return {
     candidate: {
       id,
-      name: a.name,
+      // git takes this file.
+      name: hidePeople(a.name),
       verdict,
       missing,
       extra,
@@ -169,6 +184,38 @@ export function rankCandidates(list: readonly Unranked[]): AudienceCandidate[] {
 }
 
 /**
+ * Why the client's audience map keeps this audience from a role, or null. Tests, controls and drafts are never a source; to
+ * leave a control group or a hand-picked list out is what those are for. An empty filter holds everyone, so it is neither.
+ */
+function setAsideError(map: AudienceMap | null, role: string, id: string): string | null {
+  const a = map?.setAside.find((x) => x.id === id);
+  return a && (!isSuppression(role) || a.kind === "empty") ? `${role} candidate ${id} ("${a.name}") is set aside in the client's audience map: ${a.why.split(" (")[0]}. Choose another, or "new"` : null;
+}
+
+/** The suppression roles, however many the play needs: "suppression", "suppression_never_contact". */
+export const isSuppression = (role: string): boolean => role.startsWith("suppression");
+
+/**
+ * Every exclusion of the client's map that a person confirmed needs a suppression role that holds everyone on it, or the
+ * reason this play may reach them. Judged by the filters: what a role is called, or a "whyNotMap", covers nobody.
+ */
+function exclusionErrors(facts: WorkspaceFacts, map: AudienceMap | null, roles: readonly AudienceRole[], leftIn: readonly LeftIn[]): string[] {
+  const filters = roles.filter((r) => isSuppression(r.role) && r.chosen !== undefined).map((r) => ({ entityType: r.entityType, filter: r.chosen === "new" ? (savedIn(r.target).length ? undefined : r.target) : findAudience(facts, r.chosen!)?.audience.filter }));
+  const applied = { filters, lists: [], source: roles.find((r) => r.role === "source")?.mapEntry, leftIn };
+  return [...refusedErrors(map, applied, "audiences.json"), ...owedExclusions(map, applied).map((d) => debtError(d, "research"))];
+}
+
+/** What a role owes the client's audience map: the entry its choice came from, or the reason none fits (ORCHID-746). */
+function mapDebt(map: AudienceMap | null, r: { role: string; entityType: string; target?: unknown; chosen?: string; whyNotMap?: string }): { mapEntry?: string; owes?: string } {
+  const entry = entryOf(map, r.entityType, r.target, r.chosen ?? "");
+  if (entry) return { mapEntry: entry.key };
+  const entries = usableEntries(map, r.entityType);
+  // Leaving out more than the map says is always fine; what it does say is checked by itself (exclusionErrors).
+  if (!entries.length || r.whyNotMap || isSuppression(r.role)) return {};
+  return { owes: `chose none of the client's audience map entries for ${r.entityType} (audience-map.md: ${entries.map((e) => e.key).join(", ")}): use the one that fits, or say in whyNotMap why none does` };
+}
+
+/**
  * Every candidate the inventory offers a role: each saved audience of the role's entity type that is a reuse or a
  * remix of the target, plus the new row, ranked. Reads only the given client's facts, so no other client's audience
  * can appear.
@@ -177,9 +224,11 @@ export function resolveRole(
   facts: WorkspaceFacts,
   standards: readonly Standard[],
   role: { role: string; entityType: string; target: unknown; expected: number | null },
+  map: AudienceMap | null = null,
 ): AudienceCandidate[] {
   const out: Unranked[] = [];
   for (const a of facts.audiences[role.entityType] ?? []) {
+    if (setAsideError(map, role.role, a.id)) continue;
     const r = inventoryCandidate(facts, standards, role, a.id);
     if ("candidate" in r) out.push(r.candidate);
   }
@@ -226,12 +275,15 @@ function roleLines(r: AudienceRole, labels: Labels): string[] {
     lines.push(candidateLine(c, c === chosen) + why);
   }
   if (r.reason && chosen?.rank !== 1) lines.push(`- why not rank 1: ${r.reason}`);
+  if (r.mapEntry) lines.push(`- from the client's audience map: ${r.mapEntry}`);
+  else if (r.whyNotMap) lines.push(`- not from the client's audience map: ${r.whyNotMap}`);
   return lines;
 }
 
 /** The whole research.md audience-resolution block. */
-export function renderAudienceResolution(res: AudienceResolution, labels: Labels = "now"): string {
-  return res.roles.map((r) => renderRole(r, labels).join("\n")).join("\n\n");
+export function renderAudienceResolution(res: AudienceResolution, labels?: Labels): string {
+  const reasons = (res.leftIn ?? []).map((x) => `- not left out: ${x.entry}: ${oneLine(x.why)}`);
+  return [...res.roles.map((r) => renderRole(r, labels).join("\n")), ...(reasons.length ? [reasons.join("\n")] : [])].join("\n\n");
 }
 
 /** The block as research.md has it: an older play's lists what this version counts. */
@@ -252,7 +304,7 @@ const rootOf = (dir: string) => dirname(dirname(dirname(resolve(dir))));
 function shownRoles(dir: string, roles: AudienceRole[]): AudienceRole[] {
   const raw: Record<string, unknown> = {};
   const shown = roles.map((r) => {
-    const target = r.target === undefined ? undefined : hideFilter(r.target, rootOf(dir));
+    const target = r.target === undefined ? undefined : hideFilter(r.target, rootOf(dir), leavesOut(r.role));
     if (target === r.target) return r;
     raw[r.role] = r.target;
     return { ...r, target };
@@ -271,7 +323,7 @@ function rawRoles<T extends { role?: unknown; target?: unknown }>(dir: string, r
   } catch {
     return roles;
   }
-  return roles.map((r) => (isHidden(r.target) && canonical(hideFilter(raw[String(r.role)] ?? null, rootOf(dir))) === canonical(r.target) ? { ...r, target: raw[String(r.role)] } : r));
+  return roles.map((r) => (isHidden(r.target) && [leavesOut(r.role), false].some((every) => canonical(hideFilter(raw[String(r.role)] ?? null, rootOf(dir), every)) === canonical(r.target)) ? { ...r, target: raw[String(r.role)] } : r));
 }
 
 /**
@@ -305,7 +357,7 @@ export function hasAudienceInventory(facts: WorkspaceFacts | null): facts is Wor
 const FIELDS: Array<keyof AudienceCandidate> = ["name", "verdict", "rank", "missing", "extra", "count", "expected", "delta", "standards", "usedBy", "pinnedBy"];
 
 /** Check one role against the inventory. Errors name the role, the candidate and the field. */
-export function checkRole(facts: WorkspaceFacts, standards: readonly Standard[], r: AudienceRole): string[] {
+export function checkRole(facts: WorkspaceFacts, standards: readonly Standard[], r: AudienceRole, map: AudienceMap | null = null): string[] {
   const errors: string[] = [];
   const where = `${AUDIENCES_FILE}: ${r.role}`;
   if (r.notApplicable !== undefined) return errors;
@@ -318,7 +370,8 @@ export function checkRole(facts: WorkspaceFacts, standards: readonly Standard[],
   if (new Set(ids).size !== ids.length) errors.push(`${where} lists a candidate more than once`);
   let refused = false;
   for (const id of new Set(ids)) {
-    const got = inventoryCandidate(facts, standards, role, id);
+    const aside = setAsideError(map, r.role, id);
+    const got = aside ? { error: aside } : inventoryCandidate(facts, standards, role, id);
     if ("error" in got) {
       errors.push(`${AUDIENCES_FILE}: ${got.error}`);
       refused = true;
@@ -326,7 +379,7 @@ export function checkRole(facts: WorkspaceFacts, standards: readonly Standard[],
   }
   if (news.length === 1) computed.push(newCandidate(role));
   // A saved audience that already is the cut can't be left out: hiding a reuse costs a Gate A cycle.
-  for (const c of resolveRole(facts, standards, role)) {
+  for (const c of resolveRole(facts, standards, role, map)) {
     if (c.verdict === "reuse" && !ids.includes(c.id!)) errors.push(`${where}: ${c.id} ("${c.name}") is a saved audience whose filter is exactly the target cut (reuse); list it as a candidate`);
   }
   if (refused || errors.length) return errors;
@@ -345,6 +398,9 @@ export function checkRole(facts: WorkspaceFacts, standards: readonly Standard[],
   const chosen = r.chosen === "new" ? ranked.find((c) => c.verdict === "new") : ranked.find((c) => c.id === r.chosen);
   if (!chosen) errors.push(`${where}: chosen "${r.chosen}" isn't one of its candidates (an id listed, or "new")`);
   else if (chosen.rank !== 1 && !r.reason) errors.push(`${where}: chosen ${r.chosen} is rank ${chosen.rank}; say why not rank 1 in reason`);
+  const { mapEntry, owes } = mapDebt(map, r);
+  if (owes) errors.push(`${where} ${owes}`);
+  if (r.mapEntry !== mapEntry) errors.push(`${where} says its choice came from ${r.mapEntry ? `the audience map's ${r.mapEntry}` : "outside the audience map"}, but it ${mapEntry ? `is the map's ${mapEntry}` : "is none of the map's entries"}`);
   return errors;
 }
 
@@ -352,7 +408,7 @@ export function checkRole(facts: WorkspaceFacts, standards: readonly Standard[],
  * Research's audience-resolution check. Only when the client has an audience inventory: `audiences.json` must parse,
  * resolve a `source` role, agree with the inventory, and research.md must carry the rendered rows.
  */
-export function validateAudienceResolution(dir: string, facts: WorkspaceFacts | null, standards: readonly Standard[]): string[] {
+export function validateAudienceResolution(dir: string, facts: WorkspaceFacts | null, standards: readonly Standard[], map: AudienceMap | null = null): string[] {
   if (!hasAudienceInventory(facts)) return [];
   const path = join(dir, AUDIENCES_FILE);
   if (!existsSync(path)) {
@@ -362,7 +418,7 @@ export function validateAudienceResolution(dir: string, facts: WorkspaceFacts | 
   try {
     const parsed = AudienceResolutionSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
     if (!parsed.success) return parsed.error.issues.map((i) => `${AUDIENCES_FILE}: ${i.path.join(".") || "root"}: ${i.message}`);
-    res = { roles: rawRoles(dir, parsed.data.roles) };
+    res = { ...parsed.data, roles: rawRoles(dir, parsed.data.roles) };
   } catch {
     return [`${AUDIENCES_FILE} isn't valid JSON`];
   }
@@ -370,7 +426,8 @@ export function validateAudienceResolution(dir: string, facts: WorkspaceFacts | 
   const roles = res.roles.map((r) => r.role);
   if (new Set(roles).size !== roles.length) errors.push(`${AUDIENCES_FILE}: each role has one resolution block`);
   if (!roles.includes("source")) errors.push(NO_SOURCE);
-  for (const r of res.roles) errors.push(...checkRole(facts, standards, r));
+  for (const r of res.roles) errors.push(...checkRole(facts, standards, r, map));
+  errors.push(...exclusionErrors(facts, map, res.roles, res.leftIn ?? []));
   if (errors.length) return errors;
   const research = join(dir, "research.md");
   const text = existsSync(research) ? readFileSync(research, "utf8") : "";
@@ -415,6 +472,7 @@ const FILTER_NODES = ["GroupOp", "BinOp", "ColOp", "AggOp"];
 
 /** Where a target stops being a filter: the path of the first part of it that isn't a node Clay knows, or null. */
 function brokenNode(node: unknown, path: string): string | null {
+  if (isSaved(node)) return typeof node.audience === "string" ? null : path;
   if (!isRecord(node) || typeof node.type !== "string" || !FILTER_NODES.includes(node.type)) return path;
   if (node.type === "GroupOp" && !Array.isArray(node.items)) return `${path}.items`;
   const parts: Array<[string, unknown]> = Array.isArray(node.items) ? node.items.map((item, i) => [`${path}.items[${i}]`, item]) : [];
@@ -430,7 +488,7 @@ function brokenNode(node: unknown, path: string): string | null {
 const AUDIENCE_ENTITY_TYPES = ["companies", "people"];
 
 /** One role's judgment as the agent wrote it, completed from the inventory. Every problem names the role and the fix. */
-function completeRole(facts: WorkspaceFacts, standards: readonly Standard[], raw: unknown, i: number, errors: string[]): AudienceRole | null {
+function completeRole(facts: WorkspaceFacts, standards: readonly Standard[], raw: unknown, i: number, errors: string[], map: AudienceMap | null): AudienceRole | null {
   const name = isRecord(raw) ? textOf(raw.role) : undefined;
   const where = `${AUDIENCES_FILE}: ${name ?? `roles[${i}]`}`;
   const problems: string[] = [];
@@ -472,12 +530,17 @@ function completeRole(facts: WorkspaceFacts, standards: readonly Standard[], raw
   if (!chosen) refuse('needs chosen: a saved audience\'s id from workspace.json, or "new"');
   for (const id of new Set([...listed, ...(chosen && chosen !== "new" ? [chosen] : [])])) {
     if (!entityType) break;
+    const aside = setAsideError(map, role.role, id);
+    if (aside) {
+      if (id === chosen) problems.push(`${AUDIENCES_FILE}: ${aside}`);
+      continue;
+    }
     const got = inventoryCandidate(facts, standards, role, id);
     // An audience that shares nothing with the target is no candidate: harmless when only listed, wrong when chosen.
     if ("error" in got && !(got.unrelated && (id !== chosen || !targetOk))) problems.push(`${AUDIENCES_FILE}: ${got.error}`);
   }
   if (problems.length) return finish({ ...role, candidates: [] });
-  const ranked = resolveRole(facts, standards, role);
+  const ranked = resolveRole(facts, standards, role, map);
   const pick = ranked.find((c) => (chosen === "new" ? c.verdict === "new" : c.id === chosen));
   if (!pick) refuse(`has chosen "${chosen}", which isn't one of its candidates (${ranked.map((c) => c.id ?? '"new"').join(", ")})`);
   else if (pick.rank !== 1 && !reason) {
@@ -490,7 +553,10 @@ function completeRole(facts: WorkspaceFacts, standards: readonly Standard[], raw
     const differs = [pick.missing.length && `missing: ${pick.missing.join("; ")}`, pick.extra.length && `extra: ${pick.extra.join("; ")}`].filter(Boolean).join(" · ");
     refuse(`calls ${pick.id ? `${pick.id} ("${pick.name}")` : '"new"'} "${claimed}", but ${pick.id ? "its saved filter makes it" : "building the cut is"} "${pick.verdict}"${differs ? ` (${differs})` : ""}. Choose it knowing that and leave verdict out, or choose another`);
   }
-  return finish({ ...role, candidates: ranked, chosen, ...(reason ? { reason } : {}) });
+  const whyNotMap = textOf(raw.whyNotMap);
+  const { mapEntry, owes } = mapDebt(map, { ...role, chosen, whyNotMap });
+  if (owes) refuse(owes);
+  return finish({ ...role, candidates: ranked, chosen, ...(reason ? { reason } : {}), ...(mapEntry ? { mapEntry } : whyNotMap ? { whyNotMap } : {}) });
 }
 
 const splitLines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
@@ -616,7 +682,7 @@ export function takeBackAudienceResolution(dir: string, facts: WorkspaceFacts | 
   let kept: AudienceResolution;
   try {
     kept = AudienceResolutionSchema.parse(JSON.parse(readFileSync(path, "utf8")));
-    kept = { roles: rawRoles(dir, kept.roles) };
+    kept = { ...kept, roles: rawRoles(dir, kept.roles) };
   } catch {
     return; // never completed: all of it is the agent's
   }
@@ -626,7 +692,7 @@ export function takeBackAudienceResolution(dir: string, facts: WorkspaceFacts | 
     const own = removeResolutionBlock(text, blockIn(text, kept));
     if (own !== text) rewriteKeepingDate(file, own);
   }
-  rewriteKeepingDate(path, `${JSON.stringify({ roles: kept.roles.map(({ candidates: _, ...judgment }) => judgment) }, null, 2)}\n`);
+  rewriteKeepingDate(path, `${JSON.stringify({ roles: kept.roles.map(({ candidates: _, mapEntry: _entry, ...judgment }) => judgment), ...(kept.leftIn ? { leftIn: kept.leftIn } : {}) }, null, 2)}\n`);
 }
 
 /**
@@ -637,7 +703,7 @@ export function takeBackAudienceResolution(dir: string, facts: WorkspaceFacts | 
  * Returns what only the agent can put right, and then writes nothing. A missing file, invalid JSON and a research.md
  * with no place for the rows are left as they are for the validator, which stays strict and judges the completed file.
  */
-export function completeAudienceResolution(dir: string, facts: WorkspaceFacts | null, standards: readonly Standard[]): string[] {
+export function completeAudienceResolution(dir: string, facts: WorkspaceFacts | null, standards: readonly Standard[], map: AudienceMap | null = null): string[] {
   if (!hasAudienceInventory(facts)) return [];
   const found = regularFile(dir, AUDIENCES_FILE);
   if (found === "missing") return [];
@@ -661,12 +727,16 @@ export function completeAudienceResolution(dir: string, facts: WorkspaceFacts | 
   const twice = [...new Set(names.filter((n, i) => n !== undefined && names.indexOf(n) !== i))];
   for (const name of twice) errors.push(`${AUDIENCES_FILE} has more than one block for the ${name} role: each role has one`);
   if (!names.includes("source")) errors.push(NO_SOURCE);
-  const roles = list.map((r, i) => completeRole(facts, standards, r, i, errors)).filter((r) => r !== null);
+  const roles = list.map((r, i) => completeRole(facts, standards, r, i, errors, map)).filter((r) => r !== null);
+  const leftIn = isRecord(raw) && given(raw.leftIn) ? z.array(LeftIn).safeParse(raw.leftIn) : null;
+  if (leftIn && !leftIn.success) errors.push(`${AUDIENCES_FILE}: leftIn is a list of {"entry": "<audience map entry>", "why": "<one sentence>"}`);
+  const reasons = leftIn?.success && leftIn.data.length ? { leftIn: leftIn.data } : {};
+  errors.push(...exclusionErrors(facts, map, roles, reasons.leftIn ?? []));
   if (errors.length) return errors;
-  const parsed = AudienceResolutionSchema.safeParse({ roles });
+  const parsed = AudienceResolutionSchema.safeParse({ roles, ...reasons });
   if (!parsed.success) return parsed.error.issues.map((i) => `${AUDIENCES_FILE}: ${i.path.join(".") || "root"}: ${i.message}`);
 
-  const after = `${JSON.stringify({ roles: shownRoles(dir, parsed.data.roles) }, null, 2)}\n`;
+  const after = `${JSON.stringify({ ...parsed.data, roles: shownRoles(dir, parsed.data.roles) }, null, 2)}\n`;
   if (after !== before) rewriteKeepingDate(path, after);
   if (research === "regular") {
     const file = join(dir, "research.md");
