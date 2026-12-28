@@ -63,6 +63,7 @@ import { ADVISED } from "./advice.ts";
 import { type FirstRun, firstRuns, publishStarts, runFor } from "./first-run.ts";
 import { type BuiltStart, builtPace, HOURS, matchStarts, often, onSchedule, plannedPace, type PlannedStart, plannedStarts, type StartMatch, type StartPair } from "./trigger-match.ts";
 import { audienceTable, section as planSection } from "./validate.ts";
+import { conversionLines } from "./workbook.ts";
 
 /**
  * What a person decides on at a gate (ORCHID-784): one block, in one order, that `gw show`, the popup, the board, the
@@ -99,7 +100,7 @@ export interface BlockLine {
 }
 
 export type SectionId =
-  | "first" | "does" | "acts" | "who" | "cost" | "risks" | "answer" | "verdict" | "rest" | "more"
+  | "first" | "does" | "workbook" | "acts" | "who" | "cost" | "risks" | "answer" | "verdict" | "rest" | "more"
   | "creates" | "signals" | "steps" | "answers" | "done" | "declarations" | "assumptions" | "counts" | "rulings" | "checks" | "live" | "graph" | "said" | "golive" | "words" | "record" | "others" | "idea" | "fields" | "expected";
 
 export interface GateSection {
@@ -243,6 +244,8 @@ export interface GateAFacts {
   cost: { perRun: number; perMonth: number; volume: number | null; cap: number | null; signals: string[] } | { perRun: null; volume: number | null; cap: number | null; signals: string[] };
   privateFields: string[];
   goLive: GoLiveChanges;
+  /** What the plan does with the columns of the workbook it rebuilds (workbook.ts): each it drops or leaves to a person by name. */
+  workbook?: ReviewLine[];
   /** Parts of the spec and the plan, as written. */
   words: { title: string; lines: string[] }[];
   guesses: Guess[];
@@ -531,6 +534,7 @@ function blockA(x: GateAFacts): GateBlock {
         ...taken(g.creates.problem),
       ]),
       ...section("does", "DOES", doesAtA(x)),
+      ...section("workbook", "THE WORKBOOK IT REBUILDS", taken(x.workbook ?? [])),
       ...section("acts", acts?.title ?? "WHEN YOU APPROVE", [...(x.runs ? [line(x.runs)] : []), ...(x.keeps ?? []).map((l) => line(l, "warn")), ...(acts?.lines ?? []), ...changesAtA(x.goLive, x.sends), ...(acts?.open ?? [])]),
       ...section("who", "WHO", [
         ...(g.profile ? [line(g.profile.text, g.profile.warn ? "warn" : "info")] : []),
@@ -1759,6 +1763,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     assumed: assumedAnswers(loadQuestions(f, play)).map((x) => ({ id: x.id, question: x.question, answer: x.answer ?? "none", by: { agent: "the agent's answer", default: "the default" }[assumedBy(x, took)] ?? assumedBy(x, took), ...(took.has(x.id) ? { accepted: true as const } : {}) })),
     changeAssumed: changeAssumed(f, play), list, decisions,
     rulings: decisions.some((d) => d.options?.length) ? null : pending.needsRuling, ownNumbers: ownNumbers(decisions)?.why ?? null, owed,
+    workbook: conversionLines(dir),
     groups: {
       lead: nothingHandedOff(f, play).map(({ text }) => ({ text, tone: "bad" as const })), replanned: replannedLines(play), risks: play.deliverable === "workflow" || existsSync(join(dir, "plan.md")) ? planRisks(dir) : [], reps: repsGateLines(f, play, "problem" in list ? undefined : list.reps).map((text) => ({ text, tone: "warn" as const })), ownersFrom: ownersFromLine(f, play),
       queries: [...queries.answered, ...queries.rest], holdouts: noHoldouts ? holdoutsDecisionLine(noHoldouts) : null, meanings: fieldMeaningLines(f, play), profile: profileLine(f, play), answers: answerLines(f, play), creates: gateACreates(f, play),

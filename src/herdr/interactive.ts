@@ -788,7 +788,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       lines.push(...gateLines(block).slice(1).map(painted));
       // A segment, a search, a function or a routine is approved as its files say it, so they are read too.
       if (play.deliverable !== "workflow") {
-        for (const file of gateArtifacts(play.deliverable, gate)) {
+        for (const file of gateArtifacts(play.deliverable, gate, !!play.workbook)) {
           show(file, bold, 0);
           show(read(file), undefined, 0);
         }

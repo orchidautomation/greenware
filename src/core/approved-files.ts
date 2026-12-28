@@ -26,7 +26,7 @@ const text = (path: string): string | null => {
     return null;
   }
 };
-const approvedNames = (play: PlayState): string[] => gateArtifacts(play.deliverable, "A").map((x) => x.replace(/\?$/, ""));
+const approvedNames = (play: PlayState): string[] => gateArtifacts(play.deliverable, "A", !!play.workbook).map((x) => x.replace(/\?$/, ""));
 
 /** Written just before the approval it belongs to. Without that approval its hash matches nothing. */
 export function keepApproved(f: Factory, play: PlayState, hash: string): void {

@@ -647,6 +647,11 @@ function pinnedByOtherLogins(root: string, home: string): Set<string> {
   return ids;
 }
 
+/** Whether a scenario has its own recording of the workspace's tables, or of one table's columns: it answers instead. */
+const recordedTables = (scenario: string | undefined, table?: string): boolean =>
+  !!scenario && (table === undefined || /^t_[A-Za-z0-9]+$/.test(table)) &&
+  existsSync(join(PACKAGE_ROOT, "fixtures", "twin", scenario, "clay", table === undefined ? "tables_list.json" : `tables_columns_get_${table}.json`));
+
 export class ClayTwin {
   private rowFailures: FaultRule["rows"];
   /** What runs saved on the workspace's records, for the call in hand; `changed` once one of its runs saved something. */
@@ -1509,8 +1514,9 @@ export class ClayTwin {
       case "sequences list":
       case "ad-syncs list":
       case "tables list":
-        return ok({ data: [] });
+        return key === "tables list" && recordedTables(scenario) ? null : ok({ data: [] });
       case "tables columns get": {
+        if (recordedTables(scenario, pos0[0] ?? "")) return null;
         const want = (pos0[0] ?? "").replace(/^function:/, "");
         const columns = cat.functions.find((f) => f.id === `function:${want}`)?.columns;
         return Array.isArray(columns) ? ok({ data: columns }) : fail(6, "not_found", `No table ${pos0[0]} in this workspace`);

@@ -3,6 +3,7 @@ import { CLAY_SKILLS } from "../clay/official.ts";
 import { privateClayLauncher } from "../clay/bin.ts";
 import { anyCase, BUN_PATH_CONFIGS } from "../core/factory.ts";
 import { KEPT_FILE } from "../core/kept.ts";
+import { WORKBOOK_FILE } from "../core/workbook.ts";
 import type { StageContext } from "./types.ts";
 
 /**
@@ -87,6 +88,8 @@ export function stagePolicy(ctx: StageContext): StagePolicy {
     ...FACTORY_FILE_GLOBS.map((p) => write(inPlay(p))),
     // The person's answers: Clarify writes the questions, every later stage only reads them.
     write(inPlay("questions-round-*.json")),
+    // The workbook a play rebuilds, as the engine read it. It isn't signed itself: the signed state.json holds its hash.
+    write(inPlay(WORKBOOK_FILE)),
     ...(ctx.stage === "clarify" ? [] : [write(inPlay("questions.json"))]),
     // How the idea was read, which the person confirmed: Decompose writes it, every later stage only reads it.
     ...(ctx.stage === "decompose" ? [] : [write(inPlay("breakdown.json"))]),

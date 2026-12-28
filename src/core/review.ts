@@ -127,7 +127,7 @@ function readOptional<T>(dir: string, file: string, parse: (raw: unknown) => T):
 /** The files the person should read before deciding, in the play folder, exactly those the gate's approval is bound to plus the rulings. */
 export function gateReviewFiles(f: Factory, play: PlayState, gate: "A" | "B"): string[] {
   const dir = playDir(f, play);
-  const bound = gateArtifacts(play.deliverable, gate).map((x) => x.replace(/\?$/, ""));
+  const bound = gateArtifacts(play.deliverable, gate, !!play.workbook).map((x) => x.replace(/\?$/, ""));
   const extra = play.deliverable !== "workflow" ? (gate === "A" ? ["needs-ruling.md"] : []) : gate === "A" ? ["requirements.json", "needs-ruling.md"] : ["audit.json", "workflow.built.mmd", "golive.md"];
   return [...new Set([...bound, ...extra])].filter((x) => existsSync(join(dir, x)));
 }

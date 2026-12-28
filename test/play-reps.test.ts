@@ -940,7 +940,7 @@ test("the files a play needs come from its gates, its stages and what the later 
   const needed = neededFiles("workflow");
   for (const x of ["spec.md", "golive.md", "verification.md", "verification.json", "audit.md", "audit.json", "snapshot.json", "build.json", "published.json", "deliverables/README.md", "workflow.built.mmd", "breakdown.json"]) expect([x, needed.has(x)]).toEqual([x, true]);
   for (const x of ["build/who.json", "build/find.json", "build/trigger.json", "evidence/run.json"]) expect([x, needed.has(x)]).toEqual([x, false]);
-  for (const kind of ["function", "routine", "segment", "one_off_search"] as const) for (const gate of ["A", "B"] as const) for (const x of gateArtifacts(kind, gate)) expect([kind, x, neededFiles(kind).has(x.replace("?", ""))]).toEqual([kind, x, true]);
+  for (const kind of ["function", "routine", "segment", "one_off_search"] as const) for (const gate of ["A", "B"] as const) for (const x of gateArtifacts(kind, gate, true)) expect([kind, x, neededFiles(kind).has(x.replace("?", ""))]).toEqual([kind, x, true]);
 });
 
 test("an agent that writes a Clay answer where only gw writes is told where it can", async () => {

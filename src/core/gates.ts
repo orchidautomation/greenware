@@ -80,6 +80,7 @@ import { refuseSecrets, type Vouched, shownBack } from "./secrets.ts";
 import { settle } from "./addresses.ts";
 import { AddressError, addressRule, type AddressRule, addressesIn, addressesNamed, hidingAddresses, refuseAddresses, refuseBlanks, sameCommand } from "./kept-addresses.ts";
 import { flagWords, goOnWords, keptFlags, type TypedFlag, typedWords } from "./typed-flags.ts";
+import { workbookProblem } from "./workbook.ts";
 
 /** Artifacts a gate approval is bound to. Changing any of them after approval voids it. */
 export const GATE_ARTIFACTS: Record<"A" | "B", string[]> = {
@@ -105,13 +106,19 @@ function gateAStageErrors(dir: string, config: FactoryConfig, play: string, deli
   };
 }
 
-export function gateArtifacts(kind: Deliverable, gate: "A" | "B"): string[] {
+/**
+ * Gate A of a play that rebuilds a workbook is bound to the workbook as read and to the plan's account of it. Only those
+ * plays: a longer list for every play would void the rulings plays in flight already recorded (replanScopeIssue).
+ */
+const WORKBOOK_ARTIFACTS = ["source-workbook.json", "conversion.json"];
+
+export function gateArtifacts(kind: Deliverable, gate: "A" | "B", workbook: boolean): string[] {
   if (kind === "segment" && gate === "A") return ["spec.md", "segment.json", "segment-count.json"];
   if (kind === "one_off_search" && gate === "A") return ["spec.md", "search.json", "search-size.json"];
   if (buildsFunction(kind)) return gate === "A"
     ? ["spec.md", "contract.json", ...(kind === "routine" ? ["routine.json"] : [])]
     : ["build.json", "verification.md", "verification.json", "snapshot.json"];
-  return GATE_ARTIFACTS[gate];
+  return gate === "A" && workbook ? [...GATE_ARTIFACTS.A, ...WORKBOOK_ARTIFACTS] : GATE_ARTIFACTS[gate];
 }
 
 function revisionStage(kind: Deliverable, gate: "A" | "B"): StageId {
@@ -128,9 +135,9 @@ export interface GateFingerprint {
 /** `instead`: what counts as the content of some of the play's files, for a set of them that isn't in its folder yet (approved-files.ts), and as the hash of a list the draft holds (`approvedAsBuilt`). */
 export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = false, instead: Record<string, string> = {}): GateFingerprint {
   const dir = playDir(f, ref);
-  const { deliverable, planAsks } = loadPlay(f, ref);
+  const { deliverable, planAsks, workbook } = loadPlay(f, ref);
   const files: Record<string, string> = {};
-  const parts = gateArtifacts(deliverable, gate).flatMap((entry) => {
+  const parts = gateArtifacts(deliverable, gate, !!workbook).flatMap((entry) => {
     // A trailing "?" marks an optional artifact: hashed when present, so adding it later voids the approval.
     const optional = entry.endsWith("?");
     const file = optional ? entry.slice(0, -1) : entry;
@@ -2606,6 +2613,8 @@ function artifactProblem(f: Factory, ref: PlayRef, state: PlayState): (Omit<Gate
   const dir = playDir(f, ref);
   const workflow = state.deliverable === "workflow";
   const revise = workflow ? "plan" : "spec";
+  const workbook = workbookProblem(dir, state);
+  if (workbook) return { message: `Cannot approve Gate A: ${workbook}.`, checks: [workbook], to: revise };
   if (canonical(loadStandards(f, ref.client)) !== canonical(standardsIn(dir))) {
     return { message: `Client standards changed. Reject Gate A and revise the ${revise}.`, checks: ["the client's standards changed since the stages ran"], to: revise };
   }
@@ -3977,7 +3986,7 @@ function standingApproval(f: Factory, state: PlayState, typed: string, asIs: Gat
     : "only a ruling with a line like `Plan limit: cap 25 -> 10` can be approved unseen; a prose ruling asks for a change, so you need to review the replan";
   if (why) throw new FactoryError(`--approve can't apply: ${why}. Rule without --approve and approve the replan at the gate.`);
   // The directive is checked as typed first: a malformed one is an error of its own.
-  const expected = expectedReplan(playDir(f, state), GATE_ARTIFACTS.A, ruling);
+  const expected = expectedReplan(playDir(f, state), gateArtifacts("workflow", "A", !!state.workbook), ruling);
   const lines = ruling.split("\n");
   const limit = lines.filter(hasPlanLimit).join("\n");
   // An answer to what the planner asked may come along: the replan reads it from feedback/.
@@ -4043,7 +4052,7 @@ export function applyAutoApprove(f: Factory, ref: PlayRef): boolean {
   // Nobody sees this plan, so nobody would be told of a decision that came after the review they ruled on, or after the plan.
   const news = [...new Set([...(auto.decided ? decidedKeys(auto.decided, decidedNow(f, ref.client)) : []), ...decidedSincePlan(f, play, "A").decisions.filter((x) => !auto.decided || !x.contractOnly).map((x) => x.key)])].filter((k) => k !== HOLDOUTS_KEY);
   if (news.length) return decline(`the client's ${news.length === 1 ? "decision" : "decisions"} ${news.join(", ")} came after the review you ruled on, and only your own approval covers ${news.length === 1 ? "it" : "them"}`);
-  const issue = replanIssue(playDir(f, ref), GATE_ARTIFACTS.A, auto.expected, auto.comment);
+  const issue = replanIssue(playDir(f, ref), gateArtifacts("workflow", "A", !!play.workbook), auto.expected, auto.comment);
   if (issue) return decline(issue);
   try {
     decideGate(f, ref, { gate: "A", decision: "approved", by: auto.by, comment: `Approved by ruling (--approve, ${auto.at}): ${auto.comment}`, byRuling: true });

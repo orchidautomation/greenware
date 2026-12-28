@@ -274,7 +274,7 @@ export const gateText: typeof gateReviewLines = (...given) => gateReviewLines(..
 /** Puts Gate A on record, with every file its approval holds for, for a play a test starts at Build or later. */
 export function approvedAtGateA(f: Factory, ref: PlayRef): void {
   const at = (file: string) => join(playDir(f, ref), file);
-  for (const file of gateArtifacts("workflow", "A")) if (!existsSync(at(file))) writeFileSync(at(file), file.endsWith(".json") ? "{}" : "As approved\n");
+  for (const file of gateArtifacts("workflow", "A", false)) if (!existsSync(at(file))) writeFileSync(at(file), file.endsWith(".json") ? "{}" : "As approved\n");
   writeSignedRecord(f, at("setup.json"), "setup.json", { appliedAt: "2026-12-03", mode: "twin", workspaceId: loadClient(f, ref.client).clayWorkspaceId ?? null, fields: {}, audiences: {}, records: {}, external: [] });
   mkdirSync(at("approvals"), { recursive: true });
   writeFileSync(approvalPath(f, ref, "A"), JSON.stringify(signRecord(f.root, { gate: "A", decision: "approved", by: "person", at: "2026-12-03", artifactHash: gateHash(f, ref, "A") })));

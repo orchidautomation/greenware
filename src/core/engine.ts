@@ -21,6 +21,7 @@ import { assertionsWithoutPathNode, goLiveNeedsReplan, legacyContractMessage } f
 import { SLACK_ENV } from "./notice-channels.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { isHeld, movingFrom, refuseWhileMoving, stoppedWhileHeld, unfinishedMove } from "./hold.ts";
+import { workbookProblem } from "./workbook.ts";
 import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, recordCreated, refString, savePlay, setStatus } from "./play.ts";
 import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, questionsMayChange, questionsWaiting, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
 import { z } from "zod";
@@ -1686,7 +1687,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     waitOrStop(f, play, { passing, message, now: clockNow(opts), from, ran: agentRan && !kept, kept, finish: (outcome) => finishAttempt(f, ref, run, key, outcome, [message], sessionId) });
 
   // A machine whose agent settings or version would let a stage out of its rules doesn't run it (src/runner/harness.ts).
-  const problem = recheck ? null : harnessProblem(f.config.runner, def.title, refString(play), f.root);
+  // Nor does a play whose workbook snapshot isn't the one the engine wrote: every stage takes the logic from it.
+  const problem = workbookProblem(playDir(f, play), play) ?? (recheck ? null : harnessProblem(f.config.runner, def.title, refString(play), f.root));
   if (problem) {
     play = finishAttempt(f, ref, run, key, "blocked", [problem]);
     return setStatus(f, play, "blocked", problem);

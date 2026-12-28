@@ -18,5 +18,5 @@ const madeFrom = (kind: Deliverable, stage: StageId) => { const route = pipeline
  */
 export function neededFiles(kind: Deliverable): Set<string> {
   const told = madeFrom(kind, "verify").flatMap((s) => (s.prompt ? [...readFileSync(join(PACKAGE_ROOT, "prompts", "stages", s.prompt), "utf8").matchAll(NAMED)].map((m) => m[1]!) : []));
-  return new Set([...gateArtifacts(kind, "A").map((x) => x.replace(/\?$/, "")), ...pipelineFor(kind).flatMap((s) => s.outputs), ...gateArtifacts(kind, "B"), ...told]);
+  return new Set([...gateArtifacts(kind, "A", true).map((x) => x.replace(/\?$/, "")), ...pipelineFor(kind).flatMap((s) => s.outputs), ...gateArtifacts(kind, "B", true), ...told]);
 }

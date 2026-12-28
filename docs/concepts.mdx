@@ -63,6 +63,8 @@ One idea on its way to a workflow, saved segment or workflow function, addressed
 - `approvals/`: signed gate decisions. `feedback/`: your comments, rulings and stop reasons, which later stages obey.
 - `function-contracts.json` (published workflows): each Clay function the workflow calls, as Gate B approved it: a hash of its inputs and outputs and, for a workflow function, the published snapshot of its workflow. Engine-owned; Publish writes it right after Gate B. A function call always runs the function's latest published version, so `gw check` compares this record with what Clay serves now and warns when a function changed.
 
+A play can also start from an existing Clay workbook (`gw idea <client> --workbook <wb_id>`). Greenware reads its tables and columns once, and the play rebuilds that logic as a workflow. The plan accounts for every column, and you see at Gate A which ones it drops. See [Rebuild an existing workbook](/guides/running-plays#rebuild-an-existing-workbook).
+
 ### Status
 
 | Status | Meaning |

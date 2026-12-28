@@ -148,7 +148,7 @@ describe("--output cannot overwrite what the engine or the stage's tools own", (
       "state.json", "./build/../state.json", "STATE.JSON", "\u017Ftate.json", "bun\uFB01g.toml", "events.jsonl", "snapshot.json", "published.json", "function-contracts.json",
       "approvals/gate-a.json", "feedback/x.md", ".clay-recheck.json", "search-size.json", "segment-count.json", "segment-saved.json", "made-events.json", "setup.json ",
       "bunfig.toml", ".env", ".env.local", "package.json", "build/package.json", "node_modules/x/index.js", "build/node_modules/x.js",
-      ".greenware/context/client.json", ".greenware/anything", ".claude/settings.json", "CLAUDE.md", "questions.json", "questions-round-2.json",
+      ".greenware/context/client.json", ".greenware/anything", ".claude/settings.json", "CLAUDE.md", "questions.json", "questions-round-2.json", "source-workbook.json",
       "build/link.json", "build/dangling.json", "build/ok-dir/gate-a.json", join(dir, "state.json"),
     ];
     for (const value of refused) {

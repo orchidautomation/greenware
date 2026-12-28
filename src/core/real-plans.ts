@@ -46,6 +46,8 @@ export const PLAY_FILES = [
   "golive.md",
   "routine.json",
   "audience-counts.json",
+  "source-workbook.json",
+  "conversion.json",
 ];
 /** Gate A rulings a person wrote (feedback/gate-A-*), which Plan validation reads for ruled deviations. */
 const RULING_FILE = /^gate-A-/;

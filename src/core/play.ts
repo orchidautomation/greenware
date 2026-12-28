@@ -11,8 +11,9 @@ import { listed, printable } from "./printable.ts";
 import { hideEvent, hideInState } from "./private-data.ts";
 import { holdsBlank, holdsOnlyKeys, isPlaceholder, WordsError } from "./reasons.ts";
 import { holdsSecret, NOT_A_SECRET, plain, refuseSecrets, shownBack } from "./secrets.ts";
-import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
+import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId, type WorkbookSnapshot } from "./schemas.ts";
 import { withoutOtherClients } from "./workspace-owner.ts";
+import { WORKBOOK_FILE, workbookBytes } from "./workbook.ts";
 
 export interface PlayRef {
   client: string;
@@ -63,19 +64,23 @@ const LOST = "is missing, though the rest of the play is there. Restore it from 
 /** A start cut short was never in git; the same words finish it, whichever id the play was to have. */
 const UNSAVED = "If git has no state.json for it, give gw idea the same words again and it finishes this play.";
 
-/** The words in a play folder that holds nothing else of a play: gw idea was stopped after its first write. Null for any other folder. */
-function onlyIdea(f: Factory, ref: PlayRef): string | null {
+/**
+ * The words in a play folder that holds nothing else of a play: gw idea was stopped after its first write. Null for any other folder.
+ * `workbook`: also with the workbook it was to rebuild beside them, which is written before state.json too.
+ */
+function onlyIdea(f: Factory, ref: PlayRef, workbook: boolean): string | null {
   const dir = playDir(f, ref);
   const path = join(dir, "idea.md");
+  const written = ["idea.md", ...(workbook ? [WORKBOOK_FILE] : [])];
   if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return null;
   // The next write is state.json's: stopped in it, gw leaves that file under its temp name.
-  if (readdirSync(dir, { withFileTypes: true }).some((x) => x.name !== "idea.md" && !(x.isFile() && ["idea.md", "state.json"].some((of) => isTempOf(x.name, of))))) return null;
+  if (readdirSync(dir, { withFileTypes: true }).some((x) => !written.includes(x.name) && !(x.isFile() && [...written, "state.json"].some((of) => isTempOf(x.name, of))))) return null;
   return readText(path);
 }
 
 /** What is wrong with a play whose state.json is gone. */
 const lostState = (f: Factory, ref: PlayRef) =>
-  `${join(playDir(f, ref), "state.json")} ${onlyIdea(f, ref) === null ? LOST : `is missing, though the rest of the play is there: only its idea was saved. ${UNSAVED}`}`;
+  `${join(playDir(f, ref), "state.json")} ${onlyIdea(f, ref, true) === null ? LOST : `is missing, though the rest of the play is there: only its idea was saved. ${UNSAVED}`}`;
 
 /** Play folders whose state.json is gone while the idea or the history written with it is still there, so they are damaged, not empty. */
 function lostPlays(f: Factory, client?: string): PlayRef[] {
@@ -272,7 +277,7 @@ export const MOVING_FROM = "Being moved here from ";
  * idea names, and nobody said which one it is for) the play is held from its first write: see hold.ts. `movedFrom` is
  * the held play whose words these are: the new play is held too, until moveHeld lets it go.
  */
-export function createPlay(f: Factory, named: string, idea: string, opts: { id?: string; notASecret?: boolean; namesClients?: readonly { id: string; name: string }[]; movedFrom?: PlayRef } = {}): PlayState {
+export function createPlay(f: Factory, named: string, idea: string, opts: { id?: string; notASecret?: boolean; namesClients?: readonly { id: string; name: string }[]; movedFrom?: PlayRef; workbook?: WorkbookSnapshot } = {}): PlayState {
   checkIdea(idea, findClient(f, named) ?? undefined, opts);
   refuseSecrets(opts.id, "The --id");
   const problem = opts.id === undefined ? null : newIdProblem(opts.id);
@@ -294,27 +299,30 @@ export function createPlay(f: Factory, named: string, idea: string, opts: { id?:
   ensureSigningKey(f.root, "No play was started");
   const written = `# Idea\n\n${idea}\n`;
   // The same words again finish a start that was cut short; a second folder would leave the first one damaged for good.
-  const id = opts.id ?? lostPlays(f, client).find((x) => onlyIdea(f, x) === written)?.id ?? uniqueId(f, client, playSlug(idea));
+  const id = opts.id ?? lostPlays(f, client).find((x) => onlyIdea(f, x, !!opts.workbook) === written)?.id ?? uniqueId(f, client, playSlug(idea));
   const ref = { client, id };
   if (existsSync(join(playDir(f, ref), "state.json"))) throw new FactoryError(`Play ${refString(ref)} exists`);
   // Damaged, not free: writing here would replace its idea. The same words, and nothing else yet, are a start cut short.
-  if (isLost(f, ref) && onlyIdea(f, ref) !== written) {
+  if (isLost(f, ref) && onlyIdea(f, ref, !!opts.workbook) !== written) {
     throw new FactoryError(`${playDir(f, ref)} already holds a play, and its state.json is missing, though the rest of the play is there. Nothing was started or changed. Restore that file from git, or give the new play another --id.\nnext: gw doctor`);
   }
   const ts = nowIso();
   const others = opts.namesClients ?? [];
   const from = opts.movedFrom;
+  const workbook = opts.workbook ? { snapshot: opts.workbook, ...workbookBytes(opts.workbook) } : null;
   const state = PlayState.parse({
     schema: "greenware.play/v1",
     id,
     client,
     idea,
+    ...(workbook ? { workbook: { id: workbook.snapshot.workbook.id, sha256: workbook.hash } } : {}),
     stage: "decompose",
     ...(from ? { status: "waiting_human", statusMessage: `${MOVING_FROM}${refString(from)}` } : others.length ? { status: "waiting_human", statusMessage: `The idea names ${listed([...new Set(others.map((o) => o.name))], "and")} too: which client is it for?` } : { status: "ready" }),
     createdAt: ts,
     updatedAt: ts,
   });
   writeAtomic(join(playDir(f, ref), "idea.md"), written);
+  if (workbook) writeAtomic(join(playDir(f, ref), WORKBOOK_FILE), workbook.text);
   savePlay(f, state);
   recordCreated(f, state, opts);
   return state;
@@ -324,7 +332,7 @@ export function createPlay(f: Factory, named: string, idea: string, opts: { id?:
 export function recordCreated(f: Factory, play: PlayState, opts: Pick<NonNullable<Parameters<typeof createPlay>[3]>, "notASecret" | "namesClients" | "movedFrom">): void {
   const { idea } = play;
   const others = opts.namesClients ?? [];
-  appendEvent(f, play, "play.created", { idea, ...(opts.notASecret && holdsSecret([idea]) ? { notASecret: true } : {}), ...(others.length ? { namesClients: others.map((o) => o.id) } : {}), ...(opts.movedFrom ? { movedFrom: refString(opts.movedFrom) } : {}) });
+  appendEvent(f, play, "play.created", { idea, ...(play.workbook ? { workbook: play.workbook.id } : {}), ...(opts.notASecret && holdsSecret([idea]) ? { notASecret: true } : {}), ...(others.length ? { namesClients: others.map((o) => o.id) } : {}), ...(opts.movedFrom ? { movedFrom: refString(opts.movedFrom) } : {}) });
 }
 
 /** A play folder listPlays couldn't read: the CLI warns about it on stderr instead of failing the board. */
