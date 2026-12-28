@@ -73,6 +73,7 @@ import { putBackApproved } from "./approved-files.ts";
 import { acceptanceIds, earlierFailures, isGateApproved, letReportGo, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, listedAfterGateA, notCheckedLine, loadApproval, ENGINE, replanByItself, voidGateB } from "./gates.ts";
 import { clayList, LOOP_FROM, writeList } from "./fix-list.ts";
 import { capReasons, changedSinceRefused, type DraftRefusal, earlierPublishes, GO_LIVE_REFUSED, refusedDraft, reopenForDraft, SAME_REFUSAL, sameReason } from "./publish-refusal.ts";
+import { earlierPublish, personSaidGo, saysGo } from "./earlier-publish.ts";
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
 import { overlapNote, publishInTurn } from "./overlap.ts";
 import { asksAgain, answered as clarifyAnswered, countAtGateB, endUnapplied, pickUp, voidApproval, wordsOf } from "./pick-up.ts";
@@ -1193,10 +1194,12 @@ function leaveOldGoLivePass(f: Factory, play: PlayState): PlayState {
 }
 
 /** A deterministic engine stage (no agent). */
-function runSystemStage(f: Factory, ref: PlayRef, now: number): PlayState {
+function runSystemStage(f: Factory, ref: PlayRef, now: number, asked: boolean): PlayState {
   let play = loadPlay(f, ref);
   const from = markLedger(f, play.client);
   if (play.stage === "publish") {
+    // A person's word to publish is for this run alone: whatever ends it, the next one is asked for again.
+    if (play.publishGo) play = savePlay(f, { ...play, publishGo: undefined });
     // An approval that doesn't count is what runPublish says first. After an earlier publish, Clay is read before anything else is asked.
     const approved = isGateApproved(f, play, "B");
     // Only a value found in the draft counts as there, so an approval an older gw took is looked up first.
@@ -1207,9 +1210,10 @@ function runSystemStage(f: Factory, ref: PlayRef, now: number): PlayState {
       return passing ? waitOrStop(f, play, { passing, message, now, from, ran: false }) : setStatus(f, play, "blocked", message);
     }
     const owed = approved ? publishStop(f, play)?.problem : undefined;
-    if (owed && !earlierPublishes(f, play).workflowId) return setStatus(f, play, "blocked", `Publish: ${owed}. gw published nothing now`);
+    if (owed && !earlierPublishes(f, play).workflowId) return setStatus(f, { ...play, publishSeen: undefined }, "blocked", `Publish: ${owed}. gw published nothing now`);
     play = setStatus(f, { ...play, began: { stage: play.stage, ledger: from } }, "running", play.deliverable === "one_off_search" ? "Running the approved search" : "Publishing the approved snapshot");
-    const r = runPublish(f, play, owed);
+    const r = runPublish(f, play, { owed, unasked: !asked });
+    if (!r.ok && r.seen) savePlay(f, { ...loadPlay(f, ref), publishSeen: r.seen });
     if (!r.ok && r.backToGateB) return backToGateB(f, { ...loadPlay(f, ref), ...settled }, r.error);
     // A refusal Clay gave stays on record until the play leaves with it: a read that fails in between answers nothing.
     if (!r.ok && !r.draft && !r.unclear) {
@@ -1570,9 +1574,11 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   takeOffNeeded(f, play);
   if (def.system) {
+    // Before it waits for its turn: another play's publish can take longer than the person's word stands.
+    const asked = personSaidGo(play);
     const system = () => {
       run.lease.heartbeat(); // a system stage runs synchronously: start it with a fresh heartbeat
-      return runSystemStage(f, ref, clockNow(opts));
+      return runSystemStage(f, ref, clockNow(opts), asked);
     };
     return play.deliverable === "workflow" ? publishInTurn(f, play, { signal: run.signal, held: () => run.lease.held() }, system) : system();
   }
@@ -2030,6 +2036,8 @@ export interface RetryOptions {
   freshBudget?: boolean;
   /** The code of what the person looked for in Clay (refuseWhileOpen). */
   looked?: string;
+  /** The person did something else that lets the play go on (a new login): not their word to publish past what is open in Clay. */
+  unasked?: boolean;
 }
 
 /**
@@ -2049,7 +2057,8 @@ export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: Re
     // At Publish a retry only looks again and goes on if nothing is in the way, so putting the block back and leaving it to a second retry gains nothing.
     if (stopped.status === "stopped" && stopped.stage === "publish" && !from && !opts.looked && !stoppedToLook(stopped) && stoppedFrom(f, stopped)?.from === "blocked") stopped = resumeStopped(f, stopped);
     const reset = resetHeld(f, ref, from, inspected, opts);
-    return stopped.status === "blocked" || stopped.status === "manual" ? savePlay(f, { ...reset, ...startedAgain(stopped, "gw retry") }) : reset;
+    const go = opts.unasked || reset.status !== "ready" ? {} : saysGo(reset);
+    return stopped.status === "blocked" || stopped.status === "manual" ? savePlay(f, { ...reset, ...startedAgain(stopped, "gw retry"), ...go }) : go.publishGo ? savePlay(f, { ...reset, ...go }) : reset;
   } finally {
     lease.release();
   }
@@ -2066,6 +2075,8 @@ export function putBackFirst(f: Factory, ref: PlayRef): void {
   if ("busy" in lease) return;
   try {
     putBackOrStop(f, loadPlay(f, ref));
+    const play = loadPlay(f, ref);
+    if (play.stage === "publish") savePlay(f, { ...play, ...saysGo(play) });
   } finally {
     lease.release();
   }
@@ -2110,6 +2121,8 @@ export function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, i
     const back = resumeStopped(f, play);
     return opts.freshBudget ? savePlay(f, { ...back, buildLoops: 0 }) : back;
   }
+  // A retry that died before it ran left the play ready, and only another one says go again.
+  if (play.status === "ready" && !from && earlierPublish(f, play)) return play;
   if (!recovered && play.status !== "blocked" && play.status !== "manual" && play.status !== "stopped") {
     throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.${play.status === "done" ? ` ${changeCommand(f, play)}` : ""}`);
   }
