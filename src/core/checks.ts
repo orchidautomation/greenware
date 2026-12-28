@@ -4,7 +4,7 @@ import { failedSince } from "./failed-checks.ts";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { answersInTheWay } from "../clay/answers.ts";
-import { answerOf, ClayUnavailableError, clayx, extractTestRuns, mayStillLand, refusedOnApproval, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { answerOf, ClayUnavailableError, clayx, EXIT_DENIED, extractTestRuns, mayStillLand, refusedOnApproval, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { addResource, loadResources, workflowScope } from "../clay/resources.ts";
 import { constraintDecisions, parseConstraintValue } from "./decisions.ts";
 import { fieldWriteErrors, loadFieldMap, type WriteSwitchInput } from "./fields.ts";
@@ -1260,12 +1260,16 @@ function publishPlay(f: Factory, play: PlayState, { owed, unasked }: PublishRun,
   const off = [offUnseen(found, approval?.staysOff), mapMoved(f, play, approval?.shown)].filter(Boolean).join(" And ") || null;
   // What the draft calls, and the lists nobody could check: before anything is sent, and after a publish that already happened was recorded.
   const calls = off ? null : publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits, unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, approval?.uncheckedCalls);
-  /** Back to Gate B with nothing published, and with golive.md's edits out of the draft. */
-  const notCovered = (unseen: string): PublishResult => {
-    const live = elsewhere();
-    if (live) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. ${live}. Then gw retry ${refString(play)} takes the play back to Gate B` };
+  /** Back to Gate B with nothing published, and with golive.md's edits out of the draft. `request`: the one this publish waits for in Clay, which gw hasn't approved. */
+  const notCovered = (unseen: string, request?: string): PublishResult => {
+    // Saved again, a list the draft holds ends the approval, and a retry would only stop there.
+    const held = suppressionListDrift(f, play, snap.suppressionHashes);
+    const [then, way] = held.length ? ["Build puts the updated list in", rebuildCommand(f, play, "publish", `rebuild with the updated ${held.join(", ")} suppression list`)] : ["the play goes back to Gate B", `gw retry ${refString(play)}`];
+    const open = request ? approvalDecision(f, play, request, "publish") : undefined;
+    const live = open === null || open === "unread" ? `Clay holds the request ${request} for this publish, and gw didn't approve it. Deny ${request} in Clay: approving it there publishes this draft as it is` : elsewhere();
+    if (live) return { ok: false, final: true, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. ${live}. Then ${then}: ${way}` };
     const why = edits.length ? revertGoLive(f, play, snap, approval!.artifactHash, edits) : null;
-    if (why) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. golive.md's edits are still in the draft, and putting the tested values back failed: ${why}. gw retry ${refString(play)} tries again, and then takes the play back to Gate B` };
+    if (why) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. golive.md's edits are still in the draft, and putting the tested values back failed: ${why}. This tries again, and then ${then}: ${way}` };
     return { ok: false, backToGateB: true, error: `Publish came back and published nothing, because your approval doesn't cover this: ${unseen}` };
   };
   // So is a list saved, or saved again, since they approved: this play doesn't apply it.
@@ -1308,7 +1312,13 @@ function publishPlay(f: Factory, play: PlayState, { owed, unasked }: PublishRun,
   const pending = approvalRequestId(r.stderr);
   const names = draftNames(snap);
   if (r.exitCode !== 0 && pending) {
+    // Making the request took a while too: a list saved since isn't in the draft it would put live.
+    const since = listsJustSaved(f, play, snap, approval);
+    if (since) return notCovered(since, pending);
     r = clay(f, play, "publish", ["approvals", "approve", pending]);
+    // Saved in the moment between: clayx refused the approval for it.
+    const meanwhile = r.exitCode === EXIT_DENIED ? listsJustSaved(f, play, snap, approval) : null;
+    if (meanwhile) return notCovered(meanwhile, pending);
     const result = (r.json as { result?: { body?: unknown } | null } | undefined)?.result;
     const refused = r.exitCode !== 0 ? r : refusedOnApproval(result);
     if (refused) {
