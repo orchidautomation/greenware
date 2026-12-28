@@ -11,6 +11,7 @@ import { type Factory, loadClient } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { PLANNER_FILE } from "./gate-decisions.ts";
 import { gateAList } from "./gate-asks.ts";
+import { savedLists } from "./list-checks.ts";
 import { NEEDS_RULING, pendingRulings } from "./gates.ts";
 import { canonical } from "./integrity.ts";
 import { recordedAudiences } from "./live-audience.ts";
@@ -45,6 +46,7 @@ export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B", printe
   const text = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : null);
   const { clayWorkspaceId } = loadClient(f, play.client);
   const others = overlapFacts(f, play);
+  const lists = savedLists(f, play.client);
   const parts: Record<string, unknown> = {
     "the questions it asks": [pendingRulings(f, play), text(NEEDS_RULING), text(PLANNER_FILE), play.planAsks ?? null],
     ...Object.fromEntries([...gateReviewFiles(f, play, gate), "questions.json"].map((name) => [name, text(name)])),
@@ -53,6 +55,7 @@ export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B", printe
     "the limits in factory.yaml, or the workspace": [f.config.clay, clayWorkspaceId ?? null, Object.entries(f.config).filter(([k]) => /^(?:max|min)[A-Z]/.test(k))],
     "the client's other plays": others.plays,
     "what your yes to the plan covers": gate === "A" ? gateAList(f, play) : null,
+    ...(Object.keys(lists).length ? { "the client's saved opt-out lists": lists } : {}),
     "the client's rep list": loadReps(f, play.client).reps,
     "your rulings on findings": [play.accepted ?? null, play.fixed ?? null, play.unruled ?? null, play.replanned ?? null],
     "its warnings, to-dos and costs": gateReviewLines(f, play, gate, null, { others: false, planLines: Infinity }).map((l) => l.text.replace(/(Audience in Clay: .*) · [^·]*$/, "$1")),

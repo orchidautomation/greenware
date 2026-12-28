@@ -10,7 +10,7 @@ Some Clay plans don't include querying Audiences from the CLI, MCP or API. Most 
 | With Audiences | Without Audiences |
 |---|---|
 | Source: `audience_scheduled` over a segment | Source: a `csv_upload` trigger fed a CRM export |
-| Suppression: a segment or a suppression function | Suppression: `gw client suppression` lists, compiled into `[GREENWARE] suppress: <name>` code nodes |
+| Suppression: `gw client suppression` lists, and a segment or a suppression function | Suppression: `gw client suppression` lists, compiled into `[GREENWARE] suppress: <name>` code nodes |
 | Holdouts: `gw client gold --audience` | Holdouts: `gw client gold --csv` |
 | Output: written back to Audiences | Output: a `[GREENWARE] result` code node, pulled with `gw export` |
 
@@ -49,15 +49,22 @@ Every stage reads that, so the planner knows to use CSV, suppression lists and t
 ```bash
 gw client suppression acme customers   --csv ~/.greenware/app/examples/csv/suppression-customers.csv   --yes
 gw client suppression acme competitors --csv ~/.greenware/app/examples/csv/suppression-competitors.csv --yes
-gw client suppression acme dnc         --csv ~/.greenware/app/examples/csv/suppression-dnc-emails.csv  --yes
 gw client suppression acme             # lists what's saved
 ```
+
+A list of do-not-contact emails is saved the same way, and a real client's belongs here too:
+
+```bash
+gw client suppression acme dnc --csv ~/.greenware/app/examples/csv/suppression-dnc-emails.csv --yes
+```
+
+The practice plan has one row per company and no email to look up, so it says that `dnc` has nothing to look up, and Gate A asks you about it by name. `--without-list dnc` on the approval below is your answer: this play doesn't check anybody against that list. If the plan should find an email and check it, reject it and say so. A plan by real agents that returns each buyer's email checks it before the results are handed over, and then asks nothing.
 
 What happens on import:
 
 - The column is found by its header (`domain`, `company domain`, `website`, `company website`, `url`, or `email`, `email address`, `work email`). Name another with `--column`.
 - Values are normalized (`https://www.Brightpath-Freight.example/` → `brightpath-freight.example`, `MAILTO:Jules@…` → `jules@…`) and deduplicated. Rows with no usable value are counted and skipped: the sample customers file has one, and the output says so.
-- A person confirms the list, because every play will exclude it. At a terminal you're asked (`--yes` skips the question there). Without a terminal, including from an agent or a script, nothing is saved: `--yes` is refused (exit 2) and without it the command prints the command to run and exits 1.
+- A person confirms the list, because every workflow that reaches people has to apply it. At a terminal you're asked (`--yes` skips the question there). Without a terminal, including from an agent or a script, nothing is saved: `--yes` is refused (exit 2) and without it the command prints the command to run and exits 1.
 - The list is saved to `clients/acme/suppression/<name>.csv`, with the code node it becomes (`<name>.py`) beside it. The folder is gitignored: it's client data.
 - Up to 10,000 entries per list. A code node has a 1-second limit; past that, split the list.
 
@@ -69,12 +76,16 @@ The generated node is plain set membership, no network (shortened here):
 SUPPRESSED = frozenset(["brightpath-freight.example","copperline-health.example", …])
 
 def handler(context):
-    key, why = _read(context.get_input("domain"))
-    listed = key in SUPPRESSED
-    return {"clear": bool(key) and not listed, "suppressed": listed, "reason": "on the list" if listed else why, "key": key}
+    own, why = _domain(context.get_input("domain"))
+    mail, bad = _email(context.get_input("email"))
+    work = mail.split("@")[-1]
+    on = [x for x in (own, work) if x in SUPPRESSED]
+    if on:
+        return {"clear": False, "suppressed": True, "reason": "on the list", "key": on[0]}
+    …
 ```
 
-Only a company it is `clear` for goes on. One without a domain, or with something that isn't one domain, is stopped as well, and `reason` says so (`no domain`, `not one readable domain`).
+It looks up the company's own domain, the domain of a work email, or both. Only a row it is `clear` for goes on. One with neither, or with something that isn't one domain or email, is stopped as well, and `reason` says so (`no domain or work email`, `not one readable domain or work email`). So is one with only a personal address such as `gmail.com`.
 
 It matches the normalized domain exactly, so `eu.brightpath-freight.example` does not match `brightpath-freight.example`. If subdomains matter, add them to the list too. Don't ask for a step that shortens each address to a main domain: it can merge two companies that share an ending, such as `acme.asso.fr` and `other.asso.fr`.
 
@@ -127,7 +138,7 @@ And the function it would normally reuse is marked as not used, with the reason:
 
 > suppression_check (`t_suppress`): not used. It reads the customer segment, which this plan can't query; the factory's customers list replaces it.
 
-Check that node 4 is the suppression node, "the handler from suppression/customers.py, verbatim", and that it sits before the first paid node.
+Check that node 4 is the suppression node, "the handler from suppression/customers.py, verbatim", and that it sits before the first paid node. The `competitors` list has its own node right after it (12 in the list of primitives), and the rule in node 5 lets a company on only when both clear it.
 
 ## The commands, in order
 
@@ -142,7 +153,7 @@ gw client gold acme closed_won --csv ~/.greenware/app/examples/csv/gold-closed-w
 gw idea acme 'lookalikes off a CSV of last quarter'\''s closed-won, routed to AEs; we don'\''t have Audiences on our plan' --id csv-01
 gw answer acme/csv-01 --defaults
 gw show acme/csv-01
-gw approve acme/csv-01 --gate A
+gw approve acme/csv-01 --gate A --without-list dnc
 gw show acme/csv-01                       # the Gate B review; the approval covers what you read here
 gw approve acme/csv-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2, A3' --ack-no-standards
 ```

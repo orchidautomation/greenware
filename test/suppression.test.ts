@@ -49,14 +49,14 @@ test("a saved list becomes the code node Build uses verbatim, and the handler ma
   expect(code).toContain("# [GREENWARE] suppress: customers");
   expect(code).toContain("def handler(context):");
   // Run the handler the way a Clay code node would (Python, standard library only).
-  const harness = `${code}\nclass C:\n    def __init__(s, v): s.v = v\n    def get_input(s, k): return s.v\nimport json\nprint(json.dumps([handler(C(v)) for v in ["https://www.ACME.com/x", "gamma.dev", "beta.io:443", None]]))\n`;
+  const harness = `${code}\nclass C:\n    def __init__(s, v): s.v = v\n    def get_input(s, k): return s.v if k == "domain" else None\nimport json\nprint(json.dumps([handler(C(v)) for v in ["https://www.ACME.com/x", "gamma.dev", "beta.io:443", None]]))\n`;
   const py = Bun.spawnSync(["python3", "-I", "-c", harness]);
   expect(py.exitCode).toBe(0);
   expect(JSON.parse(py.stdout.toString())).toEqual([
     { clear: false, suppressed: true, reason: "on the list", key: "acme.com" },
     { clear: true, suppressed: false, reason: "", key: "gamma.dev" },
     { clear: false, suppressed: true, reason: "on the list", key: "beta.io" },
-    { clear: false, suppressed: false, reason: "no domain", key: "" },
+    { clear: false, suppressed: false, reason: "no domain or work email", key: "" },
   ]);
   // Client data: the factory's .gitignore keeps suppression lists out of git.
   expect(FACTORY_GITIGNORE).toContain("clients/*/suppression/");
@@ -83,16 +83,16 @@ test("messy CRM cells still suppress their customers: several domains in one cel
   const emails = readSuppressionCsv("dnc", csv("dnc.csv", "Email\njane@acme.com; Bob@Beta.io\n"));
   expect(emails.values).toEqual(["bob@beta.io", "jane@acme.com"]);
   const code = readFileSync(saveSuppressionList(t.f, "acme", list, "sam").code, "utf8");
-  const harness = `${code}\nclass C:\n    def __init__(s, v): s.v = v\n    def get_input(s, k): return s.v\nimport json\nprint(json.dumps([handler(C(v))["suppressed"] for v in ["Globex.com.", "initech.com", "ftp://umbrella.com/x", "hooli.com"]]))\n`;
+  const harness = `${code}\nclass C:\n    def __init__(s, v): s.v = v\n    def get_input(s, k): return s.v if k == "domain" else None\nimport json\nprint(json.dumps([handler(C(v))["suppressed"] for v in ["Globex.com.", "initech.com", "ftp://umbrella.com/x", "hooli.com"]]))\n`;
   const py = Bun.spawnSync(["python3", "-I", "-c", harness]);
   expect(py.exitCode).toBe(0);
   expect(JSON.parse(py.stdout.toString())).toEqual([true, true, true, false]);
 });
 
-/** A list step's answers, by its own code: what it looked up when it cleared somebody, else why it didn't. */
-function answers(kind: "email" | "domain", listed: string[], values: unknown[]): string[] {
+/** A list step's answers, by its own code: what it looked up when it cleared somebody, else why it didn't. A value is the list's own kind, or every input by name. */
+function answers(kind: "email" | "domain", listed: string[], values: unknown[], named = false): string[] {
   const code = suppressionCode({ name: "x", kind, values: listed, skipped: 0, source: "x.csv" });
-  const py = Bun.spawnSync(["python3", "-I", "-c", `${code}\nimport json\nclass C:\n    def __init__(s, v): s.v = v\n    def get_input(s, k): return s.v\nprint(json.dumps([handler(C(v)) for v in json.loads(${JSON.stringify(JSON.stringify(values))})]))\n`]);
+  const py = Bun.spawnSync(["python3", "-I", "-c", `${code}\nimport json\nclass C:\n    def __init__(s, v): s.v = v\n    def get_input(s, k): return s.v.get(k)\nprint(json.dumps([handler(C(v)) for v in json.loads(${JSON.stringify(JSON.stringify(named ? values : values.map((v) => ({ [kind]: v }))))})]))\n`]);
   expect(py.stderr.toString()).toBe("");
   const said = JSON.parse(py.stdout.toString()) as Array<{ clear: boolean; suppressed: boolean; reason: string; key: string }>;
   // One of three: cleared, on the list, or not checked, which has a reason and no value.
@@ -110,8 +110,26 @@ test("the list step clears only somebody it looked up: a blank, missing or unrea
   // What it misses, as the guide says: another spelling of the same mailbox or company is another value.
   expect(answers("email", ["ann@old.example"], ["ann+news@old.example", "ann@mail.old.example"])).toEqual(["clear ann+news@old.example", "clear ann@mail.old.example"]);
   expect(answers("domain", ["old.example"], ["https://www.Old.example/x?y", "old.example.", '"old.example"', "old.example:443"])).toEqual(Array(4).fill("on the list"));
-  expect(answers("domain", ["old.example"], [null, " ", "old", "ann@old.example", "old.example, new.example", "old.example (HQ)", "https://"])).toEqual(["no domain", "no domain", ...Array(5).fill("not one readable domain")]);
+  expect(answers("domain", ["old.example"], [null, " ", "old", "ann@old.example", "old.example, new.example", "old.example (HQ)", "https://"])).toEqual(["no domain or work email", "no domain or work email", ...Array(5).fill("not one readable domain or work email")]);
   expect(answers("domain", ["old.example"], ["new.example", "mail.old.example"])).toEqual(["clear new.example", "clear mail.old.example"]);
+});
+
+test("a list of companies finds a company by its own domain and by a work email, in any capitals and with www, and holds a row with neither", () => {
+  const says = (...rows: Array<{ domain?: unknown; email?: unknown }>) => answers("domain", ["acme.com"], rows, true);
+  expect(says({ domain: "WWW.Acme.COM" }, { email: "Ann <Ann@ACME.com>" }, { domain: "good.example", email: "ann@acme.com" }, { domain: "https://www.acme.com/x", email: "ann@good.example" }, { domain: "acme.com", email: "ann@gmail.com" })).toEqual(Array(5).fill("on the list"));
+  // On the list by one of them, whatever the other holds.
+  expect(says({ domain: "n/a", email: "ann@acme.com" }, { domain: "acme.com", email: "?" })).toEqual(Array(2).fill("on the list"));
+  expect(says({ domain: "good.example" }, { email: "ann@good.example" }, { domain: "good.example", email: "ann@gmail.com" }, { domain: "good.example", email: "ann@other.example" })).toEqual(["clear good.example", "clear good.example", "clear good.example", "clear good.example"]);
+  // Neither, or only an address that says nothing of where somebody works.
+  expect(says({}, { domain: "", email: null }, { email: "ann@gmail.com" }, { domain: " ", email: "ann@OUTLOOK.com" })).toEqual(Array(4).fill("no domain or work email"));
+  // A mail provider or a shared site in the company's place says nothing of the company either.
+  expect(says({ domain: "gmail.com" }, { domain: "https://www.linkedin.com/company/acme" }, { domain: "uk.linkedin.com", email: "ann@gmail.com" })).toEqual(Array(3).fill("no domain or work email"));
+  expect(says({ domain: "linkedin.com", email: "ann@good.example" }, { domain: "notlinkedin.com" })).toEqual(["clear good.example", "clear notlinkedin.com"]);
+  expect(answers("domain", ["linkedin.com"], [{ domain: "linkedin.com" }], true)).toEqual(["on the list"]);
+  // What it can't read may be the one on the list.
+  expect(says({ domain: "good.example", email: "ann@acme.com, bob@good.example" }, { domain: "Acme Inc", email: "ann@good.example" })).toEqual(Array(2).fill("not one readable domain or work email"));
+  // Somebody put the provider itself on the list.
+  expect(answers("domain", ["gmail.com"], [{ email: "ann@gmail.com" }], true)).toEqual(["on the list"]);
 });
 
 test("saving a list and looking somebody up in it read every value alike", () => {
@@ -127,7 +145,7 @@ test("saving a list and looking somebody up in it read every value alike", () =>
   // A link further on in an address is no other company's.
   const links = ["old.example/?r=https://good.example", "https://old.example/?r=https://good.example", "old.example#https://good.example", "https://old.example:8443/pricing"];
   expect(answers("domain", ["old.example"], links)).toEqual(links.map(() => "on the list"));
-  expect(answers("domain", ["old.example"], ["https://good.example:x@old.example/", "https://good.example@old.example"])).toEqual(Array(2).fill("not one readable domain"));
+  expect(answers("domain", ["old.example"], ["https://good.example:x@old.example/", "https://good.example@old.example"])).toEqual(Array(2).fill("not one readable domain or work email"));
 });
 
 test("a saved list reads names and quotes around an address as the list step does", () => {
@@ -151,7 +169,7 @@ test("the code an earlier gw saved is the same list, and is brought up to date b
     // A play that is live with it holds the current list, and one with other entries doesn't.
     expect([suppressionListHash(t.f, "acme", name), listFingerprint(t.f, now), listFingerprint(t.f, older)]).toEqual([hash, hash, hash]);
     expect(listFingerprint(t.f, older.replace(value, `x${value}`))).not.toBe(hash!);
-    expect(listFingerprint(t.f, now.replace("listed = key in SUPPRESSED", "listed = False"))).not.toBe(hash!);
+    expect(listFingerprint(t.f, now.replace(/listed = key in SUPPRESSED|if x in SUPPRESSED/, "if False"))).not.toBe(hash!);
     // An earlier gw recorded a plain hash, which is answered in kind.
     expect(suppressionListHash(t.f, "acme", name, listIdentity(now))).toBe(listIdentity(older));
     refreshListCode(t.f, "acme");

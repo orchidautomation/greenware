@@ -23,6 +23,7 @@ import { audienceMapNotes, audienceMapWarnings, awaySays, groupsChanged, loadAud
 import { neverKey, optOutUnchecked, standing, todayOnlySays, usesRefused } from "./audience-opt-outs.ts";
 import { planUnusedSuppressions, recordsLine } from "./opt-out-records.ts";
 import { loadQuestions } from "./questions.ts";
+import { idleListLines } from "./saved-lists.ts";
 import { meaningLines } from "./field-meaning-checks.ts";
 import { humanAnswered } from "./requirements.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
@@ -51,12 +52,12 @@ import { recipeReviewEntries, rowAudienceIds } from "./audience-recipes.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
-import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists, section } from "./validate.ts";
+import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, planDescribesData, section } from "./validate.ts";
 import { planLeavesOut, publishedApplies, publishedHidden, savedNow } from "./leaves-out.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { keptRepsLine, leftSinceBuild, repsChangedLine } from "./play-reps.ts";
 import { listTestText, nobodyCleared } from "./list-tests.ts";
-import { suppressionListDrift, suppressionLists } from "./suppression.ts";
+import { listProblem, suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
  * What a person is approving at a gate, built from the engine's own records (the signed snapshot, the
@@ -395,27 +396,23 @@ export function optOutRecordLines(f: Factory, play: PlayState, gate: "A" | "B"):
 }
 
 /**
- * What the plan lists to leave people out by and nothing uses: an audience no step is given (ORCHID-792), or, without
- * Audiences, a list the client saved and the plan didn't include (ORCHID-249).
+ * What could leave people out and nothing uses: an audience the plan lists and gives no step (ORCHID-792), and at Gate A
+ * the saved lists a plan passes over because it says nothing leaves Clay (ORCHID-803).
  */
 export function unusedSuppressionLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   if (play.deliverable !== "workflow") return [];
+  const idle = gate === "A" ? idleListLines(f, play) : [];
   const dir = playDir(f, play);
   const plan = join(dir, "plan.md");
-  if (!existsSync(plan)) return [];
+  if (!existsSync(plan)) return idle;
   if (gate === "B" || !planDescribesData(dir)) {
     const audiences = gate === "B" ? (snapshotOf(f, play)?.unusedSuppressions ?? []).map((name) => ({ name, steps: [] })) : planUnusedSuppressions(f, play, readFileSync(plan, "utf8"));
     const where = gate === "B" ? "nothing that goes live uses it" : "no step of the plan is given it";
-    return audiences.map(({ name, steps }) => ({ tone: "warn", text: steps.length
+    return [...idle, ...audiences.map(({ name, steps }): ReviewLine => ({ tone: "warn", text: steps.length
       ? `The plan names ${name} in step${steps.length > 1 ? "s" : ""} ${steps.length > 1 ? `${steps.slice(0, -1).join(", ")} and ${steps.at(-1)}` : steps[0]}, and Greenware can't tell whether ${steps.length > 1 ? "those steps leave" : "that step leaves"} those people out.`
-      : `The plan lists ${name} as a suppression, and ${where}. Unless something else leaves the same people out, they can still be contacted.` }));
+      : `The plan lists ${name} as a suppression, and ${where}. Unless something else leaves the same people out, they can still be contacted.` }))];
   }
-  const saved = suppressionLists(f, play.client);
-  if (!saved.length) return [];
-  const used = planSuppressionLists(readFileSync(plan, "utf8"));
-  const unused = saved.filter((n) => !used.includes(n));
-  if (!unused.length) return [];
-  return [{ text: `Saved suppression list${unused.length === 1 ? "" : "s"} not used by this plan: ${unused.join(", ")}${used.length ? ` (plan uses: ${used.join(", ")})` : ""}. Reject to Plan if this play should exclude them.`, tone: "warn" }];
+  return idle;
 }
 
 /**
@@ -440,6 +437,7 @@ export function optOutListLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   const applies = (x: string) => (recorded && snap!.appliedLists && Object.hasOwn(snap!.appliedLists, x) ? snap!.appliedLists[x] : undefined);
   const still = (x: { reaches?: string[] }) => (x.reaches?.length ? [`people it stops still reach: ${x.reaches.map(quoted).join(", ")}`] : []);
   const loose = new Map(lists.flatMap((x): Array<[string, { why: string; node?: string; caller?: true; checked?: string[] }]> => {
+    if (listProblem(f, play.client, x)) return [[x, { why: "The files of the saved list can't be used, so nobody can tell whether this is the list you saved" }]];
     const kept = recorded ? snap!.onlyCheckedLists?.[x] : undefined;
     if (kept) return [[x, { ...kept, why: [kept.why, ...still(kept)].join("; ") }]];
     if (applies(x)) return [];
@@ -449,7 +447,7 @@ export function optOutListLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   }));
   const applied = lists.filter((x) => !loose.has(x));
   const others = saved.filter((x) => !lists.includes(x));
-  const note = lists.length ? (others.length ? ` (also saved: ${others.join(", ")})` : "") : ` (${saved.length ? `saved: ${saved.join(", ")}` : "none saved"})`;
+  const note = lists.length ? (others.length && fn ? ` (saved, and not applied here: ${others.join(", ")})` : "") : ` (${saved.length ? `saved, and not applied here: ${saved.join(", ")}` : "none saved"})`;
   const missing = lists.filter((x) => !saved.includes(x)).map((x) => `"${x}" isn't saved yet: gw client suppression ${play.client} ${x} --csv <file>`);
   const start = `Opt-out lists this ${fn ? "function" : "workflow"}`;
   const more = [...missing, ...hidden];
