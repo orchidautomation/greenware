@@ -4072,7 +4072,9 @@ acme/lookalikes-01  published, and a pause or resume of it didn't finish, so par
   next: gw check acme
 ```
 
-A `gw pause` couldn't prove that everything stopped, or a `gw resume` started only part of the play or couldn't read back what it started. Greenware then doesn't say that nothing starts it. `gw check <client>` reads what runs in Clay now. When all of it should run, `gw resume <client>/<play>` starts what is still paused. When none of it should, `gw pause <client>/<play>` stops the rest and names what it can't. In `ops.md` the line starts with "Paused in part".
+A `gw pause` couldn't stop one of the play's own starts, or was cut off, or a `gw resume` started only part of the play or couldn't read back what it started. Greenware then doesn't say that nothing starts it. `gw check <client>` reads what runs in Clay now. When all of it should run, `gw resume <client>/<play>` starts what is still paused. When none of it should, `gw pause <client>/<play>` stops the rest and names what it can't. In `ops.md` the line starts with "Paused in part".
+
+"still paused, but not everything that can start it is" means that the pause got through, and another live workflow or a Clay schedule you left running can still start the play. The message names it. To stop that too: `gw pause <client>/<play>` asks about it again.
 
 ### "somebody edited the draft in Clay … while gw checked the go-live edits"
 

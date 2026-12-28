@@ -71,6 +71,8 @@ export const PauseRecord = z.object({
   proven: z.boolean(),
   /** What couldn't be stopped or proved, as the person was told. */
   problems: z.array(z.string()),
+  /** Not proven only because something else that is live can start it, which a person left running: the play itself is stopped. */
+  onlyOthers: z.literal(true).optional(),
   starts: z.array(Start),
   /** Each workflow it touched, as it was before the pause. */
   states: z.array(LiveState),
@@ -177,8 +179,11 @@ export function otherPauses(f: Factory, ref: PlayRef): Array<{ ref: PlayRef; rec
  * that started part or couldn't read it back.
  */
 export const isStopped = (rec: PauseRecord): boolean => rec.proven && !rec.resuming;
-/** What is said of one that isn't. */
-export const partOfIt = (client: string): string => `a pause or resume of it didn't finish, so part of it may be running: gw check ${client} says what runs`;
+/** That gw pause got through for all that is the play's own, or for more: it is paused, whatever else can still start it. */
+export const isPaused = (rec: PauseRecord): boolean => isStopped(rec) || (rec.onlyOthers === true && !rec.resuming);
+/** What is said of one that isn't stopped. */
+export const partOfIt = (client: string, rec: PauseRecord): string =>
+  `${isPaused(rec) ? `still paused, but not everything that can start it is: ${rec.problems.join("; ")}` : "a pause or resume of it didn't finish, so part of it may be running"}${isPaused(rec) ? "." : ":"} gw check ${client} says what runs`;
 
 /** Whether gw pause stopped this play and proved it, for views that must not raise a paused play as a problem. */
 export function provenPause(f: Factory, ref: PlayRef): PauseRecord | null {

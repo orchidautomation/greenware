@@ -13,7 +13,7 @@ import { type LiveMap, mentions, pages, reachedFrom, readMapSync, Reads, says, s
 import { type StepLists, stepLists, uncheckedNow, withCode } from "./held-lists.ts";
 import { NotInClay } from "./live-state.ts";
 import { type ListCheck as Remembered, listCheckOf, rememberListCheck, savedLists, versionOf, type Vouched } from "./list-checks.ts";
-import { isStopped, otherPauses, pausePath, standingPause } from "./pause-record.ts";
+import { isPaused, otherPauses, pausePath, standingPause } from "./pause-record.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { listPlays, listPlaysWithProblems, loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import { quoted } from "./printable.ts";
@@ -121,7 +121,7 @@ interface Pause extends PausedPlay {
 function pausesOf(f: Factory, client: string): Pause[] {
   return otherPauses(f, { client, id: "" }).filter((x) => !x.record || standingPause(f, x.ref)).map(({ ref: play, record, problem }) => {
     const ref = refString(play);
-    if (record && !isStopped(record)) return { ref, pause: record.pausedAt, workflowId: record.workflowId, half: true, why: `a pause or resume of ${ref} didn't finish (gw pause, ${record.pausedAt.slice(0, 10)}), so part of it may be running, and the rest would run again` };
+    if (record && !isPaused(record)) return { ref, pause: record.pausedAt, workflowId: record.workflowId, half: true, why: `a pause or resume of ${ref} didn't finish (gw pause, ${record.pausedAt.slice(0, 10)}), so part of it may be running, and the rest would run again` };
     if (record) return { ref, pause: record.pausedAt, workflowId: record.workflowId, why: `${ref} is paused (gw pause, ${record.pausedAt.slice(0, 10)}) and would run again` };
     let workflowId: string | null = null;
     try {

@@ -61,7 +61,7 @@ import { adviseOnCredits, measuredLine, withoutCostCaps } from "./credits.ts";
 import { keptSignals } from "./engine-signals.ts";
 import { type AtPublish, firstLiveCheck, liveNotes, neverOnAtPublish, neverOnReopen, offUnseen } from "./gate-steps.ts";
 import { writeNativeOps } from "./handoff.ts";
-import { dropPause, isStopped, partOfIt, pausePath, type PauseRecord, standingPause } from "./pause-record.ts";
+import { dropPause, isPaused, isStopped, partOfIt, pausePath, type PauseRecord, standingPause } from "./pause-record.ts";
 import { checkExpectedStops } from "./expected-stops.ts";
 import { stepFieldErrors } from "./step-fields.ts";
 import { recordFunctionContracts } from "./function-records.ts";
@@ -1048,7 +1048,7 @@ function pausedLine(f: Factory, play: PlayState): string {
   try {
     was = standingPause(f, play);
   } catch {} // Whether it is can't be told, which gw show says.
-  if (was && !isStopped(was)) return `- **Paused in part:** ${partOfIt(play.client).replace(/gw check \S+/, "`$&`")}.\n`;
+  if (was && !isStopped(was)) return `- **Paused${isPaused(was) ? "" : " in part"}:** ${partOfIt(play.client, was).replace(/gw check \S+/, "`$&`")}.\n`;
   return was ? `- **Paused:** gw pause stopped it before this was recorded, and nothing starts it until you run \`gw resume ${refString(play)}\`. \`gw show ${refString(play)}\` says whether it is still paused.\n` : "";
 }
 
