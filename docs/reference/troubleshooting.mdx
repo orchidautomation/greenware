@@ -3294,6 +3294,28 @@ A4 passed, but its report doesn't say on what: an older Greenware verified the p
 
 The client has no standards in `standards.json` (or none apply to this plan). Either add the client's standards first (`gw client standard <client> …`), or acknowledge publishing without them by passing `--ack-no-standards` at Gate B.
 
+### "Greenware can't tell which opt-out field or list this play uses" (`gw show`, both gates)
+
+The play may draft, send or enroll, and nothing its steps or triggers are given is an opt-out field or list that Greenware recognises. It may have none, or read one under a name that doesn't say so. It is a warning and stops nothing. Look in the plan or the draft for the check. If there is none, reject to Plan and name the field. If the client's field has an unusual name, record it once: `gw client decide <id> fields.do_not_contact '<field name or id>'`. A play built by an older `gw` gets this line too, until it is built again.
+
+The same line can warn about the field it names:
+
+- `Clay has no field … on people`: the id is wrong, so the check finds nothing on anybody. Reject to Build with the right id.
+- `… isn't a yes-or-no field`: a check of a ticked box can't read it. Name the right field.
+- `Greenware couldn't check that … is a yes-or-no field on people`: Clay's list of fields couldn't be read. At Gate A run `gw client refresh <client>`.
+- `once published, this play reads …`: an edit in `golive.md` changes the opt-out field, so what goes live isn't what was tested.
+
+See [Opt-outs on a person's other records](/guides/running-plays#opt-outs-on-a-persons-other-records).
+
+### "The plan lists … as a suppression, and …" or "The plan names … in step …" (`gw show`, both gates)
+
+The plan has an audience of people to leave out, and nothing uses it for sure:
+
+- `no step of the plan is given it` (Gate A) and `nothing that goes live uses it` (Gate B): the people in it can still be contacted, unless something else leaves them out, such as the source audience's own filter.
+- `The plan names … in step 1, and Greenware can't tell whether that step leaves those people out` (Gate A): the step only mentions it in a sentence, which can say either. Read the step in `plan.md`.
+
+Both are warnings and stop nothing. If those people should be left out and aren't, reject to Plan and name the audience and the step that should use it.
+
 ### `suppression list "<name>" changed after Build`
 
 A factory suppression list was re-saved after Build embedded the earlier list into the workflow's code node. Reject Gate B to Build (`gw reject <client>/<play> --gate B --to build --comment 'rebuild with updated <name> suppression list'`; once Gate B is approved, `gw reopen <client>/<play> --gate B` with the same comment) so the workflow is rebuilt and re-verified with the updated list.

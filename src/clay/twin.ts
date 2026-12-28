@@ -22,6 +22,7 @@ import { SEARCH_RECORDS } from "./twin-directory.ts";
 import { assertFilter, DEAL_FIELDS, deals, enterWorld, type EntityType, type FieldTypes, fieldValues, InvalidScope, isParseError, matchFilter, RECORDS, runQuery, searchCalls, UnmodelledScope } from "./twin-records.ts";
 import { type ExportedRun, RUN_EXPORT_COMMANDS, RunExport, runExport } from "./twin-run-export.ts";
 import { compileRunQuery, entriesPage, leavesAndReenters, listStep, nodeViews, progressOf, RUN_QUERY_REFERENCE, stepRows } from "./twin-run-views.ts";
+import { AUDIENCE_LOOKUP, lookupByIssue } from "./audience-lookup.ts";
 import { type Job, type Node, type Ran, runCost, runGraph, Step, triggerOutput, type World } from "./twin-runs.ts";
 import { readSavedRecords, type SavedRecords, savedRecordsPath, saveOnRecord, withSaved } from "./twin-saved-records.ts";
 import { outputProblem, schemaOf } from "./twin-simulate.ts";
@@ -131,7 +132,7 @@ interface CatalogParam {
   required?: boolean;
   type?: string;
   /** A "grouped" parameter is a container: its elements are the inputs, each named `<container>|<field>`. */
-  typeSettings?: { type?: string; elements?: CatalogParam[]; constant?: boolean };
+  typeSettings?: { type?: string; elements?: CatalogParam[]; constant?: boolean; min?: number; max?: number; defaultValue?: unknown };
 }
 /** A definition as Clay gave it (fixtures/twin/recorded-handoff-actions.json). */
 interface RecordedAction {
@@ -208,6 +209,23 @@ function boundWrongly(action: CatalogAction, mapping: Record<string, unknown>): 
     dropped: Object.keys(mapping).filter((k) => !plain.some((p) => p.name === k) && !containers.some((c) => k.startsWith(`${c}|`) && k.length > c.length + 1)),
     notLiteral: plain.filter((p) => p.typeSettings?.constant && isObject(mapping[p.name]) && (mapping[p.name] as { type?: unknown }).type !== "static").map((p) => p.name),
   };
+}
+/** The range Clay's schema gives the limit of a lookup in Audiences, and what it returns without one. */
+const lookupLimit = (action: CatalogAction) => action.inputParameters.find((p) => p.name === "limit")!.typeSettings!;
+/** Why a lookup in Audiences can't take the limit a node sets, or null. That Clay's own validation refuses it is ASSUMED: the range and "constant" are recorded. */
+function limitIssue(action: CatalogAction, mapping: Record<string, unknown>): string | null {
+  if (action.actionKey !== AUDIENCE_LOOKUP.key || mapping.limit === undefined) return null;
+  const { min = 1, max = Infinity } = lookupLimit(action);
+  const set = mapping.limit as { type?: unknown; value?: unknown };
+  if (!isObject(set) || set.type !== "static") return `takes its limit from a run, but ${action.actionKey} takes only a fixed number there`;
+  return typeof set.value === "number" && Number.isInteger(set.value) && set.value >= min && set.value <= max ? null : `sets limit to ${JSON.stringify(set.value)}, but ${action.actionKey} takes a whole number from ${min} to ${max}`;
+}
+/** Why a lookup in Audiences doesn't say what it looks records up by, or null. The inputs are recorded; that Clay refuses a call without them is ASSUMED. */
+function lookupFieldsIssue(action: CatalogAction, mapping: Record<string, unknown>): string | null {
+  if (action.actionKey !== AUDIENCE_LOOKUP.key) return null;
+  const set = mapping[AUDIENCE_LOOKUP.by];
+  if (isObject(set) && set.type !== undefined && set.type !== "static") return null; // a run settles it
+  return lookupByIssue(isObject(set) ? set.value : undefined, Object.keys(mapping));
 }
 const dynamicContainer = (action: CatalogAction) => action.inputParameters.find((p) => p.type === "dynamic-fields")?.name;
 
@@ -542,8 +560,12 @@ export function validateGraph(wf: Wf): { errors: Issue[]; warnings: Issue[] } {
             if (a.recorded) {
               const { dropped, notLiteral } = boundWrongly(a, tool.inputMappingConfig ?? {});
               const container = dynamicContainer(a);
+              const limit = limitIssue(a, tool.inputMappingConfig ?? {});
+              const by = lookupFieldsIssue(a, tool.inputMappingConfig ?? {});
+              if (by) errors.push({ code: "invalid_input_mapping", message: `Tool node "${n.name}": ${by}`, nodeId: n.id });
+              if (limit) errors.push({ code: "invalid_input_mapping", message: `Tool node "${n.name}" ${limit}`, nodeId: n.id });
               for (const key of dropped) warnings.push({ code: "input_dropped", message: `Tool node "${n.name}" maps "${key}", which is not an input of ${a.actionKey}: Clay drops it when the step runs${container ? `. Bind a field as ${container}|<field>` : ""}`, nodeId: n.id });
-              for (const key of notLiteral) warnings.push({ code: "input_not_literal", message: `Tool node "${n.name}" maps "${key}" from another step, but ${a.actionKey} takes only a fixed value there`, nodeId: n.id });
+              for (const key of notLiteral.filter((k) => !limit || k !== "limit")) warnings.push({ code: "input_not_literal", message: `Tool node "${n.name}" maps "${key}" from another step, but ${a.actionKey} takes only a fixed value there`, nodeId: n.id });
             }
           }
         } else if (tool.toolType === "clay_function") {
@@ -877,9 +899,12 @@ export class ClayTwin {
 
   /** The fields this workspace defines on an entity: the seeded ones and those created since. */
   private fieldTypes(s: State, entity: EntityType): FieldTypes {
+    return new Map(this.fieldsHeld(s, entity).map((f) => [f.id, String(f.dataType)]));
+  }
+  private fieldsHeld(s: State, entity: EntityType): z.infer<typeof Resource>[] {
     const recorded = join(PACKAGE_ROOT, "fixtures", "twin", "default", "clay", "audiences_fields_list.json");
     const seeds = s.workspace === "seeded" ? readJson(recorded, z.object({ stdout: z.object({ data: z.array(Resource) }) })).stdout.data : [];
-    return new Map([...seeds, ...s.fields].flatMap((f) => (f && f.entityType === entity ? [[f.id, String(f.dataType)] as const] : [])));
+    return [...seeds, ...s.fields].flatMap((f) => (f && f.entityType === entity ? [f] : []));
   }
 
   /** `audiences fields list-values`, counted over the twin's stored records. */
@@ -1281,6 +1306,7 @@ export class ClayTwin {
         const a = cat.actions.find((x) => x.packageId === packageId && x.actionKey === actionKey);
         return a && { ...a, ...(a.recorded ? { dropped: (inputs: Record<string, unknown>) => boundWrongly(a, inputs).dropped, container: dynamicContainer(a) } : {}) };
       },
+      fieldNames: (entity) => new Map(this.fieldsHeld(s, entity).map((f) => [f.id, f.name])),
       tableFunction: (id) => cat.functions.find((f) => f.id === id && f.kind !== "workflow_function"),
       workflowFunction: (ref) => {
         const id = ref.replace(/^workflow:/, "");

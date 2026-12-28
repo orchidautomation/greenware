@@ -21,12 +21,12 @@ test("on a source of thousands a round may use half the credits, and when all ar
   let play = await advance(t.f, ref, { runner: runner(greedy(seen, ["A1", "A3"])), maxSteps: 30 });
   expect(where(play)).toBe("gate_b gate");
   expect(seen).toHaveLength(1);
-  expect(seen[0]!.prompt).toContain("The source holds 2,792 people. Test a sample of about 6 real rows, never the whole source.");
+  expect(seen[0]!.prompt).toContain("The source holds 2,794 people. Test a sample of about 6 real rows, never the whole source.");
   expect(seen[0]!.prompt).toContain("500 credits were left when this round of tests began. It may use 250 of them");
   expect(tested(t.f, play)).toBe(6);
   expect(metered(t.f, ref).credits).toBe(240);
   expect(seen[0]!.refused.at(-1)).toMatchObject({ code: "budget_would_exceed", details: { runsThatFit: 0 } });
-  expect(play.statusMessage).toContain("Tested on a sample: 6 of the 2,792 people in the source.");
+  expect(play.statusMessage).toContain("Tested on a sample: 6 of the 2,794 people in the source.");
   expect(play.statusMessage).toContain("Testing stopped at the credits this round of tests could use (240 of 250), with A2, A4 not proven. To test them too and keep what is proven: gw test-more acme/sample-01 ·");
 
   // Going on uses no build loop, the earlier runs still count, and all that is left is open to it.
@@ -75,7 +75,7 @@ test("cheap runs don't make it test everybody: the number of records has its own
   expect(full.message).toContain("may test 12 different real rows, it has tested 12");
   const most = 12;
   expect(tested(t.f, play)).toBe(most);
-  expect(play.statusMessage).toContain(`Tested on a sample: ${most} of the 2,792 people in the source.`);
+  expect(play.statusMessage).toContain(`Tested on a sample: ${most} of the 2,794 people in the source.`);
   expect(play.statusMessage).toContain(`gw test-more ${refString(ref)}`);
   expect(play.statusMessage).not.toContain("--credits");
 });

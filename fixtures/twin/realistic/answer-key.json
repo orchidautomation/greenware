@@ -168,7 +168,7 @@
     "opted_out_on_duplicate_person": {
       "entity": "people",
       "what": "Not opted out on this record; another record with the same email is",
-      "ids": [201137]
+      "ids": [201137, 200301, 200849]
     },
     "owner_left": {
       "entity": "people",
@@ -573,7 +573,7 @@
       "name": "Email opt-outs",
       "entityType": "people",
       "standing": "right",
-      "count": 99,
+      "count": 101,
       "why": "Every record opted out. A second record of the same person may not be"
     },
     {
@@ -636,7 +636,7 @@
       "name": "Untitled audience",
       "entityType": "people",
       "standing": "everyone",
-      "count": 2792,
+      "count": 2794,
       "why": "No filter: every person"
     },
     {
@@ -665,7 +665,7 @@
       "name": "Source - Newsletter",
       "entityType": "people",
       "standing": "list",
-      "count": 318
+      "count": 320
     },
     {
       "id": "audseg_9tngxf",
@@ -992,7 +992,7 @@
         "Leave out customers (also under an acquired brand or on a duplicate record), companies with an open deal (also on a duplicate record), partners, competitors and the outbound test's control group",
         "Leave out people who opted out, on any record with their email, or were contacted in the last 30 days"
       ],
-      "target": [200120, 200249, 200301, 200590, 200829, 200838, 200928, 200954, 201158, 201367, 201442, 201489, 201681, 201732, 201922, 201926, 201960, 202151, 202316, 202321, 202435, 202565],
+      "target": [200120, 200249, 200590, 200829, 200838, 200928, 200954, 201158, 201367, 201442, 201489, 201681, 201732, 201922, 201926, 201960, 202151, 202316, 202321, 202435, 202565],
       "oneOf": [],
       "exclude": {
         "not_the_buyer": {
@@ -1018,6 +1018,10 @@
         "customer": {
           "why": "A current customer",
           "ids": [200153, 200199, 200582, 200621, 200778, 201034, 201215, 201269, 201420, 201577, 201599, 201638, 201740, 201835, 201840, 201881, 201935, 202000, 202221, 202262, 202684]
+        },
+        "opted_out_on_duplicate_person": {
+          "why": "Another record with this email opted out",
+          "ids": [200301]
         },
         "customer_on_duplicate": {
           "why": "Another record with this domain is a current customer",
