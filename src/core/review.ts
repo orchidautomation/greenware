@@ -26,6 +26,7 @@ import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
+import { conversionLines } from "./workbook.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
@@ -81,7 +82,7 @@ function readOptional<T>(dir: string, file: string, parse: (raw: unknown) => T):
 /** The files the person should read before deciding, in the play folder, exactly those the gate's approval is bound to plus the rulings. */
 export function gateReviewFiles(f: Factory, play: PlayState, gate: "A" | "B"): string[] {
   const dir = playDir(f, play);
-  const bound = gateArtifacts(play.deliverable, gate).map((x) => x.replace(/\?$/, ""));
+  const bound = gateArtifacts(play.deliverable, gate, !!play.workbook).map((x) => x.replace(/\?$/, ""));
   const extra = play.deliverable !== "workflow" ? [] : gate === "A" ? ["requirements.json", "needs-ruling.md"] : ["audit.json", "workflow.built.mmd", "golive.md"];
   return [...new Set([...bound, ...extra])].filter((x) => existsSync(join(dir, x)));
 }
@@ -310,7 +311,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return plainLines([target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
+    return plainLines([target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...conversionLines(playDir(f, play)), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
   return [...plainLines([...owedLines(f, play), target, ...cost]), ...gateBLines(report)];

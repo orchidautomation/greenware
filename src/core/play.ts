@@ -9,7 +9,8 @@ import { hasFactorySecret, MISSING_SECRET_HINT, verifyRecord } from "./integrity
 import { listed, printable } from "./printable.ts";
 import { isPlaceholder } from "./reasons.ts";
 import { holdsSecret, NOT_A_SECRET, plain, refuseSecrets, shownBack } from "./secrets.ts";
-import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
+import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId, type WorkbookSnapshot } from "./schemas.ts";
+import { WORKBOOK_FILE, workbookBytes } from "./workbook.ts";
 
 export interface PlayRef {
   client: string;
@@ -248,7 +249,7 @@ export const MOVING_FROM = "Being moved here from ";
  * idea names, and nobody said which one it is for) the play is held from its first write: see hold.ts. `movedFrom` is
  * the held play whose words these are: the new play is held too, until moveHeld lets it go.
  */
-export function createPlay(f: Factory, named: string, idea: string, opts: { id?: string; notASecret?: boolean; namesClients?: readonly { id: string; name: string }[]; movedFrom?: PlayRef } = {}): PlayState {
+export function createPlay(f: Factory, named: string, idea: string, opts: { id?: string; notASecret?: boolean; namesClients?: readonly { id: string; name: string }[]; movedFrom?: PlayRef; workbook?: WorkbookSnapshot } = {}): PlayState {
   checkIdea(idea, findClient(f, named) ?? undefined, opts);
   refuseSecrets(opts.id, "The --id");
   const problem = opts.id === undefined ? null : newIdProblem(opts.id);
@@ -272,23 +273,26 @@ export function createPlay(f: Factory, named: string, idea: string, opts: { id?:
   if (existsSync(join(playDir(f, ref), "state.json"))) throw new FactoryError(`Play ${refString(ref)} exists`);
   const written = `# Idea\n\n${idea}\n`;
   // Damaged, not free: writing here would replace its idea. The same words, and nothing else yet, are a start cut short.
-  if (isLost(f, ref) && !(readText(join(playDir(f, ref), "idea.md")) === written && readdirSync(playDir(f, ref)).length === 1)) {
+  if (isLost(f, ref) && !(readText(join(playDir(f, ref), "idea.md")) === written && readdirSync(playDir(f, ref)).every((x) => x === "idea.md" || x === WORKBOOK_FILE))) {
     throw new FactoryError(`${playDir(f, ref)} already holds a play, and its state.json is missing, though the rest of the play is there. Nothing was started or changed. Restore that file from git, or give the new play another --id.\nnext: gw doctor`);
   }
   const ts = nowIso();
   const others = opts.namesClients ?? [];
   const from = opts.movedFrom;
+  const workbook = opts.workbook ? { snapshot: opts.workbook, ...workbookBytes(opts.workbook) } : null;
   const state = PlayState.parse({
     schema: "greenware.play/v1",
     id,
     client,
     idea,
+    ...(workbook ? { workbook: { id: workbook.snapshot.workbook.id, sha256: workbook.hash } } : {}),
     stage: "decompose",
     ...(from ? { status: "waiting_human", statusMessage: `${MOVING_FROM}${refString(from)}` } : others.length ? { status: "waiting_human", statusMessage: `The idea names ${listed([...new Set(others.map((o) => o.name))], "and")} too: which client is it for?` } : { status: "ready" }),
     createdAt: ts,
     updatedAt: ts,
   });
   writeAtomic(join(playDir(f, ref), "idea.md"), written);
+  if (workbook) writeAtomic(join(playDir(f, ref), WORKBOOK_FILE), workbook.text);
   savePlay(f, state);
   recordCreated(f, state, opts);
   return state;
@@ -298,7 +302,7 @@ export function createPlay(f: Factory, named: string, idea: string, opts: { id?:
 export function recordCreated(f: Factory, play: PlayState, opts: Pick<NonNullable<Parameters<typeof createPlay>[3]>, "notASecret" | "namesClients" | "movedFrom">): void {
   const { idea } = play;
   const others = opts.namesClients ?? [];
-  appendEvent(f, play, "play.created", { idea, ...(opts.notASecret && holdsSecret([idea]) ? { notASecret: true } : {}), ...(others.length ? { namesClients: others.map((o) => o.id) } : {}), ...(opts.movedFrom ? { movedFrom: refString(opts.movedFrom) } : {}) });
+  appendEvent(f, play, "play.created", { idea, ...(play.workbook ? { workbook: play.workbook.id } : {}), ...(opts.notASecret && holdsSecret([idea]) ? { notASecret: true } : {}), ...(others.length ? { namesClients: others.map((o) => o.id) } : {}), ...(opts.movedFrom ? { movedFrom: refString(opts.movedFrom) } : {}) });
 }
 
 /** A play folder listPlays couldn't read: the CLI warns about it on stderr instead of failing the board. */

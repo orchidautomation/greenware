@@ -533,6 +533,7 @@ next: gw client research initech
 gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach] [--not-a-secret] [--json]
 gw idea <client> - [--id <play-id>] [--no-run | --detach] [--not-a-secret] [--json]
 gw idea [<client>] --from <client>/<play> [--id <play-id>] [--no-run | --detach] [--json]
+gw idea <client> --workbook <wb_id> ["<what to change>"] [--table <t_id>]... [--id <play-id>] [--no-run | --detach] [--not-a-secret] [--json]
 ```
 
 Starts a play and runs it to its first stop (usually Clarify's questions). On a live factory it first warns when the client isn't onboarded (see `gw client status`): the warning names the missing items and appears under `warnings` in `--json`. Under Herdr it opens the play's tab. `--no-run` only queues it; run it later with `gw run <client>/<play> --detach`.
@@ -561,6 +562,8 @@ When the idea names several clients, the second one reads `gw idea --from acme/l
 `--from` takes only a play that waits for this. It makes a play of the saved words, unchanged, for the client you name, stops the waiting play (its message reads `Moved to globex/…`), and only then lets the new one run. When the new play can't be created, nothing changes and the first one keeps waiting. If the command is cut short, run it again: it finishes the move with the play it had made, and never makes a second one. Until then neither play runs: `gw run`, `gw retry` and a move to another client are refused, and they, `gw show` and `gw inbox` give that one command. `gw stop` on the first play drops the move: it stops both plays and names both (`alsoStopped` in `--json`). Once a move is finished it is over: `gw retry` lets the first play wait again, and moving it again starts another play. `--json` has the old play in `movedFrom`. Like `gw run` on such a play, it is refused inside a play stage.
 
 Nothing is saved when the idea holds a password, API key, token or login ([why](/reference/troubleshooting#this-idea-looks-like-it-holds--so-nothing-was-saved)), or has no letter or number in it. A known key, a private key or a link with a login in it is always refused. When only a word such as "password" and a value beside it gave it away, gw names the line: at a terminal it asks whether to save it anyway (only `y` or `yes` does), and elsewhere `--not-a-secret` does, once you have read that line.
+
+`--workbook` rebuilds an existing Clay workbook as a workflow ([guide](/guides/running-plays#rebuild-an-existing-workbook)). gw reads the workbook's tables, columns and column settings from the client's Clay workspace and saves them in the play as `source-workbook.json`. It reads no rows, spends nothing and changes nothing in Clay. The idea is optional: say what should be different, or leave it out to rebuild the same job. To pipe the words in, put a `-` where the idea goes; without one a pipe isn't read. `--table`, which can be repeated, reads only the tables you name. If any table or column can't be read, no play is made. `--json` adds `workbook` (`id`, `name`, `tables`, `columns`, `skipped`, `redacted`). gw doesn't ask which client the words are for, because the workbook is in that client's own workspace. It doesn't go with `--from`.
 
 ### gw run
 

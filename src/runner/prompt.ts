@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { workbookPrompt } from "../core/workbook.ts";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { PACKAGE_BLUEPRINTS_DIR, resolveBlueprints } from "../core/blueprints.ts";
 import { clientDir, PACKAGE_ROOT } from "../core/factory.ts";
@@ -159,6 +160,7 @@ export function renderStagePrompt(
     requirements: requirementsDigest(loadRequirements(playDir(f, play))),
   };
   let prompt = `${renderTemplate(common, vars)}\n\n${renderTemplate(body, vars)}`;
+  prompt += workbookPrompt(playDir(f, play), { ...play, stage });
   if (stage === "clarify") {
     const unsaved = unsavedStandardsLists(f, play.client, dirs.client);
     if (unsaved.length) {

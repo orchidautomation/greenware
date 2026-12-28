@@ -85,7 +85,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "client suppression": { value: ["csv", "column"], boolean: ["yes"], positionals: ["<id>", "<name>"] },
   "client list": { boolean: ["json"], positionals: [] },
 
-  idea: { value: ["id", "from"], boolean: ["not-a-secret", ...ADVANCE], positionals: ["<client>", "<raw idea>"], rest: true },
+  idea: { value: ["id", "from", "workbook"], repeatable: ["table"], boolean: ["not-a-secret", ...ADVANCE], positionals: ["<client>", "<raw idea>"], rest: true },
   run: { boolean: ["json", "detach"], positionals: ["<client>/<play>"] },
   status: { boolean: ["json", "watch", "full"], positionals: ["<client>"] },
   recheck: { boolean: ["json"], positionals: [] },

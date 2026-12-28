@@ -1,0 +1,49 @@
+{
+  "exitCode": 0,
+  "stdout": {
+    "data": [
+      {
+        "id": "t_seeds1",
+        "name": "Closed-won seeds",
+        "description": null,
+        "workbook": {
+          "id": "wb_demo1",
+          "name": "Closed-won lookalikes"
+        },
+        "queryEnabled": false,
+        "createdAt": "2026-11-02T10:00:00.000Z",
+        "owner": {
+          "id": "1001"
+        }
+      },
+      {
+        "id": "t_look1",
+        "name": "Lookalikes",
+        "description": null,
+        "workbook": {
+          "id": "wb_demo1",
+          "name": "Closed-won lookalikes"
+        },
+        "queryEnabled": false,
+        "createdAt": "2026-11-02T10:00:00.000Z",
+        "owner": {
+          "id": "1001"
+        }
+      },
+      {
+        "id": "t_arch1",
+        "name": "Lookalikes archive",
+        "description": null,
+        "workbook": {
+          "id": "wb_demo1",
+          "name": "Closed-won lookalikes"
+        },
+        "queryEnabled": false,
+        "createdAt": "2026-11-02T10:00:00.000Z",
+        "owner": {
+          "id": "1001"
+        }
+      }
+    ]
+  }
+}

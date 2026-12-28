@@ -38,6 +38,7 @@ import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 import { CUT_COUNTS, type CutCount, cutLine, emptyCuts, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
 import { planSuppressionHashes, suppressionListDrift } from "./suppression.ts";
 import { snapshotOf } from "./snapshot.ts";
+import { workbookProblem } from "./workbook.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
 
 /** Artifacts a gate approval is bound to. Changing any of them after approval voids it. */
@@ -64,13 +65,19 @@ function gateAStageErrors(dir: string, config: FactoryConfig, play: string, deli
   };
 }
 
-export function gateArtifacts(kind: Deliverable, gate: "A" | "B"): string[] {
+/**
+ * Gate A of a play that rebuilds a workbook is bound to the workbook as read and to the plan's account of it. Only those
+ * plays: a longer list for every play would void the rulings plays in flight already recorded (replanScopeIssue).
+ */
+const WORKBOOK_ARTIFACTS = ["source-workbook.json", "conversion.json"];
+
+export function gateArtifacts(kind: Deliverable, gate: "A" | "B", workbook: boolean): string[] {
   if (kind === "segment" && gate === "A") return ["spec.md", "segment.json", "segment-count.json"];
   if (kind === "one_off_search" && gate === "A") return ["spec.md", "search.json", "search-size.json"];
   if (buildsFunction(kind)) return gate === "A"
     ? ["spec.md", "contract.json", ...(kind === "routine" ? ["routine.json"] : [])]
     : ["build.json", "verification.md", "verification.json", "snapshot.json"];
-  return GATE_ARTIFACTS[gate];
+  return gate === "A" && workbook ? [...GATE_ARTIFACTS.A, ...WORKBOOK_ARTIFACTS] : GATE_ARTIFACTS[gate];
 }
 
 function revisionStage(kind: Deliverable, gate: "A" | "B"): StageId {
@@ -86,9 +93,9 @@ export interface GateFingerprint {
 
 export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = false): GateFingerprint {
   const dir = playDir(f, ref);
-  const { deliverable } = loadPlay(f, ref);
+  const { deliverable, workbook } = loadPlay(f, ref);
   const files: Record<string, string> = {};
-  const parts = gateArtifacts(deliverable, gate).flatMap((entry) => {
+  const parts = gateArtifacts(deliverable, gate, !!workbook).flatMap((entry) => {
     // A trailing "?" marks an optional artifact: hashed when present, so adding it later voids the approval.
     const optional = entry.endsWith("?");
     const file = optional ? entry.slice(0, -1) : entry;
@@ -1159,6 +1166,8 @@ export function gateAArtifactProblem(f: Factory, ref: PlayRef, state: PlayState)
   const dir = playDir(f, ref);
   const workflow = state.deliverable === "workflow";
   const revise = workflow ? "plan" : "spec";
+  const workbook = workbookProblem(dir, state);
+  if (workbook) return { message: `Cannot approve Gate A: ${workbook}.`, checks: [workbook], to: revise };
   if (canonical(loadStandards(f, ref.client)) !== canonical(standardsIn(dir))) {
     return { message: `Client standards changed. Reject Gate A and revise the ${revise}.`, checks: ["the client's standards changed since the stages ran"], to: revise };
   }
@@ -1861,7 +1870,7 @@ function standingApproval(f: Factory, state: PlayState, typed: string, asIs: Gat
     : "only a ruling with a line like `Plan limit: cap 25 -> 10` can be approved unseen; a prose ruling asks for a change, so you need to review the replan";
   if (why) throw new FactoryError(`--approve can't apply: ${why}. Rule without --approve and approve the replan at the gate.`);
   // The directive is checked as typed first: a malformed one is an error of its own.
-  const expected = expectedReplan(playDir(f, state), GATE_ARTIFACTS.A, ruling);
+  const expected = expectedReplan(playDir(f, state), gateArtifacts("workflow", "A", !!state.workbook), ruling);
   const lines = ruling.split("\n");
   const limit = lines.filter(hasPlanLimit).join("\n");
   // An answer to what the planner asked may come along: the replan reads it from feedback/.
@@ -1899,7 +1908,7 @@ export function applyAutoApprove(f: Factory, ref: PlayRef): boolean {
   // One recorded by an older gw can carry words it never covered.
   const rest = linesOf(auto.comment).filter((l) => !hasPlanLimit(l));
   if (rest.length) return decline(`it also says "${rest.join("; ")}", which only you can decide`);
-  const issue = replanIssue(playDir(f, ref), GATE_ARTIFACTS.A, auto.expected, auto.comment);
+  const issue = replanIssue(playDir(f, ref), gateArtifacts("workflow", "A", !!play.workbook), auto.expected, auto.comment);
   if (issue) return decline(issue);
   try {
     decideGate(f, ref, { gate: "A", decision: "approved", by: auto.by, comment: `Approved by ruling (--approve, ${auto.at}): ${auto.comment}`, byRuling: true });

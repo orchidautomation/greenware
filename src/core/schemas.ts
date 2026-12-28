@@ -144,12 +144,47 @@ export type Unruled = z.infer<typeof Unruled>;
 const rulings = (legacy: Pick<Ruling, "state">) =>
   z.array(z.preprocess((x) => (typeof x === "string" ? { finding: null, stage: /^audit\b/i.test(x) ? "audit" : "verify", text: x, snapshotId: null, ...legacy } : x), Ruling));
 
+/** A Clay workbook as `gw idea --workbook` read it (source-workbook.json): columns and their settings, never rows. */
+export const WorkbookSnapshot = z.object({
+  schema: z.literal("greenware.workbook/v1"),
+  readAt: z.string(),
+  mode: z.enum(["live", "twin"]),
+  workspaceId: z.string().min(1),
+  workbook: z.object({ id: z.string().min(1), name: z.string(), description: z.string().nullable() }),
+  tables: z.array(z.object({
+    id: z.string().min(1), name: z.string(), description: z.string().nullable(), rowCount: z.number().nullable(),
+    /** `settings` and `sources` are Clay's own, whose shape its help doesn't fix, less the secrets gw took out. */
+    columns: z.array(z.object({ id: z.string().min(1), name: z.string(), type: z.string().min(1), settings: z.unknown().optional(), sources: z.unknown().optional() })),
+  })),
+  /** Tables of the workbook that were not read, and why. */
+  skipped: z.array(z.object({ id: z.string(), name: z.string(), why: z.string() })),
+  /** Columns whose settings held a password, key or webhook address, and what kind. Never the value. */
+  redacted: z.array(z.object({ table: z.string(), column: z.string(), what: z.array(z.string()) })),
+});
+export type WorkbookSnapshot = z.infer<typeof WorkbookSnapshot>;
+
+/** conversion.json: what the plan does with each column of the workbook it rebuilds. */
+export const Conversion = z.object({
+  columns: z.array(z.object({
+    table: z.string().min(1),
+    column: z.string().min(1),
+    outcome: z.enum(["node", "trigger", "reused_function", "dropped", "manual"]),
+    /** The node, trigger or function id that does the column's job. */
+    target: z.string().optional(),
+    /** Why nothing in the workflow does. */
+    reason: z.string().optional(),
+  })),
+});
+export type Conversion = z.infer<typeof Conversion>;
+
 export const PlayState = z.object({
   schema: z.literal("greenware.play/v1"),
   id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
   /** Same rule as ClientConfig.id: it becomes part of paths and Herdr commands. */
   client: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
   idea: z.string().min(1),
+  /** The workbook this play rebuilds, and the hash of the source-workbook.json the engine wrote for it. */
+  workbook: z.object({ id: z.string(), sha256: z.string() }).optional(),
   deliverable: Deliverable.default("workflow"),
   blueprint: z.string().nullable().default(null),
   /** The version of `blueprint` Decompose matched: its source and content hash, from the play's context snapshot (src/core/blueprints.ts). */

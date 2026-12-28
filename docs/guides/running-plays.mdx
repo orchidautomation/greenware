@@ -89,6 +89,41 @@ For a segment, review the DSL query, its AST filter and the measured count befor
 
 If Clay holds a function conversion for a second approval, check the source group and snapshot in Clay before deciding that request. Then run `gw retry <client>/<play>` to read back the decision. Greenware won't submit a second conversion when the first result is uncertain. The workspace must have workflow functions enabled.
 
+### Rebuild an existing workbook
+
+To turn a Clay workbook into a workflow, give its id instead of an idea. `gw clay --client acme workbooks list` prints the ids:
+
+```bash
+gw idea acme --workbook wb_demo1 --id lookalikes-wb
+```
+
+```txt
+✓ Created acme/lookalikes-wb
+  idea: Rebuild the Clay workbook "Closed-won lookalikes" as a Clay Workflow that does the same job.
+  workbook: Closed-won lookalikes (wb_demo1): 2 tables, 7 columns
+    Closed-won seeds (t_seeds1): 2 columns
+    Lookalikes (t_look1): 5 columns
+! Not read: Lookalikes archive (t_arch1), an archive table
+! Took passwords, keys or webhook addresses out of 1 column before saving. Connect those tools in Clay
+  A table missing here is one this Clay login can't see.
+```
+
+Compare the tables with the workbook in Clay before you go on. To change something on the way, say so after the id: `gw idea acme --workbook wb_demo1 'same job, but daily'`. Add `--table t_look1` to read one table only.
+
+This is a rebuild, not a copy. Clay has no command that converts a workbook, so the play goes through the usual stages and builds a new workflow from the workbook's logic. Plan has to say what becomes of every column, in `conversion.json`: a node, a trigger, a function you already have, a step a person does, or dropped. A column it leaves out sends the plan back. Gate A counts them and names each one the workflow won't do:
+
+```txt
+Rebuilds workbook "Closed-won lookalikes" (wb_demo1), read 2026-12-28: 2 tables, 7 columns (conversion.json):
+  3 in workflow nodes, 2 from triggers, 0 in reused functions, 1 left to a person, 1 dropped
+  a person does: "Lookalikes › Post to router": The router needs a connection first
+  dropped: "Lookalikes › Notes": Free text nobody reads
+```
+
+- **Rows stay where they are.** gw reads columns and their settings, never row data. A workflow can't write table rows either: [where results go instead](/guides/no-audiences#results-meant-for-a-clay-table).
+- **The workbook keeps running.** gw never changes it or turns it off. Once the workflow is live, stop the workbook in Clay yourself, or both do the job.
+- **Changes after the import aren't seen.** The play works from what gw read when it started. If the workbook changes, start a new play.
+- **Logins are taken out.** gw removes passwords, keys and webhook addresses it recognizes in a column's settings before it saves them. It can miss one written in an unusual way, so read `source-workbook.json` before you commit the play to git.
+
 ## Answer the questions
 
 ```bash

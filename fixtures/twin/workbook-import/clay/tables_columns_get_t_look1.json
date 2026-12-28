@@ -1,0 +1,80 @@
+{
+  "exitCode": 0,
+  "stdout": {
+    "data": [
+      {
+        "type": "source",
+        "id": "f_src2",
+        "name": "From seeds",
+        "updatedAt": "2026-11-02T10:00:00.000Z",
+        "sources": [
+          {
+            "id": "s_2",
+            "name": "Closed-won seeds",
+            "numSourceRecords": 900,
+            "sourceType": "table"
+          }
+        ]
+      },
+      {
+        "type": "action",
+        "id": "f_sim1",
+        "name": "Find similar",
+        "updatedAt": "2026-11-02T10:00:00.000Z",
+        "settings": {
+          "actionKey": "find-similar-companies",
+          "actionVersion": 1,
+          "inputsBinding": [
+            {
+              "name": "domain",
+              "formulaText": "{{f_dom1}}"
+            }
+          ]
+        }
+      },
+      {
+        "type": "basic",
+        "id": "f_fit1",
+        "name": "Fit score",
+        "updatedAt": "2026-11-02T10:00:00.000Z",
+        "settings": {
+          "dataType": "number",
+          "formulaText": "Number({{f_sim1}}?.employees >= 200) * 70"
+        }
+      },
+      {
+        "type": "action",
+        "id": "f_post1",
+        "name": "Post to router",
+        "updatedAt": "2026-11-02T10:00:00.000Z",
+        "settings": {
+          "actionKey": "http-api",
+          "conditionalRunFormulaText": "{{f_fit1}} >= 70",
+          "inputsBinding": [
+            {
+              "name": "url",
+              "formulaText": "\"https://router.example/webhook/in-9f3k2\""
+            },
+            {
+              "name": "headers",
+              "formulaText": "{\"X-Api-Key\": \"synthetic-not-real-4821\"}"
+            },
+            {
+              "name": "body",
+              "formulaText": "{{f_dom1}}"
+            }
+          ]
+        }
+      },
+      {
+        "type": "basic",
+        "id": "f_note1",
+        "name": "Notes",
+        "updatedAt": "2026-11-02T10:00:00.000Z",
+        "settings": {
+          "dataType": "text"
+        }
+      }
+    ]
+  }
+}

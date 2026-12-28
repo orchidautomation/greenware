@@ -23,6 +23,7 @@ import { join, resolve } from "node:path";
 import { foldName, saysNothing } from "./lenient.ts";
 import { pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import type { z } from "zod";
+import { conversionErrors, WORKBOOK_FILE } from "./workbook.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { AUDIENCES_FILE, validateAudienceResolution } from "./audience-resolution.ts";
 import { recipeCitationErrors } from "./audience-recipes.ts";
@@ -984,6 +985,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
     case "decompose": {
       checkHeadings(dir, "breakdown.md", errors);
       const b = checkJson(dir, "breakdown.json", Breakdown, errors);
+      if (b && b.requestType !== "workflow" && existsSync(join(dir, WORKBOOK_FILE))) errors.push(`breakdown.json: requestType is "${b.requestType}", but this play rebuilds a workbook (${WORKBOOK_FILE}) as a workflow: use "workflow"`);
       if (b?.requestType === "workflow") checkDestinations(dir, b.destinations, errors);
       if (b?.blueprint && !blueprintIds(dir).includes(b.blueprint)) {
         errors.push(`breakdown.json: blueprint "${b.blueprint}" has no folder under blueprints/ (available: ${blueprintIds(dir).join(", ") || "none"}). Use one of those ids exactly, or null when nothing fits`);
@@ -1100,6 +1102,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         checkGoLive(dir, errors, prereqs.triggers);
         checkPathNodes(dir, prereqs.triggers, errors);
       }
+      errors.push(...conversionErrors(dir, prereqs?.triggers ?? [], section(planText, "## Function reuse")));
       if (planText) {
         errors.push(...checkStandards(dir, planText, "plan.md"));
       }
