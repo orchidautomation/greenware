@@ -61,14 +61,16 @@ import {
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, clayDraftErrors, draftErrorsBeforeVerify, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, pendingFunction, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
-import { readSnapshot, snapshotMismatch } from "./snapshot.ts";
+import { readSnapshot, shownSnapshot, snapshotMismatch } from "./snapshot.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
 import { previewAudienceChanges } from "./gate-asks.ts";
+import { agreedErrors, statesAgreed } from "./agreed.ts";
+import { keepAccepted, keptAfter, keptBefore } from "./kept.ts";
 import { riskErrors } from "./plan-risks.ts";
 import { readyFlag } from "./ready-reason.ts";
 import { putBackApproved } from "./approved-files.ts";
-import { acceptanceIds, isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, listedAfterGateA, notCheckedLine, loadApproval, ENGINE, replanByItself, voidGateB } from "./gates.ts";
+import { acceptanceIds, earlierFailures, isGateApproved, letReportGo, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, listedAfterGateA, notCheckedLine, loadApproval, ENGINE, replanByItself, voidGateB } from "./gates.ts";
 import { clayList, LOOP_FROM, writeList } from "./fix-list.ts";
 import { capReasons, changedSinceRefused, type DraftRefusal, earlierPublishes, GO_LIVE_REFUSED, refusedDraft, reopenForDraft, SAME_REFUSAL, sameReason } from "./publish-refusal.ts";
 import { leftByPublish, liveAfterRefusal, liveAtGateB, liveWaysOn } from "./live-version.ts";
@@ -111,7 +113,7 @@ import { checkSegmentCount } from "./segments.ts";
 import { attemptEnded, startedAgain } from "./same-stop.ts";
 import { confirmedLines, noteConfirmed, planHash } from "./confirmed.ts";
 import { untestedBecause } from "./untested.ts";
-import { failedOnDisk, failedPrompt, failedSoFar } from "./failed-checks.ts";
+import { failedPrompt, failedSoFar } from "./failed-checks.ts";
 import { endSample, samplePrompt, startSample, stillProven } from "./test-sample.ts";
 import { cutLine, previewCuts, utc } from "./cuts.ts";
 import { andList } from "./icp-rule.ts";
@@ -146,6 +148,9 @@ export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
  */
 const RECHECK_FILE = ".clay-recheck.json";
 const Recheck = z.object({ stage: z.string(), startedAt: z.string(), kept: z.number().int() });
+
+/** The play goes on with the checks of the draft Build already made, after a wait or a retry: no agent runs, so nothing new is built in. */
+export const checksOnlyNext = (f: Factory, play: PlayState): boolean => play.stage === "build" && existsSync(join(playDir(f, play), RECHECK_FILE));
 
 /**
  * The marker lives in the play folder, which stage agents write, and it skips an agent: the engine signs it, and
@@ -748,7 +753,7 @@ function askedAgain(f: Factory, play: PlayState): string {
   // A gw killed right after Clay's refusal left the old approval standing: it was for a draft that no longer exists.
   const last = loadApproval(f, play, "B");
   if (last?.decision === "approved" && last.at < refused.at) voidGateB(f, play, `Clay refused to publish it: ${refused.reasons[0] ?? "it gave no reason"}`);
-  const snap = snapshotOf(f, play);
+  const snap = shownSnapshot(f, play);
   return ` · asked again because Clay refused to publish the draft you approved before: ${refused.reasons[0] ?? "it gave no reason"}${snap ? ` · ${changedSinceRefused(refused, snap)}` : ""} · ${buildsFunction(play.deliverable) ? "nothing was converted into a function" : `Clay showed nothing live at ${nowIso().slice(11, 16)} UTC`}`;
 }
 
@@ -895,9 +900,6 @@ function firstStepFinding(f: Factory, play: PlayState): { finding: string; note:
 
 /** Clarify has asked: the play waits for the person's answers. */
 const waitForAnswers = (f: Factory, play: PlayState): PlayState => setStatus(f, play, "waiting_human", questionsWaiting(f, play, loadQuestions(f, play)));
-
-/** What failed in the report an older gw accepted, kept before that report goes (failed-checks.ts). */
-const earlierFailures = (f: Factory, play: PlayState): PlayState["failedChecks"] => failedOnDisk(f, play, loadApproval(f, play, "A")?.at);
 
 /** Stage-specific consequences of a valid stage result. */
 function afterSuccess(f: Factory, play: PlayState): PlayState {
@@ -1188,7 +1190,7 @@ function leaveOldGoLivePass(f: Factory, play: PlayState): PlayState {
     "# Restore the tested draft\n\nAn older Greenware applied golive.md to the draft before Gate B. Go-live edits now apply at Publish, after Gate B approves, and the draft must hold the tested values. Set every value golive.md changes back to its tested value (the left side of each edit), read each node back, and change nothing else.\n",
   );
   appendEvent(f, play, "note", { goLive: "left the pre-Gate B go-live pass; Build restores the tested values" }, play.stage);
-  return savePlay(f, { ...play, stage: "build", goLive: undefined, testedDraft: undefined, failedChecks: earlierFailures(f, play), verifiedReportHash: undefined, auditedHashes: undefined });
+  return savePlay(f, { ...play, stage: "build", goLive: undefined, testedDraft: undefined, ...letReportGo(f, play) });
 }
 
 /** A deterministic engine stage (no agent). */
@@ -1259,7 +1261,7 @@ function backToVerify(f: Factory, play: PlayState): PlayState {
   const since = play.attempts.slice(play.attempts.map((a) => a.stage !== "verify" && a.stage !== "audit").lastIndexOf(true) + 1);
   const again = since.filter((a) => a.stage === "verify" && a.outcome === "success").length > 1;
   // What failed before is read while the hash still shows that this report isn't the accepted one.
-  const next: PlayState = { ...play, stage: "verify", failedChecks: earlierFailures(f, play), verifiedReportHash: undefined, auditedHashes: undefined };
+  const next: PlayState = { ...play, stage: "verify", ...letReportGo(f, play) };
   const why = "verification.json changed after Verify's checks passed, so Gate B couldn't be approved on it";
   return again
     ? setStatus(f, next, "blocked", `Verify: ${why}, and it isn't the first time. Find out what writes to it, such as an agent left open in another pane. Then have Verify test the draft again, and Audit after it: gw retry ${refString(play)}`)
@@ -1692,6 +1694,9 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     previousErrors = previousErrors.filter((e) => !/^needs-ruling\.md is(?:n't what| written by)/.test(e));
     play = settleRulingFile(f, play).play;
   }
+  // Whatever happened to the files since the last stage ended, this one reads what the person agreed to.
+  const { kept, changed } = keptBefore(f, play);
+  if (changed.length) appendEvent(f, ref, "note", { agreedPutBack: changed.map((x) => `${x.what}: ${x.how}`) }, play.stage);
   await ensureWorkspaceFacts(f, play.client);
   if (play.stage === "research" && !recheck) {
     // Research starts from the audience map, so what changed since a person agreed it is flagged first (ORCHID-746).
@@ -1773,8 +1778,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   if (play.stage === "document" && play.deliverable === "workflow") {
     // The operator docs describe the audience the published workflow runs on, read from Clay now, not the plan's.
-    const snap = snapshotOf(f, play);
-    const why = snap
+    const { snap, problem } = readSnapshot(f, play);
+    const why = problem
+      ? snapshotMismatch(f, play, problem)
+      : snap
       ? recordDocumentAudiences(f, play, (args) => clayx(args, { factory: f, client: loadClient(f, play.client), stage: "document", play, mode: f.config.clay }), snap.workflowId)
       : "Document needs the published workflow's id, but snapshot.json is missing";
     const passing = why && clayTrouble(f, play, from);
@@ -1787,7 +1794,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   if (play.stage === "clarify") restoreFollowUpRound(f, play);
   // Clarify's first round over an existing questions.json is a re-read of the idea: the person's answers carry over.
-  const priorAnswers = play.stage === "clarify" && play.clarifyRounds === 0 ? safeQuestions(f, play) : null;
+  const priorAnswers = play.stage === "clarify" && play.clarifyRounds === 0 && kept.questions.length ? { round: 1, questions: kept.questions } : null;
   const questionsFile = join(ctx.dir, "questions.json");
   const questionsBefore = existsSync(questionsFile) ? readFileSync(questionsFile, "utf8") : null;
   const decidedIn = join(ctx.dir, decisionsFile(play.deliverable) ?? "");
@@ -1833,6 +1840,9 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const i = findAttempt(cur, key);
     if (i < 0 || cur.attempts[i]!.endedAt || !run.lease.held()) return cur;
     keepOut();
+    // The next run would take what this one left for how it found it.
+    guardPersonAnswers(play.stage, ctx.dir, questionsBefore);
+    keptAfter(f, play, kept);
     const why = run.signal.reason instanceof Error ? run.signal.reason.message : typeof run.signal.reason === "string" ? run.signal.reason : (result.error ?? "the run was stopped");
     return closeInterrupted(f, cur, why, false);
   }
@@ -1840,7 +1850,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   keepOut();
   if (play.attention) play = savePlay(f, { ...play, attention: undefined });
   // Before anything else, so a tampered file is put back even when the run itself failed.
-  const answerErrors = [...guardPersonAnswers(play.stage, ctx.dir, questionsBefore), ...guardPersonRows(ctx.dir, personRows), ...guardDecisions(play, ctx.dir, decisionsBefore)];
+  const answerErrors = [...guardPersonAnswers(play.stage, ctx.dir, questionsBefore), ...keptAfter(f, play, kept), ...guardPersonRows(ctx.dir, personRows), ...guardDecisions(play, ctx.dir, decisionsBefore)];
   closePersonRows(f, ref);
   let wroteItself = false;
   if (asksHere(play) && result.ok) {
@@ -1921,7 +1931,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (!errors.length) errors = answerErrors;
     if (!errors.length && blockedStop) errors = blockedStop.errors;
     if (!errors.length && movedOn.length) errors = [`${filesSaid(movedOn)} changed while Audit ran, so this audit may not be about what ${movedOn.length === 1 ? "it says" : "they say"} now. Audit only reads ${movedOn.length === 1 ? "that file" : "those files"}: review the draft again and write only audit.json and audit.md`];
-    if (!errors.length) errors = stageErrors();
+    // What became of each thing the person agreed to is asked of the stage that just ran, never of an older play's files (ORCHID-744).
+    if (!errors.length) errors = [...stageErrors(), ...(play.deliverable === "workflow" && statesAgreed(play.stage) ? agreedErrors(ctx.dir, play.stage, play.idea) : [])];
     // After the stage's own validation, whose messages are more specific: anything else it wrote must still parse.
     if (!errors.length) errors = schemaErrors;
     if (!errors.length && play.stage === "plan") {
@@ -2016,6 +2027,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   // After validation: the carried answers are the person's own, which the validator treats as the agent's to leave alone.
   if (priorAnswers) carryAnswersForward(f, play, priorAnswers);
+  keepAccepted(f, play);
   const outcome: Outcome = play.stage === "clarify" && openQuestions(loadQuestions(f, play)).length ? "needs_clarification" : "success";
   // A round counts from the write that records what it asked, so one killed right after it isn't asked again. What failed in
   // Verify's report is on record from the write that accepts it: killed right after it, the next report is written over this one.
@@ -2043,8 +2055,10 @@ export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: Re
   const inspected = before.status === "running" ? inspectRun(f, before) : undefined;
   const lease = takeLease(f, ref, newRunId());
   try {
-    const stopped = loadPlay(f, ref);
+    let stopped = loadPlay(f, ref);
     putBackOrStop(f, stopped); // here too, so that gw retry can say so
+    // At Publish a retry only looks again and goes on if nothing is in the way, so putting the block back and leaving it to a second retry gains nothing.
+    if (stopped.status === "stopped" && stopped.stage === "publish" && !from && !opts.looked && !stoppedToLook(stopped) && stoppedFrom(f, stopped)?.from === "blocked") stopped = resumeStopped(f, stopped);
     const reset = resetHeld(f, ref, from, inspected, opts);
     return stopped.status === "blocked" || stopped.status === "manual" ? savePlay(f, { ...reset, ...startedAgain(stopped, "gw retry") }) : reset;
   } finally {
@@ -2075,6 +2089,12 @@ export function putBackFirst(f: Factory, ref: PlayRef): void {
  */
 function keptOnRetry(play: PlayState, stage: StageId): StageAttempt[] {
   return play.attempts.filter((a) => a.stage !== stage || a.outcome === "success" || a.outcome === "blocked");
+}
+
+/** A dropped Verify may have written over the accepted report, and nothing else shows that it did: what failed is read while it is still there. */
+function retried(f: Factory, play: PlayState, stage: StageId): Pick<PlayState, "attempts"> & Partial<Pick<PlayState, "failedChecks">> {
+  const attempts = keptOnRetry(play, stage);
+  return { attempts, ...(play.attempts.some((a) => a.stage === "verify" && !attempts.includes(a)) ? { failedChecks: earlierFailures(f, play) } : {}) };
 }
 
 /** `resetForRetry` for a caller that holds the play's lease. `save`: how the play is saved once it is ready again, for a caller that changes more of it in the same write. */
@@ -2127,7 +2147,7 @@ export function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, i
   let stage = play.stage;
   if (from === "verify" && stuckOnRetest(f, play)) {
     // Build changed nothing because the feedback only calls for new test runs: the tested draft stands, so go on to Verify.
-    return setStatus(f, { ...play, stage: "verify", gateFeedback: { ...play.gateFeedback!, buildPending: false }, attempts: keptOnRetry(play, "verify"), buildLoops: 0 }, "ready", "Retrying Verify: Build had nothing to change");
+    return setStatus(f, { ...play, stage: "verify", gateFeedback: { ...play.gateFeedback!, buildPending: false }, ...retried(f, play, "verify"), buildLoops: 0 }, "ready", "Retrying Verify: Build had nothing to change");
   }
   if (from) {
     const route = pipelineFor(play.deliverable);
@@ -2148,14 +2168,13 @@ export function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, i
     clearRounds(playDir(f, play));
     questionsMayChange(f, play);
   }
-  const kept = keptOnRetry(play, stage);
   // The loop budget resets only when a person starts over on purpose (--from, --fresh-budget): a crash or a Clay error retried in the middle of the loops keeps its count.
   const fresh = from || opts.freshBudget ? { buildLoops: 0 } : {};
   // Build loops only exist from Build on: a Plan or Research retry has no loop count to show.
   const inLoop = stage === "build" || stage === "verify" || stage === "audit";
   const loopCount = fresh.buildLoops ?? play.buildLoops;
   const budget = !inLoop ? "" : loopCount === 0 ? ` (build loops 0/${f.config.maxBuildLoops})` : ` (Build change ${loopCount} of ${f.config.maxBuildLoops})`;
-  const next: PlayState = { ...play, stage, attempts: kept, wait: undefined, ...fresh, ...(freshRounds ? { clarifyRounds: 0 } : {}) };
+  const next: PlayState = { ...play, stage, ...retried(f, play, stage), wait: undefined, ...fresh, ...(freshRounds ? { clarifyRounds: 0 } : {}) };
   return opts.save ? opts.save(next) : setStatus(f, next, "ready", `Retrying ${stageDef(stage).title}${budget}`);
 }
 
@@ -2409,11 +2428,15 @@ function stuckOnRetest(f: Factory, play: PlayState): boolean {
   return play.stage === "build" && !play.goLive && play.gateFeedback?.buildPending === true && play.gateFeedback.gate !== "A" && !play.gateFeedback.loop && readSnapshot(f, play).snap !== null;
 }
 
-/** Put a stopped play back exactly where it was (waiting on questions, at a gate, ready, blocked …). */
-function resumeStopped(f: Factory, play: PlayState): PlayState {
-  const stop = readEvents(f, play)
+/** Where a person's last `gw stop` found the play, and what it said then. */
+const stoppedFrom = (f: Factory, play: PlayState) =>
+  readEvents(f, play)
     .filter((e) => e.type === "note" && (e.data as { stopped?: unknown }).stopped)
     .at(-1)?.data.stopped as { from?: PlayState["status"]; message?: string | null } | undefined;
+
+/** Put a stopped play back exactly where it was (waiting on questions, at a gate, ready, blocked …). */
+function resumeStopped(f: Factory, play: PlayState): PlayState {
+  const stop = stoppedFrom(f, play);
   const from = stop?.from && stop.from !== "running" && stop.from !== "stopped" ? stop.from : "ready";
   // Whether Clarify still waits on the person is in questions.json, which they may have answered while it was stopped.
   if (from === "waiting_human" && clarifyAnswered(f, play)) return setStatus(f, play, "ready", "All questions answered");

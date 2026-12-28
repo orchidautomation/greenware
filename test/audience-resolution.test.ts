@@ -247,3 +247,12 @@ test("twin: a play with three candidate audiences resolves, validates in Researc
   for (const id of [exact, us, big]) expect(gIds).not.toContain(id);
   expect(JSON.stringify(gInventory)).not.toContain("ICP US Software");
 });
+
+test("a signal's name with an address in it: written without it, and an older play's file that has it still agrees with the inventory", () => {
+  const pins = ["sig_1 (New hires for jo@northwind.example)"];
+  const inventory = facts({ companies: [aud("audseg_exact", "ICP US Software", and(SOFTWARE, US), 4812, { pinnedBy: pins })] });
+  const candidates = resolveRole(inventory, [], ROLE);
+  expect(candidates[0]!.pinnedBy).toEqual(["sig_1 (New hires for [hidden-by-greenware: email])"]);
+  for (const pinnedBy of [candidates[0]!.pinnedBy, pins]) expect(checkRole(inventory, [], { ...ROLE, candidates: [{ ...candidates[0]!, pinnedBy }, ...candidates.slice(1)], chosen: "audseg_exact" })).toEqual([]);
+  expect(checkRole(inventory, [], { ...ROLE, candidates: [{ ...candidates[0]!, pinnedBy: [] }, ...candidates.slice(1)], chosen: "audseg_exact" }).join()).toContain("pinnedBy");
+});

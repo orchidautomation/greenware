@@ -13,7 +13,7 @@ import { appendEvent, refString } from "./play.ts";
 import { CUT_OFF, earlierPublishes, MAY_LAND, UNDECIDED } from "./publish-refusal.ts";
 import { resolveInterruptedCall } from "./ledger.ts";
 import type { PlayState } from "./schemas.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { shownSnapshot } from "./snapshot.ts";
 
 /**
  * The way on from a stop at Publish that a retry only repeats and a reopening is refused for (ORCHID-794): somebody
@@ -108,7 +108,7 @@ type Stopped = { ok: false; error: string; draft?: unknown; backToGateB?: true }
  * recorded it. `passes`: what stopped it passes with time, so Publish runs again by itself and nothing is read here.
  */
 export function withWayOn<R extends { ok: true } | Stopped>(f: Factory, play: PlayState, r: R, passes: () => boolean): R {
-  const snap = snapshotOf(f, play);
+  const snap = shownSnapshot(f, play);
   if (functionSent(f, play)) return r;
   if (r.ok || r.draft || r.backToGateB || !snap || play.deliverable === "one_off_search" || settledSaid().some((x) => r.error.includes(x)) || passes()) return r;
   const say = (error: string): R => {

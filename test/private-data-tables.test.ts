@@ -128,6 +128,18 @@ describe("audience filters in a committed file (ORCHID-765)", () => {
     ] as const) expect(query(where)).toBe(kept);
     expect(hideQuery("count from people where mobile = 5550132", null, true)).toBe('count from people where mobile = "[hidden-by-greenware: 1 value]"');
   });
+  test("a placeholder is one value, hidden already, whatever is in it", () => {
+    for (const mark of ["[hidden-by-greenware: 1 opt-out value, 3f9c0d1e2a4b5c6d]", "[hidden-by-greenware: 12 opt-out values, 3f9c0d1e2a4b5c6d]", "[hidden-by-greenware: a secret, headers.x-acme/v1]"]) {
+      for (const value of [mark, [mark]]) {
+        const f = and(is("domain", "NotEqual", value));
+        expect(hideFilter(f)).toBe(f);
+      }
+      const query = `count from people where domain != "${mark}"`;
+      expect(hideQuery(query)).toBe(query);
+    }
+    // Beside a value that isn't, it counts as one.
+    expect(said(hideFilter(is("domain", "NotEqual", ["[hidden-by-greenware: 1 opt-out value, 3f9c0d1e2a4b5c6d]", "globex.example"])))).toContain("2 opt-out values");
+  });
   test("an ordinary rule is the same object", () => {
     for (const f of [and(is("industry", "NotEqual", "Consulting"), is("employees", "GreaterThan", 100)), is("last_seen", "NotWithinLast", 90), is("title", "ContainAny", ["VP", "Head", "Director"]), is("domain", "EndsWith", ".example"), is("email", "NotEmpty", null)]) expect(hideFilter(f)).toBe(f);
   });
@@ -230,6 +242,14 @@ test("a long setting that changed near its end shows the change, not the same st
     const filter = (size: number) => ({ filter: { items: [{ key: "industry", dataPath: ["account", "field", "industry"], operator: "NotEqual", value: "Retail" }, { key: "audf_c", operator: "NotEqual", value: "Northwind" }, { key: "employees", operator: "Equal", value: size }] } });
     const [size] = changedSettings(t.f.root, "trg_1", recordTrigger(t.f.root, "trg_1", filter(5), true), filter(6));
     expect(size!.text).not.toContain("a hidden value");
+    // Only the size changed: the change says so, and nothing about who is left out.
+    const cut = (size: number) => ({ filter: { items: [{ key: "domain", operator: "NotEqual", value: "globex.example" }, { key: "employees", operator: "GreaterThan", value: size }] } });
+    const recorded = recordTrigger(t.f.root, "trg_1", cut(5));
+    for (const was of [recorded, { settings: recorded.settings }]) {
+      const text = changedSettings(t.f.root, "trg_1", was, cut(6)).map((c) => c.text).join("\n");
+      expect(text).toMatch(/5\D* → .*6/);
+      expect(text).not.toContain("opt-out value");
+    }
     const [short] = changedSettings(t.f.root, "trg_1", recordTrigger(t.f.root, "trg_1", { enabled: true }), { enabled: false });
     expect(short!.text).toBe("enabled true → false");
   } finally {

@@ -120,7 +120,7 @@ function untold(f: Factory, play: PlayState): string[] {
   const at = join(playDir(f, play), KEPT, "replaced");
   if (!existsSync(at)) return [];
   const told = new Set(readEvents(f, play).flatMap((e) => (e.data.putBack as { kept?: string[] } | undefined)?.kept ?? []));
-  return readdirSync(at).map((x) => `${KEPT}/replaced/${x}`).filter((x) => !told.has(x));
+  return readdirSync(at).sort().map((x) => `${KEPT}/replaced/${x}`).filter((x) => !told.has(x));
 }
 
 /**

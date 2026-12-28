@@ -1,7 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { conversionLost } from "./conversion.ts";
 import { type Factory, FactoryError } from "./factory.ts";
-import { readFile, sha256 } from "./fsutil.ts";
+import { readable, readFile, sha256 } from "./fsutil.ts";
+import { gateReplan } from "./gate-replan.ts";
+import { isGateApproved } from "./gates.ts";
 import { verifyRecord } from "./integrity.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { type PlayState, SnapshotRecord } from "./schemas.ts";
@@ -28,6 +31,9 @@ function published(f: Factory, ref: PlayRef): { workflowId?: string; built?: str
   }
 }
 
+/** Edited, cut short, or with a field of another type. Read as "there is none", the views would say nothing of it. */
+const UNREADABLE = "its snapshot.json isn't as this factory signed it, so it can't be read (edited by hand, or damaged)";
+
 /** Why a snapshot isn't of what the play published, or null. */
 function notPublished(snap: SnapshotRecord, built: string | undefined, tested: string | undefined): string | null {
   if (built && snap.workflowId !== built) return `its snapshot.json is of the workflow ${snap.workflowId}, not of ${built}, which it published`;
@@ -37,14 +43,15 @@ function notPublished(snap: SnapshotRecord, built: string | undefined, tested: s
 
 /**
  * A play's snapshot.json, only when it is that play's own, of the workflow and the version its last Build recorded. The
- * signature alone says this factory wrote it, not for which play or when. `problem`: a signed file that is another's.
+ * signature alone says this factory wrote it, not for which play or when. `problem`: there is a file, and it is another's
+ * or isn't as gw signed it. Without a `problem`, null means there is none, or no ordinary file (recordProblem).
  * A play built by an earlier gw has no `builtDraft` in its signed state; once it is published, published.json says which
  * draft it was, and until then its Gate B approval is bound to the file (gates.ts).
  */
 export function readSnapshot(f: Factory, ref: PlayRef): { snap: SnapshotRecord | null; problem?: string } {
   const snap = signedSnapshot(f, ref);
-  if (!snap) return { snap };
   const not = (problem: string) => ({ snap: null, problem });
+  if (!snap) return readable(join(playDir(f, ref), "snapshot.json")) === null ? { snap } : not(UNREADABLE);
   if (snap.play !== undefined && snap.play !== refString(ref)) return not(`its snapshot.json is ${snap.play}'s, not its own`);
   let play: PlayState;
   try {
@@ -65,6 +72,33 @@ export function readSnapshot(f: Factory, ref: PlayRef): { snap: SnapshotRecord |
   return { snap };
 }
 
+const MISSING = "its snapshot.json is missing";
+const NO_FILE = "its snapshot.json isn't an ordinary file";
+
+/** Why Build's record of the draft can't be used, for a play that has one on its state or is published: the file is gone, another's, or can't be read. */
+export function recordProblem(f: Factory, play: PlayState): string | undefined {
+  const { snap, problem } = readSnapshot(f, play);
+  if (snap || problem) return problem;
+  return play.builtDraft || existsSync(join(playDir(f, play), "published.json")) ? (existsSync(join(playDir(f, play), "snapshot.json")) ? NO_FILE : MISSING) : undefined;
+}
+
+/** The replan a play at Gate B needs besides: going back to Build alone would only stop there on the same thing. */
+function replanFirst(f: Factory, ref: PlayRef): string | null {
+  try {
+    return gateReplan(f, loadPlay(f, ref))?.command ?? null;
+  } catch {
+    return null; // another file can't be read either, and is named where it is read
+  }
+}
+
+/** From Gate B back to Build for its record of the draft, or to Plan when that is needed too. Verify only reads that record, so going back there ends at the same gate. */
+export function recordAgain(f: Factory, ref: PlayRef): { does: string; command: string } {
+  const replan = replanFirst(f, ref);
+  return replan
+    ? { does: "The play has to be planned again, and Build then records a new one", command: replan }
+    : { does: "Build records it again", command: `gw reject ${refString(ref)} --gate B${loadPlay(f, ref).deliverable === "workflow" ? " --to build" : ""} --comment "build it again and record the draft"` };
+}
+
 /** How a play whose snapshot.json can't be used gets a right one: Build writes it, so it goes back there while it can. */
 export function snapshotWayBack(f: Factory, ref: PlayRef): string {
   const name = refString(ref);
@@ -73,20 +107,26 @@ export function snapshotWayBack(f: Factory, ref: PlayRef): string {
     const play = loadPlay(f, ref);
     if (play.status !== "done" && play.status !== "retired") stage = play.stage;
   } catch {}
-  if (stage === "gate_b") return `Build records it again: gw reject ${name} --gate B --comment "build it again and record the draft"`;
+  if (stage === "gate_b") {
+    const { does, command } = recordAgain(f, ref);
+    return `${does}: ${command}`;
+  }
+  const lost = stage === "publish" ? conversionLost(f, loadPlay(f, ref)) : null;
+  if (lost) return lost;
+  if (stage === "publish" && !isGateApproved(f, ref, "A")) return `Gate A's approval doesn't count any more either, so the play is planned again, and Build then records a new one: gw reopen ${name} --gate A --comment "plan it again and record the draft"`;
   if (stage === "publish") return `Build records it again: gw reopen ${name} --gate B --comment "build it again and record the draft"`;
   if (stage === "build" || stage === "verify" || stage === "audit") return `Build records it again: gw retry ${name} --from build`;
   return `A person puts ${name}'s own snapshot.json back from a backup or git history, or makes a new version: gw idea ${ref.client} "change ${name}: build it again"`;
 }
 
-/** A signed snapshot.json that isn't this play's draft. Never read as if it were missing. */
+/** A snapshot.json that isn't this play's draft, or can't be read. Never taken for one that is missing. */
 export class SnapshotMismatch extends FactoryError {}
 
 export function snapshotMismatch(f: Factory, ref: PlayRef, problem: string): string {
-  return `${refString(ref)}: ${problem} (${join(playDir(f, ref), "snapshot.json")}), so it isn't used. ${snapshotWayBack(f, ref)}`;
+  return `${refString(ref)}: ${problem} (${join(playDir(f, ref), "snapshot.json")})${problem === MISSING ? "" : ", so it isn't used"}. ${snapshotWayBack(f, ref)}`;
 }
 
-/** The play's own signed snapshot, or null when there is none. Throws when the file is another play's, workflow's or version's. */
+/** The play's own signed snapshot, or null when there is none. Throws when the file is another play's, workflow's or version's, or can't be read. */
 export function snapshotOf(f: Factory, ref: PlayRef): SnapshotRecord | null {
   const { snap, problem } = readSnapshot(f, ref);
   if (problem) throw new SnapshotMismatch(snapshotMismatch(f, ref, problem));
@@ -95,7 +135,8 @@ export function snapshotOf(f: Factory, ref: PlayRef): SnapshotRecord | null {
 
 /**
  * For a view, which says `readSnapshot`'s problem once in its own place: the play's own snapshot, or null. What decides
- * something reads snapshotOf, which throws.
+ * something for an approval or a publish reads snapshotOf, which throws. Going back, retiring and showing never do: they
+ * say what they can't tell.
  */
 export const shownSnapshot = (f: Factory, ref: PlayRef): SnapshotRecord | null => readSnapshot(f, ref).snap;
 
@@ -106,7 +147,7 @@ export const shownSnapshot = (f: Factory, ref: PlayRef): SnapshotRecord | null =
 export function playSnapshot(f: Factory, ref: PlayRef, workflowId?: string): { snap: SnapshotRecord | null; problem?: string } {
   const { snap, problem } = readSnapshot(f, ref);
   if (problem) return { snap: null, problem };
-  if (!snap) return { snap, ...(existsSync(join(playDir(f, ref), "snapshot.json")) ? { problem: "its snapshot.json isn't as this factory signed it" } : {}) };
+  if (!snap) return { snap };
   const went = published(f, ref);
   const wrong = notPublished(snap, went.built ?? workflowId, went.tested);
   return wrong ? { snap: null, problem: wrong } : { snap };

@@ -1,12 +1,14 @@
 import { PersonNeeded } from "../src/core/live-lists.ts";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { advance } from "../src/core/engine.ts";
-import { addClient, type Factory, initFactory, loadFactory } from "../src/core/factory.ts";
+import { acceptFindings, advance } from "../src/core/engine.ts";
+import { writeSignedRecord } from "../src/core/artifacts.ts";
+import { addClient, type Factory, initFactory, loadClient, loadFactory } from "../src/core/factory.ts";
 import { gateReviewLines } from "../src/core/gate-block.ts";
-import { decideGate, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
+import { approvalPath, decideGate, gateArtifacts, type GateDecision, gateHash, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
+import { signRecord } from "../src/core/integrity.ts";
 import { buildTestSpend, costOf, creditsSpent, readMeter, SETTLED_RUN } from "../src/core/meter.ts";
 import { auditedHashes } from "../src/core/audited.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
@@ -213,6 +215,26 @@ export async function factoryAt(stage: "audit" | "gate_b"): Promise<TempFactory>
   return { f: loadFactory(root), cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
+/** Takes acme/p-01 from Gate B through a new Build and a Verify whose accepted report says A3 failed, and a person's yes to go on with that: it is about to run Audit. */
+export async function withA3Failed(f: Factory): Promise<PlayState> {
+  const ref = { client: "acme", id: "p-01" };
+  const scripted = new ScriptedRunner("lookalikes");
+  decideConfirmed(f, ref, { gate: "B", decision: "rejected", to: "build", comment: "look for existing customers before the search as well" });
+  const stopped = await advance(f, ref, { maxSteps: 2, runner: { name: "scripted+", runStage: async (ctx) => {
+    const r = await scripted.runStage(ctx);
+    if (ctx.stage !== "verify") return r;
+    const path = join(ctx.dir, "verification.json");
+    const report = JSON.parse(readFileSync(path, "utf8"));
+    writeFileSync(path, JSON.stringify({ ...report, verdicts: report.verdicts.map((v: { id: string }) => (v.id === "A3" ? { id: "A3", status: "failed", needsHuman: true, fix: "Say whether they may", evidence: "an existing customer came through on every row" } : v)) }));
+    return r;
+  } } });
+  if (stopped.stage !== "verify" || stopped.status !== "manual") throw new Error(`Verify ended at ${stopped.stage} ${stopped.status}: ${stopped.statusMessage}`);
+  acceptFindings(f, ref, { comment: "Go on, the customer list is being cleaned", by: "sam" });
+  const play = loadPlay(f, ref);
+  if (play.stage !== "audit") throw new Error(`the ruling led to ${play.stage}: ${play.statusMessage}`);
+  return play;
+}
+
 /** Puts a step that a test's Build adds in the plan, with who gets what it sends: Build refuses one that may send and isn't there (ORCHID-772). */
 export function planRow(dir: string, name: string, gets: string, type = "tool"): void {
   const file = join(dir, "plan.md");
@@ -240,3 +262,12 @@ export function auditedPlay(f: Factory, play: PlayState): PlayState {
 
 /** A gate's lines as every screen draws them, each without the spaces that show where it stands. */
 export const gateText: typeof gateReviewLines = (...given) => gateReviewLines(...given).map((l) => ({ ...l, text: l.text.trim() }));
+
+/** Puts Gate A on record, with every file its approval holds for, for a play a test starts at Build or later. */
+export function approvedAtGateA(f: Factory, ref: PlayRef): void {
+  const at = (file: string) => join(playDir(f, ref), file);
+  for (const file of gateArtifacts("workflow", "A")) if (!existsSync(at(file))) writeFileSync(at(file), file.endsWith(".json") ? "{}" : "As approved\n");
+  writeSignedRecord(f, at("setup.json"), "setup.json", { appliedAt: "2026-12-03", mode: "twin", workspaceId: loadClient(f, ref.client).clayWorkspaceId ?? null, fields: {}, audiences: {}, records: {}, external: [] });
+  mkdirSync(at("approvals"), { recursive: true });
+  writeFileSync(approvalPath(f, ref, "A"), JSON.stringify(signRecord(f.root, { gate: "A", decision: "approved", by: "person", at: "2026-12-03", artifactHash: gateHash(f, ref, "A") })));
+}

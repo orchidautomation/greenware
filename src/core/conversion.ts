@@ -353,9 +353,10 @@ function leftByEarlier(f: Factory, play: PlayState, calls: PublishCall[], stage:
 export function leftByConversion(f: Factory, play: PlayState, stage: Stage = "human"): { what: string; todo: string; again?: true; left?: string } | null {
   const sent = conversionsSent(f, play);
   if (!sent.length) return null;
-  const { snap, problem = damagedSnapshot(f, play, sent) } = readSnapshot(f, play);
+  const { snap, problem: notOurs } = readSnapshot(f, play);
+  const problem = damagedSnapshot(f, play, sent) ?? (signedSnapshot(f, play) ? notOurs : undefined);
   // Which group was sent isn't known then, so neither is what to look for in Clay.
-  if (problem) return { what: `Clay was asked to make a function for it, and ${problem}, so gw can't look for that function`, todo: `Put the play's own snapshot.json back from a backup or git history, or end the play: ${endPlay(play)}`, again: true };
+  if (problem) return { what: `Clay was asked to make a function for it, and ${problem}, so gw can't look for that function`, todo: putItBack(play), again: true };
   if (!snap?.functionTarget) return null;
   const denied = new Set<PublishCall>();
   for (const c of sent as LedgerCall[]) {
@@ -402,6 +403,14 @@ function damagedSnapshot(f: Factory, play: PlayState, sent: PublishCall[]): stri
   const there = existsSync(join(playDir(f, play), "snapshot.json"));
   if (!there && play.builtGone && play.builtGone === (play.builtDraft?.workflowId ?? play.builtGone)) return undefined;
   return there ? "its snapshot.json is cut short, or was changed since gw signed it" : "its snapshot.json is missing";
+}
+
+const putItBack = (play: PlayState): string => `Put the play's own snapshot.json back from a backup or git history, or end the play: ${endPlay(play)}`;
+
+/** The way on for a play whose snapshot.json is damaged or gone while Clay may have made its function, so Build can't record it again. Null for any other. */
+export function conversionLost(f: Factory, play: PlayState): string | null {
+  const sent = conversionsSent(f, play);
+  return sent.length && damagedSnapshot(f, play, sent) ? `Clay was asked to make a function for it, so gw doesn't build it again. ${putItBack(play)}. Once that file is back: gw retry ${refString(play)}` : null;
 }
 
 /** Whether what became of this play's last conversion is something `gw retry` finds out, or a person can record. */

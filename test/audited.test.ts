@@ -12,7 +12,7 @@ import { loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import type { AuditRecord, PlayState } from "../src/core/schemas.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { decideConfirmed, factoryAt, readBy, type TempFactory } from "./helpers.ts";
+import { decideConfirmed, factoryAt, readBy, type TempFactory, withA3Failed } from "./helpers.ts";
 
 // ORCHID-802: Gate B is approved only on what Audit passed (audit.json, audit.md, build.json) and on the review last shown.
 
@@ -305,14 +305,22 @@ describe("Audit stands on the files it was given", () => {
     expect(approve().decision).toBe("approved");
   });
 
-  test("verification.json changed after Verify in a play from an older gw: Verify runs again, and the changed report isn't taken for what the first tests found", async () => {
-    t = await factoryAt("audit");
-    savePlay(t.f, { ...now(), failedChecks: undefined });
-    change("verification.json", { note: "written by somebody else" });
-    const play = await advance(t.f, REF, { runner: scripted, maxSteps: 1 });
-    expect(play).toMatchObject({ stage: "verify", status: "ready" });
-    expect(play.failedChecks!.length).toBeGreaterThan(0);
-    expect(play.failedChecks!.every((x) => x.unread)).toBe(true);
+  test("verification.json changed after Verify in a play from an older gw: Verify runs again, and Gate B says what the first tests found, or that it can't be read", async () => {
+    // A3 failed in the report gw accepted. Changed elsewhere, it still says so; changed to a pass, nobody can tell what it said.
+    for (const [passes, said] of [[false, "A3 failed in an earlier test"], [true, "Greenware can't read what an earlier test found of A1, A2, A3, A4"]] as const) {
+      t = await factoryAt("gate_b");
+      savePlay(t.f, { ...await withA3Failed(t.f), failedChecks: undefined });
+      const { verdicts } = JSON.parse(readFileSync(file("verification.json"), "utf8"));
+      change("verification.json", { note: "written by somebody else", verdicts: verdicts.map((v: { id: string }) => (passes && v.id === "A3" ? { ...v, status: "passed" } : v)) });
+      const play = await advance(t.f, REF, { runner: scripted, maxSteps: 1 });
+      expect(play).toMatchObject({ stage: "verify", status: "ready" });
+      expect(play.failedChecks!.find((x) => x.id === "A3")!.unread).toBe(passes ? true : undefined);
+      expect(play.failedChecks!.filter((x) => x.id !== "A3").every((x) => x.unread)).toBe(true);
+      const atGate = await advance(t.f, REF, { runner: scripted });
+      expect(atGate).toMatchObject({ stage: "gate_b", status: "gate" });
+      expect(paste(`gw show ${NAME}`).out.replace(/\s+/g, " ")).toContain(said);
+      t.cleanup();
+    }
   });
 
   test("the new report is written to as well: the play stops before a third round of tests, and the command it names goes on", async () => {

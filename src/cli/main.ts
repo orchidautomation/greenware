@@ -5,7 +5,7 @@ import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { putBackLine } from "../core/approved-files.ts";
 import { confirmedLines } from "../core/confirmed.ts";
-import { PlayBusyError, putBackFirst, resetForRetry, stopPlay } from "../core/engine.ts";
+import { checksOnlyNext, PlayBusyError, putBackFirst, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage, withOtherClients } from "../core/workspace-owner.ts";
@@ -835,7 +835,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
   if (replan) {
     // Before anything to review: approving this gate is refused until it's replanned (ORCHID-565).
     const under = replan.plannedUnder ? ` It was planned under gw ${replan.plannedUnder}; this is ${VERSION}.` : replan.olderUnknown ? " It was planned under an older gw." : "";
-    say(`\n${red(block(`Gate ${replan.gate} can't be approved: it fails today's checks, so only a replan fixes it.${under}`, ""))}`);
+    say(`\n${red(block(`Gate ${replan.gate} can't be approved: ${replan.undo ? "put the file back, or have it planned again." : `it fails today's checks, so only a replan fixes it.${under}`}`, ""))}`);
     for (const c of replan.checks) say(red(block(`- ${c}`, "  ")));
     say(dim(block(`replan: ${forPerson(replan.command)}  (back to ${stageDef(replan.to).title}; put any rulings you've already made in --comment)`, "")));
   }
@@ -1698,15 +1698,17 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const width = termWidth();
       const damaged = found.filter((x) => x.damaged).length;
-      const live = found.filter((x) => x.todo && x.where === "published").length;
-      const todos = found.filter((x) => x.todo).length - live;
+      const unknown = found.filter((x) => x.unknown).length;
+      const live = found.filter((x) => x.todo && !x.unknown && x.where === "published").length;
+      const todos = found.filter((x) => x.todo && !x.unknown).length - live;
       const reaudits = found.filter((x) => x.reaudit).length;
-      const replans = found.length - damaged - reaudits - todos - live;
+      const replans = found.length - damaged - unknown - reaudits - todos - live;
       const parts = [
         ...(replans ? [`${replans} play${replans === 1 ? "" : "s"} in flight need${replans === 1 ? "s" : ""} a replan under gw ${VERSION}`] : []),
         ...(reaudits ? [`${reaudits} play${reaudits === 1 ? "" : "s"} at Gate B need${reaudits === 1 ? "s" : ""} Verify and Audit again`] : []),
         ...(todos ? [`${todos} play${todos === 1 ? "" : "s"} can't go on without something from you`] : []),
         ...(live ? [`${live} published play${live === 1 ? " doesn't" : "s don't"} show a value you gave`] : []),
+        ...(unknown ? [`${unknown} play${unknown === 1 ? "" : "s"} may not hold a value you gave`] : []),
         ...(damaged ? [`${damaged} damaged play${damaged === 1 ? "" : "s"} couldn't be checked`] : []),
       ];
       console.log(bold(`${parts.join(", ")}:`));
@@ -2102,7 +2104,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       io.print(done(`Recorded ${rec.key} done for ${refString(ref)}${rec.value !== null ? `: ${rec.value}` : ""}${was}`));
       const late = notLiveYet(f, ref).has(rec.key);
       if (kept) io.print(`  No step has to hold ${rec.value}, on your word. It stays on record, and a later Build gets it.`);
-      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC${rec.value === null ? "" : `; ${late ? "the workflow is already live without it" : draftLacks(f, play).some((x) => x.key === rec.key) ? "this draft was built without it" : "Build reads it from there"}`}`));
+      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC${rec.value === null ? "" : `; ${late ? "the workflow is already live without it" : draftLacks(f, play).some((x) => x.key === rec.key) ? "this draft was built without it" : checksOnlyNext(f, play) ? "the draft is already built, and only its checks run next: Gate B then says whether the draft holds it, and has Build put it in if it doesn't" : "Build reads it from there"}`}`));
       if (late) io.print(`  The live workflow doesn't have it. To put it in: ${owedTodos(f, ref).find((x) => x.key === rec.key)!.command}`);
       for (const line of nextLines(f, play, n)) io.print(line);
       return 0;

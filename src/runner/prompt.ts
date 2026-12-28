@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { PACKAGE_BLUEPRINTS_DIR, resolveBlueprints } from "../core/blueprints.ts";
+import { AGREED_PROMPT, agreedForPrompt, statesAgreed } from "../core/agreed.ts";
 import { clientDir, PACKAGE_ROOT } from "../core/factory.ts";
 import { signalEventRowIds } from "../core/ledger.ts";
 import type { Factory } from "../core/factory.ts";
@@ -15,7 +16,7 @@ import { unsavedStandardsLists } from "../core/suppression.ts";
 import { playDir } from "../core/play.ts";
 import { loadRequirements, requirementsDigest } from "../core/requirements.ts";
 import { currentRulings } from "../core/rulings.ts";
-import { snapshotOf } from "../core/snapshot.ts";
+import { shownSnapshot } from "../core/snapshot.ts";
 import type { PlayState, StageId } from "../core/schemas.ts";
 import { REQUIRED_HEADINGS } from "../core/validate.ts";
 
@@ -166,6 +167,10 @@ export function renderStagePrompt(
     clayClasses: def.clay.join(", ") || "none",
     requirements: requirementsDigest(loadRequirements(playDir(f, play))),
   };
+  if (statesAgreed(stage) && play.deliverable === "workflow") {
+    const { file, prose, place } = AGREED_PROMPT[stage];
+    vars.agreed = renderTemplate(readFileSync(join(PROMPTS_DIR, "_agreed.md"), "utf8").trim(), { file, prose, place, items: agreedForPrompt(playDir(f, play), stage, play.idea) });
+  }
   let prompt = `${renderTemplate(common, vars)}\n\n${renderTemplate(body, vars)}`;
   if (stage === "clarify") {
     const unsaved = unsavedStandardsLists(f, play.client, dirs.client);
@@ -176,7 +181,7 @@ export function renderStagePrompt(
   if (stage === "plan") prompt += planListPrompt(f, play);
   if (stage === "plan" && f.config.clay === "twin") prompt += inClientsWorkspace(f, play.client, simulatedQueryGuide);
   const gone = play.builtGone;
-  if (stage === "build" && gone && (snapshotOf(f, play)?.workflowId ?? gone) === gone) {
+  if (stage === "build" && gone && (shownSnapshot(f, play)?.workflowId ?? gone) === gone) {
     prompt += `\n\n## The workflow was deleted in Clay\n\nWorkflow ${gone}, which this play built before, was deleted in Clay, so there is nothing to edit. Make a new one with \`gw clay workflows create\` and build the whole of \`plan.md\` in it, with every fix the feedback asks for. Don't read or change ${gone}, and write the new workflow's id in \`build.json\`.\n`;
   }
   if (stage === "verify") {

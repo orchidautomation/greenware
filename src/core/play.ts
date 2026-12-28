@@ -1,3 +1,4 @@
+import { loadKept } from "./kept.ts";
 import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import { workspaceDoubt } from "./onboard.ts";
 import { ensureSigningKey, hasFactorySecret, secretHelp, secretHint, verifyRecord } from "./integrity.ts";
 import { listed, printable } from "./printable.ts";
 import { hideEvent, hideInState } from "./private-data.ts";
-import { holdsOnlyKeys, isPlaceholder, WordsError } from "./reasons.ts";
+import { holdsBlank, holdsOnlyKeys, isPlaceholder, WordsError } from "./reasons.ts";
 import { holdsSecret, NOT_A_SECRET, plain, refuseSecrets, shownBack } from "./secrets.ts";
 import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
 import { withoutOtherClients } from "./workspace-owner.ts";
@@ -258,6 +259,8 @@ export function playSlug(idea: string, max = 40): string {
 export function checkIdea(idea: string, client = "<client>", opts: { notASecret?: boolean } = {}): void {
   refuseSecrets(idea, "This idea", { notASecret: opts.notASecret, goOn: `gw idea ${client} - ${NOT_A_SECRET}` });
   if (!holdsOnlyKeys(idea) && isPlaceholder(idea)) throw new WordsError(`${printable(idea)} is a blank to fill in, not an idea, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
+  const blank = holdsBlank(idea);
+  if (blank) throw new WordsError(`This idea still has the blank ${printable(blank)} in it, so nothing was started. Put your own words there.\nnext: gw idea ${client} "<raw idea>"`);
   if (holdsOnlyKeys(idea) || !/[\p{L}\p{N}]/u.test(idea)) throw new WordsError(`An idea needs words; ${idea.trim() ? "this one has no letters or numbers" : "this one is empty"}, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
 }
 
@@ -376,9 +379,11 @@ export interface Reading {
 
 export function loadReading(f: Factory, ref: PlayRef): Reading | null {
   const p = join(playDir(f, ref), "breakdown.json");
-  if (!existsSync(p)) return null;
+  // As gw saved it when Decompose ended, whatever is in the file now (kept.ts).
+  const kept = loadKept(playDir(f, ref))?.reading;
+  if (kept === undefined && !existsSync(p)) return null;
   try {
-    const b = readJson(p, Breakdown);
+    const b = kept === undefined ? readJson(p, Breakdown) : Breakdown.parse(JSON.parse(kept));
     return { kind: b.requestType, blueprint: b.blueprint, job: b.job, trigger: b.trigger, destinations: b.destinations };
   } catch {
     return null; // an invalid breakdown is reported by Decompose's validation

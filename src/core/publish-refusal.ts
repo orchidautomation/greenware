@@ -7,7 +7,7 @@ import { lostLines } from "./spent-record.ts";
 import { refString } from "./play.ts";
 import { hideClayText } from "./private-data.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { shownSnapshot } from "./snapshot.ts";
 
 /**
  * Whether Clay refused a publish because of the draft, which Build can fix, or for another reason, which only a retry
@@ -226,7 +226,7 @@ export function earlierPublishes(f: Factory, play: PlayState): EarlierPublishes 
       const last = calls.at(-1)!;
       return { id, ask: waiting.length ? waiting : [last], settled: !waiting.length && Boolean(last.resolution || refusedOnce(last)) };
     }),
-    workflowId: sent.length || running.length ? (snapshotOf(f, play)?.workflowId ?? [...sent, ...running].filter((c) => c.args[0] === "workflows").at(-1)?.args[2]) : undefined,
+    workflowId: sent.length || running.length ? (shownSnapshot(f, play)?.workflowId ?? [...sent, ...running].filter((c) => c.args[0] === "workflows").at(-1)?.args[2]) : undefined,
   };
 }
 

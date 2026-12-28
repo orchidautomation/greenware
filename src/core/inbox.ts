@@ -11,7 +11,8 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { gateBNeeds } from "./owed.ts";
+import { gateBNeeds, liveValuesNeed } from "./owed.ts";
+import { uncheckedValues } from "./setup.ts";
 import { damageFrom, gateReplan, type PlayDamage, replanSummary, requireFiles } from "./gate-replan.ts";
 import { staleBriefs } from "./briefs.ts";
 import { checkedItems } from "./check.ts";
@@ -73,6 +74,8 @@ export function playDamage(f: Factory, play: PlayState): PlayDamage | null {
     // list asks this of every play.
     requireReadable(join(playDir(f, play), "plan.md"));
     requireReadable(ledgerPath(f, play.client));
+    // Every review shows the answers Clarify assumed. An agent or a person wrote them, so no stage writes them again.
+    if (play.status === "gate") loadQuestions(f, play);
     // Every refresh of the board asks this of every play, so it starts no `ps`.
     nextStep(f, play, play.status === "running" ? inspectRun(f, play, { ps: false }) : undefined);
     return null;
@@ -90,6 +93,12 @@ export function damagedPlays(f: Factory, client?: string): PlayDamage[] {
 function damagedItem(d: PlayDamage): InboxItem {
   return { key: `stopped:${d.ref}:damaged`, kind: "stopped", client: d.client, play: d.ref, title: `damaged, can't be read: ${d.problem}`, next: "gw doctor", damaged: true };
 }
+
+/** Values the person gave that nobody has looked for in the draft yet. */
+const unchecked = (f: Factory, play: PlayState): string => {
+  const names = uncheckedValues(f, play).filter((x) => !x.why).map((x) => x.name);
+  return names.length ? `; not checked yet: whether the draft holds ${names.join(", ")}` : "";
+};
 
 /** Items from plays that haven't finished: questions, gates and suppression lists waiting on a person, and stopped plays. */
 export function playItems(f: Factory, play: PlayState): InboxItem[] {
@@ -132,7 +141,8 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
     {
       // A gate its approval would refuse (ORCHID-565) says so, so nobody reviews what only a replan can fix.
       const replan = gateReplan(f, play);
-      const title = replan ? `Gate ${replan.gate}: ${replanSummary(replan)}` : `Gate ${stageDef(play.stage).gate}: ${step.action === "login" ? "sign in to Clay again, then review and decide" : gateBNeeds(f, play)?.short ?? "review and decide"}`;
+      const { gate } = stageDef(play.stage);
+      const title = replan ? `Gate ${replan.gate}: ${replanSummary(replan)}` : `Gate ${stageDef(play.stage).gate}: ${step.action === "login" ? "sign in to Clay again, then review and decide" : gateBNeeds(f, play)?.short ?? "review and decide"}${gate === "B" ? unchecked(f, play) : ""}`;
       return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title, next, ...(replan ? { detail: `fails today's checks: ${replan.checks[0]}${replan.checks.length > 1 ? ` (and ${replan.checks.length - 1} more: gw show ${ref})` : ""}` } : {}) }];
     }
     case "manual":
@@ -155,11 +165,13 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
       return cutShort(f, play, run) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : unrun(f, play) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} hasn't started, and nothing is running it`, next }] : [];
     }
     case "done": {
+      const need = liveValuesNeed(f, play);
+      const values: InboxItem[] = need ? [{ ...base, key: `waiting:${ref}:values`, kind: "waiting", title: `published: ${need.problem}`, next: need.command }] : [];
       // Whoever pauses a finished play knows it. One paused on its way there was still being put right.
       const paused = pausedStep(f, play);
-      if (!paused || !pausedBeforePublished(f, play)) return [];
-      if (paused.action === "check") return [{ ...base, key: `drift:${ref}:half-paused`, kind: "drift", title: paused.reason, facts: "half-paused", next }];
-      return paused.action === "resume" ? [{ ...base, key: `off:${ref}:paused`, kind: "off", title: "published, and still paused: nothing starts it until you resume it", facts: "paused", stopped: true, next }] : [];
+      if (!paused || !pausedBeforePublished(f, play)) return values;
+      if (paused.action === "check") return [{ ...base, key: `drift:${ref}:half-paused`, kind: "drift", title: paused.reason, facts: "half-paused", next }, ...values];
+      return paused.action === "resume" ? [{ ...base, key: `off:${ref}:paused`, kind: "off", title: "published, and still paused: nothing starts it until you resume it", facts: "paused", stopped: true, next }, ...values] : values;
     }
     default:
       return [];

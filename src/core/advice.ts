@@ -8,7 +8,26 @@ import { FactoryError } from "./factory.ts";
 /** Characters nobody sees: one of them inside the note must not turn the assistant's words into the person's. */
 const UNSEEN = "(?:[\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u2800]|(?!\\s)\\p{Cc})";
 const GAP = "[\\s\\p{Default_Ignorable_Code_Point}\\p{Cf}\\p{Cc}\\u2800]";
-const NOTE = new RegExp(`\\(?${GAP}*${["they", "agreed", "to", "this", "advice"].map((w) => [...w].join(`${UNSEEN}*`)).join(`${GAP}+`)}(?!(?!${UNSEEN})[\\p{L}\\p{N}_])${GAP}*[:：–—-]?`, "iu");
+/**
+ * Its words, from the first letter on. What stands before them is walked back over in `findNote`: a pattern that starts with
+ * "any run of these" tries again from every character of the run, and thousands of unseen ones held gw up for seconds.
+ */
+const NOTE = new RegExp(`${["they", "agreed", "to", "this", "advice"].map((w) => [...w].join(`${UNSEEN}*`)).join(`${GAP}+`)}(?!(?!${UNSEEN})[\\p{L}\\p{N}_])${GAP}*[:：–—-]?`, "iu");
+const ONE_GAP = new RegExp(`^${GAP}$`, "u");
+
+/** Where the note stands in a text, from its bracket when it has one, or from the gap before it. */
+function findNote(text: string): { index: number; end: number; bracket: boolean } | null {
+  const at = NOTE.exec(text);
+  if (!at) return null;
+  let index = at.index;
+  while (index > 0) {
+    const from = index - (index > 1 && /[\uDC00-\uDFFF]/.test(text[index - 1]!) && /[\uD800-\uDBFF]/.test(text[index - 2]!) ? 2 : 1);
+    if (!ONE_GAP.test(text.slice(from, index))) break;
+    index = from;
+  }
+  const bracket = text[index - 1] === "(";
+  return { index: bracket ? index - 1 : index, end: at.index + at[0].length, bracket };
+}
 
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
@@ -24,8 +43,8 @@ export interface Said {
 
 /** A text split into the person's words and the assistant's. Everything from the note on is the assistant's, whatever is in it. */
 export function splitAdvice(text: string): Said {
-  const at = NOTE.exec(text);
-  return at ? { words: text.slice(0, at.index).trim(), advice: oneLine(text.slice(at.index + at[0].length)).replace(/\)$/, "").trim() } : { words: text, advice: null };
+  const at = findNote(text);
+  return at ? { words: text.slice(0, at.index).trim(), advice: oneLine(text.slice(at.end)).replace(/\)$/, "").trim() } : { words: text, advice: null };
 }
 
 /** The person's own part of a text. */
@@ -59,11 +78,11 @@ function closing(text: string, from: number): number {
  * bracket, so an answer typed after it is never taken for advice, and nothing in it for an answer.
  */
 export function checkAdvice(text: string | undefined): void {
-  const at = text === undefined ? null : NOTE.exec(text);
+  const at = text === undefined ? null : findNote(text);
   if (!text || !at) return;
   const why = !ownWords(text)
     ? "it has none of the person's own words before the advice"
-    : !at[0].startsWith("(") || closing(text, at.index) !== text.trimEnd().length - 1
+    : !at.bracket || closing(text, at.index) !== text.trimEnd().length - 1
       ? "the advice they agreed to must come last, in one pair of brackets: '<their words> (they agreed to this advice: <the change>)'"
       : !splitAdvice(text).advice ? "it doesn't say what the advice was" : "";
   if (why) throw new FactoryError(`Nothing was recorded: ${why}.`);

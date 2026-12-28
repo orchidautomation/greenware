@@ -29,15 +29,15 @@ async function toGateB(): Promise<PlayRef> {
   answerQuestion(t.f, ref, "Q1", Q1_ANSWER);
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner: scripted });
-  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Exercise the twin with the available holdout data" });
-  await advance(t.f, ref, { runner: scripted });
-  // What a real play's agents write about a client, planted where promote reads (not in Gate B's artifacts).
+  // What a real play's agents write about a client, planted where promote reads (the plan before its approval, which holds only for the plan as it was).
   const dir = playDir(t.f, ref);
   const plan = readFileSync(join(dir, "plan.md"), "utf8").replace(
     "## Gates\n",
     `## Gates\n- Acme's hard filters (${Q1_ANSWER}) run in rules before any paid node; ws_demo table t_0abc123, field f_9xyz on wf_twin1.\n- Ask Jane Doe (jane.doe@acme.com) at acme.com before changing the Globex Ops suppression list.\n`,
   );
   writeFileSync(join(dir, "plan.md"), plan);
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Exercise the twin with the available holdout data" });
+  await advance(t.f, ref, { runner: scripted });
   const build = readFileSync(join(dir, "build.md"), "utf8").replace("## Deviations from plan\n", "## Deviations from plan\nAcme's AE field is f_owner2 on t_0abc123.\n");
   writeFileSync(join(dir, "build.md"), build);
   return ref;

@@ -4,6 +4,7 @@
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { uptime } from "node:os";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
@@ -345,6 +346,13 @@ test("an add whose answer is lost is recognised on the retry, not sent twice", a
   const lost = await advance(t.f, ref, { runner: go });
   expect(lost).toMatchObject({ stage: "verify", status: "blocked" });
   expect(lost.statusMessage).toContain("Clay gave no answer to the add of 9 rows");
+  // The add keeps the draft for the 30 seconds it still has to land. They pass here at once.
+  const holds = join(t.f.root, ".greenware", "locks", "drafts", "acme");
+  const names = readdirSync(holds).filter((x) => x.endsWith(".json"));
+  expect(names).toHaveLength(1);
+  const held = JSON.parse(readFileSync(join(holds, names[0]!), "utf8")) as { until: number };
+  expect(held.until).toBeGreaterThan(uptime());
+  writeFileSync(join(holds, names[0]!), JSON.stringify({ ...held, until: uptime() }));
   resetForRetry(t.f, ref);
   expect((await advance(t.f, ref, { runner: go })).stage).toBe("gate_b");
   expect(draftRows(ref)).toHaveLength(9);
