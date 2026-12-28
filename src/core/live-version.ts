@@ -55,8 +55,6 @@ export function approvalDecision(f: Factory, play: PlayState, id: string, stage:
   return request.data.decision === "approved" && refusedOnApproval(request.data.result) ? "refused" : request.data.decision;
 }
 
-export const STILL_PUBLISHING = "Another gw process is still publishing it";
-
 /** An earlier publish that may still put a version live: what it is, and what a person does about it. */
 export interface MayLand {
   what: string;
@@ -68,15 +66,17 @@ export interface MayLand {
 /**
  * Why a version may still go live although Clay shows none, or null: an earlier publish of this play that waits for a
  * decision in Clay, or one whose answer never came. No wait ends that, however long: only seeing the version live, the
- * request denied, or a person who looked in Clay and recorded that it didn't happen.
+ * request denied, or a person who looked in Clay and recorded that it didn't happen. `read` gets every request read on
+ * the way: it ends at the first that isn't decided.
  */
-export function stillOut(f: Factory, play: PlayState, stage: "human" | "publish"): MayLand | null {
+export function stillOut(f: Factory, play: PlayState, stage: "human" | "publish", read: NonNullable<PlayState["publishSeen"]>["requests"] = {}): MayLand | null {
   const { running, open, held, workflowId } = earlierPublishes(f, play);
-  if (running) return { what: STILL_PUBLISHING, todo: "Wait until that has ended" };
+  if (running) return { what: "Another gw process is still publishing it", todo: "Wait until that has ended" };
   // What became of an approval is read from its request.
   const ask = open.filter((c) => c.args[0] !== "approvals");
   for (const h of held) {
     const decision = approvalDecision(f, play, h.id, stage);
+    read[h.id] = decision ?? "undecided";
     if (decision === "unread") return { what: `Clay approval ${h.id} couldn't be read, and it may still publish this draft`, todo: "Wait until Clay answers" };
     if (!decision) return { what: `Clay approval ${h.id} ${UNDECIDED}`, todo: `Deny ${h.id} in Clay` };
     if (decision === "approved" && !h.settled) ask.push(...h.ask.filter((c) => !ask.includes(c)));
@@ -88,7 +88,7 @@ export function stillOut(f: Factory, play: PlayState, stage: "human" | "publish"
  * What a play stopped at Publish leaves in Clay, or null when nothing it sent is live or can still go live. Asked by
  * whoever takes the play out of Publish: `gw reopen`, which gives the draft to Build or Plan, and `gw stop`.
  */
-export function leftByPublish(f: Factory, play: PlayState): (Omit<MayLand, "todo"> & { todo?: string }) | null {
+export function leftByPublish(f: Factory, play: PlayState, read?: NonNullable<PlayState["publishSeen"]>["requests"]): (Omit<MayLand, "todo"> & { todo?: string }) | null {
   if (play.stage !== "publish" || play.deliverable !== "workflow") return null;
   const wf = earlierPublishes(f, play).workflowId;
   if (!wf) return null;
@@ -98,5 +98,5 @@ export function leftByPublish(f: Factory, play: PlayState): (Omit<MayLand, "todo
     return now.snapshotId ? { what: `${wf} is live in Clay at snapshot ${now.snapshotId}` } : null;
   };
   // Read again last of all: a publish can land while its request is being read.
-  return live() ?? stillOut(f, play, "human") ?? live();
+  return live() ?? stillOut(f, play, "human", read) ?? live();
 }

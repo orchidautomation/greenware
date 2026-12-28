@@ -1340,7 +1340,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         assertNotRetired(before, "run");
         releaseHold(f, ref);
         if (process.env[KEEP_WAITING]) return emit(io, landing(f, { command: "run", ref, from: playState(before), t0: nowIso(), play: await runHere(f, ref, { keep: true }) }));
-        if (loginWait(before)) resetForRetry(f, ref);
+        if (loginWait(before)) resetForRetry(f, ref, undefined, { unasked: true });
         return carryOn(f, io, { command: "run", ref, from: playState(before), t0: nowIso() }, { detach });
       }
       if (detach) throw new UsageError("--detach needs a play: gw run <client>/<play> --detach (gw run without one runs every ready play here)");
@@ -2437,7 +2437,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const waiting = listPlays(f, cid).filter((x) => awaitsClayLogin(x, cid));
     for (const x of waiting) {
       try {
-        resetForRetry(f, x);
+        resetForRetry(f, x, undefined, { unasked: true });
         if (!usingHerdr(f)) await detachRun(f, x);
         console.log(`${green("✓")} ${refString(x)} goes on with ${stageDef(x.stage, x.deliverable).title} · gw wait ${refString(x)}`);
       } catch (e) {

@@ -91,7 +91,11 @@ async function take(f: Factory): Promise<string> {
     expect(goesOn(f, play) || inspectRun(f, play).state === "stale").toBe(true);
     // One stage at a time, so a sweep sees where the play lands: finishing what a kill cut short is a step of its own.
     await advance(f, ref, { runner, maxSteps: goesOn(f, play) && play.status !== "ready" ? 0 : 1 });
-  } else if (verb === "retry") resetForRetry(f, ref);
+  } else if (verb === "retry") {
+    resetForRetry(f, ref);
+    // The command runs the play too, and a play that was ready before it only needs that.
+    if (play.status === "ready") await advance(f, ref, { runner, maxSteps: 1 });
+  }
   else if (verb === "questions") acceptAllDefaults(f, ref);
   else if (verb === "show") gateReview(f, ref, play.stage === "gate_a" ? "A" : "B");
   else if (verb === "approve") decideShown(f, ref, gate === "A" ? A : B);

@@ -6,6 +6,7 @@ import { basename, join } from "node:path";
 import { render, useRenderer } from "@opentui/solid";
 import { gwProcess, KEEP_WAITING } from "../cli/drive.ts";
 import { terminalGone } from "../cli/terminal-gone.ts";
+import { earlierPublish } from "../core/earlier-publish.ts";
 import { resetForRetry } from "../core/engine.ts";
 import { loadFactory, playConfigFile } from "../core/factory.ts";
 import { driverOf } from "../core/lease.ts";
@@ -39,7 +40,8 @@ function Root() {
   const actions: BoardActions = {
     kick,
     retry: (ref) => {
-      if (loadPlay(f, ref).status !== "ready") resetForRetry(f, ref); // one nobody has started only needs that
+      const play = loadPlay(f, ref);
+      if (play.status !== "ready" || earlierPublish(f, play)) resetForRetry(f, ref); // one nobody has started only needs that
       kick(ref);
     },
     quit: () => {
