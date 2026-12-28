@@ -48,6 +48,16 @@ function copyOf(f: Factory): Factory {
   cpSync(f.root, root, { recursive: true });
   return loadFactory(root);
 }
+/** From Gate A to Gate B, with A1 failed there. */
+async function toGateB(f: Factory): Promise<void> {
+  decideGate(f, REF, { gate: "A", decision: "approved", expectedArtifactHash: reviewGate(f, REF, "A").hash, waiveGold: WITHOUT_RESULTS });
+  await advance(f, REF, { runner: new ScriptedRunner("lookalikes"), maxSteps: 30 });
+  const path = join(playDir(f, REF), "verification.json");
+  const report = JSON.parse(readFileSync(path, "utf8"));
+  report.verdicts = report.verdicts.map((v: { id: string }) => (v.id === "A1" ? { ...v, status: "failed", evidence: "0 of 40 matched" } : v));
+  writeFileSync(path, JSON.stringify(report));
+  savePlay(f, { ...loadPlay(f, REF), verifiedReportHash: reportHash(f, REF) });
+}
 beforeAll(async () => {
   const runner = new ScriptedRunner("lookalikes");
   const { f } = tempFactory();
@@ -58,13 +68,7 @@ beforeAll(async () => {
   await advance(f, REF, { runner });
   bases.A = f;
   const b = (bases.B = at("A"));
-  decideGate(b, REF, { gate: "A", decision: "approved", expectedArtifactHash: reviewGate(b, REF, "A").hash, waiveGold: WITHOUT_RESULTS });
-  await advance(b, REF, { runner, maxSteps: 30 });
-  const path = join(playDir(b, REF), "verification.json");
-  const report = JSON.parse(readFileSync(path, "utf8"));
-  report.verdicts = report.verdicts.map((v: { id: string }) => (v.id === "A1" ? { ...v, status: "failed", evidence: "0 of 40 matched" } : v));
-  writeFileSync(path, JSON.stringify(report));
-  savePlay(b, { ...loadPlay(b, REF), verifiedReportHash: reportHash(b, REF) });
+  await toGateB(b);
   expect([loadPlay(f, REF).stage, loadPlay(b, REF)]).toMatchObject(["gate_a", { stage: "gate_b", status: "gate" }]);
 });
 
@@ -274,9 +278,10 @@ test("one refusal serves every surface: a command, a yes at a terminal, and the 
 });
 
 test("the one question at a terminal names everything its yes accepts", async () => {
-  const f = at("B");
+  const f = at("A"); // the plan has the to-do when Gate A is approved: added later, it would end that approval
   const file = join(playDir(f, REF), "prereqs.json");
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), external: [{ key: "crm.owner", what: "Name the owner in the CRM", neededBy: "launch" }] }));
+  await toGateB(f);
   const p = person("y");
   const approved = await withReason(async (yes) => decideGate(f, REF, { gate: "B", decision: "approved", acceptUnverified: "once Sam is back", ...yes }), p.at);
   expect(p.asked).toEqual(["Approve with that on record, accepting 5 things: A1 failed; A2 not confirmed; no client standards; crm.owner not done; all else listed above? [y/N] › "]);

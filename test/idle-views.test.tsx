@@ -31,6 +31,7 @@ afterEach(() => {
   setup?.renderer.destroy();
   setup = undefined;
   reads.mockImplementation(realRead);
+  reads.mockClear();
   t?.cleanup();
 });
 
@@ -493,6 +494,7 @@ for (const damaged of [false, true]) {
         }
         s.renderer.destroy();
         setup = undefined;
+        reads.mockClear(); // it keeps the text of every file it returned: hundreds of rounds of that fill a runner's memory
       }
     } finally {
       fs.rmSync(kept, { recursive: true, force: true });

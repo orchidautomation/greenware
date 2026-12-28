@@ -77,7 +77,8 @@ function committed(f: Factory): string[] {
   for (const name of ["audience-map.json", "audience-map.md", "workspace.json"]) expect(files).toContain(`clients/acme/${name}`);
   return files.flatMap((path) => {
     if (/(?:prereqs\.json|plan\.md)$/.test(path)) return [];
-    const text = readFileSync(join(f.root, path), "utf8").toLowerCase();
+    // A record's signature is no value of a client, and its hex digits can hold the ones looked for by chance.
+    const text = readFileSync(join(f.root, path), "utf8").replace(/"mac": ?"[0-9a-f]{64}"/g, '"mac":""').toLowerCase();
     return Object.entries(V).filter(([, v]) => written(v).some((x) => text.includes(x))).map(([kind, v]) => `${path}: ${kind} ${v}`);
   });
 }
