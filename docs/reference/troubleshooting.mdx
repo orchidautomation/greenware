@@ -944,7 +944,7 @@ Verify declared a test in which a step was [meant to stop](/guides/running-plays
 | `that run took a test row through the draft` | Only a test of the step alone can be declared. A record that stops is always reported |
 | `that run isn't one of this draft's` | The run tested an earlier draft, or doesn't exist |
 
-A declaration that holds is still only the agent's claim, and Greenware can't judge whether the plan asks for the stop. Gate B asks you that under "To check:", with the real error, the plan's whole section with the quoted line marked, the contract's checks of the step, every other line that names the step or its number, and how many lines it doesn't show ([what it prints](/guides/running-plays#what-each-check-was-confirmed-by)). In the error, what may sign in (a token, a password, the values in a link) is left out as `…`; in the plan's text, only what looks like a key or a password by itself, and the line says where to read it. Where part of the error is left out, or all of it, the line prints the `gw clay workflows runs get` command that shows the run.
+A declaration that holds is still only the agent's claim, and Greenware can't judge whether the plan asks for the stop. Gate B asks you that under "To check:", with the real error, the plan's whole section with the quoted line marked, the contract's checks of the step, every other line that names the step or its number, and how many lines it doesn't show ([what it prints](/guides/running-plays#what-each-check-was-confirmed-by)). In both, what looks like a key or a password by itself is left out as `…`. The error also loses whatever stands after a name such as `password:`, unless it is plainly a sentence about it, the values in a link's query and a login before a host. In the plan's text, plain words stay, and the line says where to read what is left out. Where part of the error is left out, or all of it, the line prints the `gw clay workflows runs get` command that shows the run.
 
 Verify retries with the message, so there is usually nothing to do. "The only tests of it on this draft are ones it was meant to stop in" is the other side of the same rule: a check of that step also needs a test in which it works.
 
@@ -1349,6 +1349,18 @@ Greenware looks for each value you gave in the steps of the draft. `doesn't hold
 gw can't see owner.fallback in the draft: no step holds "005XX000001Sv6AAA" as you gave it
 ```
 
+Gate B says so under `YOUR ANSWER`, before it names any flag, and beside the prompt:
+
+```txt
+YOUR ANSWER
+  ! Gate B can't be approved yet, whatever flags you add: owner.fallback was supplied after this
+    draft was built, so the draft doesn't hold it
+    Have Build put it in, and Verify test that draft: gw reject acme/p --gate B --to build --comment
+    "use the values I supplied"
+    Or, if the workflow doesn't need owner.fallback, because you did it in Clay yourself: gw todo
+    done acme/p owner.fallback --no-value
+```
+
 Approving is refused, and Publish stops, until one of these is done:
 
 - **Put it in:** run the `gw reject … --gate B --to build` command shown (`gw reopen … --gate B` once Gate B is approved). Build puts the value in and Verify tests that draft.
@@ -1491,7 +1503,11 @@ Verify tests [a sample of the source](/guides/running-plays#a-sample-of-the-sour
 
 ### Gate B: "A4 failed in an earlier test, and no test on real records has shown it working since"
 
-The latest report doesn't call the check failed, but an earlier one on this play did. Greenware keeps that until a report proves the check on real records, whether you tested again with `gw test-more`, retried Verify, or had Build repair the draft. A step test on made-up inputs, or a pass on rows nobody can show are the client's own, doesn't clear it. A check that only asks how the draft is built is cleared by a read of the draft. Test it again with `gw test-more <client>/<play>`, send it back with `gw reject`, or approve with `--accept-unverified '<reason>'` knowing that it failed. A check that a new plan words otherwise starts over.
+The latest report doesn't call the check failed, but an earlier one on this play did. Greenware keeps that until a report proves the check on real records, whether you tested again with `gw test-more`, retried Verify, or had Build repair the draft. A step test on made-up inputs, or a pass on rows nobody can show are the client's own, doesn't clear it. A read of the draft clears a check only when nothing but the draft showed the failure, and the draft has changed since: the same draft read again shows nothing new. A failure seen on a record or in a test run needs new test runs: enough different real records, each in a run started after the failure that got through the check's step. The old runs cited again don't count. The line ends with the command that tests it again: `gw test-more <client>/<play>`, or a `gw reject` for a function. You can also approve with `--accept-unverified '<reason>'` knowing that it failed. A new plan that gives the check another number keeps the failure; one that words it otherwise starts it over.
+
+### Gate B: "Greenware can't read what an earlier test found of A1, A3"
+
+Greenware updated while this play was under way, and the report of its last finished test is gone, was edited since, or may have been written over by a test that was cut off. So nobody can say whether those checks failed in it, and Greenware doesn't take that for "nothing failed". A report that is still there is read, also after you sent the play back or Build changed the draft. The line goes away for each check that new test runs prove on real records: run the command at its end, or approve knowing it. A check that the report still on disk calls failed is named as [failed in an earlier test](#gate-b-a4-failed-in-an-earlier-test-and-no-test-on-real-records-has-shown-it-working-since) instead.
 
 ### `gw test-more` says the play isn't waiting at Gate B
 
@@ -3351,6 +3367,14 @@ Only a new plan settles the last three, so the line ends with the command that a
 ```txt
 Greenware can't tell who gets the 3 real rows tested (3: only a live run shows whether they pass "Fit?"). To settle it, change the plan: gw reject acme/p-01 --gate B --to plan --comment 'ask what "Fit?" asks of the row in a step before the live-run check, and let that check ask only for the live run'
 ```
+
+#### No record of who got the tested rows
+
+```txt
+Greenware can't tell who gets the 3 real rows tested, or whether any was held: its record of that is damaged, or an older gw wrote it. To test again and record it: gw reject acme/p-01 --gate B --to verify --comment "test again: the record of who gets the rows can't be read"
+```
+
+Verify records who gets each tested row, and Gate B reads that record. Here it can't be read, or the line says `the play has no record of it`. That says nothing about the rows: some may have gone to a rep, and some may have been held. Run the command. Verify tests the same draft again, which spends credits, and Gate B then names who gets the rows.
 
 ### "Clay names 2 people for owner …", or "Changed: the list says …"
 
