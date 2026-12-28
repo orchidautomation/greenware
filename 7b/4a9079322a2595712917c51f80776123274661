@@ -1,0 +1,21 @@
+test/accept-fix.test.ts
+  s_924fde6b1f41d1::t_e395c28853d242 248-249,252-253,257-260,263,266-267,272,280-285,325-353
+src/core/rulings.ts
+  s_924fde6b1f41d1::t_e395c28853d242 14-16,18,21-23,30,38,41,52,105,127-132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "7b4a9079322a2595712917c51f80776123274661",
+  "prompts": {},
+  "sessions": {
+    "s_924fde6b1f41d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7d723258-50b6-4dee-bbd4-4bbd2069350c",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
