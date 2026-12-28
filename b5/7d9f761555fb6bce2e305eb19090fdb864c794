@@ -1,0 +1,33 @@
+src/core/gate-block.ts
+  s_924fde6b1f41d1::t_9046431e84795d 1273-1274
+src/core/checks.ts
+  s_924fde6b1f41d1::t_9046431e84795d 453
+src/core/same-stop.ts
+  s_924fde6b1f41d1::t_9046431e84795d 93
+test/accept-fix.test.ts
+  s_924fde6b1f41d1::t_9046431e84795d 392
+  s_924fde6b1f41d1::t_9c55f11a0223e1 6-7,352-354,356-360,362-372,383-391,393-395
+  s_924fde6b1f41d1::t_2d1fcd54f966d3 8
+  s_924fde6b1f41d1::t_7b57c202516f98 374-375,380,382
+  s_924fde6b1f41d1::t_6fdfa61bf94e1d 4,361,373,376,379,381
+  s_924fde6b1f41d1::t_6860455041bc7a 355
+  s_924fde6b1f41d1::t_20d5084306f811 377-378
+src/core/gates.ts
+  s_924fde6b1f41d1::t_9046431e84795d 3838-3839,3844
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "b57d9f761555fb6bce2e305eb19090fdb864c794",
+  "prompts": {},
+  "sessions": {
+    "s_924fde6b1f41d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7d723258-50b6-4dee-bbd4-4bbd2069350c",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
