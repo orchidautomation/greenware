@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { answerOf, clayx } from "../clay/clayx.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { audiencesStart, draftFacts, draftRoutes, type ReadJson } from "./draft-reach.ts";
+import { audiencesStart, draftFacts, draftRoutes, type ReadJson, ruleNames } from "./draft-reach.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { goLiveEdits, literal, nodeFacts, nodeReach, runModeErrors } from "./golive.ts";
@@ -311,7 +311,8 @@ export function builtNow(graph: { nodes: Raw[] }, live: readonly LiveStep[]): Bu
           : { does: x.audiences ? "saves" as const : x.writes ? "outside" as const : "unknown" as const, why: oneLineOf(x.why) }),
       };
     }),
-    wires: draftRoutes(graph)?.map(({ from, to, isDefault }) => ({ from, to, other: isDefault })) ?? null,
+    // A connection with no rule that isn't marked as the default says nothing of its route.
+    wires: draftRoutes(graph)?.map((r) => { const rule = ruleNames(graph, r); return { from: r.from, to: r.to, other: r.isDefault ? true : rule.length ? false : null, ...(rule.length ? { rule } : {}) }; }) ?? null,
   };
 }
 

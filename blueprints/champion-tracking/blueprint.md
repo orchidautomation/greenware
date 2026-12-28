@@ -61,6 +61,7 @@ flowchart LR
 - The Claygent runs only after every check passes.
 - Expect low volume (Clay sees about one enrollment a day for one persona).
 - An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before drafting. The champion's new email comes from a lookup, so check it after that step, and the one on their record too. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
+- Records with the same website are one company: look up every company record with it, with `domain` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, for the new employer, once it is known and before drafting. Leave the company out if any of them is a customer, has an open deal or is on the do-not-contact list. Leave it out as well if a lookup fails or can't tell (`09-same-company.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** exclusions, suppression and the cooldown run before fit enrichment and the Claygent.
@@ -69,6 +70,7 @@ flowchart LR
 - **A4 (judgment):** 100% of drafts obey the usage-tier claim rule.
 - **A5 (holdout):** LinkedIn URL coverage on the champion list at least 90% before go-live.
 - **A6 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
+- **A7 (deterministic):** a company whose own record is clear, but whose other record with the same website is a customer, has an open deal or is on the do-not-contact list, gets no draft, message or enrollment when it is the champion's new employer.
 
 ## Reusable functions
 `resolve_company`, `crm_account_match`, `icp_fit_score`, `persona_classify`, `find_contacts_by_persona`, `route_owner`, `qa_send_gate`, `draft_message`.

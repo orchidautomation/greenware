@@ -54,6 +54,7 @@ flowchart LR
 - Keep the ABM list small (Clay narrowed hundreds of thousands of accounts to 300).
 - Contact finding for committees only at tier-1 accounts.
 - An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before the follow-up enrollment, and for whoever is mailed something. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
+- Records with the same website are one company: look up every company record with it, with `domain` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before the follow-up enrollment and before anything is mailed. Leave the company out of new-business outreach if any of them is a customer, has an open deal or is on the do-not-contact list. Leave it out as well if a lookup fails or can't tell (`09-same-company.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** Enhanced Match never runs for a contact that already has hashed emails.
@@ -61,6 +62,7 @@ flowchart LR
 - **A3 (deterministic):** exclusion freshness: any customer or opp created more than 48 hours ago is absent from the targeting audiences (zero leaks in a 20-record spot check).
 - **A4 (deterministic):** 100% of delivered records get the follow-up enrollment within 1 day, each behind the QA gate.
 - **A5 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
+- **A6 (deterministic):** a company whose own record is clear, but whose other record with the same website is a customer, has an open deal or is on the do-not-contact list, gets no new-business message or enrollment.
 
 ## Reusable functions
 `suppression_check`, `engagement_score`, `find_contacts_by_persona`, `qa_send_gate`, `account_brief`.

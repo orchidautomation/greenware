@@ -54,6 +54,7 @@ flowchart LR
 - The weekly pass is code plus a lookup.
 - The Claygent drafts only on a timing match.
 - An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before drafting. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
+- Records with the same website are one company: look up every company record with it, with `domain` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before drafting or creating a task. Leave the company out if any of them is a customer, has an open deal or is on the do-not-contact list. Leave it out as well if a lookup fails or can't tell (`09-same-company.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** no draft or rep task without a timing match and a clear cooldown; nothing auto-sends.
@@ -61,6 +62,7 @@ flowchart LR
 - **A3 (holdout):** competitor extraction precision at least 90%.
 - **A4 (holdout, temporal backtest):** timing match flags at least 50% of historically recovered deals in the 60 days before they reopened.
 - **A5 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
+- **A6 (deterministic):** a company whose own record is clear, but whose other record with the same website is a customer, has an open deal or is on the do-not-contact list, gets no draft or task.
 
 ## Reusable functions
 `crm_account_match`, `route_owner`, `qa_send_gate`, `draft_message`, `account_brief`.

@@ -28,6 +28,7 @@ import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
 import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, type PlayRef, playDir, readingLines, refString } from "../core/play.ts";
 import { AnswerLeftOpen, answerQuestion, assumedAnswers, loadQuestions, markShown, openQuestions, questionPrint, questionsPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
+import { standingLine } from "../core/standing-answers.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { bold, columns, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
 import { type ReadLine, rowsOf as rowsAsRead, type Screen, showToEnd, terminalSize } from "../cli/read-to-end.ts";
@@ -427,6 +428,8 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         say(plainText(`${q.id} [${q.priority}] ${q.question}`), bold);
         say(plainText(`why: ${q.why}`), dim, 5);
         say(plainText(`default: ${q.default}`), dim, 9);
+        const standing = standingLine(f, play, q);
+        if (standing) say(plainText(`your standing answer: ${standing}`), bold, 22);
         markShown(f, play, [q]);
         const line = await r.question("answer (enter = default, s = skip) › ");
         if (line === null) return 0; // input closed: leave the rest open

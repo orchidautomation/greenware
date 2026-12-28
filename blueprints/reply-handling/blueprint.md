@@ -63,6 +63,7 @@ flowchart LR
 - Contact finding and email waterfalls only on the wrong-person and left-company branches.
 - A code date parser before any Claygent date extraction.
 - An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before any re-sequence or re-find is drafted or enrolled. An unsubscribe counts for every record with that email. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
+- Records with the same website are one company: look up every company record with it, with `domain` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before any re-sequence or re-find is drafted or enrolled. Leave the company out if any of them is a customer, has an open deal or is on the do-not-contact list. Leave it out as well if a lookup fails or can't tell (`09-same-company.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** every Classify route is guarded by `usedUncertain`, and the unsubscribe branch reaches no enrichment, draft or enroll node.
@@ -71,6 +72,7 @@ flowchart LR
 - **A4 (deterministic):** snoozed records re-sequence within 1 day of their snooze date (simulated with backdated records).
 - **A5 (deterministic):** no reply to an `interested` lead goes out without a human step.
 - **A6 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
+- **A7 (deterministic):** a company whose own record is clear, but whose other record with the same website is a customer, has an open deal or is on the do-not-contact list, gets no draft, message or enrollment.
 
 ## Reusable functions
 `suppression_check`, `find_contacts_by_persona`, `email_waterfall`, `person_resolve`, `qa_send_gate`, `draft_message`, `reply_classify`.

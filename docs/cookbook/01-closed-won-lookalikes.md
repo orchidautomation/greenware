@@ -101,7 +101,7 @@ flowchart LR
 
 A run is one workflow run for one input record: here, one seed, and one Verify test row. There's no price to check yet: Verify measures it, starting with one row, and Gate B shows the credits per run and the month at this volume.
 
-**The contract.** Four assertions, each with the tool Verify will use:
+**The contract.** Five assertions, each with the tool Verify will use:
 
 | id | Assertion | Kind |
 |---|---|---|
@@ -109,6 +109,7 @@ A run is one workflow run for one input record: here, one seed, and one Verify t
 | A2 | Temporal backtest: at least 60% of last-45-day closed-won rank in the top 20% when seeded from wins 46–135 days ago | holdout |
 | A3 | Zero existing customers or open opportunities surface | deterministic (leak test) |
 | A4 | No CRM write, enrollment or send without an approval branch | deterministic (graph) |
+| A5 | A company whose own record is clear, but whose other record with the same website is a customer or has an open deal, is left out | deterministic (a real pair, when the data has one) |
 
 A2 is the one that matters. It asks a question you can't fake: if you had run this play three months ago, would it have found the accounts you went on to win? Reject a plan whose only holdout assertion is "the output looks reasonable".
 

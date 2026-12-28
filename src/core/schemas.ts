@@ -473,6 +473,8 @@ export const Question = z.object({
   status: z.enum(["open", "answered", "assumed"]),
   /** The Decompose unknowns this question settles, as U1, U2, … (by position in breakdown.json). */
   unknowns: z.array(z.string().regex(/^U\d+$/)).optional(),
+  /** The keys of the client's standing answers (answers.md) that this question is about: `--defaults` leaves it to the person. */
+  standingAnswers: z.array(z.string().min(1)).optional(),
   answer: z.string().optional(),
   answeredBy: z.enum(["agent", "human", "default"]).optional(),
   /** The person said this answer holds for every later play of the client: Gate B records it as precedent. */

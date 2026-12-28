@@ -215,6 +215,84 @@ describe("moved", () => {
     quiet(gate(routed, swap(false) as never));
     told(gate(routed, swap(true) as never), rows.post.name, /on another route of "AE review"/);
   });
+  describe("routes", () => {
+    /** A condition with a step that sends, one that only says so, and further routes. */
+    const routes = (says: string, cell?: string) => {
+      const base: Rows = {
+        mode: { name: "Run mode", type: "merge", says: "Merge: Run mode.", body: { nodeType: "merge" }, to: ["live"] },
+        live: { name: "Live run?", type: "conditional", says: `Conditional (rules): Live run?; ${says}`, body: { nodeType: "conditional", rulesConditionalConfig: { rules: [{ id: "live", name: "Goes live" }, { id: "held", name: "On hold" }] } }, to: ["create", "would", "held"] },
+        create: { ...rows.post, name: "Create the task", says: "Tool (clay_action) send-message-to-channel-botname (Slack): Create the task, posted to #ae-lookalikes." },
+        would: { name: "Would create the task", type: "code", says: "Code: Would create the task.", body: { nodeType: "code", code: "x" }, to: [] },
+        held: { ...rows.enroll, name: "Hold the lead" },
+      };
+      const text = planOf(base);
+      return { base, text: cell ? text.replace("Create the task, Would create the task, Hold the lead", cell) : text };
+    };
+    const DEFAULT = { isDefaultRoute: true };
+    const rule = (ruleId: string) => ({ ruleId });
+    /** What the page says of the step that sends, with the draft's connections as given. */
+    const see = ({ base, text }: ReturnType<typeof routes>, edges: Partial<Record<"create" | "would" | "held", object>>, name = "Create the task", names: Partial<Record<string, string>> = {}) => {
+      const d = draftOf(change(base, (x) => { for (const [id, to] of Object.entries(names)) x[id]!.name = to!; }));
+      const nodes = d.nodes.flatMap((n) => (["create", "would", "held"].includes(n.id) ? (n.id in edges ? [{ ...n, incomingEdges: [{ sourceNodeId: "live", ...edges[n.id as "create"] }] }] : []) : [n]));
+      const g = gate(text, { ...d, nodes } as never);
+      const all = g.text(g.block.sections.flatMap((s) => s.lines));
+      return all.includes(`Not where you approved it: "${name}" is on another route of "Live run?"`) ? "swapped" : /can't tell whether it is on the route of "Live run\?"/.test(all) ? "can't tell" : "as planned";
+    };
+    const two = "Create the task, Would create the task";
+    // One name stands inside the other, in every way that plans write the two routes: the sentence, and the table's cell.
+    const WAYS: [string, (live: string, other: string) => [string, string]][] = [
+      ["default route:", (a, b) => [`default route: ${b}`, `${a}, ${b}`]],
+      ["arrows", (a, b) => [`\`live\` → ${a}; default → ${b}.`, `${a}, ${b}`]],
+      ["goes to", (a, b) => [`\`live\` goes to \`${a}\`, default to \`${b}\`.`, `${a}, ${b}`]],
+      ["the default route goes to", (a, b) => [`True goes on; the default route goes to \`${b}\`.`, `${b}, ${a}`]],
+      ["otherwise", (a, b) => [`otherwise → ${b}, so that nothing is sent`, `${a}, ${b}`]],
+      ["default in the table", (a, b) => ["inputs: `$.run_mode`", `${a}, default → ${b}`]],
+      ["yes and no in the table", (a, b) => ["inputs: `$.run_mode`", `yes → ${a}, no → ${b}`]],
+    ];
+    test.each(WAYS)("the plan says it by: %s", (_, way) => {
+      const p = routes(...way("Create the task", "Would create the task"));
+      expect(see(p, { create: rule("live"), would: DEFAULT })).toBe("as planned");
+      expect(see(p, { create: DEFAULT, would: rule("live") })).toBe("swapped");
+      const turned = routes(...way("Would create the task", "Create the task"));
+      expect(see(turned, { create: DEFAULT, would: rule("live") })).toBe("as planned");
+      expect(see(turned, { create: rule("live"), would: DEFAULT })).toBe("swapped");
+    });
+    test("routes that were only renamed or reordered are as planned", () => {
+      const p = routes("default route: Would create the task", "Would create the task, Create the task");
+      expect(see(p, { would: DEFAULT, create: rule("go") })).toBe("as planned");
+      expect(see(p, { would: DEFAULT, create: rule("live") }, "Create the task", { would: "Log it only" })).toBe("as planned");
+      expect(see(p, { would: rule("live"), create: DEFAULT }, "Create the task", { would: "Log it only" })).toBe("swapped");
+      // The plan's own names for the routes hold, whichever of them is built as the default.
+      const named = routes("inputs: `$.run_mode`", "live → Create the task, held → Would create the task");
+      expect(see(named, { create: DEFAULT, would: rule("held") })).toBe("as planned");
+      expect(see(named, { create: rule("live"), would: DEFAULT })).toBe("as planned");
+    });
+    test("two rules of three routes are told apart by the plan's names for them, and by nothing else", () => {
+      const p = routes("`live` → Create the task; `held` → Hold the lead; default → Would create the task.");
+      expect(see(p, { create: rule("live"), held: rule("held"), would: DEFAULT })).toBe("as planned");
+      expect(see(p, { create: rule("held"), held: rule("live"), would: DEFAULT })).toBe("swapped");
+      expect(see(p, { create: rule("held"), held: rule("live"), would: DEFAULT }, "Hold the lead")).toBe("swapped");
+      expect(see(p, { create: rule("r1"), held: rule("r2"), would: DEFAULT })).toBe("can't tell");
+      // By the name that Clay shows for a rule too.
+      const shown = routes("`goes live` → Create the task; `on hold` → Hold the lead; default → Would create the task.");
+      expect(see(shown, { create: rule("live"), held: rule("held"), would: DEFAULT })).toBe("as planned");
+      expect(see(shown, { create: rule("held"), held: rule("live"), would: DEFAULT })).toBe("swapped");
+    });
+    test("where the plan or the draft doesn't say which route it is, the page says that it can't tell", () => {
+      const right = { create: rule("live"), would: DEFAULT };
+      const wrong = { create: DEFAULT, would: rule("live") };
+      for (const says of ["inputs: `$.run_mode`", "default → step 4.", "default → Would create the task list.", "default → Create the task; default → Would create the task.", "everyone else takes the default route."])
+        for (const edges of [right, wrong]) expect([says, see(routes(says, two), edges)]).toEqual([says, "can't tell"]);
+      expect(see(routes("default → Would create the task.", two), { create: {}, would: DEFAULT })).toBe("can't tell");
+    });
+    test("a condition that speaks of email is a condition like any other", () => {
+      const p = routes("default → Would create the task.", two);
+      const email = { base: change(p.base, (x) => { x.live!.name = "Clear to email?"; }), text: p.text.replaceAll("Live run?", "Clear to email?") };
+      const d = draftOf(email.base);
+      const nodes = d.nodes.filter((n) => n.id !== "held").map((n) => (n.id === "create" || n.id === "would" ? { ...n, incomingEdges: [{ sourceNodeId: "live", ...(n.id === "create" ? DEFAULT : rule("live")) }] } : n));
+      told(gate(email.text, { ...d, nodes } as never), "Create the task", /on another route of "Clear to email\?"/);
+    });
+  });
   test("connections that can't be read are said, and count as nothing in place", () => {
     const d = draftOf(rows);
     expect(gate(plan, { ...d, summary: { edges: [{ sourceNodeId: "find" }] as never[], triggers: [] } }).text(gate(plan, { ...d, summary: { edges: [{ sourceNodeId: "find" }] as never[], triggers: [] } }).first)).toContain("can't read how the draft's steps are connected");

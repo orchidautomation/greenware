@@ -166,7 +166,7 @@ The `next:` command settles every open question with the default printed under i
 ```bash
 gw answer acme/lookalikes-01 Q1 'US only, 100-2000 employees'
 gw answer acme/lookalikes-01 Q2 -                  # "-", "default" or "skip" take the default
-gw answer acme/lookalikes-01 --defaults            # every open question takes its default, not an earlier standing answer
+gw answer acme/lookalikes-01 --defaults            # every open question takes its default, but one about a standing answer stays open
 gw answer acme/lookalikes-01 Q3 'Closed Won, any amount' --standing   # holds for every later play of this client
 ```
 
@@ -197,6 +197,20 @@ In the inbox popup, `s` or `skip` leaves a question open and moves on. With `gw 
 An answer can be changed while Clarify waits for you: answer the question again, and the old answer stays in `questions.json` (and `questions.md`) as history. Answers are taken only while Clarify waits on you, or after `gw stop` and before Gate A is approved; a play that another process is running refuses them (exit 4) rather than losing them. You can stop a play, answer its questions while it's stopped (to check with the client first), and `gw retry` it: it goes back to waiting if questions are still open and runs on if every one is answered.
 
 `--standing` marks an answer in your own words as one that holds beyond this play. Gate B records it, and what Verify stood behind about the client itself (not a seed audience or another choice this play made), as client precedent (`gw client precedent <client>`); an answer you don't mark stays with the play.
+
+When a later play asks about something you gave a standing answer to, your answer stands beside the question, and `--defaults` doesn't take that question's default:
+
+```txt
+$ gw answer acme/inbound-01 --defaults
+✓ Took the defaults for Q1, Q2 on acme/inbound-01
+Q3 is left to you, because you gave a standing answer about it: "Only companies in the United States" (acme/jobchange-01)
+  it asks: Should demo requests from companies outside the United States also go to the account's owner?
+  its default: Yes, hand over every demo request whatever the country
+  gw answer acme/inbound-01 Q3 "<your answer>"   ("-" takes the default all the same)
+Still open: Q3.
+```
+
+`gw` knows which standing answer a question is about because the agent that asks marks it, or because it is the same question again. It never compares the wording. A standing answer that no question names is listed after the defaults were taken, and Gate A lists every one under `Your standing answers for every play of this client`, with what this play made of it.
 
 The reading names what the agent decided to make (a workflow, a saved segment, a function, a routine or a one-off search, and its blueprint), what starts it and where results go. Each line stays as the agent wrote it, before it asked you anything, with the answers you have given since behind it: `results:  Alert to the requester (channel to be confirmed) (Q7: A Slack direct message to me)`. The answer counts, not the words before it that call it open. A line that doesn't name its question shows no answer; `gw questions` lists them all. If it misread the idea, correct the reading while Clarify waits on you, or at Gate A:
 
@@ -718,6 +732,17 @@ The plan names Email opt-outs (audseg_84cojy) in step 1, and Greenware can't tel
 ```
 
 Read that step in the play's `plan.md`. A step uses the audience for sure when it stands in the step's `inputs:`, in a plain list.
+
+### Companies on several records
+
+A company can be on two records with the same website, for example after a second list import. One may look like a prospect while the other is a customer. Every play that contacts people or hands companies over is told to treat them as one company: when any of the records is a customer, has an open deal or is on the do-not-contact list, all of them are left out. So is a company for which that can't be looked up. A play about customers, such as one for renewals, doesn't leave them out for being one.
+
+`gw` tells the stage agents to do this, and doesn't check it itself. You can see it in two places:
+
+- **At Gate A**, the contract has a check of a company whose own record is clear and whose other record with the same website isn't. If it's missing, reject the play to Spec and ask for it.
+- **In Verify's report** (`verification.md`), such a company was tested and left out, or your data has none.
+
+Records are matched by the website as it's stored, so a record without one, or with `www.` in front on one of the two, isn't recognized as the same company. Give both the same website in your CRM.
 
 ### Other plays that could reach the same people
 
@@ -1797,7 +1822,8 @@ It looks up each step of the plan's graph in the draft by its whole name, whatev
 | `Check the numbers of "…". Built: … Greenware can't tell which of the plan's numbers each one is` | The plan's sentence or the step has several numbers, so nothing says which is which. Read them side by side |
 | `The plan doesn't name what "…" uses` | The plan names no action for a step that sends, so nobody approved the one it was built with |
 | `Check where "…" goes` | The plan names a channel or a campaign, and the draft holds its id (or the other way round). Look it up in Clay |
-| `Not where you approved it` | The plan put a check, a wait or a person's yes before a step, and a run of the draft can get to the step without it, or gets there on the condition's other route |
+| `Not where you approved it` | The plan put a check, a wait or a person's yes before a step, and a run of the draft can get to the step without it, or gets there on another route of a condition than the plan put it on. Greenware tells the routes apart by which one the plan calls the default, or by the plan's name for a rule |
+| `Greenware can't tell whether it is on the route of "…" that the plan put it on` | Said of a step under `WHEN YOU APPROVE, THIS GOES LIVE`. The plan doesn't mark the condition's default route, or the draft's rules have other names than the plan's. Look at the condition in Clay |
 | `The plan has 2 steps named "…"`, `The draft has 2 steps named "…"` | Greenware can't tell which is which, so it vouches for neither |
 | `Not built, though you approved it` | A trigger, or a step that sends, that is a person's task, or that asks for a person's yes |
 | `Changed from the plan you approved` | One line for all the other steps that weren't built and all the others that were added. Each one that wasn't built has the plan's sentence, or `gw couldn't match this step to the plan`, and Build's reason: under the line, or, when there are more than two, under `THE REST OF THE DRAFT, AGAINST THE PLAN`, where what each added one is stands too |

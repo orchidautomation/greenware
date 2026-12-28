@@ -17,6 +17,7 @@ import { nowIso } from "./fsutil.ts";
 import { PlayBusyError, withPlayLease } from "./lease.ts";
 import { loginCommand, pendingWait, waiterAlive } from "./wait-out.ts";
 import { goOnWords, type TypedFlag } from "./typed-flags.ts";
+import { standingAnswers, standingFor, standingLine } from "./standing-answers.ts";
 
 export function questionsPath(f: Factory, ref: PlayRef): string {
   return join(playDir(f, ref), "questions.json");
@@ -525,11 +526,13 @@ export function startFollowUpRound(f: Factory, play: PlayState): void {
 }
 
 /** Render questions.md so humans (and Herdr annotate) can read the round at a glance. */
-export function renderQuestionsMd(q: QuestionsFile): string {
+export function renderQuestionsMd(q: QuestionsFile, standing: (x: Question) => string | null = () => null): string {
   const lines = [`# Questions (round ${q.round})`, ""];
   for (const x of q.questions) {
     const state = x.status === "open" ? "OPEN" : x.status === "answered" ? `answered by ${x.answeredBy ?? "?"}` : "assumed default";
     lines.push(`## ${x.id} · ${x.priority} · ${state}`, "", x.question, "", `- Why it matters: ${x.why}`, `- Default: ${x.default}`);
+    const said = standing(x);
+    if (said) lines.push(`- Your standing answer: ${said}`);
     if (x.answer) lines.push(`- Answer: ${x.answer}${x.standing ? " (standing: holds for every later play of this client)" : ""}`);
     for (const h of x.history ?? []) lines.push(`- Earlier answer (${h.answeredBy}, replaced ${h.replacedAt.slice(0, 10)}): ${h.answer}`);
     lines.push("");
@@ -540,7 +543,7 @@ export function renderQuestionsMd(q: QuestionsFile): string {
 /** `answered`: the questions the person has just settled, which from here on nobody but them changes (kept.ts). */
 function save(f: Factory, ref: PlayRef, q: QuestionsFile, answered: readonly string[] = []): void {
   writeArtifact(playDir(f, ref), "questions.json", q);
-  writeAtomic(join(playDir(f, ref), "questions.md"), renderQuestionsMd(q));
+  writeAtomic(join(playDir(f, ref), "questions.md"), renderQuestionsMd(q, (x) => standingLine(f, ref, x)));
   if (answered.length) keepAnswers(f, ref, q, answered);
 }
 
@@ -616,7 +619,8 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
 }
 
 /**
- * Every open question takes its default. Once the idea was read again, `from` names the questions they were read from
+ * Every open question takes its default, but for one that is about a standing answer of the client's (standing-answers.ts):
+ * its default may go against what the person said for every play, so it stays open for them. Once the idea was read again, `from` names the questions they were read from
  * (`gw answer --defaults --expect`): without it, defaults nobody in this window has seen could be taken.
  */
 export function acceptAllDefaults(f: Factory, ref: PlayRef, from?: ReadFrom, typed?: readonly TypedFlag[]): QuestionsFile {
@@ -665,7 +669,8 @@ function takeDefaults(f: Factory, ref: PlayRef, stale: (q: QuestionsFile) => voi
     );
   }
   refuseDefaults(f, ref, q, from, typed);
-  const open = openQuestions(q);
+  const all = standingAnswers(f, ref.client);
+  const open = openQuestions(q).filter((x) => !standingFor(all, x).length);
   for (const x of open) {
     x.status = "assumed";
     x.answer = x.default;

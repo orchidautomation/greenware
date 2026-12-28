@@ -54,8 +54,8 @@ export interface PlannedStep {
   numbers: Said[];
   /** What golive.md, approved with it, sets to one number in the draft and to another once live. */
   approved?: Edited[];
-  /** Where it goes. `other`: on the default route, null when the plan doesn't say which. */
-  goes: { key: string; other: boolean | null }[];
+  /** Where it goes. `other`: on the default route, null when Greenware can't read which. `label`: what the plan calls the route. */
+  goes: { key: string; other: boolean | null; label?: string }[];
   /** A trigger starts it, or nothing leads to it. */
   starts?: true;
 }
@@ -81,8 +81,8 @@ export interface BuiltStep {
 }
 export interface BuiltSteps {
   steps: BuiltStep[];
-  /** Every connection by id; a `from` that is no step is a trigger. `other`: the default route, null when the record doesn't say. Null when they can't be read. */
-  wires: { from: string; to: string; other: boolean | null }[] | null;
+  /** Every connection by id; a `from` that is no step is a trigger. `other`: the default route, null when the record doesn't say. `rule`: the id and the name of the rule it stands for. Null when they can't be read. */
+  wires: { from: string; to: string; other: boolean | null; rule?: string[] }[] | null;
   /** The names of the steps that publishing turns on and no whole test ran (made-guard.ts, onlyLive). Absent when nobody could tell. */
   onlyLive?: string[];
 }
@@ -95,6 +95,61 @@ const RULES_OUT = /\b(?:not|never|no|without|except|instead of|rather than|avoid
 const OTHERWISE = /^(?:default|else|otherwise|no|false|fail\w*|none|not\b.*|reject\w*)(?: route)?$/i;
 const LABEL = /^(?:code|tool|conditional|condition|agent|claygent|function|message|rep task|delay|merge|audiences|write to audiences|run output|loop|map|filter)\s*(?:\([^)]*\))?\s*:\s*/i;
 const TYPED = /^\W*(?:tool|agent|claygent|code|message|conditional|delay|merge|map|loop|repeat|rep task|trigger|workflow function|subworkflow|function call)\b[*_`]*\s*(?:\([^)]*\))?\s*:?\s*/i;
+
+/** What a sentence calls the route that is taken when no rule matches. */
+const DEFAULT = /^(?:default|else|otherwise)(?: route)?$/i;
+/** What may follow a step's name in a sentence. Anything else may be the rest of another, longer name. */
+const NAME_ENDS = "(?=\\W*$|[\"'`\\])*]*\\s*[,;.(—–]|[\"'`\\])*]*\\s+(?:and|or|so|when|which|with|if|for|as|because|then|where|on|at)\\b)";
+const nameWords = (x: string) => x.replace(/≥/g, ">=").replace(/≤/g, "<=").replace(/^\W*write to\s+/i, "").match(/[\p{L}\p{N}]+|[<>=]+/gu) ?? [];
+/**
+ * The steps that the words after an arrow name, out of those the step goes to: whole names only, and the longest that
+ * fits, because one name can stand inside another ("Create the task" in "Would create the task"). Null when they begin
+ * with none of them, or with one that two steps share.
+ */
+function leadsTo(text: string, targets: readonly string[]): string[] | null {
+  const out: string[] = [];
+  for (let rest = text.replace(/≥/g, ">=").replace(/≤/g, "<=").replace(/^\W*(?:the\s+)?(?:write to\s+)?/i, "");;) {
+    const fits = targets.flatMap((to) => [to, to.replace(LABEL, "")].flatMap((name) => {
+      const words = nameWords(name);
+      const hit = words.length ? new RegExp(`^[^\\p{L}\\p{N}<>=]*${words.join("[^\\p{L}\\p{N}<>=]*")}${NAME_ENDS}`, "iu").exec(rest)?.[0] : undefined;
+      return hit ? [{ to, hit }] : [];
+    }));
+    const longest = Math.max(...fits.map((x) => x.hit.length));
+    const best = [...new Set(fits.filter((x) => x.hit.length === longest).map((x) => x.to))];
+    if (best.length > 1) return null;
+    if (!best.length) return out.length ? out : null;
+    out.push(best[0]!);
+    // `default → Hold, Notify the owner and Log it` names three.
+    const more = /^["'`\])*]*\s*(?:,\s*(?:and\s+)?|and\s+)/i.exec(rest.slice(longest));
+    if (!more) return out;
+    rest = rest.slice(longest + more[0].length);
+  }
+}
+
+/** Where a row of the plan goes, and on which route: by the word before the arrow in its cell, then by its sentence. */
+function routesOf(goes: readonly { to: string; on: string | null }[], sentence: string): PlannedStep["goes"] {
+  const targets = goes.map((x) => x.to);
+  const labels = new Map<string, string>();
+  const defaults: string[][] = [];
+  for (const m of sentence.matchAll(/(?:`([^`]+)`|([\p{L}\p{N}_-]+))(?:\s+route)?\s*(→|->|goes to\b|to\b|:)\s*/giu)) {
+    const label = (m[1] ?? m[2])!;
+    const other = DEFAULT.test(label);
+    // "to" and ":" stand in too many sentences to mean a route after any other word.
+    if (!other && /^(?:to|:)$/i.test(m[3]!)) continue;
+    const to = leadsTo(sentence.slice(m.index + m[0].length).split(/;|\.(?=\s|$)/, 1)[0]!, targets);
+    if (to && other) defaults.push(to);
+    else for (const x of to ?? []) labels.set(x, label);
+  }
+  const marked = goes.filter((x) => x.on !== null && DEFAULT.test(x.on)).map((x) => x.to);
+  // What the table marks comes before the sentence, and two sentences that name another default each settle nothing.
+  const other = marked.length ? marked : defaults.length && defaults.every((x) => sameNames(x, defaults[0]!)) ? defaults[0]! : null;
+  return goes.map(({ to, on }) => {
+    const label = on ?? labels.get(to);
+    const by = on !== null && (DEFAULT.test(on) || !OTHERWISE.test(on)) ? DEFAULT.test(on) : other ? other.includes(to) : on !== null ? true : labels.has(to) && !OTHERWISE.test(labels.get(to)!) ? false : null;
+    return { key: stepKey(to), other: by, ...(label && !DEFAULT.test(label) ? { label } : {}) };
+  });
+}
+const sameNames = (x: readonly string[], y: readonly string[]) => x.length === y.length && x.every((n) => y.includes(n));
 
 type Fine = "rep_task" | "message" | "audiences" | null;
 const fineRow = (type: string | null, name: string): Fine =>
@@ -216,8 +271,6 @@ export function plannedSteps({ plan, sends, functions = new Map(), twin = false 
       : fine === "audiences" || found(n, sends.audiences) ? "saves"
       : "other";
     const action = item ? actionOf(item.text) : null;
-    const elsewhere = /\bdefault(?: route)?\s*(?:→|->|goes to|:)\s*([^.;]+)/i.exec(item ? oneLine(item.text) : "")?.[1];
-    const isOther = (to: string) => !!elsewhere && fold(elsewhere).includes(fold(to.replace(LABEL, "")));
     const starts = started.has(stepKey(row.name)) || !led.has(stepKey(row.name));
     return {
       key: stepKey(row.name), name: row.name, type: row.type, role, asks: GUARDS.test(`${row.name}. ${step?.says ?? ""}`),
@@ -227,7 +280,7 @@ export function plannedSteps({ plan, sends, functions = new Map(), twin = false 
       calls: !item ? null : /^\W*tool\s*\(clay_function/i.test(item.text) || itemKind(item.text) === "function_call" ? "function" : /^\W*tool\s*\(clay_action/i.test(item.text) || action ? "action" : null,
       functions: item ? [...new Set([...callsOf(item.text, functions), ...[...functions].filter(([, name]) => fold(name).length > 3 && fold(item.text).includes(fold(name))).map(([id]) => id)])] : [],
       numbers: saidNumbers(`${row.name}. ${item?.text ?? ""}`),
-      goes: row.goes.map((x) => ({ key: stepKey(x.to), other: x.on ? OTHERWISE.test(x.on) : elsewhere && row.goes.some((y) => isOther(y.to)) ? isOther(x.to) : null })),
+      goes: routesOf(row.goes, item ? oneLine(item.text) : ""),
       ...(starts ? { starts: true as const } : {}),
     };
   });
@@ -361,30 +414,54 @@ function numbersOf(p: PlannedStep, b: BuiltStep, places: readonly Placed[]): Num
 // ---------------------------------------------------------------------------------------------------------------------
 // What stood before what
 
-type Wire = { from: string; to: string; other: boolean | null };
+type Wire = { from: string; to: string; other: boolean | null; rule?: readonly string[] };
 /** Every step a run can get to from these, without going through `without`. */
 function reach(from: Iterable<string>, wires: readonly Wire[], without?: string): Set<string> {
   const seen = new Set([...from].filter((x) => x !== without));
   for (const at of seen) for (const w of wires) if (w.from === at && w.to !== without) seen.add(w.to);
   return seen;
 }
-/** Whether a run gets to `to` only through `by`, and on which of its routes. */
-function through(starts: readonly string[], wires: readonly Wire[], by: string, to: string): { only: boolean; on: (boolean | null)[] } {
-  return { only: !reach(starts, wires, by).has(to), on: [...new Set(wires.filter((w) => w.from === by && (w.to === to || reach([w.to], wires, by).has(to))).map((w) => w.other))] };
+/** Whether a run gets to `to` only through `by`, on which of its routes, and on which it doesn't. */
+function through(starts: readonly string[], wires: readonly Wire[], by: string, to: string): { only: boolean; on: Wire[]; off: Wire[] } {
+  const leads = (w: Wire) => w.to === to || reach([w.to], wires, by).has(to);
+  const own = wires.filter((w) => w.from === by);
+  return { only: !reach(starts, wires, by).has(to), on: own.filter(leads), off: own.filter((w) => !leads(w)) };
+}
+type Routes = ReturnType<typeof through>;
+
+/**
+ * Whether a step stands on the route of a condition that the plan put it on. A rule by the plan's own name for the route
+ * settles it. Else the default route is told from the others, and one rule from another only by such a name. `unclear`:
+ * Greenware can't tell. Null: the condition leads nowhere else, on either side, so there is no other route to be on.
+ */
+function onItsRoute(was: Routes, now: Routes): "same" | "other" | "unclear" | null {
+  const called = (w: Wire, by: readonly Wire[]) => by.some((p) => p.rule?.some((x) => w.rule?.some((y) => fold(x) === fold(y))));
+  if (now.on.every((w) => called(w, was.on))) return "same";
+  if (now.on.some((w) => called(w, was.off))) return "other";
+  // Every other route has the plan's name for it, so this is the one that is left, whichever of them the default is.
+  if (was.off.length && now.off.length && now.off.every((w) => called(w, was.off)) && was.off.every((w) => called(w, now.off))) return "same";
+  const [before, after] = [was, now].map((x) => x.on.map((w) => w.other)) as [(boolean | null)[], (boolean | null)[]];
+  if (before.includes(null)) return was.off.length || after.includes(true) ? "unclear" : null;
+  if (after.some((x) => x !== null && !before.includes(x))) return "other";
+  if (!was.off.length && !now.off.length) return null;
+  // The default route is one. Of several rules, only a name tells which one this is.
+  const rules = (x: Routes) => x.off.some((w) => w.other !== true);
+  return after.includes(null) || (after.includes(false) && (rules(was) || rules(now))) ? "unclear" : "same";
 }
 
-export interface Moved { step: BuiltStep; /** Steps the plan put before it, and that a run of the draft can now go around. */ past: PlannedStep[]; /** Conditions it now stands on another route of. */ route: PlannedStep[]; /** Conditions it stands on the default route of, where the plan names no route. */ unsaid: PlannedStep[] }
+export interface Moved { step: BuiltStep; /** Steps the plan put before it, and that a run of the draft can now go around. */ past: PlannedStep[]; /** Conditions it now stands on another route of. */ route: PlannedStep[]; /** Conditions of which Greenware can't tell whether it stands on the route the plan put it on. */ unsaid: PlannedStep[] }
 
 function movedSteps(planned: readonly PlannedStep[], built: BuiltSteps, pairs: readonly { plan: PlannedStep; step: BuiltStep }[]): Moved[] | null {
   const acting = pairs.filter((x) => x.step.does !== "nothing");
   if (!acting.length) return [];
   if (!built.wires) return null;
-  const was: Wire[] = planned.flatMap((x) => x.goes.map((y) => ({ from: x.key, to: y.key, other: y.other })));
+  const was: Wire[] = planned.flatMap((x) => x.goes.map((y) => ({ from: x.key, to: y.key, other: y.other, ...(y.label ? { rule: [y.label] } : {}) })));
   const starts = planned.filter((x) => x.starts).map((x) => x.key);
   const ids = new Set(built.steps.map((x) => x.id));
   const now = built.wires.filter((w) => ids.has(w.from) && ids.has(w.to));
   const roots = built.steps.filter((x) => { const into = built.wires!.filter((w) => w.to === x.id); return !into.length || into.some((w) => !ids.has(w.from)); }).map((x) => x.id);
-  const guards = pairs.filter((x) => x.plan.role === "other" || x.plan.role === "person" || x.plan.asks);
+  // A condition sends nothing, whatever its words speak of ("Clear to email?").
+  const guards = pairs.filter((x) => x.plan.role === "other" || x.plan.role === "person" || x.plan.asks || nodeKind(x.plan.type) === "conditional");
   return acting.flatMap(({ plan, step }): Moved[] => {
     const out: Moved = { step, past: [], route: [], unsaid: [] };
     for (const g of guards) {
@@ -394,8 +471,9 @@ function movedSteps(planned: readonly PlannedStep[], built: BuiltSteps, pairs: r
       const after = through(roots, now, g.step.id, step.id);
       if (!after.only || !after.on.length) out.past.push(g.plan);
       else if (nodeKind(g.plan.type) === "conditional") {
-        if (!before.on.includes(null)) { if (after.on.some((x) => x !== null && !before.on.includes(x))) out.route.push(g.plan); }
-        else if (after.on.includes(true)) out.unsaid.push(g.plan);
+        const is = onItsRoute(before, after);
+        if (is === "other") out.route.push(g.plan);
+        else if (is === "unclear") out.unsaid.push(g.plan);
       }
     }
     return out.past.length || out.route.length || out.unsaid.length ? [out] : [];

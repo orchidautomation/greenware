@@ -116,6 +116,7 @@ Check, in this order:
 | `std:customer.definition`: company 2077 comes out excluded as a customer | golden record |
 | `std:reach.company.exclude`: company 5531 comes out excluded | golden record |
 | Someone who opted out on another record with the same email gets no draft | deterministic (a real pair, when the data has one) |
+| A new employer whose other record with the same website is a customer or has an open deal gets no draft | deterministic (a real pair, when the data has one) |
 | Zero duplicate person × new-account rows | deterministic (ledger) |
 | Every exit emits a receipt; production updates the composite status and run id | deterministic |
 | Test runs record mode `test` in run outputs and leave live status and cooldown unchanged | deterministic |

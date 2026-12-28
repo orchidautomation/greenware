@@ -33,6 +33,7 @@ import { currentReading } from "../core/reading.ts";
 import { type WriteSaid, writesSaid } from "../core/write-lines.ts";
 import { quotedSaid } from "../core/advice.ts";
 import { acceptedDefaults, assumedAnswers, changeAssumed, loadQuestions, openQuestions, questionPrint, questionsPrint } from "../core/questions.ts";
+import { standingAnswers, standingFor } from "../core/standing-answers.ts";
 import { waitingSince } from "../core/waits.ts";
 import type { AttemptStamp, PlayEvent, PlayState } from "../core/schemas.ts";
 import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap, wrapHanging, wrapCommand } from "./format.ts";
@@ -278,6 +279,7 @@ export function interruptedWarning(clientId: string, calls: LedgerStart[]): stri
 /** `gw questions --json`. */
 export function questionsJson(f: Factory, play: PlayState) {
   const q = loadQuestions(f, play);
+  const standing = standingAnswers(f, play.client);
   return {
     ref: refString(play),
     reading: currentReading(f, play),
@@ -291,6 +293,7 @@ export function questionsJson(f: Factory, play: PlayState) {
       print: questionPrint(x),
       why: x.why,
       default: x.default,
+      standingAnswers: standingFor(standing, x).map((a) => ({ key: a.key, answer: a.answer, play: a.play })),
       answer: x.answer ?? null,
       answeredBy: x.answeredBy ?? null,
     })),
