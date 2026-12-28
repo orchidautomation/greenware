@@ -96,6 +96,15 @@ test("a workflow function whose workflow:<id> read fails is still listed, with i
   expect(gets).toEqual(["functions get t_live2", "functions get workflow:wf_live1"]);
 });
 
+test("functions.json, which git takes, has no address and no phone number in what a function is described as", async () => {
+  t = tempFactory();
+  t.f.config.clay = "live";
+  const say = (x: object) => `echo '${JSON.stringify({ workspace: { id: "ws_demo" }, ...x })}'`;
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `  "functions list") ${say({ data: [{ id: "t_1", name: "score", kind: "table_function", description: "Ask jo@northwind.example or 415-555-0132 first" }, { id: "t_2", name: "route", kind: "table_function" }] })};;\n  "functions get") ${say({ description: "Kept by jo@northwind.example" })};;`);
+  const c = await collectFunctions(t.f, loadClient(t.f, "acme"));
+  expect(c.functions.map((x) => x.description)).toEqual(["Ask [hidden-by-greenware: email] or [hidden-by-greenware: phone number] first", "Kept by [hidden-by-greenware: email]"]);
+});
+
 test("a valid shortlist places every catalog function, alone or grouped", () => {
   const text = shortlist(entry("Resolve", "t_aaaaaaaa"), "### Old copies\n- Ids: `t_bbbbbbbb`, `function:t_cccccccc`\n- Why not: superseded by Resolve\n");
   expect(validateShortlist(text, catalog(["t_aaaaaaaa", "t_bbbbbbbb", "t_cccccccc"]))).toEqual([]);

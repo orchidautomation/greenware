@@ -156,7 +156,7 @@ export function inventoryCandidate(
       delta: count !== null && role.expected !== null ? count - role.expected : null,
       standards: audienceStandards(id, standards),
       usedBy: [...(a.usedBy ?? [])],
-      pinnedBy: [...(a.pinnedBy ?? [])],
+      pinnedBy: (a.pinnedBy ?? []).map(hidePeople),
     },
   };
 }
@@ -393,8 +393,8 @@ export function checkRole(facts: WorkspaceFacts, standards: readonly Standard[],
     const label = want.id ?? "new";
     for (const k of FIELDS) {
       if (k === "name" && want.verdict === "new") continue;
-      const saved = want.id === null ? undefined : findAudience(facts, want.id)?.audience.filter;
-      const older = (k === "missing" || k === "extra") && want.id !== null ? OLDER.map((labels) => predicateDiff(r.target, saved, labels)[k]) : [];
+      const saved = want.id === null ? undefined : findAudience(facts, want.id)?.audience;
+      const older = !saved ? [] : k === "missing" || k === "extra" ? OLDER.map((labels) => predicateDiff(r.target, saved.filter, labels)[k]) : k === "pinnedBy" ? [saved.pinnedBy ?? []] : [];
       if (![want[k], ...older].some((x) => canonical(have[k]) === canonical(x))) {
         errors.push(`${where} candidate ${label} has ${k} ${JSON.stringify(have[k])}, but the inventory's saved filter and counts give ${JSON.stringify(want[k])}`);
       }

@@ -429,12 +429,12 @@ A `!` marks what you should weigh before a yes: what acts outside Clay or may, w
 
 | Part | What it answers |
 |---|---|
-| `READ THIS FIRST` | A line of the spending record that can't be read (at both gates), what stops every row, what the plan itself warns of, a saved suppression list the plan doesn't use, [an audience of opt-outs that no step is given](#opt-outs-on-a-persons-other-records), a record that is missing or damaged with what can't be shown for it, and why a plan came back to you |
-| `DOES` | Your idea as you typed it, right above what the plan does: what starts it, and its steps by name. Compare the two: a part of your idea that got lost shows only there |
+| `READ THIS FIRST` | A line of the spending record that can't be read (at both gates), what stops every row, what the plan itself warns of, [what you asked for or agreed to](#one-list-and-one-command) that isn't simply in the plan, a saved suppression list the plan doesn't use, [an audience of opt-outs that no step is given](#opt-outs-on-a-persons-other-records), a record that is missing or damaged with what can't be shown for it, and why a plan came back to you |
+| `DOES` | Your idea as you typed it, right above what the plan does: what starts it, and its steps by name. Compare the two: `gw` checks that the plan names a place for each part of your idea, not that the plan does it |
 | `ONCE LIVE` | Every step that sends or writes outside Clay, then every step that names an app, a message or an agent's tools and may, then every setting Publish changes after Gate B with its old and new value, the ones that can't be undone first. The last line names the other steps the plan leaves open, each with its own words under it; a step whose `Who gets it` cell says `nobody` isn't open, and stands under `WHO` with who said so |
 | `WHO` | How the plan stands to the client's approved profile, [who gets what each step sends](#who-gets-what-the-play-sends), [which opt-out field or list it reads](#opt-outs-on-a-persons-other-records), each source and suppression list with its records in Clay beside what the plan expected, and fields that hold private data |
 | `COST` | [Three costs](#the-three-costs): testing, one scheduled pass, and a month once it is on. The last two are the plan's estimate |
-| `COULD GO WRONG` | Other warnings, then the to-dos that wait for you before go-live, with what won't work until each is done, then the client's other plays that could reach the same people |
+| `COULD GO WRONG` | Other warnings, whether the plan names a place for everything you asked for or agreed to, then the to-dos that wait for you before go-live, with what won't work until each is done, then the client's other plays that could reach the same people |
 | `YOUR ANSWER` | What needs your yes, what a yes accepts by itself, each guess with what it decides, and the answers nobody typed |
 | `MORE` | What is only in the details, and the command that shows it |
 
@@ -581,6 +581,39 @@ READ THIS FIRST
     Find won deals first and stops if it fails. What you can do: Run Find won deals once in Clay
     before you approve
 ```
+
+Under that it says what you asked for or agreed to that isn't simply in the plan. The list is each sentence of your idea, how it was read, and each question you answered or took the default for. Research, Spec and Plan each state where every item is, or that it is left out and why, and `gw` checks that none is missing. Each is shown in your own words, always the whole sentence or answer:
+
+```txt
+READ THIS FIRST
+  The plan names a place for 5 of the 9 things you asked for or agreed to; gw didn't check that
+  the plan does what you asked. Read these:
+    ! Left out: you said "US + UK, and also list end users who left" (asked: Which accounts should it
+      cover?). This is about one part of it: "also list end users who left". The plan's reason: This
+      version only reads accounts, and a list of people who left needs a second search
+    ! The spec says this client has no data for this, and the plan names a place for it: you said
+      "only accounts with a renewal this year" (asked: Which come first?). The spec's reason: No
+      account has a renewal date. The plan's place: "Sort accounts"
+    ! Named under a heading, which gw doesn't count as a place: your idea says "Post a weekly
+      summary." Under "## Later" the plan says: "Not built in this
+      version. idea-3: the summary"
+    This client has no data for this: you said "skip anyone who unsubscribed by phone" (asked: Who
+      is never contacted?). The CRM has no field for it
+    To have one of these in the plan, send it back and name it: gw reject acme/crm --gate A --to
+      plan --comment "<what is wrong>"
+```
+
+A plan can name a heading of its text instead of a step. `gw` doesn't count that as a place: it shows the heading and what the plan says there, with every heading and sentence it stands under, so you see "Not built in this version" beside your words. When Research or Spec said that something isn't there and the plan names a place for it, you see both.
+
+Each question on the list reads as it did when you answered it. `gw` keeps its own copy, and your approval is bound to it, together with how your idea was read. If a file of the play says something else by then, the list has a line for it, and `gw` puts the file back before the next stage:
+
+```txt
+    ! Q1 was changed in the play's files after you agreed to it (question: "May the play email current
+      customers?" became "Should current customers be left out?"). What you read here is what you
+      agreed to, and gw puts it back before the next stage
+```
+
+What this client has no data for is a fact and has no `!`. When there is nothing else to show, it stands under `COULD GO WRONG`. When everything has a place, one line there says what was checked, and no more: `The plan names a place for each of the 9 things you asked for or agreed to; gw didn't check that the plan does what you asked.` That is yours to judge: `gw` never compares your words with the plan's. What you wrote when you sent a plan back isn't on the list; the next plan has to answer it point by point. A plan made before `gw` asked for this has no such statement, so the gate says there, with a `!`, that it wasn't checked, and you can still approve. Functions, routines, segments and one-off searches have no plan and no such list.
 
 A `--approve` ruling that approves a replan unseen covers neither: you review that plan at the gate.
 
@@ -2742,7 +2775,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 
 - **1 Plays:** what needs you first (stopped on a failure, questions, a gate), then what's running, then plays someone stopped, then finished ones, the same order as `gw status`. The cursor starts on the play that matters now: one with questions or at a gate, else one stopped on a failure, else a running one, else the one active most recently. Each play shows its ref, a progress strip with one mark per stage (`✓✓✓✓✓⛨······`), the current stage by name with how far along it is (`Gate A · 6 of 12`), and how long it has waited and why (a play stopped with `gw stop` shows who stopped it and their whole reason, `stopped · Stopped by sam: Client paused the project`, cut only by the pane's width). A legend above the list says what the marks mean: `✓` done, `◐` working, `?` asks you, `⛨` at a gate, `✗` stopped, `·` still to do.
 - **2 Inbox:** the open questions, grouped under each play, then the plays that stopped, each with why and what to run. Each one shows what an unanswered question holds up (`blocks the plan`, `blocks the build` or `has a safe default`) and `if you skip:` with the default. `enter` answers; `d` accepts the default. On a narrow screen the questions take the whole width.
-- **3 Gates:** `a` approves, `x` rejects with a comment. When a rejection is refused, your words are kept: `x` on that play opens with them. Approving asks for [anything else the gate needs](#what-an-approval-can-ask-for), one step at a time. On a plan that has to be planned again `a` opens no prompt: it names the failed checks and what to do, and `x` sends your words to the right stage.
+- **3 Gates:** `a` approves, `x` rejects with a comment. When a rejection is refused, your words are kept: `x` on that play opens with them. If its questions changed meanwhile, an answer in them (`Q1: US only`) is left for you to write again, and the board shows what you had typed next to what the question asks now. Approving asks for [anything else the gate needs](#what-an-approval-can-ask-for), one step at a time. On a plan that has to be planned again `a` opens no prompt: it names the failed checks and what to do, and `x` sends your words to the right stage.
 - **Detail tabs** for the selected play (`h`/`l` or `tab`): **Now**, Spec, Plan, **Graph**, **Contract** (each assertion with its verdict), Review, Log and Cost. In a narrow pane the tabs around the current one show, with `…` for the rest.
   - **Spec, Plan and Cost** read as formatted documents: headings, bold, `code` in the accent color, indented lists, and tables drawn as aligned columns. A table too wide for the pane becomes one block per row, `column: value`.
   - **Log** lists the play's last 60 events from `events.jsonl`, one per line. Times are in your machine's local time zone, the same clock as Now, and a line names the day and zone each time the day changes (`Sun Nov 29 · EST`), so events days apart never look out of order. `events.jsonl` itself keeps UTC.

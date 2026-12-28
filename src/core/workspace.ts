@@ -7,7 +7,7 @@ import { Reads } from "./client-reads.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
 import { filtersMissing, hiddenSays, hidesFilters, keepFacts, rawFacts } from "./kept-filter.ts";
-import { hideClayText } from "./private-data.ts";
+import { hideClayText, hidePeople } from "./private-data.ts";
 import { canonical } from "./integrity.ts";
 import { recordedAudiences } from "./live-audience.ts";
 import { loadPlay, playDir, playDirs, refString } from "./play.ts";
@@ -243,6 +243,9 @@ interface ListedAudience {
   updatedAt?: string | null;
 }
 
+/** Its description, without a key somebody wrote in it. */
+const describedAs = (a: ListedAudience): string | null => (typeof a.description === "string" ? hideClayText(a.description) : null);
+
 /** For a person who waits for them. */
 export const audiencesSaid = (k: number) => `${k.toLocaleString("en-US")} saved audience${k === 1 ? "" : "s"}`;
 
@@ -301,7 +304,7 @@ async function readWorkspace(f: Factory, clientId: string, clay: Reads): Promise
       audiences: {},
       fields: {},
       audiencesAvailable: false,
-      audiencesUnavailable: errors[0]?.message ?? "plan_upgrade_required",
+      audiencesUnavailable: hidePeople(errors[0]?.message ?? "plan_upgrade_required"),
       ...UNKNOWN_CAPABILITIES,
     };
     writeJson(path, facts);
@@ -353,7 +356,7 @@ async function readWorkspace(f: Factory, clientId: string, clay: Reads): Promise
       const base: WorkspaceAudience = {
         id: a.id,
         name: a.name,
-        description: a.description ?? null,
+        description: describedAs(a),
         updatedAt: listedUpdatedAt,
       };
       // Refuse entity-type mismatch before any get/count call.
@@ -511,7 +514,7 @@ export function rereadAudiences(f: Factory, client: ClientConfig, facts: Workspa
     const list: WorkspaceAudience[] = [];
     for (const a of listed) {
       const had = facts.audiences[t]?.find((x) => x.id === a.id);
-      const named: WorkspaceAudience = { ...(had ?? { id: a.id, description: a.description ?? null }), name: a.name };
+      const named: WorkspaceAudience = { ...(had ?? { id: a.id, description: describedAs(a) }), name: a.name };
       const mismatched = typeof a.entityType === "string" && a.entityType !== t;
       if (had && (mismatched || (!ids.has(a.id) && canReuseCached(had, a.updatedAt || null)))) {
         list.push(named);

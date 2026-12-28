@@ -463,9 +463,29 @@ function doesAtA(x: GateAFacts): BlockLine[] {
   ];
 }
 
+/**
+ * What a person asked for or agreed to, against the plan. What the plan leaves out is `first`, with what sends it back;
+ * that everything has a place, what the client has no data for and a plan that says nothing of it stand with the risks.
+ */
+function agreedAtA(list: GateAList | null): { first: BlockLine[]; rest: BlockLine[] } {
+  if (!list?.agreed || !list.agreedSays) return { first: [], rest: [] };
+  const { count, marked: out, facts } = list.agreedSays;
+  const { state, change } = list.agreed;
+  const head = line(count, state === "unchecked" ? "warn" : "info");
+  const lines = [
+    out.length ? said(head) : head,
+    ...out.map((l) => line(l, "warn", 1)),
+    // Nothing anybody could change in the plan, so it isn't marked.
+    ...facts.map((l) => line(l, "info", 1)),
+    ...(change ? [line(`To have one of these in the plan, send it back and name it: ${change}`, "dim", 1)] : []),
+  ];
+  return out.length ? { first: lines, rest: [] } : { first: [], rest: lines };
+}
+
 function blockA(x: GateAFacts): GateBlock {
   const { groups: g } = x;
   const list = "problem" in x.list ? null : x.list;
+  const theirs = agreedAtA(list);
   const named = list?.risksSaid === "named";
   const asked = new Set([...(list?.asks ?? []).map((a) => a.flag?.value), ...(list?.waits ?? []).map((w) => w.key)]);
   const open = x.owed.filter((o) => !asked.has(o.key));
@@ -500,6 +520,7 @@ function blockA(x: GateAFacts): GateBlock {
       ...section("first", "READ THIS FIRST", [
         ...unreadLedger(x), ...lostFirst(x), ...unshown(x), ...taken(g.lead), ...taken((x.lists ?? []).filter(warns)), ...taken(g.suppression), ...taken(g.replanned),
         ...(named ? g.risks.map((r) => line(`The plan itself says: ${r}`, "warn")) : []),
+        ...theirs.first,
         ...(g.unreadable ? [line(`requirements.json can't be read (${g.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`, "bad")] : []),
         ...taken(g.creates.problem),
       ]),
@@ -520,6 +541,7 @@ function blockA(x: GateAFacts): GateBlock {
       ...section("risks", "COULD GO WRONG", [...newer(x), ...loudFirst([
         ...clashes(x.decisions, steps),
         ...(list?.risksSaid === "none" ? [line(NAMES_NO_RISK)] : named ? [] : g.risks.map((r) => line(r, "warn"))),
+        ...theirs.rest,
         ...flagged.flatMap((a) => taken(a, -1)).map((l) => ({ ...l, text: l.text.trim().replace(/^(Q\d+) you: /, "Check what became of your answer to $1: ") })),
         ...taken(g.queries), ...taken(g.meanings),
         ...(g.holdouts ? [line(g.holdouts, "warn")] : []),

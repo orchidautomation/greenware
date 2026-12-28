@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { advance } from "../src/core/engine.ts";
+import { acceptFindings, advance } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory, loadFactory } from "../src/core/factory.ts";
 import { gateReviewLines } from "../src/core/gate-block.ts";
 import { decideGate, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
@@ -211,6 +211,26 @@ export async function factoryAt(stage: "audit" | "gate_b"): Promise<TempFactory>
   const root = mkdtempSync(join(tmpdir(), "gw-test-"));
   cpSync((await pastGateA.get(stage)!).f.root, root, { recursive: true });
   return { f: loadFactory(root), cleanup: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+/** Takes acme/p-01 from Gate B through a new Build and a Verify whose accepted report says A3 failed, and a person's yes to go on with that: it is about to run Audit. */
+export async function withA3Failed(f: Factory): Promise<PlayState> {
+  const ref = { client: "acme", id: "p-01" };
+  const scripted = new ScriptedRunner("lookalikes");
+  decideConfirmed(f, ref, { gate: "B", decision: "rejected", to: "build", comment: "look for existing customers before the search as well" });
+  const stopped = await advance(f, ref, { maxSteps: 2, runner: { name: "scripted+", runStage: async (ctx) => {
+    const r = await scripted.runStage(ctx);
+    if (ctx.stage !== "verify") return r;
+    const path = join(ctx.dir, "verification.json");
+    const report = JSON.parse(readFileSync(path, "utf8"));
+    writeFileSync(path, JSON.stringify({ ...report, verdicts: report.verdicts.map((v: { id: string }) => (v.id === "A3" ? { id: "A3", status: "failed", needsHuman: true, fix: "Say whether they may", evidence: "an existing customer came through on every row" } : v)) }));
+    return r;
+  } } });
+  if (stopped.stage !== "verify" || stopped.status !== "manual") throw new Error(`Verify ended at ${stopped.stage} ${stopped.status}: ${stopped.statusMessage}`);
+  acceptFindings(f, ref, { comment: "Go on, the customer list is being cleaned", by: "sam" });
+  const play = loadPlay(f, ref);
+  if (play.stage !== "audit") throw new Error(`the ruling led to ${play.stage}: ${play.statusMessage}`);
+  return play;
 }
 
 /** Puts a step that a test's Build adds in the plan, with who gets what it sends: Build refuses one that may send and isn't there (ORCHID-772). */

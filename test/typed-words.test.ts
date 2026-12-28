@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { type ApprovalComment, applyAutoApprove, approvalPath, approvalWords, correctReading, currentApproval, gateApprovalProblem, gateReview, loadApproval, pendingRulings, ReadingConfirmed, reopenGate, WordsRefused, setAside } from "../src/core/gates.ts";
+import { KEPT_FILE } from "../src/core/kept.ts";
 import { acquireLease } from "../src/core/lease.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
@@ -847,6 +848,7 @@ test("review 6: hostile text in any field gw show and gw questions print stays o
     writeFileSync(path, JSON.stringify(x));
   };
   edit("breakdown.json", (x) => Object.assign(x, { blueprint: evil("blueprint"), job: evil("job"), trigger: evil("trigger"), destinations: [evil("destination1"), evil("destination2")] }));
+  rmSync(join(dir, KEPT_FILE)); // gw's copy would be shown in place of what is planted
   edit("questions.json", (x) =>
     Object.assign(x.questions[0], { question: evil("question"), why: evil("why"), default: evil("default"), answer: evil("answer"), status: "answered", answeredBy: "human", history: [{ status: "assumed", answer: evil("history"), answeredBy: "default", replacedAt: "2026-12-24T00:00:00Z" }] }));
   edit("prereqs.json", (x) => Object.assign(x, { fields: [...x.fields, { ...x.fields[0], name: `[GREENWARE] ${evil("field")}` }], external: [{ key: "a.todo", what: evil("todo"), neededBy: "launch" }] }));

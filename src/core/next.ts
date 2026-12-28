@@ -157,6 +157,9 @@ function heldUntil(play: PlayState, now = Date.now()): string | null {
 const acceptsNote = (list: GateAList | null): string =>
   [
     list?.risks.length ? (list.risksSaid === "unsaid" ? `; tell the user first: ${list.risks.join("; ")}` : `; tell the user first what the plan itself says: ${list.risks.join("; ")}`) : "",
+    list?.agreed?.state === "unchecked" ? "; tell the user first: This plan doesn't say whether it leaves out anything they asked for or agreed to, so gw didn't check that" : "",
+    list?.agreedSays?.marked.length ? `; not everything the user asked for or agreed to has a place in the plan, so tell them each before they decide: ${list.agreedSays.marked.join("; ")}` : "",
+    list?.agreedSays?.facts.length ? `; tell the user once, as a plain fact: ${list.agreedSays.facts.join("; ")}` : "",
     list?.kept.length ? `; kept from the user's earlier approval, and given again by the next one, so tell them: ${list.kept.map((x) => x.text).join("; ")}` : "",
     list?.settled ? `; the plan keeps answers from Clarify and doesn't ask again, so read the user each: ${list.settled.lines.join("; ")}` : "",
     list?.accepts.length ? `; approving also accepts, so tell the user first: ${list.accepts.map((x) => x.what).join("; ")}` : "",
