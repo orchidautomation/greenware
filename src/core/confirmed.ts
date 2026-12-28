@@ -3,18 +3,18 @@ import { join } from "node:path";
 import { withoutCostCaps } from "./credits.ts";
 import type { Factory } from "./factory.ts";
 import { type Approved, approvedOf, expectedStopLines, type StopLine, stopReview } from "./expected-stops.ts";
-import { failedBefore } from "./failed-checks.ts";
+import { failedBefore, unreadBefore } from "./failed-checks.ts";
 import { readJson, sha256, writeAtomic } from "./fsutil.ts";
 import { firstRuns, publishStarts } from "./first-run.ts";
 import { goLiveView } from "./golive.ts";
 import { madeEventRows } from "./made-events.ts";
 import { buildsFunction } from "./pipeline.ts";
-import { playDir, type PlayRef } from "./play.ts";
+import { playDir, type PlayRef, refString } from "./play.ts";
 import { oneLine } from "./reasons.ts";
 import { type Assertion, Contract, type PlayState, Verification } from "./schemas.ts";
-import { errorShown } from "./secrets.ts";
+import { errorShown } from "./plan-text.ts";
 import { shownSnapshot } from "./snapshot.ts";
-import { sampleLines } from "./test-sample.ts";
+import { sampleLines, testMoreCommand } from "./test-sample.ts";
 import { rowlessCheck } from "./trigger-plan.ts";
 import { withOtherClients } from "./workspace-owner.ts";
 
@@ -47,6 +47,8 @@ export interface Confirmed {
   runsUnread: number;
   /** Checks that failed in an earlier test and that no real record has proven since, whatever else they rest on now (failed-checks.ts). */
   failedBefore?: string[];
+  /** Checks of which an earlier result can't be read, and that no real record has proven since. */
+  unreadBefore?: string[];
   /** Failed step tests that Verify says were meant to fail, for the person to check. */
   stopsToCheck?: number;
   /** What Verify wrote of the first check it couldn't confirm, for a report that names no step. */
@@ -99,7 +101,8 @@ export function confirmedChecks(f: Factory, ref: PlayRef): Confirmed | null {
     const by: Confirmed["by"] = { records: [], file: [], copied: [], assumed: [], made_events: [], graph: [], step_test: [], unread: [], failed: [], unverified: [] };
     for (const v of verdicts) by[proofOf(v, contract?.assertions.find((a) => a.id === v.id), { made, origins, clay: f.config.clay, report })].push(v.id);
     const open = verdicts.find((v) => v.status === "failed") ?? verdicts.find((v) => v.status === "unverified");
-    const before = "attempts" in ref ? failedBefore(f, ref as PlayState).filter((id) => !by.failed.includes(id)) : [];
+    const still = (of: typeof failedBefore) => ("attempts" in ref ? of(f, ref as PlayState).filter((id) => !by.failed.includes(id)) : []);
+    const [before, unread] = [still(failedBefore), still(unreadBefore)];
     return {
       total: verdicts.length,
       by,
@@ -110,6 +113,7 @@ export function confirmedChecks(f: Factory, ref: PlayRef): Confirmed | null {
       ...(report.stopped ? { stopped: report.stopped } : {}),
       ...(report.expectedStops?.length ? { stopsToCheck: report.expectedStops.length } : {}),
       ...(before.length ? { failedBefore: before } : {}),
+      ...(unread.length ? { unreadBefore: unread } : {}),
       ...(open ? { why: { id: open.id, evidence: open.evidence } } : {}),
     };
   } catch {
@@ -221,13 +225,22 @@ function stoppedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
 export function confirmedOpening(f: Factory, play: PlayState, opts: { published?: boolean } = {}): string[] {
   const c = confirmedChecks(f, play);
   if (!c) return [];
-  const warnings = [stoppedLine(f, play, c), failedBeforeLine(c), untestedLine(f, play, c), ...stopsToCheck(f, play, opts), ...sampleLines(f, play, { real: c.realRecords, fromSource: c.fromSource }, c.by.unverified, opts)];
+  const again = opts.published ? "" : testAgain(play);
+  const warnings = [stoppedLine(f, play, c), failedBeforeLine(c, again), unreadBeforeLine(c, again), untestedLine(f, play, c), ...stopsToCheck(f, play, opts), ...sampleLines(f, play, { real: c.realRecords, fromSource: c.fromSource }, c.by.unverified, opts)];
   return [confirmedLine(c), ...warnings.filter((x): x is string => x !== null)];
 }
 
+/** The command that tests such a check again. A function has no more tests on the same draft: its plan is sent back. */
+const testAgain = (play: PlayState): string =>
+  ` To test again: ${play.deliverable === "workflow" ? testMoreCommand(play, play.testSample?.stopped?.add) : `gw reject ${refString(play)} --gate B --comment '<what to test again>'`}`;
+
 /** What failed earlier and is only unproven now. "Not confirmed" alone would read as never tested. */
-const failedBeforeLine = ({ failedBefore: ids }: Confirmed): string | null =>
-  ids ? `${ids.join(", ")} failed in an earlier test, and no test on real records has shown ${ids.length === 1 ? "it" : "them"} working since.` : null;
+const failedBeforeLine = ({ failedBefore: ids }: Confirmed, again: string): string | null =>
+  ids ? `${ids.join(", ")} failed in an earlier test, and no test on real records has shown ${ids.length === 1 ? "it" : "them"} working since.${again}` : null;
+
+/** What an earlier test found and nobody can read is never told as "nothing failed". */
+const unreadBeforeLine = ({ unreadBefore: ids }: Confirmed, again: string): string | null =>
+  ids ? `Greenware can't read what an earlier test found of ${ids.join(", ")}, so ${ids.length === 1 ? "it" : "any of them"} may have failed in it. No test on real records has shown ${ids.length === 1 ? "it" : "them"} working since.${again}` : null;
 
 /** Why no test took a real record through this draft, or that Greenware couldn't tell; null when one did, or when a test was allowed. */
 function untestedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
@@ -240,6 +253,12 @@ function untestedLine(f: Factory, play: PlayState, c: Confirmed): string | null 
 
 /** What `confirmedInShort` says first when it is so. */
 export const NOTHING = "nothing was confirmed on real records";
+/** What an earlier test found, in a few words with the checks' names: beside a prompt it gets rows of its own, and is never cut. */
+export const earlierInShort = (c: Confirmed): string[] => [
+  ...(c.failedBefore ? [`${c.failedBefore.join(", ")} failed in an earlier test and ${c.failedBefore.length === 1 ? "isn't" : "aren't"} proven on real records since`] : []),
+  ...(c.unreadBefore ? [`what an earlier test found of ${c.unreadBefore.join(", ")} can't be read`] : []),
+];
+
 /** The same warning, that nothing was confirmed on real records, and the checks nobody can vouch for, in the few words the popup has room for beside its prompt. */
 export function confirmedInShort(c: Confirmed): string[] {
   const s = c.stopped;
@@ -253,7 +272,6 @@ export function confirmedInShort(c: Confirmed): string[] {
     ...(s ? [failed(s.failed ?? s.rows, s.of, s.kind ? "test row" : "real record", (s.passedLater ?? 0) + (s.morePassedLater ?? 0))] : []),
     ...(s?.others ? [failed(s.others.rows, s.others.of, "other test row", s.others.passedLater)] : []),
     ...(c.runsUnread ? [`${c.runsUnread} test run${c.runsUnread === 1 ? "" : "s"} couldn't be read`] : []),
-    ...(c.failedBefore ? [`${checks(c.failedBefore.length)} failed in an earlier test and ${c.failedBefore.length === 1 ? "isn't" : "aren't"} proven on real records since`] : []),
     ...(c.stopsToCheck ? [`${c.stopsToCheck} failed step test${c.stopsToCheck === 1 ? "" : "s"} to check: does the plan ask for ${c.stopsToCheck === 1 ? "it" : "them"}?`] : []),
     ...weak("step_test", c.by.step_test.length === 1 ? "confirmed only by a step test" : "confirmed only by step tests"),
     ...weak("file", "passed only on a file nobody vouched for"),

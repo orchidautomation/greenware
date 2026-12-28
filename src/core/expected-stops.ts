@@ -5,8 +5,8 @@ import { playDir, type PlayRef, refString } from "./play.ts";
 import { oneLine } from "./reasons.ts";
 import type { Contract, Verification } from "./schemas.ts";
 import type { Factory } from "./factory.ts";
-import { planTexts } from "./plan-text.ts";
-import { HIDDEN, masked } from "./secrets.ts";
+import { masked, planTexts } from "./plan-text.ts";
+import { HIDDEN } from "./secrets.ts";
 
 /**
  * A test Verify says was meant to stop (ORCHID-796): a step fed a failed lookup, say, that must end the run. Verify
@@ -213,6 +213,8 @@ export function stopReview(report: Pick<Verification, "expectedStops">, from: Ap
   }
   const others = written.filter((n) => !shown.has(n) && !named.has(n)).length;
   const these = steps.size === 1 ? "this step" : "these steps";
-  if (written.length) out.push({ text: `${others === 0 ? "No other line of plan.md is left" : others === 1 ? `1 other line of plan.md isn't shown here and doesn't name ${these}; a rule for every step may stand there` : `${others} other lines of plan.md aren't shown here and don't name ${these}; a rule for every step may stand there`}. The whole plan: ${file}` });
+  // Too many to show: those lines were left out too, and said above.
+  const besides = numbers.length > most ? ` besides those ${numbers.length}` : "";
+  if (written.length) out.push({ text: `${others === 0 ? `No other line of plan.md is left${besides}` : others === 1 ? `1 other line of plan.md${besides} isn't shown here and doesn't name ${these}; a rule for every step may stand there` : `${others} other lines of plan.md${besides} aren't shown here and don't name ${these}; a rule for every step may stand there`}. The whole plan: ${file}` });
   return out;
 }

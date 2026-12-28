@@ -2,6 +2,7 @@ import { expect } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ClayCallOptions, clayx } from "../src/clay/clayx.ts";
+import { ClayTwin } from "../src/clay/twin.ts";
 import { setRunCosts } from "../src/clay/twin-faults.ts";
 import { advance } from "../src/core/engine.ts";
 import { type Factory, loadClient } from "../src/core/factory.ts";
@@ -33,18 +34,24 @@ export interface Verifier {
   /** Copy what is proven already, as the prompt says. */
   keep?: boolean;
   fails?: string[];
+  /** How many of its rows a check that failed cites. */
+  failedOn?: number;
+  /** Checks it passes on a read of the draft alone. */
+  reads?: string[];
   /** The evidence it writes for a check that passed. */
   says?: string;
   /** How many of its new runs its report names. */
   cites?: number;
   /** Take rows from the source first (`test-data seed`). */
   seed?: boolean;
+  /** Instead of testing anything itself: the rows and runs it cites. */
+  cite?: (o: ClayCallOptions, workflowId: string) => { runId: string; rowId: string }[];
   /** Something that happens while it works, before it tests anything. */
   first?: (o: ClayCallOptions, workflowId: string) => void;
 }
 
 /** A Verify that would test everybody: it adds rows and runs as many as it may, until it is refused for good. */
-export function greedy(seen: Seen[], passes: string[], { keep = true, fails = [], says = "each row finished the step", cites = Infinity, seed = true, first }: Verifier = {}): Runner["runStage"] {
+export function greedy(seen: Seen[], passes: string[], { keep = true, fails = [], failedOn = 0, reads = [], says = "each row finished the step", cites = Infinity, seed = true, cite, first }: Verifier = {}): Runner["runStage"] {
   return async (ctx) => {
     const o: ClayCallOptions = { factory: t.f, client: loadClient(t.f, "acme"), play: ctx.play, stage: "verify", mode: "twin" };
     const json = (args: string[]) => clayx(args, o).json as Record<string, any>;
@@ -64,8 +71,9 @@ export function greedy(seen: Seen[], passes: string[], { keep = true, fails = []
     // A dataset holds at most 50 rows, so only the first round adds any.
     const added = have().length > 10 ? null : clayx(["workflows", "test-data", "add", workflowId, "--rows", JSON.stringify(ids.slice(0, 40).map((recordId) => ({ recordId })))], o);
     if (added?.exitCode) throw new Error(added.stderr);
-    const todo = have().map((r) => r.id).filter((id) => !done.has(id));
-    const runs: { runId: string; rowId: string }[] = [];
+    const given = cite?.(o, workflowId);
+    const todo = given ? [] : have().map((r) => r.id).filter((id) => !done.has(id));
+    const runs: { runId: string; rowId: string }[] = given ?? [];
     for (let size = 1; todo.length;) {
       const call = clayx(["workflows", "test-data", "run", workflowId, "--rows", todo.slice(0, size).join(",")], o);
       if (call.exitCode === 0) {
@@ -90,8 +98,9 @@ export function greedy(seen: Seen[], passes: string[], { keep = true, fails = []
       const was = keep && before?.proven.some((x) => x.id === a.id) ? told.find((x) => x.id === a.id) : undefined;
       if (was) return was;
       return passes.includes(a.id)
-        ? { id: a.id, status: "passed", nodeId: nodeId(a.pathNode), rowIds: runs.map((r) => r.rowId), evidence: says }
-        : fails.includes(a.id) ? { id: a.id, status: "failed", evidence: "wrong on every row", fix: "correct the step" }
+        ? { id: a.id, status: "passed", nodeId: nodeId(a.pathNode), rowIds: [...new Set(runs.map((r) => r.rowId))], evidence: says }
+        : fails.includes(a.id) ? { id: a.id, status: "failed", rowIds: runs.slice(0, failedOn).map((r) => r.rowId), evidence: "wrong on every row", fix: "correct the step" }
+        : reads.includes(a.id) ? { id: a.id, status: "passed", nodeId: nodeId(a.pathNode), rowIds: [], evidence: "the draft has the step as the plan asks" }
         : { id: a.id, status: "unverified", evidence: "no tested record shows it" };
     });
     writeFileSync(join(ctx.dir, "verification.json"), JSON.stringify({ snapshotId, realRecordsTested: ran, creditsUsed: 0, runs: [...(keep ? before?.runs ?? [] : []), ...runs], verdicts }));
@@ -110,8 +119,8 @@ export const runner = (verify: Runner["runStage"]): Runner => ({
   },
 });
 
-/** A play approved at Gate A, whose runs cost `credits` each: on the source of thousands, or on the people `items` of a filter leave. Below 0, Clay shows no cost. */
-export async function approved(credits: number, items: unknown[] = []): Promise<{ t: TempFactory; ref: PlayRef }> {
+/** A play approved at Gate A, whose runs cost `credits` each: on the source of thousands, or on the people `items` of a filter leave. Below 0, Clay shows no cost. `ofDraft`: a check that asks only how the draft is built. */
+export async function approved(credits: number, items: unknown[] = [], ofDraft?: string): Promise<{ t: TempFactory; ref: PlayRef }> {
   t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "sample-01" });
   await advance(t.f, ref, { runner: scripted });
@@ -121,11 +130,28 @@ export async function approved(credits: number, items: unknown[] = []): Promise<
   const made = clayx(["audiences", "create", "--entity-type", "people", "--name", "[GREENWARE] everyone", "--filter", JSON.stringify({ type: "GroupOp", combinationMode: "And", items })], o);
   audience = (made.json as { id: string }).id;
   setRunCosts(t.f.root, [{ data: credits, action: 0 }]);
+  const contract = join(playDir(t.f, ref), "contract.json");
+  const planned = JSON.parse(readFileSync(contract, "utf8"));
+  if (ofDraft) writeFileSync(contract, JSON.stringify({ ...planned, assertions: planned.assertions.map((a: { id: string }) => (a.id === ofDraft ? { ...a, kind: "deterministic", tool: "gw clay workflows graph get <wf> --mode full" } : a)) }));
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   // The scripted research is about the small workspace. From here on the client has thousands of people.
   const saved = join(t.f.root, ".greenware", "twin", "state.json");
   writeFileSync(saved, JSON.stringify({ ...JSON.parse(readFileSync(saved, "utf8")), workspace: "realistic" }));
   return { t, ref };
+}
+
+/** Simulated Clay's answers without what it assumed in its searches: real Clay assumes nothing. */
+export async function assumingNothing<T>(work: () => Promise<T>): Promise<T> {
+  const exec = ClayTwin.prototype.exec;
+  ClayTwin.prototype.exec = function (this: ClayTwin, ...a: Parameters<typeof exec>) {
+    const r = exec.call(this, ...a);
+    return r && a[0].slice(0, 3).join(" ") === "workflows runs steps" ? { ...r, stdout: r.stdout.replaceAll('"simulatorAssumption"', '"note"') } : r;
+  } as typeof exec;
+  try {
+    return await work();
+  } finally {
+    ClayTwin.prototype.exec = exec;
+  }
 }
 
 /** Where it is, and why when that isn't a stop a test expects. */

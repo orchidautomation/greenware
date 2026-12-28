@@ -250,8 +250,12 @@ test("a long gate message is shortened, but never by a line that names a flag th
   expect(detailLines(at, 200, 3).map((l) => l.replace(/\x1b\[\d+m/g, "").trim())).toEqual([
     '· It stopped at "Enrich"', '· --accept-unverified "<reason>" required', "· still live next to this one: approve with --ack-live wf_1", `· ${tested}`, `· ${stopped}`, `· 4 more: gw show acme/${at.id}`,
   ]);
+  // What failed is never one of "3 more", however late the message says it.
+  const failing = ["1 failed: A3", "holdout A2 did not pass", "the plan compares with a list, which Publish refuses", "golive.md can't be applied as written", "holdout A2 had no gold data at Gate A", "holdout A2 has no gold: client decision", "Build recorded no Clay changes since the last rejection"];
+  const late = play("gate_b", "gate", ["Gate B: 2 of 4 checks", ...facts, ...failing, "2 findings accepted by a person"].join(" · "));
+  expect(detailLines(late, 200, 2).map((l) => l.replace(/\x1b\[\d+m/g, "").trim())).toEqual([...facts.slice(0, 2), ...failing].map((x) => `· ${x}`).concat(`· 3 more: gw show acme/${late.id}`));
   // How much was tested takes no other note's place: five notes and both lines are all there.
-  const notes = ["1 failed: A3", "A4 failed in an earlier test", "the plan compares with a list, which Publish refuses", "golive.md can't be applied as written", "fact 1 about the tests"];
+  const notes = ["1 finding accepted by a person", ...facts];
   const all = play("gate_b", "gate", ["Gate B: 2 of 4 checks", notes[0], tested, stopped, ...notes.slice(1)].join(" · "));
   expect(detailLines(all, 200, 5).map((l) => l.replace(/\x1b\[\d+m/g, "").trim()).sort()).toEqual([...notes, tested, stopped].map((x) => `· ${x}`).sort());
 });
