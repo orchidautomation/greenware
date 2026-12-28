@@ -205,11 +205,17 @@ export function costCap(statement: string): { credits: number; per: "run" | "mon
   return m ? { credits: Number(m[1]), per: m[2] as "run" | "month" } : null;
 }
 
-/** The play's cost-cap assertions. Gate B shows one that is exceeded; its verdict never stops the play or sends it to Build. */
+/** The play's cost-cap assertions. Gate B shows one that is exceeded; its verdict never stops the play or sends it to Build. None from a contract that can't be read, which its own checks say: no failure passes for a cost cap then. */
 export function costCaps(f: Factory, ref: PlayRef): { id: string; credits: number; per: "run" | "month" }[] {
   const path = join(playDir(f, ref), "contract.json");
   if (!existsSync(path)) return [];
-  return readJson(path, Contract).assertions.flatMap((a) => {
+  let contract: Contract;
+  try {
+    contract = readJson(path, Contract);
+  } catch {
+    return [];
+  }
+  return contract.assertions.flatMap((a) => {
     const cap = costCap(a.statement);
     return cap ? [{ id: a.id, ...cap }] : [];
   });

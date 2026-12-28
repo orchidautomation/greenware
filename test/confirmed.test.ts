@@ -29,7 +29,7 @@ import { maestroMessage } from "../src/herdr/maestro.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { detailLines } from "../src/tui/model.ts";
-import { auditedPlay, decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { approvedAtGateA, auditedPlay, decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-782: a play in which nothing was confirmed on a real record says so first, everywhere, and counts apart what
 // was confirmed another way.
@@ -347,6 +347,7 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
     expect(confirmedLines(v.f, v.play)).toEqual([FIRST, WARNING]);
     const play = atGateB(v);
     expect(verdict(v.f, play).slice(0, 2)).toMatchObject([{ text: FIRST, tone: "good" }, { text: WARNING, tone: "warn" }]);
+    approvedAtGateA(v.f, v.play);
     expect(nextStep(v.f, savePlay(v.f, { ...play, verifiedReportHash: reportHash(v.f, v.play) })).reason).toContain(`word for word: "${FIRST} ${WARNING.replaceAll('"', '\\"')}" Then `);
     // A message kept with the first line alone, or with neither, is shown with both.
     for (const statusMessage of [`Gate B: ${FIRST} · approve publishing wf_1`, "Gate B: approve publishing wf_1"]) {
@@ -428,6 +429,7 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
   test("a quote in Clay's error stays part of the line to say word for word", async () => {
     const v = await verified({ failed: [0], error: 'no field "Owner" Then nothing', checks: reached });
     expect(v.errors).toBe("");
+    approvedAtGateA(v.f, v.play);
     const { reason } = nextStep(v.f, savePlay(v.f, { ...atGateB(v), verifiedReportHash: reportHash(v.f, v.play) }));
     const quoted = /word for word: ("(?:[^"\\]|\\.)*") Then /.exec(reason)?.[1];
     const said = confirmedOpening(v.f, v.play).join(" ");

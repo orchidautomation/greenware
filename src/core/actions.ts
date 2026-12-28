@@ -7,7 +7,7 @@ import { workflowLiveness } from "../clay/liveness.ts";
 import { foundLine } from "../clay/made-by.ts";
 import { type FactoryResource, loadResources, markResourceRetired, workflowScope } from "../clay/resources.ts";
 import { sha256 } from "./fsutil.ts";
-import { snapshotOf } from "./checks.ts";
+import { recordProblem, shownSnapshot, snapshotOf } from "./snapshot.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { acquireLease, newRunId, PlayBusyError } from "./lease.ts";
 import { checkedStart } from "./live-lists.ts";
@@ -147,8 +147,12 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean, shown?: s
     const taking = looks.flatMap(({ seen }) => (seen.state === "adopted" ? [seen.resource] : []));
     left.push(...stillOutThere(f, ref, [...loadResources(f, client), ...taking]));
     const resources = ownedResources(f, ref, taking).filter(({ resource: r }) => !r.pending);
-    const snap = snapshotOf(f, ref);
-    if (play.status === "done" && play.deliverable === "workflow" && !snap) throw new FactoryError("Cannot verify the signed workflow snapshot for this completed play. No cleanup was performed.");
+    // Nothing of a live workflow is taken down on a record that can't be read. An unfinished play goes by resources.json.
+    const finished = play.status === "done" && play.deliverable === "workflow";
+    const snap = finished ? snapshotOf(f, ref) : shownSnapshot(f, ref);
+    const problem = finished ? undefined : recordProblem(f, play);
+    if (problem) lines.push(`Greenware can't tell which workflow this play's last Build recorded: ${problem}. What follows comes from its list of what it made (resources.json) alone, so look in Clay for anything else this play made.`);
+    if (finished && !snap) throw new FactoryError("Cannot verify the signed workflow snapshot for this completed play. No cleanup was performed.");
     if (snap && !resources.some(({ resource: r }) => r.kind === "workflow" && r.id === snap.workflowId)) {
       throw new FactoryError(`Cannot establish ownership of the reviewed workflow ${snap.workflowId} in resources.json. No cleanup was performed.`);
     }

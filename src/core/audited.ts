@@ -4,11 +4,12 @@ import { settledIds } from "./blocked-build.ts";
 import { buildFixableFindings, type HumanFinding, humanFindings, noBuildLoopLeft, readAudit } from "./checks.ts";
 import type { Factory } from "./factory.ts";
 import { readFile, sha256 } from "./fsutil.ts";
+import { buildsFunction } from "./pipeline.ts";
 import { oneLine } from "./reasons.ts";
 import { type PlayRef, playDir, refString } from "./play.ts";
 import { currentRulings } from "./rulings.ts";
 import { AuditRecord, BuildRecord, type PlayState } from "./schemas.ts";
-import { readSnapshot } from "./snapshot.ts";
+import { functionEvidenceHash, readSnapshot } from "./snapshot.ts";
 
 /** What Audit read and wrote, and Gate B rests on. Gate B's own hash doesn't hold build.json for a workflow. */
 const AUDITED = ["audit.json", "audit.md", "build.json"] as const;
@@ -16,6 +17,8 @@ const AUDITED = ["audit.json", "audit.md", "build.json"] as const;
 const AUDIT_READS = ["build.json", "verification.json", "verification.md"] as const;
 /** The rest of what Gate B's review holds. */
 const REVIEWED = ["verification.json", "verification.md", "snapshot.json"] as const;
+/** What a function's tests were signed with (functionEvidenceHash). */
+const FUNCTION_TESTED = ["build.json", "verification.json", "verification.md"] as const;
 /** Only Build writes these: with one of them gone, no Verify or Audit gets the play on. */
 const BUILDS = new Set(["build.json", "snapshot.json"]);
 
@@ -117,10 +120,33 @@ export interface AuditProblem {
 }
 
 /**
+ * A function's Gate B rests on its build record and its Verify report, which the engine signed as one when the tests
+ * passed. Publish refuses any other, so an approval of one is never taken.
+ */
+function functionProblem(f: Factory, play: PlayState): AuditProblem | null {
+  const { snap, problem } = readSnapshot(f, play);
+  if (problem) return null; // refused for that, with its way back
+  const lost = [...FUNCTION_TESTED, "snapshot.json"].flatMap((file): Off[] => {
+    const got = textOf(f, play, file);
+    return "how" in got ? [{ file, how: got.how }] : [];
+  });
+  const tested = snap?.functionTarget?.tested;
+  const why = lost.length ? offSaid(lost, () => "").join(", and ")
+    : !snap || !tested ? "Greenware has no record of the tests this function passed"
+    : tested.artifactsHash !== functionEvidenceHash(playDir(f, play)) ? `${filesSaid(FUNCTION_TESTED).replace(" and ", " or ")} changed after Verify tested the function, so nobody tested what they say now`
+    : null;
+  if (!why) return null;
+  const ref = refString(play);
+  const command = `gw reject ${ref} --gate B --comment "record the build again for the draft as it is, change nothing in the draft, and run the tests again"`;
+  return { why, to: "build", again: "To have Build record the draft again, and Verify test it again", command, paste: noBuildLoopLeft(f, play) ? `${command}; gw retry ${ref} --from build` : command };
+}
+
+/**
  * Why Gate B can't rest on the audit, and the files beside it, as they are on disk, or null. Every surface that offers
- * Gate B's approval asks here, and the approval itself refuses on it. A function's route has no Audit.
+ * Gate B's approval asks here, and the approval itself refuses on it. A function's route has no Audit: its tests are asked.
  */
 export function auditProblem(f: Factory, play: PlayState): AuditProblem | null {
+  if (buildsFunction(play.deliverable)) return functionProblem(f, play);
   if (play.deliverable !== "workflow") return null;
   // Rulings are on a snapshot. One that isn't this play's own is refused for that, and its way back, through Build, has Audit run again.
   if (readSnapshot(f, play).problem) return null;

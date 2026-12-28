@@ -116,8 +116,14 @@ test("Build target edits before Gate B approval cannot retarget the signed test 
   const ref = await atBuild();
   expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
   expect(json(ref, "snapshot.json").functionTarget.tested.runIds).toHaveLength(3);
+  const before = readFileSync(file(ref, "build.json"), "utf8");
   writeFileSync(file(ref, "build.json"), JSON.stringify({ ...json(ref, "build.json"), functionGroupId: "wfg_other" }));
-  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
+  const approve = () => decideShown(t!.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
+  expect(approve).toThrow("changed after Verify tested the function");
+  // Nor can an edit made after the approval: Publish asks again.
+  writeFileSync(file(ref, "build.json"), before);
+  approve();
+  writeFileSync(file(ref, "build.json"), before.replace(json(ref, "build.json").functionGroupId, "wfg_other"));
   expect((await advance(t.f, ref, { runner })).status).toBe("blocked");
   expect(ledger().some((e) => e.args.includes("publish-as-function"))).toBe(false);
 });

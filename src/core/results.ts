@@ -125,7 +125,7 @@ function notIn(runs: SortedRuns, withTests: boolean): string[] {
 function signedWorkflow(f: Factory, ref: PlayRef, build: BuildRecord): SnapshotRecord {
   const none = "so Greenware can't tell which workflow holds its results. No CSV was written.";
   const snap = snapshotOf(f, ref);
-  if (!snap) throw new FactoryError(`${refString(ref)} ${existsSync(join(playDir(f, ref), "snapshot.json")) ? "has a snapshot.json that isn't as this factory signed it" : "has no signed snapshot (snapshot.json) of what Build made"}, ${none}`);
+  if (!snap) throw new FactoryError(`${refString(ref)} has no signed snapshot (snapshot.json) of what Build made, ${none}`);
   if (snap.workflowId !== build.workflowId) throw new FactoryError(`${refString(ref)}: build.json names the workflow ${build.workflowId}, and the signed snapshot names ${snap.workflowId}, ${none}`);
   return snap;
 }

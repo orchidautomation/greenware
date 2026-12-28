@@ -42,7 +42,7 @@ import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "
 import { loadMadeEvents } from "./made-guard.ts";
 import { personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
 import { rebuildCommand } from "./freeze.ts";
-import { readSnapshot, snapshotMismatch, snapshotOf } from "./snapshot.ts";
+import { readSnapshot, shownSnapshot, snapshotMismatch } from "./snapshot.ts";
 import { openDeclarations } from "./declarations.ts";
 import { isAddress } from "./lookup-address.ts";
 import { readOnlyCommand, WRONG_DECLARATION } from "./read-only-functions.ts";
@@ -407,7 +407,7 @@ export function unusedSuppressionLines(f: Factory, play: PlayState, gate: "A" | 
   const plan = join(dir, "plan.md");
   if (!existsSync(plan)) return idle;
   if (gate === "B" || !planDescribesData(dir)) {
-    const audiences = gate === "B" ? (snapshotOf(f, play)?.unusedSuppressions ?? []).map((name) => ({ name, steps: [] })) : planUnusedSuppressions(f, play, readFileSync(plan, "utf8"));
+    const audiences = gate === "B" ? (shownSnapshot(f, play)?.unusedSuppressions ?? []).map((name) => ({ name, steps: [] })) : planUnusedSuppressions(f, play, readFileSync(plan, "utf8"));
     const where = gate === "B" ? "nothing that goes live uses it" : "no step of the plan is given it";
     return [...idle, ...audiences.map(({ name, steps }): ReviewLine => ({ tone: "warn", text: steps.length
       ? `The plan names ${name} in step${steps.length > 1 ? "s" : ""} ${steps.length > 1 ? `${steps.slice(0, -1).join(", ")} and ${steps.at(-1)}` : steps[0]}, and Greenware can't tell whether ${steps.length > 1 ? "those steps leave" : "that step leaves"} those people out.`
