@@ -95,6 +95,7 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/was deleted in Clay, so there is nothing to publish/, "was-deleted-in-clay-so-there-is-nothing-to-publish"],
   [/can't tell whether this play's conversion made it/, "clay-shows-a-function-where-the-tested-group-was-and-gw-cant-tell-whether-this-plays-conversion-made-it"],
   [/another conversion would make a second one/, "this-play-made-function--already-and-another-conversion-would-make-a-second-one"],
+  [/a read of what it runs with failed/, "a-read-of-what-it-runs-with-failed"],
   [/couldn't show all the settings it runs with/, "clay-couldnt-show-all-the-settings-it-runs-with"],
   [/This play can't finish/, "this-play-cant-finish"],
   [/conversion into a function sent at .* may still go live/, "the-conversion-into-a-function--never-got-a-clear-answer-from-clay-so-it-may-still-go-live"],

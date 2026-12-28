@@ -52,12 +52,12 @@ import { SETTINGS_NODE } from "./open-settings.ts";
 import { assumptionReader, draftTriggerTypes, type Earned, endOf, isCommand, nodeTestError, provenNodes, recordRealRows, restsOn, type RowEnd, rowlessPassErrors, runNodes, type RunRead, runsOnSnapshot, type Supply, testRunsOf, toldRows, unprovenNodeTest, unprovenRowErrors, verifyCalls, whereStopped } from "./verify-evidence.ts";
 import { type RowSource, rowSources } from "./row-source.ts";
 import { runSearch, searchGoesOn } from "./searches.ts";
-import { draftDrift, draftLists, DraftUnread, unknownLists, onlyCutDrift, onlyListFix, needsFreezeRecord, readDraftFreeze, rebuildCommand, recordMissingAudienceFilters, sameDraft, type DraftFreeze } from "./freeze.ts";
+import { draftDrift, draftLists, DraftUnread, unknownLists, onlyCutDrift, onlyListFix, readFailed, needsFreezeRecord, readDraftFreeze, rebuildCommand, recordMissingAudienceFilters, sameDraft, type DraftFreeze } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, type GoLiveEdit, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { givenValues, loadPrereqs, loadSetup, playSettings } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, movedSince, readBackPublished, revertGoLive } from "./golive-publish.ts";
 import { askedOf, type Converted, earlierConversion, functionLeft, functionsLeft, justConverted, leftByConversion, leftUnconfirmed, lookForFunction, looksAgain, madeSince, notAsMade } from "./conversion.ts";
-import { NO_RECORD, cantFinish, deletedInClay, endPlay, neverShown, notApproved, pauseCommand, settleAccepted, wentLiveSince } from "./way-on.ts";
+import { NO_RECORD, cantFinish, deletedInClay, endPlay, liveUnanswered, neverShown, notApproved, pauseCommand, settleAccepted, wentLiveSince } from "./way-on.ts";
 import { draftOffApproval, liveOffApproval } from "./live-approved.ts";
 import { clayPassing, type Passing } from "./passing.ts";
 import { earlierPublish } from "./earlier-publish.ts";
@@ -1253,7 +1253,7 @@ interface PublishRun {
 
 /** What a run of Publish saw in Clay: the last read of the workflow, and every request it read. */
 interface Look {
-  seen?: { live: string | null; sent: number };
+  seen?: { live: string | null; sent: number; approvedLive?: true };
   requests: NonNullable<PlayState["publishSeen"]>["requests"];
 }
 
@@ -1354,9 +1354,15 @@ function publishPlay(f: Factory, play: PlayState, { owed, unasked }: PublishRun,
     settleSeenLive(f, play, confirmed.publishedSnapshotId ?? "?");
     return { ok: true, versionNumber: version?.number ?? null, ...(notes ? { notes } : {}) } as const;
   };
+  /** The approved version is live, and all that is missing is an answer from Clay: the next step is a retry, and nothing in Clay. */
+  const readLater = (snapshotId: string, why: string): PublishResult => {
+    if (look.seen) look.seen.approvedLive = true;
+    return { ok: false, error: liveUnanswered(play, snap.workflowId, snapshotId, why) };
+  };
   /** The version is live as sent, but doesn't hold what Gate B approved: not recorded, and a person acts in Clay. */
   const liveButWrong = (snapshotId: string, back: Parameters<typeof wentLiveWrong>[3]): PublishResult => {
     settleSeenLive(f, play, snapshotId, true);
+    if (typeof back === "string" && readFailed(back)) return readLater(snapshotId, back);
     return { ok: false, error: wentLiveWrong(play, snap.workflowId, snapshotId, back) };
   };
   /** Records the live version once its settings, which its snapshot id says nothing about, are the approved ones too. */
@@ -1375,6 +1381,7 @@ function publishPlay(f: Factory, play: PlayState, { owed, unasked }: PublishRun,
   const offApproved = (id: string, off: NonNullable<ReturnType<typeof liveOffApproval>>): PublishResult => {
     settleSeenLive(f, play, id, true);
     if ("differs" in off && off.lost) return { ok: false, error: neverShown(play, snap.workflowId, off.differs.join("; ")) };
+    if ("unread" in off && off.unanswered) return readLater(id, off.unread);
     if ("unread" in off) return { ok: false, error: `${snap.workflowId} is live at the approved snapshot ${id}, and Clay couldn't show all the settings it runs with (${off.unread}). gw recorded nothing. gw retry ${refString(play)} reads them again. To stop it meanwhile: ${pauseCommand(play)}` };
     return { ok: false, error: notApproved(play, snap.workflowId, `is live at snapshot ${id} with the approved steps, but ${off.differs.join("; ")}`, true) };
   };

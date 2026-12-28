@@ -332,9 +332,10 @@ export const PlayState = z.object({
   /**
    * What Clay showed when Publish last read it: the live version no play recorded, and each approval request. `sent`: how
    * many publishes the ledger held then; with more now, it says nothing of the last. `gone`: the
-   * workflow was deleted, so nothing sent for it can go live. earlier-publish.ts reads it.
+   * workflow was deleted, so nothing sent for it can go live. `approvedLive`: the live version is the approved one, and only
+   * a failed read kept it off the record. earlier-publish.ts reads it.
    */
-  publishSeen: z.object({ live: z.string().nullable(), requests: z.record(z.string(), z.enum(["undecided", "unread", "approved", "denied", "refused"])), sent: z.number().int().nonnegative().optional(), gone: z.literal(true).optional() }).optional(),
+  publishSeen: z.object({ live: z.string().nullable(), requests: z.record(z.string(), z.enum(["undecided", "unread", "approved", "denied", "refused"])), sent: z.number().int().nonnegative().optional(), gone: z.literal(true).optional(), approvedLive: z.literal(true).optional() }).optional(),
   /** When a person last said go for Publish, until a run of it begins. */
   publishGo: z.string().optional(),
   /** What Publish found of steps that stay off in the version that is live. `wrong`: the run mode keeps one off, which nobody can mean. `unsure`: what it couldn't tell, because Clay gave no answer. */

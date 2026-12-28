@@ -1342,7 +1342,8 @@ When an earlier publish could still go live, that comes first, also once the to-
 - **A publish that got no answer:** look in Clay, and if nothing went live, run the `gw client resolve-call … did-not-happen` they show. With several, record each one.
 - **A request Clay holds for approval:** deny it in Clay, then `gw retry`. A `gw retry` before that publishes the play, because gw then approves the request itself.
 - **A version live that this play has no record of:** unpublish it in Clay if it shouldn't run, then `gw retry`.
-- **`hasn't seen in Clay what became of an earlier publish of this play`:** a version may be live, or a request may wait there. Look at the workflow in Clay, unpublish or deny what shouldn't run, then `gw retry`.
+- **`the version Gate B approved, and gw hasn't recorded it yet`:** leave it live. `gw retry` reads it again and records it without publishing.
+- **`hasn't seen in Clay what became of an earlier publish of this play`:** a version may be live, or a request may wait there. Look at the workflow in Clay, unpublish or deny what shouldn't run, then `gw retry`. When Greenware knows which snapshot Gate B approved, it names it: leave that one live.
 
 On the board, the first `r` opens **Now** and shows this; only a second `r`, with it still on screen, retries.
 
@@ -4551,9 +4552,19 @@ It runs, so pause it first with `gw pause <client>/<play>`. Then decide what hap
 
 Greenware compares with several reads, one after the other. A change somebody makes in Clay between the last of them and the record, a moment later, isn't seen by Publish; [`gw check`](/reference/cli#gw-check) compares what is live again later.
 
+### "a read of what it runs with failed"
+
+```text
+Publish: wf_123 is live at the approved snapshot snap_9, and a read of what it runs with failed (cannot read trigger
+trg_7 (triggers get exit 81)). gw recorded nothing. gw retry acme/lookalikes-01 reads it again: while that version is
+live, it records it and publishes nothing
+```
+
+The publish went through, and Clay was too slow or unreachable when Greenware read the live version back. Nothing is known to be wrong with it, so leave it live: there is nothing to pause or unpublish. Look at the workflow in Clay, then run `gw retry <client>/<play>`. It finds the approved version live, records it and doesn't publish a second one.
+
 ### "Clay couldn't show all the settings it runs with"
 
-The approved version is live, and a read of its triggers, its audience or its settings got no answer. Greenware records nothing it couldn't compare. `gw retry <client>/<play>` reads them again and publishes nothing. `gw pause <client>/<play>` stops it meanwhile.
+The approved version is live, and what Clay shows doesn't settle whether its settings are the approved ones: somebody is changing a trigger's draft, or the play's records hold no settings to compare with, or something it runs with was deleted. Greenware records nothing it couldn't compare. Pause the play with `gw pause <client>/<play>`, look at what the message names and put it right in Clay, then `gw retry <client>/<play>` reads it again.
 
 ### "The approved version is live, and gw can't confirm the settings it runs with"
 

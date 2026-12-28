@@ -81,12 +81,12 @@ export function movedSince(read: Read, workflowId: string, snapshotId: string): 
   return now.id === snapshotId ? null : `somebody edited the draft in Clay (snapshot ${now.id} came after ${snapshotId})`;
 }
 
-/** Every edit's target holds its go-live value right now; the errors name each one that doesn't. */
+/** Every edit's target holds its go-live value right now; the errors name each one that doesn't. A text: the draft couldn't be read. */
 function readBack(read: Read, workflowId: string, edits: GoLiveEdit[], triggerNames: ReadonlyMap<string, string>): { applied: AppliedEdit[]; errors: string[] } | string {
   const draft = readDraft(read, workflowId);
   if (typeof draft === "string") return draft;
   const resolved = resolve(draft, edits, triggerNames);
-  if (typeof resolved[0] === "string") return (resolved as string[]).join("; ");
+  if (typeof resolved[0] === "string") return { applied: [], errors: resolved as string[] };
   const applied: AppliedEdit[] = [];
   const errors: string[] = [];
   for (const r of resolved as Resolved[]) {

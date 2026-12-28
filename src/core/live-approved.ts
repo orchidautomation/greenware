@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { ClayUnavailableError, clayx, notFound } from "../clay/clayx.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
-import { audienceFilterDrift, CUT_DRIFT } from "./freeze.ts";
+import { audienceFilterDrift, CUT_DRIFT, readFailed } from "./freeze.ts";
 import { type GoLiveEdit, goLiveTriggers, signedTriggerNames } from "./golive.ts";
 import { changedTriggerKeys } from "./golive-publish.ts";
 import { canonical } from "./integrity.ts";
@@ -15,8 +15,15 @@ import { shownSettings } from "./trigger-record.ts";
  * schedule. Each setting is compared with the signed ones and golive.md's edits. What Clay doesn't show is never "the same".
  */
 
-/** `lost`: something among them can never be read again, so only a new version settles it. */
-export type OffApproval = { differs: string[]; lost?: true } | { unread: string } | null;
+/**
+ * `lost`: something among them can never be read again, so only a new version settles it. `unanswered`: a read failed, which
+ * says nothing is wrong. Without it Clay or the play's records did answer, and another setting may be live.
+ */
+export type OffApproval = { differs: string[]; lost?: true } | { unread: string; unanswered?: true } | null;
+
+class Unanswered extends FactoryError {}
+/** Clay's "no such thing" (exit 6) is an answer: what was deleted doesn't come back with another try. */
+const failedRead = (exitCode: number, why: string): FactoryError => (exitCode === 0 || exitCode === 6 ? new FactoryError(why) : new Unanswered(why));
 
 const text = (v: unknown): string => {
   const s = v === undefined || v === null ? "(unset)" : canonical(v);
@@ -28,25 +35,27 @@ function reads(f: Factory, play: PlayState) {
   const call = (args: string[]) => clayx(args, { factory: f, client, stage: "publish", play, mode: f.config.clay });
   const json = (args: string[]): unknown => {
     const r = call(args);
-    if (r.exitCode !== 0) throw new FactoryError(`clay ${args.slice(0, 3).join(" ")} exited ${r.exitCode}`);
+    if (r.exitCode !== 0) throw failedRead(r.exitCode, `clay ${args.slice(0, 3).join(" ")} exited ${r.exitCode}`);
     return r.json;
   };
   /** Null for a trigger the draft no longer has. */
   const trigger = (id: string): Record<string, unknown> | null => {
     const r = call(["workflows", "triggers", "get", id]);
     if (notFound(r)) return null;
-    if (r.exitCode !== 0 || !r.json || typeof r.json !== "object") throw new FactoryError(`clay workflows triggers get ${id} exited ${r.exitCode}`);
+    if (r.exitCode !== 0 || !r.json || typeof r.json !== "object") throw failedRead(r.exitCode, `clay workflows triggers get ${id} exited ${r.exitCode}`);
     return r.json as Record<string, unknown>;
   };
   return { json, trigger };
 }
 
-function orUnread(look: () => string[]): OffApproval {
+/** `found`: what `look` has found so far. A read that fails after that doesn't take it back. */
+function orUnread(look: () => string[], found: () => string[] = () => []): OffApproval {
   try {
     const differs = look();
     return differs.length ? { differs } : null;
   } catch (e) {
-    if (e instanceof FactoryError || e instanceof ClayUnavailableError) return { unread: e.message };
+    if (e instanceof Unanswered || e instanceof ClayUnavailableError) return found().length ? { differs: found() } : { unread: e.message, unanswered: true };
+    if (e instanceof FactoryError) return { unread: e.message };
     throw e;
   }
 }
@@ -78,28 +87,30 @@ export function liveOffApproval(f: Factory, play: PlayState, snap: SnapshotRecor
   if (!snap.triggerSettings || !snap.workflowSettings) return { unread: "the play's records hold no trigger or workflow settings to compare with" };
   const { json, trigger } = reads(f, play);
   const lost: string[] = [];
+  const out: string[] = [];
   const off = orUnread(() => {
     const live = new Map(readTriggers(json, snap.workflowId).map((t) => [t.id, t]));
     seen?.([...live.values()]);
     const approved = goLiveTriggers(snap, edits, signedTriggerNames(snap));
-    const out = approved.flatMap((t) => {
+    const offIn = (t: (typeof approved)[number]): string[] => {
       const now = live.get(t.id);
       if (!now) return [`the ${t.type} trigger ${t.id} isn't live`];
       if (now.pinned && now.pinned !== liveSnapshotId) return [`the ${t.type} trigger ${t.id} runs another version of the workflow (${now.pinned})`];
       const draft = trigger(t.id);
       if (!draft) lost.push(...neverShown(t));
       return triggerOff(f, play, snap, edits, t, now, draft);
-    });
+    };
+    for (const t of approved) out.push(...offIn(t));
     const known = new Set(approved.map((t) => t.id));
     // Clay keeps a companion next to a trigger that works by hand: nobody added it.
     for (const t of live.values()) if (!known.has(t.id) && t.triggerType !== "audience_manual") out.push(`a ${t.triggerType} trigger nobody approved is live (${t.id})`);
     out.push(...workflowSettings(f.root, json, snap));
     for (const d of audienceFilterDrift(f, play, "publish")) {
-      if (!d.includes(CUT_DRIFT)) throw new FactoryError(d);
+      if (!d.includes(CUT_DRIFT)) throw readFailed(d) ? new Unanswered(d) : new FactoryError(d);
       out.push(d.slice(0, d.indexOf(CUT_DRIFT) + CUT_DRIFT.length));
     }
     return [...out, ...lost];
-  });
+  }, () => [...out, ...lost]);
   return off && "differs" in off && lost.length ? { ...off, lost: true } : off;
 }
 

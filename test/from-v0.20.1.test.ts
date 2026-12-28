@@ -511,6 +511,20 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     expect(await stop()).toMatch(/Deny \S+ in Clay/);
   }
 
+  test("the approval was edited by hand while a request is undecided: a retry only stops again, and the step says so", async () => {
+    await undecided();
+    const file = path("approvals/B.json");
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), by: "somebody else" }));
+    const { command, needsHuman, reason } = nextStep(t.f, now());
+    expect([command, needsHuman]).toEqual(["gw retry acme/old", true]);
+    expect(reason).toContain(`Deny ${request()} in Clay. A gw retry only stops again until what stops it is put right. After that, with the request still open, it publishes the play`);
+    expect(reason).not.toContain("A gw retry before that publishes the play");
+    const before = approvals();
+    resetForRetry(t.f, ref);
+    await go();
+    expect([now().status, published(), approvals()]).toEqual(["blocked", 0, before]);
+  });
+
   for (const [what, code] of [["an answer nobody can read", "bad_answer"], ["no answer for now", "server_error"]] as const) {
     test(`the draft can't be read (${what}): the undecided request still comes first, and nothing publishes without the person`, async () => {
       await undecided();

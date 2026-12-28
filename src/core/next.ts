@@ -48,7 +48,7 @@ import { LIVE_ALREADY, WENT_LIVE } from "./live-version.ts";
 import { CANT_TELL, conversionOnRecord, MADE_BEFORE } from "./conversion.ts";
 import { checkedItems, sourceKnown } from "./check.ts";
 import { isStopped, partOfIt, type PauseRecord, standingPause } from "./pause-record.ts";
-import { CANT_FINISH, DELETED, NEVER_SHOWN, NOTHING_DONE, NOT_APPROVED, buildAgain, endPlay, leftOf, newPlay, pauseCommand } from "./way-on.ts";
+import { CANT_FINISH, DELETED, LIVE_UNANSWERED, NEVER_SHOWN, NOTHING_DONE, NOT_APPROVED, buildAgain, endPlay, leftOf, newPlay, pauseCommand } from "./way-on.ts";
 import { readLedger } from "./ledger.ts";
 import { ALREADY_DECIDED, earlierPublishes, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, notLiveCommand, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
 import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
@@ -346,6 +346,9 @@ export function pausedStep(f: Factory, play: PlayState): Next | null {
   }
 }
 
+/** What a retry does with the approved version live and not on record yet. */
+const RECORDS_IT = "Leave it live. Once the user has looked at it in Clay, retry reads it again, and records it without publishing";
+
 /** The step after a stop at Publish that neither a retry nor a rebuild of this draft gets past (way-on.ts). */
 function wayOnStep(f: Factory, play: PlayState, msg: string): Next | null {
   const said = msg.replace(/^Publish: /, "");
@@ -378,6 +381,10 @@ function wayOnStep(f: Factory, play: PlayState, msg: string): Next | null {
   // Build made this group, and somebody took it apart: a retry only finds it gone again.
   const group = msg.includes("The tested function group isn't in ") && /gw reopen \S+ --gate B --comment "[^"]*"/.exec(msg)?.[0];
   if (group) return { action: "reopen", command: group, needsHuman: true, reason: `${cut(said.split(". Nothing was published")[0]!, 400)}: the user reopens Gate B, Build makes it again, and they approve again`, alternatives: [{ action: "stop", command: endPlay(play), needsHuman: true, reason: "when what they made of it in Clay should stay: it ends the play" }] };
+  // The approved version runs, and a read got no answer: there is nothing to stop or unpublish.
+  if (msg.includes(LIVE_UNANSWERED)) {
+    return { action: "retry", command: `gw retry ${refString(play)}`, needsHuman: true, reason: `${cut(said.split(". gw recorded nothing")[0]!, 400)}. ${RECORDS_IT}`, alternatives: [{ action: "logs", command: `gw logs ${refString(play)} --json`, needsHuman: false, reason: "the stage's events" }] };
+  }
   // It runs now, whatever they decide about it, so stopping it comes first.
   if (msg.includes(pauseCommand(play))) {
     const what = cut(said.split(/\. (?:gw recorded nothing|Nothing was recorded)/)[0]!, 400);
@@ -453,12 +460,15 @@ export function publishNeeds(f: Factory, play: PlayState): string | null {
 }
 
 const PUBLISHES = "A gw retry before that publishes the play: gw then approves the request itself";
+/** The same while something else stops Publish first: a retry only stops there again until that is put right. */
+const PUBLISHES_LATER = "A gw retry only stops again until what stops it is put right. After that, with the request still open, it publishes the play: gw then approves the request itself";
 
 /** What the person does about an earlier publish, and then says go: once nothing else is in the way of publishing. */
 function settleFirst(play: PlayState, first: EarlierPublish): Next {
   const retry: Next = { action: "retry", command: `gw retry ${refString(play)}`, needsHuman: true, reason: "when a version is live, or once every such publish is recorded: it reads Clay first. Run before that, it publishes again" };
   if (first.record) return { action: "resolve_call", command: first.record, needsHuman: true, reason: `${first.why}. Only the user records that nothing went live, once they have looked; then gw retry publishes`, alternatives: [retry] };
   if (first.undecided) return { ...retry, reason: `${first.why}. Only the user can deny it. ${PUBLISHES}` };
+  if (first.approvedLive) return { ...retry, reason: `${first.why}. ${RECORDS_IT}` };
   return { ...retry, reason: `${first.why}. Once the user has settled that, retry publishes what Gate B approved` };
 }
 
@@ -483,7 +493,8 @@ function personFirst(f: Factory, play: PlayState, n: Next, run?: RunInspection):
   const said = first.about.every((x) => n.reason.includes(x)) ? n.reason : `${n.reason}. First: ${first.why}`;
   // A plain retry approves the request: said beside each one, however the step came about.
   const warns = first.undecided && n.command === `gw retry ${refString(play)}` && !said.includes(PUBLISHES);
-  return { ...n, needsHuman: true, reason: warns ? `${said}. ${PUBLISHES}` : said, ...(alternatives ? { alternatives } : {}) };
+  const stopsAgain = warns && (approvalGone(f, play) || publishWaits(f, play));
+  return { ...n, needsHuman: true, reason: warns ? `${said}. ${stopsAgain ? PUBLISHES_LATER : PUBLISHES}` : said, ...(alternatives ? { alternatives } : {}) };
 }
 
 /** What every view says first of a play at Publish with an earlier publish open, and that a retry publishes where it does. */

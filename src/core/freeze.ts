@@ -247,10 +247,12 @@ export class DraftUnread extends FactoryError {}
  */
 export function draftDrift(f: Factory, ref: PlayRef, stage: "publish" | "human", snap = snapshotOf(f, ref), lists = true): string[] {
   const drift = readDrift(f, ref, stage, snap, lists);
-  // Clay's "no such thing" (exit 6) is an answer: what was deleted doesn't come back with another try.
-  if (!drift.length || !drift.every((x) => /^cannot read /i.test(x) && !x.includes("exit 6)"))) return drift;
+  if (!drift.length || !drift.every(readFailed)) return drift;
   throw notRead(ref, stage, drift.join("; "));
 }
+
+/** Clay's "no such thing" (exit 6) is an answer: what was deleted doesn't come back with another try. */
+export const readFailed = (why: string): boolean => /^cannot read /i.test(why) && !why.includes("exit 6)");
 
 const notRead = (ref: PlayRef, stage: "publish" | "human", why: string) =>
   new DraftUnread(`${why}. Nothing is known to have changed. Try again once Clay answers: ${stage === "publish" ? `gw retry ${refString(ref)}` : `gw approve ${refString(ref)} --gate B`}`);
