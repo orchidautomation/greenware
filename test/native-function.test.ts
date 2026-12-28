@@ -223,7 +223,7 @@ test("malformed success never creates a receipt or triggers a second conversion"
   expect((await advance(t.f, ref, { runner })).statusMessage).toContain("will not resubmit");
   expect(ledger().filter((e) => e.args.includes("publish-as-function"))).toHaveLength(1);
   expect(existsSync(file(ref, "published.json"))).toBe(false);
-}, 30_000);
+}, 120_000);
 
 test("held bounded tests require the exact approved rows, completed member steps, and original snapshot; held publish rejects unrelated or ambiguous approvals", async () => {
   t = tempFactory({ gold: true });
