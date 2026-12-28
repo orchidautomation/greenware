@@ -279,8 +279,8 @@ describe("a pause or a resume that didn't get through: no view says that nothing
     published(new Date(Date.now() + 60_000).toISOString());
     expect(pausedStep(f, loadPlay(f, ref))).toMatchObject({ action: "check", reason: expect.stringMatching(/^published, and still paused, but not everything that can start it is: "Their caller" \(wf_caller\).* is still live and can start it: .*gw check acme says what runs$/) });
     for (const out of views()) {
-      expect(out).toContain("wf_caller");
-      expect(out).not.toMatch(/didn't finish|nothing starts it/);
+      expect(out).toMatch(/still paused, but (not everything that can start it is: "Their caller" \(wf_caller\)|something live can start it)/);
+      expect(out).not.toMatch(/didn't finish|nothing starts it|part of it may be running/);
     }
     refuse("trg_two");
     expect(await resumePlay(f, ref, await previewResume(f, ref))).toMatchObject({ finished: false });
