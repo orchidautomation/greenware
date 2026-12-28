@@ -17,7 +17,7 @@ import { RECORDS } from "../src/clay/twin-records.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { expectedMost } from "../src/core/plan-audiences.ts";
 import { shownChanged } from "../src/core/shown.ts";
-import { decideConfirmed as decideGate, decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, factoryAtGateA, readBy, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -304,7 +304,12 @@ test("a live play with a damaged state.json or prereqs.json is named as not comp
 test("an interrupted approval is finished only while its source audience and the records in both are the numbers it was given on", async () => {
   const f = await twoAtGateA();
   const more = () => RECORDS.companies.push({ ...RECORDS.companies[0]!, id: 199 });
-  const atB = async () => (decideShown(f, one, A), advance(f, one, { runner }));
+  const atB = async () => {
+    // The review on record says 4, and Clay has 3 again: that is shown before a yes counts.
+    expect(() => readBy(() => decideShown(f, one, A))).toThrow("4 records → 3 records");
+    decideGate(f, one, A);
+    return advance(f, one, { runner });
+  };
   for (const [gate, words] of [["A", A], ["B", B]] as const) {
     const waiting = gate === "A" ? loadPlay(f, one) : await atB();
     expect(waiting.status).toBe("gate");

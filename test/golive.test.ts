@@ -24,7 +24,7 @@ import { validateStage } from "../src/core/validate.ts";
 import { systemClock } from "../src/core/wait-out.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { agreeing, decideConfirmed as decideGate, approveShown, callRecord, decideShown, type TempFactory, tempFactory, planRow } from "./helpers.ts";
+import { agreeing, approveShown, callRecord, decideShown as decideGate, planRow, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 const realExec = ClayTwin.prototype.exec;
@@ -87,7 +87,7 @@ const shownBy = (ref: PlayRef): string => {
   const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "show", `${ref.client}/${ref.id}`], { env: { ...process.env, GW_HOME: t.f.root, GW_NO_UPDATE_CHECK: "1", HOME: t.f.root, NO_COLOR: "1", COLUMNS: "200" } });
   return r.stdout.toString().replace(/\s+/g, " ");
 };
-const approveB = (ref: PlayRef, agreed?: string) => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, agreed });
+const approveB = (ref: PlayRef, agreed?: string) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, agreed });
 
 const read = (ref: PlayRef, args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", play: ref, mode: "twin" }).json as Record<string, any>;
 const buildEdit = (ref: PlayRef, args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", play: ref, mode: "twin" });
@@ -664,7 +664,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
     test.each([["made before Gate B showed what stays off", undefined], ["that shows another step as off", [{ id: "wfn_other", name: "Post it", why: "x" }]]])("an approval %s: Publish changes nothing and goes back to Gate B once, with the line", async (_, was) => {
       t = tempFactory();
       const { ref, snap } = await toGateB(LIVE_EDIT, behindSwitch("live_sends"));
-      decideShown(t.f, ref, { gate: "B", decision: "approved", comment: "tell the AEs first", asIs: true, acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
+      decideGate(t.f, ref, { gate: "B", decision: "approved", comment: "tell the AEs first", asIs: true, acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
       shownOff(ref, was);
       const said = off("live_sends", "off", "on");
       const back = await next(ref);

@@ -10,7 +10,7 @@ import { keysLeftBlockedWithoutRuling, validateRequirements } from "../src/core/
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { decideConfirmed as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());

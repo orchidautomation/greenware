@@ -16,7 +16,7 @@ import { decidedSincePlan, sincePlanLines } from "../src/core/decided.ts";
 import { decide } from "../src/core/decisions.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { approvalPath, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
+import { approvalPath, decideGate as decideUnshown, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { heldAudienceLines, numbersAtGateB } from "../src/core/plan-audiences.ts";
 import { countAtGateB } from "../src/core/pick-up.ts";
@@ -143,7 +143,7 @@ test("Gate A: a yes typed without ever opening the review is refused once and na
   const f = copy((await points).A);
   decide(f, "acme", LEGAL);
   const g = copy(f.root);
-  const no = refusal(() => decideGate(f, ref, A));
+  const no = refusal(() => readBy(() => decideUnshown(f, ref, A)));
   expect(no).toStartWith("Gate A has something to show you before you say yes, so nothing was approved.");
   told("A", no, "the refusal");
   expect([loadPlay(f, ref).status, loadApproval(f, ref, "A")]).toEqual(["gate", null]);
@@ -284,9 +284,15 @@ test("an approval keeps the numbers of the review the person read, and at Gate B
   const f = copy((await points).A);
   gateReview(f, ref, "A");
   await grown(5000, async () => {
-    // Clay holds 5,003 by the time they say yes to the 3 they read.
-    decideGate(f, ref, A);
-    expect(loadApproval(f, ref, "A")!.shown![RECORD]).toBe("3 records");
+    // Clay holds 5,003 by the time they say yes to the 3 they read: they are shown that first, and the record says what they read.
+    const g = copy(f.root);
+    expect(refusal(() => readBy(() => decideGate(g, ref, A)))).toContain("3 records → 5,003 records");
+    decideGate(g, ref, A);
+    expect(loadApproval(g, ref, "A")!.shown![RECORD]).toBe("5,003 records");
+  });
+  decideGate(f, ref, A);
+  expect(loadApproval(f, ref, "A")!.shown![RECORD]).toBe("3 records");
+  await grown(5000, async () => {
     await advance(f, ref, { runner });
     expect(gateReviewLines(f, loadPlay(f, ref), "B").map((l) => l.text).join("\n")).toMatch(MOVED);
   });

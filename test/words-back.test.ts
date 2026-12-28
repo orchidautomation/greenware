@@ -43,7 +43,7 @@ test("a comment of several lines is read back line by line, and a decision witho
   sh("gw idea acme 'lookalikes of recent wins, to the AEs' --id w && gw questions acme/w && gw answer acme/w --defaults");
   const two = sh("gw reject acme/w --gate A --comment 'Weekly, not daily.\nAnd a $5 cap per company.'");
   expect(two.out).toContain("\n  comment: Weekly, not daily.\n           And a $5 cap per company.\n");
-  const plain = sh("gw approve acme/w --gate A --no-run");
+  const plain = sh("gw show acme/w; gw approve acme/w --gate A --no-run");
   expect(plain.code).toBe(0);
   expect(plain.out).not.toContain("comment:");
   expect(plain.out).not.toContain("waive-gold:");

@@ -10,7 +10,7 @@ import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } fro
 import { runSearch, validateSearchContract } from "../src/core/searches.ts";
 import { goesOnByItself } from "../src/core/wait-out.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { decideRead as decideGate, fakeClayBin, type TempFactory, tempFactory, wsFacts, callRecord } from "./helpers.ts";
+import { callRecord, decideShown as decideGate, fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 const oldBin = process.env.GW_CLAY_BIN;
 let t: TempFactory;

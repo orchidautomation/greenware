@@ -11,7 +11,7 @@ import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/co
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { StageContext } from "../src/runner/types.ts";
-import { decideConfirmed as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;

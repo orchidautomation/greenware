@@ -372,7 +372,7 @@ export function stillShown<T>(f: Factory, ref: PlayRef, step: () => T): T {
 /** Gate A's review stays the one they read when this approval counted the plan's audiences again and they only drifted. `counted`: the numbers there were before. */
 function keepRecount(f: Factory, state: PlayState, d: GateDecision, counted: Record<string, string>): void {
   const read = previews(f, state, "A").find((x) => d.expectedArtifactHash === undefined || x.hash === d.expectedArtifactHash);
-  if (!read?.seen || !gateChangesSince(f, state, "A", read.hash, counted).same) return;
+  if (!read?.seen || canonical(numbersShown(f, state, "A") ?? null) === canonical(counted) || !gateChangesSince(f, state, "A", read.hash, counted).same) return;
   const seen = seenAtGate(f, state, "A");
   if (onlyRecounted(read.seen, seen)) keepIfPossible(() => keepPreview(f, state, "A", { ...read, seen }));
 }
@@ -398,7 +398,7 @@ export function gateReview(f: Factory, ref: PlayRef, gate: "A" | "B"): GateRevie
  * vanished), the client's decisions then and now, the plan's audiences that hold another number (Gate B), all else the
  * gate shows otherwise (`rest`), and whether a preview of that hash is on disk. No preview means the files can't be named.
  */
-export function gateChangesSince(f: Factory, ref: PlayRef, gate: "A" | "B", expected: string, counted?: Record<string, string>): { current: string; files: string[]; previewFound: boolean; covers: boolean; same: boolean; decided: { then?: Record<string, string>; now: Record<string, string> }; moved: string[]; rest: string[]; whole: boolean; map: boolean } {
+export function gateChangesSince(f: Factory, ref: PlayRef, gate: "A" | "B", expected: string, counted?: Record<string, string>): { current: string; files: string[]; previewFound: boolean; covers: boolean; same: boolean; hashSame: boolean; decided: { then?: Record<string, string>; now: Record<string, string> }; moved: string[]; rest: string[]; whole: boolean; map: boolean } {
   const now = readGate(f, ref, gate);
   const preview = previews(f, ref, gate).find((x) => x.hash === expected);
   const files: string[] = [];
@@ -406,15 +406,19 @@ export function gateChangesSince(f: Factory, ref: PlayRef, gate: "A" | "B", expe
     for (const name of new Set([...Object.keys(preview.files), ...Object.keys(now.files)])) if (preview.files[name] !== now.files[name]) files.push(name);
   }
   const moved = movedSince(preview, now);
-  const seen = preview?.seen ? seenChanged(preview.seen, seenAtGate(f, loadPlay(f, ref), gate, counted)) : { files: [], rest: [] };
+  // Read once, and only when somebody asks: it takes the whole review.
+  let compared: ReturnType<typeof seenChanged> | undefined;
+  const seen = () => (compared ??= preview?.seen ? seenChanged(preview.seen, seenAtGate(f, loadPlay(f, ref), gate, counted)) : { files: [], rest: [] });
+  const hashSame = (preview?.bound ?? expected) === now.hash;
   const covers = !!preview && canonical(preview.covers ?? null) !== canonical(now.covers);
   const map = !!preview?.numbers && (preview.numbers[MAP_SAYS] ?? null) !== now.map.print;
   return {
-    current: now.hash, files: [...new Set([...files, ...seen.files])], previewFound: Boolean(preview), covers,
+    current: now.hash, previewFound: Boolean(preview), covers, hashSame,
+    get files() { return [...new Set([...files, ...seen().files])]; },
     // One an earlier gw showed doesn't say all it showed, so nobody can tell.
-    same: (preview?.bound ?? expected) === now.hash && !!preview?.seen && !seen.files.length && !seen.rest.length,
+    get same() { return hashSame && !!preview?.seen && !seen().files.length && !seen().rest.length; },
     decided: { then: preview?.decided, now: now.decided }, moved, map, whole: !!preview?.seen,
-    rest: seen.rest.filter((x) => !moved.includes(x) && !changedDecisions([x]).length && !(covers && x === COVERS) && !(map && x === MAP_SAYS)),
+    get rest() { return seen().rest.filter((x) => !moved.includes(x) && !changedDecisions([x]).length && !(covers && x === COVERS) && !(map && x === MAP_SAYS)); },
   };
 }
 
@@ -567,6 +571,8 @@ export interface GateDecision {
   /** Gate A rejections only: authorize the replan within the ruling's recorded artifact scope. */
   approveReplan?: boolean;
   waiveFieldBudget?: string;
+  /** The popup and the board read words beside the review, on the same screen: a refusal there doesn't print it again. Their approval itself never says this. */
+  onScreen?: boolean;
   /** Gate A workflow approval only: the token for the plan's new fields that duplicate mapped client fields. */
   waiveFieldMap?: string;
   /** A rejection's destination: Gate A takes decompose, research, spec or plan (workflow; native routes decompose or spec), Gate B plan, build or verify. */
@@ -1994,7 +2000,7 @@ function withMissingConsents(f: Factory, state: PlayState, gate: "A" | "B", give
   // The popup and the board read the words before they decide (no `confirmed` yet): they ask for each thing themselves, and print no command.
   if (gate === "B" && given.confirmed === undefined) return { flags: { ...given, expectedArtifactHash: undefined }, also: "", covers: false };
   if (gate === "B") return withMissingAtB(f, state, given, by);
-  const now = reviewToRead(f, state, "A", given);
+  const now: ToRead = given.onScreen ? { lines: [] } : reviewToRead(f, state, "A", given);
   const flags = approving(given, now);
   // They were shown it and may not have weighed it, so what a yes covers is named again.
   const covered = given.expectedArtifactHash || now.lines.length ? [] : coveredNow(f, state, flags);
@@ -2081,16 +2087,15 @@ function refuseIfMoved(f: Factory, state: PlayState, d: GateDecision): void {
     return;
   }
   const since = gateChangesSince(f, state, d.gate, expected);
-  const { files, previewFound, same, moved, map } = since;
-  const uncounted = d.gate === "B" && !!read && !read.numbers;
-  const { what, count, keys } = whatMoved(f, state, d.gate, since, d.vouched?.typed, uncounted);
+  const { previewFound, hashSame, decided, moved, map } = since;
   // All else that changed is refused once their words are read (notShown at Gate A, the last check at Gate B): the command it prints keeps them.
-  if (d.expectedArtifactHash === undefined && !keys.length && !moved.length && !map) return;
+  if (d.expectedArtifactHash === undefined && !(decided.then && decidedKeys(decided.then, decided.now).length) && !moved.length && !map) return;
   const steps = listsSteps(f, state, d);
-  if (d.gate === "B" && (same || (steps && !previewFound))) return;
+  if (d.gate === "B" && (hashSame || (steps && !previewFound))) return;
   const now = readGate(f, state, d.gate);
   const known = now.covers && !coversNothing(now.covers) ? previews(f, state, d.gate).some((x) => x.hash === expected && canonical(x.covers ?? null) === canonical(now.covers)) : true;
   if (expected === now.hash && known) return;
+  const { what, count } = whatMoved(f, state, d.gate, since, d.vouched?.typed, d.gate === "B" && !!read && !read.numbers);
   const why = expected === now.hash ? `Gate A has no record of showing you its list with the hash ${expected}, so nobody can say what you read.` : `Gate ${d.gate} changed since you reviewed it. ${what}`;
   const again = `Review it again with gw show ${refString(state)}, then approve with the hash it prints${steps || expected === now.hash ? "" : ` (you gave ${expected}, and it is ${now.hash} now)`}.`;
   if (d.gate === "B" && isGateApproved(f, state, "A")) {
@@ -2376,7 +2381,7 @@ export function approvalWords(f: Factory, state: PlayState, gate: "A" | "B", typ
       const pending = pendingRulings(f, state);
       before = laterAnswers(state, pending, [...openDecisions(f, state, pending), ...mayBeEmpty(f, state, pending)], earlier, words);
     }
-    const { live, ...read } = readApproval(f, state, gate, joinWords(before?.answers, words), {});
+    const { live, ...read } = readApproval(f, state, gate, joinWords(before?.answers, words), { onScreen: true });
     // Only a preview: the approval reads the counts again.
     live.forget();
     const open = unanswered(read.open, read);

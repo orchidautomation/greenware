@@ -266,7 +266,7 @@ test("the names Clay has are confirmed at the gate by one answer, and only the o
   expect(() => approve("1: accept-the-matches")).toThrow("changed since the plan asked");
   expect(loadReps(t.f, "acme").reps).toEqual([]);
   found([riley, sam]);
-  approve("1: accept-the-matches");
+  approveRead("1: accept-the-matches");
   expect(loadReps(t.f, "acme").reps.map((r) => [r.ownerId, r.email, r.by])).toEqual([[RILEY, EMAIL, "dana"]]);
   expect(everything()).not.toContain(EMAIL);
 });

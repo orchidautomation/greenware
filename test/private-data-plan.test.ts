@@ -19,7 +19,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { markedPlanErrors, validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { decideRead as decideGate, factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { decideShown as decideGate, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 /** The plan a person approves holds the exact people it reaches and leaves out, and a placeholder never stands in for one (ORCHID-765). */
 setDefaultTimeout(120_000);
