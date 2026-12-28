@@ -1,4 +1,5 @@
 import type { ClayCallResult } from "../src/clay/clayx.ts";
+import { AUDIENCE_LOOKUP } from "../src/clay/audience-lookup.ts";
 import { compareCompanies } from "../src/core/person-companies.ts";
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -32,7 +33,7 @@ const ref = (expression: string) => ({ type: "reference", expression });
 const lit = (value: unknown) => ({ type: "static", value });
 const pin = (sourceNodeId: string, sourcePath: string, type = "string") => ({ type, sourceNodeId, sourcePath });
 const inputs = (properties: object) => ({ type: "object", properties });
-const action = (actionKey: string, inputMappingConfig: object) => [{ toolType: "clay_action", actionKey, actionPackageId: "pkg_clay", inputMappingConfig }];
+const action = (actionKey: string, inputMappingConfig: object) => [{ toolType: "clay_action", actionKey, actionPackageId: actionKey === AUDIENCE_LOOKUP.key ? AUDIENCE_LOOKUP.packageId : "pkg_clay", inputMappingConfig }];
 const rule = (id: string, field: string, operator: string, value?: unknown) => ({ id, name: id, condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: [field], operator, ...(value === undefined ? {} : { value }) }] } });
 
 function draft(trigger: object) {
@@ -517,7 +518,7 @@ test("the steps the handoff reference gives for people read every company, and h
     const part = readFileSync(join(PACKAGE_ROOT, "knowledge", "synthesis", "07-handoffs-graph.md"), "utf8").split("### The owners of a person's companies")[1]!;
     const [steps1, code] = ["json", "python"].map((x) => new RegExp("```" + x + "\\n([\\s\\S]*?)```").exec(part)![1]!) as [string, string];
     const d = draft({ triggerType: "audience_scheduled", entityType: "CONTACT", inputSchema: inputs({ first_name: { type: "string" } }) });
-    const lookupPackage = (action("lookup-in-audiences", {}) as { actionPackageId: string }[])[0]!.actionPackageId;
+    const lookupPackage = AUDIENCE_LOOKUP.packageId;
     const ids: Record<string, string> = { trigger: d.start, package: lookupPackage };
     for (const step of JSON.parse(steps1) as { name: string }[]) ids[step.name] = d.node({ ...JSON.parse(JSON.stringify(step).replace(/"<([^>]+)>"/g, (all, name: string) => (ids[name] ? JSON.stringify(ids[name]) : all))), ...("code" in step ? { code } : {}) });
     const RILEY = OWNER_ID;

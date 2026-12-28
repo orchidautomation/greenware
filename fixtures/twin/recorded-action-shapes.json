@@ -25,7 +25,7 @@
     "find-similar-companies": "made up: Clay has find-company-lookalikes-v2",
     "enrich-company": "made up: Clay has cpj-enrich-company-v2",
     "find-people": "made up: Clay has cpj-find-lists-of-people-v2",
-    "lookup-audiences-record": "real action, inputs not recorded",
+    "lookup-audiences-record": "made up: Clay has lookup-in-audiences",
     "update-audiences-record": "not in the twin's catalog: its inputs are not recorded, so its schema answers twin_unsupported"
   }
 }

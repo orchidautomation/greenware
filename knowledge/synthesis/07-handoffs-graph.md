@@ -89,7 +89,7 @@ So **Anyone to get it?** always stands on the only way in, for Slack as for a CR
 
 ### The owners of a person's companies
 
-The field here is `sfdc_owner_id`; use the one the plan names. A Repeat leaves out the lookups that failed, so `Owner` compares how many companies there are with how many came back. `__entity_id__` is a record's own ID, and one lookup takes one. Clay declares no output for it: `result.records` is where Clay's guide reads the answer [assumed]. No record, more than one, or an answer in another shape counts as a company that couldn't be read, so the person is held and never sent to a guess. If every tested person is held, look at where a run has the records.
+The field here is `sfdc_owner_id`; use the one the plan names, its id and then its display name, because Clay gives a looked-up record's fields by display name. A Repeat leaves out the lookups that failed, so `Owner` compares how many companies there are with how many came back. `__entity_id__` is a record's own ID, and one lookup takes one. Clay declares no output for it: `result.records` is where Clay's guide reads the answer [assumed]. No record, more than one, or an answer in another shape counts as a company that couldn't be read, so the person is held and never sent to a guess. If every tested person is held, look at where a run has the records.
 
 ```json
 [
@@ -109,6 +109,9 @@ The field here is `sfdc_owner_id`; use the one the plan names. A Repeat leaves o
 ```
 
 ```python
+OWNER_FIELD = ["sfdc_owner_id", "Salesforce Owner ID"]  # its id, then its display name
+
+
 def handler(context):
     accounts = context.get_input("accounts") or []
     read = context.get_input("read") or []
@@ -120,8 +123,9 @@ def handler(context):
         records = result.get("records") if isinstance(result, dict) else None
         for record in records if isinstance(records, list) and len(records) == 1 else []:
             fields = record.get("fields") if isinstance(record, dict) else None
-            if isinstance(fields, dict) and "sfdc_owner_id" in fields:
-                owner = fields["sfdc_owner_id"] or ""
+            held = [fields[name] for name in OWNER_FIELD if name in fields] if isinstance(fields, dict) else []
+            if held:
+                owner = held[0] or ""
         owners.append(owner)
     return {"owner_ids": owners + [None] * (len(accounts) - len(read))}
 ```
