@@ -13,6 +13,9 @@ export const entries = (clauses: readonly Entry[]) => AgentReading.parse({ claus
 export const keys = (names: readonly string[]) => names.map((x) => x.toLowerCase());
 export const limits = (r: { size: { min: number | null; max: number | null } | null; countries: string[] | null; industries: string[] | null }) => `${r.size ? `${r.size.min}-${r.size.max}` : ""} | ${r.countries ?? ""} | ${[...(r.industries ?? [])].sort()}`;
 
+/** The answer that gives these limits, with nothing more ruled out. */
+export const answered = (l: string): Record<string, string> => ((x) => ({ size: x[0] || "any", countries: x[1] || "any", industries: x[2] || "any", never: "none" }))(l.split(" | ").map((y) => y.trim()));
+
 export const made: TempFactory[] = [];
 const before = { clay: process.env.GW_CLAY_BIN, claude: process.env.GW_CLAUDE_BIN };
 /** Each file that uses these calls it once. */

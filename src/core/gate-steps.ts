@@ -22,7 +22,7 @@ import { type BuiltStep, type BuiltSteps, ELSEWHERE, placeSort } from "./plan-ma
 import { answered } from "./read-only-functions.ts";
 import { secretsIn } from "./secrets.ts";
 import type { PlayState } from "./schemas.ts";
-import { shownSnapshot, snapshotOf } from "./snapshot.ts";
+import { shownSnapshot } from "./snapshot.ts";
 import { passingOf } from "./wait-out.ts";
 
 /**
@@ -243,7 +243,7 @@ function inWords(read: string): string {
 
 /** The steps Build recorded that aren't known to stay inside Clay, for when Clay shows no draft. */
 const recordedSteps = (f: Factory, play: PlayState): GateStep[] =>
-  Object.entries(snapshotOf(f, play)?.draftNodes ?? {}).filter(([id, n]) => !id.startsWith("(") && n.nodeType !== "trigger").flatMap(([id, n]): GateStep[] => {
+  Object.entries(shownSnapshot(f, play)?.draftNodes ?? {}).filter(([id, n]) => !id.startsWith("(") && n.nodeType !== "trigger").flatMap(([id, n]): GateStep[] => {
     const reach = n.nodeType ? nodeReach(n.nodeType, n.tools) : { inside: false, why: "a step whose type Build didn't record" };
     return reach.inside ? [] : [{ id, name: n.name || id, why: reach.why, live: null }];
   });

@@ -5,16 +5,16 @@ import { type ClayCallOptions, type ClayCallResult, clayx, clayxReads } from "..
 import {
   add, type Band, clear, type Company, extend, ICP_LIMITS, judge, type Judged, type Measure, measures, type Part, PARTS, placed, QUARTERS, shareRange, sum, suspects, type Tally, tallyOf, without, zero,
 } from "./icp-evidence.ts";
-import { type ClientPart, MADE_FROM, madeFrom, type ReadBack, readFrom, readHere, type SheetFact, type SheetSection } from "./client-facts.ts";
+import { type ClientPart, MADE_FROM, madeFrom, pickedIn, type ReadBack, readFrom, readHere, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clientDir, type Factory, FactoryError, loadClient, normalizeDomain } from "./factory.ts";
-import { collectFieldMeanings, meaningsRead, newBusiness } from "./field-meanings.ts";
+import { collectFieldMeanings, isRecordType, meaningsRead, newBusiness, RECORD_TYPES } from "./field-meanings.ts";
 import { isMapped, loadFieldMap } from "./fields.ts";
-import { gateBStandardsProblem } from "./gates.ts";
+import { gateAEnded } from "./gates.ts";
 import { nowIso, readFile, sha256, writeJson } from "./fsutil.ts";
-import { barsIn, covers, type Doubt, exclusionsIn, isMarket, leaveOut, Masked, parsedBlocks, parseStated, rulesOut, type Bars, type Settled, type Stated, unreadWords } from "./icp-read.ts";
+import { bare, barsIn, blocksAlone, blocksOf, covers, denies, type Doubt, doubtfulSign, exclusionsIn, headingMode, isMarket, kept, labelOf, leaveOut, Masked, namesSomething, parseStated, rulesOut, saysNo as mayRuleOut, type Bars, type Settled, type Stated, unreadWords } from "./icp-read.ts";
 import { AgentReading, linesAlone, ReadLine, readTogether } from "./icp-reading.ts";
 import {
-  andList, countryKey, type Cut, type CutField, type CutFields, crmLabel, hasLimit, isNumeric, type Labels, limitWords, orList, overlaps, parseSize, type Rule, ruleCut, ruleSentence, type SizeRange, sizeWords, storedSize, targetWords, valueKey,
+  andList, countryKey, countryName, isCountry, isShared, type Cut, type CutField, type CutFields, crmLabel, hasLimit, isNumeric, type Labels, limitWords, orList, overlaps, parseSize, type Rule, ruleCut, ruleSentence, type SizeRange, sizeWords, storedSize, targetWords, valueKey, whichPlace,
 } from "./icp-rule.ts";
 import { canonical } from "./integrity.ts";
 import { withoutEmails } from "./contact-details.ts";
@@ -27,7 +27,7 @@ import type { ClientConfig, PlayState } from "./schemas.ts";
 import { stageDef } from "./pipeline.ts";
 import { refuseSecrets, secretKinds } from "./secrets.ts";
 import { findsMore, standingLine, standingOf, withRest } from "./icp-aim.ts";
-import { ClientFileError, howToApply, ICP_FILTER, ICP_HOW, loadStandards, parseClientJson, ProposedStandards, setStandard, shownRule, type Standard, standardMapping, standardsIn, withClientLock } from "./standards.ts";
+import { ClientFileError, howToApply, ICP_FILTER, ICP_HOW, loadStandards, NOT_KNOWN, parseClientJson, parseClientLine, ProposedStandards, retireProposal, setStandard, shownRule, type Standard, standardMapping, standardsIn, withClientLock } from "./standards.ts";
 import { section as markdownSection } from "./validate.ts";
 
 /**
@@ -45,7 +45,7 @@ export { ICP_LIMITS } from "./icp-evidence.ts";
 
 export const ICP_STANDARD = "icp.company.default";
 const READING_FILE = "icp.proposed.json";
-const APPROVED_FILE = "icp.json";
+export const APPROVED_FILE = "icp.json";
 const AGENT_FILE = "icp-reading.proposed.json";
 
 /** LinkedIn's size bands, which most CRMs and providers use. */
@@ -222,6 +222,22 @@ export function approvalEnded(f: Factory, clientId: string): string | null {
   return `The profile ${a.by} approved on ${day(a.at)} is no longer in force: ${s ? `${s.by} changed the ${ICP_STANDARD} standard's ${s.rule === a.sentence ? "filter or how it is applied" : "rule"} (v${s.version}, ${day(s.at)})` : `the ${ICP_STANDARD} standard is gone`}. Approve one again for plays to follow it.`;
 }
 
+/** The standard that says who the client sells to isn't known yet, while it is in force. */
+export const notKnown = (f: Factory, clientId: string): Standard | null => loadStandards(f, clientId).find((x) => x.key === ICP_STANDARD && x.rule.startsWith(NOT_KNOWN)) ?? null;
+const Kept = z.object({ key: z.string(), rule: z.string(), implementation: z.string().default(""), version: z.number() });
+/** A rule as a statement of the profile. A file written before rules held no email address may have one. */
+const from = (source: string, s: { rule: string; implementation: string }): StatedText => ({ source, text: withoutEmails(s.rule), how: withoutEmails(howToApply(s.implementation)) });
+/** What the client's own standard says of its profile, or said before somebody approved "not known yet": that is still what was stated. */
+function standardSaid(f: Factory, clientId: string): StatedText | null {
+  let s: z.infer<typeof Kept> | undefined = loadStandards(f, clientId).find((x) => x.key === ICP_STANDARD);
+  if (s?.rule.startsWith(NOT_KNOWN)) {
+    const file = "standards-history.jsonl";
+    const lines = readFile(join(clientDir(f, clientId), file)).split("\n");
+    s = lines.flatMap((x, i) => (x.trim() ? [parseClientLine(x, i, Kept, clientId, file)] : [])).filter((x) => x.key === ICP_STANDARD && !x.rule.startsWith(NOT_KNOWN)).at(-1);
+  }
+  return s ? from(`the ${ICP_STANDARD} standard (v${s.version})`, s) : null;
+}
+
 // Clay.
 
 type Read = (argsList: string[][]) => Promise<ClayCallResult[]>;
@@ -256,26 +272,34 @@ const countOf = (r: ClayCallResult): number | null => {
   return r.exitCode === 0 && typeof c === "number" ? c : null;
 };
 
-/** Every id a query matches, in as few calls as Clay advises (about ten). `total` is Clay's own count. */
+/**
+ * Every id a query matches, in the largest pages Clay gives, up to `maxIds`. `total` is Clay's own count. A page that
+ * can't be read makes the whole list unread: the ids before it are never taken for all of them.
+ */
 async function idsOf(read: Read, query: string): Promise<{ ids: number[]; total: number } | { problem: string }> {
   const [counted] = await read([["audiences", "records", "search-count", "--query", query.replace(/^select/, "count")]]);
   const total = countOf(counted!);
   if (total === null) return { problem: clayError(counted!).message };
-  const limit = String(Math.min(10_000, Math.max(100, Math.ceil(total / 10))));
   const ids = new Set<number>();
   let cursor: string | undefined;
   while (total && ids.size < ICP_LIMITS.maxIds) {
-    const [page] = await read([["audiences", "records", "search-ids", "--query", query, "--limit", limit, ...(cursor ? ["--cursor", cursor] : [])]]);
+    const [page] = await read([["audiences", "records", "search-ids", "--query", query, "--limit", String(ICP_LIMITS.pageIds), ...(cursor ? ["--cursor", cursor] : [])]]);
     const body = page!.json as { data?: unknown; cursor?: unknown } | undefined;
-    if (page!.exitCode !== 0 || !Array.isArray(body?.data)) return { problem: clayError(page!).message };
+    if (page!.exitCode !== 0) return { problem: clayError(page!).message };
+    if (!Array.isArray(body?.data)) return { problem: "a page of its list held no ids" };
     const before = ids.size;
     for (const id of body.data) if (typeof id === "number") ids.add(id);
-    // A page with nothing new would repeat for ever.
-    if (typeof body.cursor !== "string" || !body.cursor || ids.size === before) break;
+    if (typeof body.cursor !== "string" || !body.cursor) break;
+    // More is promised, and nothing new came: asking on would repeat for ever.
+    if (ids.size === before && ids.size >= total) break;
+    if (ids.size === before) return { problem: "a page of its list repeated the one before" };
     cursor = body.cursor;
   }
   return { ids: [...ids], total };
 }
+/** Clay's count and its list disagree, in words. Null when they agree, or when gw stopped reading at its own limit. */
+const miscounted = (got: { ids: number[]; total: number }, what: string): string | null =>
+  got.ids.length === got.total || got.ids.length >= ICP_LIMITS.maxIds ? null : `Clay counts ${num(got.total)} ${what} and lists ${num(got.ids.length)}, so these counts may be off by the difference`;
 
 /**
  * At most `max` of them, picked at random but the same ones each time, so a second reading compares with the first. The
@@ -397,9 +421,11 @@ const AgentFile = AgentReading.extend({
 });
 type AgentFile = z.infer<typeof AgentFile>;
 const agentReading = (f: Factory, clientId: string): AgentFile | null => load(f, clientId, AGENT_FILE, AgentFile);
-const icpIn = (path: string): string => (existsSync(path) ? markdownSection(readFile(path), "## ICP") : "");
+const ICP_HEADING = "## ICP";
+const icpIn = (path: string): string => (existsSync(path) ? markdownSection(readFile(path), ICP_HEADING) : "");
 const icpHash = (path: string): string => sha256([icpIn(path)]);
 export const IN_CONTEXT = "CLAUDE.md";
+const APPROVED_SOURCE = "the profile you approved";
 /** Keeps the agent's reading of a client's stated profile, for `gw client icp` to check and show. */
 export function keepAgentReading(f: Factory, clientId: string, stated: { source: string; text: string }, reading: z.infer<typeof AgentReading>): void {
   const dir = clientDir(f, clientId);
@@ -421,16 +447,15 @@ export function statedInContext(f: Factory, clientId: string): StatedText | null
 }
 /** Where the client's own files state its profile today, the most binding first. Null too when its own words are in Clay. */
 function statedHere(f: Factory, clientId: string, own = clientsOwn(f, clientId)): StatedText | null {
-  const from = (source: string, s: { rule: string; implementation: string }) => ({ source, text: withoutEmails(s.rule), how: withoutEmails(howToApply(s.implementation)) });
-  const standard = loadStandards(f, clientId).find((s) => s.key === ICP_STANDARD);
-  if (standard) return from(`the ${ICP_STANDARD} standard (v${standard.version})`, standard);
+  const standard = standardSaid(f, clientId);
+  if (standard) return standard;
   if (own === IN_CLAY) return null;
   const waiting = load(f, clientId, "standards.proposed.json", ProposedStandards)?.standards.find((s) => s.key === ICP_STANDARD);
   if (waiting && own !== IN_CONTEXT) return from(RESEARCH_SAID, waiting);
   return statedInContext(f, clientId);
 }
 /** The standard in force, as research hands it to its agent. */
-export const statedInStandard = (f: Factory, clientId: string): StatedText | null => (loadStandards(f, clientId).some((s) => s.key === ICP_STANDARD) ? statedHere(f, clientId) : null);
+export const statedInStandard = (f: Factory, clientId: string): StatedText | null => standardSaid(f, clientId);
 
 /** The client's own words in Clay, as the last reading has them. Null when the profile it read was stated anywhere else. */
 export function readInClay(f: Factory, clientId: string): string | null {
@@ -555,7 +580,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
     if (unsafe) lasting.push(`${count(unsafe, "value")} of ${field.name} ${unsafe === 1 ? "was" : "were"} left out as no plain name: too long, or with quotes, control characters or an address in it`);
     fields[p] = { id: field.id, name: field.name, dataType: field.dataType, ...(values ? { values: safe.map((v) => v.value) } : {}) };
     // Values come most common first, so a person reads the spelling the client uses most.
-    if (p !== "size") for (const v of safe) labels[p === "countries" ? countryKey(v.value) : valueKey(v.value)] ??= crmLabel(v.value)!;
+    if (p !== "size") for (const v of safe) labels[p === "countries" ? countryKey(v.value) : valueKey(v.value)] ??= p === "countries" ? countryName(crmLabel(v.value)!) : crmLabel(v.value)!;
   }
 
   // Which deals are new business: the sheet's answer, read first when nobody has.
@@ -594,7 +619,8 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   if (won && !wonIds.total) lasting.push(`No won ${split ? "new-business " : ""}deal ${date ? "in the last 12 months " : ""}is linked to a company in Clay`);
   const winners = new Set(wonIds.ids);
   const all = [...new Set([...wonIds.ids, ...lostIds.ids])];
-  if (wonIds.total > wonIds.ids.length || lostIds.total > lostIds.ids.length) lasting.push(`Clay lists more companies than gw reads at once: only the first ${num(ICP_LIMITS.maxIds)} won and lost ones are in these counts`);
+  for (const x of [miscounted(wonIds, "won companies"), miscounted(lostIds, "lost companies")]) if (x) lasting.push(x);
+  if ([wonIds, lostIds].some((x) => x.ids.length >= ICP_LIMITS.maxIds && x.total > x.ids.length)) lasting.push(`Clay lists more companies than gw reads at once: only the first ${num(ICP_LIMITS.maxIds)} won and lost ones are in these counts`);
   const sampled = sample(all, ICP_LIMITS.maxCompanies);
   const { records, unread } = await recordsOf(read, "companies", sampled);
 
@@ -636,9 +662,11 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   if (split && [otherWon, otherLost, untypedWon, untypedLost].includes(null)) problems.push("Clay refused to count some deals that aren't new business, so their number is unknown");
   let deals: Reading["counted"]["deals"] = null;
   let amounts: number[] = [];
-  const closedDeals = closed ? await idsOf(read, `select from opportunities where ${[`${closed.id} = true`, ...since].join(" and ")}`) : null;
+  const closedDeals = closed ? await idsOf(read, `select from opportunities where ${[`${closed.id} = true`, ...newOnly, ...since].join(" and ")}`) : null;
   if (closedDeals && "problem" in closedDeals) problems.push(`Clay couldn't list the closed deals (${closedDeals.problem}), so deals with no company are missing from these counts without a number`);
   else if (closedDeals?.total) {
+    const off = miscounted(closedDeals, "closed deals");
+    if (off) lasting.push(off);
     const checked = (await recordsOf(read, "deals", sample(closedDeals.ids, ICP_LIMITS.maxDeals))).records;
     amounts = amount && won ? checked.filter((r) => String(r.fields?.[won.id]) === "true").map((r) => Number(r.fields?.[amount.id])) : [];
     // Clay: "Older servers may omit relatedRecords; absence does not mean there are no relationships."
@@ -650,7 +678,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
 
   // What is stated.
   const last = approvedProfile(f, id);
-  let here = last ? { source: "the profile you approved", text: last.sentence, how: last.how } : statedHere(f, id);
+  let here = last ? { source: APPROVED_SOURCE, text: last.sentence, how: last.how } : statedHere(f, id);
   const inClay = here ? null : statedInClay((await read([CONTEXT_CALL]))[0]!);
   // The words the agent read are gone from Clay: what else is stated counts again.
   if (!here && inClay === null) here = statedHere(f, id, null);
@@ -665,9 +693,8 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   const parsed: Stated | null = !text ? null : last ? { rule: last.rule, unread: {}, doubt: [] } : (both ?? parseStated(text.text, known));
   const settled: Settled[] = last?.settled ?? both?.settled ?? [];
   // What was approved is compared with nothing: a person did that.
-  const lines = both?.lines ?? (text && !last ? linesAlone(parsedBlocks(text.text, known).blocks, known) : []);
+  const lines = both?.lines ?? (text && !last ? linesAlone(blocksAlone(text.text, known).blocks, known) : []);
   const agents = lines.filter((l) => l.by === "agent");
-  const nameless = both?.nameless ?? [];
   const doubted = parsed?.doubt ?? [];
   const stated: Rule = parsed ? { ...parsed.rule, also: [...parsed.rule.also] } : { size: null, countries: null, industries: null, also: [] };
   for (const c of last ? Object.entries(last.labels) : []) labels[c[0]] ??= c[1];
@@ -683,7 +710,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   const lost = PARTS.filter((p) => parsed?.unread[p]);
   // What is under "Never" is a no whatever it names, and what a person agreed to isn't asked again: neither is a question.
   const asks = (x: string) => !settled.some((s) => s.words === x) && !parsed?.rule.also.includes(x);
-  const unclear = [...new Set([...doubted.flatMap((d) => d.lines), ...nameless.map((n) => n.quote), ...bars.unsettled.filter(asks)])];
+  const unclear = [...new Set([...doubted.flatMap((d) => d.lines), ...bars.unsettled.filter(asks)])];
   const closedTo: Bars = { ...bars, unsettled: [...new Set([...bars.unsettled, ...unclear, ...agents.map((l) => l.line)])] };
 
   // Why these counts can't carry a recommendation, whatever they say.
@@ -724,6 +751,11 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
     else judged = judge(list, stated, bands, { priced: !unpriced, untyped: extra });
   }
 
+  const measured = (rule: Rule) => measures(list, rule);
+  const statedMeasures = measured(stated);
+  // Counts can't mend a profile that isn't the client's: first a person says whether it is.
+  const unsettled = lost.length > 0 || doubted.length > 0 || (!last && misses(statedMeasures.all, stated));
+
   // What to add, and the one change that comes of both.
   const nothing = !hasLimit(stated) && !Object.keys(parsed?.unread ?? {}).length && !doubted.length;
   const enough = wins >= ICP_LIMITS.minCompanies;
@@ -733,12 +765,10 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   // A part with nothing left in it is no profile: without something to put there, what was stated stays.
   const emptied = focused && PARTS.some((p) => p !== "size" && focused.rule[p]?.length === 0);
   const isClear = focused && !emptied && clear(list, focused.rule, stated, !unpriced);
-  const wider = isClear ? null : widen(stated);
-  const measured = (rule: Rule) => measures(list, rule);
-  const statedMeasures = measured(stated);
+  const wider = isClear || unsettled ? null : widen(stated);
   const useWider = wider && canonical(wider.rule) !== canonical(stated) && (!focused || emptied || !doubts.length);
-  const pick = lost.length || doubted.length ? null : isClear || (focused && !emptied && !useWider) ? { kind: "focus" as const, ...focused!, dropped: judged.dropped } : useWider ? { kind: "wider" as const, ...wider!, dropped: [] as Judged[] } : null;
-  if (judged.dropped.length && pick?.kind !== "focus") notes.push(`${names(judged.dropped)} ${judged.dropped.length === 1 ? "is" : "are"} won far less often (${judged.dropped.map((d) => `${num(d.won)} of ${num(sum(d))}`).join(", ")}), ${lost.length || doubted.length ? `and gw says nothing about dropping ${judged.dropped.length === 1 ? "it" : "them"} until the whole profile is settled` : `but too little would be left without ${judged.dropped.length === 1 ? "it" : "them"}, so ${judged.dropped.length === 1 ? "it stays" : "they stay"}`}.`);
+  const pick = unsettled ? null : isClear || (focused && !emptied && !useWider) ? { kind: "focus" as const, ...focused!, dropped: judged.dropped } : useWider ? { kind: "wider" as const, ...wider!, dropped: [] as Judged[] } : null;
+  if (judged.dropped.length && pick?.kind !== "focus") notes.push(`${names(judged.dropped)} ${judged.dropped.length === 1 ? "is" : "are"} won far less often (${judged.dropped.map((d) => `${num(d.won)} of ${num(sum(d))}`).join(", ")}), ${unsettled ? `and gw says nothing about dropping ${judged.dropped.length === 1 ? "it" : "them"} until the whole profile is settled` : `but too little would be left without ${judged.dropped.length === 1 ? "it" : "them"}, so ${judged.dropped.length === 1 ? "it stays" : "they stay"}`}.`);
 
   // Counts say what to change about a profile, once a person agrees that this is the profile.
   if (pick && agents.length) doubts.push(`it rests on ${agents.length === 1 ? "a line" : "lines"} only the onboarding agent could read`);
@@ -783,7 +813,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
 
   // Everything that looks poor or promising and isn't acted on, with the reason.
   const record = (x: Judged) => `${num(x.won)} of ${num(sum(x))} won`;
-  for (const k of judged.kept) {
+  for (const k of unsettled ? [] : judged.kept) {
     const by = k.by && { size: "sizes", countries: "countries", industries: "industries" }[k.by];
     const why: Partial<Record<NonNullable<Judged["why"]>, string>> = {
       shadowed: `but nearly all in the ${by ?? "same ones"} it loses in anyway, so the deals can't say the ${WHAT[k.part].title.toLowerCase()} is the reason`,
@@ -802,13 +832,13 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
     if (x.why === "few") notes.push(`${name(x)} isn't added: only ${count(sum(x), "company", "companies")} closed a deal there.`);
   }
   // Quoted and asked, never guessed.
-  for (const n of nameless) notes.push(`No company in Clay has ${n.about.length ? orList(n.about.map((p) => WHAT[p].named)) : "anything"} by the name in "${n.quote}", so gw recommends nothing. What does Clay call it?`);
   const unsaid = bars.unsettled.filter((x) => asks(x));
-  if (unsaid.length) notes.push(`gw couldn't tell what ${andList(unsaid.map((x) => `"${x}"`))} ${unsaid.length === 1 ? "rules" : "rule"} in or out, so it recommends nothing. Which sizes, countries or industries ${unsaid.length === 1 ? "does it" : "do they"} mean?`);
-  // Said as a fact, with the command that adds it: only a person knows whether those words rule it out.
-  for (const x of refused.filter((y) => y.why === "unsettled")) {
-    const values = widerBy(stated, x, labels);
-    if (values && !unclear.some((c) => typeof x.key === "string" && c.toLowerCase().includes(labels[x.key]?.toLowerCase() ?? x.key))) notes.push(`It also wins ${x.part === "size" ? "at" : "in"} ${name(x)} (${num(x.won)} of ${num(sum(x))}). If that isn't ruled out: gw client icp ${id} --set ${shellArg(`${x.part}=${values}`)}`);
+  if (unsaid.length && (!unsettled || unsaid.some(denies))) notes.push(`gw couldn't tell what ${andList(unsaid.map((x) => `"${x}"`))} ${unsaid.length === 1 ? "rules" : "rule"} in or out, so it recommends nothing. Which sizes, countries or industries ${unsaid.length === 1 ? "does it" : "do they"} mean?`);
+  // Said as a fact, in one line with the command that adds them all: only a person knows whether those words rule one out.
+  const elsewhere = refused.filter((x) => x.why === "unsettled" && widerBy(stated, [x], labels) && !unclear.some((c) => typeof x.key === "string" && c.toLowerCase().includes(labels[x.key]?.toLowerCase() ?? x.key)));
+  if (elsewhere.length) {
+    const sets = PARTS.flatMap((p) => ((own) => (own.length ? [`--set ${shellArg(`${p}=${widerBy(stated, own, labels)!}`)}`] : []))(elsewhere.filter((x) => x.part === p)));
+    notes.push(`It also wins ${andList(elsewhere.map((x) => `${x.part === "size" ? "at" : "in"} ${name(x)} (${num(x.won)} of ${num(sum(x))})`))}. ${elsewhere.length === 1 ? "If that isn't ruled out" : "Leave out what is ruled out, or not a target"}: gw client icp ${id} ${sets.join(" ")}`);
   }
   for (const p of PARTS) {
     const blank = stated[p] ? list.filter((c) => c.won && c[p] === null).length : 0;
@@ -902,6 +932,9 @@ function winRates(m: Measure): string {
   return `Won ${rateWords(m.inside)} inside${sum(m.outside) ? ` and ${rateWords(m.outside)} outside${few}` : ", and none closed outside"}.`;
 }
 
+/** Whether a stated profile holds few or none of the wins, counted on the ones gw can place. Too few of them say nothing. */
+const misses = (m: Measure, rule: Rule): boolean => hasLimit(rule) && m.inside.won + m.outside.won >= ICP_LIMITS.minCompanies && m.inside.won < ICP_LIMITS.fits * (m.inside.won + m.outside.won);
+
 const WHAT: Record<Part, { title: string; blank: string; named: string }> = {
   size: { title: "Size", blank: "employee count", named: "a size" },
   countries: { title: "Country", blank: "country", named: "a country" },
@@ -922,11 +955,11 @@ function leftOut(r: Reading): string[] {
     ...(c.duplicates ? [`${count(c.duplicates, "duplicate record")} of a company already counted`] : []),
     ...(c.unreadable ? [`${count(c.unreadable, "company", "companies")} Clay didn't return`] : []),
     ...(c.otherWins ? [`${count(c.otherWins, "company", "companies")} won only through renewals, expansions or deals of no known type`] : []),
-    ...(c.deals?.unlinked ? [`${count(c.deals.unlinked, "closed deal")} linked to no company${c.deals.checked < c.deals.closed ? `, in a random sample of ${num(c.deals.checked)} of ${num(c.deals.closed)}` : ` (of ${num(c.deals.closed)})`}`] : []),
+    ...(c.deals?.unlinked ? [`${count(c.deals.unlinked, `closed ${r.dealTypes.counts ? "new-business " : ""}deal`)} linked to no company${c.deals.checked < c.deals.closed ? `, in a random sample of ${num(c.deals.checked)} of ${num(c.deals.closed)}` : ` (of ${num(c.deals.closed)})`}`] : []),
   ];
 }
 
-type Choice = "focus" | "wider" | "stated";
+type Choice = "focus" | "wider" | "stated" | "unknown";
 /** A rule without its words or its order: two that hold the same companies are the same choice. */
 const ruleKey = (r: Rule) => canonical({ size: r.size, countries: r.countries && [...r.countries].sort(), industries: r.industries && [...r.industries].sort() });
 const judgedWords = (x: Pick<Judged, "part" | "key">, labels: Labels) => (x.part === "size" ? sizeWords(x.key as SizeRange) : (labels[x.key as string] ?? (x.key as string)));
@@ -947,7 +980,7 @@ export interface Option {
 /** The one decision a reading leaves, for a person to read in under a minute. Everything behind it is in the section's facts. */
 export interface IcpDecision {
   title: string;
-  /** Two lines. */
+  /** Two lines, and a third while renewals can't be told from new business. */
   evidence: string[];
   /** The recommended one first; at most two. Empty when there is nothing to choose between. */
   options: Option[];
@@ -956,7 +989,8 @@ export interface IcpDecision {
   /** Every settled line of the client's, whole, with what was made of it and by whom. `check` ones are also in `checks`. Empty once approved. */
   lines: ReadLine[];
   /** The one question about the client's own lines: which are targets, and which never? Null when they are settled. */
-  question: { lines: Doubt[]; asks: string; fill: string; command: string } | null;
+  /** `both`: the two ways to read limits of different kinds, when the lines name some. */
+  question: { lines: Doubt[]; asks: string; both: string | null; fill: string; command: string } | null;
   /** Said when limits are read together: "retail in Canada" beside "construction in the US" also targets retail in the US. */
   across: string | null;
   /** What plays never target, as far as gw can match it. */
@@ -977,6 +1011,14 @@ export interface IcpDecision {
   restated: boolean;
   /** The yes that saves the recommended rule, naming what was read. Null when there is nothing to approve. */
   accept: string | null;
+  /** What was stated is a question for a person, so a plain yes (`accept`) saves "not known yet", and no play targets by it. `by`: who said that already. */
+  notKnown: { by: string | null; answer: string } | null;
+  /** The one question then, with where the wins are to choose from, and how an answer is written. Null when the client's lines are asked about instead. */
+  which: { asks: string; part: Part; choices: string[]; example: string } | null;
+  /** What the client says of itself, whole: it limits nothing. */
+  background: string[];
+  /** What the deal types in Clay are, when they are ids and no names. */
+  typesAre: string | null;
 }
 
 interface View {
@@ -998,6 +1040,10 @@ interface View {
   settled: Settled[];
   /** Why an approved profile is no longer followed. */
   ended: string | null;
+  /** Set while what was stated is a question: what it rules out all the same, and the "not known yet" a person approved. */
+  unknown: { nevers: string[]; saved: Standard | null } | null;
+  /** The one question to ask then. Null when the client's lines have to be settled one by one. */
+  which: Which | null;
   /** Which deals are new business, as the sheet has it now. */
   types: DealTypes;
   /** They were counted by other deal types than the sheet has now, so nothing here can be approved until they are read again. */
@@ -1011,18 +1057,71 @@ function hasFallen(a: ApprovedProfile, r: Reading): boolean {
   return shareRange(now.inside.won, now.inside.won + now.outside.won).high < a.held.inside.won / Math.max(1, a.held.inside.won + a.held.outside.won);
 }
 
-/** A part of the rule with one more market in it, as --set takes it. Null when the part has no limit to widen. */
-function widerBy(stated: Rule, x: Pick<Judged, "part" | "key">, labels: Labels): string | null {
-  if (x.part !== "size") return stated[x.part] && [...stated[x.part]!, x.key as string].map((k) => labels[k] ?? k).join(", ");
+/** A part of the rule with more markets of that part in it, as --set takes it. Null when the part has no limit to widen. */
+function widerBy(stated: Rule, xs: ReadonlyArray<Pick<Judged, "part" | "key">>, labels: Labels): string | null {
+  const { part } = xs[0]!;
+  if (part !== "size") return stated[part] && [...stated[part]!, ...xs.map((x) => x.key as string)].map((k) => labels[k] ?? k).join(", ");
   if (!stated.size) return null;
-  const [a, b] = [stated.size, x.key as SizeRange];
-  const min = Math.min(a.min ?? 1, b.min ?? 1);
-  return a.max === null || b.max === null ? `${num(min)}+` : `${num(min)}-${num(Math.max(a.max, b.max))}`;
+  const all = [stated.size, ...xs.map((x) => x.key as SizeRange)];
+  const min = Math.min(...all.map((x) => x.min ?? 1));
+  return all.some((x) => x.max === null) ? `${num(min)}+` : `${num(min)}-${num(Math.max(...all.map((x) => x.max!)))}`;
 }
 
+/** The one question while the profile isn't known: which industries (or countries, or sizes) the client sells to. */
+interface Which {
+  part: Part;
+  asks: string;
+  /** Where the wins are, most first: what is said of each, and what naming it sets. gw picks none of them. */
+  choices: Array<{ says: string; value: string }>;
+}
+const CHOICES = 5;
+/** Lines that describe the client and limit nothing: they rule nothing out, and name no size or country. */
+const isDescription = (lines: readonly string[], r: Reading): boolean =>
+  lines.every((x) => !denies(x) && !doubtfulSign(x) && !barsIn([x], industriesOf(r)).sizes.length && new Masked(x, industriesOf(r)).items.every((i) => i.kind === "industries"));
+function whichOf(r: Reading): Which | null {
+  const doubt = r.stated!.doubt;
+  const missed = hasLimit(r.stated!.rule) && misses(r.measures.all, r.stated!.rule);
+  // What a client's lines may rule out, or a limit read beside them, is asked line by line.
+  if (isPartial(r) && (!doubt.length || (hasLimit(r.stated!.rule) && !missed) || !isDescription(doubt.flatMap((d) => [d.heading ?? "", ...d.lines]), r))) return null;
+  // What the client rules out is no choice, whatever was won there.
+  const no = barsIn([...r.stated!.rule.also, ...exclusionsIn(r.stated!.how)], industriesOf(r), r.stated!.settled);
+  const barred = (p: Part, label: string) => (p === "size" ? ((s) => Boolean(s && covers(no.sizes, s)))(parseSize(label)) : no[p].includes(p === "countries" ? countryKey(label) : valueKey(label)));
+  const top = (p: Part) => (r.fields[p] ? r.groups[p].filter((g) => g.won && g.label !== "all others" && !barred(p, g.label)).sort((a, b) => b.won - a.won).slice(0, CHOICES) : []);
+  const share = (p: Part) => r.measures[p].inside.won / Math.max(1, r.measures[p].inside.won + r.measures[p].outside.won);
+  const parts: Part[] = ["industries", "countries", "size"];
+  // The limit that leaves most wins out is the one to ask about.
+  const [part] = parts.filter((p) => top(p).length && (!missed || r.stated!.rule[p])).sort((a, b) => (missed ? share(a) - share(b) : 0));
+  if (!part) return null;
+  const known = knownWins(r, part);
+  const of = known === null ? `${num(r.counted.companies.won)} past wins` : `${num(known)} past wins with ${WHAT[part].named}`;
+  return { part, asks: `Which ${{ industries: "industries", countries: "countries", size: "company sizes" }[part]} does the client sell to?`, choices: top(part).map((g) => ({ ...g, label: part === "countries" ? countryName(g.label) : g.label })).map((g) => ({ says: `${g.label} (${num(g.won)} of ${of})`, value: g.label })) };
+}
+/** What was typed, with an answer to the question as the correction it stands for. */
+function answersOf(v: View, given: Record<string, string>): Record<string, string> {
+  const part = v.which?.part;
+  const typed = part && given[part]?.trim();
+  if (!part || typed === undefined) return given;
+  const { [part]: _, ...rest } = given;
+  const option = v.options.find((o) => typed === optionText(o));
+  if (option) return { ...rest, rule: option.choice };
+  const own = v.options.map(optionText);
+  const picked = pickedIn(typed, [...own, ...v.which!.choices.map((c) => c.says)]);
+  if (!picked) return given;
+  const alone = v.options.find((_, i) => picked.includes(own[i]!));
+  if (alone) throw new FactoryError(`Not saved: "${short(alone.label)}" is an answer by itself. Pick it alone, or pick only ${part === "size" ? "sizes" : part}.`);
+  return { ...rest, [part]: picked.map((x) => v.which!.choices.find((c) => c.says === x)!.value).join(", ") };
+}
+
+/** What a plain yes saves while the profile is a question. */
+const unknownOption = (nevers: string[]): Option => ({
+  choice: "unknown", label: "Not known yet", targets: "nothing by a customer profile, until somebody says who the client sells to", cost: "Every play asks whom to target instead.",
+  rule: { size: null, countries: null, industries: null, also: nevers }, recommended: true, suggested: false,
+});
 /** What to choose between: the one change, and what is stated when a play can run it. */
-function optionsOf(r: Reading): Option[] {
+function optionsOf(r: Reading, unknown: View["unknown"]): Option[] {
   const { change, stated } = r;
+  // With lines nobody has settled there is one question, and no list to choose from.
+  if (unknown) return isPartial(r) ? (whichOf(r) ? [unknownOption(unknown.nevers)] : []) : [unknownOption(unknown.nevers), ...(runs(r.cut) ? [{ choice: "stated" as const, label: "Target what was stated", targets: `${targetWords(stated!.rule, r.labels)} (${count(r.cut.count, "company", "companies")} in Clay)`, cost: heldWords(r.measures.all), rule: stated!.rule, recommended: false, suggested: false }] : [])];
   if (!change) return [];
   const targets = (rule: Rule, cut: CheckedCut) => `${targetWords(rule, r.labels)} (${count(cut.count, "company", "companies")} in Clay)`;
   const holds = (m: Measure) => {
@@ -1065,6 +1164,8 @@ const answerCommand = (clientId: string, r: Reading): string => fillIn(clientId,
 
 const runs = (cut: CheckedCut | { problem: string }): cut is CheckedCut => !("problem" in cut);
 
+/** What a line in doubt rules out: all of it under a label that says no, because nobody can tell where that ends. */
+const outAll = (w: string): string[] => (mayRuleOut(labelOf(w) ?? "") ? [w] : exclusionsIn(w));
 function viewOf(f: Factory, clientId: string): View | null {
   const read = lastReading(f, clientId);
   if (!read) return null;
@@ -1074,14 +1175,18 @@ function viewOf(f: Factory, clientId: string): View | null {
   const approved = approvedProfile(f, clientId);
   const { change, stated } = reading;
   const settled = approved && (approved.readAt === reading.readAt || !change || approved.declined.some((d) => ruleKey(d) === ruleKey(change.rule)) || (change.kind === "wider" && !hasFallen(approved, reading)));
-  const options = settled ? [] : optionsOf(reading);
-  const rule = settled ? approved.rule : options.length ? (options.find((o) => o.recommended)?.rule ?? null) : stated && runs(reading.cut) && !isPartial(reading) ? stated.rule : null;
+  const known = industriesOf(reading);
+  const said = [...(approved?.settled ?? []), ...(stated?.settled ?? [])];
+  const open = !approved && stated && (isPartial(reading) || misses(reading.measures.all, stated.rule));
+  const unknown: View["unknown"] = open ? { saved: notKnown(f, clientId), nevers: [...new Set([...stated.rule.also.filter((w) => saysNo(w, said) || barsIn([w], known, said).unsettled.length), ...stated.doubt.flatMap((d) => d.words).flatMap(outAll)])] } : null;
+  const options = settled ? [] : optionsOf(reading, unknown);
+  const rule = settled ? approved.rule : unknown ? null : options.length ? (options.find((o) => o.recommended)?.rule ?? null) : stated && runs(reading.cut) && !isPartial(reading) ? stated.rule : null;
   const here = statedHere(f, clientId);
   // Clay's business context is asked again only by a yes: showing a reading makes no call.
   const restated = !approved && here && (here.text !== stated?.text || here.how !== stated.how) ? here : null;
   const agent = approved ? null : agentReading(f, clientId);
   const reread = agent !== null && agent.at > reading.readAt && stated?.agentAt !== agent.at && (agent.text === stated?.text || (!here && clientsOwn(f, clientId) === IN_CLAY));
-  return { reading, approved, rule, options, open: !settled, how: approved?.how ?? stated?.how ?? "", restated, reread, ended: approvalEnded(f, clientId), types, stale, settled: [...(approved?.settled ?? []), ...(stated?.settled ?? [])] };
+  return { reading, approved, rule, options, open: !settled, how: approved?.how ?? stated?.how ?? "", restated, reread, ended: approvalEnded(f, clientId), types, stale, settled: said, unknown, which: unknown && whichOf(reading) };
 }
 
 /** Characters of a hash a person can compare and paste. At 12, two readings of one client never share one by chance. */
@@ -1095,7 +1200,7 @@ function viewHash(f: Factory, clientId: string, v: View): string {
   const { reading: r, approved } = v;
   return hashOf({
     shown: undated([shownOf(f, loadClient(f, clientId), v), factsOf(f, clientId, v).map(({ asOf: _, ...x }) => x), r.problems]),
-    rule: v.rule, how: v.how, sentences: v.options.map((o) => ruleSentence(o.rule, r.labels)), groups: r.groups,
+    rule: v.rule, unknown: v.unknown && [v.unknown.nevers, Boolean(v.unknown.saved)], how: v.how, sentences: v.options.map((o) => ruleSentence(o.rule, r.labels)), groups: r.groups,
     filters: [r.change?.cut, r.cut, approved?.cut].map((c) => c && [filterOf(c), "count" in c ? c.count : null]),
     stated: approved ? approved.sentence : [v.restated?.text ?? r.stated?.text ?? null, v.restated?.how ?? null],
   });
@@ -1106,8 +1211,8 @@ function linesOf(f: Factory, clientId: string, v: View): string[] {
   const d = shownOf(f, loadClient(f, clientId), v);
   const { labels } = v.reading;
   return [
-    ...(v.options.length ? v.options.map((o) => `${o.recommended ? "Recommended" : "Or"}: ${ruleSentence(o.rule, labels)} ${o.cost}`) : [v.rule ? ruleSentence(v.rule, labels) : "Nothing to approve."]),
-    ...d.evidence, ...(v.how ? [`How to apply it: ${v.how}`] : []), ...d.checks,
+    ...(v.which ? [whyOpen(v)] : v.unknown ? [`Not known yet: ${v.options.length ? "few or none of the past wins fit what was stated" : "some of what was stated isn't settled"}.`] : v.options.length ? v.options.map((o) => `${o.recommended ? "Recommended" : "Or"}: ${ruleSentence(o.rule, labels)} ${o.cost}`) : [v.rule ? ruleSentence(v.rule, labels) : "Nothing to approve."]),
+    ...d.evidence, ...(d.how ? [`How to apply it: ${d.how}`] : []), ...d.checks,
   ];
 }
 
@@ -1122,12 +1227,19 @@ function remember(f: Factory, clientId: string): void {
   if (v.reading.seen[0]?.hash !== hash) writeJson(join(clientDir(f, clientId), READING_FILE), { ...v.reading, seen: seenWith(v.reading.seen, { hash, says: linesOf(f, clientId, v) }) });
 }
 
-/** Two lines a person can decide on. */
+/** What a person decides on: two lines, and whether the wins in them are all new business. */
 function evidenceOf(v: View): string[] {
+  const { reading: r } = v;
+  const mixed = v.open && !v.stale && !r.dealTypes.counts && r.counted.companies.won > 0;
+  return [...countedIn(v), ...(mixed ? ["Renewals and expansions are in these wins too, because nothing says yet which deals are new business."] : [])];
+}
+function countedIn(v: View): string[] {
   const { reading: r, approved } = v;
   const { change } = r;
   const window = r.windowDays ? "in the last 12 months" : "over all time";
   const names = (xs: ReadonlyArray<Pick<Judged, "part" | "key">>) => andList(xs.map((x) => judgedWords(x, r.labels)));
+  const counted = `Counted: ${num(r.counted.companies.won)} won and ${num(r.counted.companies.lost)} lost companies ${window}.${v.unknown ? ` ${winsIn(r)}` : ""}`.trim();
+  if (v.which) return [`Stated in ${r.stated!.source}${hasLimit(r.stated!.rule) ? `.${r.measures.all.unknown.won ? ` ${heldWords(r.measures.all)}` : ""}` : ", as a description."}`, counted];
   if (v.options.length && change?.kind === "focus") {
     return [
       `${names(change.dropped)}: won ${rateWords(change.group)} ${window}. Your other companies: won ${rateWords(change.rest)}.`,
@@ -1149,16 +1261,29 @@ function evidenceOf(v: View): string[] {
     return [`Approved by ${approved!.by} on ${day(approved!.at)}. ${count(cut.count, "company", "companies")} in Clay ${cut.count === 1 ? "matches" : "match"} it (counted ${day(cut.countedAt)}).`, held ? `${heldWords(held)} ${winRates(held)}`.trim() : "It was corrected by hand, so its share of the wins is counted at the next reading."];
   }
   if (!v.rule) {
-    if (r.stated?.doubt.length) return [`Stated in ${r.stated.source}, in words gw can't be sure of, so it targets none of them yet. Answer the question below and it shows what that would save.`, `Counted: ${num(r.counted.companies.won)} won and ${num(r.counted.companies.lost)} lost companies ${window}.`];
-    if (isPartial(r) || (r.unclear.length && !hasLimit(r.stated!.rule))) return [`Stated in ${r.stated!.source}, but gw can't read all of it, so there is nothing to approve yet. Say what the words under "Check first" mean, and it shows what that would save.`, `Counted: ${num(r.counted.companies.won)} won and ${num(r.counted.companies.lost)} lost companies ${window}.`];
+    if (r.stated?.doubt.length) return [`Stated in ${r.stated.source}, in words gw can't be sure of, so it targets none of them yet. Answer the question below and it shows what that would save.`, counted];
+    if (isPartial(r) || (r.unclear.length && !hasLimit(r.stated!.rule))) return [`Stated in ${r.stated!.source}, but gw can't read all of it, so there is nothing to approve yet. Say what the words under "Check first" mean, and it shows what that would save.`, counted];
     const problem = r.stated && !runs(r.cut) ? `Stated in ${r.stated.source}, but no play can run it yet: ${r.cut.problem}.` : `Nothing is stated, and the ${count(r.counted.companies.won, "won company", "won companies")} here ${r.counted.companies.won >= ICP_LIMITS.minCompanies ? "share no size, country or industry" : "are too few to propose one from"}.`;
-    return [problem, `Counted: ${num(r.counted.companies.won)} won and ${num(r.counted.companies.lost)} lost companies ${window}.`];
+    return [problem, counted];
   }
   return [`Stated in ${r.stated!.source}. ${heldWords(r.measures.all)}`, `${winRates(r.measures.all)} ${runs(r.cut) ? `${count(r.cut.count, "company", "companies")} in Clay ${r.cut.count === 1 ? "matches" : "match"} it.` : ""}`.trim()];
 }
 
+/** What is wrong with what was stated, in plain words, and what that means for plays until a person answers. */
+function whyOpen(v: View): string {
+  const { stated, measures: { all }, labels } = v.reading;
+  const until = "so no play targets by it until a person says who the client sells to";
+  if (!hasLimit(stated!.rule)) return `What was stated describes the client and limits nothing, ${until}.`;
+  const won = all.inside.won;
+  // A win with a blank size or country fits nothing and misses nothing.
+  const of = `${num(won + all.outside.won)} past wins${all.unknown.won ? " gw can place" : ""}`;
+  return `${won ? `Only ${num(won)} of its ${of} ${won === 1 ? "fits" : "fit"}` : `None of its ${of} fits`} what was stated (${limitWords(stated!.rule, labels)}), ${until}.`;
+}
+
 function titleOf(client: ClientConfig, v: View): string {
   const { change, labels } = v.reading;
+  if (v.unknown?.saved) return `${client.name}: who it sells to is not known yet, so no play targets by a customer profile.`;
+  if (v.which) return `${client.name}: ${whyOpen(v).replace(/^\w/, (x) => x.toLowerCase())}`;
   if (!v.open) return `${client.name}'s customer profile is approved. Every play follows it.`;
   if (v.options.length && change) {
     const names = andList((change.kind === "focus" ? change.dropped : change.added).map((x) => judgedWords(x, labels)));
@@ -1174,9 +1299,14 @@ export function icpDecision(f: Factory, clientId: string): IcpDecision | null {
   const v = viewOf(f, clientId);
   if (!v) return null;
   const hash = viewHash(f, clientId, v);
-  return { ...shownOf(f, loadClient(f, clientId), v), hash, accept: v.open && v.rule && !v.restated && !v.reread && !v.stale ? acceptCommand(clientId, hash) : null };
+  return { ...shownOf(f, loadClient(f, clientId), v), hash, accept: v.open && (v.rule || (v.unknown && !v.unknown.saved)) && !v.restated && !v.reread && !v.stale ? acceptCommand(clientId, hash) : null };
 }
 
+/** Lines that name limits of different kinds don't say by themselves how those go together, so the question shows both ways. */
+function bothReadings(lines: readonly string[], industries: readonly string[]): string | null {
+  const kinds = new Set(lines.flatMap((l) => new Masked(l, industries).items.filter(isMarket).map((i) => (i.kind === "region" ? "countries" : i.kind))));
+  return kinds.size < 2 ? null : "They may mean only companies that match all of these, or companies that match any one of these. gw can target the first: give its limits. It can't make one filter of the second: approve without an answer, and each play asks whom to target.";
+}
 /** Whether kept words rule something out, by themselves or as a person agreed. */
 const saysNo = (w: string, settled: readonly Settled[]): boolean => rulesOut(w) || settled.some((s) => s.words === w && (s.vague || s.countries.length + s.industries.length + s.sizes.length > 0));
 /** A rule is one filter, so its industries aren't tied to the countries they were named with. */
@@ -1216,36 +1346,46 @@ function shownOf(f: Factory, client: ClientConfig, v: View): Omit<IcpDecision, "
   const types = v.types?.values.length ? [] : (v.types?.seen ?? []).flatMap((x) => crmLabel(x.value) ?? []);
   const restated = v.reread && !v.restated ? `The onboarding agent read the client's words again since this reading. Read again before you approve: gw client icp ${client.id} --refresh.` : v.restated ? `The stated profile changed since this reading: ${v.restated.source} now says something else. Read again before you approve: gw client icp ${client.id} --refresh.` : null;
   const cant = v.options.length && r.stated && hasLimit(r.stated.rule) && !runs(r.cut) ? `What was stated can't be kept as it is: ${r.cut.problem}.` : null;
-  const words = (v.rule ?? r.stated?.rule)?.also ?? [];
+  const all = (v.rule ?? r.stated?.rule)?.also ?? [];
+  // What the client says of itself is told once, as background.
+  const background = v.which ? [...new Set([...r.stated!.doubt.flatMap((d) => d.lines), ...all.filter((w) => !denies(w) && !saysNo(w, v.settled))])] : [];
+  const words = v.which ? all.filter((w) => !background.includes(w)) : all;
   const rules = v.options.length ? v.options.map((o) => o.rule) : v.rule ? [v.rule] : [];
   return {
     title: titleOf(client, v),
     evidence: evidenceOf(v),
     options: v.options,
-    targets: v.options.length ? null : targetWords(v.rule ?? r.stated?.rule ?? { size: null, countries: null, industries: null, also: [] }, { ...v.approved?.labels, ...r.labels }),
-    lines: v.open ? (r.stated?.lines ?? []) : [],
-    question: v.open && r.stated?.doubt.length ? { lines: r.stated.doubt, asks: "Which of these are targets, and which never?", fill: '"any" where there is no limit, "none" where nothing is ruled out', command: answerCommand(client.id, r) } : null,
+    targets: v.options.length || v.unknown?.saved ? null : targetWords(v.rule ?? r.stated?.rule ?? { size: null, countries: null, industries: null, also: [] }, { ...v.approved?.labels, ...r.labels }),
+    // Beside the question, only what stands behind the option to keep it.
+    lines: v.open ? (r.stated?.lines ?? []).filter((l) => !v.which || (v.options.length > 1 && !background.includes(kept(bare(l.line))) && !background.includes(l.line))) : [],
+    question: v.open && r.stated?.doubt.length && !v.which ? { lines: r.stated.doubt, asks: ["Which of these are targets, and which never?", ...statesIn(r.stated.doubt.flatMap((d) => d.lines))].join(" "), both: bothReadings(r.stated.doubt.flatMap((d) => d.lines), industriesOf(r)), fill: '"any" where there is no limit, "none" where nothing is ruled out', command: answerCommand(client.id, r) } : null,
     across: acrossIn(rules.length ? rules : r.stated ? [r.stated.rule] : []),
-    never: v.open && r.stated?.doubt.length ? `${words.some((w) => saysNo(w, v.settled)) ? `${neverWords(words, v.how, r, v.settled)}; ` : ""}not settled for the lines below` : neverWords(words, v.how, r, v.settled, v.open),
+    never: v.open && r.stated?.doubt.length && !v.which ? `${words.some((w) => saysNo(w, v.settled)) ? `${neverWords(words, v.how, r, v.settled)}; ` : ""}not settled for the lines below` : neverWords(words, v.how, r, v.settled, v.open),
     words,
     unchecked: uncheckedIn(words, rules, industriesOf(r), v.settled),
-    how: v.how,
-    checks: [...(restated ? [restated] : v.stale ? [`Which deals are new business changed since this reading. Read again before you approve: gw client icp ${client.id} --refresh.`] : []), ...(ended ? [ended] : []), ...(cant ? [cant] : []), ...(v.open ? r.notes : []), ...(v.open ? toCheck(r) : [])],
-    state: !v.open ? "confirmed" : v.rule ? "proposed" : "gap",
+    how: howShown(v),
+    checks: [...(restated ? [restated] : v.stale ? [`Which deals are new business changed since this reading. Read again before you approve: gw client icp ${client.id} --refresh.`] : []), ...(ended ? [ended] : []), ...(cant ? [cant] : []), ...(v.open ? r.notes.filter((x) => !v.which || x !== `Nothing is recommended: ${r.doubt}.`) : []), ...(v.open && !v.which ? toCheck(r) : []), ...(v.which && v.options.length > 1 ? toCheck(r).map(ifKept) : [])],
+    state: !v.open || v.unknown?.saved ? "confirmed" : v.rule || v.unknown ? "proposed" : "gap",
     nameTypes: v.open && !v.restated && !v.reread && types.length ? types : null,
     restated: v.restated !== null || v.reread || v.stale,
+    notKnown: v.unknown && { by: v.unknown.saved ? `${v.unknown.saved.by} on ${day(v.unknown.saved.at)}` : null, answer: fillIn(client.id, v.which ? [v.which.part] : PARTS) },
+    which: v.which && { asks: v.which.asks, part: v.which.part, choices: v.which.choices.map((c) => c.says), example: v.which.choices.slice(0, v.which.part === "size" ? 1 : 2).map((c) => c.value).join(", ") },
+    background,
+    typesAre: types.some(isRecordType) ? RECORD_TYPES : null,
   };
 }
 
+/** What to check about the option that keeps what was stated: nothing is a target before it is picked. */
+const ifKept = (x: string) => x.replace(/ (?:is|are) (a target|targets) only because/, " would be $1 only because");
 /** The command that picks an option instead of the recommended one. */
 export const chooseCommand = (clientId: string, hash: string, o: Option): string => acceptCommand(clientId, hash, o.recommended ? undefined : o.choice);
-const optionText = (o: Option) => `${o.label}. Plays target: ${o.targets}. ${o.cost}`;
+export const optionText = (o: Option) => `${o.label}. Plays target: ${o.targets}. ${o.cost}`;
 
 function section(f: Factory, clientId: string): SheetSection | null {
   const v = viewOf(f, clientId);
   // The profile's own line has every limit in it: what is known about each is the breakdown behind it.
   const behind = new Set<string>([...PARTS, "deal_type"]);
-  const facts = v ? factsOf(f, clientId, v).map((x) => (v.rule && behind.has(x.key) && x.state !== "gap" ? { ...x, detail: true } : x)) : [];
+  const facts = v ? factsOf(f, clientId, v).map((x) => ((v.rule || v.which) && behind.has(x.key) && x.state !== "gap" && !x.ask ? { ...x, detail: true } : x)) : [];
   return v && madeFrom({ id: "icp", title: "Ideal customer profile", facts, hash: viewHash(f, clientId, v) }, v);
 }
 
@@ -1259,20 +1399,29 @@ function factsOf(f: Factory, clientId: string, v: View): SheetFact[] {
   const window = r.windowDays ? "in the last 12 months" : "over all time";
 
   const recommended = v.options.find((o) => o.recommended);
-  const ask = recommended ? { question: d.title, options: v.options.map(optionText), recommended: optionText(recommended), words: hashOf(v.options.map((o) => [ruleSentence(o.rule, labels), filterOf(o.choice === "stated" ? r.cut : r.change?.cut)])) } : undefined;
-  const reach = `${v.options.length ? "" : `${rule ? "Plays target" : "Read so far"}: ${d.targets}. `}Never: ${d.never}.${d.across ? ` ${d.across}` : ""}`;
-  fact("rule", rule ? ruleSentence(rule, labels) : v.options.length ? d.title : "There is no profile to approve yet.", [...d.evidence, reach].join(" "), state, ask);
-  if (d.question) fact("question", `${d.question.asks} ${d.question.lines.map((x) => `${x.heading ? `Under "${x.heading}": ` : ""}${x.lines.join(" / ")}`).join(" / ")}`, `gw can't be sure of these lines, so none of them is a target yet. Give ${andList([...unreadIn(r), "never"])}: ${d.question.fill}.`, "gap");
+  const ask: SheetFact["ask"] = recommended && !v.which ? { question: d.title, options: v.options.map(optionText), recommended: optionText(recommended), words: hashOf(v.options.map((o) => [ruleSentence(o.rule, labels), filterOf(o.choice === "stated" ? r.cut : r.change?.cut)])) } : undefined;
+  const reach = `${v.options.length || v.unknown?.saved ? "" : `${rule ? "Plays target" : "Read so far"}: ${d.targets}. `}Never: ${d.never}.${d.across ? ` ${d.across}` : ""}`;
+  fact("rule", v.which && !v.unknown!.saved ? whyOpen(v) : v.unknown && (v.unknown.saved || !v.options.length) ? "Who it sells to: not known yet. No play targets by a customer profile." : rule ? ruleSentence(rule, labels) : v.options.length ? d.title : "There is no profile to approve yet.", [...d.evidence, reach].join(" "), state, ask);
+  if (d.background.length) facts.push({ key: "background", says: `Background, in the client's own words: ${d.background.map((x) => `"${x}"`).join(" ")}`, evidence: "It limits nothing, so no play filters by it.", state, asOf: r.readAt, settled: true });
+  if (d.question) fact("question", `${d.question.asks} ${d.question.lines.map((x) => `${x.heading ? `Under "${x.heading}": ` : ""}${x.lines.join(" / ")}`).join(" / ")}`, `gw can't be sure of these lines, so none of them is a target yet. ${d.question.both ? `${d.question.both} ` : ""}Give ${andList([...unreadIn(r), "never"])}: ${d.question.fill}.`, "gap");
   // The client's page takes a correction for a line it has, so what is ruled out has one while a person may still have to say it.
-  if (d.question || d.lines.some((x) => x.by === "agent")) fact("never", `Never: ${d.never}.`, d.question ? "" : "As the onboarding agent read it.", d.question ? "gap" : state);
+  if (d.question || (!v.which && d.lines.some((x) => x.by === "agent"))) fact("never", `Never: ${d.never}.`, d.question ? "" : "As the onboarding agent read it.", d.question ? "gap" : state);
   // One to check is among the checks below, whole.
   d.lines.filter((x) => x.by === "agent" && !x.check).forEach((x, i) => fact(`line_${i + 1}`, `${x.heading ? `Under "${x.heading}": ` : ""}${x.line} → ${x.says.join("; ")}`, "Read by the onboarding agent: gw can't confirm it from the words alone.", state));
+  // The question comes first: what the option to keep it rests on is behind --all.
+  if (v.which) facts.forEach((x, i) => { if (x.key.startsWith("line_")) facts[i] = { ...x, detail: true }; });
+  const behind = new Set(v.which ? toCheck(r).map(ifKept) : []);
   // The sheet is corrected at a prompt too, where no command can be run: it goes beside the line, never in what it says.
   d.checks.forEach((x, i) => {
     const [says, again] = x.split(" Read again before you approve: ");
-    fact(`check_${i + 1}`, again ? `${says} The counts here are from before that.` : says!, again ? `To count again: ${again.replace(/\.$/, "")}` : "", "gap");
+    facts.push({
+      key: `check_${i + 1}`, says: again ? `${says} The counts here are from before that.` : says!, evidence: again ? `To count again: ${again.replace(/\.$/, "")}` : "", asOf: r.readAt,
+      ...(behind.has(x) ? { state, detail: true } : { state: "gap" }),
+    });
   });
 
+  /** While nobody has said who the client sells to, what was stated is a claim, and no limit. */
+  const unknownPart = (p: Part) => `${WHAT[p].title}: not known yet${r.stated?.rule[p] ? ` (stated: ${partWords(r.stated.rule, p, labels)})` : ""}.`;
   for (const p of PARTS) {
     const { title, blank } = WHAT[p];
     const shown = rule ?? r.stated?.rule ?? null;
@@ -1280,9 +1429,25 @@ function factsOf(f: Factory, clientId: string, v: View): SheetFact[] {
       fact(p, `${title} can't be checked: Clay's companies have no readable ${blank} field.`, r.problems.find((x) => x.includes(` ${blank} `)) ?? "", "gap");
       continue;
     }
+    if (v.which?.part === p) {
+      const options = [...v.options.filter((o) => o.choice === "unknown").map(optionText), ...v.which.choices.map((c) => c.says), ...v.options.filter((o) => o.choice === "stated").map(optionText)];
+      const plain = v.unknown!.saved ? undefined : { question: v.which.asks, options, recommended: options[0]!, form: d.which!.example, words: hashOf([r.stated?.rule, filterOf(r.cut)]), counted: true as const, ...(p === "size" ? {} : { several: true as const }) };
+      fact(p, `${title}: not known yet.`, `${topWords(r, p)}${plain ? "" : ` To answer, correct this line, for example to "${d.which!.example}".`}`.trim(), state, plain);
+      continue;
+    }
+    if (v.which) {
+      // Nothing to say about it until that is answered; a correction still names it.
+      facts.push({ key: p, says: unknownPart(p), evidence: topWords(r, p), state, asOf: r.readAt, detail: true });
+      continue;
+    }
     const unread = r.stated?.unread[p];
-    if (unread && !shown?.[p]) {
+    // Once a person said what plays target, the client's own words no longer stand open.
+    if (unread && !rule) {
       fact(p, `${title}: the stated profile can't be read as a limit, because ${unread}.`, topWords(r, p), "gap");
+      continue;
+    }
+    if (v.unknown) {
+      fact(p, unknownPart(p), topWords(r, p), "gap");
       continue;
     }
     const was = r.stated?.rule[p];
@@ -1296,7 +1461,7 @@ function factsOf(f: Factory, clientId: string, v: View): SheetFact[] {
   const both = (x: z.infer<typeof CountSchema>) => `${x.won === null ? "unknown" : num(x.won)} won, ${x.lost === null ? "unknown" : num(x.lost)} lost`;
   const { counts } = r.dealTypes;
   if (counts && !v.stale) fact("deal_type", "New business is counted apart from renewals and expansions.", `Companies with a deal of each kind: new business ${both(counts.newBusiness)}; renewals and expansions ${both(counts.other)}; no known type ${both(counts.unknown)}. A company can be in more than one. Which types are new business is the line fields.new_business.`, state);
-  else fact("deal_type", v.stale ? "These counts are by other deal types than the sheet now calls new business." : "New business can't be told apart from renewals and expansions, so both are in these counts.", d.nameTypes ? `The deal types in Clay don't say which is which: ${orList(d.nameTypes.slice(0, 6).map((x) => `"${x}"`))}${d.nameTypes.length > 6 ? ` and ${num(d.nameTypes.length - 6)} more` : ""}. To say so, correct the line fields.new_business.` : v.stale ? "They have to be read again." : "Clay's deals have no type field with values.", "gap");
+  else fact("deal_type", v.stale ? "These counts are by other deal types than the sheet now calls new business." : "New business can't be told apart from renewals and expansions, so both are in these counts.", d.nameTypes ? `The deal types in Clay don't say which is which: ${orList(d.nameTypes.slice(0, 6).map((x) => `"${x}"`))}${d.nameTypes.length > 6 ? ` and ${num(d.nameTypes.length - 6)} more` : ""}. To say so, correct the line fields.new_business${d.typesAre ? ", which says what these ids are" : ""}.` : v.stale ? "They have to be read again." : "Clay's deals have no type field with values.", "gap");
   // A missing size, country or industry field has its own line above.
   const limits = r.lasting.filter((x) => !PARTS.some((p) => !r.fields[p] && x.includes(` ${WHAT[p].blank} `)));
   if (limits.length) fact("limits", `About these counts: ${limits.join("; ")}.`, "", "gap");
@@ -1305,10 +1470,19 @@ function factsOf(f: Factory, clientId: string, v: View): SheetFact[] {
   return facts;
 }
 
-/** The groups most wins came from: "Most won: 51–200 (40), 201–500 (21)". */
+/** Where the wins really are, part by part: what a person answers the question with. */
+const winsIn = (r: Reading): string => ((parts) => (parts.length ? `The wins, most first: ${parts.join("; ")}.` : ""))((["industries", "countries", "size"] as const).flatMap((p) => ((top) => (top ? [top.replace("Most won: ", `${{ size: "employees", countries: "countries", industries: "industries" }[p]} `).replace(/\.$/, "")] : []))(topWords(r, p))));
+/** How many wins hold a usable value of this part, when so many don't that the groups alone would mislead. Null otherwise. */
+function knownWins(r: Reading, p: Part): number | null {
+  const known = r.groups[p].reduce((n, g) => n + g.won, 0);
+  const { won } = r.counted.companies;
+  return won - known > ICP_LIMITS.maxBlank * won ? known : null;
+}
+/** The groups most wins came from: "Most won: 51–200 (40), 201–500 (21), known for 70 of 100 wins". */
 function topWords(r: Reading, p: Part): string {
   const top = [...r.groups[p]].filter((g) => g.won && g.label !== "all others").sort((a, b) => b.won - a.won).slice(0, 3);
-  return top.length ? `Most won: ${top.map((g) => `${g.label} (${num(g.won)})`).join(", ")}.` : "";
+  const known = knownWins(r, p);
+  return top.length ? `Most won: ${top.map((g) => `${g.label} (${num(g.won)})`).join(", ")}${known === null ? "" : `, known for ${num(known)} of ${num(r.counted.companies.won)} wins`}.` : "";
 }
 
 export interface EvidenceTable {
@@ -1341,6 +1515,13 @@ function correctedValues(reading: Reading, p: "countries" | "industries", text: 
   // "Hospital and Health Care" is one industry: the longest name Clay knows at each place is the one meant.
   const [key, pieces] = [p === "countries" ? countryKey : valueKey, text.split(/(,|\bor\b|\band\b)/i)];
   const keys: string[] = [];
+  if (p === "countries") {
+    const shared = pieces.map((x) => x.trim()).find(isShared);
+    const state = pieces.map((x) => x.trim()).find((x) => !isCountry(x) && !known.has(key(x)) && new Masked(x, []).items.some((i) => i.state && i.raw === x));
+    const keeps = "for that, name the country plays may search, and the state stays in the client's words.";
+    if (shared) throw new FactoryError(`Not saved: ${whichPlace(countryKey(shared))} For the country, say "${countryName(countryKey(shared))}". gw doesn't filter on a US state: ${keeps}`);
+    if (state) throw new FactoryError(`Not saved: "${state}" is a US state, and no country. gw doesn't filter on a US state: ${keeps}`);
+  }
   for (let i = 0; i < pieces.length; i += 2) {
     let end = pieces.length;
     const name = () => pieces.slice(i, end).join("").trim();
@@ -1349,7 +1530,7 @@ function correctedValues(reading: Reading, p: "countries" | "industries", text: 
     i = end - 1;
   }
   const missing = keys.filter((k) => !known.has(k));
-  if (missing.length) throw new FactoryError(`Not saved: no company in Clay has the ${WHAT[p].blank} ${orList(missing.map((x) => `"${x}"`))}. The most common: ${[...known].slice(0, 8).map((k) => reading.labels[k] ?? k).join(", ")}.`);
+  if (missing.length) throw new FactoryError(`Not saved: no company in Clay has the ${WHAT[p].blank} ${orList(missing.map((x) => `"${x}"`))}. ${known.size ? `The most common: ${[...known].slice(0, 8).map((k) => reading.labels[k] ?? k).join(", ")}` : `Its companies have no ${WHAT[p].blank} there, so answer that part with "any"`}.`);
   if (!keys.length) throw new FactoryError(`Not saved: ${p} needs one or more names, or "any".`);
   return [...new Set(keys)];
 }
@@ -1367,6 +1548,13 @@ function assertCurrent(f: Factory, client: ClientConfig, v: View, preview = fals
   if (!now) return;
   const says = (x: { text: string; how: string } | null) => `"${short(shownRule([x?.text, x?.how].filter(Boolean).join(" ") || "nothing"))}"`;
   throw new FactoryError(`Not saved: the profile stated for ${client.id} changed since you read it.\nYou read: ${says(r.stated)}\nNow ${now.source} says: ${says(now)}\nRead it again: gw client icp ${client.id} --refresh`);
+}
+/** What to ask about a US state in the client's words: no filter by country holds one. */
+function statesIn(lines: readonly string[]): string[] {
+  const states = [...new Set(lines.flatMap((x) => new Masked(x, []).items.filter((i) => i.state).map((i) => i.raw)))];
+  const both = states.filter(isCountry);
+  return [...both.map((x) => countryKey(x)).map((x) => `${whichPlace(x)} For the country, answer "the country ${x}".`),
+    ...(states.length ? [`${both.length ? "A US state" : orList(states.map((x) => `"${x}"`))} is no country, so gw keeps it in the client's words and doesn't filter on it: answer with the country plays may search, or "any".`] : [])];
 }
 const short = (x: string) => (x.length > 300 ? `${x.slice(0, 300)}…` : x).replace(/\s+/g, " ");
 
@@ -1453,7 +1641,7 @@ function resolve(f: Factory, client: ClientConfig, v: View, given: Record<string
   const lost = v.open ? unreadIn(r) : [];
   const doubt = v.open ? (r.stated?.doubt ?? []) : [];
   // What isn't settled is never dropped in silence: a yes says each such part, or "any", and what is ruled out, or "none".
-  const missing = [...(said === undefined || said === "stated" ? lost : []), ...(doubt.length ? ["never" as const] : [])].filter((p) => parts[p] === undefined);
+  const missing = v.which ? [] : [...(said === undefined || said === "stated" ? lost : []), ...(doubt.length ? ["never" as const] : [])].filter((p) => parts[p] === undefined);
   if (missing.length) throw new FactoryError(`Not saved: nothing here can be approved as it stands. ${doubt.length ? `These lines aren't settled: ${doubt.flatMap((d) => d.lines).map((x) => `"${short(x)}"`).join(", ")}. Which are targets, and which never?` : `${andList([...new Set(lost.map((p) => r.stated!.unread[p]!))])}.`} Say it with --set, "any" where there is no limit${doubt.length ? ' and "none" where nothing is ruled out' : ""}: ${fillIn(client.id, missing)}`);
   if (!Object.keys(given).length && !v.rule && v.options.length) throw new FactoryError(`Not saved: nothing here can be approved as it stands. Choose one of the options gw client icp ${client.id} prints.`);
   if (said !== undefined) {
@@ -1477,13 +1665,15 @@ function resolve(f: Factory, client: ClientConfig, v: View, given: Record<string
   for (const p of ["countries", "industries"] as const) if (parts[p] !== undefined) rule = { ...rule, [p]: correctedValues(r, p, parts[p]!) };
   // The client's own lines stay in the rule, and what the answer leaves unsaid still stops a suggestion.
   const lines = doubt.flatMap((d) => d.words);
+  /** Whether what an answer leaves unsaid of a line has to stay a warning. A description rules nothing out. */
+  const vague = (x: string) => !v.which && unsaidIn([x], { ...rule, also: rule.also.filter((y) => y === x || !lines.includes(y)) }, r).length > 0;
   rule = { ...rule, also: [...new Set([...rule.also, ...lines])] };
   if (parts.also !== undefined) rule = { ...rule, also: ANY.test(parts.also.trim()) ? [] : parts.also.split(";").map((x) => x.trim()).filter(Boolean) };
   const no = parts.never === undefined ? [] : nevers(r, parts.never);
   rule = { ...rule, also: [...new Set([...rule.also, ...no])] };
   const none = { countries: [], industries: [], sizes: [], only: {} };
   const settled: Settled[] = [
-    ...lines.map((x) => ({ ...none, words: x, vague: unsaidIn([x], { ...rule, also: rule.also.filter((y) => y === x || !lines.includes(y)) }, r).length > 0 })),
+    ...lines.map((x) => ({ ...none, words: x, vague: vague(x) })),
     ...no.filter((x) => barsIn([x], industriesOf(r)).unsettled.length).map((x) => ({ ...none, words: x, vague: true })),
   ];
   const how = howText === undefined ? v.how : ANY.test(howText.trim()) ? "" : howText.trim();
@@ -1533,21 +1723,26 @@ export interface Preview {
 }
 
 /** Whether these corrections change what was shown, so a person has to read the result first. Choosing an option doesn't. */
-export const needsPreview = (given: Record<string, string>): boolean => Object.entries(given).some(([k, v]) => !(k === "rule" && /^(?:focus|wider|stated)$/.test(v.trim())));
+export const needsPreview = (given: Record<string, string>): boolean => Object.entries(given).some(([k, v]) => !(k === "rule" && /^(?:focus|wider|stated|unknown)$/.test(v.trim())));
 
 /** Whether a hash says yes to a correction the person was shown. */
 export const isPreviewed = (f: Factory, clientId: string, hash: string): boolean => Boolean(lastReading(f, clientId)?.drafts.some((d) => d.hash === hash));
+
+/** Whether a yes leaves the profile a question: a plain one does, while it is one. */
+const saysUnknown = (v: View, given: Record<string, string>): boolean => v.unknown !== null && Object.keys(given).every((k) => k === "rule") && [undefined, "unknown", optionText(unknownOption(v.unknown.nevers))].includes(given.rule?.trim());
 
 const DRAFTS = 10;
 /** Works out what corrections would save, without saving it as the profile. The hash it returns saves exactly that. */
 export function previewCorrections(f: Factory, clientId: string, corrections: Record<string, string>): Preview {
   const client = loadClient(f, clientId);
   return withClientLock(f, clientId, () => {
-    const { expect, given } = givenOf(corrections);
+    const { expect, given: typed } = givenOf(corrections);
     const v = viewOf(f, clientId);
     if (!v) throw new FactoryError(`Nothing has been read for ${clientId} yet. Run gw client icp ${clientId} first.`);
+    const given = answersOf(v, typed);
     assertCurrent(f, client, v);
     if (expect !== undefined) assertAsRead(f, client, v, expect);
+    if (saysUnknown(v, given)) throw new FactoryError(`"Not known yet" is saved as it is printed, with nothing to look at first: use the command gw client icp ${clientId} prints for it.`);
     const x = resolve(f, client, v, given);
     const base = viewHash(f, clientId, v);
     const sentence = ruleSentence(x.rule, v.reading.labels);
@@ -1569,6 +1764,7 @@ function previewOf(v: View, x: Resolved & { hash: string; given: Record<string, 
 /** For the sheet: a corrected profile as it would be saved, with Clay's own count of it. The same words on the same page are counted once. */
 function readBack(f: Factory, clientId: string, given: Record<string, string>, shown: SheetSection): ReadBack | null {
   const v = shown[MADE_FROM] as View;
+  given = answersOf(v, given);
   // An option was on the page whole, with its count.
   if (Object.entries(given).every(([k, x]) => k === "rule" && v.options.some((o) => x === o.choice || x === optionText(o)))) return null;
   const draft = v.reading.drafts.find((d) => d.base === shown.hash && canonical(d.given) === canonical(given));
@@ -1597,13 +1793,18 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
     const v = shown ? (shown[MADE_FROM] as View) : viewOf(f, clientId);
     if (!v) throw new FactoryError(`Nothing has been read for ${clientId} yet. Run gw client icp ${clientId} first.`);
     const r = v.reading;
-    const { expect, given } = givenOf(corrections);
+    const { expect, given: typed } = givenOf(corrections);
+    const given = answersOf(v, typed);
     assertCurrent(f, client, v, preview);
     const draft = r.drafts.find((d) => d.hash === expect && d.base === viewHash(f, clientId, v));
     if (draft && canonical(draft.given) !== canonical(given)) throw new FactoryError(`Not saved: --expect ${draft.hash} says yes to ${Object.entries(draft.given).map(([k, x]) => `${k}=${x}`).join(", ")}, and these corrections are others. Read what they would save first: run the command without --accept and --expect.`);
     if (!draft) assertAsRead(f, client, v, expect);
     // Nothing new was said about a profile whose counts are out of date: it stays as it was approved.
     if (v.stale && v.approved && !Object.keys(given).length) return;
+    if (!v.stale && saysUnknown(v, given)) {
+      saveNotKnown(f, clientId, v, by);
+      return remember(f, clientId);
+    }
     const { rule, how, cut, settled } = draft ?? resolve(f, client, v, given);
     const sentence = ruleSentence(rule, r.labels);
     // A new version makes every play in flight answer to it, so the same rule with the same filter writes none.
@@ -1614,6 +1815,7 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
     const saved = unchanged ? inPlace.cut : cut;
     if (!unchanged) refuseSecrets(`${sentence}\n${how}`, "This profile");
     if (!unchanged) setStandard(f, clientId, { key: ICP_STANDARD, rule: sentence, implementation: filterWords(saved, how), by });
+    retireProposal(f, clientId, ICP_STANDARD);
     const approved: ApprovedProfile = {
       rule, sentence, how, labels: Object.fromEntries([...(rule.countries ?? []), ...(rule.industries ?? [])].map((k) => [k, r.labels[k] ?? k])),
       settled: [...settled, ...v.settled].filter((x, i, all) => rule.also.includes(x.words) && all.findIndex((y) => y.words === x.words) === i),
@@ -1627,6 +1829,97 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
     writeJson(join(clientDir(f, clientId), APPROVED_FILE), Approved.parse(approved));
     remember(f, clientId);
   });
+}
+
+/** What words rule out, each clause as the client says it. Under a label that says no ("Not a fit: resellers. Brokers."), nobody can tell where it ends, so all of it. */
+const outIn = (words: string): string[] => words.split("\n").flatMap((l) => (mayRuleOut(labelOf(bare(l)) ?? "") ? [kept(bare(l))] : exclusionsIn(l).filter((w) => rulesOut(w) && namesSomething(w, []))));
+/** How the profile is applied, as a yes to this page saves it: with "not known yet" the old profile's own words go too. */
+const howShown = (v: View): string => (v.unknown ? outIn(v.how).join("; ") : v.how);
+/** Said over words of a profile nobody has agreed to, wherever a play reads them. */
+const NOT_AGREED = "not agreed yet. gw can't tell which of these are ruled out. Don't target by them, and ask a person about any company they may rule out:";
+/**
+ * What a play still reads of a section that states a profile, while who the client sells to isn't known: every line as it
+ * is written, with its heading, its parent bullet and its table's head. A line is left out only when gw reads all of it
+ * as a target and all else in the section too, because any line may be about another. Each stands in a quote under a
+ * notice, so none reads as an agreed target. Null when nothing is left.
+ */
+export function notAgreed(text: string, industries: readonly string[], source: string, title = "ICP"): string | null {
+  const all = blocksOf(`# ${title}\n${text}`, industries).map((b) => ({ ...b, over: b.over.slice(1) }));
+  let lines = text.split("\n").map((l) => l.trimEnd());
+  if (all.every((b) => b.is !== "doubt")) {
+    const stays = all.filter((b) => b.is !== "plain");
+    const [said, heads, gone] = [stays.flatMap((b) => b.lines.map((l) => l.text)), stays.flatMap((b) => b.over), all.filter((b) => b.is === "plain").flatMap((b) => [...b.lines.map((l) => l.text), ...b.over])];
+    lines = stays.length ? lines.filter((l) => !gone.includes(l.trim()) && !gone.includes(bare(l).replace(/\s*:$/, "")) || said.includes(l.trim()) || heads.includes(bare(l).replace(/\s*:$/, ""))) : [];
+  }
+  while (lines.length && !lines[0]!.trim()) lines.shift();
+  while (lines.length && !lines.at(-1)!.trim()) lines.pop();
+  return lines.length ? [`From ${source}, ${NOT_AGREED}`, "", ...lines.map((l) => (l ? `> ${l}` : ">"))].join("\n") : null;
+}
+/** Of research's own words, only the parts that may rule something out, whole. Its advice on whom to target goes with the old profile. */
+export function notAgreedResearch(text: string): string | null {
+  const says = (x: string) => mayRuleOut(x) || doubtfulSign(x);
+  const blocks = blocksOf(text, []);
+  // "None of these": it may be about any other part.
+  const all = blocks.some((b) => b.lines.some((l) => says(l.text) && !namesSomething(l.text, [])));
+  const lines = blocks.filter((b) => all || [...b.over, ...b.lines.map((l) => l.text)].some(says)).flatMap((b) => [...b.over.slice(-1).map((x) => `${x}:`), ...b.lines.map((l) => `${"  ".repeat(l.under.length)}${l.text}`)]);
+  return lines.length ? [`From gw's research, ${NOT_AGREED}`, "", ...lines.map((l) => `> ${l}`)].join("\n") : null;
+}
+/** The last reading, or none where nobody can open it: then more of the client's words stay in doubt, and none is lost. */
+function readingIfAny(f: Factory, clientId: string): Reading | null {
+  try {
+    return lastReading(f, clientId);
+  } catch (e) {
+    if (!(e instanceof ClientFileError)) throw e;
+    return null;
+  }
+}
+/** The words a client's profile was stated in when they aren't in its CLAUDE.md, for a play's copy of that: "not known yet" took the place of the standard that held them. */
+export function statedElsewhere(f: Factory, clientId: string): string | null {
+  const x = readingIfAny(f, clientId)?.stated;
+  const { source, text, how } = x ?? standardSaid(f, clientId) ?? { source: IN_CONTEXT, text: "", how: "" };
+  if (source === IN_CONTEXT) return null;
+  // The words of an approved profile are gw's own, but for what was kept beside its limits.
+  const said = [x && source === APPROVED_SOURCE ? x.rule.also.join("\n") : text, how].filter(Boolean).join("\n");
+  return source === RESEARCH_SAID ? notAgreedResearch(said) : notAgreed(said, knownIndustries(f, clientId), source);
+}
+/** The names of the industries the client's companies hold, as the last reading has them. */
+export const knownIndustries = (f: Factory, clientId: string): string[] => ((r) => (r ? industriesOf(r) : []))(readingIfAny(f, clientId));
+/** What every stage reads while nobody has said who the client sells to. What the client rules out still holds. */
+function saveNotKnown(f: Factory, clientId: string, v: View, by: string): void {
+  const nevers = v.unknown!.nevers.map((x) => x.replace(/\.$/, ""));
+  const rule = `${NOT_KNOWN} who this client sells to. Target no company by a customer profile, whatever CLAUDE.md or Clay's business context says of one: ask a person whom this play targets.${nevers.length ? ` What the client rules out stays ruled out: ${nevers.join("; ")}.` : ""}`;
+  const now = notKnown(f, clientId);
+  // How the old profile was applied goes with it, but for what that rules out.
+  const implementation = howShown(v);
+  if (now?.rule === rule && now.implementation === implementation) return;
+  setStandard(f, clientId, { key: ICP_STANDARD, rule, implementation, by });
+}
+/** Whether who the client sells to is a question only a person answers, so nothing may put a guess in force. A reading nobody can open counts as one. */
+export function profileIsOpen(f: Factory, clientId: string): boolean {
+  if (notKnown(f, clientId)) return true;
+  if (approvedProfile(f, clientId)) return false;
+  try {
+    const v = viewOf(f, clientId);
+    // The client's own words were read, and nobody has seen yet what they limit.
+    return v ? v.unknown !== null : clientsOwn(f, clientId) !== null;
+  } catch (e) {
+    if (!(e instanceof ClientFileError)) throw e;
+    return true;
+  }
+}
+
+/** Whether the client's wins were ever read beside its profile. */
+export const isRead = (f: Factory, clientId: string): boolean => existsSync(join(clientDir(f, clientId), READING_FILE));
+
+/** Whether research's proposals are down to the customer profile, which waits for the answer to that question. */
+export function onlyProfileWaits(f: Factory, clientId: string): boolean {
+  try {
+    const waiting = load(f, clientId, "standards.proposed.json", ProposedStandards)?.standards ?? [];
+    return waiting.length > 0 && waiting.every((x) => x.key === ICP_STANDARD) && profileIsOpen(f, clientId);
+  } catch (e) {
+    if (!(e instanceof ClientFileError)) throw e;
+    return false;
+  }
 }
 
 const REREAD = "the deals have to be read again by the deal types the client sheet now calls new business";
@@ -1654,7 +1947,7 @@ export function playsOnOldProfile(f: Factory, clientId: string): OldProfilePlay[
     }
     if (then?.rule === now?.rule && then?.implementation === now?.implementation) return [];
     const stage = stageDef(play.stage, play.deliverable);
-    return [{ ref: refString(play), at: stage.gate ? `Gate ${stage.gate}` : stage.title, next: (play.stage === "gate_b" && gateBStandardsProblem(f, play, play)?.command) || changeCommand(f, play, "plan it for the approved customer profile").replace(/^To change it: /, "") }];
+    return [{ ref: refString(play), at: stage.gate ? `Gate ${stage.gate}` : stage.title, next: (play.stage === "gate_b" && gateAEnded(f, play, play)?.command) || changeCommand(f, play, "plan it for the approved customer profile").replace(/^To change it: /, "") }];
   });
 }
 
@@ -1694,6 +1987,8 @@ export function profileLine(f: Factory, play: PlayState): { text: string; warn: 
   }
   const read = existsSync(join(dir, copy)) ? ForStage.safeParse(readJsonFile(join(dir, copy))) : null;
   if (read && !read.success) return uncompared(`this play's copy of it can't be read (${join(refString(play), copy)}), so ${now ? "have this play replanned" : again}`, now);
+  const not = now ? null : notKnown(f, play.client);
+  if (not) return { text: `The customer profile is not known yet (${not.by}, ${day(not.at)}), so nothing here checks which companies this play targets. Read whom it targets yourself. What the client rules out: ${where}.`, warn: false };
   if (!now) return null;
   const a = inForce(read?.data ?? null, standardsIn(dir));
   if (a?.sentence !== now.sentence || a.how !== now.how || canonical(a.cut.filter) !== canonical(now.cut.filter)) return uncompared("this play was planned before the profile was last approved, so have it replanned", now);

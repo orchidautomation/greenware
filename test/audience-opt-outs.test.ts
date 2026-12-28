@@ -1083,7 +1083,8 @@ test("opt-outs agreed after a play was built are named at Gate B, and when they 
   accept(f);
   for (const gate of ["A", "B"] as const) {
     expect(at(gate)).toEqual([{ text: expect.stringContaining(`this plan doesn't leave out never contact: 4 people. To leave them out: gw reject acme/p-01 --gate ${gate} --to plan --comment "leave out never_contact"`), tone: "warn" }]);
-    expect(notLeftOutLines(f, state, gate)).toEqual(expect.arrayContaining(at(gate)));
+    // There each line also has what a yes at this gate is to (`own`).
+    expect(notLeftOutLines(f, state, gate)).toEqual(expect.arrayContaining(at(gate).map((l) => expect.objectContaining(l))));
   }
   expect(notLeftOutLines(f, { ...state, deliverable: "function" as never }, "B")).toEqual([]);
   // Both gates say how old what they say is, once; it is no warning. A reading can run into the next minute, so both ways of saying it are set here.

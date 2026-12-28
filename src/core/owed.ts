@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../clay/clayx.ts";
+import { auditProblem, auditProblemLine } from "./audited.ts";
 import { type Factory, loadClient } from "./factory.ts";
+import { gateReplan } from "./gate-replan.ts";
 import { sha256, writeAtomic } from "./fsutil.ts";
 import { firstRuns, nothingBefore } from "./first-run.ts";
 import { loadApproval } from "./gates.ts";
@@ -9,10 +11,10 @@ import { CONNECTIONS, holdsEveryRow, neededForGoLive, oneLineOf, openTodos, rawP
 import { appendEvent, loadPlay, playDir, type PlayRef, readEvents, refString, savePlay } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
 import { pipelineFor } from "./pipeline.ts";
-import { doneWithoutValue, draftLacks, givenValues, loadPrereqs, loadSetup, type MissingValue, missingValues, missingWords, notNeededWhen, type PersonTodo, personTodos, rebuildCommand, recordTodoDone } from "./setup.ts";
+import { doneWithoutValue, draftLacks, givenValues, loadPrereqs, loadSetup, type MissingValue, missingValues, missingWords, notNeededWhen, type PersonTodo, personTodos, rebuildCommand, recordTodoDone, uncheckedValues, uncheckedWords } from "./setup.ts";
 import { noteDraftValues } from "./draft-values.ts";
 import { readDraftFreeze } from "./freeze.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { recordAgain, recordProblem, snapshotOf } from "./snapshot.ts";
 import { ANSWER, appName, type Brings, bringsOf, readProvesIt, SECRET_PLACE, UNSAID } from "./todo-values.ts";
 
 /**
@@ -117,6 +119,18 @@ export function notLiveYet(f: Factory, play: PlayRef): Map<string, MissingValue>
   return new Map(missingValues(f, play).filter((x) => x.how !== "unread").map((x) => [x.key, x]));
 }
 
+/** What a published play's live workflow lacks of the values a person gave, or that nobody knows it: for gw recheck and the inbox. */
+export function liveValuesNeed(f: Factory, play: PlayState): { summary: string; problem: string; command: string; unknown?: true } | null {
+  if (play.status !== "done" || play.deliverable !== "workflow") return null;
+  // It is live, and a value the person gave isn't in it: only a new play puts it there.
+  const late = [...notLiveYet(f, play).values()];
+  const command = late.length ? owedTodos(f, play).find((x) => x.isNewPlay)?.command : undefined;
+  if (command) return { summary: "live without a value you gave", problem: missingWords(late, "live workflow").join(". Also, "), command };
+  const unchecked = uncheckedWords(f, play);
+  if (!unchecked) return null;
+  return uncheckedValues(f, play)[0]!.why ? { summary: "can't tell whether it holds a value you gave", problem: unchecked, command: `gw show ${refString(play)}`, unknown: true } : { summary: "not checked yet", problem: unchecked, command: `gw check ${play.client}`, unknown: true };
+}
+
 /**
  * Look for the values a person gave in the draft, in Clay, where no read has yet: a play an older gw built, or a value
  * recorded since. Returns why it couldn't be read, or null.
@@ -171,11 +185,23 @@ export function owedTodos(f: Factory, play: PlayRef): OwedTodo[] {
 export const ackableTodos = (f: Factory, play: PlayRef): OwedTodo[] => owedTodos(f, play).filter((x) => x.holds && !x.needsValue && !x.acknowledged);
 
 /**
- * What a person has to do before Gate B can be approved, or null: a value the workflow needs, one the draft doesn't show,
+ * What a person has to do before Gate B can be approved, or null: Build's record of the draft can't be used, a value the workflow needs, one the draft doesn't show,
  * or a to-do that holds the publish until it is done or they say to publish without it. The first of them comes first.
  */
 export function gateBNeeds(f: Factory, play: PlayState): { short: string; problem: string; command: string; value: boolean } | null {
-  if (play.deliverable !== "workflow" || play.stage !== "gate_b" || play.status !== "gate") return null;
+  if (play.stage !== "gate_b" || play.status !== "gate") return null;
+  const problem = recordProblem(f, play);
+  if (problem) {
+    const { does, command } = recordAgain(f, play);
+    // A file that is gone is told with the rest of what Audit passed on.
+    const lost = gateReplan(f, play) ? null : auditProblem(f, play);
+    if (lost) return { short: "needs Build to record the draft again", problem: `Gate B can't be approved: ${auditProblemLine(lost)}`, command: lost.command, value: true };
+    return { short: "needs Build to record the draft again", problem: `Gate B can't be approved: ${problem}. ${does}, and Verify tests that draft`, command, value: true };
+  }
+  if (play.deliverable !== "workflow") {
+    const tested = gateReplan(f, play) ? null : auditProblem(f, play);
+    return tested && { short: "needs Build and Verify again first", problem: `Gate B can't be approved: ${auditProblemLine(tested)}`, command: tested.command, value: true };
+  }
   const holding = owedTodos(f, play).filter((x) => x.holds);
   const lacks = draftLacks(f, play);
   const settings = new Map(personTodos(f, play).map((x) => [x.key, x.setting?.name ?? x.key]));
@@ -193,6 +219,9 @@ export interface GateBRefusal { short: string; why: string; ways: { does: string
 export function gateBRefusal(f: Factory, play: PlayState): GateBRefusal | null {
   const needs = gateBNeeds(f, play);
   if (!needs?.value) return null;
+  const tested = play.deliverable === "workflow" ? null : auditProblem(f, play);
+  if (tested) return { short: needs.short, why: tested.why, ways: [{ does: "Have it recorded and tested again", command: tested.command }] };
+  if (recordProblem(f, play)) return { short: needs.short, why: needs.problem.replace(/^Gate B can't be approved: /, ""), ways: [{ does: "Go back", command: needs.command }] };
   const settings = new Map(personTodos(f, play).map((x) => [x.key, x.setting?.name ?? x.key]));
   const open = owedTodos(f, play).filter((x) => x.holds && x.needsValue);
   const lacks = draftLacks(f, play);
@@ -317,7 +346,9 @@ export function owedLines(f: Factory, play: PlayState): OwedLine[] {
 function valueLines(f: Factory, play: PlayState): OwedLine[] {
   const ref = refString(play);
   const built = ["verify", "audit", "gate_b", "publish", "document"].includes(play.stage);
+  const unchecked = uncheckedWords(f, play);
   return [
+    ...(unchecked ? [{ text: `${unchecked[0]!.toUpperCase()}${unchecked.slice(1)}`, tone: "warn" as const }] : []),
     ...(play.stage === "gate_b" || play.stage === "publish" ? draftLacks(f, play) : []).flatMap((x): OwedLine[] => [
       { text: x.how === "late" ? `The draft doesn't hold ${x.name}: it was recorded on ${x.at.slice(0, 10)}, after the draft was built` : missingWords([x], "draft")[0]!, tone: "warn" },
       { text: `    to put it in: ${rebuildCommand(play)}`, tone: "dim" },

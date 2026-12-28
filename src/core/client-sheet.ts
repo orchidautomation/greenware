@@ -2,7 +2,7 @@ import { type Dirent, existsSync, readdirSync, readFileSync, rmSync, statSync } 
 import { join } from "node:path";
 import { z } from "zod";
 import { clearOldCopies, onCopy } from "./client-copy.ts";
-import { type ClientPart, factsHash, MADE_FROM, readFrom, readHere, reworded, type SheetFact, type SheetSection } from "./client-facts.ts";
+import { type ClientPart, factsHash, MADE_FROM, PICKED, pickedIn, readFrom, readHere, reworded, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clientParts } from "./client-parts.ts";
 import { dropProposed, loadProposed } from "./client-rules.ts";
 import { clayText } from "./client-text.ts";
@@ -23,7 +23,7 @@ import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
 import { APPROVALS_FILE, type SheetApproval, sheetApprovals } from "./sheet-approvals.ts";
 import { movedBy, pageOf } from "./sheet-lines.ts";
 import { isSizeQuestion } from "./size-question.ts";
-import { confirmSaved, loadStandards, noEmail, withClientLock } from "./standards.ts";
+import { confirmSaved, loadStandards, noEmail, NOT_KNOWN, withClientLock } from "./standards.ts";
 
 /**
  * The client sheet (ORCHID-763): one page with everything onboarding knows about a client, built by the engine from the
@@ -68,7 +68,7 @@ export interface ClientSheet {
 
 // ------------------------------------------------------------------ this machine's notes (gitignored)
 
-const Fact = z.object({ key: z.string(), says: z.string(), evidence: z.string().default(""), rest: z.string().optional(), words: z.string().optional(), state: z.enum(["confirmed", "proposed", "gap"]), ask: z.object({ question: z.string(), options: z.array(z.string()), recommended: z.string().optional(), words: z.string().optional() }).optional() });
+const Fact = z.object({ key: z.string(), says: z.string(), evidence: z.string().default(""), rest: z.string().optional(), words: z.string().optional(), state: z.enum(["confirmed", "proposed", "gap"]), ask: z.object({ question: z.string(), options: z.array(z.string()), recommended: z.string().optional(), words: z.string().optional(), several: z.literal(true).optional() }).optional() });
 const Shown = z.object({ hash: z.string(), /** For the code of a reading: the page it was shown on. */ page: z.string().optional(), at: z.string(), sections: z.array(z.object({ id: z.string(), title: z.string(), hash: z.string(), facts: z.array(Fact) })) });
 const Notes = z.object({
   /** When each part was last read, and what couldn't be. */
@@ -345,12 +345,23 @@ export function questionsLeft(sheet: ClientSheet, typed: readonly string[] = [])
 export const openQuestions = (sheet: ClientSheet, typed: readonly string[] = []) => questionsLeft(sheet, typed).filter((x) => x.ask.recommended === undefined);
 
 /** A page as far as its questions go: what a number typed for it stands for. */
-export type AskedPage = ReadonlyArray<{ id: string; facts: ReadonlyArray<{ key: string; ask?: Pick<NonNullable<SheetFact["ask"]>, "question" | "options" | "recommended" | "words" | "counted"> }> }>;
+export type AskedPage = ReadonlyArray<{ id: string; facts: ReadonlyArray<{ key: string; ask?: Pick<NonNullable<SheetFact["ask"]>, "question" | "options" | "recommended" | "words" | "counted" | "several"> }> }>;
 /** `<line>=<words>` as it is typed. */
 const TYPED = /^\s*([^\s=:]+)\s*[=:]\s*([\s\S]*)$/;
 const NUMBER = /^\d{1,2}$/;
+/** "2, 3": more than one answer to a question that takes several. */
+const SEVERAL = /^\d{1,2}(?:\s*(?:,|\band\b)\s*\d{1,2})+$/i;
+/** What several numbers typed by themselves answer: the page's question, when it has one and that takes more than one. A single number is plain-answer.ts's. */
+export function soleQuestion(sheet: ClientSheet, typed: string): string | null {
+  const asks = questionsLeft(sheet);
+  return asks.length === 1 && asks[0]!.ask.several && SEVERAL.test(typed) ? asks[0]!.key : null;
+}
 /** A question's options are numbered on the page, so a long one needn't be typed out. */
-const optionAt = (ask: { options: readonly string[] } | undefined, said: string): string | undefined => (/^[1-9]\d?$/.test(said) ? ask?.options[Number(said) - 1] : undefined);
+const optionAt = (ask: { options: readonly string[]; several?: true | undefined } | undefined, said: string): string | undefined => {
+  if (/^[1-9]\d?$/.test(said)) return ask?.options[Number(said) - 1];
+  const picked = ask?.several && SEVERAL.test(said) ? said.match(/\d+/g)!.map((n) => ask.options[Number(n) - 1]) : [];
+  return picked.length && picked.every((x) => x !== undefined) ? [...new Set(picked)].join(PICKED) : undefined;
+};
 const askAt = (page: AskedPage, name: string) => {
   const own = page.flatMap((s) => s.facts.filter((x) => [x.key, `${s.id}.${x.key}`].some((k) => k.toLowerCase() === name.toLowerCase())));
   return own.length === 1 ? own[0]!.ask : undefined;
@@ -384,8 +395,12 @@ export function stillAnswers(was: AskedPage | null, now: ClientSheet, typed: rea
     if (!m) return true;
     const said = m[2]!.trim();
     const [before, is] = [was ? askAt(was, m[1]!) : undefined, askAt(now.sections, m[1]!)];
-    if (before?.options.some((o) => o.trim() === said)) return !!is && (is.counted || before.question === is.question) && before.words === is.words && is.options.some((o) => o.trim() === said);
-    if (NUMBER.test(said)) return !!was && !before && !is;
+    const has = (ask: NonNullable<typeof before>) => {
+      const options = ask.options.map((o) => o.trim());
+      return ask.several ? pickedIn(said, options) !== null : options.includes(said);
+    };
+    if (before && has(before)) return !!is && (is.counted || before.question === is.question) && before.words === is.words && has(is);
+    if (NUMBER.test(said) || (before?.several && SEVERAL.test(said))) return !!was && !before && !is;
     return !before || before.recommended !== undefined || (before.question === is?.question && before.options.join("\n") === is.options.join("\n"));
   };
   const words = was ? inWords(was, typed) : typed;
@@ -764,10 +779,12 @@ type Line = { key: string; says: string; state: string; since?: InForce };
 
 /** The approved lines about the ideal customer, or the one rule that took their place since (`gw client icp`, `gw client standard`). */
 function profileNow(f: Factory, clientId: string, a: SheetApproval, facts: readonly Line[]): Line[] {
+  const rule = loadStandards(f, clientId).find((s) => s.key === ICP_STANDARD);
+  // The limits on that page were the ones in doubt, so none of them is a fact.
+  if (rule?.rule.startsWith(NOT_KNOWN)) return [{ key: "rule", says: oneLine(rule.rule), state: "confirmed", ...(rule.at > a.at ? { since: { says: rule.rule, by: clayText(rule.by), at: rule.at } } : {}) }];
   // What the check couldn't tell was for the person approving.
   const lines = facts.filter((x) => x.state !== "gap");
   if (!lines.length) return [];
-  const rule = loadStandards(f, clientId).find((s) => s.key === ICP_STANDARD);
   if (!rule || rule.at <= a.at) return lines;
   // The same rule saved again: how to apply it may be new, and standards.md says that beside the rule.
   if (lines.some((x) => x.key === "rule" && x.says === oneLine(rule.rule))) return lines.filter((x) => x.key !== "how");

@@ -122,7 +122,7 @@ test("a snapshot of another play, workflow or version stops every reader, names 
     ["another version's", () => signSnapshot(f, mine, (s) => void (s.snapshotId = "snap_earlier")), "of the version snap_earlier"],
     ["an earlier Build's", () => signSnapshot(f, mine, (s) => void (s.takenAt = "2026-01-01T00:00:00.000Z")), "was written 2026-01-01T00:00:00.000Z"],
   ];
-  const back = 'gw reject acme/mine --gate B --comment "build it again and record the draft"';
+  const back = 'gw reject acme/mine --gate B --to build --comment "build it again and record the draft"';
   for (const [, swap, why] of wrong) {
     writeFileSync(at, own);
     swap();

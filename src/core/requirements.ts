@@ -4,6 +4,7 @@ import { z } from "zod";
 import { clientDir, type Factory, FactoryError } from "./factory.ts";
 import { appendJsonl, nowIso, writeAtomic } from "./fsutil.ts";
 import { feedbackFrom, personsWords } from "./open-decisions.ts";
+import { ICP_STANDARD, notKnown } from "./icp.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { loadQuestions } from "./questions.ts";
 import { isGateYes } from "./reasons.ts";
@@ -372,13 +373,15 @@ export function standingKey(question: string): string {
  *   fact (isClientLevelKey); a verified key that only describes this play (a seed audience, a cut, a holdout)
  *   stays with the play, as do guesses, inferences and anything the play only assumed;
  * - answers the person marked standing (`gw answer … --standing`), in their own words.
+ * While a person's "not known yet" is the client's customer profile, whom one play targets stays with that play.
  * An unchanged entry isn't appended again. `gw client precedent` lists and forgets entries.
  */
 export function recordPrecedent(f: Factory, ref: PlayRef): { recorded: number; skipped: string[] } {
   const play = loadPlay(f, ref);
   const file = loadRequirements(playDir(f, ref));
+  const open = notKnown(f, play.client) !== null;
   const entries: Array<Omit<Answer, "play" | "at">> = (file?.requirements ?? [])
-    .filter((r) => r.status === "verified" && r.answer.trim() && isClientLevelKey(r.key))
+    .filter((r) => r.status === "verified" && r.answer.trim() && isClientLevelKey(r.key) && !(open && r.key === ICP_STANDARD))
     .map((r) => ({ key: r.key, answer: r.answer, source: r.source, evidence: r.evidence }));
   for (const x of loadQuestions(f, ref)?.questions ?? []) {
     if (x.standing && x.status === "answered" && x.answeredBy === "human" && x.answer?.trim()) {
@@ -419,11 +422,11 @@ export function forgetPrecedent(f: Factory, clientId: string, key: string): numb
 
 /** Rewrite answers.md from answers.jsonl; returns the unreadable lines it skipped. */
 export function renderAnswers(f: Factory, clientId: string): string[] {
-  const { answers: all, skipped } = readAnswers(f, clientId);
-  const body = all.length ? all.map((a) => `- \`${a.key}\`: ${a.answer} (${a.source}${a.evidence ? `; ${a.evidence}` : ""}; ${a.play}, ${a.at.slice(0, 10)})${isPlayScopedEntry(a) ? " [play-scoped: recorded for one play, not a client default; reuse it only if it still applies to this play]" : ""}`).join("\n") : "- none yet";
-  writeAtomic(
-    join(clientDir(f, clientId), "answers.md"),
-    `# Precedent: answered requirements\n\nWhat earlier plays established for this client, by key: requirements their Verify stood behind, and answers a person marked standing. Reuse them, citing the play; re-check a field still exists before relying on it. Generated from answers.jsonl; don't edit.\n\n${body}\n${skipped.length ? `\n> Skipped unreadable lines (fix or delete them): ${skipped.join(", ")}\n` : ""}`,
-  );
+  const { answers, skipped } = readAnswers(f, clientId);
+  writeAtomic(join(clientDir(f, clientId), "answers.md"), answersMarkdown(answers, skipped));
   return skipped;
+}
+export function answersMarkdown(all: readonly Answer[], skipped: readonly string[]): string {
+  const body = all.length ? all.map((a) => `- \`${a.key}\`: ${a.answer} (${a.source}${a.evidence ? `; ${a.evidence}` : ""}; ${a.play}, ${a.at.slice(0, 10)})${isPlayScopedEntry(a) ? " [play-scoped: recorded for one play, not a client default; reuse it only if it still applies to this play]" : ""}`).join("\n") : "- none yet";
+  return `# Precedent: answered requirements\n\nWhat earlier plays established for this client, by key: requirements their Verify stood behind, and answers a person marked standing. Reuse them, citing the play; re-check a field still exists before relying on it. Generated from answers.jsonl; don't edit.\n\n${body}\n${skipped.length ? `\n> Skipped unreadable lines (fix or delete them): ${skipped.join(", ")}\n` : ""}`;
 }

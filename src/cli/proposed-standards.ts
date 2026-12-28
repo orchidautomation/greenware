@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { clientDir, type Factory } from "../core/factory.ts";
+import { onlyProfileWaits } from "../core/icp.ts";
 import { printable } from "../core/printable.ts";
 import { ProposedStandards, shownRule } from "../core/standards.ts";
 import { dim, nextCommand, table, yellow } from "./format.ts";
@@ -28,6 +29,6 @@ export function proposedStandardsLines(f: Factory, client: string, inForce: numb
     ...table(["PROPOSED", "RULE"], proposed.map((s) => [printable(s.key), shownRule(printable(s.rule))])).split("\n"),
     "",
     dim(`Full rules: ${file}`),
-    nextCommand(`gw client standards ${client} --accept`, "every play follows them from then on"),
+    onlyProfileWaits(f, client) ? nextCommand(`gw client icp ${client}`, "who the client sells to is a question for you: answer it there") : nextCommand(`gw client standards ${client} --accept`, "every play follows them from then on"),
   ];
 }

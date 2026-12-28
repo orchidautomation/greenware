@@ -5,7 +5,7 @@ import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { putBackLine } from "../core/approved-files.ts";
 import { confirmedLines } from "../core/confirmed.ts";
-import { PlayBusyError, putBackFirst, resetForRetry, stopPlay } from "../core/engine.ts";
+import { checksOnlyNext, PlayBusyError, putBackFirst, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage, withOtherClients } from "../core/workspace-owner.ts";
@@ -853,7 +853,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false, requests = f
   if (replan) {
     // Before anything to review: approving this gate is refused until it's replanned (ORCHID-565).
     const under = replan.plannedUnder ? ` It was planned under gw ${replan.plannedUnder}; this is ${VERSION}.` : replan.olderUnknown ? " It was planned under an older gw." : "";
-    say(`\n${red(block(`Gate ${replan.gate} can't be approved: it fails today's checks, so only a replan fixes it.${under}`, ""))}`);
+    say(`\n${red(block(`Gate ${replan.gate} can't be approved: ${replan.undo ? "put the file back, or have it planned again." : `it fails today's checks, so only a replan fixes it.${under}`}`, ""))}`);
     for (const c of replan.checks) say(red(block(`- ${c}`, "  ")));
     say(dim(block(`replan: ${forPerson(replan.command)}  (back to ${stageDef(replan.to).title}; put any rulings you've already made in --comment)`, "")));
   }
@@ -1717,15 +1717,17 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const width = termWidth();
       const damaged = found.filter((x) => x.damaged).length;
-      const live = found.filter((x) => x.todo && x.where === "published").length;
-      const todos = found.filter((x) => x.todo).length - live;
+      const unknown = found.filter((x) => x.unknown).length;
+      const live = found.filter((x) => x.todo && !x.unknown && x.where === "published").length;
+      const todos = found.filter((x) => x.todo && !x.unknown).length - live;
       const reaudits = found.filter((x) => x.reaudit).length;
-      const replans = found.length - damaged - reaudits - todos - live;
+      const replans = found.length - damaged - unknown - reaudits - todos - live;
       const parts = [
         ...(replans ? [`${replans} play${replans === 1 ? "" : "s"} in flight need${replans === 1 ? "s" : ""} a replan under gw ${VERSION}`] : []),
         ...(reaudits ? [`${reaudits} play${reaudits === 1 ? "" : "s"} at Gate B need${reaudits === 1 ? "s" : ""} Verify and Audit again`] : []),
         ...(todos ? [`${todos} play${todos === 1 ? "" : "s"} can't go on without something from you`] : []),
         ...(live ? [`${live} published play${live === 1 ? " doesn't" : "s don't"} show a value you gave`] : []),
+        ...(unknown ? [`${unknown} play${unknown === 1 ? "" : "s"} may not hold a value you gave`] : []),
         ...(damaged ? [`${damaged} damaged play${damaged === 1 ? "" : "s"} couldn't be checked`] : []),
       ];
       console.log(bold(`${parts.join(", ")}:`));
@@ -2121,7 +2123,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       io.print(done(`Recorded ${rec.key} done for ${refString(ref)}${rec.value !== null ? `: ${rec.value}` : ""}${was}`));
       const late = notLiveYet(f, ref).has(rec.key);
       if (kept) io.print(`  No step has to hold ${rec.value}, on your word. It stays on record, and a later Build gets it.`);
-      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC${rec.value === null ? "" : `; ${late ? "the workflow is already live without it" : draftLacks(f, play).some((x) => x.key === rec.key) ? "this draft was built without it" : "Build reads it from there"}`}`));
+      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC${rec.value === null ? "" : `; ${late ? "the workflow is already live without it" : draftLacks(f, play).some((x) => x.key === rec.key) ? "this draft was built without it" : checksOnlyNext(f, play) ? "the draft is already built, and only its checks run next: Gate B then says whether the draft holds it, and has Build put it in if it doesn't" : "Build reads it from there"}`}`));
       if (late) io.print(`  The live workflow doesn't have it. To put it in: ${owedTodos(f, ref).find((x) => x.key === rec.key)!.command}`);
       for (const line of nextLines(f, play, n)) io.print(line);
       return 0;
@@ -2723,7 +2725,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "standard") {
-    const { constraintLines, loadStandards, parseGolden, parsePrecedes, parseRequiresInput, parseWriteSwitch, setStandard } = await import("../core/standards.ts");
+    const { constraintLines, loadStandards, parseGolden, parsePrecedes, parseRequiresInput, parseWriteSwitch, retireProposal, setStandard } = await import("../core/standards.ts");
     const key = need(p.positional[1], "standard key (e.g. customer.definition)");
     const { CORE_STANDARDS } = await import("../core/readiness.ts");
     const vouched = vouchedWords(p, argv.slice(2), { subject: cid, others: [...CORE_STANDARDS, ...loadStandards(f, cid).map((x) => x.key)] });
@@ -2749,6 +2751,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     });
     console.log(`${green("✓")} ${cid}: ${s.key} v${s.version} set. Every plan must map it; Verify runs its ${s.golden.length} golden record(s).`);
     const { approvalEnded, ICP_STANDARD } = await import("../core/icp.ts");
+    if (key === ICP_STANDARD && rule !== undefined) retireProposal(f, cid, key);
     const ended = key === ICP_STANDARD ? approvalEnded(f, cid) : null;
     if (ended) console.log(yellow(`  ${ended} gw client icp ${cid}`));
     const lines = constraintLines(s).trim();
@@ -2757,7 +2760,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "standards") {
     if (p.bool("not-a-secret") && !p.bool("accept")) throw new UsageError("--not-a-secret goes with --accept: gw client standards <id> --accept --not-a-secret");
-    const { acceptProposedStandards, loadStandards, shownRule } = await import("../core/standards.ts");
+    const { acceptProposedStandards, isProposed, loadStandards, shownRule } = await import("../core/standards.ts");
     const standardsTable = (all: Array<{ key: string; version: number; rule: string; golden: unknown[]; requiresInput?: unknown[]; precedes?: unknown[]; writeSwitch?: unknown[]; uses?: unknown[] }>) =>
       table(
         ["STANDARD", "VER", "RULE", "GOLDEN", "CHECKS"],
@@ -2769,15 +2772,20 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       );
     const golden = (key: string) => `gw client standard ${cid} ${key} --rule "…" --golden "companies:<record id>=<expected>"`;
     if (p.bool("accept")) {
+      const { approvedProfile, ICP_STANDARD, isRead, notKnown, profileIsOpen } = await import("../core/icp.ts");
+      const guessed = isProposed(f, cid, ICP_STANDARD);
       const { openSizes } = await import("../core/client-rules.ts");
       const sizes = openSizes(f, cid);
       const adopted = acceptProposedStandards(f, cid, undefined, vouchedWords(p, argv.slice(2), { subject: cid, others: [] }));
-      const { approvedProfile, ICP_STANDARD } = await import("../core/icp.ts");
+      const own = !adopted.some((x) => x.key === ICP_STANDARD) && !isRead(f, cid) && !notKnown(f, cid) && loadStandards(f, cid).some((x) => x.key === ICP_STANDARD);
       const kept = !adopted.some((x) => x.key === ICP_STANDARD) && approvedProfile(f, cid) !== null;
       console.log(`${green("✓")} Adopted ${adopted.length} ${adopted.length === 1 ? "standard" : "standards"} for ${cid}.`);
+      if (own) console.log(`  ${ICP_STANDARD} stays as it was${guessed ? ", and research's version of it is dropped" : ""}: nobody has read it beside the wins yet. To check or change it: gw client icp ${cid}`);
+      else if (!adopted.some((x) => x.key === ICP_STANDARD) && profileIsOpen(f, cid)) console.log(`  ${ICP_STANDARD} isn't adopted: who ${cid} sells to is a question for you. Answer it: gw client icp ${cid}`);
       if (kept) console.log(`  ${ICP_STANDARD} stays the customer profile you approved. To change it: gw client icp ${cid}`);
       if (adopted.length) console.log(`\n${standardsTable(adopted)}\n`);
-      if (sizes) {
+      // While the profile is a question research's isn't taken, and the question covers its size.
+      if (sizes && adopted.some((x) => x.key === ICP_STANDARD)) {
         for (const l of wrap(`Two company sizes: ${sizes.says} This took research's. To take the one in Clay instead:`, termWidth())) console.log(yellow(l));
         console.log(`  gw client standard ${cid} ${ICP_STANDARD} --rule ${quoted(sizes.clay)}${adopted.find((x) => x.key === ICP_STANDARD)?.implementation ? ' --impl "<how to apply it>"' : ""}\n`);
       }

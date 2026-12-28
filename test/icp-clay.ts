@@ -30,6 +30,14 @@ export interface Scenario {
   noContext?: true;
   /** Clay's filter count disagrees with its query count. */
   filterReadsWrong?: true;
+  /** Pages of ids past this many can't be read. */
+  idsFailPast?: number;
+  /** The list of ids leaves this many out, while the count has them. */
+  idsShort?: number;
+  /** Every page after the first is the first again. */
+  idsRepeat?: true;
+  /** A page after this many ids answers without a list. */
+  idsNoList?: number;
   /** The first records read is refused with a rate limit. */
   rateLimited?: true;
   /** Every audiences call is refused, as on a plan without them. */
@@ -89,6 +97,7 @@ export const SCENARIOS = {
     }
     deal(c, 1, { is_won: false }); // lost once, won since: won
     for (let i = 0; i < 7; i++) deal(c, null, {});
+    for (let i = 0; i < 3; i++) deal(c, null, { opportunity_type: "Renewal" }); // no new business, so never among those
     c.companies.push({ id: 701, domain: "old.example", employees: 20, country: "United States", industry: "Field Services" });
     deal(c, 701, { close_date: -400 });
     c.companies.push({ id: 702, domain: "open.example", employees: 20, country: "United States", industry: "Field Services" });
@@ -198,8 +207,12 @@ export function answer(argv: string[], s: Scenario, log: string): void {
   } else rows = data.companies.filter((c) => matches(JSON.parse(flag("--filter")!), c));
   if (command === "audiences records search-count") return ok({ count: rows.length + (s.filterReadsWrong && !query ? 5 : 0) });
   if (command === "audiences records search-ids") {
-    const at = Number(flag("--cursor") ?? 0);
     const size = Number(flag("--limit") ?? 50);
+    if (size > 10_000) return fail(2, "validation_error", "--limit must be less than or equal to 10000");
+    if (s.idsFailPast !== undefined && Number(flag("--cursor") ?? 0) >= s.idsFailPast) return fail(5, "server_error", "boom");
+    if (s.idsNoList !== undefined && Number(flag("--cursor") ?? 0) >= s.idsNoList) return ok({});
+    if (s.idsShort) rows = rows.slice(0, -s.idsShort);
+    const at = s.idsRepeat ? 0 : Number(flag("--cursor") ?? 0);
     return ok({ data: rows.slice(at, at + size).map((r) => r.id), ...(at + size < rows.length ? { cursor: String(at + size) } : {}) });
   }
   fail(2, "validation_error", `the fake doesn't model ${command}`);

@@ -1383,7 +1383,13 @@ Approving is refused, and Publish stops, until one of these is done:
 
 A plain word ("Sales") or a short number is never taken as found, because a step can hold it for another reason. Look at the draft yourself, then use the second way.
 
-A published workflow is held to the same: `gw show` and `gw recheck` say when the live one doesn't show a value you gave, with the command that starts a play to change it. For a play an older `gw` built, `gw check <client>` reads the live workflow first.
+A published workflow is held to the same: `gw show` and `gw recheck` say when the live one doesn't show a value you gave, with the command that starts a play to change it. For a play an older `gw` built, nobody has looked yet, and `gw show`, `gw recheck` and `gw inbox` say so:
+
+```txt
+Not checked yet: whether the live workflow holds owner.fallback, which you gave. To have Greenware look in Clay: gw check acme
+```
+
+At Gate B, `gw` looks when you approve. `can't tell whether … holds` means that the play's `snapshot.json` can't be used, so `gw` doesn't know which version to look at ([way back](#its-snapshotjson-isnt-as-this-factory-signed-it)).
 
 ### "gw couldn't read the draft … whether it holds …"
 
@@ -1771,6 +1777,7 @@ Gate B: nothing was approved, because audit.json changed after Audit passed, so 
   ```
 
 - **`audit.json asks for changes that nobody has ruled on (F1: …)`**: the audit lists a blocker, or a finding only a person can settle, with no ruling of yours for this draft. A finding you accepted with `gw accept` doesn't count here.
+- **`build.json, verification.json or verification.md changed after Verify tested the function`**: a function has no Audit, so its Gate B rests on what Verify tested. Put the file back as it was and approve again, or run the command: Build records the draft again, and Verify tests it again.
 - **`Greenware has no record of audit.json, audit.md and build.json from when Audit passed`**: an older `gw` brought the play to Gate B. Nothing need be wrong.
 
 Run the command as it is printed. Verify and Audit run again on the same draft (after Build, when the command says `--to build`), the tests are run and paid for again, and the play comes back to Gate B. With no build loop left, the line also has a `gw retry` that starts a fresh budget. `gw show` says the same before you approve.
@@ -1840,6 +1847,17 @@ Every `golive.md` line with an arrow (`→` or `->`) is an edit Publish applies,
 ### A play at a gate says "replan needed"
 
 At Gate B, `the client's standards changed since Gate A was approved (icp.company.default)` means exactly that: Gate A approved a plan written under other rules, for example before you approved a new customer profile. Its approval no longer counts, and Publish would stop. Run the command it gives, which has the play planned again. Typing the old rule again with `gw client standard` doesn't clear it, because that makes a new version. If the change was a mistake, restore `clients/<id>/standards.json` from git instead.
+
+At Gate B, a yes is also refused when `spec.md`, `contract.json`, `plan.md` or another file Gate A approved was changed since, or its approval is gone:
+
+```text
+gw: Gate B: Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again.
+Nothing publishes on it. To have it planned again: gw reject acme/lookalikes-01 --gate B --to plan --comment "<what changed>"
+```
+
+Run the command it prints and say what changed. Greenware plans, builds and tests again, and you approve both gates again. For a function or a routine the command is `gw stop … && gw reopen … --gate A`, because rejecting its Gate B only goes back to Build. If the change was a mistake, put the file back as it was, and Gate B takes your yes. On its own, `gw reopen` is refused for a play that waits at a gate, and so is `gw retry`.
+
+`a signed file was changed` instead of `replan needed` means that `approvals/A.json` was edited, damaged or lost, or that `setup.json` is gone. Put it back first ([how](#setupjson-failed-signature-verification-edited-by-hand)), then approve Gate B. Only if you can't, run the printed command.
 
 At either gate:
 
@@ -2523,7 +2541,7 @@ If the play stops there again, the copy can't be used. It may be damaged too, th
 - **A link to a file that isn't there:** put that file back, or put a backup of the ledger in place of the link. `gw` never writes a new ledger through such a link.
 - **A folder in its place:** take the folder out of there, then put a backup of the ledger there. A backup copied into the folder isn't read.
 
-A new, empty ledger loses its record of what the client's plays spent; what `gw` still knows then is in [each play's own record](#the-ledger-has-lost-records-of-a-play). While a play is damaged, `gw run <client>/<play>` doesn't start it, and `gw run`, `gw wait` and `gw questions` give `gw doctor` as its next step; the first two exit `3`.
+A new, empty ledger loses its record of what the client's plays spent; what `gw` still knows then is in [each play's own record](#the-ledger-has-lost-records-of-a-play). At a gate, a `questions.json` that can't be read counts as damage too, because the review shows the answers Clarify assumed. While a play is damaged, `gw run <client>/<play>` doesn't start it, and `gw run`, `gw wait` and `gw questions` give `gw doctor` as its next step; the first two exit `3`.
 
 ### The ledger has lost records of a play
 
@@ -3728,12 +3746,22 @@ The schedule, routine, function, signal or audience filter would run a play buil
 
 `snapshot.json` is the engine's signed record of the draft a play built: which workflow, which version, and which opt-out lists it holds. This one is signed, but it belongs to another play, another workflow or an earlier version, so nothing reads it: Gate B can't be approved, and Verify, Audit, Publish and Document stop before they start. The message names the file and the way back:
 
-- At Gate B: `gw reject <client>/<play> --gate B --comment 'build it again and record the draft'`.
+- At Gate B: `gw reject <client>/<play> --gate B --to build --comment 'build it again and record the draft'` (without `--to build` for a function). `--to verify` is refused, because Verify only reads that record.
 - At Publish: `gw reopen <client>/<play> --gate B --comment 'build it again and record the draft'`.
 - In Build, Verify or Audit: `gw retry <client>/<play> --from build`.
 - Once it is published: put the play's own file back from a backup or git history. Or make a new version with the `gw idea` command in the message.
 
 Build then records the draft again, and needs no other change to pass.
+
+### "its snapshot.json isn't as this factory signed it" or "its snapshot.json is missing"
+
+The play's `snapshot.json` was edited by hand, cut short, damaged or deleted, so nothing uses it. Restore it from git, then approve or retry as before. Without a copy, take the same way back as for one that is not the play's own, above: Build records the draft again. When `spec.md`, `contract.json` or `plan.md` changed too, the message sends the play further back, to Plan or Gate A.
+
+A stopped play can still be retired. `gw retire` then goes by the list of what Greenware made alone, and says so.
+
+### "Greenware couldn't check the draft for golive.md's go-live values"
+
+You reopened a play at Publish, and its `snapshot.json` can't be used. Publish may have started to put `golive.md`'s values in the draft, and without that record Greenware can't put the tested ones back. A test on such a draft runs as if it were live: it can send and write. Before you run the play, open the draft in Clay and set back what is still at its go-live value. `golive.md` lists each one as `tested → live`. Build is told the same.
 
 ### "uses whether the step … cleared somebody" (Build, Gate B)
 
@@ -3911,13 +3939,55 @@ Nothing is wrong. A correction is shown before it is saved. Copy the command und
 
 ### `gw client icp`: "Which of these are targets, and which never?"
 
-Those lines are more than a bare list of markets and sizes: "We are based in Canada and sell to retail companies", "Canada is a stretch", "We avoid retail", `Canada: none`, a ❌. gw can't tell which of the markets are wanted, so it targets none of them, recommends nothing and refuses a plain yes (`These lines aren't settled: …`). Read the client's lines and answer with the command under the question, with `any` where there is no limit and `none` where nothing is ruled out:
+Those lines are more than a bare list of markets and sizes: "We are based in Canada and sell to retail companies", "Canada is a stretch", "We avoid retail", `Canada: none`, a ❌, a list of sizes and markets with something in it that no company in Clay is named after, or more than one group of companies: "Retail companies and companies in the US". gw can't tell which of the markets are wanted, or whether they are all of them, so it targets none and recommends nothing. A plain yes approves `not known yet`. Read the client's lines and answer with the command under the question, with `any` where there is no limit and `none` where nothing is ruled out:
 
 ```bash
 gw client icp acme --set size=20-200 --set countries="United States" --set industries=Construction --set never="residential-only shops"
 ```
 
-It saves nothing yet. It shows the profile that makes, and `Neither a target nor ruled out, though the client's lines name …` lists the markets your answer leaves out. To avoid the question next time, state the profile under plain headings (`## Target`, `## Never`) with one market or size in each bullet and no other words, then run `gw client icp <id> --refresh`.
+It saves nothing yet. It shows the profile that makes, and `Neither a target nor ruled out, though the client's lines name …` lists the markets your answer leaves out. To avoid the question next time, put what the client wants under `## Target`, each kind on one line under its own label (`Industry: Retail, Software`, `Country: US`, `Size: 50-500 employees`), and what it never sells to under `## Never`, with no other words. Then run `gw client icp <id> --refresh`. A client that sells to two different groups has no one filter for both: answer with limits wide enough for both, or approve `not known yet` and name the group in each play.
+
+### `gw client icp`: "the US state or the country?", "the country, or the place in the US?" or "is a US state, and no country"
+
+"Georgia" is both, and gw never picks one. "Jersey" and "Lebanon" are places in the US too, and so is "Peru" in "Peru, US". For the country, answer `the country Georgia`:
+
+```bash
+gw client icp acme --set countries="the country Georgia" --set industries=Retail --set size=any --set never=none
+```
+
+gw filters companies by country, size and industry, so it can't hold a play to a US state. `"Texas" is a US state, and no country` is the same limit, met in an answer. For a state, answer with the country plays may search. The state stays in the rule in the client's own words, and each play still reads it.
+
+### "Which industries does the client sell to?"
+
+Two things lead to this question, on the client sheet and in `gw client icp`. Either few or none of the companies the client won in the last 12 months fit the profile it states, or what it states only describes the client and limits nothing. The first line says which. Answer with the industries it does sell to: `gw client icp <id> --set "industries=Software, Retail"`, or `--correct 'icp.industries=2'` on the sheet. gw lists where the wins are and picks none for you. If the client means what it stated (it is moving to a new market), choose `Target what was stated`. If nobody knows, a plain yes approves `Not known yet`. When the size or the country leaves the wins out, the question is about that.
+
+### "Clay counts … won companies and lists …"
+
+gw asks Clay how many companies or deals match, then reads their ids. The two numbers differ, so some are missing from the counts behind the profile, or came in between. A handful is a CRM that changed while it was read: `gw client icp <id> --refresh` reads it again. If the difference stays large, don't lean on the win rates. A page of ids that Clay can't give at all is different: then nothing is counted, and the last good reading stays.
+
+### "The customer profile is not known yet"
+
+Somebody approved that with `gw client icp`. The `icp.company.default` standard says so, plays ask whom to target, and Gate A has no profile to compare a play with, so read whom it targets yourself. Run `gw client icp <id>` and answer the question to end it.
+
+### `gw client standards`: "icp.company.default isn't adopted"
+
+Who the client sells to is still a question, and research's proposal would answer it with a guess. The other standards were adopted; this one goes on waiting. Run `gw client icp <id>` and answer there.
+
+### `gw client icp`: "Renewals and expansions are in these wins too"
+
+Nothing says yet which of the client's deals are new business, so every won deal counts. A client that mostly renews one kind of company looks as if it wins there. Say which deal types are new business on the client sheet: `gw client approve <id> --expect <code> --correct 'fields.new_business=<types>'`. gw reads the deals again and counts only those. If Clay's deals have no type field, read the shares as customers the client keeps, not as customers it wins.
+
+### `gw client standards`: "icp.company.default stays as it was"
+
+The client has a customer profile in force that nobody has read beside its wins yet. `--accept` adopted the other standards. When the line says `and research's version of it is dropped`, research had proposed one too, and it is gone. Run `gw client icp <id>` to check the one in force, or to change it.
+
+### "… is an answer by itself"
+
+You picked "Not known yet", or "Target what was stated", together with one of the markets. Pick that answer alone, or pick only markets: `--correct 'icp.industries=2, 3'`.
+
+### `gw client icp`: "Those are Salesforce record type ids"
+
+The CRM keeps the kind of each deal as an id, 15 or 18 characters that start with `012`, and Clay doesn't have the names. They are in Salesforce Setup, under Object Manager, Opportunity, Record Types: open one, and its id is in the page's address. Give the id that means new business on the client sheet: `gw client approve <id> --expect <code> --correct 'fields.new_business=<record type id>'`.
 
 ### `gw client icp`: "How the onboarding agent read the client's lines"
 
@@ -3925,11 +3995,7 @@ Nothing is wrong. The research agent read lines gw can't be sure of. Each is sho
 
 ### `gw client icp`: "… is a target only because the agent read this line so"
 
-The line says more than gw can read, so the target rests on the agent alone. Read the whole line: does the client still want that market? "Canada was a push for us through 2024 and we have since handed it to a reseller" doesn't. If the target is right, your yes covers it. If not, correct the part: `gw client icp <id> --set countries="United States"`.
-
-### `gw client icp`: "No company in Clay has an industry by the name in …"
-
-The client wants an industry, a country or a size that no company in its Clay goes by, or that goes by another name there. gw never picks one that is only close. Give Clay's name for it (`gw client icp <id> --details` lists the ones its wins are in): `gw client icp <id> --set industries="Medical Practice"`, or `any`.
+The line says more than gw can read, so the target rests on the agent alone. Read the whole line: does the client still want that market? "Canada was a push for us before a reseller took it over" doesn't. If the target is right, your yes covers it. If not, correct the part: `gw client icp <id> --set countries="United States"`.
 
 ### `gw client icp`: "The onboarding agent read the client's words again since this reading"
 
@@ -3941,7 +4007,7 @@ The agent's `icp-reading.json` can't be used, even after one more try: it quotes
 
 ### `gw client icp`: "Not saved: nothing here can be approved as it stands"
 
-The client's lines aren't settled, gw found no such size, country or industry in Clay, or it shows options and recommends none. In the first two, approving would quietly target everything, so give each part the message names, or `any`: `gw client icp <id> --set countries="United States" --set industries=any`. In the third (`Choose one of the options`), copy the command of the option you want.
+The client's lines aren't settled, or gw shows options and recommends none. In the first, approving a part of them would quietly target everything else, so give each part the message names, or `any`: `gw client icp <id> --set countries="United States" --set industries=any`. In the second (`Choose one of the options`), copy the command of the option you want.
 
 ### `gw client icp`: "What was stated can't be kept as it is"
 
@@ -3978,7 +4044,8 @@ The message says why.
 
 - `Clay counts … companies for its filter and … for the same rule as a query`: Clay read the two forms differently, usually because a size field holds text such as `51-200`. gw won't give plays a filter it can't trust. If the client has a number field for size, map it with `gw client decide <id> fields.company_size '<field name>'`, then `gw client icp <id> --refresh`.
 - `it sets no size, country or industry limit`, or that gw reads none in it: give one, for example `--set rule="50-1,000 employees in the United States"`.
-- `no company in Clay has …`: use a value the message lists.
+- `no company in Clay has …`: use a value the message lists. When it lists none, answer that part with `any`.
+- `Clay's companies have no … field to filter on`: answer that part with `any`. If Clay's companies hold no size, country or industry at all, gw can't count a profile. Say who the client sells to yourself, and every plan has to follow those words: `gw client standard <id> icp.company.default --rule '…'`.
 - `what the profile says beyond size, country and industry is … characters`: every play reads those words whole, so gw won't shorten them. Shorten them yourself with `gw client standard <id> icp.company.default --rule '…'`.
 
 ### `gw client icp`: "looks like it holds a password"
@@ -3991,7 +4058,7 @@ With nothing read, there is no profile to show and the exit code is 1. The line 
 
 ### "has no standards.proposed.json"
 
-`gw client standards <client> --accept` has no proposal to adopt. Run `gw client research <client>` first (on the scripted twin too, where it proposes the five core standards). Accepting removes the proposal, so a second `--accept` says this as well: `gw client standards <client>` lists what is already in force. If research ran and still left no proposal, its `standards.json` was invalid: research printed `standards.json from the research agent was not valid and was skipped`. Run research again, or set each standard with `gw client standard`.
+`gw client standards <client> --accept` has no proposal to adopt. Run `gw client research <client>` first (on the scripted twin too, where it proposes the five core standards). Accepting removes the proposal (all but the customer profile, while that is [a question for you](#gw-client-standards-icpcompanydefault-isnt-adopted)), so a second `--accept` says this as well: `gw client standards <client>` lists what is already in force. If research ran and still left no proposal, its `standards.json` was invalid: research printed `standards.json from the research agent was not valid and was skipped`. Run research again, or set each standard with `gw client standard`.
 
 ### "Nothing was approved: …'s sheet changed since you read it"
 
@@ -4131,7 +4198,7 @@ The play is running, ready or at a gate, or it hasn't reached the gate you named
 
 Its workflow is live, so it can't be answered, rejected, retried or reopened. A play that stopped in Publish or Document after the workflow went live can't be reopened either; `gw retry` finishes it.
 
-"may already be published" means a publish of this play is live in Clay, or may still go live. `gw reopen` looks in Clay before it says so, and names what it found: a live version, an approval nobody decided ("Deny aar_… in Clay"), or a publish without an answer, with the `gw client resolve-call` command that records it. Do what it says and run `gw reopen` again. `gw retry <client>/<play>` checks Clay first too, and finishes the play when a version is live. A function whose conversion Clay never confirmed is different: look at it in Clay, then reopen Gate B with what Clay shows, as the message says. To leave that version as it is, start the new play the message prints: `gw idea <client> 'change <client>/<play>: …'`. Unpublish the old workflow in Clay once the new one is ready.
+"may already be published" means a publish of this play is live in Clay, or may still go live. `gw reopen` looks in Clay before it says so, and names what it found: a live version, an approval nobody decided ("Deny aar_… in Clay"), or a publish without an answer, with the `gw client resolve-call` command that records it. Do what it says and run `gw reopen` again. `gw retry <client>/<play>` checks Clay first too, and finishes the play when a version is live; where the play first asks you to look in Clay, the message prints it with the code that says you did (`--looked <code>`). A function whose conversion Clay never confirmed is different: look at it in Clay, then reopen Gate B with what Clay shows, as the message says. To leave that version as it is, start the new play the message prints: `gw idea <client> 'change <client>/<play>: …'`. Unpublish the old workflow in Clay once the new one is ready.
 
 ### "can't be reopened yet: golive.md's go-live values are still in the draft"
 
