@@ -46,6 +46,9 @@ test("only Verify may read holdouts, and only Clarify may write the questions", 
       expect(p.denyWrite).toContain(path);
     }
     expect(p.denyWrite).toContain("/f/plays/acme/p1/.greenware/context/**");
+    // Publish writes ops.md, and every stage may read it.
+    expect(p.denyWrite).toContain("/f/plays/acme/p1/ops.md");
+    expect(p.denyRead).not.toContain("/f/plays/acme/p1/ops.md");
     expect(p.denyRead).not.toContain("/f/plays/acme/p1/.greenware/context/**");
     // The two lists are the ordered rules, with nothing lost.
     expect(p.denyRead.length + p.denyWrite.length).toBe(p.rules.length);

@@ -29,7 +29,7 @@ import { planRisks } from "./plan-risks.ts";
 import { askedIn, type Decision, feedbackText, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, setsCondition, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isPlaceholder, isYes, linesOf, oneLine, quoteArg, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, wordsSetAside, WHAT_IS_WRONG } from "./reasons.ts";
 export { setAside } from "./reasons.ts";
-import { marked } from "./gate-block.ts";
+import { costsToApprove, marked } from "./gate-block.ts";
 import { audienceMapAtGate, gateReviewLines, type MapAtGate, type ReviewLine } from "./review.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError, unansweredCalls } from "../clay/clayx.ts";
@@ -2830,6 +2830,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     review: d.recorded?.review ?? (covers?.at || covers?.hash ? covers : undefined),
     // One being finished keeps what the person was shown, never what is there now.
     staysOff: d.recorded ? d.recorded.staysOff : d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow" ? (draftSteps(f, state).off ?? []).map(({ id, name, why }) => ({ id, name, why })) : undefined,
+    costs: d.recorded ? d.recorded.costs : d.gate === "B" && d.decision === "approved" ? costsToApprove(f, state) : undefined,
     acknowledgedTodos: acknowledgedTodos?.length ? acknowledgedTodos : undefined,
     ...(d.decision === "approved" ? { shown: d.recorded ? d.recorded.shown : shownNow() } : { sentBack: { to: d.to, rows: rows.length ? rows : undefined, approve: d.approveReplan || undefined, asIs: d.asIs === true || undefined } }),
   });

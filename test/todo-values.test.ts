@@ -10,6 +10,7 @@ import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { checkClient } from "../src/core/check.ts";
 import { noteDraftValues, seenInDraft } from "../src/core/draft-values.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
+import { blockLines, gateBlock } from "../src/core/gate-block.ts";
 import { inFlightReplans } from "../src/core/gate-replan.ts";
 import { reopenGate } from "../src/core/gates.ts";
 import { listInbox } from "../src/core/inbox.ts";
@@ -157,6 +158,35 @@ describe("whether the draft holds a value", () => {
     approveB();
     expect((await go()).status).toBe("done");
     expect(shown()).toBe("");
+  });
+
+  test("YOUR ANSWER says that approving is refused, and names the commands that work before any flag", async () => {
+    await atGateB([owner]);
+    const block = () => gateBlock(t.f, now(), "B");
+    const answer = () => block().sections.find((s) => s.id === "answer")!.lines;
+    const before = answer().map((l) => l.text);
+    expect(before[0]).toBe("Gate B needs these 3 from you:");
+    record(owner.key, { value: ID });
+    const now3 = answer();
+    expect(now3.slice(0, 4)).toEqual([
+      { severity: "bad", say: true, text: "Gate B can't be approved yet, whatever flags you add: owner.fallback was supplied after this draft was built, so the draft doesn't hold it" },
+      { severity: "info", say: true, indent: 1, text: `Have Build put it in, and Verify test that draft: ${REJECT}` },
+      { severity: "info", say: true, indent: 1, text: `Or, if the workflow doesn't need owner.fallback, because you did it in Clay yourself: ${DONE} --no-value` },
+      { severity: "info", text: "Once that is settled, approving this draft would need these 2 from you too. A new draft is tested first, and may need others:" },
+    ]);
+    // Every flag the block names stands under that sentence.
+    expect(now3.slice(4).map((l) => l.text)).toEqual(before.slice(1, 3));
+    expect(now3.slice(0, 4).filter((l) => /--(?:ack|accept)/.test(l.text))).toEqual([]);
+    // Beside the prompt it comes before everything else.
+    expect(block().beside![0]).toBe("can't be approved yet: needs one more build first");
+    expect(blockLines(block()).map((l) => l.text).join("\n")).toContain("can't be approved yet, whatever flags you add");
+    // The refusal is real, with every flag given, and so are both ways on.
+    expect(() => approveB([owner.key])).toThrow("the draft doesn't hold it");
+    record(owner.key, { noValue: true });
+    expect(answer()[0]!.text).toBe("Gate B needs these 2 from you:");
+    expect(block().beside ?? []).not.toContain("can't be approved yet: needs one more build first");
+    approveB();
+    expect(now().stage).toBe("publish");
   });
 
   test("a Build that changed nothing leaves the warning, though the draft was recorded again since", async () => {
