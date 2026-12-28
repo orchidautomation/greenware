@@ -10,12 +10,14 @@ import { join } from "node:path";
 import { approve, pageLines, reviewSheet } from "../src/cli/client-sheet.ts";
 import { liveNowLines } from "../src/cli/live-now.ts";
 import { runStart } from "../src/cli/start.ts";
+import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { type ClientPart, factsHash, type SheetFact } from "../src/core/client-facts.ts";
 import { buildSheet, previewSheet } from "../src/core/client-sheet.ts";
 import { type Factory, loadFactory, stateDir } from "../src/core/factory.ts";
 import { listPlays, loadPlay, playDir, refString } from "../src/core/play.ts";
 import { savePause } from "../src/core/pause-record.ts";
 import { loadReps, readRep, saveReps } from "../src/core/reps.ts";
+import { clientParts } from "../src/core/client-parts.ts";
 import { movedBy } from "../src/core/sheet-lines.ts";
 import { numberIn, plainAnswer } from "../src/core/plain-answer.ts";
 import { answeredSize, sizeQuestion } from "../src/core/size-question.ts";
@@ -29,6 +31,12 @@ const AT = "2026-12-01T00:00:00.000Z";
 const REP = "reps.005SIM000000001AAA";
 const RILEY = "Riley Novak, riley@fernwick.example, active";
 const CLAY = "Field service companies with 200–2,000 employees in North America";
+/** A read in which Clay names two people for every owner: the client's page asks who each is. An owner with no name in Clay is no question there. */
+const twoNames = (f: Factory, client: string) => {
+  const { mac: _, ...r } = loadReps(f, client);
+  const says = ["Riley Novak", "Sam Osei"].map((name) => ({ name, won: 1, open: 0 }));
+  writeSignedRecord(f, join(f.root, "clients", client, "reps", "reps.json"), "reps.json", { ...r, found: { ...r.found!, owners: r.found!.owners.map((o) => ({ ...o, says })) } });
+};
 
 describe("a first client on the twin, from gw start to the live workflow", () => {
   const env: Record<string, string | undefined> = {};
@@ -46,7 +54,7 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
     const root = join(home, "factory");
     const lines: Array<[RegExp, string]> = [
       [/demo/, "n"], [/folder|Where/i, root], [/domain/, "northwind.example"], [/short id/, ""], [/Sign in/, "y"], [/Research /, "y"],
-      [/: answer 1 or 2/, RILEY], [/: answer 1 or 2/, "1"], [/^ *Press Enter to approve with 1 correction/, RILEY], [/^ *Press Enter to approve with 2 corrections/, ""], [/Pick a number/, "1"],
+      [/: answer 1 or 2/, RILEY], [/: answer 1 or 2/, "1"], [/^ *Press Enter to approve with 1 correction/, ""], [/Pick a number/, "1"],
     ];
     let from = 0;
     const code = await runStart({
@@ -79,23 +87,31 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
     const page = asked.find((x) => x.since.includes("Northwind: "))!.since;
     expect(page).toContain("Which company size is right? Clay's business context says 200–2,000 employees, and research proposes 50–1,000 employees.");
     expect(page).toContain(`1. Clay's business context: ${CLAY}`);
-    expect(page).toContain("Nothing is approved until you answer 1 of them.");
+    expect(page).toContain("1 question still open. Nothing is approved until you answer it.");
     expect(loadStandards(f, "northwind").find((x) => x.key === "icp.company.default")!.rule).toStartWith(CLAY);
   });
 
-  test("with two questions open a plain answer is refused with the lines to type, and with one left it is taken", () => {
+  test("an owner without a name is one line and no question, and a rep typed at another question is told where reps go", () => {
+    const page = asked.find((x) => x.since.includes("Northwind: "))!.since;
+    expect(page).toContain("1 question for you");
+    expect(page).toContain("1 owner has no name yet.");
     const refused = asked.find((x) => x.since.includes("Not taken"))!.since;
-    expect(refused).toContain(`${REP}=${RILEY}`);
+    expect(refused).toContain("Reps go on the rep list: gw client reps northwind");
     expect(asked.map((x) => x.since).join(" ")).not.toContain("--correct");
-    expect(loadReps(f, "northwind").reps).toMatchObject([{ name: "Riley Novak", email: "riley@fernwick.example", status: "active" }]);
+    expect(loadReps(f, "northwind").reps).toEqual([]);
   });
 
-  test("a rep's correction shows that rep, and no line about anything else", () => {
-    const shown = asked.find((x) => x.q.includes("Press Enter to approve with 2 corrections"))!.since;
+  test("with two questions open a plain answer is refused with the lines to type, and with one left it is taken and shows that rep alone", async () => {
+    fresh({ size: true, rep: true });
+    const r = await prompt([RILEY, "1", RILEY, ""]);
+    expect([r.done, r.lines]).toEqual([true, [`${REP}=${RILEY}`]]);
+    expect(r.said).not.toContain("--correct");
+    const shown = r.said.slice(r.said.lastIndexOf("On Enter this will be saved"), r.said.indexOf("✓ Approved"));
     expect(shown).toContain(`${REP} was: `);
     expect(shown.match(/ was: /g)).toHaveLength(2); // the size that was answered, and the rep
-    expect(flat(said)).not.toContain("Changed with it:");
-    expect(flat(said)).not.toMatch(/icp\.check_\d was:/);
+    expect(r.said).not.toContain("Changed with it:");
+    expect(r.said).not.toMatch(/icp\.check_\d was:/);
+    expect(loadReps(g, "initech").reps).toMatchObject([{ name: "Riley Novak", email: "riley@fernwick.example", status: "active" }]);
   });
 
   test("a line that the yes itself changes isn't shown as changed by a rep's correction", () => {
@@ -104,6 +120,7 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
     const { standards } = JSON.parse(readFileSync(path, "utf8")) as { standards: Array<{ key: string; rule: string }> };
     // Research names no size, so there is nothing to ask: the yes takes its words, and the reading of Clay's is an old one by that.
     writeFileSync(path, JSON.stringify({ standards: standards.map((x) => (x.key === "icp.company.default" ? { ...x, rule: "Mid-market field service businesses" } : x)) }));
+    twoNames(f, "globex");
     const { hash } = buildSheet(f, "globex");
     const says = (corrections: string[]) => {
       const o = previewSheet(f, "globex", { expect: hash, corrections });
@@ -120,6 +137,8 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
   const SIZE = "rules.icp.company.default";
   /** Its own factory: simulated Clay holds a business context for a factory's first client only. */
   let g: Factory;
+  /** The page's parts, with Clay's answer about the owners when `rep` is open. */
+  let parts: ClientPart[] = [];
   /** A client nobody has answered anything for, each time from the same files, with these of its questions open. */
   const fresh = (() => {
     let kept = "";
@@ -138,14 +157,16 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
       const { standards } = JSON.parse(readFileSync(path, "utf8")) as { standards: Array<{ key: string; rule: string }> };
       if (!open.size) writeFileSync(path, JSON.stringify({ standards: standards.map((x) => (x.key === "icp.company.default" ? { ...x, rule: "Mid-market field service businesses" } : x)) }));
       if (open.rule) setStandard(g, "initech", { key: "customer.definition", rule: "Whoever pays us", by: "dana" });
-      if (!open.rep) saveReps(g, "initech", [readRep(REP.slice(5), RILEY)], "dana");
+      parts = clientParts().map((p) => (p.id === "reps" && open.rep ? { ...p, collect: async (f) => (twoNames(f, "initech"), []) } : p));
+      if (open.rep) twoNames(g, "initech");
+      else saveReps(g, "initech", [readRep(REP.slice(5), RILEY)], "dana");
       return dir;
     };
   })();
   const prompt = async (answers: Array<string | null>) => {
     const log: string[] = [];
     const asks: string[] = [];
-    const done = await reviewSheet(g, "initech", async (q) => { asks.push(q); return answers.shift() ?? null; }, (l) => log.push(Bun.stripANSI(l)), undefined, () => ({ columns: 80, rows: null }));
+    const done = await reviewSheet(g, "initech", async (q) => { asks.push(q); return answers.shift() ?? null; }, (l) => log.push(Bun.stripANSI(l)), parts, () => ({ columns: 80, rows: null }));
     const from = log.findIndex((l) => l.includes("Not taken: "));
     return { done, asks, log, said: flat(log), refused: from >= 0, lines: from < 0 ? [] : log.slice(from).flatMap((l) => /^ {4}((?:rules|reps|fields|icp)\.\S+=.*)$/.exec(l)?.[1] ?? []) };
   };

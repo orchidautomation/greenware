@@ -186,9 +186,9 @@ Decide
       be changed while Clarify waits (the old one stays in questions.json);
       --standing: holds for every later play of the client. --not-a-secret (here
       and on every command that keeps your words): you read what gw took for a
-      password, and it isn't one; a known key is always refused. An email address
-      that may be a rep's is saved in your words only when you say yes to it in
-      your own terminal, here as on every such command. An answer to a
+      password, and it isn't one; a known key is always refused. An email
+      address that may be a rep's is saved in your words only when you say yes
+      in your own terminal, here as on every such command. An answer to a
       question that changed since gw last showed it is refused, with the new
       question and the --expect that answers it. Once the play's idea was read
       again, every answer needs --expect: gw questions prints it. A

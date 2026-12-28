@@ -141,7 +141,7 @@ test("Ctrl-C on the client's sheet: gw ends with the command that has the correc
   for (const [name, code] of Object.entries(asker)) {
     writeFileSync(driver, `${code}\nimport { reviewSheet } from "${SRC}/cli/client-sheet.ts";\nimport { loadFactory } from "${SRC}/core/factory.ts";\nawait reviewSheet(loadFactory(${JSON.stringify(f.root)}), "acme", ask, console.log);\nconsole.log("went on");\na.close();\n`);
     sh.type(`clear; bun ${driver}\r`);
-    await sh.says("Press Enter to approve, type your answer, or", sh.screen().length);
+    await sh.says("Press Enter to approve, or fix a line", sh.screen().length);
     sh.type("persona.default=CFO\r");
     const asked = await sh.says("Press Enter to approve with 1 correction", sh.screen().length - 1);
     sh.type("\u0003");
