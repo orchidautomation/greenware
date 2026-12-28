@@ -3110,7 +3110,7 @@ A stage sent back by a rejection or a reading correction must address the feedba
 The approved plan can't work as it is written: a step or a source it names doesn't give what the play needs. For example, Clay's Look up in Audiences step never returns deals, so a check on a customer's won deals has nothing to go by. Retrying stops there again. Read what the message offers instead, pick one, and send the play back to Plan with the command it prints:
 
 ```bash
-gw reopen acme/renewal-01 --gate A --comment "Read the won deals from Salesforce, read only"
+gw reopen acme/renewal-01 --gate A --comment 'Read the won deals from Salesforce, read only'
 ```
 
 Plan writes it again, and you approve it at Gate A again. Retry only when you have put right, outside Greenware, what the plan names.
