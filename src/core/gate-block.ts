@@ -45,7 +45,7 @@ import {
   audienceMapAtGate, type MapAtGate,
   answerLines, csvRowsLine, cut, fieldMeaningLines, type GateACreates, gateACreates, type GateBAssertion, type GateBReport, gateBReport, laterLines, ownRowsLine, plainLine, queryLines, replannedLines, repsChangedLines,
   type ReviewLine, runRowsLine, signalEventLines, todoText, unusedSuppressionLines,
-  optOutListLines,
+  optOutListLines, optOutRecordLines,
 } from "./review.ts";
 import { ApprovedCosts, type PlayState } from "./schemas.ts";
 import { declaredSends, sendLines } from "./send-to.ts";
@@ -226,6 +226,8 @@ export interface GateAFacts {
   gets?: ReviewLine[];
   /** Which saved opt-out lists it applies or only checks, and what the tests showed of them. */
   outs?: ReviewLine[];
+  /** Which opt-out field or list it reads, and that a second record with the same email isn't confirmed (opt-out-records.ts). */
+  records?: ReviewLine[];
   /** Published plays that the idea names, which keep running (live-workflows.ts). */
   keeps?: string[];
   counts: CutCount[];
@@ -502,6 +504,7 @@ function blockA(x: GateAFacts): GateBlock {
         ...(g.profile ? [line(g.profile.text, g.profile.warn ? "warn" : "info")] : []),
         ...whoGets(x.gets),
         ...taken(x.outs ?? []),
+        ...taken(x.records ?? []),
         ...x.counts.filter(inFront).map((c) => countLine(c, x.countedAt)),
         ...(x.privateFields.length ? [line(`Keeps private data about people in Clay: ${quoted(x.privateFields)}`, "warn")] : []),
         ...taken(g.creates.names, -2),
@@ -590,6 +593,10 @@ export interface GateBFacts {
   gets?: ReviewLine[];
   /** Which saved opt-out lists it applies or only checks, and what the tests showed of them. */
   outs?: ReviewLine[];
+  /** Which opt-out field or list it reads, and that a second record with the same email isn't confirmed (opt-out-records.ts). */
+  records?: ReviewLine[];
+  /** Audiences the plan leaves people out by that nothing going live uses. */
+  suppression?: ReviewLine[];
   /** Published plays that the idea names, which keep running. */
   keeps?: string[];
   owed: ReviewLine[];
@@ -818,6 +825,7 @@ function whoAtB(x: GateBFacts): BlockLine[] {
     ...(x.report.goLive?.triggers ?? []).flatMap((t) => (t.live ?? []).map((l) => line(l))),
     ...whoGets(x.gets),
     ...taken(x.outs ?? []),
+    ...taken(x.records ?? []),
     ...taken(x.held ?? []),
   ];
 }
@@ -1172,6 +1180,7 @@ function againstPlan(x: GateBFacts, differences: readonly string[]): { first: Bl
     ...startsFirst(starts), ...changed, ...numbers, ...unnamed, ...twice,
     ...unplanned.filter(([b]) => b.does === "unknown").map((u) => u[1]),
     ...(blind.length ? [mark(blind, `Not in the plan you approved, and Greenware couldn't read what ${blind.length === 1 ? "it does" : "they do"}: ${listed(blind)}`), ...blind.map((b) => said(line(`${called(b.name)}: ${says(reasons.of("added", b.key))}`, "info", 1)))] : []),
+    ...taken(x.suppression ?? []),
     ...moved,
     ...heavy.filter((p) => !weightOf(p)).flatMap(notBuilt),
     ...unclear,
@@ -1634,7 +1643,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
       cost: { measured: measuredLine(f, play), spent: spentLine(f, play), others: othersLine(f, play), signals: signalPrices(f, play, "B"), estimate: estimated && estimated.source === "draft" ? runCost(estimated) : null },
       siblings: play.deliverable === "workflow" ? recordedLiveSiblings(f, play) : [],
       ...capsOf(f, play), untested: untestedSteps(f, play),
-      got: play.deliverable === "workflow" ? whoGotRows(f, play) : null, gets: sendLines(f, play, "B"), outs: optOutListLines(f, play, "B"), keeps: play.deliverable === "workflow" ? namedLines(f, play, "B") : [],
+      got: play.deliverable === "workflow" ? whoGotRows(f, play) : null, gets: sendLines(f, play, "B"), outs: optOutListLines(f, play, "B"), records: optOutRecordLines(f, play, "B"), suppression: unusedSuppressionLines(f, play, "B"), keeps: play.deliverable === "workflow" ? namedLines(f, play, "B") : [],
       owed: owedLines(f, play), refusal: gateBRefusal(f, play), ...(exportCommands(f, play).length ? { results: exportCommands(f, play) } : {}), later: laterLines(f, play), repsChanged: repsChangedLines(f, play), signals: engineSignalLines(f, play), trusts: trustsListLine(f, play),
     };
   }
@@ -1669,7 +1678,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
   }
   return {
     gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play), others, ...moved, missing: cuts.problem ? [cuts.problem] : [], idea: play.idea, reading: currentReading(f, play), plan: play.deliverable === "workflow" ? planShape(dir) : null, workflow: play.deliverable === "workflow", runs: runsOf(play),
-    sends: readPlanSends(f, play), outs: optOutListLines(f, play, "A"), ...(play.deliverable === "workflow" ? { gets: sendLines(f, play, "A"), keeps: namedLines(f, play, "A") } : {}), counts: cuts.cuts, ...(countedAt ? { countedAt: utc(countedAt) } : {}),
+    sends: readPlanSends(f, play), outs: optOutListLines(f, play, "A"), records: optOutRecordLines(f, play, "A"), ...(play.deliverable === "workflow" ? { gets: sendLines(f, play, "A"), keeps: namedLines(f, play, "A") } : {}), counts: cuts.cuts, ...(countedAt ? { countedAt: utc(countedAt) } : {}),
     cost: estimate ? { ...estimate, ...base } : { perRun: null, ...base },
     goLive: goLiveOf(f, play), words: [...partOf(dir, "spec.md", "Goal", "The goal, as spec.md writes it"), ...partOf(dir, "plan.md", "Cost estimate", "The planner's notes on cost (plan.md)")],
     privateFields: fields.filter((x) => PRIVATE.test(x)),
@@ -1680,7 +1689,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     groups: {
       lead: nothingHandedOff(f, play).map(({ text }) => ({ text, tone: "bad" as const })), replanned: replannedLines(play), risks: play.deliverable === "workflow" || existsSync(join(dir, "plan.md")) ? planRisks(dir) : [], reps: repsGateLines(f, play).map((text) => ({ text, tone: "warn" as const })),
       queries: [...queries.answered, ...queries.rest], holdouts: noHoldouts ? holdoutsDecisionLine(noHoldouts) : null, meanings: fieldMeaningLines(f, play), profile: profileLine(f, play), answers: answerLines(f, play), creates: gateACreates(f, play),
-      suppression: unusedSuppressionLines(f, play), signalEvents: signalEventLines(f, play), notOnboarded: readinessWarning(f, play.client) || null, unreadable: pending.unreadable ?? null,
+      suppression: unusedSuppressionLines(f, play, "A"), signalEvents: signalEventLines(f, play), notOnboarded: readinessWarning(f, play.client) || null, unreadable: pending.unreadable ?? null,
     },
   };
 }

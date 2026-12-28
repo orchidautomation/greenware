@@ -200,7 +200,9 @@ test("the harmless play has at most three marked lines at each gate, beside what
   for (const gate of ["A", "B"] as const) {
     const said = marked(gateBlock(alone.f, loadPlay(alone.f, calm), gate).sections.filter((s) => s.id !== "verdict").flatMap((s) => s.lines)).filter((l) => !/^A\d+[ ,]|--accept-unverified/.test(l))
       // Simulated Clay's draft names no audience and no schedule, so this play's start can't be told from the plan's.
-      .filter((l) => !/^Starts by audience_scheduled\..* the draft names no audience; .* the draft has no schedule\./.test(l));
+      .filter((l) => !/^Starts by audience_scheduled\..* the draft names no audience; .* the draft has no schedule\./.test(l))
+      // This play reads no opt-out field, and both gates say so (ORCHID-792).
+      .filter((l) => !/^Opt-outs: Greenware can't tell which opt-out field or list this play uses/.test(l));
     expect([gate, said.length <= 3, said]).toEqual([gate, true, said]);
   }
 });
