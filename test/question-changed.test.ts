@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { correctReading, decideGate } from "../src/core/gates.ts";
+import { KEPT_FILE } from "../src/core/kept.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions, markShown, questionPrint, QuestionChanged, questionsPath, questionsPrint } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -154,6 +155,8 @@ test("answers in a gate comment are held to the same: a changed question refuses
   const file = JSON.parse(readFileSync(questionsPath(t.f, ref), "utf8"));
   file.questions[0].question = "Which domains must never be emailed?";
   writeFileSync(questionsPath(t.f, ref), JSON.stringify(file));
+  // What gw saved of the settled questions goes with them: Clarify asked these afresh.
+  rmSync(join(playDir(t.f, ref), KEPT_FILE));
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Q1: US only" })).toThrow("Your comment answers Q1, which changed since you last saw it, so nothing was recorded. Q1 now asks: Which domains must never be emailed?");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
   markShown(t.f, ref, all(ref));
@@ -338,7 +341,11 @@ test("an assumed answer that changes while its review is read in the popup is sh
     await gatesPopup(t.f, { asker: { question: async (prompt: string) => {
       // Somebody else changes what Q1 is taken as while the first pages are read.
       if (prompt.includes("enter for more")) {
-        if (!asks++) writeFileSync(path, JSON.stringify({ ...loadQuestions(t.f, ref)!, questions: all(ref).map((x) => (x.id === "Q1" ? { ...x, answer: "nobody at Initech" } : x)) }));
+        if (!asks++) {
+          const file = JSON.stringify({ ...loadQuestions(t.f, ref)!, questions: all(ref).map((x) => (x.id === "Q1" ? { ...x, answer: "nobody at Initech" } : x)) });
+          rmSync(join(playDir(t.f, ref), KEPT_FILE)); // gw did it, so its copy isn't the old answer
+          writeFileSync(path, file);
+        }
         return "";
       }
       reviews++;

@@ -19,6 +19,8 @@ const COMMAND = /\bcurl\b|(?:^|\s)(?:-X|--request)[\s=]*[A-Za-z]/;
 const DESCRIBES: ReadonlySet<string> = new Set(["type", "description", "title", "name", "format", "examples", "required", "nullable", "const", "default"]);
 /** Settings that go out with the call, beside its address. */
 const SENT = /header|query|param|body|payload/i;
+/** One query field by its name, as Clay keeps it: `queryString|domain`. A row's value there is part of the address. */
+const QUERY_FIELD = /^(?:params?|query[^|]*)\|[^|]+$/i;
 /** Says something of a step or an input, and nothing of the call. */
 const PROSE: ReadonlySet<string> = new Set(["name", "description", "title", "label", "id", "nodeId", "actionKey", "actionPackageId"]);
 const READS = /^(?:get|head)$/i;
@@ -31,7 +33,7 @@ export interface HttpCall {
    * a setting beside it that Greenware doesn't recognise, so nobody may take it for a plain GET.
    */
   does: "reads" | "sends" | "unclear";
-  /** Every place that says a method fixes GET or HEAD, and the only thing unclear, if any, is a value a row brings into the address. */
+  /** Every place that says a method fixes GET or HEAD, and the only thing unclear, if any, is a value a row brings into the address or one of its query fields. */
   get: boolean;
   /** Something beside the method can change it. */
   overridden: boolean;
@@ -83,7 +85,7 @@ export function httpCall(step: unknown, action: string): HttpCall {
     if (OVERRIDE.test(name) || OVERRIDE.test(last)) return void (overridden = true);
     if (METHOD.test(last)) return method(x, under === "properties");
     if (MENTIONS.test(name)) unclear = true;
-    if (SENT.test(name) && fromRow(x)) unclear = true;
+    if (SENT.test(name) && fromRow(x)) QUERY_FIELD.test(name) ? (byRow = true) : (unclear = true);
     if (ADDRESS.test(last) && under !== "properties") {
       const at = addressOf(x);
       if (at) addresses.add(at);

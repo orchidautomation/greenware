@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { PACKAGE_ROOT } from "../src/core/factory.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
-import { draftFacts } from "../src/core/draft-reach.ts";
+import { type DraftFacts, draftFacts } from "../src/core/draft-reach.ts";
 import { declaredSends, draftSends, linesOf, nobodySends, planSendErrors, readGets, sendLines } from "../src/core/send-to.ts";
 import { onRepList, repsGraphErrors } from "../src/core/play-reps.ts";
 import { FIND_NODE, loadReps, readRep, saveReps, WHO_NODE, WHO_OUTPUTS, whoCode } from "../src/core/reps.ts";
@@ -54,11 +54,11 @@ const dm = (from: Json, ...edges: object[]) => node("send", "tool", "Send", edge
 const task = (from: Json, ...edges: object[]) => node("send", "tool", "Send", edges.length ? edges : [into("live", "live")], { to: from }, act("create-object", { object_type: lit("Task"), "object_fields|OwnerId": ref("{{to}}"), "object_fields|Subject": lit("Review") }));
 type Says = Record<string, string>;
 /** What Build makes of a draft, with what the plan says of its steps: "Send" goes to a rep, and nobody gets anything from the others, unless `says` does. */
-function sent(nodes: Json[], says: Says = {}, read: (args: string[]) => unknown = () => undefined, over: { graph?: Json; old?: true } = {}) {
+function sent(nodes: Json[], says: Says = {}, read: (args: string[]) => unknown = () => undefined, over: { graph?: Json; old?: true; readOnly?: DraftFacts["readOnly"] } = {}) {
   const graph = over.graph ?? { summary: { edges: [] }, nodes };
   const all: Says = { ...Object.fromEntries(nodes.map((n) => [n.name, "nobody"])), Send: "rep", ...says };
   return draftSends({
-    graph, facts: draftFacts(t.f, REF, read), ref: "acme/p-01", settings: ["alerts_channel"], onList: onRepList(t.f, "acme"),
+    graph, facts: { ...draftFacts(t.f, REF, read), ...(over.readOnly ? { readOnly: over.readOnly } : {}) }, ref: "acme/p-01", settings: ["alerts_channel"], onList: onRepList(t.f, "acme"),
     says: over.old ? null : new Map(Object.entries(all).filter(([, x]) => x).map(([name, x]) => [name.toLowerCase(), readGets(x)])),
   });
 }
@@ -179,6 +179,8 @@ test("a step the plan gives to nobody can hold only what reads, whatever else th
   const read = (args: string[]) => (args[0] === "claygents" ? (known[args[2]!] ?? null) : null);
   const of = (n: Json, more: Json[] = []) => sent([...base(), good(), n, ...more], {}, read).errors;
   const http = (config: object) => tool(act("http-api-v2", config, "4299091f-3cd3-4d68-b198-0143575f471d"));
+  const lookup = { url: lit("https://data.example/find"), method: lit("GET"), "headers|X-Api-Key": lit("k"), "queryString|domain": ref("{{domain}}") };
+  const ai = (config: object) => tool(act("use-ai", { useCase: lit("claygent"), prompt: lit("Look the company up"), ...config }, "67ba01e9-1898-4e7d-afe7-7ebe24819a57"));
   const able: [string, Json, string][] = [
     ["an MCP server", agent("c_mail"), 'it is an agent (c_mail) that can use the MCP server "company-mail", and Greenware can\'t tell what that does.'],
     ["an agent's tool nobody reviewed", agent("c_app"), "it is an agent (c_app) that can use \"acme-score\""],
@@ -187,6 +189,13 @@ test("a step the plan gives to nobody can hold only what reads, whatever else th
     ["an agent Clay doesn't show", agent("c_gone"), "whose tools Clay didn't show"],
     ["an action nobody reviewed", tool(act("acme-score", {}, "pkg_acme")), 'it runs the action "acme-score"'],
     ["Clay's AI step with an MCP server", tool(act("use-ai", { useCase: lit("claygent"), mcpSettings: lit("[{\"server\":\"mail\"}]") }, "67ba01e9-1898-4e7d-afe7-7ebe24819a57")), "it may write or send (use-ai)"],
+    ...([["tools", ["send-email"]], ["connectors", ["slack"]], ["integrations", [{ name: "hubspot" }]], ["settings", '{"mcpServers":["mail"]}'], ["options", '{"run":{"tools":[{"name":"send"}]}}'], ["extra", '{"mcpServers": {{servers}}}']] as const)
+      .map(([name, value]): [string, Json, string] => [`Clay's AI step with ${name} ${JSON.stringify(value)}`, ai({ [name]: lit(value) }), "it may write or send (use-ai)"]),
+    ["Clay's AI step whose tools a row gives", ai({ tools: ref("{{tools}}") }), "it may write or send (use-ai)"],
+    ["an HTTP GET with a row's value in a header", http({ url: lit("https://data.example/find"), method: lit("GET"), "headers|X-Account": ref("{{domain}}") }), "it calls a web address"],
+    ["an HTTP GET with a row's value in its body", http({ url: lit("https://data.example/find"), method: lit("GET"), body: ref("{{domain}}") }), "it calls a web address"],
+    ["an HTTP GET whose whole query a row gives", http({ url: lit("https://data.example/find"), method: lit("GET"), queryString: ref("{{all}}") }), "it calls a web address"],
+    ["an HTTP GET whose query names the method", http({ url: lit("https://data.example/find"), method: lit("GET"), "queryString|_method": ref("{{m}}") }), "it can send to a web address"],
     ["an HTTP call that isn't GET", http({ url: lit("https://crm.example/notes"), method: lit("POST") }), "it can send to a web address"],
     ["an HTTP call whose method a row gives", http({ url: lit("https://crm.example/notes"), method: ref("{{m}}") }), "it can send to a web address"],
     ["an HTTP GET that a header can turn into a POST", http({ url: lit("https://crm.example/notes"), method: lit("GET"), headers: lit({ "X-HTTP-Method-Override": "POST" }) }), "it can send to a web address"],
@@ -198,6 +207,8 @@ test("a step the plan gives to nobody can hold only what reads, whatever else th
     expect([what, errors.length]).toEqual([what, 1]);
     expect([what, errors[0]]).toEqual([what, expect.stringContaining(why)]);
     expect(errors[0]).toStartWith('"Check the account": the plan says nobody gets anything from it, and it ');
+    // What it says is fine is what passes below: no more than that.
+    expect(errors[0]).toContain("an HTTP call with its method fixed at GET, a row's values only in its address and query fields (`queryString|domain`), no body, and no header or field that names another method, only read");
     expect(errors[0]).toContain('in "## Graph", the row of "Check the account" says under "Who gets it" who or what gets something from it, never `nobody`');
     expect([what, /\bgw |person/.test(errors[0]!)]).toEqual([what, false]);
     expect(nobodySends(errors)).toEqual([{ step: "Check the account", error: errors[0]! }]);
@@ -209,8 +220,15 @@ test("a step the plan gives to nobody can hold only what reads, whatever else th
     ["Clay's AI step", tool(act("use-ai", { useCase: lit("claygent"), prompt: lit("Look the company up"), mcpSettings: lit(null) }, "67ba01e9-1898-4e7d-afe7-7ebe24819a57"))],
     ["an HTTP GET", http({ url: lit("https://data.example/companies"), method: lit("GET") })], ["an HTTP GET with a row's value in its address", http({ url: ref("https://data.example/{{domain}}"), method: lit("GET") })],
     ["an HTTP GET with a row's value in its query", http({ url: ref("https://data.example/find?domain={{domain}}"), method: lit("GET") })],
+    ["an HTTP GET with a row's value in a query field, as Build is told to write it", http(lookup)],
+    ["Clay's AI step with empty tool settings", ai({ tools: lit([]), connectors: lit(null), integrations: lit("[]"), mcpServers: lit({}), settings: lit('{"mcpServers":{},"tools":[]}'), outputSchema: lit('{"tools":{"type":"string"}}') })],
+    ["Clay's AI step whose prompt speaks of tools", ai({ prompt: lit("[Research] Which tools and integrations does {{domain}} use?") })],
   ];
   for (const [what, n] of reads) expect([what, of(n)]).toEqual([what, []]);
+  // A person who vouched for the address changes nothing about that.
+const { "headers|X-Api-Key": _, ...open } = lookup;
+  const vouched = { id: "https://data.example/find?domain={row}", by: "pat", at: "2026-10-01T00:00:00.000Z", seen: {}, showed: "a web address" };
+  expect(sent([...base(), good(), tool(act("http-api-v2", open, "4299091f-3cd3-4d68-b198-0143575f471d"))], {}, read, { readOnly: [vouched] }).errors).toEqual([]);
   // A read that failed just now is no reason to change a plan.
   const busy = sent([...base(), good(), tool({ tools: [{ toolType: "clay_function", tableId: "t_1" }] })], { "Check the account": "nobody" }, () => undefined).errors;
   expect(busy.join()).toContain("Clay gave no answer about it just now, so Greenware can't check that yet");

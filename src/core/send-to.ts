@@ -214,7 +214,7 @@ function notNobody(name: string, found: readonly WriteStep[] | undefined): strin
   const able = found?.filter((w) => !w.ordinary);
   if (able && !able.length) return null;
   if (able?.every((w) => w.failed)) return `"${name}": ${NOBODY}${allOf(able.map(plainly))}, so Greenware can't check that yet. It reads it again after the next try`;
-  return `"${name}": ${NOBODY}${able ? allOf(able.map(plainly)) : "can't be read"}. Take that out of the step: Clay's own research, enrichment and lookups, and an HTTP call fixed at GET, only read. If the step needs it, ${ONLY_PLAN}: in "## Graph", the row of "${name}" says under "Who gets it" who or what gets something from it, never \`nobody\``;
+  return `"${name}": ${NOBODY}${able ? allOf(able.map(plainly)) : "can't be read"}. Take that out of the step: Clay's own research, enrichment and lookups, and an HTTP call with its method fixed at GET, a row's values only in its address and query fields (\`queryString|domain\`), no body, and no header or field that names another method, only read. If the step needs it, ${ONLY_PLAN}: in "## Graph", the row of "${name}" says under "Who gets it" who or what gets something from it, never \`nobody\``;
 }
 /** Without what a person could say about it: Build and Plan settle this between them. */
 const plainly = (w: WriteStep): WriteStep => ({ ...w, why: (w.bare ?? w.why).replace(/, so it counts as a write(?:\. .*)?$/s, "") });

@@ -7,7 +7,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import { approvalPath, correctReading, decideGate, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { approvalPath, correctReading, decideGate, gateHash, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, listPlays, loadPlay, loadReading, type PlayRef, playDir } from "../src/core/play.ts";
 import { answerQuestion, loadQuestions } from "../src/core/questions.ts";
 import { gatesPopup, ideaPopup } from "../src/herdr/interactive.ts";
@@ -357,6 +358,8 @@ async function warnedAtGateB(): Promise<void> {
     writeFileSync(path, JSON.stringify(x));
   };
   edit("contract.json", (c) => void c.assertions.push({ ...c.assertions[0], id: "A99", statement: "cost:1/run", goldRef: null }));
+  // The cap was in the contract the person approved.
+  writeFileSync(approvalPath(t.f, REF, "A"), JSON.stringify(signRecord(t.f.root, { ...loadApproval(t.f, REF, "A")!, artifactHash: gateHash(t.f, REF, "A") })));
   edit("verification.json", (v) => void v.verdicts.push(...Array.from({ length: 30 }, (_, i) => ({ ...v.verdicts[0], id: `A${100 + i}`, status: "unverified" }))));
 }
 /** What a person has to see beside a prompt that approves, in 40 columns and 12 rows. */

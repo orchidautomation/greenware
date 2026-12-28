@@ -30,7 +30,7 @@ import { CHECKED_BY, type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts
 import { pipelineFor } from "./pipeline.ts";
 import { printable } from "./printable.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, type PlayState, Prereqs, SetupRecord, type SignalPrereq, type TodoAsks } from "./schemas.ts";
-import { shownSnapshot } from "./snapshot.ts";
+import { recordProblem, shownSnapshot, snapshotWayBack } from "./snapshot.ts";
 import { ANSWER, bringsOf, SECRET_PLACE, UNSAID } from "./todo-values.ts";
 import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
 
@@ -298,6 +298,8 @@ export interface MissingValue {
   at: string;
   /** `late`: recorded after the draft was built, and not found in it. `unseen`: looked for, and not found. `unread`: nobody has looked yet. */
   how: "late" | "unseen" | "unread";
+  /** For `unread`: why gw can't look, when Build's record of the draft can't be used. */
+  why?: string;
   /** Says that no step has to hold it. Null for a setting: the workflow reads that one from its settings step. */
   notNeeded: string | null;
 }
@@ -318,10 +320,12 @@ export function givenValues(f: Factory, ref: PlayRef): GivenValue[] {
  */
 export function missingValues(f: Factory, ref: PlayRef): MissingValue[] {
   const snap = shownSnapshot(f, ref);
-  if (!snap) return [];
+  const problem = snap ? undefined : recordProblem(f, loadPlay(f, ref)); // none before Build: there is no draft to look in yet
+  if (!snap && !problem) return [];
   const recorded = loadSetup(f, ref)?.external ?? [];
   const todos = new Map(personTodos(f, ref).map((x) => [x.key, x]));
   return givenValues(f, ref).flatMap((g) => {
+    if (!snap) return [{ key: g.key, name: todos.get(g.key)!.setting?.name ?? g.key, value: g.value, at: recorded.find((s) => s.key === g.key)!.doneAt ?? "", how: "unread" as const, why: problem!, notNeeded: null }];
     const seen = seenInDraft(f, ref, snap.snapshotId, g);
     if (seen) return [];
     const at = recorded.find((s) => s.key === g.key)!.doneAt ?? "";
@@ -341,6 +345,26 @@ export function missingWords(missing: readonly MissingValue[], where: "draft" | 
     ...(late.length ? [`${names(late)} ${late.length === 1 ? "was" : "were"} supplied after this draft was built, so the ${where} doesn't hold ${them(late)}`] : []),
     ...(unseen.length ? [`gw can't see ${names(unseen)} in the ${where}: no step holds ${unseen.map((x) => `"${x.value}"`).join(" or ")} as you gave ${them(unseen)}`] : []),
   ];
+}
+
+/**
+ * The values nobody has looked for yet in the draft waiting at Gate B, or in the live workflow: an older gw built it and
+ * kept no note of them, or Build's record of it can't be used. Said, so that nothing reads as "all is well".
+ */
+export function uncheckedValues(f: Factory, play: PlayState): MissingValue[] {
+  if (play.deliverable !== "workflow" || !(play.stage === "gate_b" || (play.status === "done" && existsSync(join(playDir(f, play), "published.json"))))) return [];
+  return missingValues(f, play).filter((x) => x.how === "unread");
+}
+
+/** The same in words, or null when there are none. `look`: what has gw look. */
+export function uncheckedWords(f: Factory, play: PlayState): string | null {
+  const xs = uncheckedValues(f, play);
+  if (!xs.length) return null;
+  const live = play.status === "done";
+  const holds = `whether the ${live ? "live workflow" : "draft"} holds ${xs.map((x) => x.name).join(", ")}, which you gave`;
+  const why = xs[0]!.why;
+  if (why) return `gw can't tell ${holds}: ${why}. ${snapshotWayBack(f, play)}`;
+  return `not checked yet: ${holds}. ${live ? `To have Greenware look in Clay: gw check ${play.client}` : `Greenware looks in Clay when you approve, and stops there if ${xs.length === 1 ? "it isn't" : "they aren't"} in it`}`;
 }
 
 /** When a person may say that no step has to hold the value. */

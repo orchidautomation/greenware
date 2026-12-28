@@ -396,7 +396,7 @@ The first command finishes the move. The second stops both plays.
 - "files hold a key git has or would commit": this comes first and lists every file. Revoke each key where it was made and put a new one in Clay: Greenware never rewrites git history. Don't take it out of a file in a play folder by hand. `gw` signs its own records and an approval covers the play's files, so an edited one stops the play. `gw doctor` says which files you can edit.
 - "a value that looks generated: check whether it's a key": a note. Nothing beside the value says it is a key, and a sheet's, a base's or a list's id looks the same. Open the file: an id can stay. If one is a key, revoke it where it was made and put a new one in Clay. A 40- or 64-character hash is listed only when a service or "API" is named right beside it.
 - "git would commit … with private data in": the same, for a file that isn't in git yet. The command adds a line for it to `.gitignore`.
-- "can name people or companies a play reaches or leaves out": a note. `plan.md`, `prereqs.json`, `spec.md`, `contract.json` and `golive.md` hold what you approved, exactly, and an older `gw` also wrote them in `setup.json`, `workspace.json`, `audiences.json` and `research.md`. Leave the files in git and keep the repository private.
+- "can name people or companies a play reaches or leaves out": a note. `plan.md`, `prereqs.json`, `spec.md`, `contract.json`, `golive.md`, `segment.json` and `search.json` hold what you approved, exactly, and an older `gw` also wrote them in `setup.json`, `workspace.json`, `audiences.json` and `research.md`. Leave the files in git and keep the repository private.
 - "line 40 of .gitignore (build/) keeps each play's build/graph.json … out of git": a line of your own ignores every `build` folder, also the one with Greenware's record of what was built. Name the folder you mean, such as `/build/`.
 - "an event log in git was written before gw left private data out": `gw doctor --fix` takes emails, phone numbers, keys, file text and Clay inputs out of the log, says how many lines it changed and what it took out, and keeps every event, those added while it runs included. Commit the file afterwards. A running play is skipped; run it again when the play stops.
 
@@ -1287,6 +1287,8 @@ Every question Plan asks at Gate A is in `prereqs.json` `decisions`, with a reco
 
 `prereqs.json: risks[0]: …` is about the plan's list of what could stop Build or leave you with nothing. Each needs `effect` (`build_stops`, `nothing_sent` or `nothing_found`), `what` and `youCan`. `"risks" is missing` means the planner has to say so either way: a list, or `[]` when there is none. A play planned by an older `gw` may have no `risks` at all. Gate A then says `This plan doesn't say whether Build may stop, …`: read `## Risks` in `plan.md`, and you can still approve. If Gate A says `The plan names a risk that can't be read`, read `## Risks` in `plan.md` before you approve.
 
+`"agreed" is missing` and `"agreed" doesn't say what became of Q3 (…)`, in `requirements.json`, `contract.json` or `prereqs.json`, mean the stage didn't state what became of something you asked for or agreed to. `breakdown.json was changed (job: "…" became "…") by this stage and has been put back` means a stage other than Decompose changed how your idea was read, which is on that list too. The file is as it was. `questions.json: Q1 is settled, and this stage changed it (question: "…" became "…")` is the same about a question you answered or took the default for: your answer belongs to the question as you read it, so a stage can only add a new one. If Gate A says that something `was changed in the play's files after you agreed to it`, it still shows what you agreed to, and `gw` puts the file back before the next stage. `What Research said about the things you asked for or agreed to is gone` means that part of `requirements.json` is gone and `gw` has no copy, for instance because the play was moved to another computer: compare the plan with your answers yourself, or send it back to Research. To change the reading yourself, use `gw answer <client>/<play> reading '<your correction>'`, or `gw reject <client>/<play> --gate A --to decompose --comment '<your correction>'` at the gate. Every item needs a place that exists, or a reason it is left out. `… is nowhere in plan.md or its JSON file` means the place it named isn't there, and `"words" must be the person's own words` means it quoted something you didn't write. The agent gets the errors and tries once more. If the play lands in `manual`, `gw retry <client>/<play>`. If Gate A says `This plan doesn't say whether it leaves out anything you asked for or agreed to`, an older `gw` made the plan: compare it with your idea and your answers yourself, and you can still approve. To have it checked, send the plan back: `gw reject <client>/<play> --gate A --to research --comment '<why>'`.
+
 A function's or routine's Spec is held to the same rules, for `decisions` in `contract.json`. `spec.md asks the person something contract.json "decisions" doesn't` means the spec leaves a question in its text: Gate A asks only what is in `decisions`, so nobody would have answered it. Text under a heading such as `## Decisions` or `## Rulings` that only states what was settled is fine. The agent gets one try to move it there. If the play lands in `manual`, `gw retry <client>/<play>`.
 
 `you wrote needs-ruling.md yourself` means the planner put its questions in that file, which Greenware writes from `decisions`. Greenware keeps all of that text in `planner-questions.md`, writes the file again, and gives the text to the next attempt, which puts its questions in `decisions`. You have nothing to clean up, and Plan doesn't fail over it again. At Gate A you see the whole text under one more question, [The planner also wrote this](/guides/running-plays#when-the-planner-needs-a-ruling), and answer it yourself. A play that an earlier version left stuck on `needs-ruling.md` goes on with `gw retry <client>/<play>`.
@@ -1370,7 +1372,13 @@ Approving is refused, and Publish stops, until one of these is done:
 
 A plain word ("Sales") or a short number is never taken as found, because a step can hold it for another reason. Look at the draft yourself, then use the second way.
 
-A published workflow is held to the same: `gw show` and `gw recheck` say when the live one doesn't show a value you gave, with the command that starts a play to change it. For a play an older `gw` built, `gw check <client>` reads the live workflow first.
+A published workflow is held to the same: `gw show` and `gw recheck` say when the live one doesn't show a value you gave, with the command that starts a play to change it. For a play an older `gw` built, nobody has looked yet, and `gw show`, `gw recheck` and `gw inbox` say so:
+
+```txt
+Not checked yet: whether the live workflow holds owner.fallback, which you gave. To have Greenware look in Clay: gw check acme
+```
+
+At Gate B, `gw` looks when you approve. `can't tell whether … holds` means that the play's `snapshot.json` can't be used, so `gw` doesn't know which version to look at ([way back](#its-snapshotjson-isnt-as-this-factory-signed-it-or-its-snapshotjson-is-missing)).
 
 ### "gw couldn't read the draft … whether it holds …"
 
@@ -1758,6 +1766,7 @@ Gate B: nothing was approved, because audit.json changed after Audit passed, so 
   ```
 
 - **`audit.json asks for changes that nobody has ruled on (F1: …)`**: the audit lists a blocker, or a finding only a person can settle, with no ruling of yours for this draft. A finding you accepted with `gw accept` doesn't count here.
+- **`build.json, verification.json or verification.md changed after Verify tested the function`**: a function has no Audit, so its Gate B rests on what Verify tested. Put the file back as it was and approve again, or run the command: Build records the draft again, and Verify tests it again.
 - **`Greenware has no record of audit.json, audit.md and build.json from when Audit passed`**: an older `gw` brought the play to Gate B. Nothing need be wrong.
 
 Run the command as it is printed. Verify and Audit run again on the same draft (after Build, when the command says `--to build`), the tests are run and paid for again, and the play comes back to Gate B. With no build loop left, the line also has a `gw retry` that starts a fresh budget. `gw show` says the same before you approve.
@@ -1827,6 +1836,17 @@ Every `golive.md` line with an arrow (`→` or `->`) is an edit Publish applies,
 ### A play at a gate says "replan needed"
 
 At Gate B, `the client's standards changed since Gate A was approved (icp.company.default)` means exactly that: Gate A approved a plan written under other rules, for example before you approved a new customer profile. Its approval no longer counts, and Publish would stop. Run the command it gives, which has the play planned again. Typing the old rule again with `gw client standard` doesn't clear it, because that makes a new version. If the change was a mistake, restore `clients/<id>/standards.json` from git instead.
+
+At Gate B, a yes is also refused when `spec.md`, `contract.json`, `plan.md` or another file Gate A approved was changed since, or its approval is gone:
+
+```text
+gw: Gate B: Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again.
+Nothing publishes on it. To have it planned again: gw reject acme/lookalikes-01 --gate B --to plan --comment "<what changed>"
+```
+
+Run the command it prints and say what changed. Greenware plans, builds and tests again, and you approve both gates again. For a function or a routine the command is `gw stop … && gw reopen … --gate A`, because rejecting its Gate B only goes back to Build. If the change was a mistake, put the file back as it was, and Gate B takes your yes. On its own, `gw reopen` is refused for a play that waits at a gate, and so is `gw retry`.
+
+`a signed file was changed` instead of `replan needed` means that `approvals/A.json` was edited, damaged or lost, or that `setup.json` is gone. Put it back first ([how](#setupjson-failed-signature-verification-edited-by-hand)), then approve Gate B. Only if you can't, run the printed command.
 
 At either gate:
 
@@ -2031,9 +2051,10 @@ Clay didn't publish, for a reason other than the draft, or gw couldn't tell. The
 
 - "Clay shows no published version": fix what the message names (the network, the login, the plan's limit, another edit that holds the draft) and `gw retry`. It reads the workflow before it publishes and records a version that is live already. Publishing the same draft again keeps the version Clay has.
 - "A version may be live": the workflow couldn't be read. `gw retry` reads it first, and records it when it is live. If Clay had refused the draft, the retry goes on from that refusal and publishes nothing.
-- "putting the tested values back failed": `golive.md`'s go-live values are still in the draft, and Build doesn't get it like that. `gw retry` tries again. You can also set them back in Clay yourself first.
+- "putting the tested values back failed": `golive.md`'s go-live values are still in the draft, and Build doesn't get it like that. `gw retry` tries again, or the `gw reopen` the message names when a saved list the draft holds has changed. You can also set them back in Clay yourself first.
 - "live at another snapshot": something else is published on this workflow. Look at it in Clay and unpublish it if it shouldn't run, then `gw retry`.
 - "Clay approval … is undecided": your workspace holds publishes for approval, and approving that request would still publish the refused draft. Deny it in Clay, then `gw retry`: the play goes back to Build with the refusal it has, and nothing is published again.
+- "Clay holds the request … for this publish, and gw didn't approve it": somebody saved an opt-out list while Clay held the publish for approval, and the draft doesn't have it. Deny that request in Clay, because approving it there publishes the draft without the list. Then run the command the message ends with: `gw retry` asks you again at Gate B when the list is new, and `gw reopen <client>/<play> --gate B` has Build put it in when the draft holds an earlier version of it.
 - "Clay holds this publish on approval …, which is already denied" (or approved): Clay answered with a request that runs nothing any more, and does so again for the same draft. `gw reopen <client>/<play> --gate B --comment '<what Build should change in the draft>'`: Build makes another draft, and your approval of that one sends a new request. If the request was approved, the message first has the command that records that nothing went live.
 - "Clay approval … was denied, so nothing was converted" (a function or routine play): `gw reopen <client>/<play> --gate B --comment '<what Build should change in the draft>'`. A new approval sends a new request.
 - "putting the tested values back failed": Clay shows nothing live, but the draft still holds `golive.md`'s values. The play stays here so that no test runs on a live draft; `gw retry` puts them back.
@@ -2510,7 +2531,7 @@ If the play stops there again, the copy can't be used. It may be damaged too, th
 - **A link to a file that isn't there:** put that file back, or put a backup of the ledger in place of the link. `gw` never writes a new ledger through such a link.
 - **A folder in its place:** take the folder out of there, then put a backup of the ledger there. A backup copied into the folder isn't read.
 
-A new, empty ledger loses its record of what the client's plays spent; what `gw` still knows then is in [each play's own record](#the-ledger-has-lost-records-of-a-play). While a play is damaged, `gw run <client>/<play>` doesn't start it, and `gw run`, `gw wait` and `gw questions` give `gw doctor` as its next step; the first two exit `3`.
+A new, empty ledger loses its record of what the client's plays spent; what `gw` still knows then is in [each play's own record](#the-ledger-has-lost-records-of-a-play). At a gate, a `questions.json` that can't be read counts as damage too, because the review shows the answers Clarify assumed. While a play is damaged, `gw run <client>/<play>` doesn't start it, and `gw run`, `gw wait` and `gw questions` give `gw doctor` as its next step; the first two exit `3`.
 
 ### The ledger has lost records of a play
 
@@ -3083,7 +3104,7 @@ A rejection, ruling, waiver or stop reason was only "ok", "yes", "lgtm" or an em
 
 ### "… must be real text, so nothing was recorded"
 
-A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. "It holds only control characters" means that all it got was what a key such as Esc or an arrow types. The same goes for `Q1: <your answer>` or `D1: “<your ruling>”` in a comment, in any quotes. For an idea the line reads "… is a blank to fill in, not an idea". Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text. So is a merge tag inside a longer text in one pair of quotes: `"Greet leads with “<First name>”"`, or `"Email 2: <First name>, then the offer"`. Without the outer quotes the shell splits it at its spaces, and `gw` can't tell it from a blank. Behind a question's or decision's id a merge tag alone is taken for a blank as well: for an email schedule with a line such as `D1: <First name>`, add words after the tag (`D1: <First name>, then the offer`).
+A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. "It holds only control characters" means that all it got was what a key such as Esc or an arrow types. The same goes for `Q1: <your answer>` or `D1: “<your ruling>”` in a comment, in any quotes. For an idea the line reads "… is a blank to fill in, not an idea", or "This idea still has the blank `<your answer>` in it" when only a part of it was left unfilled. Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text. So is a merge tag inside a longer text in one pair of quotes: `"Greet leads with “<First name>”"`, or `"Email 2: <First name>, then the offer"`. Without the outer quotes the shell splits it at its spaces, and `gw` can't tell it from a blank. Behind a question's or decision's id a merge tag alone is taken for a blank as well: for an email schedule with a line such as `D1: <First name>`, add words after the tag (`D1: <First name>, then the offer`).
 
 ### "Q1 stays open" or "Q1 keeps its answer"
 
@@ -3740,10 +3761,10 @@ The plan says that a rep gets this step's work, and only Greenware's own step ma
 ### Build is `flawed`: "the plan says nobody gets anything from it"
 
 ```txt
-"Check the account": the plan says nobody gets anything from it, and it is an agent (c_123) that can use the MCP server "company-mail", and Greenware can't tell what that does. Take that out of the step: Clay's own research, enrichment and lookups, and an HTTP call fixed at GET, only read. If the step needs it, only a new plan can settle that: in "## Graph", the row of "Check the account" says under "Who gets it" who or what gets something from it, never `nobody`
+"Check the account": the plan says nobody gets anything from it, and it is an agent (c_123) that can use the MCP server "company-mail", and Greenware can't tell what that does. Take that out of the step: Clay's own research, enrichment and lookups, and an HTTP call with its method fixed at GET, a row's values only in its address and query fields (`queryString|domain`), no body, and no header or field that names another method, only read. If the step needs it, only a new plan can settle that: in "## Graph", the row of "Check the account" says under "Who gets it" who or what gets something from it, never `nobody`
 ```
 
-The plan says that a step only reads, and Build gave it something that can send, or that Greenware can't read: an MCP server, a tool or an action Greenware hasn't reviewed, an HTTP call that isn't fixed at GET, or a function or subworkflow Clay doesn't show. Gate A told you that nothing leaves Clay there, and your saved opt-out lists may not be checked before it.
+The plan says that a step only reads, and Build gave it something that can send, or that Greenware can't read: an MCP server, a tool or an action Greenware hasn't reviewed, an HTTP call that isn't fixed at GET or that takes a row's values anywhere but its address and query fields, or a function or subworkflow Clay doesn't show. Gate A told you that nothing leaves Clay there, and your saved opt-out lists may not be checked before it.
 
 You don't have to do anything. Build tries again without it. If the step still holds it, the play goes back to Plan by itself, once, and Gate A shows you the new plan with the reason:
 
@@ -3849,12 +3870,22 @@ The schedule, routine, function, signal or audience filter would run a play buil
 
 `snapshot.json` is the engine's signed record of the draft a play built: which workflow, which version, and which opt-out lists it holds. This one is signed, but it belongs to another play, another workflow or an earlier version, so nothing reads it: Gate B can't be approved, and Verify, Audit, Publish and Document stop before they start. The message names the file and the way back:
 
-- At Gate B: `gw reject <client>/<play> --gate B --comment 'build it again and record the draft'`.
+- At Gate B: `gw reject <client>/<play> --gate B --to build --comment 'build it again and record the draft'` (without `--to build` for a function). `--to verify` is refused, because Verify only reads that record.
 - At Publish: `gw reopen <client>/<play> --gate B --comment 'build it again and record the draft'`.
 - In Build, Verify or Audit: `gw retry <client>/<play> --from build`.
 - Once it is published: put the play's own file back from a backup or git history. Or make a new version with the `gw idea` command in the message.
 
 Build then records the draft again, and needs no other change to pass.
+
+### "its snapshot.json isn't as this factory signed it" or "its snapshot.json is missing"
+
+The play's `snapshot.json` was edited by hand, cut short, damaged or deleted, so nothing uses it. Restore it from git, then approve or retry as before. Without a copy, take the same way back as for one that is not the play's own, above: Build records the draft again. When `spec.md`, `contract.json` or `plan.md` changed too, the message sends the play further back, to Plan or Gate A.
+
+A stopped play can still be retired. `gw retire` then goes by the list of what Greenware made alone, and says so.
+
+### "Greenware couldn't check the draft for golive.md's go-live values"
+
+You reopened a play at Publish, and its `snapshot.json` can't be used. Publish may have started to put `golive.md`'s values in the draft, and without that record Greenware can't put the tested ones back. A test on such a draft runs as if it were live: it can send and write. Before you run the play, open the draft in Clay and set back what is still at its go-live value. `golive.md` lists each one as `tested → live`. Build is told the same.
 
 ### "uses whether the step … cleared somebody" (Build, Gate B)
 
@@ -4289,7 +4320,7 @@ The play is running, ready or at a gate, or it hasn't reached the gate you named
 
 Its workflow is live, so it can't be answered, rejected, retried or reopened. A play that stopped in Publish or Document after the workflow went live can't be reopened either; `gw retry` finishes it.
 
-"may already be published" means a publish of this play is live in Clay, or may still go live. `gw reopen` looks in Clay before it says so, and names what it found: a live version, an approval nobody decided ("Deny aar_… in Clay"), or a publish without an answer, with the `gw client resolve-call` command that records it. Do what it says and run `gw reopen` again. `gw retry <client>/<play>` checks Clay first too, and finishes the play when a version is live. A function whose conversion Clay never confirmed is different: look at it in Clay, then reopen Gate B with what Clay shows, as the message says. To leave that version as it is, start the new play the message prints: `gw idea <client> 'change <client>/<play>: …'`. Unpublish the old workflow in Clay once the new one is ready.
+"may already be published" means a publish of this play is live in Clay, or may still go live. `gw reopen` looks in Clay before it says so, and names what it found: a live version, an approval nobody decided ("Deny aar_… in Clay"), or a publish without an answer, with the `gw client resolve-call` command that records it. Do what it says and run `gw reopen` again. `gw retry <client>/<play>` checks Clay first too, and finishes the play when a version is live; where the play first asks you to look in Clay, the message prints it with the code that says you did (`--looked <code>`). A function whose conversion Clay never confirmed is different: look at it in Clay, then reopen Gate B with what Clay shows, as the message says. To leave that version as it is, start the new play the message prints: `gw idea <client> 'change <client>/<play>: …'`. Unpublish the old workflow in Clay once the new one is ready.
 
 ### "can't be reopened yet: golive.md's go-live values are still in the draft"
 

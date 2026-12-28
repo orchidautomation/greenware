@@ -371,9 +371,9 @@ function readList(f: Factory, clientId: string, name: string): { kind: Suppressi
   const note = parsed(text.json) as { name?: unknown; kind?: unknown; entries?: unknown } | null;
   const noted = note?.name === name && note.kind === kind && note.entries === values.length;
   const whole = kind !== undefined && values.length > 0 && values.every((v) => v.trim() !== "");
-  const again = `gw client suppression ${clientId} ${name} --csv`;
+  const again = (csv: string) => `gw client suppression ${clientId} ${name} --csv ${csv}`;
   // The person confirms it again with its count and examples, so the file they saved last is offered only while both others don't contradict it.
-  const bad = (why: string) => ({ ...problem(why, whole && noted ? `${again} ${quoteArg(join(dir, `${name}.csv`))}` : `${again} <file>`), ...(kind ? { kind } : {}) });
+  const bad = (why: string) => ({ ...problem(why, again(whole && noted ? quoteArg(join(dir, `${name}.csv`)) : "<file>")), ...(kind ? { kind } : {}) });
   const gone = (["csv", "py", "json"] as const).filter((x) => text[x] === undefined).map((x) => join(folder, `${name}.${x}`));
   if (gone.length) return bad(`${gone.join(" and ")} ${gone.length === 1 ? "is" : "are"} gone`);
   if (!whole) return bad(`${join(folder, `${name}.csv`)} doesn't hold a list as gw saves it`);

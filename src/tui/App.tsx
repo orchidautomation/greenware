@@ -22,7 +22,8 @@ import { createPlay, loadPlay } from "../core/play.ts";
 import { askWhich, type NamedClient, namesOthers, otherClientsNamed, pickedClient, pickOne } from "../core/named-clients.ts";
 import { inOnePass } from "../core/hold.ts";
 import { findSecrets, holdsSecret } from "../core/secrets.ts";
-import { answerQuestion, loadQuestions, markShown, questionPrint, questionsPrint, takesDefault } from "../core/questions.ts";
+import { answerQuestion, keptWords, loadQuestions, markShown, questionPrint, questionsPrint, takesDefault } from "../core/questions.ts";
+import type { Question } from "../core/schemas.ts";
 import { oneLine } from "../core/reasons.ts";
 import { goesOnByItself, pendingWait } from "../core/wait-out.ts";
 import { playUrl } from "../herdr/chrome.ts";
@@ -128,7 +129,7 @@ interface Taken {
   keys: string[];
   gives: ReturnType<ApprovalStep["gives"]>;
 }
-type Mode = { kind: "normal" } | { /** An address gw doesn't save on its own judgment: one yes keeps it. */ kind: "address"; ref: string; yes: () => void; no: () => void } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** The questions as they read when the box opened (questionsPrint). */ print: string | null; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; /** The gate block, and its details once they are asked for. */ summary: GateLine[]; details: GateLine[]; more: boolean; /** What it is about, for the row beside the prompt. */ block: GateBlock; hash: string; /** As on a rejection: typing reject here sends the words back. */ print: string | null; /** The review this step is about, kept as shown once approve is typed at its end. */ review: OpenedReview; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[] } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
+type Mode = { kind: "normal" } | { /** An address gw doesn't save on its own judgment: one yes keeps it. */ kind: "address"; ref: string; yes: () => void; no: () => void } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** The questions as they read when the box opened (questionsPrint). */ print: string | null; /** Where a replan goes. */ to?: string; /** What was typed for earlier questions, when its answers were left to write again. */ first?: string; /** What the box showed they ask now. */ shown?: readonly Question[] } | { kind: "approve"; ref: string; gate: "A" | "B"; /** The gate block, and its details once they are asked for. */ summary: GateLine[]; details: GateLine[]; more: boolean; /** What it is about, for the row beside the prompt. */ block: GateBlock; hash: string; /** As on a rejection: typing reject here sends the words back. */ print: string | null; /** The review this step is about, kept as shown once approve is typed at its end. */ review: OpenedReview; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[] } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -382,9 +383,12 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (error instanceof AddressError) askAddress(ref, error, (lines) => answer(ref, qid, print, text, ok, lines), () => (setMode({ kind: "answer", ref, qid, print }), setDraft(text ?? "")));
   };
 
-  /** What was typed for a rejection that was refused, by play and gate: the next `x` there opens with it. */
-  const unsent = new Map<string, string>();
-  const reject = (ref: string, gate: "A" | "B", comment: string, print: string | null, to?: string, address: readonly string[] = []) => {
+  /**
+   * What was typed for a rejection that was refused, by play and gate, with the questions it was typed for: the next `x`
+   * there opens with it. `first` is what was typed before answers in it were left to write again.
+   */
+  const unsent = new Map<string, { words: string; print: string | null; first?: string }>();
+  const reject = (ref: string, gate: "A" | "B", comment: string, print: string | null, to?: string, first?: string, address: readonly string[] = []) => {
     const [client, id] = ref.split("/") as [string, string];
     let error: unknown;
     const done = act((report) => {
@@ -396,9 +400,9 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       props.actions.kick({ client, id });
     }, `Rejected at Gate ${gate}`);
     if (done) return void unsent.delete(`${ref} ${gate}`);
-    unsent.set(`${ref} ${gate}`, comment);
+    unsent.set(`${ref} ${gate}`, { words: comment, print, first });
     const kept = `Your words are kept: press x on ${ref} to change them and send them again.`;
-    if (error instanceof AddressError) return askAddress(ref, error, (lines) => reject(ref, gate, comment, print, to, lines), () => (setMode({ kind: "reject", ref, gate, print, to }), setDraft(comment)));
+    if (error instanceof AddressError) return askAddress(ref, error, (lines) => reject(ref, gate, comment, print, to, first, lines), () => (setMode({ kind: "reject", ref, gate, print, to, first }), setDraft(comment)));
     setNotice(`${notice()}\n${kept}`);
   };
 
@@ -567,7 +571,11 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     }
     if (m.kind === "reject") {
       if (!text) return say("A rejection needs a comment telling the planner what to change.");
-      reject(m.ref, m.gate, text, m.print, m.to);
+      if (m.shown) {
+        const [client, id] = m.ref.split("/") as [string, string];
+        markShown(f, { client, id }, m.shown);
+      }
+      reject(m.ref, m.gate, text, m.print, m.to, m.first);
     }
     const start = (client: string, idea: string, address: readonly string[] = []): unknown => {
       try {
@@ -682,8 +690,15 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       return setMode({ kind: "approve", ref: row.ref, gate, summary, details: gateLines(block, "details"), more: false, block, hash: now.hash, review: now, print: questionsPrint(loadQuestions(f, row.play)), consents: now.list ? withConsents(now.list.asks) : {} });
     }
     if (k === "x" && gate && row.play.status === "gate") {
-      setDraft(unsent.get(`${row.ref} ${gate}`) ?? "");
-      return ask({ kind: "reject", ref: row.ref, gate, print: questionsPrint(loadQuestions(f, row.play)), to: replan ? replanTo(row.play, replan) : undefined });
+      const print = questionsPrint(loadQuestions(f, row.play));
+      const kept = unsent.get(`${row.ref} ${gate}`);
+      // This box sends the questions as they are now, so an answer typed for other ones can't go with them.
+      const again = kept && keptWords(f, row.play, kept.words, kept.print);
+      const first = kept?.first ?? (again ? kept!.words : undefined);
+      setDraft((again ?? kept)?.words ?? "");
+      const now = first && keptWords(f, row.play, first, null);
+      if (now) setNotice(`You typed this for the questions as they were: ${oneLine(first)}\n${now.asks}`);
+      return ask({ kind: "reject", ref: row.ref, gate, print, first, shown: now ? now.asked : undefined, to: replan ? replanTo(row.play, replan) : undefined });
     }
     if (k === "r" && (row.dead || row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);
   });

@@ -19,6 +19,7 @@ import { correctReading, decideGate, GATE_ARTIFACTS, type GateDecision, gateHash
 import { acknowledge } from "../src/core/inbox-acks.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { AddressError, refuseClientAddresses } from "../src/core/kept-addresses.ts";
+import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression.ts";
 import { recordPersonTodoDone } from "../src/core/setup.ts";
 import { acceptProposedStandards, loadStandards } from "../src/core/standards.ts";
 import { CODES } from "../src/core/typed-flags.ts";
@@ -462,8 +463,9 @@ test("the yes to an address says nothing of the gate: a wait, a stop or a no bes
   again();
   approveShown(t.f, REF, { by: "dana", comment: "1: champions; 2: hold-their-accounts" });
   confirm([0, "Riley Novak, riley@acme.example, active"]);
-  for (const x of GATE_ARTIFACTS.B) if (!/^(?:audit|build)\./.test(x)) writeFileSync(join(dir(), x), x.endsWith(".json") ? "{}\n" : "# Checked\n");
+  for (const x of GATE_ARTIFACTS.B) if (!/^(?:audit|build|snapshot)\./.test(x)) writeFileSync(join(dir(), x), x.endsWith(".json") ? "{}\n" : "# Checked\n");
   writeFileSync(join(dir(), "verification.json"), JSON.stringify({ snapshotId: "snap-1", verdicts: [{ id: "A1", status: "passed", evidence: "40 of 40 rows matched" }] }));
+  writeSignedRecord(t.f, join(dir(), "snapshot.json"), "snapshot.json", { play: "acme/p-01", workflowId: "wf_1", snapshotId: "snap-1", takenAt: "2026-12-25T00:00:00.000Z", estimatedCredits: null });
   savePlay(t.f, auditedPlay(t.f, { ...play(), stage: "gate_b", status: "gate" }));
   expect(saysOf(() => decideGate(t.f, REF, { gate: "B", decision: "approved", by: "dana", comment: words, vouched: { address: [words] } }))).toContain("isn't a plain yes");
   expect(loadApproval(t.f, REF, "B")).toBeNull();
@@ -1117,4 +1119,16 @@ test("in the popup and on the board, a rep's address that was saved holds up not
   }
   expect(loadReps(t.f, "acme").reps).toHaveLength(1);
   later();
+});
+
+test("Gate A shows who gets the work, each saved opt-out list and what of theirs the plan holds, each once, before the yes", () => {
+  confirm([0, active(0)]);
+  list(FOUND.slice(0, 1), loadReps(t.f, "acme").reps);
+  writeFileSync(join(t.f.root, "list.csv"), "email\nzoe@quist.example\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("do-not-contact", join(t.f.root, "list.csv")));
+  const shown = type("gw show acme/p-01").replace(/\s+/g, " ");
+  const yes = shown.indexOf("next: gw approve");
+  for (const x of ["Ana Novak, ana@acme.example", "this plan has no step for the saved opt-out list do-not-contact", "things you asked for or agreed to; gw didn't check"]) {
+    expect([x, shown.split(x).length - 1, shown.indexOf(x) < yes]).toEqual([x, 1, true]);
+  }
 });

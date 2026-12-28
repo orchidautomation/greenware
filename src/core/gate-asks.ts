@@ -2,12 +2,14 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { loadResources } from "../clay/resources.ts";
+import { type AgreedAtGate, agreedAtGate } from "./agreed.ts";
+import { type AgreedSays, agreedSays, notInPlan } from "./agreed-words.ts";
 import { writeSignedRecord } from "./artifacts.ts";
 import { type CutCount, cutLine, emptyCuts, expectsNone, loadCutCounts } from "./cuts.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { type GateDecision, saidInClarify, settledInClarify } from "./gate-decisions.ts";
 import { planFieldBudget } from "./field-budget.ts";
-import { decisionLine, fieldMapToken, gateHash, keptTables, keptTodos, keptWaiver, missingGold, type OpenDecision, openDecisions } from "./gates.ts";
+import { decisionLine, fieldMapToken, gateHash, keptTables, keptTodos, keptWaiver, missingGold, type OpenDecision, openDecisions, rejectCommand } from "./gates.ts";
 import { sha256 } from "./fsutil.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -17,7 +19,7 @@ import { NO_REPS, nothingHandedOff, type RepShown, repsShown } from "./play-reps
 import { changeCommand, loadQuestions, questionsPrint } from "./questions.ts";
 import { oneLine, visible } from "./reasons.ts";
 import { todoText } from "./review.ts";
-import { planLists, undecidedText } from "./saved-lists.ts";
+import { passedOver, undecidedText } from "./saved-lists.ts";
 import type { AcceptedByYes, Covered, PlayState } from "./schemas.ts";
 import { applySetup, loadPrereqs, pendingBuildTodos, type SavedAudienceChange } from "./setup.ts";
 
@@ -52,6 +54,10 @@ export interface GateAList {
   risks: string[];
   /** Whether the plan names those risks, names none, or doesn't say. Absent for a kind of play that has none to name. */
   risksSaid?: ReturnType<typeof risksSaid>;
+  /** Whether everything they asked for or agreed to is in the plan, and what isn't. `change` sends the plan back for it. Absent for a kind of play with no plan. */
+  agreed?: AgreedAtGate & { change?: string };
+  /** The same in words, ready to be read out. */
+  agreedSays?: AgreedSays;
   /** What leaves every row with nobody until the person does it, in the words that lead the review (nothingHandedOff). Approving doesn't wait for it. */
   waits: { key: string; text: string }[];
   /** Who a yes saves as the client's reps, and who gets whose work, in full. On the list itself, so no command that approves it is printed without them. */
@@ -71,6 +77,8 @@ export interface GateAList {
 export const coveredBy = (list: GateAList): Covered => ({
   risks: list.risks,
   waits: list.waits.map((x) => x.text),
+  // Only when there is some, so the hash of a gate without any stays what an older gw showed.
+  ...(notInPlan(list.agreedSays).length ? { leftOut: notInPlan(list.agreedSays) } : {}),
   settled: list.settled?.lines ?? [],
   accepts: list.accepts,
   kept: list.kept,
@@ -100,7 +108,7 @@ export function consentAsks(f: Factory, play: PlayState): GateAsk[] {
     ...(prereqs?.existingTables ?? []).filter((use) => !allowed.includes(use)).map((use): GateAsk => ({ kind: "table", flag: { name: "--allow-table", value: use }, text: `${use}: ${use.startsWith("source:") ? "the workflow reads this table's rows" : "you import a CSV into this table by hand"}` })),
     ...(map.length ? [{ kind: "field_map", flag: { name: "--waive-field-map", value: fieldMapToken(f, play, gateHash(f, play, "A"), map) }, text: `approving creates new fields that duplicate ones the client has: ${map.map((r) => `"${oneLine(r.field)}" (fields.${r.concept}: ${stop(r.reason)})`).join("; ")}` } satisfies GateAsk] : []),
     ...loadAudienceChanges(f, play).map((c): GateAsk => ({ kind: "audience", flag: { name: "--update-audience", value: c.id }, change: { saved: c.saved, reviewed: c.reviewed, ...(c.reach ? { reach: c.reach } : {}) }, text: `approving changes a saved audience: ${c.lines.map((l) => oneLine(l)).join("; ")}` })),
-    ...planLists(f, play).undecided.map((x): GateAsk => ({ kind: "list", flag: { name: "--without-list", value: x.list }, text: undecidedText(f, play, x) })),
+    ...passedOver(f, play).undecided.map((x): GateAsk => ({ kind: "list", flag: { name: "--without-list", value: x.list }, text: undecidedText(f, play, x) })),
   ], "text");
 }
 
@@ -147,6 +155,15 @@ function keptConsents(f: Factory, play: PlayState): KeptConsent[] {
   ];
 }
 
+/** The same with every text in it safe to show. */
+const allVisible = <T>(x: T): T => (typeof x === "string" ? visible(x) : Array.isArray(x) ? x.map(allVisible) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, allVisible(v)])) : x) as T;
+
+function agreedNow(f: Factory, play: PlayState, dir: string): Pick<GateAList, "agreed" | "agreedSays"> {
+  const agreed = allVisible(agreedAtGate(dir, play.idea));
+  const says = agreedSays(agreed);
+  return { agreed: says.marked.length ? { ...agreed, change: rejectCommand(f, play, "A", "", {}) } : agreed, agreedSays: says };
+}
+
 /** `repsBefore`: who the last screen said the reps are, by owner ID, to mark what is another way now. */
 export function gateAList(f: Factory, play: PlayState, repsBefore?: Readonly<Record<string, string>>): GateAList {
   const asks = [...openDecisions(f, play).filter((d) => d.asked).map(decisionAsk), ...consentAsks(f, play)];
@@ -157,7 +174,7 @@ export function gateAList(f: Factory, play: PlayState, repsBefore?: Readonly<Rec
   const settled = kept.length ? { lines: kept.map(settledLine), change: changeCommand(f, play, `${kept[0]!.clarify!.id}: <your answer>`, { answers: true, from: { print: questionsPrint(loadQuestions(f, play)) } }) } : null;
   const dir = playDir(f, play);
   return {
-    ...(play.deliverable === "workflow" ? { risks: planRisks(dir).map(visible), risksSaid: risksSaid(dir) } : { risks: [] }),
+    ...(play.deliverable === "workflow" ? { risks: planRisks(dir).map(visible), risksSaid: risksSaid(dir), ...agreedNow(f, play, dir) } : { risks: [] }),
     waits: clean(waits, "text"), reps: clean(repsShown(f, play, repsBefore), "text"), repsSeen: repsBefore !== undefined, asks: clean(asks, "text"), accepts: clean(acceptedByYes(f, play), "what"), kept: clean(keptConsents(f, play), "text"),
     settled: settled && { ...settled, lines: settled.lines.map(visible) },
   };
@@ -174,6 +191,18 @@ export function riskLines({ risks, risksSaid }: Pick<GateAList, "risks" | "risks
   return risks.length ? [{ text: "Before you approve, the plan itself says:", tone: "heading" }, ...risks.map((x): AskLine => ({ text: `  ${x}`, tone: "warn" }))] : [];
 }
 
+/** What of theirs isn't in the plan, or that everything is named there: no more than was checked, which is that the plan names a place. */
+export function agreedLines({ agreed, agreedSays: says }: Pick<GateAList, "agreed" | "agreedSays">): AskLine[] {
+  if (!agreed || !says) return [];
+  return [
+    { text: says.count, tone: { unchecked: "warn", all: "dim", some: "heading" }[agreed.state] as AskLine["tone"] },
+    ...says.marked.map((x): AskLine => ({ text: `  ${x}`, tone: "warn" })),
+    // Nothing anybody could change in the plan, so it is said and not marked.
+    ...says.facts.map((x): AskLine => ({ text: `  ${x}` })),
+    ...(agreed.change ? [{ text: `  To have one of these in the plan, send it back and name it: ${agreed.change}`, tone: "dim" as const }] : []),
+  ];
+}
+
 const keptLine = (kept: readonly KeptConsent[]): AskLine[] => (kept.length ? [{ text: `Kept from your earlier approval: ${kept.map((x) => x.text).join("; ")}` }] : []);
 
 /** Who a yes saves and who gets whose work. Those a person confirmed and who get their own are left out only where the last screen said the same. */
@@ -182,10 +211,10 @@ const repLines = (reps: readonly RepShown[], seen: boolean): AskLine[] => {
   return told.length ? [{ text: "Who gets the work, and whom a yes saves:", tone: "heading" }, ...told.map((x): AskLine => ({ text: `  ${x.text}`, tone: x.kind === "listed" && !x.changed ? undefined : "warn" }))] : [];
 };
 
-/** The list as every view shows it. `below`: the risks, what holds every row and the reps stand at the top of the review, so they aren't said twice. */
+/** The list as every view shows it. `below`: the risks, what isn't in the plan, what holds every row and the reps stand at the top of the review, so they aren't said twice. */
 export function askLines(list: GateAList, below = false): AskLine[] {
   const { waits, asks, accepts, settled, kept } = list;
-  const lines: AskLine[] = below ? [] : [...waits.map((x): AskLine => ({ text: x.text, tone: "warn" })), ...repLines(list.reps, list.repsSeen), ...riskLines(list)];
+  const lines: AskLine[] = below ? [] : [...waits.map((x): AskLine => ({ text: x.text, tone: "warn" })), ...repLines(list.reps, list.repsSeen), ...riskLines(list), ...agreedLines(list)];
   const n = asks.length;
   lines.push({ text: n ? `Gate A needs your yes to ${n === 1 ? "this" : `these ${n}`}:` : NEEDS_NOTHING, tone: "heading" });
   for (const a of asks) lines.push({ text: `  ${a.text}`, tone: a.kind === "decision" ? undefined : "warn" });
@@ -205,8 +234,9 @@ export function coveredLines(list: GateAList, given: { waiveGold?: string; waive
   // Whom Clay names is saved by this yes, unless their own answer says otherwise.
   const saves = !given.repsNamed && given.savesReps !== false;
   const reps = list.reps.filter((x) => (x.kind === "saves" ? saves : x.changed || (x.kind === "left" && !list.repsSeen)));
-  if (!list.risks.length && !waits.length && !reps.length && !list.settled && !kept.length && !accepts.length) return [];
-  return askLines({ risks: list.risks, risksSaid: list.risks.length ? list.risksSaid : undefined, waits, reps, repsSeen: list.repsSeen, asks: [], settled: list.settled, kept, accepts }).filter((l) => l.text !== NEEDS_NOTHING).map((l) => l.text);
+  const theirs = notInPlan(list.agreedSays).length ? { agreed: list.agreed, agreedSays: list.agreedSays } : null;
+  if (!list.risks.length && !theirs && !waits.length && !reps.length && !list.settled && !kept.length && !accepts.length) return [];
+  return askLines({ risks: list.risks, risksSaid: list.risks.length ? list.risksSaid : undefined, ...theirs, waits, reps, repsSeen: list.repsSeen, asks: [], settled: list.settled, kept, accepts }).filter((l) => l.text !== NEEDS_NOTHING).map((l) => l.text);
 }
 
 /** The --comment that answers every decision: their recommendation, or a place for the person's own ruling where there is none. */
