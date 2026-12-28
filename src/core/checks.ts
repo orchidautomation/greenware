@@ -35,7 +35,7 @@ import { builtOptOuts } from "./opt-out-records.ts";
 import { ownLists, publishProblem, rebuildListsCommand, submittedProblem } from "./live-lists.ts";
 import { type BuiltLists, builtLists, specLists, stepScript } from "./held-lists.ts";
 import { rememberListCheck } from "./list-checks.ts";
-import { changedSinceSnapshot, saysSomething } from "./draft-parts.ts";
+import { agentWords, changedSinceSnapshot, saysSomething } from "./draft-parts.ts";
 import { keptDraftNow, startOwed, withBuildStart } from "./kept-draft.ts";
 import { listsSinceGateB } from "./saved-lists.ts";
 import { listProblems, suppressionListDrift } from "./suppression.ts";
@@ -187,11 +187,12 @@ export const onlyUnchanged = (errors: string[]): boolean => errors.length === 1 
 
 /**
  * Build stopped because it changed nothing, and nothing else is wrong with the draft (postBuildChecks says that first):
- * a person may say that it stands. Never after a fix list from Verify or Audit, which asks for a change.
+ * a person may say that it stands. Never after a fix list from Verify or Audit, which asks for a change; one with only
+ * what a person ruled on Audit's findings (`ruled`) doesn't.
  */
 export function draftMayStand(f: Factory, play: PlayState): boolean {
   const feedback = play.gateFeedback;
-  if (play.stage !== "build" || play.goLive || !feedback?.buildPending || feedback.loop) return false;
+  if (play.stage !== "build" || play.goLive || !feedback?.buildPending || (feedback.loop && !feedback.ruled)) return false;
   const last = play.attempts.at(-1);
   return last?.stage === "build" && last.outcome === "flawed" && onlyUnchanged(last.errors) && !last.errors[0]!.includes(HALF_CHANGED) && readSnapshot(f, play).snap !== null;
 }
@@ -435,17 +436,23 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   }
   const calledSince = (since: string) => buildCalls.filter((e) => e.ts >= since && e.exitCode === 0 && !e.args.some((arg) => /^--dry-run(?:=|$)/.test(arg)));
   let unchanged: string | null = null;
+  let ruledUnchanged: SnapshotRecord["ruledUnchanged"];
   if (feedback?.buildPending && !rerecord) {
     const changed = calledSince(feedback.at).some((e) => e.class === "segment" || ((e.class === "build" || e.class === "testdata") && e.args.includes(wf) && (changedDraft || e.changedRows)));
     // A ruling may leave nothing to change in the draft: a Gate B rejection that only asks for new test runs, or a Gate A
     // approved again for what this draft already does. Build says so in build.json, or a person does (`stands`), and
     // the play goes on to Verify; Gate B shows either next to what the person asked for (kept-draft.ts). A fix list from
-    // Verify or Audit is never that, except the one for a first step that failed on every real record: Build may find that
-    // the step is right (ORCHID-782).
-    const mayStand = feedback.firstStep === true || (!feedback.loop && (feedback.gate === "A" ? before?.workflowId === wf : feedback.gate === "B" || stands));
+    // Verify or Audit is never that, with two exceptions. One is a first step that failed on every real record: Build may
+    // find that the step is right (ORCHID-782). The other has only what a person ruled on Audit's findings, which may be
+    // settled outside the draft (ORCHID-744): then the draft has to be exactly the one Audit read.
+    const ruled = feedback.ruled === true && !changedDraft;
+    const mayStand = feedback.firstStep === true || ruled || (!feedback.loop && (feedback.gate === "A" ? before?.workflowId === wf : feedback.gate === "B" || stands));
     if (!changed && !(mayStand && (stands || saysSomething(build.retestOnly)))) {
-      const without = feedback.firstStep ? "if the step is right as it is" : feedback.gate === "B" ? "if it only calls for new test runs" : "if the draft already does all that the approved spec and plan ask for";
+      const without = feedback.firstStep ? "if the step is right as it is" : feedback.ruled ? "if the person's ruling on Audit's findings needs no change to the draft" : feedback.gate === "B" ? "if it only calls for new test runs" : "if the draft already does all that the approved spec and plan ask for";
       unchanged = `${NO_CHANGES}. Apply the feedback to the draft and read it back${mayStand ? `; ${without}, set "retestOnly" in build.json to why and make no edit, and the play goes on to Verify` : ""}.${changedParts?.length ? ` ${HALF_CHANGED}: ${changedParts.join(", ")} changed before it.` : ""}`;
+    } else if (!changed && ruled && before) {
+      const reason = agentWords(build.retestOnly ?? "", 400);
+      ruledUnchanged = { snapshotId: before.snapshotId, ...(stands ? { by: "person" } : { by: "build", ...(reason ? { reason } : {}) }) };
     }
   }
   const unrecorded = recordMissingAudienceFilters(f, play);
@@ -522,6 +529,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       draftParts: freeze.parts,
       ...(planDiff ? { planGraph: planDiff } : {}),
       ...(keptDraft.length ? { keptDraft } : {}),
+      ...(ruledUnchanged ? { ruledUnchanged } : {}),
       waterfallsInFunctions: { holds: called.filter((x) => x.holds).map((x) => x.id), unsure: called.filter((x) => x.holds === null).map((x) => x.id) },
       takenAt,
       estimatedCredits: est.exitCode === 0 && ec.success ? ec.data : null,

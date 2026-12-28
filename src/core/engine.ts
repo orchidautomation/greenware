@@ -132,7 +132,7 @@ import { settleSaid } from "./said-done.ts";
 import { afterDeath, blockedIfOpen, clayTrouble, clearUntold, type Clock, goOnAfterLogin, lookFirst, loginWait, passingOf, refuseWhileOpen, settled, stoppedToLook, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workBegan } from "./wait-out.ts";
 import { markLedger } from "./ledger-mark.ts";
 import { clayPassing, type Passing } from "./passing.ts";
-import { awaitingRuling, carryRulings, confirmFixes, currentRulings, withRulings } from "./rulings.ts";
+import { awaitingRuling, carryRulings, confirmFixes, currentRulings, withKept, withRulings } from "./rulings.ts";
 
 export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
   const bin = ensureShim(f);
@@ -727,6 +727,7 @@ function openGate(f: Factory, moved: PlayState): PlayState {
     const accepted = ruled.accepted.length ? ` · ${ruled.accepted.length} finding${plural(ruled.accepted.length)} accepted by a person` : "";
     const fixed = [
       ruled.fixed.length && ` · ${ruled.fixed.length} fixed on a person's ruling, confirmed by a later passing run`,
+      ruled.kept.length && ` · ${ruled.kept.length} you ruled on, and the draft wasn't changed for ${ruled.kept.length === 1 ? "it" : "them"}`,
       ruled.sent.length && ` · ${ruled.sent.length} sent to Build, not confirmed fixed by a later run`,
       ruled.other && ` · ${ruled.other} earlier ruling${plural(ruled.other)} on other drafts not carried`,
     ].filter(Boolean).join("");
@@ -860,25 +861,28 @@ export function gateBMessage(f: Factory, play: PlayState): string {
 
 const findingLine = (x: HumanFinding) => `${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`;
 
-/** Build must change the draft for the findings it was sent back for: a loop that changes nothing fails, so a ruling is never shown as fixed without a change. */
+/** Build must change the draft for the findings it was sent back for: a loop that changes nothing fails, unless a person ruled on all of them (`ruled`). */
 const loopCheckpoint = (play: PlayState): NonNullable<PlayState["gateFeedback"]> => ({ at: nowIso(), rowIds: play.verifiedReportHash ? [] : play.gateFeedback?.rowIds ?? [], buildPending: true, loop: true });
+
+/** How a list begins that has only what a person ruled on: nothing in it is for Build to fix by itself. */
+const RULED_LIST = 'Audit found nothing here that Build has to fix: a person ruled on each item, and their ruling is below. If it asks for a change to the draft, make it and read each node back. If it asks for none, because what Audit asked for is done outside the draft or the draft already does it, make no edit and set "retestOnly" in build.json to why, in words a person at Gate B can read. Verify and Audit then run again.';
 
 /**
  * Send the play back to Build with a fix list, or stop for a human once every build loop is spent (maxBuildLoops
  * counts fix rounds). A stop still writes the list, which `gw retry --from build` hands to Build, and takes no loop.
  */
-function loopToBuild(f: Factory, play: PlayState, from: keyof typeof LOOP_FROM, fixes: string[], ruling?: string, firstStep = false): PlayState {
+function loopToBuild(f: Factory, play: PlayState, from: keyof typeof LOOP_FROM, fixes: string[], ruling?: string, may: { firstStep?: true; ruled?: true } = {}): PlayState {
   const spent = noBuildLoopLeft(f, play);
   const loops = spent ? play.buildLoops : play.buildLoops + 1;
   const ruled = ruling ? `\n\n${ruling}` : "";
   const heading = spent ? `no build loop left, ${play.buildLoops} of ${f.config.maxBuildLoops} used` : `loop ${loops} of ${f.config.maxBuildLoops}`;
   if (from === "publish" || from === "gate_b") clayList(f, play, from, heading, fixes);
-  else writeList(f, play, from, `# ${LOOP_FROM[from]} (${heading})\n\nFix every item in the draft workflow, read each node back, then stop.${ruled}\n\n${fixes.map((x) => `- ${x}`).join("\n")}\n`);
+  else writeList(f, play, from, `# ${LOOP_FROM[from]} (${heading})\n\n${may.ruled ? RULED_LIST : "Fix every item in the draft workflow, read each node back, then stop."}${ruled}\n\n${fixes.map((x) => `- ${x}`).join("\n")}\n`);
   const clay = from === "publish" ? "Clay refused to publish the draft" : from === "gate_b" ? "Clay says the draft can't be published, so Gate B wasn't asked" : null;
   // Past Verify and Audit there is no finding to accept: the play waits at Build, where a fresh loop budget can start.
   if (spent && clay) return setStatus(f, { ...play, stage: "build", gateFeedback: loopCheckpoint(play) }, "manual", `${clay}, and no build loop left (${loops} of ${f.config.maxBuildLoops} used): ${fixes[0] ?? ""} (${clayWordsAt(play)}). gw retry ${refString(play)} --from build starts a fresh loop budget`);
   if (spent) return setStatus(f, play, "manual", `${loops} build loops without passing ${from}: ${fixes[0] ?? ""}`);
-  return setStatus(f, { ...play, buildLoops: loops, stage: "build", gateFeedback: { ...loopCheckpoint(play), ...(firstStep ? { firstStep } : {}) } }, "ready", clay ? `Back to Build: ${clay}: ${fixes[0] ?? ""} (${clayWordsAt(play)})` : `Back to Build: ${fixes.length} ${from} finding${fixes.length === 1 ? "" : "s"} to fix`);
+  return setStatus(f, { ...play, buildLoops: loops, stage: "build", gateFeedback: { ...loopCheckpoint(play), ...may } }, "ready", clay ? `Back to Build: ${clay}: ${fixes[0] ?? ""} (${clayWordsAt(play)})` : `Back to Build: ${fixes.length} ${from} finding${fixes.length === 1 ? "" : "s"} to fix`);
 }
 
 /**
@@ -958,6 +962,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     play = savePlay(f, {
       ...play,
       ...(play.firstStepSent && answer ? { firstStepSent: { ...play.firstStepSent, answer } } : {}),
+      ...withKept(play, snap),
       gateFeedback: play.gateFeedback && { ...play.gateFeedback, buildPending: false },
       spend: { ...play.spend, estimatedCredits: snap?.estimatedCredits?.data ?? null, estimatedActionCredits: snap?.estimatedCredits?.action ?? null },
     });
@@ -982,7 +987,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     play = savePlay(f, { ...play, untested: untested ? { snapshotId: untested.snapshotId, steps: untested.steps, fixes: untested.fixes, ...(untested.unread ? { unread: true } : {}) } : undefined, ...(send ? { untestedSent: planHash(f, play) } : {}) });
     const causes = send ? untested!.causes.map((x) => `No test could run on a real record, because of this: ${x}`) : [];
     const note = [firstStep?.note, ...(send ? ["What kept the tests off the real records is sent once: if a test is still refused after this, Gate B says that nothing was tested on real records, and why."] : [])].filter(Boolean).join("\n\n");
-    if (fixable.length || firstStep || send) return loopToBuild(f, play, "verify", [...(firstStep ? [firstStep.finding] : []), ...causes, ...fixable], note || undefined, Boolean(firstStep) && !fixable.length && !send);
+    if (fixable.length || firstStep || send) return loopToBuild(f, play, "verify", [...(firstStep ? [firstStep.finding] : []), ...causes, ...fixable], note || undefined, firstStep && !fixable.length && !send ? { firstStep: true } : {});
     play = confirm(play);
   }
   if (play.stage === "audit") {
@@ -1214,7 +1219,9 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
     play: next, accepted: accepted.map((x) => x.id), sent: fixed.map((x) => x.id), buildFixable: repairable.map((x) => x.id), pending: pending.map((x) => x.id),
   });
   if (play.stage === "verify") return outcome(fixes.length ? loopToBuild(f, cleared, "verify", fixes, ruling) : moveOn(f, cleared));
-  return outcome(fixes.length ? loopToBuild(f, cleared, "audit", fixes, ruling) : afterAuditPassed(f, cleared));
+  // Nothing Build has to fix is on the list: no failure it can fix, and none a person named.
+  const onlyRuled = !fixable.length && !repairable.some((x) => named.includes(x.id));
+  return outcome(fixes.length ? loopToBuild(f, cleared, "audit", fixes, ruling, onlyRuled ? { ruled: true } : {}) : afterAuditPassed(f, cleared));
 }
 
 /**
@@ -2516,7 +2523,7 @@ function forceEnd(f: Factory, play: PlayState, lease: LeaseInfo, graceMs: number
 
 /**
  * Whether a person may say at Build that the draft stays as it is: once Build found nothing to change, or straight after a
- * Gate B rejection, whose draft was tested already. Never after a fix list from Verify or Audit.
+ * Gate B rejection, whose draft was tested already. Never after a fix list from Verify or Audit that Build has to fix.
  */
 function mayKeepDraft(f: Factory, play: PlayState): boolean {
   if (draftMayStand(f, play) || draftHalfChanged(play) !== null) return true;

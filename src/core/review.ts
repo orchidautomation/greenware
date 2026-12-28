@@ -824,6 +824,8 @@ export interface GateBReport {
   underRuling: { finding: string; text: string; ruling: string }[];
   sentToBuild: { finding: string | null; text: string }[];
   fixed: { finding: string | null; text: string }[];
+  /** Ruled on, not raised again by a later passing run, and Build changed nothing in the draft for it. */
+  ruledUnchanged?: { finding: string | null; text: string; by: "build" | "person"; reason?: string }[];
   /** Everything the person typed at Gate A, oldest first, with the assertions that test the answers in it. No assertion tests the rest of a comment. */
   gateAComments: GateAComment[];
   /** They wrote something at Gate A, and it only said yes or that there are no past results. */
@@ -915,7 +917,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
       coverage = null;
     }
   }
-  const rulings = play ? currentRulings(f, play) : { accepted: [], sent: [], fixed: [], other: 0 };
+  const rulings = play ? currentRulings(f, play) : { accepted: [], sent: [], fixed: [], kept: [], other: 0 };
   const goLive = play?.deliverable === "workflow" ? goLiveView(f, play, snap, declaredWriteSwitches(dir)) : undefined;
   // The audience each trigger will run on, as the engine read it from Clay when the play reached Gate B (live-audience.ts).
   const recorded = goLive ? recordedAudiences(dir) : null;
@@ -953,7 +955,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
     publishesSnapshotId: publishes,
     assertions: assertions.map((a) => {
       // A failure counts as ruled on only in the words the person saw. One they sent back, and that passes now, is theirs whatever it says.
-      const on = [...rulings.accepted, ...rulings.sent, ...rulings.fixed].filter((x) => x.stage === "verify");
+      const on = [...rulings.accepted, ...rulings.sent, ...rulings.fixed, ...rulings.kept].filter((x) => x.stage === "verify");
       const ruled = a.status === "failed" ? on.some((x) => ruledOnFailure(x, a.id, a.fix ?? a.evidence)) : on.some((x) => x.finding === a.id);
       return ruled ? { ...a, ruled } : a;
     }),
@@ -976,6 +978,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
     underRuling: play ? [...underRuling(f, play)].filter(([, x]) => !x.changed).map(([finding, x]) => ({ finding, text: x.text, ruling: `${x.ruling.id}: ${x.ruling.what} (${x.ruling.by})` })) : [],
     sentToBuild: rulings.sent.map(({ finding, text }) => ({ finding, text })),
     fixed: rulings.fixed.map(({ finding, text }) => ({ finding, text })),
+    ...(rulings.kept.length ? { ruledUnchanged: rulings.kept.map(({ finding, text, kept }) => ({ finding, text, ...kept! })) } : {}),
     gateAComments: gateAComments(f, ref, contract.value),
     ...(onlyYes(loadApproval(f, ref, "A")?.comment?.trim() || "?") ? { onlyYesAtA: true as const } : {}),
     builtSteps: Object.entries(snap?.draftNodes ?? {}).filter(([id, n]) => id !== "(edges)" && n.name).map(([, n]) => n.name),

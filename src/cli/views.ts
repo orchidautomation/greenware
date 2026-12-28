@@ -43,7 +43,7 @@ export const ARTIFACTS = ["breakdown.md", "questions.md", "research.md", "spec.m
 /** What a person ruled on, for the snapshot under review; "sentToBuild" findings no later passing run has confirmed yet. */
 function rulingsJson(f: Factory, play: PlayState) {
   const r = currentRulings(f, play);
-  return { accepted: r.accepted.map((x) => x.text), sentToBuild: r.sent.map((x) => x.text), fixed: r.fixed.map((x) => x.text), otherRulings: r.other };
+  return { accepted: r.accepted.map((x) => x.text), sentToBuild: r.sent.map((x) => x.text), fixed: r.fixed.map((x) => x.text), ...(r.kept.length ? { ruledUnchanged: r.kept.map((x) => x.text) } : {}), otherRulings: r.other };
 }
 
 /** `acme/p-01  Clarify · waiting_human · <message>` */
