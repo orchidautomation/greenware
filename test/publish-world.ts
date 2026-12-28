@@ -53,7 +53,7 @@ export async function approved(kind: Kind): Promise<Factory> {
       writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
       createPlay(t.f, "acme", "Create a reusable domain-normalization function", { id: ref.id });
       await advance(t.f, ref, { runner: new ScriptedRunner(kind) });
-      decideGate(t.f, ref, { gate: "A", decision: "approved" });
+      decideShown(t.f, ref, { gate: "A", decision: "approved" });
       expect(await advance(t.f, ref, { runner: new ScriptedRunner(kind) })).toMatchObject({ stage: "gate_b", status: "gate" });
     }
     decideShown(t.f, ref, { gate: "B", decision: "approved", ...accept(kind) });

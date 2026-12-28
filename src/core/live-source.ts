@@ -4,10 +4,11 @@ import { z } from "zod";
 import { type Factory, FactoryError } from "./factory.ts";
 import { readJson } from "./fsutil.ts";
 import type { InboxItem } from "./inbox.ts";
-import { clean, workflowUrl } from "./live-starts.ts";
+import { clean, count, workflowUrl } from "./live-starts.ts";
 import { graphChanges, liveReader, type LiveReader, type ReadJson, readSnapshotGraph, readTriggers } from "./live-state.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, refString } from "./play.ts";
+import { hidePeople } from "./private-data.ts";
 import type { PlayState } from "./schemas.ts";
 import { playSnapshot } from "./snapshot.ts";
 
@@ -83,10 +84,10 @@ export function liveSource(f: Factory, play: PlayState, { read, tryRead }: Pick<
 }
 
 /** What is said of it: that it is live, what starts it, and what in it nobody approved. */
-function sourceSays(s: LiveSource): string {
+function sourceSays(s: LiveSource, saved = false): string {
   const starts = s.triggers.length === 0 ? "no trigger of its own is live" : s.triggers.length === 1 ? `its ${s.triggers[0]!.type} trigger starts it` : `${s.triggers.length} of its triggers start it`;
-  const edits = s.unread ? "; whether it was edited since the test couldn't be read" : s.edits.length ? `; edited since the test: ${s.edits[0]}${s.edits.length > 1 ? ` and ${s.edits.length - 1} more change${s.edits.length > 2 ? "s" : ""}` : ""}` : "";
-  return `source workflow "${s.name}" (${s.workflowId}) is live in Clay, and nobody approved that: ${starts}${edits}`;
+  const edits = s.unread ? "; whether it was edited since the test couldn't be read" : s.edits.length ? saved ? `; edited since the test (${count(s.edits.length, "change")})` : `; edited since the test: ${s.edits[0]}${s.edits.length > 1 ? ` and ${s.edits.length - 1} more change${s.edits.length > 2 ? "s" : ""}` : ""}` : "";
+  return `source workflow ${saved ? "" : `"${s.name}" `}(${s.workflowId}) is live in Clay, and nobody approved that: ${starts}${edits}`;
 }
 const stopIt = (s: LiveSource): string => `If it shouldn't run, unpublish it in Clay${s.triggers.length ? ", or pause its triggers there" : ""}: ${workflowUrl(s.workflowId)}`;
 
@@ -111,13 +112,16 @@ export function checkSource(f: Factory, play: PlayState, reads: Pick<LiveReader,
   };
 }
 
-/** The same right after Publish, for gw show and ops.md. It never holds up a function that is live already. */
+/**
+ * The same right after Publish, for gw show and ops.md. It never holds up a function that is live already. Git takes
+ * both, and somebody typed the workflow's and the steps' names in Clay, a rep's too: `gw check` reads them, this doesn't.
+ */
 export function sourceNotes(f: Factory, play: PlayState): PlayState["liveNotes"] {
   try {
     const s = liveSource(f, play, liveReader(f, play.client, "Publish"));
-    return s ? { lines: [`Its ${sourceSays(s)}. ${stopIt(s)}`] } : undefined;
+    return s ? { lines: [`Its ${sourceSays(s, true)}. ${stopIt(s)}`] } : undefined;
   } catch (e) {
-    return { lines: [], unsure: [`Whether its source workflow is live in Clay couldn't be read (${(e as Error).message}): gw check ${play.client} reads it again`] };
+    return { lines: [], unsure: [`Whether its source workflow is live in Clay couldn't be read (${hidePeople((e as Error).message)}): gw check ${play.client} reads it again`] };
   }
 }
 

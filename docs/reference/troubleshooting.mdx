@@ -4684,7 +4684,7 @@ A function or routine play builds a workflow, and Publish turns the tested group
   acme/function-01: its source workflow "Normalize domain" (wf_123) is live in Clay, and nobody approved that: its csv_upload trigger starts it; edited since the test: "Normalize domain" changed (description)
 ```
 
-`gw check` reads it each time, also while the function is paused, because `gw pause` stops only the function. `gw show` and `ops.md` say it at once when it was live as Publish finished, and `gw show` repeats what the last check found. "edited since the test" names what the live version holds that wasn't tested; what the conversion itself changed isn't counted.
+`gw check` reads it each time, also while the function is paused, because `gw pause` stops only the function. `gw show` and `ops.md` say it at once when it was live as Publish finished, and `gw show` repeats what the last check found. "edited since the test" names what the live version holds that wasn't tested; what the conversion itself changed isn't counted. Git takes `ops.md` and the play's state, so those two only count the edits and leave out names typed in Clay; `gw check` shows them.
 
 - **It shouldn't run:** unpublish it in Clay, or pause its triggers there. The function keeps working. Then `gw check <client>`.
 - **It should:** `gw inbox ack drift:<client>/<play>:source --reason '<why>'` hides it until another version or trigger goes live.
