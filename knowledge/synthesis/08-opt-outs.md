@@ -76,7 +76,7 @@ def handler(context):
 
 ## When a step finds a new email
 
-Check the address you will write to. So an enrichment or a waterfall that finds one comes first, and the check of the new address after it, with `EMAIL_FOUND = True`, because no record may hold it yet. That says nothing about the person's own record, so check the email on the record as well: the same three steps, with `EMAIL_FOUND = False`, before you pay for the search.
+Check the address you will write to. So an enrichment or a waterfall that finds one comes first, and the check of the new address after it, with `EMAIL_FOUND = True`, because no record may hold it yet. Whenever the record has an email of its own, that one must be checked too: the same three steps, with `EMAIL_FOUND = False`, before you pay for the search. With `EMAIL_FOUND = True` an empty answer counts as clear, and a lookup that wrongly finds nothing looks the same, so only the check on the record's own email shows that the lookup finds this person at all.
 
 ## What the gates say
 
