@@ -1145,7 +1145,9 @@ test("a rep's address given at Gate A stops nothing that a stage writes later in
   const cli = join(PACKAGE_ROOT, "src", "cli", "main.ts");
   const r = spawnSync(process.execPath, [cli, "approve", "acme/p-01", "--gate", "A", "--comment", `1: champions; 2: ${active(0)}`, "--as-is"], { cwd: t.f.root, encoding: "utf8", env: { ...process.env, GW_CLAY: "twin", GW_RUNNER: "scripted", GW_SCENARIO: relative(join(PACKAGE_ROOT, "fixtures", "scripted"), fixture), COLUMNS: "100" } });
   const runs = readFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, any>);
-  expect(readFileSync(join(dir(), "verification.json"), "utf8")).toContain("ana@acme.example");
+  // The report is there, without the address: what an agent writes loses each one the plan doesn't have (private-errors.ts).
+  const report = readFileSync(join(dir(), "verification.json"), "utf8");
+  expect([report.includes("The row went to …. Suppression precedes"), report.includes("ana@acme.example")]).toEqual([true, false]);
   expect([r.status, play().stage, play().status, r.stderr.includes("nothing was saved")]).toEqual([0, "gate_b", "gate", false]);
   expect(play().attempts.filter((x) => x.stage === "verify")).toHaveLength(1);
   // Each paid test run of Verify is paid once.

@@ -168,7 +168,7 @@ test("nothing in core or the command line writes a file around those two functio
   const AROUND = [
     "cli/claycli.ts", "cli/client-setup.ts", "cli/doctor.ts", "cli/ignore-lines.ts", "cli/private-files.ts",
     "core/bench.ts", "core/blueprints.ts", "core/checks.ts", "core/client-copy.ts", "core/context.ts", "core/engine-signals.ts", "core/engine.ts", "core/factory.ts", "core/fsutil.ts",
-    "core/functions.ts", "core/gold.ts", "core/onboard.ts", "core/questions.ts", "core/real-plans.ts", "core/results.ts",
+    "core/functions.ts", "core/gold.ts", "core/onboard.ts", "core/private-errors.ts", "core/questions.ts", "core/real-plans.ts", "core/results.ts",
   ];
   const found = ["cli", "core", "tui", "herdr"].flatMap((at) => readdirSync(join(PACKAGE_ROOT, "src", at)).filter((x) => /\.tsx?$/.test(x)).map((x) => `${at}/${x}`))
     .filter((x) => !x.startsWith("herdr/") && /\b(?:writeFileSync|appendFileSync|cpSync|copyFileSync|createWriteStream|Bun\.write)\(/.test(readFileSync(join(PACKAGE_ROOT, "src", x), "utf8")));

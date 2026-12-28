@@ -806,8 +806,10 @@ test("a play whose reports name a rep goes on to done from a clone made at eithe
   approveShown(t.f, REF, { by: "dana" });
   await go(t.f);
   expect(stands(t.f)).toEqual(["gate_b", "gate"]);
-  // The factory's own rules leave build/notes.md out, so only the reports are named.
-  expect(gateB(loadPlay(t.f, REF)).filter((l) => l.includes("for git to take"))).toEqual([`build.md (${EMAIL}), verification.md (${EMAIL}) and audit.md (${EMAIL}) name the client's reps and are left for git to take all the same, because this play can't go on from another computer without them`]);
+  // The factory's own rules leave build/notes.md out, so only the reports are named. The address is out of them already.
+  const WHO = `"Riley Novak" beside owner ${RILEY}`;
+  for (const x of ["build.md", "verification.md", "audit.md"]) expect(readFileSync(join(playDir(t.f, REF), x), "utf8")).not.toContain(EMAIL);
+  expect(gateB(loadPlay(t.f, REF)).filter((l) => l.includes("for git to take"))).toEqual([`build.md (${WHO}), verification.md (${WHO}) and audit.md (${WHO}) name the client's reps and are left for git to take all the same, because this play can't go on from another computer without them`]);
   const atB = clone();
   yes(t.f);
   const approved = clone();

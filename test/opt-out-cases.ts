@@ -20,14 +20,8 @@ import { flat, heldBy as holdsOf, page, runs } from "./exclusion-cases.ts";
 import { and, aud, type FakeClay, fakeWorkspace, type FakeWorkspace, messyWorkspace, person } from "./fake-workspace.ts";
 import { gateText, tempFactory } from "./helpers.ts";
 
-setDefaultTimeout(180_000);
-
 const undo: Array<() => void> = [];
 const bin = process.env.GW_CLAY_BIN;
-afterEach(() => {
-  bin === undefined ? delete process.env.GW_CLAY_BIN : (process.env.GW_CLAY_BIN = bin);
-  for (const u of undo.splice(0)) u();
-});
 
 const map = (f: Factory) => loadAudienceMap(f, "acme")!;
 const never = (f: Factory) => map(f).entries.find((e) => e.key === "never_contact")!;
@@ -136,7 +130,6 @@ const ownPlan = (f: Factory, id: string) => {
 /** A client whose map is settled, with a play at each stage: made once for each kind, and every case works on a copy. */
 const made = new Map<string, Promise<Factory>>();
 const ends: Array<() => void> = [];
-afterAll(() => ends.forEach((end) => end()));
 async function start(kind: Kind, type: Type) {
   const key = JSON.stringify([kind, type]);
   if (!made.has(key)) made.set(key, settled(kind, type));
@@ -179,6 +172,16 @@ const byPlay = (clay: FakeClay, f: Factory, id: string): number[] => {
 
 /** The cases of the kinds of entry over a window that moves, or of all the others: the first or the second half, each in its own file, so CI runs them side by side. */
 export function optOutCases(window: boolean, half: 1 | 2): void {
+  // In here, because Bun loads this file once: at its top, these would hold for the first test file of a run only.
+  setDefaultTimeout(180_000);
+  afterEach(() => {
+    bin === undefined ? delete process.env.GW_CLAY_BIN : (process.env.GW_CLAY_BIN = bin);
+    for (const u of undo.splice(0)) u();
+  });
+  afterAll(() => {
+    made.clear();
+    for (const end of ends.splice(0)) end();
+  });
   let nth = 0;
   for (const [kindName, kind] of Object.entries(KINDS) as Array<[string, Kind]>) {
     for (const type of ("window" in kind) !== window ? [] : kindName === "a field" ? (["boolean", "text", "select"] as const) : (["boolean", "text"] as const)) {

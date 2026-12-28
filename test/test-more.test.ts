@@ -48,7 +48,7 @@ test("a row a person required stays required until a report with it was accepted
   expect(loadPlay(t.f, ref).gateFeedback!.rowIds).toEqual([row]);
 });
 
-test("from a stopped Verify, what its accepted report proved is kept, and nobody's details leave the report", async () => {
+test("from a stopped Verify, what its accepted report proved is kept, and nobody's details stay in the report", async () => {
   ({ t, ref } = await approved(13));
   t.f.config.maxBuildLoops = 0;
   const stopped = await verify(["A1", "A3"], { fails: ["A4"], says: "the row of pat.doe@example.com finished the step" });
@@ -57,12 +57,12 @@ test("from a stopped Verify, what its accepted report proved is kept, and nobody
   const kept = loadPlay(t.f, ref).gateFeedback!;
   expect(kept.goesOn!.proven.map((x) => x.id)).toEqual(["A1", "A3"]);
   expect(kept.rowIds).toEqual([]);
-  expect(report().verdicts[0]!.evidence).toContain("pat.doe@example.com");
-  for (const name of ["state.json", "events.jsonl"]) expect(file(name)).not.toContain("pat.doe");
+  expect(report().verdicts[0]!.evidence).toContain("the row of … finished the step");
+  for (const name of ["verification.json", "state.json", "events.jsonl"]) expect(file(name)).not.toContain("pat.doe");
   // Verify still gets the words, from the report.
   const seen: Seen[] = [];
   await verify(["A2", "A4"], {}, seen);
-  expect(seen[0]!.prompt).toContain("the row of pat.doe@example.com finished the step");
+  expect(seen[0]!.prompt).toContain("the row of … finished the step");
   expect(errors()).not.toContain("is proven on this draft already");
 });
 
