@@ -234,7 +234,8 @@ test("an unreadable create answer, and an audience answered as {data:{…}}, lea
   const play = createPlay(f, "acme", "Orphan probe");
   const o = { factory: f, client, play, mode: "live" as const, stage: "build" as const };
   process.env.GW_CLAY_BIN = createFake(f.root, "echo 'created, probably'");
-  expect(clayx(["workflows", "create", "--name", "garbled"], o).exitCode).toBe(0);
+  const garbled = clayx(["workflows", "create", "--name", "garbled"], o);
+  expect([garbled.exitCode, JSON.parse(garbled.stderr).error.code]).toEqual([5, "answer_cut_off"]);
   process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences create") echo '{"data":{"id":"audseg_wrapped","name":"[GREENWARE] Wrapped"}}';;`);
   clayx(["audiences", "create", "--entity-type", "companies", "--name", "[GREENWARE] Wrapped", "--filter", "{}"], { ...o, stage: "gate_a" });
   expect(loadResources(f, client).map((r) => `${r.kind}:${r.name}:${r.pending}`).sort()).toEqual(["audience:[GREENWARE] Wrapped:true", "workflow:garbled:true"]);

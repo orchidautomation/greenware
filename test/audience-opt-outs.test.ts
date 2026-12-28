@@ -1087,8 +1087,17 @@ test("opt-outs agreed after a play was built are named at Gate B, and when they 
     expect(notLeftOutLines(f, state, gate)).toEqual(expect.arrayContaining(at(gate).map((l) => expect.objectContaining(l))));
   }
   expect(notLeftOutLines(f, { ...state, deliverable: "function" as never }, "B")).toEqual([]);
-  // Both gates say how old what they say is, once; it is no warning.
-  for (const gate of ["A", "B"] as const) expect(gateText(f, state, gate).filter((l) => l.text.includes("Clay was read for it on"))).toEqual([{ text: expect.stringMatching(/^Audience map: Clay was read for it on \d{4}-\d\d-\d\d at \d\d:\d\d UTC$/), tone: "dim" }]);
+  // Both gates say how old what they say is, once; it is no warning. A reading can run into the next minute, so both ways of saying it are set here.
+  const path = join(f.root, "clients/acme/audience-map.json");
+  const asRead = map(f);
+  for (const [oldest, says] of [
+    ["2026-12-27T10:04:40.000Z", "Clay was read for it on 2026-12-27 at 10:04 UTC"],
+    ["2026-12-27T10:03:59.000Z", "The oldest part of it was read from Clay on 2026-12-27 at 10:03 UTC, and the newest on 2026-12-27 at 10:04 UTC"],
+  ] as const) {
+    writeFileSync(path, JSON.stringify({ ...asRead, oldest, collectedAt: "2026-12-27T10:04:41.000Z" }));
+    for (const gate of ["A", "B"] as const) expect([gate, gateText(f, state, gate).filter((l) => /read (?:for it|from Clay) on/.test(l.text))]).toEqual([gate, [{ text: `Audience map: ${says}`, tone: "dim" }]]);
+  }
+  writeFileSync(path, JSON.stringify(asRead));
 
   savePlay(f, state);
   const agree = (answer: string) => printed(f, { accept: true, expect: audiencesPart.section(f, "acme")!.hash, set: [`never_contact=${answer}`] });

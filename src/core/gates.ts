@@ -15,6 +15,7 @@ import { noteApprovedList, repsReadBack, repsRuling, takeOffNeeded } from "./pla
 import { clayList } from "./fix-list.ts";
 import { revertGoLive, untestedValues } from "./golive-publish.ts";
 import { earlierPublishes, refusedDraft } from "./publish-refusal.ts";
+import { askedWith } from "./kept-draft.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { type AcceptedByYes, Approval, Contract, Covered, type Deliverable, type FactoryConfig, type PlayState, type StageId, Verification } from "./schemas.ts";
@@ -3111,6 +3112,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       ...gone,
       ...(d.gate === "A" || replans ? { planAsks: stillOpen ? { wrote: [], aside: stillOpen } : undefined } : {}),
       gateFeedback: feedbackCheckpoint(state, approval, rows),
+      asked: askedWith(state, { gate: d.gate, did: "rejected", at: approval.at, text: d.comment }),
       buildLoops: loops,
       // A re-read starts Clarify afresh: its old "waiting on answers" outcome must not skip it.
       ...(back === "decompose" ? { clarifyRounds: 0, attempts: state.attempts.filter((a) => a.outcome !== "needs_clarification") } : {}),
@@ -3136,7 +3138,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     return answered();
   }
   // One write, as for a rejection: an approved play is never left at the next stage with the gate's status.
-  const moved: PlayState = { ...state, ...decidedSince(state), ...listsLeftOut(), stage: next, autoApprove: undefined, gateFeedback: hasPendingRulings(pending) ? feedbackCheckpoint(state, approval) : state.gateFeedback };
+  const moved: PlayState = { ...state, ...decidedSince(state), ...listsLeftOut(), stage: next, autoApprove: undefined, ...(hasPendingRulings(pending) ? { gateFeedback: feedbackCheckpoint(state, approval), asked: askedWith(state, { gate: d.gate, did: "approved", at: approval.at, text: d.comment }) } : {}) };
   if (!stageDef(next, state.deliverable).implemented) {
     setStatus(f, moved, "blocked", `Gate ${d.gate} approved. The ${stageDef(next, state.deliverable).title} stage is not implemented yet.`);
   } else {
@@ -3409,7 +3411,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   const refused = waits && shownSnapshot(f, state);
   if (refused) clayList(f, state, "publish", "a person reopened a gate", waits.reasons);
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing, decided: decidedAsShown(f, state) } : undefined;
-  setStatus(f, { ...state, ...decidedSince(state), ...startedAgain(state, "gw reopen"), said, stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(state.stage === "publish" && state.deliverable === "workflow" ? { publishSeen: { live: null, requests, sent: earlierPublishes(f, state).count } } : {}), ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, ...gone, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
+  setStatus(f, { ...state, ...decidedSince(state), ...startedAgain(state, "gw reopen"), said, stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(state.stage === "publish" && state.deliverable === "workflow" ? { publishSeen: { live: null, requests, sent: earlierPublishes(f, state).count } } : {}), ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), asked: askedWith(state, { gate: d.gate, did: "reopened", at: voided.at, text: d.comment }), goLive: undefined, testedDraft: undefined, ...gone, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
 }
 
 /** Thrown when what was typed as a correction confirms the reading ("yes", "looks right"): nothing was wrong, so nothing changed. */

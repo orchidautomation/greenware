@@ -16,7 +16,7 @@ import { ensureWorkspaceFacts } from "./workspace.ts";
 import type { Runner, StageContext, StageRunResult } from "../runner/types.ts";
 import { clientDir, ensureShim, type Factory, FactoryError, loadClient } from "./factory.ts";
 export { ensureShim } from "./factory.ts";
-import { moveAside, nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
+import { moveAside, nowIso, readable, readJson, sha256, writeJson } from "./fsutil.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan, legacyContractMessage } from "./upgrade.ts";
 import { SLACK_ENV } from "./notice-channels.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
@@ -60,8 +60,9 @@ import {
   withPlayLease,
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
-import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, clayDraftErrors, draftErrorsBeforeVerify, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, pendingFunction, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, clayDraftErrors, draftErrorsBeforeVerify, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, pendingFunction, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf, draftHalfChanged, draftMayStand, keepDraftProblem, onlyUnchanged, recordAsked, recordBuildStart } from "./checks.ts";
 import { readSnapshot, shownSnapshot, snapshotMismatch } from "./snapshot.ts";
+import { keptDraftShort, startOwed } from "./kept-draft.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
 import { previewAudienceChanges } from "./gate-asks.ts";
@@ -147,7 +148,11 @@ export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
  * play still has exactly the attempts it had when the stage blocked.
  */
 const RECHECK_FILE = ".clay-recheck.json";
-const Recheck = z.object({ stage: z.string(), startedAt: z.string(), kept: z.number().int() });
+const Recheck = z.object({ stage: z.string(), startedAt: z.string(), kept: z.number().int(), /** A person said that the draft Build left unchanged stands. */ stands: z.boolean().optional() });
+
+function leaveRecheck(f: Factory, play: PlayRef, marker: z.infer<typeof Recheck>): void {
+  writeJson(join(playDir(f, play), RECHECK_FILE), signRecord(f.root, marker));
+}
 
 /** The play goes on with the checks of the draft Build already made, after a wait or a retry: no agent runs, so nothing new is built in. */
 export const checksOnlyNext = (f: Factory, play: PlayState): boolean => play.stage === "build" && existsSync(join(playDir(f, play), RECHECK_FILE));
@@ -156,7 +161,7 @@ export const checksOnlyNext = (f: Factory, play: PlayState): boolean => play.sta
  * The marker lives in the play folder, which stage agents write, and it skips an agent: the engine signs it, and
  * an unsigned or unreadable one is no marker (the stage runs its agent as usual).
  */
-function takeRecheck(f: Factory, play: PlayState): { startedAt: string } | undefined {
+function takeRecheck(f: Factory, play: PlayState): { startedAt: string; stands: boolean } | undefined {
   const path = join(playDir(f, play), RECHECK_FILE);
   if (!existsSync(path)) return undefined;
   let raw: unknown;
@@ -170,7 +175,7 @@ function takeRecheck(f: Factory, play: PlayState): { startedAt: string } | undef
   const signed = !!raw && typeof raw === "object" && verifyRecord(f.root, raw as Record<string, unknown>);
   const marker = Recheck.safeParse(raw);
   if (!signed || !marker.success || marker.data.stage !== play.stage || marker.data.kept !== play.attempts.length) return undefined;
-  return { startedAt: marker.data.startedAt };
+  return { startedAt: marker.data.startedAt, stands: marker.data.stands === true };
 }
 
 /**
@@ -193,6 +198,19 @@ function stampOutputs(dir: string, names: string[]): Map<string, string> {
     utimesSync(path, STAMP, STAMP);
   }
   return stamped;
+}
+
+/** Takes `retestOnly` out of the build.json an earlier visit left: Build says it again when it holds for this one. */
+function dropRetestOnly(dir: string): void {
+  const path = join(dir, "build.json");
+  const text = readable(path);
+  if (text === null) return;
+  try {
+    const { retestOnly, ...build } = JSON.parse(text) as Record<string, unknown>;
+    if (retestOnly !== undefined) writeJson(path, build);
+  } catch {
+    /* not JSON: Build writes it anew, and validation reads that */
+  }
 }
 
 /** The stamped outputs the attempt did not write. A missing file is left to the validators. */
@@ -811,7 +829,8 @@ export function gateBMessage(f: Factory, play: PlayState): string {
     std?.requiresAck && "--ack-no-standards (no client standards apply)",
   ].filter(Boolean).join(" and ");
   const target = buildsFunction(play.deliverable) ? `group ${snap?.functionTarget?.groupId ?? "?"} of ${snap?.workflowId ?? "the draft"} as a function${play.deliverable === "routine" ? " and registering it as a routine" : ""}` : (snap?.workflowId ?? "the workflow");
-  const unchanged = play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
+  const kept = keptDraftShort(snap?.keptDraft);
+  const unchanged = kept ? ` · ${kept}` : play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
   const edits = play.deliverable === "workflow" ? goLiveEdits(f, play) : [];
   const goLive = typeof edits === "string" ? " · golive.md can't be applied as written: reject to Plan" : edits.length ? ` · Publish then applies ${edits.length} go-live edit${edits.length === 1 ? "" : "s"} from golive.md` : "";
   const listed = listedAfterGateA(f, play) ? " · the plan compares with a list, which Publish refuses: reject to Plan (gw show has the command)" : "";
@@ -822,7 +841,7 @@ export function gateBMessage(f: Factory, play: PlayState): string {
   // One item, not two: a view shows only the first few, and what approving requires comes after it.
   const notChecked = coverage.notChecked ? notCheckedLine(coverage.notChecked).replace(/^N/, "n") : "";
   const waived = coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} had no gold data at Gate A${notChecked && `: ${notChecked}`}` : notChecked && ` · ${notChecked}`;
-  return `Gate B: ${confirmed.map((l) => `${l} · `).join("")}approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${audit}${listed}${goLive}${unverified && !confirmed.length ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${waived}${coverage.unverifiedHoldoutIds.length ? ` · holdout ${coverage.unverifiedHoldoutIds.join(", ")} did not pass` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${stdNote}${required ? ` · ${required} required` : ""}${unchanged}`;
+  return `Gate B: ${confirmed.map((l) => `${l} · `).join("")}approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${unchanged}${audit}${listed}${goLive}${unverified && !confirmed.length ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${waived}${coverage.unverifiedHoldoutIds.length ? ` · holdout ${coverage.unverifiedHoldoutIds.join(", ")} did not pass` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${stdNote}${required ? ` · ${required} required` : ""}`;
 }
 
 const findingLine = (x: HumanFinding) => `${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`;
@@ -930,6 +949,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     });
   }
   if (play.stage === "verify") {
+    recordAsked(f, play);
     play = savePlay(f, { ...play, verifiedReportHash: reportHash(f, play), testSample: endSample(f, play) });
     applyVerification(f, play);
     const ruled = carryRulings(f, play, humanFindings(f, play), loadApproval(f, play, "A")?.artifactHash, reopenedIds(f, play));
@@ -1234,7 +1254,8 @@ function runSystemStage(f: Factory, ref: PlayRef, now: number, asked: boolean): 
     refreshOwedDocs(f, ref);
     noteMadeInOps(f, loadPlay(f, ref));
     appendEvent(f, ref, "note", { published: true, version: r.versionNumber, ...(r.notes ? { notes: [...r.notes.lines, ...(r.notes.unsure ?? [])] } : {}) }, "publish");
-    return moveOn(f, savePlay(f, { ...loadPlay(f, ref), publishRefused: undefined, liveNotes: r.notes, ...settled }));
+    // What was asked is in the version that is live now, or was approved without it.
+    return moveOn(f, savePlay(f, { ...loadPlay(f, ref), asked: undefined, buildStarts: undefined, publishRefused: undefined, liveNotes: r.notes, ...settled }));
   }
   return setStatus(f, play, "blocked", `${stageDef(play.stage).title} has no system handler`);
 }
@@ -1593,6 +1614,14 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const refused = draftErrorsBeforeVerify(f, play);
     if (refused.length) return loopToBuild(f, play, "verify", refused);
   }
+  if (play.stage === "build" && !recheck && startOwed(play)) {
+    try {
+      play = recordBuildStart(f, play);
+    } catch (e) {
+      if (!(e instanceof ClayUnavailableError)) throw e;
+      return setStatus(f, play, "blocked", `Build hasn't started: gw reads the draft first, to say at Gate B what Build changed, and Clay didn't answer (${e.message})`);
+    }
+  }
   if (play.stage === "audit" && reportMoved(f, play)) return backToVerify(f, play);
   const prior = play.attempts.filter((a) => a.stage === play.stage);
   const attempt = prior.length + 1;
@@ -1615,6 +1644,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     workspaceId: loadClient(f, play.client).clayWorkspaceId ?? null,
   };
 
+  // What an earlier visit said about its own feedback is no answer to this one's.
+  if (play.stage === "build" && !recheck && !trailingFlawed(play)) dropRetestOnly(playDir(f, play));
   // Before the attempt is on record: one killed in between must not look like a run that already dated the files.
   const stamped = recheck || !REWRITE_STAGES.includes(play.stage) ? new Map<string, string>() : stampOutputs(playDir(f, play), outputsToRewrite(f, play, def.outputs));
   play = savePlay(f, {
@@ -1949,8 +1980,11 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (!errors.length && play.deliverable === "segment" && play.stage === "spec") errors = checkSegmentCount(f, play);
     if (!errors.length && play.deliverable === "one_off_search" && play.stage === "spec") errors = sizeSearch(f, play);
     const started = recheck?.startedAt ?? play.attempts.at(-1)?.startedAt ?? nowIso();
-    if (!errors.length && play.stage === "build") errors = postBuildChecks(f, play, started);
-    if (!errors.length && play.stage === "build") errors = draftErrors(f, play);
+    if (!errors.length && play.stage === "build") errors = postBuildChecks(f, play, started, recheck?.stands);
+    if (play.stage === "build" && (!errors.length || onlyUnchanged(errors))) {
+      const draft = draftErrors(f, play);
+      if (draft.length) errors = draft;
+    }
     if (!errors.length && play.stage === "document") errors = madeEventDocErrors(f, play);
     if (!errors.length && buildsFunction(play.deliverable) && play.stage === "verify") {
       errors = postFunctionVerifyChecks(f, play, started);
@@ -1973,7 +2007,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const message = `Clay unavailable during the ${def.title} checks: ${e.message}`;
     // The agent's files are finished: whether it goes on by itself or by gw retry, only the checks run again.
     const mark = (p: PlayState, waits: boolean) =>
-      writeJson(join(playDir(f, p), RECHECK_FILE), signRecord(f.root, { stage: p.stage, startedAt: recheck?.startedAt ?? p.attempts.at(-1)!.startedAt, kept: waits ? p.attempts.length : keptOnRetry(p, p.stage).length }));
+      leaveRecheck(f, p, { stage: p.stage, startedAt: recheck?.startedAt ?? p.attempts.at(-1)!.startedAt, kept: waits ? p.attempts.length : keptOnRetry(p, p.stage).length, ...(recheck?.stands ? { stands: true } : {}) });
     if (e.passing) return waitOut(e.passing, message, result.sessionId, mark);
     play = finishAttempt(f, ref, run, key, "blocked", [message], result.sessionId);
     mark(play, false);
@@ -2147,9 +2181,24 @@ export function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, i
   const stub = join(playDir(f, play), "build.json");
   if (from === "build" && statSync(stub, { throwIfNoEntry: false })?.isFile() && /"blocked"\s*:\s*true/.test(readFileSync(stub, "utf8"))) rmSync(stub);
   let stage = play.stage;
-  if (from === "verify" && stuckOnRetest(f, play)) {
-    // Build changed nothing because the feedback only calls for new test runs: the tested draft stands, so go on to Verify.
-    return setStatus(f, { ...play, stage: "verify", gateFeedback: { ...play.gateFeedback!, buildPending: false }, ...retried(f, play, "verify"), buildLoops: 0 }, "ready", "Retrying Verify: Build had nothing to change");
+  if (from === "verify" && mayKeepDraft(f, play)) {
+    // A person says that the draft stands as it is. That covers only that nothing was changed: the ruling, a new spec or a
+    // list saved since may ask for something the draft doesn't have. So Build's other checks run on it, without its agent,
+    // and the play then goes on to Verify. If one refuses, Build runs again with that error.
+    refuseInStage("Keeping the draft as it is");
+    let problem: string | null;
+    try {
+      problem = keepDraftProblem(f, play);
+    } catch (e) {
+      if (!(e instanceof ClayUnavailableError)) throw e;
+      problem = `The draft has to be read before it can be kept as it is, and Clay didn't answer (${e.message}). Run this again once it does`;
+    }
+    if (problem) throw new FactoryError(problem);
+    const attempts = keptOnRetry(play, "build");
+    appendEvent(f, ref, "note", { retryFrom: from, draftStands: true }, "build");
+    const moved = savePlay(f, { ...play, attempts, buildLoops: 0 });
+    leaveRecheck(f, play, { stage: "build", startedAt: play.gateFeedback!.at, kept: attempts.length, stands: true });
+    return setStatus(f, moved, "ready", "Retrying Verify: the draft stays as it is, so only Build's checks run first");
   }
   if (from) {
     const route = pipelineFor(play.deliverable);
@@ -2425,9 +2474,14 @@ function forceEnd(f: Factory, play: PlayState, lease: LeaseInfo, graceMs: number
   if (readLease(f, play)?.runId === runId) breakLease(f, play, lease);
 }
 
-/** Build stopped on the no-change check after a Gate B rejection, and a tested draft exists to run again. */
-function stuckOnRetest(f: Factory, play: PlayState): boolean {
-  return play.stage === "build" && !play.goLive && play.gateFeedback?.buildPending === true && play.gateFeedback.gate !== "A" && !play.gateFeedback.loop && readSnapshot(f, play).snap !== null;
+/**
+ * Whether a person may say at Build that the draft stays as it is: once Build found nothing to change, or straight after a
+ * Gate B rejection, whose draft was tested already. Never after a fix list from Verify or Audit.
+ */
+function mayKeepDraft(f: Factory, play: PlayState): boolean {
+  if (draftMayStand(f, play) || draftHalfChanged(play) !== null) return true;
+  const feedback = play.gateFeedback;
+  return play.stage === "build" && !play.goLive && feedback?.buildPending === true && feedback.gate !== "A" && !feedback.loop && readSnapshot(f, play).snap !== null;
 }
 
 /** Where a person's last `gw stop` found the play, and what it said then. */

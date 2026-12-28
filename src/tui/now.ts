@@ -3,7 +3,7 @@ import { spentLine } from "../core/credits.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { headline } from "../cli/format.ts";
-import { reasonFor } from "../cli/next-words.ts";
+import { commandForReader, reasonFor } from "../cli/next-words.ts";
 import { humanNext, statusSummary } from "../cli/views.ts";
 import { checkProblems, lastChecked, loadCheck, uncheckedPlays } from "../core/check.ts";
 import type { Factory } from "../core/factory.ts";
@@ -55,7 +55,7 @@ export function inboxItemLines(x: InboxItem, withRef = false): DetailLine[] {
   return [
     { text: `${x.kind}: ${withRef && x.play ? `${x.play} · ` : ""}${x.title}`, tone: KIND_TONE[x.kind] },
     ...(x.detail ? [{ text: `  ${reasonFor(x.detail)}`, tone: "dim" as const }] : []),
-    ...(x.next ? [{ text: `  next: ${x.next}`, tone: "id" as const }] : []),
+    ...(x.next ? [{ text: `  next: ${commandForReader(x.next)}`, tone: "id" as const }] : []),
   ];
 }
 

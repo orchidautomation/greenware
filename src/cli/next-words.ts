@@ -56,6 +56,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/; also tell them (.*?) stays published next to the new workflow \(Greenware can't unpublish\): they unpublish in Clay first, or keep it, which --ack-live records \(never on their behalf\)/, "; $1 stays published next to the new workflow (Greenware can't unpublish): unpublish it in Clay first, or keep it, which --ack-live records"],
   [/^revise the contract with their ruling/, "revise the contract with your ruling"],
   [/\. The user decides whether to give Build/, ". You decide whether to give Build"],
+  [/\. The user decides which: /, ". You decide which: "],
   [/^the user rules that every needs-a-human finding must be fixed/, "rule that every needs-a-human finding must be fixed"],
   [/ stopped for the user \(/, " stopped for you ("],
   [/; accepting is their call/, "; accepting is your call"],
@@ -73,6 +74,8 @@ const REASONS: readonly [RegExp, string][] = [
   [/: the user undoes the edit \(restores the values that were changed\), then retries;/, ": undo the edit (restore the values that were changed), then retry;"],
   [/\. Only the user can unpublish it, in Clay: once they have, retry goes on/, ". Only you can unpublish it, in Clay: once you have, retry goes on"],
   [/\. Only the user records that nothing went live, once they have looked; then gw retry goes on/, ". Record that nothing went live once you have looked; then gw retry goes on"],
+  [/\. Only the user records that nothing went live, once they have looked; then gw retry publishes/, ". Record that nothing went live once you have looked; then gw retry publishes"],
+  [/\. Once the user has settled that, retry publishes what Gate B approved/, ". Once you have settled that, retry publishes what Gate B approved"],
   [/\. Only the user records that nothing went live, once they have looked; then they reopen Gate B/, ". Record that nothing went live once you have looked; then reopen Gate B"],
   [/\. Only the user can decide it, in Clay: once they have, retry goes on/, ". Only you can decide it, in Clay: once you have, retry goes on"],
   [/\. Only the user can deny it\. A gw retry before that publishes the play/, ". Only you can deny it. A gw retry before that publishes the play"],
@@ -100,6 +103,8 @@ const COMMANDS: readonly [RegExp, string][] = [
 
 const reword = (text: string, rules: readonly [RegExp, string][]) => rules.reduce((t, [from, to]) => t.replace(from, to), text);
 
+/** A command as the person at the terminal reads it: placeholders written for agents ("<their words>") are the person's own. */
+export const commandForReader = (command: string): string => reword(command, COMMANDS);
 /** Gate B's opening line, which next.ts writes as a JSON string because Clay's own words are in it. */
 const OPENING = /^tell the user this before anything else, word for word: ("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*") Then /;
 
@@ -113,7 +118,7 @@ export function reasonFor(reason: string): string {
 export function forReader(n: Next): Next {
   return {
     ...n,
-    command: n.command === null ? null : reword(n.command, COMMANDS),
+    command: n.command === null ? null : commandForReader(n.command),
     reason: reasonFor(n.reason),
     ...(n.alternatives ? { alternatives: n.alternatives.map(forReader) } : {}),
   };

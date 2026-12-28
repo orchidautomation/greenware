@@ -289,6 +289,9 @@ export function namedAction(key: string, twin = false): Finding[] | null {
   return (listed.length ? listed : [""]).flatMap((pkg) => actionWrites(`clay_action:${pkg}/${key}`, "tool", undefined) ?? []);
 }
 
+/** Whether a tool, as a snapshot records it, is known to send or write outside Clay. False also means that this can't be told from its name. */
+export const toolSends = (tool: string): boolean => tool === "message" || tool === "rep_task" || actionWrites(tool, "tool", undefined)?.kind === "sends";
+
 /** Everything one step may write, empty when it is proven to write nothing. `inputs` gives the values the draft fixes on it. */
 function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly string[]): WriteStep[] {
   const { nodeType, tools = [] } = nodeFacts(body);

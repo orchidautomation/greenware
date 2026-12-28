@@ -29,6 +29,8 @@ import { listPlaysWithProblems, playDir, refString } from "./play.ts";
 import { loadQuestions, openQuestions } from "./questions.ts";
 import type { PlayState } from "./schemas.ts";
 import { waitOf } from "./waits.ts";
+import { keptDraftShort } from "./kept-draft.ts";
+import { readSnapshot } from "./snapshot.ts";
 
 /** Worst first: the order the inbox lists kinds in. */
 export const INBOX_KINDS = ["opt-out", "broken", "off", "drift", "spend", "overlap", "quiet", "stopped", "waiting", "stale"] as const;
@@ -108,7 +110,8 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
   const ref = refString(play);
   const base = { client: play.client, play: ref };
   const step = showFirst(nextStep(f, play));
-  const next = step.command ?? undefined;
+  // One command fits here: a choice between two is made in gw show, which names each case.
+  const next = step.when ? `gw show ${ref}` : (step.command ?? undefined);
   const title = stageDef(play.stage).title;
   /** A process has it and was found not to answer (silent.ts), one whose lock file can't be read included. */
   const silentItem = (run: RunInspection): InboxItem[] => {
@@ -132,7 +135,8 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
       const replan = gateReplan(f, play);
       const { gate } = stageDef(play.stage);
       const title = replan ? `Gate ${replan.gate}: ${replanSummary(replan)}` : `Gate ${stageDef(play.stage).gate}: ${step.action === "login" ? "sign in to Clay again, then review and decide" : gateBNeeds(f, play)?.short ?? "review and decide"}${gate === "B" ? unchecked(f, play) : ""}`;
-      return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title, next, ...(replan ? { detail: `fails today's checks: ${replan.checks[0]}${replan.checks.length > 1 ? ` (and ${replan.checks.length - 1} more: gw show ${ref})` : ""}` } : {}) }];
+      const kept = play.stage === "gate_b" ? keptDraftShort(readSnapshot(f, play).snap?.keptDraft) : null;
+      return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title: kept ? `${title}: ${kept}` : title, next, ...(replan ? { detail: `fails today's checks: ${replan.checks[0]}${replan.checks.length > 1 ? ` (and ${replan.checks.length - 1} more: gw show ${ref})` : ""}` } : {}) }];
     }
     case "manual":
     case "blocked": {
