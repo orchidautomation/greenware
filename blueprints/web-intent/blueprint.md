@@ -58,6 +58,7 @@ flowchart LR
 - Use the scheduled heat segment, not per-visit runs, to collapse repeat visits.
 - Contact finding only for unknown accounts that pass fit.
 - An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before drafting, after the email waterfall. When the record has an email of its own, check that one too, before the search. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
+- Records with the same website are one company: look up every company record with it, with `domain` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before any paid step. A customer on any of them goes to the customer branch, and an open deal on any of them to its owner; neither is enrolled, and nobody is when any is on the do-not-contact list. Leave it out as well if a lookup fails or can't tell (`09-same-company.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** known accounts (customer, closed-lost, owned) never reach an enroll node.
@@ -66,6 +67,7 @@ flowchart LR
 - **A4 (judgment):** zero visit references in 20 sampled drafts.
 - **A5 (judgment):** over 2 weeks, at most 10 alerts per rep per week, and at least 70% rated "worth a look".
 - **A6 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
+- **A7 (deterministic):** a company whose own record is clear, but whose other record with the same website is a customer, has an open deal or is on the do-not-contact list, never reaches an enroll node, and goes where a customer or an open deal goes.
 
 ## Reusable functions
 `resolve_company`, `crm_account_match`, `suppression_check`, `icp_fit_score`, `engagement_score`, `find_contacts_by_persona`, `email_waterfall`, `qa_send_gate`, `draft_message`.

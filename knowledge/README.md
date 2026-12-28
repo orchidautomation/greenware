@@ -15,6 +15,7 @@ Factory agents read from this folder. The **synthesis** files are the curated la
 | `synthesis/07-handoffs.md` | Giving work to a rep: the real actions per tool, lookups first, not-found routes, no duplicates on a rerun, what a person connects | Research, Spec, Plan, Build |
 | `synthesis/07-handoffs-graph.md` | A tested Salesforce handoff graph: queries and code for every case in 07 | Plan, Build |
 | `synthesis/08-opt-outs.md` | Opt-outs on every record with the same email: the rule, a tested recipe with its code, and how to prove it | Plan, Build, Verify, Audit |
+| `synthesis/09-same-company.md` | Records with the same website are one company: the rule, a tested recipe with its code and query, and how to prove it | Spec, Plan, Build, Verify, Audit |
 
 ## Corpora (raw; gitignored; regenerate with `scripts/ingest/`)
 

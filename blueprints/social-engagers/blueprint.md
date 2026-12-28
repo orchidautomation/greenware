@@ -56,6 +56,7 @@ flowchart LR
 - Filter on the headline first: most engagers fail the persona filter, so resolve only the kept ones.
 - Email waterfall only for fit-passing records.
 - An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before drafting, after the email waterfall. When the record has an email of its own, check that one too, before the search. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
+- Records with the same website are one company: look up every company record with it, with `domain` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before any paid step. Leave the company out if any of them is a customer, has an open deal or is on the do-not-contact list. Leave it out as well if a lookup fails or can't tell (`09-same-company.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** the persona filter and dedupe run before any paid person or company resolution.
@@ -64,6 +65,7 @@ flowchart LR
 - **A4 (judgment):** zero drafts reference the engagement itself in 20 samples.
 - **A5 (holdout):** kept-to-raw ratio reported (expect under 15%).
 - **A6 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
+- **A7 (deterministic):** a company whose own record is clear, but whose other record with the same website is a customer, has an open deal or is on the do-not-contact list, gets no draft, message or enrollment.
 
 ## Reusable functions
 `resolve_company`, `crm_account_match`, `suppression_check`, `icp_fit_score`, `persona_classify`, `email_waterfall`, `person_resolve`, `qa_send_gate`, `draft_message`.

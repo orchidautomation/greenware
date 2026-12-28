@@ -68,7 +68,7 @@ def handler(context):
     return say("opt_out_not_shown" if not_shown else "cannot_tell" if unclear else "", len(records))
 ```
 
-**Its settings.** Write a field as its id and its display name, both from `gw clay audiences fields list --entity-type people`: Clay's own skills say that this lookup names fields by display name, and the step takes either. `OPT_OUT_FIELDS` holds every opt-out field on people. They must be yes-or-no fields: a blank one counts as not opted out, and any other value makes the step skip the person. Leave `EMAIL_FOUND` at `False` when the email comes from the record. An empty answer then means that the lookup didn't work, since that record should be in it.
+**Its settings.** Write a field as its id and its display name, both from `gw clay audiences fields list --entity-type people`: Clay's own skills say that this lookup names fields by display name, and the step takes either. `OPT_OUT_FIELDS` holds every opt-out field on people. A do-not-contact or customer tick on people belongs in it too: it counts on every record with that email, just as an opt-out does. They must be yes-or-no fields: a blank one counts as not opted out, and any other value makes the step skip the person. Leave `EMAIL_FOUND` at `False` when the email comes from the record. An empty answer then means that the lookup didn't work, since that record should be in it.
 
 **What it reads.** `$.success`, `$.result.records[]`, and in each record `fields` with the email and the opt-out fields. Clay declares no output for this lookup, so test it on an email that two records share. An answer in any other shape skips the person.
 

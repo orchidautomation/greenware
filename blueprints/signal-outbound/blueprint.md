@@ -59,6 +59,7 @@ flowchart LR
 - Avoid duplicate signals on the same records.
 - Contact finding and the Claygent only for accounts past the threshold.
 - An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before drafting, after the email waterfall. When the record has an email of its own, check that one too, before the search. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
+- Records with the same website are one company: look up every company record with it, with `domain` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before any paid step. Leave the company out if any of them is a customer, has an open deal or is on the do-not-contact list. Leave it out as well if a lookup fails or can't tell (`09-same-company.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** suppression and the cooldown run before contact finding, email lookup or the why-now Claygent.
@@ -68,6 +69,7 @@ flowchart LR
 - **A5 (judgment):** the why-now fact is verifiable in 100% of 20 sampled drafts.
 - **A6 (deterministic):** owned accounts never enroll without the owner's review.
 - **A7 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
+- **A8 (deterministic):** a company whose own record is clear, but whose other record with the same website is a customer, has an open deal or is on the do-not-contact list, gets no draft, message or enrollment.
 
 ## Reusable functions
 `crm_account_match`, `suppression_check`, `engagement_score`, `find_contacts_by_persona`, `email_waterfall`, `qa_send_gate`, `draft_message`.

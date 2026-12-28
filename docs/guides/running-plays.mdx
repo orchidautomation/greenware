@@ -733,6 +733,17 @@ The plan names Email opt-outs (audseg_84cojy) in step 1, and Greenware can't tel
 
 Read that step in the play's `plan.md`. A step uses the audience for sure when it stands in the step's `inputs:`, in a plain list.
 
+### Companies on several records
+
+A company can be on two records with the same website, for example after a second list import. One may look like a prospect while the other is a customer. Every play that contacts people or hands companies over is told to treat them as one company: when any of the records is a customer, has an open deal or is on the do-not-contact list, all of them are left out. So is a company for which that can't be looked up. A play about customers, such as one for renewals, doesn't leave them out for being one.
+
+`gw` tells the stage agents to do this, and doesn't check it itself. You can see it in two places:
+
+- **At Gate A**, the contract has a check of a company whose own record is clear and whose other record with the same website isn't. If it's missing, reject the play to Spec and ask for it.
+- **In Verify's report** (`verification.md`), such a company was tested and left out, or your data has none.
+
+Records are matched by the website as it's stored, so a record without one, or with `www.` in front on one of the two, isn't recognized as the same company. Give both the same website in your CRM.
+
 ### Other plays that could reach the same people
 
 Two plays built for one client can end up contacting the same people. So both gates name, under `COULD GO WRONG`, the client's other workflow plays that are unfinished, paused or live and that overlap with this one or can't be compared with it:
@@ -1812,7 +1823,7 @@ It looks up each step of the plan's graph in the draft by its whole name, whatev
 | `The plan doesn't name what "…" uses` | The plan names no action for a step that sends, so nobody approved the one it was built with |
 | `Check where "…" goes` | The plan names a channel or a campaign, and the draft holds its id (or the other way round). Look it up in Clay |
 | `Not where you approved it` | The plan put a check, a wait or a person's yes before a step, and a run of the draft can get to the step without it, or gets there on another route of a condition than the plan put it on. Greenware tells the routes apart by which one the plan calls the default, or by the plan's name for a rule |
-| `Greenware can't tell whether it is on the route of "…" that the plan put it on` | Said of a step under `WHAT GOES LIVE`. The plan doesn't mark the condition's default route, or the draft's rules have other names than the plan's. Look at the condition in Clay |
+| `Greenware can't tell whether it is on the route of "…" that the plan put it on` | Said of a step under `WHEN YOU APPROVE, THIS GOES LIVE`. The plan doesn't mark the condition's default route, or the draft's rules have other names than the plan's. Look at the condition in Clay |
 | `The plan has 2 steps named "…"`, `The draft has 2 steps named "…"` | Greenware can't tell which is which, so it vouches for neither |
 | `Not built, though you approved it` | A trigger, or a step that sends, that is a person's task, or that asks for a person's yes |
 | `Changed from the plan you approved` | One line for all the other steps that weren't built and all the others that were added. Each one that wasn't built has the plan's sentence, or `gw couldn't match this step to the plan`, and Build's reason: under the line, or, when there are more than two, under `THE REST OF THE DRAFT, AGAINST THE PLAN`, where what each added one is stands too |

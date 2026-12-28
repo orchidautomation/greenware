@@ -54,6 +54,7 @@ flowchart LR
 - Mostly code and lookups.
 - Enrichment only for personal-email recovery and missing fit fields.
 - An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before the PQL enroll and any nudge by email. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
+- Records with the same website are one company: look up every company record with it, with `domain` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before the PQL enroll and any nudge by email. A customer on any of them is an expansion, never new business; leave the company out if any has an open deal or is on the do-not-contact list. Leave it out as well if a lookup fails or can't tell (`09-same-company.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** the abuse check sits upstream of every seller handoff, enroll and nudge.
@@ -61,6 +62,7 @@ flowchart LR
 - **A3 (holdout):** zero abuse accounts promoted in a 20-case review.
 - **A4 (judgment):** nudge click-through tracked against a 10% no-nudge control group.
 - **A5 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
+- **A6 (deterministic):** a company whose own record is clear, but whose other record with the same website is a customer, has an open deal or is on the do-not-contact list, is never enrolled as new business.
 
 ## Reusable functions
 `crm_account_match`, `icp_fit_score`, `person_resolve`, `route_owner`, `qa_send_gate`.
