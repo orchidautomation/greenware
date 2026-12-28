@@ -139,6 +139,11 @@ describe("what an older gw wrote in a play's files", () => {
     const target = filter(["globex.example", "initech.example"]);
     write("plays/acme/p-02/audiences.json", JSON.stringify({ roles: [role(hideFilter(target))] }));
     write("plays/acme/p-02/research.md", `# Research\n\n${renderAudienceResolution({ roles: [role(target)] })}\n`);
+    // As gw writes them with the factory's secret, and as Spec writes a segment that names nobody.
+    const MARK = "[hidden-by-greenware: 2 opt-out values, 3f9c0d1e2a4b5c6d]";
+    write("plays/acme/p-02/setup.json", JSON.stringify({ audienceFilters: { Fit: filter([MARK]) }, mac: "x" }));
+    write("plays/acme/p-02/segment.json", JSON.stringify({ query: `count from companies where domain != "${MARK}"`, filter: filter(MARK) }));
+    write("plays/acme/p-02/search.json", JSON.stringify({ query: 'select from companies where industry = "Software"' }));
     write("plays/acme/p-02/plan.md", "# Plan\n\nSoftware companies over 200 people.\n");
     git("add", "-A");
     expect(ignoreLinesCheck(t.f)).toBeNull(); // they count, or name nobody
@@ -150,6 +155,9 @@ describe("what an older gw wrote in a play's files", () => {
       "plays/acme/p-01/prereqs.json": JSON.stringify({ audiences: [{ name: "Fit", filter: target }] }),
       "plays/acme/p-01/research.md": `# Research\n\n${renderAudienceResolution({ roles: [role(target)] }, "before")}\n`,
       ...Object.fromEntries(["spec.md", "contract.json", "golive.md"].map((name) => [`plays/acme/p-01/${name}`, JSON.stringify({ owners: Array.from({ length: 6 }, (_, i) => `ae${i}@acme.example`) })])),
+      "plays/acme/p-01/segment.json": JSON.stringify({ query: "count from companies", filter: target }),
+      "plays/acme/p-03/segment.json": JSON.stringify({ query: 'count from companies where org_name != "Northwind"' }),
+      "plays/acme/p-01/search.json": JSON.stringify({ query: 'select from companies where not (org_name in ("Northwind", "Globex"))' }),
       "plays/acme/p-01/setup.json": JSON.stringify({ audienceFilters: { Fit: target }, mac: "x" }),
     };
     for (const [path, text] of Object.entries(NAMED)) {

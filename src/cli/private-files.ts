@@ -49,10 +49,14 @@ const listed = (text: string, rule: RegExp) => {
  * The files that say which people a play reaches and leaves out. The plan has to hold them exactly, and an older gw
  * wrote them in the others too, so they are named for the person to know, and git keeps them.
  */
-const CAN_NAME_PEOPLE = /^(?:plays\/[^/]+\/[^/]+\/(?:setup\.json|prereqs\.json|audiences\.json|plan\.md|spec\.md|contract\.json|golive\.md|research\.md|published\.json)|clients\/[^/]+\/(?:(?:workspace|audience-recipes)\.json|audience-map\.(?:json|md)))$/;
+const CAN_NAME_PEOPLE = /^(?:plays\/[^/]+\/[^/]+\/(?:setup\.json|prereqs\.json|audiences\.json|plan\.md|spec\.md|contract\.json|golive\.md|research\.md|published\.json|segment\.json|search\.json)|clients\/[^/]+\/(?:(?:workspace|audience-recipes)\.json|audience-map\.(?:json|md)))$/;
 
 /** A condition as research.md says it: `email NotEqual "…"`, `domain NotContain ["…","…"]`. */
 const SAID_CONDITION = /([\w.=]{1,120}) ((?:Not|DoesNot|Exclud)\w{0,40}) (\[[^[\]\n]{0,100000}\]|"(?:[^"\\\n]|\\.){0,2000}")/g;
+
+/** The count and search queries in a file: `query`, or `dsl` in a recipe. */
+const queriesIn = (value: unknown): string[] =>
+  !value || typeof value !== "object" ? [] : Object.entries(value).flatMap(([k, v]) => (typeof v === "string" ? (k === "query" || k === "dsl" ? [v] : []) : queriesIn(v)));
 
 /** Whether one of those files names anyone: a person's address or number, or a company a filter leaves out. */
 function namesPeople(path: string, text: string): boolean {
@@ -61,7 +65,7 @@ function namesPeople(path: string, text: string): boolean {
   try {
     if (path.endsWith(".json")) {
       const value: unknown = JSON.parse(text);
-      return hideFilter(value) !== value;
+      return hideFilter(value) !== value || queriesIn(value).some(namesLeftOut);
     }
   } catch {
     // Read as text, below.
