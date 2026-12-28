@@ -788,7 +788,7 @@ function actsAtB(x: GateBFacts, above: ReadonlySet<string>, match: StepMatch | n
     const pair = l.step?.why ? match?.pairs.find((p) => p.step.id === l.step!.id) : undefined;
     const aside = [
       ...(pair?.places ?? []).filter((p) => p.is === "unsaid").map((p) => `Its ${p.key} is ${p.value}, which the plan doesn't name`),
-      ...(match?.moved?.find((m) => m.step.id === l.step?.id)?.unsaid ?? []).map((p) => `It runs on the default route of "${plainLine(p.name)}", and the plan doesn't say which route it is on`),
+      ...((unsure) => (unsure.length ? [`Greenware can't tell whether it is on the route of ${listed(unsure)} that the plan put it on`] : []))(match?.moved?.find((m) => m.step.id === l.step?.id)?.unsaid ?? []),
       ...(pair?.plan.says ? [`The plan's words: ${pair.plan.says}`] : []),
     ];
     lines.push(line(`${l.text.trim()}${aside.length ? `${/[.!?]$/.test(l.text.trim()) ? "" : "."} ${aside.map(stop).join(". ")}` : ""}`, l.heading || again ? "info" : "warn", l.heading || !l.step ? 0 : 1));

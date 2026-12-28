@@ -1649,7 +1649,7 @@ Build added that step, and it sends, writes or can't be judged. The line says wh
 
 ### Gate B says "Not as you approved it", "Not where you approved it" or "can't tell which is which"
 
-The step has the name you approved, and the draft's one has another type, action, app, function or target (`Planned: … Built: …`), or a run can get to it without the check, the wait or the person's yes the plan put before it. When two steps have one name, Greenware can't say which one you approved. If it is what you want, nothing more is needed. If not: `gw reject <client>/<play> --gate B --to build --comment 'Build <step> as planned'`.
+The step has the name you approved, and the draft's one has another type, action, app, function or target (`Planned: … Built: …`), or a run can get to it without the check, the wait or the person's yes the plan put before it, or gets to it on another route of a condition than the plan put it on. "Greenware can't tell whether it is on the route of …" means that the plan doesn't say which route is the default, or that the draft's rules have other names: look at the condition in Clay. When two steps have one name, Greenware can't say which one you approved. If it is what you want, nothing more is needed. If not: `gw reject <client>/<play> --gate B --to build --comment 'Build <step> as planned'`.
 
 ### Gate B says "The plan doesn't name what … uses" or "Check where … goes"
 

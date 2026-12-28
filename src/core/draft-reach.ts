@@ -868,6 +868,14 @@ function routesOf(nodes: readonly Raw[], summary: unknown): Route[] | null {
   return complete ? [...own, ...added(outgoing), ...added(summarised)] : null;
 }
 
+/** The id and the name of the rule a connection stands for, as its condition has them; the id alone when it lists no such rule. */
+export function ruleNames(graph: { nodes: readonly Raw[] }, { from, rule }: Route): string[] {
+  if (rule === undefined) return [];
+  const config = graph.nodes.find((n) => idOf(n) === from)?.rulesConditionalConfig;
+  const name = isRecord(config) ? str(list(config.rules).find((r) => r.id === rule)?.name) : "";
+  return [rule, ...(name && name !== rule ? [name] : [])];
+}
+
 /** Every connection of a draft and the route it is, or null when one can't be read. */
 export const draftRoutes = (graph: unknown): Route[] | null =>
   isRecord(graph) && Array.isArray(graph.nodes) && graph.nodes.every(isRecord) ? routesOf(graph.nodes as Raw[], isRecord(graph.summary) ? graph.summary.edges ?? [] : []) : null;
