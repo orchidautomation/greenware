@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,7 +34,7 @@ import { listsNow } from "../src/core/opt-outs.ts";
 import { pausePath } from "../src/core/pause-record.ts";
 import { pausePlay, previewResume } from "../src/core/pause.ts";
 import { optOutLineErrors, optOutLines } from "../src/core/opt-out-lines.ts";
-import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, refString, savePlay } from "../src/core/play.ts";
 import type { KeptDraft, PlayState } from "../src/core/schemas.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBlock } from "../src/core/gate-block.ts";
@@ -444,6 +444,33 @@ test("a list saved after a function's Gate B approval, that the function doesn't
   // Shown now, so a yes covers it.
   approveB(fn);
   expect((await advance(f, fn, { runner })).status).toBe("done");
+});
+
+test("a list saved while Publish is at work on a function makes nothing and goes back to Gate B, whether the function holds it or not", async () => {
+  for (const holds of [false, true]) {
+    const { runner } = await functionAtGateB(holds ? { code, inGroup: true } : null);
+    approveB(fn);
+    const made0 = made().length;
+    const real = ClayTwin.prototype.exec;
+    let saved = false;
+    // The last read before the call that makes it.
+    const spy = spyOn(ClayTwin.prototype, "exec").mockImplementation(function (this: ClayTwin, args: string[], ...rest) {
+      const r = real.call(this, args, ...rest);
+      if (!saved && args.slice(0, 3).join(" ") === "workflows snapshots list" && loadPlay(f, fn).stage === "publish") {
+        saved = true;
+        save("during@optedout.example");
+      }
+      return r;
+    });
+    try {
+      const back = await advance(f, fn, { runner });
+      expect([holds, saved, made().length - made0]).toEqual([holds, true, 0]);
+      expect(back).toMatchObject({ stage: "gate_b", status: "gate", statusMessage: expect.stringContaining(holds ? "the saved opt-out list customers changed after Build" : "customers was saved again") });
+      expect(nextStep(f, back).command).toStartWith(holds ? `gw reject ${refString(fn)} --gate B --comment "rebuild with updated customers suppression list"` : `gw approve ${refString(fn)} --gate B`);
+    } finally {
+      spy.mockRestore();
+    }
+  }
 });
 
 test("Gate B and Publish refuse a function whose list changed after Build, and Build puts the new one in", async () => {
