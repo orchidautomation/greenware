@@ -1,4 +1,5 @@
 import { checkAdvice, ownWords, refuseAdvice } from "./advice.ts";
+import { failedOnDisk } from "./failed-checks.ts";
 import { writeSignedRecord } from "./artifacts.ts";
 import { keepApproved } from "./approved-files.ts";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -29,7 +30,7 @@ import { planRisks } from "./plan-risks.ts";
 import { askedIn, type Decision, feedbackText, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, setsCondition, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isPlaceholder, isYes, linesOf, oneLine, quoteArg, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, wordsSetAside, WHAT_IS_WRONG } from "./reasons.ts";
 export { setAside } from "./reasons.ts";
-import { marked } from "./gate-block.ts";
+import { costsToApprove, marked } from "./gate-block.ts";
 import { audienceMapAtGate, gateReviewLines, type MapAtGate, type ReviewLine } from "./review.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError, unansweredCalls } from "../clay/clayx.ts";
@@ -2830,6 +2831,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     review: d.recorded?.review ?? (covers?.at || covers?.hash ? covers : undefined),
     // One being finished keeps what the person was shown, never what is there now.
     staysOff: d.recorded ? d.recorded.staysOff : d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow" ? (draftSteps(f, state).off ?? []).map(({ id, name, why }) => ({ id, name, why })) : undefined,
+    costs: d.recorded ? d.recorded.costs : d.gate === "B" && d.decision === "approved" ? costsToApprove(f, state) : undefined,
     acknowledgedTodos: acknowledgedTodos?.length ? acknowledgedTodos : undefined,
     ...(d.decision === "approved" ? { shown: d.recorded ? d.recorded.shown : shownNow() } : { sentBack: { to: d.to, rows: rows.length ? rows : undefined, approve: d.approveReplan || undefined, asIs: d.asIs === true || undefined } }),
   });
@@ -2953,6 +2955,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       autoApprove,
       goLive: undefined,
       testedDraft: undefined,
+      failedChecks: failedOnDisk(f, state, loadApproval(f, ref, "A")?.at),
       verifiedReportHash: undefined,
       ...(d.gate === "A" || replans ? { planAsks: stillOpen ? { wrote: [], aside: stillOpen } : undefined } : {}),
       gateFeedback: feedbackCheckpoint(state, approval, rows),
@@ -3069,6 +3072,7 @@ export function replanByItself(f: Factory, ref: PlayRef, why: string, errors: st
   if (state.replanned || state.deliverable !== "workflow" || state.stage !== "build" || state.goLive || publishSent(f, state)) return null;
   const prior = loadApproval(f, ref, "A");
   if (prior?.decision !== "approved") return null;
+  const failedChecks = failedOnDisk(f, state, prior.at);
   const replanned = { at: nowIso(), why, errors, unseen: true, kept: keptChoices(f, state, prior) };
   const reopened = Approval.parse({ gate: "A", decision: "rejected", by: "greenware", at: replanned.at, comment: `Back to Plan by itself: ${why}`, waiveGold: prior.waiveGold, artifactHash: gateHash(f, ref, "A", true) });
   writeSignedRecord(f, approvalPath(f, ref, "A"), "approval", reopened as unknown as Record<string, unknown>);
@@ -3076,7 +3080,7 @@ export function replanByItself(f: Factory, ref: PlayRef, why: string, errors: st
   // The failed Builds were of a plan that no Build could finish on, so the next one starts with all its tries.
   const attempts = state.attempts.filter((a) => (a.stage !== "plan" && a.stage !== "build") || a.outcome === "success");
   for (const name of [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
-  return setStatus(f, { ...state, stage: "plan", attempts, autoApprove: undefined, planAsks: undefined, replanned, gateFeedback: feedbackCheckpoint(state, reopened), testedDraft: undefined, verifiedReportHash: undefined }, "ready", `Back to Plan by itself: ${why}`);
+  return setStatus(f, { ...state, stage: "plan", attempts, autoApprove: undefined, planAsks: undefined, replanned, gateFeedback: feedbackCheckpoint(state, reopened), testedDraft: undefined, failedChecks, verifiedReportHash: undefined }, "ready", `Back to Plan by itself: ${why}`);
 }
 
 const FunctionJournal = z.object({ receipt: z.unknown().optional(), requestId: z.string().optional(), refused: z.boolean().optional() });
@@ -3208,6 +3212,8 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
     }
   }
   const standing = d.approve ? standingApproval(f, state, d.comment, d.asIs, "reopen", d.vouched?.typed) : undefined;
+  // Before the plan it was about, or the draft, is replaced.
+  const failedChecks = failedOnDisk(f, state, loadApproval(f, ref, "A")?.at);
   restoreTested(f, state);
   // The code covers those calls for good: Build doesn't ask about them again after the replan.
   const said = d.looked ? clearUntold(f, state).said : state.said;
@@ -3238,7 +3244,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   const refused = waits && snapshotOf(f, state);
   if (refused) clayList(f, state, "publish", "a person reopened a gate", waits.reasons);
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing, decided: decidedAsShown(f, state) } : undefined;
-  setStatus(f, { ...state, ...decidedSince(state), ...startedAgain(state, "gw reopen"), said, stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
+  setStatus(f, { ...state, ...decidedSince(state), ...startedAgain(state, "gw reopen"), said, stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, failedChecks, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
 }
 
 /** Thrown when what was typed as a correction confirms the reading ("yes", "looks right"): nothing was wrong, so nothing changed. */
