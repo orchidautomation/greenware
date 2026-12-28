@@ -13,6 +13,7 @@ import { sha256 } from "./fsutil.ts";
 import { PLANNER_FILE } from "./gate-decisions.ts";
 import { gateAList } from "./gate-asks.ts";
 import { NO_STEPS } from "./gate-steps.ts";
+import { savedLists } from "./list-checks.ts";
 import { NEEDS_RULING, pendingRulings } from "./gates.ts";
 import { canonical } from "./integrity.ts";
 import { recordedAudiences } from "./live-audience.ts";
@@ -20,7 +21,7 @@ import { overlapFacts, SHARED, UNKNOWN, UNKNOWN_BUT_LISTED } from "./overlap.ts"
 import { audienceNumbers, mostExpected, numbersAtGateB, records } from "./plan-audiences.ts";
 import { playDir } from "./play.ts";
 import { loadReps } from "./reps.ts";
-import { audienceMapAtGate, gateReviewFiles, gateReviewLines } from "./review.ts";
+import { audienceMapAtGate, gateReviewFiles, gateReviewLines, NO_MAP_PRINT } from "./review.ts";
 import type { PlayState } from "./schemas.ts";
 
 const DECISION = "the client decision ";
@@ -28,6 +29,7 @@ const OTHERS = "the client's other plays";
 const ASKS = "the questions it asks";
 export const LINES = "its warnings, to-dos and costs";
 export const COVERS = "what your yes to the plan covers";
+export const SAVED_LISTS = "the client's saved opt-out lists";
 /**
  * Every client decision in force (`gw client decide`), field mappings included. A stage reads all of them and a new one
  * can rule out what the play does without a word in common with it, so any that is added, changed or gone counts.
@@ -45,12 +47,25 @@ export function numbersAtGate(f: Factory, play: PlayState, gate: "A" | "B", shar
   return { ...(gate === "B" ? numbersAtGateB(f, play) : audienceNumbers(dir)), ...Object.fromEntries(run.map((a) => [`records in the audience trigger ${a.triggerId} runs on`, records(a.count)])), ...shared, ...(map ? { [MAP_SAYS]: map } : {}) };
 }
 
+/**
+ * Whether the map says something else of whom this play leaves out than the Gate B approval was given on: Publish asks
+ * before anything is sent. The words hold nothing of the map, because git takes the play's status; the gate has its lines.
+ */
+export function mapMoved(f: Factory, play: PlayState, shown: Record<string, string> | undefined): string | null {
+  const [then, now] = [shown?.[MAP_SAYS] ?? null, audienceMapAtGate(f, play, "B").print];
+  if (then === now) return null;
+  if (now === NO_MAP_PRINT && then) return "the client's audience map is gone, so nothing shows whom this play fails to leave out.";
+  if (!then) return "what the client's audience map says of whom this play leaves out. An earlier Greenware recorded your approval without it, so look at Gate B once more.";
+  return "what the client's audience map says now of whom this play leaves out. Gate B lists it.";
+}
+
 /** Each part under the words that name it to the person: a number as it is, a hash of anything else. `printed`: the numbers a review gave, in place of today's; `draft`: false leaves out what Clay showed last of the draft's steps. */
 export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B", printed?: Record<string, string>, draft = true): Record<string, string> {
   const dir = playDir(f, play);
   const text = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : null);
   const { clayWorkspaceId } = loadClient(f, play.client);
   const others = overlapFacts(f, play);
+  const lists = savedLists(f, play.client);
   const parts: Record<string, unknown> = {
     [ASKS]: [pendingRulings(f, play), text(NEEDS_RULING), text(PLANNER_FILE), play.planAsks ?? null],
     ...Object.fromEntries([...gateReviewFiles(f, play, gate), "questions.json"].map((name) => [name, text(name)])),
@@ -59,6 +74,7 @@ export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B", printe
     "the limits in factory.yaml, or the workspace": [f.config.clay, clayWorkspaceId ?? null, Object.entries(f.config).filter(([k]) => /^(?:max|min)[A-Z]/.test(k))],
     [OTHERS]: others.plays,
     [COVERS]: gate === "A" ? gateAList(f, play) : null,
+    ...(Object.keys(lists).length ? { [SAVED_LISTS]: lists } : {}),
     "the client's rep list": loadReps(f, play.client).reps,
     "your rulings on findings": [play.accepted ?? null, play.fixed ?? null, play.unruled ?? null, play.replanned ?? null],
     // How old the client's notes are grows by itself.

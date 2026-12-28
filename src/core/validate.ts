@@ -29,7 +29,8 @@ import { readable, readFile } from "./fsutil.ts";
 import { foldName, saysNothing } from "./lenient.ts";
 import { optOutLineErrors } from "./opt-out-lines.ts";
 import { buildsFunction } from "./pipeline.ts";
-import { pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
+import { parsePlanNodeTable, pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
+import { stepNamedFor } from "./suppression.ts";
 import type { z } from "zod";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { AUDIENCES_FILE, validateAudienceResolution } from "./audience-resolution.ts";
@@ -305,10 +306,11 @@ export function planExistingAudiences(planText: string): Array<{ id: string; rol
 
 export const SUPPRESSION_REF = /suppression\/([a-z0-9][a-z0-9-]*)/;
 
-/** The factory suppression lists a no-Audiences plan applies (its `suppression/<name>` rows). */
+/** The factory suppression lists a plan applies: the `suppression/<name>` rows of its `## Audiences` table, and the `[GREENWARE] suppress: <name>` steps of its graph. */
 export function planSuppressionLists(planText: string): string[] {
   const rows = audienceRows(section(planText, "## Audiences")).filter((l) => /^\|\s*suppression\s*\|/i.test(l));
-  return [...new Set(rows.map((r) => SUPPRESSION_REF.exec(r)?.[1]).filter((x): x is string => !!x))];
+  const steps = parsePlanNodeTable(planText)?.nodes.map((n) => stepNamedFor(n.name)) ?? [];
+  return [...new Set([...rows.map((r) => SUPPRESSION_REF.exec(r)?.[1]), ...steps].filter((x): x is string => !!x))];
 }
 
 /** Without Audiences: what a play's `## Audiences` table may say instead (knowledge 01, "Without Audiences"). */
@@ -688,6 +690,8 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
     if (/^table\b/i.test(origin)) continue;
     // A webhook, CSV or schedule source sits beside saved and new audiences (ORCHID-604): it is no audience itself.
     if (role === "source" && !ids.length && DELIVERED_ORIGINS.includes(dataOrigin(origin) ?? "")) continue;
+    // Nor is a saved opt-out list, which a step of the graph applies (saved-lists.ts).
+    if (role === "suppression" && !ids.length && dataOrigin(origin) === "list" && SUPPRESSION_REF.test(`${audience} ${origin}`)) continue;
     const kind = audienceOrigin(origin);
     if (kind) bound.push(row);
     // With no saved segment the table may describe data instead, but only as a whole: say so.
@@ -1044,7 +1048,7 @@ function checkPathNodes(dir: string, triggers: readonly PathTrigger[], errors: s
 /** Validate a stage's artifacts. Returns human-readable errors; empty means valid. Deterministic by design. */
 /** `atGate`: Gate A re-checks the artifacts after Verify may have written verdicts into contract.json, so statuses other than pending are allowed. */
 /** What a plan is made of. gw creates audiences from it and Build builds from it, so each value in it has to be the value itself. */
-const PLAN_VALUES = ["spec.md", "contract.json", "requirements.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md"] as const;
+const PLAN_VALUES = ["spec.md", "contract.json", "requirements.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md", "segment.json", "search.json"] as const;
 
 /** The plan's files that hold a mark where Greenware left a value out: a filter made of one would let through who it names. */
 export function markedPlanErrors(dir: string): string[] {
@@ -1230,7 +1234,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         if (planDescribesData(dir) && !b.nodes.some((n) => n.name.startsWith(RESULT_NODE))) {
           errors.push(`build.json: without Audiences the workflow needs a code node named "${RESULT_NODE}" holding each run's result (the run export reads it)`);
         }
-        if (planDescribesData(dir) && existsSync(join(dir, "plan.md"))) {
+        if (existsSync(join(dir, "plan.md"))) {
           for (const list of planSuppressionLists(readFileSync(join(dir, "plan.md"), "utf8"))) {
             const nodeName = `[GREENWARE] suppress: ${list}`;
             if (!b.nodes.some((n) => n.name === nodeName && n.nodeType === "code")) {

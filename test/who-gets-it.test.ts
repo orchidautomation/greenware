@@ -273,18 +273,18 @@ test("the commands these messages print run as they are", async () => {
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "plan", status: "ready" });
 });
 
-test("a step the plan gives nobody, that takes the record's owner, gets a line of its own", async () => {
+test("a step that only reads, or that Greenware can't see into, and takes the record's owner gets a line of its own", async () => {
   const to = `to: pin(owner, "$.Owner.Email")`;
   const { atB } = await toGateB({ noRep: true, extra: [
     { name: "Check the address", gets: "nobody", spec: tool("http-api-v2", HTTP, to, `method: lit("GET"), url: ref("https://hooks.example/notify?to={{to}}")`) },
-    { name: "Look at the table", gets: "nobody", spec: `inputSchema: { type: "object", properties: { ${to} } }, tools: [{ toolType: "clay_function", tableId: "t_notify", inputMappingConfig: { domain: ref("{{to}}") } }]` },
+    { name: "Look at the table", gets: "a system: the table", spec: `inputSchema: { type: "object", properties: { ${to} } }, tools: [{ toolType: "clay_function", tableId: "t_notify", inputMappingConfig: { domain: ref("{{to}}") } }]` },
     { name: "Research them", type: "agent", gets: "nobody", spec: `agentName: "Research", agentPrompt: "Write to {{to}} about this", inputSchema: { type: "object", properties: { ${to} } }` },
   ] });
   const own = 'the record\'s owner (`$.Owner.Email` of "Account owner")';
   const says = (step: string, uses: string) => ({ text: `${step} → nobody, says the plan, ${uses}. Greenware can't tell whether it only reads. Not checked against your rep list.`, tone: "warn" as const });
   expect(atB).toEqual([
     says("Check the address", `\`url\` = https://hooks.example/… with ${own} in it`),
-    says("Look at the table", `\`domain\` = ${own}`),
+    { text: `Look at the table → a system: the table, \`domain\` = ${own}. Greenware can't see who it writes to. Not checked against your rep list.`, tone: "warn" },
     // "Research them" has its whole prompt and no tool, and the suppression check is a lookup of Clay's: both are seen to send nothing.
   ]);
 });

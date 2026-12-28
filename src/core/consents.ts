@@ -24,7 +24,7 @@ interface StepOff { id: string; name: string; why: string }
 
 /** What the approval was given, by the names decideGate knows it by. */
 export interface Given {
-  waiveGold?: string; waiveFieldBudget?: string; waiveFieldMap?: string; ackTodos?: string[]; allowTables?: string[]; updateAudiences?: string[];
+  waiveGold?: string; waiveFieldBudget?: string; waiveFieldMap?: string; ackTodos?: string[]; allowTables?: string[]; updateAudiences?: string[]; withoutLists?: string[];
   acceptFailed?: string; acceptUnverified?: string; ackLive?: string[]; ackNoStandards?: boolean;
 }
 
@@ -40,12 +40,14 @@ export function consentsAtA(list: GateAList, given: Given | "all"): Consent[] {
   const todo = (id: string, text: string, kept?: true): Consent => ({ in: "acknowledgedTodos", id, short: `${id} not done`, text, ...(kept ? { kept } : {}) });
   const table = (id: string, text: string, kept?: true): Consent => ({ in: "tableConsent", id, short: `the use of ${id}`, text, ...(kept ? { kept } : {}) });
   const audience = (id: string, text: string): Consent => ({ in: "updatedAudiences", id, short: `a change to the saved audience ${id}`, text });
+  const listOut = (id: string, text: string): Consent => ({ in: "withoutLists", id, short: `the opt-out list ${id} not applied`, text });
   const asked = list.asks.flatMap((a): Consent[] => {
     const id = a.flag?.value;
     if (id === undefined) return [];
     if (a.kind === "todo") return gave(given, d.ackTodos, id) ? [todo(id, a.text)] : [];
     if (a.kind === "table") return gave(given, d.allowTables, id) ? [table(id, a.text)] : [];
     if (a.kind === "audience") return gave(given, d.updateAudiences, id) ? [audience(id, a.text)] : [];
+    if (a.kind === "list") return gave(given, d.withoutLists, id) ? [listOut(id, a.text)] : [];
     return given === "all" || d.waiveFieldMap === id ? [{ in: "fieldMapWaiver", id, short: "new fields that duplicate ones the client has", text: a.text }] : [];
   });
   return [
@@ -53,6 +55,8 @@ export function consentsAtA(list: GateAList, given: Given | "all"): Consent[] {
     ...asked,
     // One named that the list doesn't ask about has the reviewed filter already. The record keeps that it was named.
     ...(d.updateAudiences ?? []).filter((id) => !asked.some((x) => x.in === "updatedAudiences" && x.id === id.trim())).map((id) => audience(id, `the saved audience ${id}`)),
+    // One they decided about before, and named again.
+    ...(d.withoutLists ?? []).filter((id) => !asked.some((x) => x.in === "withoutLists" && x.id === id.trim())).map((id) => listOut(id, `the saved opt-out list ${id} doesn't apply to this play`)),
     ...list.kept.flatMap((x): Consent[] => (x.kind === "todo" ? [todo(x.key, x.text, true)] : x.kind === "table" ? [table(x.key, x.text, true)] : waived ? [] : [{ in: "waiveGold", id: "gold", short: gold, text: x.text, kept: true }])),
     ...list.accepts.flatMap((accepted): Consent[] => {
       const { kind, what } = accepted;
@@ -75,6 +79,8 @@ export interface OpenAtB {
   siblings: readonly { id: string }[];
   /** The open to-dos somebody may publish without. */
   todos: readonly { key: string; holds?: boolean }[];
+  /** The saved opt-out lists it doesn't apply and nobody decided about, with what a yes says of each. */
+  lists: readonly { list: string; text: string }[];
   /** The steps that stay off after publishing. */
   off: readonly StepOff[];
 }
@@ -91,6 +97,7 @@ export function consentsAtB(open: OpenAtB, given: Given | "all"): Consent[] {
     ...live.map((id): Consent => ({ in: "acknowledgedLive", id, short: `${id} staying live too`, text: `${id} stays live too` })),
     ...todos.map(({ key }): Consent => ({ in: "acknowledgedTodos", id: key, short: `${key} not done`, text: `${key} isn't done` })),
     ...(open.standing ? [{ in: "holdoutsDecision" as const, id: "gold", short: `${open.standing.ids.join(", ")} not passed, by the client's standing decision`, text: `${open.standing.ids.join(", ")} not passed. ${open.standing.line}` }] : []),
+    ...open.lists.map(({ list, text }): Consent => ({ in: "savedLists", id: list, short: `the opt-out list ${list} not applied`, text })),
     ...open.off.map(({ id, name, why }): Consent => ({ in: "staysOff", id, short: `"${oneLine(name)}" staying off`, text: `"${oneLine(name)}" stays off after publishing: ${oneLine(why)}`, off: { id, name, why } })),
   ];
 }

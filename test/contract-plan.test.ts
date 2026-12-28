@@ -207,7 +207,7 @@ test("Plan refuses an opt-out list step that reads a field no earlier node gives
   expect(plan).toContain(step);
   expect(errors(plan)).toEqual([]);
   expect(errors(plan.replace(step, "verbatim; inputs: `$.work_email`;"))).toEqual([
-    "plan.md: node 4, an opt-out list step, reads $.work_email, and no earlier node gives that, so it would clear nobody. The earlier nodes give $.domain, $.owner, $.result.companies. Point it at one of them, or add $.work_email under the `outputs:` of the node that gives it",
+    "plan.md: node 4, an opt-out list step, reads $.work_email, and no earlier node gives that, so it would clear nobody. The earlier nodes give $.domain, $.owner, $.result.companies. Point it at one of them, or add $.work_email under the `outputs:` of the node that gives it. If no row of this play has one, take the step and its rule out and write under \"## Graph\": Nothing to look up for the opt-out list customers: <why no row has one>",
   ]);
   // A later node that gives it is too late.
   expect(errors(plan.replace(step, "verbatim; inputs: `$.work_email`;").replace("6. Code: fit score (formula over firmographics).", "6. Code: fit score; outputs: `$.work_email`."))).toHaveLength(1);

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type PlanNode, primitiveNodes } from "./standard-constraints.ts";
-import { namedLists } from "./suppression.ts";
+import { namedLists, nothingToLookUp } from "./suppression.ts";
 
 /**
  * Contract and plan defects found late (ORCHID-438, GitHub #201).
@@ -295,7 +295,7 @@ function listInputErrors(nodes: AnalyzedNode[]): string[] {
       const earlier = nodes.slice(0, n.index);
       if (earlier.some((x) => x.outputs.some((out) => produces(out, ref)))) return [];
       const known = [...new Set(earlier.flatMap((x) => x.outputs))].filter((x) => x !== "$");
-      return [`plan.md: node ${n.node.n}, an opt-out list step, reads ${ref}, and no earlier node gives that, so it would clear nobody. ${known.length ? `The earlier nodes give ${known.slice(0, 12).join(", ")}` : "No earlier node names what it gives"}. Point it at one of them, or add ${ref} under the \`outputs:\` of the node that gives it`];
+      return [`plan.md: node ${n.node.n}, an opt-out list step, reads ${ref}, and no earlier node gives that, so it would clear nobody. ${known.length ? `The earlier nodes give ${known.slice(0, 12).join(", ")}` : "No earlier node names what it gives"}. Point it at one of them, or add ${ref} under the \`outputs:\` of the node that gives it. If no row of this play has one, take the step and its rule out and write under "## Graph": ${nothingToLookUp(namedLists(n.node.text.split("\n")[0]!, true)[0]!)}`];
     }));
 }
 

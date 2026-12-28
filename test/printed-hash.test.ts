@@ -19,6 +19,7 @@ import { carryingReviews, onceRefused, refusalPrinted } from "../src/core/printe
 import { readyReason } from "../src/core/ready-reason.ts";
 import type { Approval } from "../src/core/schemas.ts";
 import { employees, everythingAtA, everythingAtB, TABLE } from "./everything.ts";
+import { saveSuppressionList } from "../src/core/suppression.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(120_000);
@@ -190,8 +191,13 @@ test("a review whose lines a refusal leaves out never counts as shown", () => {
 // ---------------------------------------------------------------------------------------------------------------------
 // The question and the record
 
-/** Fields of the record that say when, by whom, on what and what was on the screen, or that a question of their own asks for. */
-const NO_CONSENT = ["gate", "decision", "by", "at", "artifactHash", "reviewHash", "review", "shown", "costs", "mac", "uncheckedCalls"];
+/** An opt-out list the client saved after the plan was made. */
+const saveList = (f: Factory) => saveSuppressionList(f, "acme", { name: "dnc", kind: "domain", values: ["listed.example"], skipped: 0, source: "dnc.csv" });
+/**
+ * Fields of the record that say when, by whom, on what and what was on the screen, or that a question of their own asks for.
+ * `savedLists` are the ones the yes was held against: what Gate B's yes says of one is tested in saved-lists-screens.test.tsx.
+ */
+const NO_CONSENT = ["gate", "decision", "by", "at", "artifactHash", "reviewHash", "review", "shown", "costs", "savedLists", "mac", "uncheckedCalls"];
 /** What a signed approval holds, each as the question has to name it. Read from the record alone, field by field. */
 function signedFor(a: Approval): string[] {
   const { missingGold = [], ...rest } = a;
@@ -200,6 +206,7 @@ function signedFor(a: Approval): string[] {
     acceptedByYes: (xs) => xs.map((x) => (x.kind === "gold" ? `${missingGold.join(", ")} without past results` : x.what.split(": ")[0]!)),
     holdoutsDecision: () => ["by the client's standing decision"],
     acceptFailed: () => ["A1 failed"], acceptUnverified: () => ["A2 not confirmed"], acknowledgedNoStandards: () => ["no client standards"],
+    withoutLists: (xs) => xs.map((x) => `the opt-out list ${x} not applied`),
     acknowledgedTodos: (xs) => xs.map((x) => `${x} not done`), acknowledgedLive: (xs) => xs.map((x) => `${x.id} staying live too`),
     tableConsent: (x) => x.uses.map((use) => `the use of ${use}`), updatedAudiences: (xs) => xs.map((x) => `the saved audience ${x}`),
     // A budget kept by a plain yes is among acceptedByYes too.
@@ -231,14 +238,15 @@ const gate = (d: GateDecision): Gate => d.gate;
 
 test("Gate A: the question names everything the signed approval holds, a plan over the new-field limit and kept words included", async () => {
   const f = at("A");
+  saveList(f);
   const list = gateAList(f, loadPlay(f, REF));
   const d: GateDecision = { gate: "A", decision: "approved", expectedArtifactHash: reviewGate(f, REF, "A").hash, waiveGold: "client has no export", comment: "all as recommended", ...withConsents(list.asks) };
   const section = answer(f, "A");
   const { question, accepts, signed } = await atTerminal(f, d);
   expect(question).toMatch(/\d+ new fields, over this factory's limit of 5/);
-  expect(Object.keys(signed)).toEqual(expect.arrayContaining(["waiveGold", "acceptedByYes", "acknowledgedTodos", "tableConsent", "updatedAudiences", "fieldMapWaiver", "comment"]));
+  expect(Object.keys(signed)).toEqual(expect.arrayContaining(["waiveGold", "acceptedByYes", "acknowledgedTodos", "tableConsent", "updatedAudiences", "fieldMapWaiver", "withoutLists", "comment"]));
   same(accepts, signed);
-  for (const said of ["new fields, over this factory's limit of 5", "crm.attio", TABLE, audience, "[GREENWARE] Account Tier"]) expect(section).toContain(said);
+  for (const said of ["new fields, over this factory's limit of 5", "crm.attio", TABLE, audience, "[GREENWARE] Account Tier", "dnc"]) expect(section).toContain(said);
 });
 
 test("Gate A: a list the plan expects empty, and what was kept after gw sent the play back to Plan, are named as they are signed", () => {

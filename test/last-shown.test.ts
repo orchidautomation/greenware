@@ -25,6 +25,7 @@ import { onlyRecounted, seenAtGate } from "../src/core/shown.ts";
 import { reportHash } from "../src/core/verify-evidence.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { everythingAtB } from "./everything.ts";
+import { saveSuppressionList } from "../src/core/suppression.ts";
 import { auditedPlay, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(120_000);
@@ -198,19 +199,20 @@ for (const gate of ["A", "B"] as const) {
     if (gate === "A") expect([then.says, now.says]).toEqual([expect.stringContaining("20 days old"), expect.stringContaining("23 days old")]);
     expect(now.seen).toEqual(then.seen);
     expect(Object.keys(then.seen).length).toBeGreaterThan(5);
-    // A limit somebody set, and a decision of the client's.
+    // A limit somebody set, a decision of the client's, and an opt-out list it saved.
     for (const [name, change] of [
       ["limits", (f: Factory) => writeFileSync(join(f.root, "factory.yaml"), `${readFileSync(join(f.root, "factory.yaml"), "utf8").replace(/^maxNewFieldsPerPlay.*\n/gm, "")}\nmaxNewFieldsPerPlay: 77\n`)],
       ["decision", (f: Factory) => void decide(f, "acme", { key: "contacts.do_not_contact", value: "northwind.example", by: "sam" })],
+      ["list", (f: Factory) => void saveSuppressionList(f, "acme", { name: "dnc", kind: "domain", values: ["listed.example"], skipped: 0, source: "dnc.csv" })],
     ] as const) {
       const f = copy(base);
       change(f);
       const g = loadFactory(f.root);
       const e = refusal(g, gate, all(gate), name);
-      expect([name, e.message]).toEqual([name, expect.stringContaining(name === "limits" ? "the limits in factory.yaml" : "contacts.do_not_contact is new")]);
+      expect([name, e.message]).toEqual([name, expect.stringContaining({ limits: "the limits in factory.yaml", decision: "contacts.do_not_contact is new", list: "saved opt-out lists changed: dnc is new" }[name])]);
       showsNow(g, gate, e.message, name);
       refusalPrinted(e);
-      expect([name, approve(g, gate, all(gate)).decision]).toEqual([name, "approved"]);
+      expect([name, approve(g, gate, { ...all(gate), ...(name === "list" && gate === "A" ? { withoutLists: ["dnc"] } : {}) }).decision]).toEqual([name, "approved"]);
     }
   });
 }

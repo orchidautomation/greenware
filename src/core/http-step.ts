@@ -31,6 +31,8 @@ export interface HttpCall {
    * a setting beside it that Greenware doesn't recognise, so nobody may take it for a plain GET.
    */
   does: "reads" | "sends" | "unclear";
+  /** Every place that says a method fixes GET or HEAD, and the only thing unclear, if any, is a value a row brings into the address. */
+  get: boolean;
   /** Something beside the method can change it. */
   overridden: boolean;
   /** `POST https://hooks.example.com/…`. */
@@ -57,7 +59,7 @@ export function httpCall(step: unknown, action: string): HttpCall {
   const methods = new Set<string>();
   const addresses = new Set<string>();
   // Nothing is known to read until an entry of this action says so.
-  let [entries, gets, other, unclear, overridden] = [0, 0, false, false, false];
+  let [entries, gets, other, unclear, overridden, byRow] = [0, 0, false, false, false, false];
   const method = (v: unknown, described = false): void => {
     if (v === undefined || v === null || v === "") return;
     // An input's description says nothing of its value, unless it pins where that comes from.
@@ -87,7 +89,8 @@ export function httpCall(step: unknown, action: string): HttpCall {
       if (at) addresses.add(at);
       const url = fixed(x) ?? (isRecord(x) ? text(x.expression) || text(x.value) : "");
       // Another host, or a parameter the row brings, can be anything.
-      if (!url || /^\s*\{\{/.test(url) || /\?[\s\S]*\{\{/.test(url)) unclear = true;
+      if (!url) unclear = true;
+      else if (/^\s*\{\{/.test(url) || /\?[\s\S]*\{\{/.test(url)) byRow = true;
     }
     walk(x, key);
   };
@@ -120,10 +123,10 @@ export function httpCall(step: unknown, action: string): HttpCall {
   };
   // What another action of the same step holds isn't this one's: it is judged for itself, unless this one is inside it.
   walk(isRecord(step) && Array.isArray(step.tools) ? { ...step, tools: step.tools.filter((x) => !isRecord(x) || typeof x.actionKey !== "string" || holds(x, action)) } : step, "");
-  const does = !entries || gets < entries || other || overridden ? "sends" : unclear ? "unclear" : "reads";
+  const does = !entries || gets < entries || other || overridden ? "sends" : unclear || byRow ? "unclear" : "reads";
   const said = [...methods].join(" or ");
   const how = does === "reads" ? said : overridden ? `${said ? `${said}, or another method` : "a method"} its settings bring:` : does === "unclear" ? "a method Greenware can't tell for sure:" : said && (other || !entries) ? said : "no method given:";
-  return { does, overridden, shown: `${how} ${[...addresses].join(" or ") || "an address the draft doesn't show"}` };
+  return { does, get: does !== "sends" && !unclear, overridden, shown: `${how} ${[...addresses].join(" or ") || "an address the draft doesn't show"}` };
 }
 
 const BODY = /^(?:request|raw|json|http)?[\s_-]*(?:body|payload)(?:[\s_-]*(?:json|raw|text))?$/i;
