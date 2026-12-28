@@ -1366,9 +1366,10 @@ gw approve acme/lookalikes-01 --gate A --comment '1-3 as recommended; 4: use the
     3. send-zone: Which time zone? → America/New_York
   ```
 - Give a question you turn down its own answer: `1 yes, 2 no, 3 yes`, or `1: yes; 2: no; rest as recommended`. Both approve at once. "1 yes, not 2, 3 yes" is refused, because the 2 could belong to the "not" or to the "yes": `gw` says that question 2 is still open.
-- An answer that could be a no to a question, but would be recorded as its recommendation, is shown back first, with every question and what Build would be told. Nothing is approved until you confirm it with the command `gw` prints, or type `as is` in the popup and on the board. That covers:
-  - `skip`, however it is written (`2 skip`, `2: skip`, `2: just skip`). It takes the default when `gw answer` asks. Here it could as well be a no, so write `2 no` or `2 as recommended`.
+- An answer that could be a no to a question, but would be recorded as its recommendation, is shown back first, with what Build would be told. Nothing is approved until you confirm it with the command `gw` prints, or type `as is` in the popup and on the board. That covers:
+  - `skip`, "whatever", "you decide" and the like (`2 skip`, `2: just skip`). They take the default when `gw answer` asks. Here each could as well be a no, so write `2 no` or `2 as recommended`.
   - An answer in your own words that could be about a question that "the rest", or a list like `2, 3 yes`, would answer: "1 yes, not 2, rest as recommended", "1: 25 a day and skip the second one, yes to the rest". To approve at once, say one thing behind the number and a colon, and end with `rest as recommended`: `1: 25 a day; rest as recommended`. Or give every question its own answer.
+  - An answer without a colon that ends with another question's number: "1 yes, 2 yes, 3 yes, but not 2".
   - On a function or a routine, `Q2: no` beside `all as recommended`, when the question's number is `2`. Leave out the `Q`.
 
   ```text

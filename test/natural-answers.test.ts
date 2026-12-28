@@ -317,16 +317,29 @@ describe("nothing is guessed", () => {
           ["1: only the US and don't email customers, yes to the rest", "only the US and don't email customers", yes, yes],
           ["1: 50 a day (no customers), yes to the rest", "50 a day (no customers)", yes, yes],
           ["1: yes; 2: skip; 3: yes", "yes", yes, "yes"],
-          // However skip is written, where gw reads it as the default.
-          ...["skip!!", "Skip…", "just skip", "please skip", "*skip*", "skip?", "no whatever"].map((no) => [`1: yes; 2: ${no}; 3: yes`, "yes", yes, "yes"]),
+          // Anything else gw would read as the default: only the recommendation by its name takes it at once.
+          ...["skip!!", "Skip…", "just skip", "_skip_", "skip?", "no whatever", "nope, whatever", "as recommended, no", "don't care"].map((no) => [`1: yes; 2: ${no}; 3: yes`, "yes", yes, "yes"]),
+          ...["nope, whatever", "sorry no whatever", "as recommended, no"].map((no) => [`1 yes, 2 ${no}, 3 yes`, "yes", yes, "yes"]),
+          // Another question's number at the end of an answer, though that question has a yes of its own.
+          ["1 yes, 2 yes, 3 yes, but not 2", "yes", "yes", "yes, but not 2"],
+          ["1 yes, 2 yes, 3 yes. Skip 2.", "yes", "yes", "yes. Skip 2"],
         ]) held(kind, words!, answers);
         for (const [words, ...answers] of [
           ["1 yes, 2 no, 3 yes", "yes", "no", "yes"],
           ["1: yes; 2: no; rest as recommended", "yes", "no", yes],
           ["1: 25 a day; rest as recommended", "25 a day", yes, yes],
           ["all as recommended", yes, yes, yes],
-          ["1: yes; 2: don't care; 3: yes", "yes", yes, "yes"],
+          ["1 yes, 2 the default, 3 yes", "yes", yes, "yes"],
+          ["1: yes; 2: go with your recommendation; 3: yes", "yes", yes, "yes"],
         ]) expect([kind, words, answer(kind, words!)]).toEqual([kind, words, answers]);
+      }
+      // With a question left open, the command never takes its recommendation with --as-is before the person has seen it.
+      for (const words of ["1 and 3 yes but not 2", "1 and 3 yes, skip 2", "1 yes, not 2, 3 skip"]) {
+        const said = String(answer("workflow", words));
+        expect([words, said]).toEqual([words, expect.stringContaining("Still open: 2. Email existing customers too?")]);
+        expect([words, said.includes("--as-is")]).toEqual([words, false]);
+        const command = /To see every answer first, .*?--comment "([^"]+)"/.exec(said)![1]!;
+        expect([words, answer("workflow", command)]).toEqual([words, expect.stringContaining(`2. Email existing customers too? → "${yes}"`)]);
       }
       // A function's own text may use a number gw didn't find, so Q2 goes to Build. It is question 2 as likely as not.
       held("function", "Q2: no; all as recommended", [yes, yes, yes]);

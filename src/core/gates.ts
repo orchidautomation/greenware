@@ -1207,6 +1207,8 @@ interface SortedWords {
   refused: string[];
   /** The refused ones that answer a decision in the person's own words: right as they are, once they have seen what Build is told. */
   confirm: { line: string; names: string[] }[];
+  /** An answer may be about another question than its own, so every answer is shown first. */
+  doubt: boolean;
   /** Rulings that name something open and leave it open ("1: ?", "consent.eu: tbd"). */
   unsettled: Unsettled[];
   /** The parts of the words that gave one decision different answers. */
@@ -1294,6 +1296,8 @@ const afterKey = (text: string, key: string): string | null => {
 };
 /** Takes the recommendation of a decision the plan holds as data, by saying so. */
 const asRecommended = (answer: string): boolean => /^(?:yes\W+)?(?:as )?(?:you )?recommend(?:ed)?$/i.test(bare(answer));
+/** An answer that is only the recommendation, by that name: "the default", "go with your recommendation". */
+const NAMES_DEFAULT = /^(?:(?:take|use|go with|accept|keep) )?(?:the |your |its )?(?:defaults?|recommendations?|recommended(?: one)?)$/i;
 const plainYes = (answer: string): boolean => isYes(answer) || isYes(bare(answer));
 
 /**
@@ -1618,13 +1622,16 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
     if (plainYes(answer) || asRecommended(answer) || /^(?:no|nope)[.!]?$/i.test(answer)) return false;
     const about = open.filter((d) => said.names.includes(d.name));
     const chosen = about.length > 0 && about.every((d) => (d.recommendation && bare(answer).toLowerCase() === bare(d.recommendation).toLowerCase()) || (d.options && optionNamed(d.options, answer)));
-    // `skip` takes the default when gw asks at Clarify. Here it could as well be a no, however it is written: "skip!!",
-    // "just skip". So could a no before words that take the default.
-    if (!chosen && classifyReply(answer) === "default" && /^-$|\bskip\b|^\W*no\b(?!\s+preference)/i.test(answer)) return true;
+    // `gw answer` takes the default for "skip", "whatever" and "nope, you decide". Here that would be a yes, and each could as
+    // well be a no: only an answer that names the recommendation, and says nothing else, takes it at once.
+    if (!chosen && classifyReply(answer) === "default" && !NAMES_DEFAULT.test(bare(answer))) return true;
     const colon = (x: { text: string; line: string }) => x.line.includes(x.text) && /^[^:]*:/.test(x.text);
     // "1: yes, not the customers one" says one thing and then another; "1: 25 a day" says one.
     const goesOn = /^(?:yes|yep|yeah|no|nope|ok|okay|sure|agreed)\b|[,.;(+&]|\s[-–—]\s|\b(?:and|but|not|except|without|[qu]?\d+(?=\s*(?:$|out\b)))\b/i.test(answer);
     if (said.names.length > 1 && !chosen && (goesOn || !colon({ text, line }))) return true;
+    // "1 yes, 2 yes, 3 yes, but not 2": the number it ends with is another question, whatever that one's own answer is.
+    const last = /(?:^|\D)(\d+)\W*$/.exec(answer)?.[1];
+    if (!colon({ text, line }) && open.some((d) => d.name === last && !said.names.includes(d.name))) return true;
     const at = typed.findIndex((x) => x.said?.names.includes(said.names[0]!));
     return typed.some((x, i) => {
       if (!x.said || x.said.names.some((n) => said.names.includes(n))) return false;
@@ -1640,7 +1647,7 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
   const inDoubt = !signed && typed.some((x) => !x.stands && inOwnWords(x));
 
   const given: { text: string; names: string[]; answer: string; rest: boolean; stands: boolean }[] = [];
-  const sorted: SortedWords = { rulings: [], answers: new Map(), picked: new Map(), rest: [], refused: [], confirm: [], unsettled: [], twice: [], unplaced: [] };
+  const sorted: SortedWords = { rulings: [], answers: new Map(), picked: new Map(), rest: [], refused: [], confirm: [], unsettled: [], twice: [], unplaced: [], doubt: inDoubt };
   const holder = new Map<string, number>();
   /** Shown back first: right as it is, once the person has seen what Build is told. */
   const showBack = (line: string, names: string[]) => {
@@ -2020,6 +2027,9 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
   const vague = classifyReply(words) === "vague" ? `${WHAT_IS_WRONG} ` : "";
   const line = inFull(canStand ? words : finish([...withAsIs.rulings, ...withAsIs.rest]));
   const again = wordsAgain(f, state, line);
+  // `--as-is` never takes a recommendation the person hasn't been shown: it could be the question they turned down.
+  const unseen = sorted.doubt && missing.length > asks.length && !again.asks;
+  const held = unseen && sortWords(state, line, pending, open, flags.asIs, false, flags.expectedArtifactHash !== undefined).refused.length > 0;
   const what = again.asks
     ? "without your answers, which an approval doesn't change"
     : canStand
@@ -2027,7 +2037,9 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     : "with your words on record and every open decision answered";
   return new WordsRefused(
     why,
-    { go: `To approve exactly what the gate shows, ${what}: ${approveCommand(f, state, gate, flags, again.beside, !again.asks || !!again.beside)}.`, back: `To send it back with your words: ${vague}${rejectCommand(f, state, gate, back, flags)}.${asksBeside(f, state, back)}` },
+    { go: unseen
+      ? `To ${held ? "see every answer first" : "approve"}, with the recommendation where you gave none: ${approveCommand(f, state, gate, flags, again.beside, flags.asIs === true)}.${held ? " It approves nothing until you confirm what it shows." : ""}`
+      : `To approve exactly what the gate shows, ${what}: ${approveCommand(f, state, gate, flags, again.beside, !again.asks || !!again.beside)}.`, back: `To send it back with your words: ${vague}${rejectCommand(f, state, gate, back, flags)}.${asksBeside(f, state, back)}` },
     words,
     canStand,
     { ...settled, left: sorted.refused },
