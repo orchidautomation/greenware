@@ -172,7 +172,11 @@ test("Clay lost partway through finishing an approval: at Gate A it stands and w
 
 test("an ordinary approval at Gate B says Clay is unavailable when the draft can't be read, and never to reject to Build", async () => {
   const f = copy((await points).gateB);
-  for (const command of ["workflows graph get", "workflows get", "audiences get"]) injectFault(f.root, { ...LOST, command });
+  // Whether somebody published the workflow is read first: without that answer nothing is approved either.
+  injectFault(f.root, { ...LOST, command: "workflows get" });
+  expect(() => decideGate(f, ref, B)).toThrow(/^Gate B: nothing was approved, because Clay didn't confirm whether somebody published the workflow already .* Approve again once Clay answers\.$/);
+  clearFaults(f.root);
+  for (const command of ["workflows graph get", "audiences get"]) injectFault(f.root, { ...LOST, command });
   expect(() => decideGate(f, ref, B)).toThrow(/^Clay is unavailable, so Gate B can't compare the draft with what Build recorded .* Nothing was approved\. Approve again once Clay answers\.$/);
   clearFaults(f.root);
   decideGate(f, ref, B);

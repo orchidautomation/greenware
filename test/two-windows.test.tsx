@@ -131,7 +131,7 @@ test("on a finished play the printed command holds the person's own words, and a
   for (const blank of ["<your answer>", "<what to change>"]) {
     const idea = shell(`gw idea acme 'change acme/m: ${blank}' --no-run`);
     expect(idea.code).not.toBe(0);
-    expect(idea.err).toContain(`This idea still has the blank ${blank} in it, so nothing was started`);
+    expect(idea.err).toContain(`must be real text, so nothing was recorded. Replace ${blank} with your own words`);
   }
   expect(listPlays(t.f).map((p) => p.id)).toEqual(["m"]);
 });
