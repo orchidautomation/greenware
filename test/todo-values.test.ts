@@ -4,7 +4,7 @@
  * when it was recorded can only add a warning.
  */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { problemRows } from "../src/cli/gate-view.ts";
@@ -16,7 +16,7 @@ import { noteDraftValues, seenInDraft } from "../src/core/draft-values.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { blockLines, gateBlock } from "../src/core/gate-block.ts";
 import { inFlightReplans } from "../src/core/gate-replan.ts";
-import { reopenGate } from "../src/core/gates.ts";
+import { reopenGate, reviewGate } from "../src/core/gates.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { nextStep } from "../src/core/next.ts";
 import { gateBNeeds, owedLines, owedTodos } from "../src/core/owed.ts";
@@ -348,6 +348,47 @@ describe("whether the draft holds a value", () => {
     writeFileSync(join(dir(), "snapshot.json"), right);
     await checkClient(t.f, "acme");
     expect([shown(), inFlightReplans(t.f, [now()])]).toEqual(["", []]);
+  });
+
+  // The popup and the board name the review on screen, as --expect does.
+  for (const named of [true, false]) test(`one yes is enough when the look the review announced finds every value${named ? "" : ", without --expect too"}`, async () => {
+    await atGateB([owner], { [owner.key]: ID });
+    forget();
+    const env = { ...process.env, GW_HOME: t.f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", USER: "dana" } as Record<string, string | undefined>;
+    for (const k of ["GW_STAGE", "GW_PLAY", "GW_STAGE_PROOF"]) delete env[k];
+    const cli = (args: string[]) => {
+      const r = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), ...args], { env });
+      return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
+    };
+    const { out } = cli(["show", "acme/p"]);
+    expect(out).toContain("Not checked yet: whether the draft holds owner.fallback");
+    const command = /gw (approve acme\/p --gate B .*--expect [0-9a-f]{64})/.exec(out)![1]!;
+    const args = [...(named ? command : command.replace(/ --expect \w+/, "")).matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]!);
+    expect(cli([...args, "--no-run"])).toMatchObject({ code: 0 });
+    expect([now().stage, shown()]).toEqual(["publish", ""]);
+  });
+
+  test("a look that finds a value missing, or anything else changed beside it, still approves nothing", async () => {
+    const yes = (expectedArtifactHash?: string) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: REASON, ackNoStandards: true, expectedArtifactHash });
+    await atGateB([owner, channel], { [owner.key]: ID, [channel.key]: "C00MISSING1" }, buildValues(() => t.f, (v) => (v === ID ? v : "left out")));
+    forget();
+    const { hash } = reviewGate(t.f, ref, "B");
+    expect(() => yes(hash)).toThrow("gw can't see slack.channel in the draft");
+    // Settled since, but the review they read said neither thing.
+    record(channel.key, { noValue: true });
+    expect(() => yes(hash)).toThrow("Gate B: nothing was approved, because it changed since the review last shown");
+    // Another file changed with it.
+    forget();
+    reviewGate(t.f, ref, "B");
+    appendFileSync(join(dir(), "verification.md"), "\nOne more line.\n");
+    expect(() => yes()).toThrow("Changed: verification.md");
+    // A review that said the draft lacks it announced no look: what Clay shows instead is shown first.
+    resign("setup.json", (x) => x.external.forEach((e: { key: string; doneAt?: string }) => e.key === owner.key && (e.doneAt = new Date(Date.now() + 60_000).toISOString())));
+    forget();
+    expect(shown()).toContain("The draft doesn't hold owner.fallback");
+    reviewGate(t.f, ref, "B");
+    expect(() => yes()).toThrow("nothing was approved, because it changed since the review last shown");
+    expect(now()).toMatchObject({ stage: "gate_b", status: "gate" });
   });
 
   test("one to-do open and another value late: the next step isn't an approval that would be refused", async () => {

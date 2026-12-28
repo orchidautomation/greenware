@@ -479,6 +479,7 @@ What changes by itself doesn't ask for the same yes again:
 - the time something was read or counted, or how many days old the client's notes are
 - another play of the client, unless it shares people with this one
 - a to-do you mark done with `gw todo done` and no value
+- a value the review says is `Not checked yet`, when `gw` looks in Clay as you approve and finds it in the draft. If it isn't there, nothing is approved and `gw` says what to do
 - a count that moves by no more than a fifth when `gw` counts an audience again while it approves
 
 The review itself names every decision the plan was made without, at both gates, for as long as the play waits there. `gw` keeps the client's decisions with the play when Spec and Plan start, and compares them with what they say now. When a decision was made doesn't matter: one that reaches your checkout with a merged branch is named too, even when it is older than the plan. `gw show`, the board and the Herdr popup all print it first: under `COULD GO WRONG` at Gate A, and under `READ THIS FIRST` at Gate B, where the draft exists already without it. The popup and the board name it beside the prompt too, whoever recorded the decision and whenever you open the review:

@@ -133,14 +133,14 @@ export function liveValuesNeed(f: Factory, play: PlayState): { summary: string; 
 
 /**
  * Look for the values a person gave in the draft, in Clay, where no read has yet: a play an older gw built, or a value
- * recorded since. Returns why it couldn't be read, or null.
+ * recorded since. Returns why it couldn't be read, or null. `keep` runs what records the values that were found.
  */
-export function readDraftValues(f: Factory, play: PlayState, stage: "human" | "publish"): string | null {
+export function readDraftValues(f: Factory, play: PlayState, stage: "human" | "publish", keep = (note: () => void) => note()): string | null {
   const snap = snapshotOf(f, play);
   if (play.deliverable !== "workflow" || !snap || !missingValues(f, play).length) return null;
   const draft = readDraftFreeze(f, play, snap.workflowId, stage);
   if (typeof draft === "string") return draft;
-  noteDraftValues(f, play, snap.snapshotId, draft.graph, givenValues(f, play), Object.values(draft.rawTriggers));
+  keep(() => noteDraftValues(f, play, snap.snapshotId, draft.graph, givenValues(f, play), Object.values(draft.rawTriggers)));
   return null;
 }
 

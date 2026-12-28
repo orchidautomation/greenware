@@ -45,7 +45,7 @@ import { keepSpent, lostLines } from "./spent-record.ts";
 import { withPlayLease } from "./lease.ts";
 import { blockedIfOpen, clearUntold, lookFirst, refuseWhileOpen } from "./wait-out.ts";
 import { ackableTodos, checkOwedTodos, owedTodos, readDraftValues } from "./owed.ts";
-import { applySetup, type ApprovalStep, FieldBudgetError, goLiveProblem, ListChanged, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
+import { applySetup, type ApprovalStep, FieldBudgetError, goLiveProblem, ListChanged, loadPrereqs, loadSetup, missingValues, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
 import { saysNoPastResults, saysToGoOn, WITHOUT_RESULTS } from "./no-data.ts";
 import { askLines, consentAsks, coveredBy, coveredLines, coversNothing, filterMark, type GateAList, gateAList, type GateAsk, missingConsents, noteAudienceChanges, reachMark, rulingsFor, shownFields, withConsents } from "./gate-asks.ts";
@@ -379,12 +379,13 @@ function readReview(f: Factory, ref: PlayRef, gate: "A" | "B"): { review: GateRe
 /**
  * Run `step`, which records that a to-do is done (the person said so, or Clay shows it), and keep the review they read as the one they
  * read: the gate shows it without that to-do from here on, and the command it printed for both still holds. A review
- * that had changed already, or whose hash changes with this, stays unread.
+ * that had changed already, or whose hash changes with this, stays unread. `expected`: the review they named, in place of
+ * the last one. `holds`: false when what the step recorded is news to them.
  */
-export function stillShown<T>(f: Factory, ref: PlayRef, step: () => T): T {
+export function stillShown<T>(f: Factory, ref: PlayRef, step: () => T, expected?: string, holds = () => true): T {
   const play = loadPlay(f, ref);
   const gate = play.status !== "gate" ? null : play.stage === "gate_b" ? "B" : play.stage === "gate_a" ? "A" : null;
-  const read = gate && previews(f, ref, gate)[0];
+  const read = gate && previews(f, ref, gate).find((x) => expected === undefined || x.hash === expected);
   const since = () => {
     try {
       return read ? gateChangesSince(f, ref, gate!, read.hash) : null;
@@ -394,11 +395,21 @@ export function stillShown<T>(f: Factory, ref: PlayRef, step: () => T): T {
   };
   const held = since()?.same;
   const done = step();
-  const now = held ? since() : null;
+  const now = held && holds() ? since() : null;
   if (read && now && !now.same && now.current === (read.bound ?? read.hash) && !now.files.length && now.rest.every((x) => x === LINES)) {
     keepIfPossible(() => keepPreview(f, ref, gate!, { ...read, seen: seenAtGate(f, loadPlay(f, ref), gate!) }));
   }
   return done;
+}
+
+/**
+ * Look in the draft for the values the review says nobody has looked for yet, as it says approving does. Once each is
+ * found there, only that warning is gone, so the review stays the one they read. One that isn't found is news, and so
+ * is one the review said the draft lacks.
+ */
+function lookForValues(f: Factory, state: PlayState, d: GateDecision): string | null {
+  const announced = missingValues(f, state).every((x) => x.how === "unread");
+  return readDraftValues(f, state, "human", (note) => stillShown(f, state, note, d.expectedArtifactHash ?? lastReviewHash(f, state), () => announced && !missingValues(f, state).length));
 }
 
 /** Gate A's review stays the one they read when this approval counted the plan's audiences again and they only drifted. `counted`: the numbers there were before. */
@@ -3041,7 +3052,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     // Read again: something they connected since the play got here needs no word from them.
     checkOwedTodos(f, state);
     acknowledgedTodos = publishWithout(f, ref, d.ackTodos ?? []);
-    const unread = readDraftValues(f, state, "human");
+    const unread = lookForValues(f, state, d);
     const owed = goLiveProblem(f, ref, `run gw reject ${refString(ref)} --gate B --to build${goOnWords(d.vouched?.typed)} --comment "use the values I supplied": Build puts them in, and Verify tests that draft`, { acked: acknowledgedTodos, read: unread });
     if (owed) throw new FactoryError(`Gate B: ${owed}.`);
     if (typeof edits === "string") throw new FactoryError(`Gate B: ${edits}. Reject to Plan so it is rewritten: gw reject ${refString(ref)} --gate B --to plan${goOnWords(d.vouched?.typed)} --comment "rewrite golive.md as edits Publish can apply"`);
