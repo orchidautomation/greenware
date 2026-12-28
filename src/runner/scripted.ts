@@ -1,6 +1,7 @@
 import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BUN_RUN_FLAGS, PACKAGE_ROOT, playConfigFile, playConfigMessage } from "../core/factory.ts";
+import { statedByRecording, statesAgreed } from "../core/agreed.ts";
 import type { StageId } from "../core/schemas.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 import { stderrTail } from "./stderr.ts";
@@ -72,6 +73,8 @@ export class ScriptedRunner implements Runner {
       const play = `${ctx.play.client}/${ctx.play.id}`;
       if (contract.play !== play) writeFileSync(contractFile, JSON.stringify({ ...contract, play }, null, 2) + "\n");
     }
+    // A recorded stage was made for another idea and other answers; an agent states where it has the ones it was given.
+    if (ctx.play.deliverable === "workflow" && statesAgreed(ctx.stage)) statedByRecording(ctx.dir, ctx.stage, ctx.play.idea);
     // A recorded handoff names the workflow and client it was recorded for; an agent writes the ones it documents.
     const readme = join(ctx.dir, "deliverables", "README.md");
     if (ctx.stage === "document" && existsSync(readme)) {

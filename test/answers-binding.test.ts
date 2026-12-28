@@ -34,9 +34,10 @@ function runnerWith(edit: (stage: string, ctx: StageContext) => void): Runner {
 }
 
 const writeReq = (ctx: StageContext, edit: (file: ReturnType<typeof requirements>) => void) => {
-  const file = requirements();
+  const path = join(ctx.dir, "requirements.json");
+  const file = { ...requirements(), agreed: JSON.parse(readFileSync(path, "utf8")).agreed };
   edit(file);
-  writeFileSync(join(ctx.dir, "requirements.json"), JSON.stringify(file));
+  writeFileSync(path, JSON.stringify(file));
 };
 
 /** A play whose person answered Q1, driven to the stage that follows Clarify's answers. */

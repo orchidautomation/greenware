@@ -62,7 +62,9 @@ const withBlocked: Runner = {
     if (ctx.stage === "research") {
       const req = base();
       req.requirements.push({ key: "consent.eu", decisions: ["D5"], need: "Legal basis for EU", status: "blocked", answer: "", source: "none", evidence: "", recommendation: "eGift only" });
-      writeFileSync(join(ctx.dir, "requirements.json"), JSON.stringify(req));
+      const file = join(ctx.dir, "requirements.json");
+      req.agreed = JSON.parse(readFileSync(file, "utf8")).agreed;
+      writeFileSync(file, JSON.stringify(req));
     }
     return r;
   },

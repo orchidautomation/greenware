@@ -336,7 +336,7 @@ test("a repeated number hides no question, and a file whose own numbers name eac
   expect(names("- Q3: Geo?\n1. Size?\n1. Cap?\n- Q3: Keep?\n")).toEqual(["Q3. Geo?", "1. Size?", "2. Cap?", "3. Keep?"]);
   expect(askedIn("1. Geo?\n2. Size?\n").some((d) => d.numberedBy)).toBe(false);
   ask("1. Geo? Recommended: US.\n2. Size? Recommended: 50.\n");
-  expect(gateReviewLines(t.f, loadPlay(t.f, REF), "A").some((l) => /gw (?:numbered|did)/.test(l.text))).toBe(false);
+  expect(gateReviewLines(t.f, loadPlay(t.f, REF), "A").some((l) => /gw (?:numbered|did\b)/.test(l.text))).toBe(false);
   expect(approve("1: DACH; 2: 200")).toBeNull();
   expect(read()).toEndWith("\n\n1: DACH\n2: 200\n");
 });

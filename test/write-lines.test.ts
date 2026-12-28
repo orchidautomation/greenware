@@ -19,6 +19,9 @@ let t: TempFactory;
 afterEach(() => t?.cleanup());
 const REF: PlayRef = { client: "acme", id: "p-01" };
 
+/** What every list before the build ends with, so that one with nothing on it never reads as "writes nothing". */
+const mayMiss = (what: "plan" | "spec") => `This list is read from the words of the ${what} and can miss a step that writes or sends. A step that isn't on it may still do so.`;
+
 test("a status code reads as words", () => {
   expect(["held:pending_ae_review", "skipped:below_fit", "pending_ae_review", "rejected", "held:not_icp"].map(statusSays)).toEqual(["awaiting AE review", "skipped: below fit", "awaiting AE review", "rejected", "held: not ICP"]);
   expect(statusSays("Review queue")).toBeNull();
@@ -30,6 +33,8 @@ test("each step that writes gets one sentence at both gates, with what happens t
     "Marks the company as awaiting AE review (Audiences: pending_ae_review)",
     "Creates a task for the rep (Rep task: seed AE)",
     "Marks the company as rejected (Audiences: rejected)",
+    "Calls a function, and the plan doesn't say whether it only reads (suppression_check)",
+    mayMiss("plan"),
   ]);
   decideGate(t.f, REF, { gate: "A", decision: "approved" });
   const play = await advance(t.f, REF, { runner: new ScriptedRunner("lookalikes") });
@@ -125,8 +130,10 @@ test("a function's steps are told too: from its spec at Gate A, from the built s
     writeFileSync(join(playDir(t.f, REF), "spec.md"), `## Goal\nLet workflows share one rule.\n\n## Scope\n${scope}\n\n## Out of scope\nIt never emails anybody. It sends reports elsewhere.\n`);
     return writesSaid(t.f, play, "A").map((w) => w.says);
   };
-  expect(spec("Trim the domain. No external writes. It doesn't save or send anything, and posts nothing.")).toEqual([]);
-  expect(spec("Trim the domain. Posts it to the sales channel, with no retries.")).toEqual(["Writes or sends. The spec says: Posts it to the sales channel, with no retries (the function)"]);
+  expect(spec("Trim the domain. No external writes. It doesn't save or send anything, and posts nothing.")).toEqual([mayMiss("spec")]);
+  expect(spec("Trim the domain. Posts it to the sales channel, with no retries.")).toEqual(["Writes or sends. The spec says: Posts it to the sales channel, with no retries (the function)", mayMiss("spec")]);
+  // No steps are read from these, so the line is all there is.
+  for (const deliverable of ["segment", "one_off_search"] as const) expect(writesSaid(t.f, { ...play, deliverable }, "A").map((w) => w.says)).toEqual([mayMiss("spec")]);
 });
 
 test("at Gate A a planned call to a web address and a function that writes are told, and one that only reads is not", async () => {
@@ -150,5 +157,35 @@ test("at Gate A a planned call to a web address and a function that writes are t
     "Calls a web address, and the plan doesn't say whether it only reads (Call partner)",
     "Calls a function that writes or sends. The plan says: Sends the owner a message (Tell the owner)",
     "Calls a function that writes or sends. The plan says: Writes the owner to the CRM (push_owner)",
+    "Calls a function, and the plan doesn't say whether it only reads (suppression_check)",
+    mayMiss("plan"),
+  ]);
+  // Ways to say that a step sends which no list of words finds: the line stands there, also when nothing else does.
+  for (const missed of ["Tool: Adds the contact to a HubSpot list", "Tool: Alerts the rep in Slack", "Export: pushes rows to Snowflake"]) expect(plan("", missed).at(-1)).toBe(mayMiss("plan"));
+  expect(plan("", "Tool: Alerts the rep in Slack")).toEqual([mayMiss("plan")]);
+  // That it doesn't do one thing says nothing about the other: it only counts as reading when it denies both.
+  expect(plan("| list_owner | t_6 | Saves nothing |",
+    "Tool (clay_function t_4): `owner_check` writes the owner to the CRM and doesn't send anything.",
+    "Tool (clay_function t_5): `hubspot_list`; inputs: `$.owner`. Adds the contact to a HubSpot list. Doesn't send anything.",
+    "Tool (clay_function t_6): `list_owner`; inputs: `$.owner`.",
+    "Subworkflow (wf_3): `Find it`; inputs: `$.domain`. Never sends or saves anything.",
+    "Agent: `File it`; tools: crm_helper. Never emails anybody.",
+  )).toEqual([
+    "Calls a function, and the plan doesn't say whether it only reads (owner_check)",
+    "Calls a function, and the plan doesn't say whether it only reads (hubspot_list)",
+    "Calls a function, and the plan doesn't say whether it only reads (list_owner)",
+    "Runs an agent with tools, and the plan doesn't say whether it only reads (File it)",
+    mayMiss("plan"),
+  ]);
+  // An agent with tools is told whatever it says, unless the plan says that it only reads.
+  expect(plan("",
+    "Agent: `Tell the owner`; has the Slack MCP tool. Pings whoever owns the account.",
+    "Agent: `File it`; tools: crm_helper. Sends the summary to the CRM.",
+    "Agent: `Research`; tools: web search, read-only.",
+    "Agent: `Score`; no tools.",
+  )).toEqual([
+    "Runs an agent with tools, and the plan doesn't say whether it only reads (Tell the owner)",
+    "Runs an agent with tools that writes or sends. The plan says: Sends the summary to the CRM (File it)",
+    mayMiss("plan"),
   ]);
 });
