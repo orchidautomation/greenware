@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { problemRows } from "../src/cli/gate-view.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { checkClient } from "../src/core/check.ts";
 import { noteDraftValues, seenInDraft } from "../src/core/draft-values.ts";
@@ -178,13 +179,13 @@ describe("whether the draft holds a value", () => {
     expect(now3.slice(4).map((l) => l.text)).toEqual(before.slice(1, 3));
     expect(now3.slice(0, 4).filter((l) => /--(?:ack|accept)/.test(l.text))).toEqual([]);
     // Beside the prompt it comes before everything else.
-    expect(block().beside![0]).toBe("can't be approved yet: needs one more build first");
+    expect(problemRows(block(), 80)[0]).toBe("! can't be approved yet: needs one more build first");
     expect(blockLines(block()).map((l) => l.text).join("\n")).toContain("can't be approved yet, whatever flags you add");
     // The refusal is real, with every flag given, and so are both ways on.
     expect(() => approveB([owner.key])).toThrow("the draft doesn't hold it");
     record(owner.key, { noValue: true });
     expect(answer()[0]!.text).toBe("Gate B needs these 2 from you:");
-    expect(block().beside ?? []).not.toContain("can't be approved yet: needs one more build first");
+    expect(problemRows(block(), 80).join("\n")).not.toContain("can't be approved yet");
     approveB();
     expect(now().stage).toBe("publish");
   });

@@ -613,6 +613,34 @@ test("beside a prompt: the verdict or the job, then the first problem and how ma
   expect([inShort(calm).problem, problemRow(calm, 80)]).toEqual([null, null]);
 });
 
+test("beside a prompt, a check that failed earlier is never the part that is cut", () => {
+  const b = block("sends.B", (f) => {
+    const g = f as GateBFacts;
+    Object.assign(g, { movedShort: ["the audience was changed after the plan was approved", "the client's rules were changed after it too"] });
+    Object.assign(g.report.confirmed!, { failedBefore: ["A3", "A4"], unreadBefore: ["A2"] });
+  });
+  for (const width of [40, 80]) {
+    const rows = problemRows(b, width);
+    expect(rows.every((r) => Bun.stringWidth(r) <= width)).toBe(true);
+    const all = rows.join(" ").replace(/\s+/g, " ");
+    expect(all).toStartWith("! A3, A4 failed in an earlier test and aren't proven on real records since ! what an earlier test found of A2 can't be read ! ");
+  }
+});
+
+test("beside a prompt: why it can't be approved yet, then who should have been left out, then what failed earlier, then the rest", () => {
+  const b = block("sends.B", (f) => {
+    const g = f as GateBFacts;
+    Object.assign(g, { refusal: { short: "needs one more build first", why: "the draft doesn't hold it", ways: [] }, notLeftOutShort: ["people no longer are"], movedShort: ["a decision"] });
+    Object.assign(g.report.confirmed!, { failedBefore: ["A3"] });
+  });
+  expect(problemRows(b, 120).slice(0, 4)).toEqual([
+    "! can't be approved yet: needs one more build first",
+    "! people no longer are",
+    "! A3 failed in an earlier test and isn't proven on real records since",
+    expect.stringMatching(/^! a decision/),
+  ]);
+});
+
 test("an agent hears the marked lines in the screen's own order, and what a yes covers unasked", () => {
   for (const name of NAMES) {
     const b = block(name);

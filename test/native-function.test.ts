@@ -8,9 +8,10 @@ import { ClayTwin } from "../src/clay/twin.ts";
 import { confirmedOpening, stopTexts } from "../src/core/confirmed.ts";
 import { advance, resetForRetry, runCurrentStage } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
+import { sha256 } from "../src/core/fsutil.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { gateReplan, replanLines } from "../src/core/gate-replan.ts";
-import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, type PlayRef, readEvents, refString, savePlay } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { setStandard } from "../src/core/standards.ts";
 import { saveSuppressionList, suppressionListHash } from "../src/core/suppression.ts";
@@ -18,6 +19,7 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
 import { decideConfirmed as decideGate, callRecord, decideShown, tempFactory, type TempFactory } from "./helpers.ts";
+import { assumingNothing } from "./sample-play.ts";
 
 let t: TempFactory;
 const runner = new ScriptedRunner("function");
@@ -382,6 +384,53 @@ test("a dataset-backed function passes a graph check on the graph, and any other
   expect(errors).not.toContain("A2");
   writeFileSync(file(ref, "contract.json"), contract);
   expect((await runCurrentStage(t.f, ref, { runner: verify })).stage).toBe("gate_b");
+}, 60_000);
+
+for (const [how, clears] of Object.entries({ "none cited": false, "rows of a file": false, "one row cited three times": false, "runs from before the failure": false, "two of three runs that stop before the step": false, "three real rows": true })) test(`an earlier failure of a function's check goes only with new runs that got real rows through its step: ${how} (ORCHID-796)`, async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  expect((await runCurrentStage(t.f, ref, { runner })).stage).toBe("verify");
+  const call = (...args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin", stage: "verify", play: ref }).json as any;
+  const onRows: Runner = { name: "graph and rows", async runStage() {
+    const snap = json(ref, "snapshot.json");
+    const wf = snap.workflowId;
+    call("workflows", "graph", "get", wf, "--mode", "full");
+    const held = call("workflows", "test-data", "list", wf).data as { id: string }[];
+    const rows = (held.length ? held : call("workflows", "test-data", "seed", wf).data as { id: string }[]).slice(0, 3).map((r) => r.id);
+    for (const row of rows) call("workflows", "test-data", "run", wf, "--rows", row);
+    const nodeId = snap.functionTarget.nodeIds[0];
+    writeFileSync(file(ref, "verification.json"), JSON.stringify({ snapshotId: snap.snapshotId, realRecordsTested: 3, verdicts: [
+      { id: "A1", status: "unverified", evidence: "not judged" },
+      // What it says of itself counts for nothing.
+      { id: "A2", status: "passed", nodeId, rowIds: how === "none cited" ? [] : how.startsWith("one row") ? [rows[0]!, rows[0]!, rows[0]!] : rows, evidence: "graph read-back", onRecords: true },
+      { id: "A3", status: "unverified", evidence: "No holdout" },
+    ] }));
+    writeFileSync(file(ref, "verification.md"), "## Summary\nx\n## Assertions\nx\n## Real records tested\nx\n## Cost observed\nx\n## Fix list\nnone\n");
+    return { ok: true };
+  } };
+  const step = json(ref, "snapshot.json").functionTarget.nodeIds[0];
+  // The failure as Verify's last report left it: before these runs, or after them.
+  const words = json(ref, "contract.json").assertions.find((a: { id: string }) => a.id === "A2").statement;
+  savePlay(t.f, { ...loadPlay(t.f, ref), failedChecks: [{ id: "A2", asks: sha256([words]), at: new Date(Date.now() + (how.startsWith("runs from before") ? 3_600_000 : 0)).toISOString() }] });
+  let through = "";
+  const exec = ClayTwin.prototype.exec;
+  ClayTwin.prototype.exec = function (this: ClayTwin, ...a: Parameters<ClayTwin["exec"]>) {
+    const r = exec.call(this, ...a);
+    const command = a[0].slice(0, 3).join(" ");
+    if (!r || r.exitCode || !(command === "workflows test-data list" || (command === "workflows runs get" && how.endsWith("before the step")))) return r;
+    const json = JSON.parse(r.stdout);
+    for (const row of json.data ?? []) row.origin = how === "rows of a file" ? "csv" : "record";
+    if (json.nodes && json.runId !== (through ||= json.runId)) for (const n of json.nodes) if (n.nodeId === step) n.status = "skipped";
+    return { ...r, stdout: JSON.stringify(json) };
+  } as typeof exec;
+  const play = await assumingNothing(() => runCurrentStage(t.f, ref, { runner: onRows })).finally(() => { ClayTwin.prototype.exec = exec; });
+  expect([play.stage, play.attempts.at(-1)!.errors]).toEqual(["gate_b", []]);
+  const { confirmedBy, onRecords } = json(ref, "verification.json").verdicts[1];
+  expect([confirmedBy, onRecords, play.failedChecks!.map((x) => x.id)]).toEqual(["graph", clears ? true : undefined, clears ? [] : ["A2"]]);
+  // A function has no more tests on the same draft: the command Gate B prints is a rejection, and it is taken.
+  const said = confirmedOpening(t.f, play).filter((l) => l.startsWith("A2 failed in an earlier test"));
+  expect(said).toEqual(clears ? [] : [`A2 failed in an earlier test, and no test on real records has shown it working since. To test again: gw reject ${refString(ref)} --gate B --comment '<what to test again>'`]);
+  if (!clears) expect(() => decideGate(t.f, ref, { gate: "B", decision: "rejected", comment: "test the second check on three accounts" })).not.toThrow();
 }, 60_000);
 
 for (const skips of [false, true]) test(`a function's rows from a file nobody can vouch for aren't real records, and a failed run its report leaves out is said${skips ? ", also when the row's later run skipped that step" : ""} (ORCHID-782)`, async () => {
