@@ -213,6 +213,14 @@ describe("what Clay answers reaches a model without the credentials in it (ORCHI
           expect(r.stderr).toContain("where Clay has a credential");
         }
       }
+      // One of a workbook's numbered addresses (workbook.ts).
+      for (const what of ["email 1", "phone number 12"]) {
+        const input = JSON.stringify({ inputMappingConfig: { to: `"[hidden-by-greenware: ${what}]"` } });
+        for (const x of [input, input.replaceAll("hidden", "\\u0068idden"), encodeURIComponent(input)]) {
+          const r = clayx(["workflows", "nodes", "update", "wf_1", "wfn_2", "--input", x], o);
+          expect([what, r.exitCode, JSON.parse(r.stderr).error.code]).toEqual([what, EXIT_DENIED, "hidden_value_in_write"]);
+        }
+      }
       // Hidden for its looks alone, it may be a sheet's id: the refusal says so, and how to give it.
       const id = clayx(["workflows", "nodes", "update", "wf_1", "wfn_2", "--input", JSON.stringify(hideClay({ zone: KEY }))], o);
       expect(clayx(["workflows", "nodes", "update", "wf_1", "wfn_2", "--input", JSON.stringify(hideClay({ Lusha: "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b" }))], o).stderr).toContain("may be a key or an id");

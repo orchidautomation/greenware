@@ -4,7 +4,7 @@ import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso } from "./fsutil.ts";
 import { printable } from "./printable.ts";
 import { WorkbookSnapshot } from "./schemas.ts";
-import { columnCount, withoutSecrets } from "./workbook.ts";
+import { columnCount, type Hidden, withoutSecrets } from "./workbook.ts";
 
 const WORKBOOK_ID = /^wb_[A-Za-z0-9_-]+$/;
 const TABLE_ID = /^t_[A-Za-z0-9_-]+$/;
@@ -57,7 +57,8 @@ export async function readWorkbook(f: Factory, clientId: string, workbookId: str
   if (stray.length) throw new FactoryError(`Workbook ${workbookId} has no table ${stray.join(", ")}, so nothing was started. Its tables: ${listed.map((t) => `${t.id} (${printable(t.name)})`).join(", ") || "none"}`);
 
   const redacted: WorkbookSnapshot["redacted"] = [];
-  const label = (s: string) => String(withoutSecrets(s, new Set()));
+  const hidden: Hidden = new Map();
+  const label = (s: string) => String(withoutSecrets(s, new Set(), "", hidden));
   const skipped: WorkbookSnapshot["skipped"] = [];
   const skip = (t: { id: string; name: string }, why: string) => skipped.push({ id: t.id, name: label(t.name), why });
   const chosen = listed.filter((t) => !only.length || only.includes(t.id) || (skip(t, "not named with --table"), false));
@@ -81,9 +82,9 @@ export async function readWorkbook(f: Factory, clientId: string, workbookId: str
       columns: data.filter((c) => c.system !== true).map((c) => {
         const found = new Set<string>();
         const clean = {
-          id: String(c.id), name: String(withoutSecrets(c.name, found)), type: String(c.type),
-          ...(c.settings === undefined ? {} : { settings: withoutSecrets(c.settings, found, c.name) }),
-          ...(c.sources === undefined ? {} : { sources: withoutSecrets(c.sources, found) }),
+          id: String(c.id), name: String(withoutSecrets(c.name, found, "", hidden)), type: String(c.type),
+          ...(c.settings === undefined ? {} : { settings: withoutSecrets(c.settings, found, c.name, hidden) }),
+          ...(c.sources === undefined ? {} : { sources: withoutSecrets(c.sources, found, "", hidden) }),
         };
         if (found.size) redacted.push({ table: t.id, column: clean.id, what: [...found].sort() });
         return clean;
