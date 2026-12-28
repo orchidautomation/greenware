@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { PACKAGE_BLUEPRINTS_DIR, resolveBlueprints } from "../core/blueprints.ts";
+import { AGREED_PROMPT, agreedForPrompt, statesAgreed } from "../core/agreed.ts";
 import { clientDir, PACKAGE_ROOT } from "../core/factory.ts";
 import { signalEventRowIds } from "../core/ledger.ts";
 import type { Factory } from "../core/factory.ts";
@@ -10,6 +11,7 @@ import { feedbackFrom, ruledWords, withoutPlanners } from "../core/open-decision
 import { stageDef } from "../core/pipeline.ts";
 import { simulatedQueryGuide } from "../core/plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
+import { planListPrompt } from "../core/saved-lists.ts";
 import { unsavedStandardsLists } from "../core/suppression.ts";
 import { playDir } from "../core/play.ts";
 import { loadRequirements, requirementsDigest } from "../core/requirements.ts";
@@ -164,6 +166,10 @@ export function renderStagePrompt(
     clayClasses: def.clay.join(", ") || "none",
     requirements: requirementsDigest(loadRequirements(playDir(f, play))),
   };
+  if (statesAgreed(stage) && play.deliverable === "workflow") {
+    const { file, prose, place } = AGREED_PROMPT[stage];
+    vars.agreed = renderTemplate(readFileSync(join(PROMPTS_DIR, "_agreed.md"), "utf8").trim(), { file, prose, place, items: agreedForPrompt(playDir(f, play), stage, play.idea) });
+  }
   let prompt = `${renderTemplate(common, vars)}\n\n${renderTemplate(body, vars)}`;
   if (stage === "clarify") {
     const unsaved = unsavedStandardsLists(f, play.client, dirs.client);
@@ -171,6 +177,7 @@ export function renderStagePrompt(
       prompt += `\n\n## Suppression lists the standards name that aren't saved yet\n\nThis client's standards require ${unsaved.map((n) => `\`suppression/${n}\``).join(", ")}, and its Clay plan has no Audiences, so Plan can only apply lists saved with \`gw client suppression ${play.client} <name> --csv <file>\`. None of these is saved. Ask one P0 human question that names them and asks the person to save each now (the command is above) or say which to leave out, so Plan doesn't stop on them later. Don't assume them.\n`;
     }
   }
+  if (stage === "plan") prompt += planListPrompt(f, play);
   if (stage === "plan" && f.config.clay === "twin") prompt += inClientsWorkspace(f, play.client, simulatedQueryGuide);
   if (stage === "verify") {
     const rows = [...signalEventRowIds(f, play.client, `${play.client}/${play.id}`, f.config.clay)];

@@ -166,7 +166,7 @@ test("a stage pane showing the trust prompt says so on the play right away, and 
   const next = await run;
   expect(next.stage).toBe("clarify");
   expect(loadPlay(t.f, play).attention).toBeUndefined();
-  const notes = readEvents(t.f, play).filter((e) => e.type === "note").map((e) => (e.data as { attention?: string | null }).attention);
+  const notes = readEvents(t.f, play).filter((e) => e.type === "note" && "attention" in e.data).map((e) => (e.data as { attention?: string | null }).attention);
   expect(notes).toContain(TRUST_ATTENTION);
   expect(TRUST_ATTENTION).toContain("this play only"); // accepting in a pane trusts the play folder, not the factory (verified live)
   expect(notes.at(-1)).toBeNull();

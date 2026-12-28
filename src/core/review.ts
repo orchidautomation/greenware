@@ -17,12 +17,14 @@ import { isGateYes, linesOf, oneLine, quoteArg, rulingAnswers, visible } from ".
 import { sha256 } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { type AudienceMap, AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
-import { cutId, type Debt, howMany, notApplied, titleOf } from "./audience-exclusions.ts";
-import { exclusionOf } from "./audience-roles.ts";
-import { audienceMapNotes, audienceMapWarnings, awaySays, groupsChanged, loadAudienceMap, mapElsewhere, mapLost, readAt, unanswered, unansweredSays } from "./audience-map.ts";
+import { MAP_SAYS } from "./shown.ts";
+import { cutId, type Debt, howMany, notApplied, records, titleOf } from "./audience-exclusions.ts";
+import { exclusionOf, filterKey } from "./audience-roles.ts";
+import { audienceMapNotes, audienceMapWarnings, awaySays, groupsChanged, hasMap, loadAudienceMap, mapElsewhere, mapLost, readAt, unanswered, unansweredSays } from "./audience-map.ts";
 import { neverKey, optOutUnchecked, standing, todayOnlySays, usesRefused } from "./audience-opt-outs.ts";
 import { planUnusedSuppressions, recordsLine } from "./opt-out-records.ts";
 import { loadQuestions } from "./questions.ts";
+import { idleListLines } from "./saved-lists.ts";
 import { meaningLines } from "./field-meaning-checks.ts";
 import { humanAnswered } from "./requirements.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
@@ -51,12 +53,12 @@ import { recipeReviewEntries, rowAudienceIds } from "./audience-recipes.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
-import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists, section } from "./validate.ts";
+import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, planDescribesData, section } from "./validate.ts";
 import { planLeavesOut, publishedApplies, publishedHidden, savedNow } from "./leaves-out.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { keptRepsLine, leftSinceBuild, repsChangedLine } from "./play-reps.ts";
 import { listTestText, nobodyCleared } from "./list-tests.ts";
-import { suppressionListDrift, suppressionLists } from "./suppression.ts";
+import { listProblem, suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
  * What a person is approving at a gate, built from the engine's own records (the signed snapshot, the
@@ -395,27 +397,23 @@ export function optOutRecordLines(f: Factory, play: PlayState, gate: "A" | "B"):
 }
 
 /**
- * What the plan lists to leave people out by and nothing uses: an audience no step is given (ORCHID-792), or, without
- * Audiences, a list the client saved and the plan didn't include (ORCHID-249).
+ * What could leave people out and nothing uses: an audience the plan lists and gives no step (ORCHID-792), and at Gate A
+ * the saved lists a plan passes over because it says nothing leaves Clay (ORCHID-803).
  */
 export function unusedSuppressionLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   if (play.deliverable !== "workflow") return [];
+  const idle = gate === "A" ? idleListLines(f, play) : [];
   const dir = playDir(f, play);
   const plan = join(dir, "plan.md");
-  if (!existsSync(plan)) return [];
+  if (!existsSync(plan)) return idle;
   if (gate === "B" || !planDescribesData(dir)) {
     const audiences = gate === "B" ? (shownSnapshot(f, play)?.unusedSuppressions ?? []).map((name) => ({ name, steps: [] })) : planUnusedSuppressions(f, play, readFileSync(plan, "utf8"));
     const where = gate === "B" ? "nothing that goes live uses it" : "no step of the plan is given it";
-    return audiences.map(({ name, steps }) => ({ tone: "warn", text: steps.length
+    return [...idle, ...audiences.map(({ name, steps }): ReviewLine => ({ tone: "warn", text: steps.length
       ? `The plan names ${name} in step${steps.length > 1 ? "s" : ""} ${steps.length > 1 ? `${steps.slice(0, -1).join(", ")} and ${steps.at(-1)}` : steps[0]}, and Greenware can't tell whether ${steps.length > 1 ? "those steps leave" : "that step leaves"} those people out.`
-      : `The plan lists ${name} as a suppression, and ${where}. Unless something else leaves the same people out, they can still be contacted.` }));
+      : `The plan lists ${name} as a suppression, and ${where}. Unless something else leaves the same people out, they can still be contacted.` }))];
   }
-  const saved = suppressionLists(f, play.client);
-  if (!saved.length) return [];
-  const used = planSuppressionLists(readFileSync(plan, "utf8"));
-  const unused = saved.filter((n) => !used.includes(n));
-  if (!unused.length) return [];
-  return [{ text: `Saved suppression list${unused.length === 1 ? "" : "s"} not used by this plan: ${unused.join(", ")}${used.length ? ` (plan uses: ${used.join(", ")})` : ""}. Reject to Plan if this play should exclude them.`, tone: "warn" }];
+  return idle;
 }
 
 /**
@@ -440,6 +438,7 @@ export function optOutListLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   const applies = (x: string) => (recorded && snap!.appliedLists && Object.hasOwn(snap!.appliedLists, x) ? snap!.appliedLists[x] : undefined);
   const still = (x: { reaches?: string[] }) => (x.reaches?.length ? [`people it stops still reach: ${x.reaches.map(quoted).join(", ")}`] : []);
   const loose = new Map(lists.flatMap((x): Array<[string, { why: string; node?: string; caller?: true; checked?: string[] }]> => {
+    if (listProblem(f, play.client, x)) return [[x, { why: "The files of the saved list can't be used, so nobody can tell whether this is the list you saved" }]];
     const kept = recorded ? snap!.onlyCheckedLists?.[x] : undefined;
     if (kept) return [[x, { ...kept, why: [kept.why, ...still(kept)].join("; ") }]];
     if (applies(x)) return [];
@@ -449,7 +448,7 @@ export function optOutListLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   }));
   const applied = lists.filter((x) => !loose.has(x));
   const others = saved.filter((x) => !lists.includes(x));
-  const note = lists.length ? (others.length ? ` (also saved: ${others.join(", ")})` : "") : ` (${saved.length ? `saved: ${saved.join(", ")}` : "none saved"})`;
+  const note = lists.length ? (others.length && fn ? ` (saved, and not applied here: ${others.join(", ")})` : "") : ` (${saved.length ? `saved, and not applied here: ${saved.join(", ")}` : "none saved"})`;
   const missing = lists.filter((x) => !saved.includes(x)).map((x) => `"${x}" isn't saved yet: gw client suppression ${play.client} ${x} --csv <file>`);
   const start = `Opt-out lists this ${fn ? "function" : "workflow"}`;
   const more = [...missing, ...hidden];
@@ -493,20 +492,25 @@ export function queryLines(f: Factory, play: PlayState): { answered: ReviewLine[
   return { answered: lines(answered ? [answered] : []), rest: lines(Object.values(rest)) };
 }
 
-/** Each exclusion the client's map knows and this plan doesn't apply, from the map and the plan as they are now, with how many that is. */
-function notLeftOut(f: Factory, play: PlayState, map: AudienceMap, gate: "A" | "B"): string[] {
-  if (!existsSync(join(playDir(f, play), "plan.md"))) return [];
-  const applied = planLeavesOut(f, play, savedNow(f, play.client, map));
+/** Whom the plan leaves out, by the map and the plan as they are now. Null before there is a plan. */
+const plannedOut = (f: Factory, play: PlayState, map: AudienceMap) => (existsSync(join(playDir(f, play), "plan.md")) ? planLeavesOut(f, play, savedNow(f, play.client, map)) : null);
+/** Which lists or filters a plan misses: another one that holds as many is another answer. It can name people, so it is only ever hashed. */
+const missingOf = (d: Debt): string => canonical(d.missing.map(({ cut }) => [cutId(cut), cut.filter === undefined ? null : filterKey(cut.filter)].join(" ")).sort());
+/** Each exclusion the client's map knows and this plan doesn't apply, with how many that is. `own`: what a yes to it is to. */
+function notLeftOut(f: Factory, play: PlayState, map: AudienceMap, gate: "A" | "B"): Array<{ text: string; own?: string }> {
+  const applied = plannedOut(f, play, map);
+  if (!applied) return [];
   const again = (d: { key: string }) => `gw reject ${play.client}/${play.id} --gate ${gate} --to plan --comment "leave out ${d.key}"`;
   const debts = notApplied(map, applied);
   const refused = usesRefused(map, applied);
   return [
-    ...(refused ? [`Clay refuses a filter this plan leaves people out by, so it leaves nobody out by it. To plan it again without: ${again({ key: refused.length ? refused.join(" and ") : "nobody by the filter Clay refuses" })}`] : []),
-    ...debts.map((d) =>
-      d.why ? `this play may reach ${howMany(d)} in ${titleOf(d.entry)}; the plan says why: ${d.why}`
+    ...(refused ? [{ text: `Clay refuses a filter this plan leaves people out by, so it leaves nobody out by it. To plan it again without: ${again({ key: refused.length ? refused.join(" and ") : "nobody by the filter Clay refuses" })}` }] : []),
+    ...debts.map((d) => {
+      const text = d.why ? `this play may reach ${howMany(d)} in ${titleOf(d.entry)}; the plan says why: ${d.why}`
       : d.today ? `this plan leaves out only the values ${d.today.join(" and ")} has today, so whoever gets one added later is contacted. To leave them out too: ${again(d.entry)}`
-      : `this plan doesn't leave out ${titleOf(d.entry)}: ${howMany(d)}. To leave them out: ${again(d.entry)}`,
-    ),
+      : `this plan doesn't leave out ${titleOf(d.entry)}: ${howMany(d)}. To leave them out: ${again(d.entry)}`;
+      return { text, own: `${text} ${missingOf(d)}` };
+    }),
   ];
 }
 /**
@@ -582,6 +586,16 @@ export function behindSays({ published, pastGateA, refused, today, others, cantT
   ];
 }
 
+const NO_MAP = "Who is already a customer and who must never be contacted aren't confirmed: this client has no audience map";
+/** What a yes is to when the client has no map: never the same as a map with nothing to say, which vouches for the plan. */
+export const NO_MAP_PRINT = sha256(["no audience map"]);
+/**
+ * Whether Gate B says that the client has no map: always where real people are at stake, and on a simulated Clay when a
+ * yes to this play was given on one that is gone.
+ */
+const missesMap = (f: Factory, play: PlayState): boolean =>
+  !hasMap(f, play.client) && (f.config.clay === "live" || (["A", "B"] as const).some((gate) => (loadApproval(f, play, gate)?.shown?.[MAP_SAYS] ?? NO_MAP_PRINT) !== NO_MAP_PRINT));
+
 /**
  * What both gates say of the client's audience map: first of all (tone "bad") whom a person agreed to leave out and is no
  * longer, with the plays that concerns; then every group it says to leave out and this play's plan doesn't, with the reject
@@ -598,7 +612,7 @@ export function notLeftOutLines(f: Factory, play: PlayState, gate: "A" | "B"): M
     const elsewhere = map ? null : mapElsewhere(f, play.client);
     const own = `${play.client}/${play.id}`;
     const others = () => behindSays(playsWithoutOptOuts(f, play.client), own).map((x) => aside(line(x)));
-    if (!map) return elsewhere ? [line(`${elsewhere} (gw client audience map ${play.client})`), ...others()] : [];
+    if (!map) return elsewhere ? [line(`${elsewhere} (gw client audience map ${play.client})`), ...others()] : gate === "B" && missesMap(f, play) ? [line(`${NO_MAP} (gw client audience map ${play.client})`)] : [];
     // Nobody to name isn't nobody missed: both gates say that they can't tell, and what makes it known.
     if (map.away) return [line(`${awaySays(map)}. Until then nothing shows whom this play fails to leave out`), ...others(), aside(line(readAt(map), "dim"))];
     const o = map.optOuts;
@@ -608,10 +622,11 @@ export function notLeftOutLines(f: Factory, play: PlayState, gate: "A" | "B"): M
     const unread = map.entries.find((e) => neverKey(e.key) && e.flag?.kind === "unread")?.flag?.says ?? (o ? optOutUnchecked(o) : null);
     return [
       ...(lost ? [{ ...line([`${lost} (gw client audience map ${play.client}).`, ...behind].join(" "), "bad"), own: lost }, ...alsoLost.map((x) => line(`${x} (gw client audience map ${play.client}).`, "bad"))] : behind.map((x) => aside(line(x)))),
-      ...(gate === "B" && unanswered(map) ? [line(`${unansweredSays(map)} (gw client audience map ${play.client})`)] : []),
+      ...(gate === "B" && unanswered(map) ? [{ ...line(`${unansweredSays(map)} (gw client audience map ${play.client})`), own: unansweredSays(map, true) }] : []),
       ...(gate === "B" && unread ? [line(`Never contact: ${unread}`)] : []),
       ...(gate === "B" ? groupsChanged(map).map((x) => line(x)) : []),
-      ...[...notLeftOut(f, play, map, gate), ...(o ? todayOnlySays(o) : [])].map((x) => line(x)),
+      ...notLeftOut(f, play, map, gate).map((x) => ({ ...line(x.text), ...(x.own ? { own: x.own } : {}) })),
+      ...(o ? todayOnlySays(o) : []).map((x) => line(x)),
       aside(line(readAt(map), "dim")),
     ];
   } catch (e) {
@@ -619,12 +634,23 @@ export function notLeftOutLines(f: Factory, play: PlayState, gate: "A" | "B"): M
   }
 }
 
-/** What stands beside the prompt while nobody has said here who opted out. */
-function optOutsInShort(f: Factory, play: PlayState): string[] {
+/** Who opted out and is reached by this plan, which gives no reason: "14 people who opted out aren't left out". */
+function missedInShort(f: Factory, play: PlayState, map: AudienceMap): string[] {
+  const applied = plannedOut(f, play, map);
+  // One that leaves out only today's values misses nobody yet.
+  const missed = applied ? notApplied(map, applied).filter((d) => neverKey(d.entry.key) && !d.why && !d.today && d.people !== 0) : [];
+  if (!missed.length) return [];
+  const who = missed.map((d) => (d.people === null ? `some ${d.entry.entityType}` : records(d.people, d.entry.entityType))).join(" and ");
+  const one = missed.length === 1 && missed[0]!.people === 1;
+  return [`${who} who ${missed.every((d) => d.entry.state === "confirmed") ? "" : "may have "}opted out ${one ? "isn't" : "aren't"} left out`];
+}
+
+/** What stands beside the prompt of who opted out: that nobody has said here who did, and how many of them this plan reaches. */
+function optOutsInShort(f: Factory, play: PlayState, gate: "A" | "B"): string[] {
   if (play.deliverable !== "workflow") return [];
   const map = loadAudienceMap(f, play.client);
-  if (map ? map.away : mapElsewhere(f, play.client)) return ["who opted out can't be told here"];
-  return map && unanswered(map) ? ["who opted out isn't settled"] : [];
+  if (map ? map.away : mapElsewhere(f, play.client) || (gate === "B" && missesMap(f, play))) return ["who opted out can't be told here"];
+  return map ? [...(unanswered(map) ? ["who opted out isn't settled"] : []), ...missedInShort(f, play, map)] : [];
 }
 
 /**
@@ -639,13 +665,15 @@ function audienceMapLines(f: Factory, play: PlayState): MapLine[] {
     const map = loadAudienceMap(f, play.client);
     if (map ? map.away : mapElsewhere(f, play.client)) return notLeftOutLines(f, play, "A");
     if (map) {
+      // As a yes is compared, line for line.
+      const [warnings, notes, lost] = [audienceMapWarnings(map, true), audienceMapNotes(map, true), mapLost(map)];
       return [
-        ...audienceMapWarnings(map).filter((text) => !mapLost(map).includes(text)).map((text): ReviewLine => ({ text: `Audience map: ${text} (${next})`, tone: "warn" })),
+        ...audienceMapWarnings(map).map((text, i): MapLine => ({ text: `Audience map: ${text} (${next})`, tone: "warn", own: warnings[i] })).filter((l) => !lost.includes(l.own!)),
         ...notLeftOutLines(f, play, "A"),
-        ...audienceMapNotes(map).map((text): ReviewLine => ({ text: `Audience map: ${text}`, tone: "dim" })),
+        ...audienceMapNotes(map).map((text, i): MapLine => ({ text: `Audience map: ${text}`, tone: "dim", own: notes[i] })),
       ];
     }
-    said = f.config.clay === "live" ? ["Who is already a customer and who must never be contacted aren't confirmed: this client has no audience map"] : [];
+    said = f.config.clay === "live" ? [NO_MAP] : [];
   } catch (e) {
     said = [(e as Error).message];
   }
@@ -656,19 +684,19 @@ function audienceMapLines(f: Factory, play: PlayState): MapLine[] {
 export interface MapAtGate {
   lines: MapLine[];
   short: string[];
-  /** Null when it says nothing of this play. */
+  /** No map, one with nothing to say and one gw can't read are three different ones. Null when the gate doesn't ask the map. */
   print: string | null;
 }
 export function audienceMapAtGate(f: Factory, play: PlayState, gate: "A" | "B"): MapAtGate {
   const lines = gate === "A" ? audienceMapLines(f, play) : notLeftOutLines(f, play, "B");
   let short: string[];
   try {
-    short = optOutsInShort(f, play);
+    short = optOutsInShort(f, play, gate);
   } catch {
     short = ["who opted out can't be told here"]; // the lines say why
   }
   const own = lines.flatMap((l) => (l.own === null ? [] : [l.own ?? l.text]));
-  return { lines, short: [...(lines.some((l) => l.tone === "bad") ? ["people you agreed to leave out no longer are"] : []), ...short], print: own.length ? sha256([canonical(own)]) : null };
+  return { lines, short: [...(lines.some((l) => l.tone === "bad") ? ["people you agreed to leave out no longer are"] : []), ...short], print: play.deliverable !== "workflow" ? null : hasMap(f, play.client) ? sha256([canonical(["a map", ...own])]) : NO_MAP_PRINT };
 }
 
 /** What the plan checks on the client's rules and field meanings leave to a person: a departure, or something gw can't tell (ORCHID-763). */

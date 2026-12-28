@@ -48,6 +48,7 @@ import {
   type ReviewLine, runRowsLine, signalEventLines, todoText, unusedSuppressionLines,
   optOutListLines, optOutRecordLines,
 } from "./review.ts";
+import { savedListLines, undecidedAtB } from "./saved-lists.ts";
 import { ApprovedCosts, type PlayState } from "./schemas.ts";
 import { declaredSends, sendLines } from "./send-to.ts";
 import { loadPrereqs, loadSetup, personTodos } from "./setup.ts";
@@ -185,6 +186,7 @@ const lostRest = (x: { notLeftOut?: ReviewLine[] }): BlockLine[] => taken((x.not
 /** Who gets what each step sends, as send-to.ts words it. Its heading goes when every step is one that nobody gets anything from. */
 const whoGets = (lines: readonly ReviewLine[] = []): BlockLine[] => (lines.slice(1).every((l) => /→ nobody(?:: the plan says|, says the plan$)/.test(l.text)) ? taken(lines.slice(1), -1) : taken(lines));
 
+const warns = (l: ReviewLine) => l.tone === "warn" || l.tone === "bad";
 const said = (l: BlockLine): BlockLine => ({ ...l, say: true });
 
 /** Points at everything that is only in the details, so nothing is there without a word here. */
@@ -227,6 +229,8 @@ export interface GateAFacts {
   gets?: ReviewLine[];
   /** Which saved opt-out lists it applies or only checks, and what the tests showed of them. */
   outs?: ReviewLine[];
+  /** What becomes of the client's saved opt-out lists (saved-lists.ts): the ones it has a step for, leaves out or can't use. */
+  lists?: ReviewLine[];
   /** Which opt-out field or list it reads, and that a second record with the same email isn't confirmed (opt-out-records.ts). */
   records?: ReviewLine[];
   /** Published plays that the idea names, which keep running (live-workflows.ts). */
@@ -252,10 +256,10 @@ export interface GateAFacts {
   /** `find`: which value of the workflow it is, and where a person finds it. */
   owed: (OwedTodo & { find?: string })[];
   groups: {
-    lead: ReviewLine[]; replanned: ReviewLine[]; risks: string[]; reps: ReviewLine[]; queries: ReviewLine[]; holdouts: string | null; meanings: ReviewLine[];
+    lead: ReviewLine[]; suppression: ReviewLine[]; replanned: ReviewLine[]; risks: string[]; reps: ReviewLine[]; queries: ReviewLine[]; holdouts: string | null; meanings: ReviewLine[];
     /** How the play stands to the client's approved profile, and what wasn't compared. */
     profile: { text: string; warn: boolean } | null;
-    answers: ReturnType<typeof answerLines>; creates: GateACreates; suppression: ReviewLine[]; signalEvents: ReviewLine[]; notOnboarded: string | null; unreadable: string | null;
+    answers: ReturnType<typeof answerLines>; creates: GateACreates; signalEvents: ReviewLine[]; notOnboarded: string | null; unreadable: string | null;
   };
 }
 
@@ -459,9 +463,29 @@ function doesAtA(x: GateAFacts): BlockLine[] {
   ];
 }
 
+/**
+ * What a person asked for or agreed to, against the plan. What the plan leaves out is `first`, with what sends it back;
+ * that everything has a place, what the client has no data for and a plan that says nothing of it stand with the risks.
+ */
+function agreedAtA(list: GateAList | null): { first: BlockLine[]; rest: BlockLine[] } {
+  if (!list?.agreed || !list.agreedSays) return { first: [], rest: [] };
+  const { count, marked: out, facts } = list.agreedSays;
+  const { state, change } = list.agreed;
+  const head = line(count, state === "unchecked" ? "warn" : "info");
+  const lines = [
+    out.length ? said(head) : head,
+    ...out.map((l) => line(l, "warn", 1)),
+    // Nothing anybody could change in the plan, so it isn't marked.
+    ...facts.map((l) => line(l, "info", 1)),
+    ...(change ? [line(`To have one of these in the plan, send it back and name it: ${change}`, "dim", 1)] : []),
+  ];
+  return out.length ? { first: lines, rest: [] } : { first: [], rest: lines };
+}
+
 function blockA(x: GateAFacts): GateBlock {
   const { groups: g } = x;
   const list = "problem" in x.list ? null : x.list;
+  const theirs = agreedAtA(list);
   const named = list?.risksSaid === "named";
   const asked = new Set([...(list?.asks ?? []).map((a) => a.flag?.value), ...(list?.waits ?? []).map((w) => w.key)]);
   const open = x.owed.filter((o) => !asked.has(o.key));
@@ -494,8 +518,9 @@ function blockA(x: GateAFacts): GateBlock {
     where: whereLine(x.where),
     sections: [
       ...section("first", "READ THIS FIRST", [
-        ...unreadLedger(x), ...lostFirst(x), ...unshown(x), ...taken(g.lead), ...taken(g.suppression), ...taken(g.replanned),
+        ...unreadLedger(x), ...lostFirst(x), ...unshown(x), ...taken(g.lead), ...taken((x.lists ?? []).filter(warns)), ...taken(g.suppression), ...taken(g.replanned),
         ...(named ? g.risks.map((r) => line(`The plan itself says: ${r}`, "warn")) : []),
+        ...theirs.first,
         ...(g.unreadable ? [line(`requirements.json can't be read (${g.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`, "bad")] : []),
         ...taken(g.creates.problem),
       ]),
@@ -505,6 +530,7 @@ function blockA(x: GateAFacts): GateBlock {
         ...(g.profile ? [line(g.profile.text, g.profile.warn ? "warn" : "info")] : []),
         ...whoGets(x.gets),
         ...taken(x.outs ?? []),
+        ...taken((x.lists ?? []).filter((l) => !warns(l))),
         ...taken(x.records ?? []),
         ...x.counts.filter(inFront).map((c) => countLine(c, x.countedAt)),
         ...(x.privateFields.length ? [line(`Keeps private data about people in Clay: ${quoted(x.privateFields)}`, "warn")] : []),
@@ -515,6 +541,7 @@ function blockA(x: GateAFacts): GateBlock {
       ...section("risks", "COULD GO WRONG", [...newer(x), ...loudFirst([
         ...clashes(x.decisions, steps),
         ...(list?.risksSaid === "none" ? [line(NAMES_NO_RISK)] : named ? [] : g.risks.map((r) => line(r, "warn"))),
+        ...theirs.rest,
         ...flagged.flatMap((a) => taken(a, -1)).map((l) => ({ ...l, text: l.text.trim().replace(/^(Q\d+) you: /, "Check what became of your answer to $1: ") })),
         ...taken(g.queries), ...taken(g.meanings),
         ...(g.holdouts ? [line(g.holdouts, "warn")] : []),
@@ -596,6 +623,10 @@ export interface GateBFacts {
   gets?: ReviewLine[];
   /** Which saved opt-out lists it applies or only checks, and what the tests showed of them. */
   outs?: ReviewLine[];
+  /** What becomes of the client's saved opt-out lists (saved-lists.ts): the ones it has a step for, leaves out or can't use. */
+  lists?: ReviewLine[];
+  /** What a yes says of each saved opt-out list it doesn't apply and nobody decided about (saved-lists.ts undecidedAtB). */
+  undecided?: string[];
   /** Which opt-out field or list it reads, and that a second record with the same email isn't confirmed (opt-out-records.ts). */
   records?: ReviewLine[];
   /** Audiences the plan leaves people out by that nothing going live uses. */
@@ -828,6 +859,7 @@ function whoAtB(x: GateBFacts): BlockLine[] {
     ...(x.report.goLive?.triggers ?? []).flatMap((t) => (t.live ?? []).map((l) => line(l))),
     ...whoGets(x.gets),
     ...taken(x.outs ?? []),
+    ...taken(x.lists ?? []),
     ...taken(x.records ?? []),
     ...taken(x.held ?? []),
   ];
@@ -1245,7 +1277,7 @@ function risksAtB(x: GateBFacts, questioned: ReadonlyMap<string, string>): Block
  * What approving takes. What makes each needed is marked where it stands above, so here it has no mark of its own.
  * While a value is missing no flag is enough: that comes first, marked, with the commands that do work.
  */
-function answersAtB(r: GateBReport, holds: boolean, siblings: { id: string }[], refusal?: GateBRefusal | null): BlockLine[] {
+function answersAtB(r: GateBReport, holds: boolean, siblings: { id: string }[], undecided: readonly string[], refusal?: GateBRefusal | null): BlockLine[] {
   const c = r.coverage;
   const lines: BlockLine[] = [];
   if (c?.requiresFailedAcceptance) lines.push(line(`Your yes to publishing with ${c.failedIds.join(", ")} failed (${c.failedIds.length} of ${c.total}): ${readyFlag("--accept-failed", c.failedIds).trim()}`));
@@ -1257,14 +1289,17 @@ function answersAtB(r: GateBReport, holds: boolean, siblings: { id: string }[], 
   if (holds) lines.push(line("The to-dos above that hold the publish: do them, or name each with --ack-todo"));
   const flags = lines.map((l) => said({ ...l, indent: 1 }));
   const many = lines.length === 1 ? "this" : `these ${lines.length}`;
+  // No flag of its own: a yes covers it, and only for the lists as they are now (gates.ts readGate).
+  const covers = undecided.map((l) => said(line(l, "warn")));
   if (refusal) {
     return [
       said(line(`Gate B can't be approved yet, whatever flags you add: ${refusal.why}`, "bad")),
       ...refusal.ways.map((w) => said(line(`${w.does}: ${w.command}`, "info", 1))),
       ...(lines.length ? [line(`Once that is settled, approving this draft would need ${many} from you too. A new draft is tested first, and may need others:`), ...flags] : []),
+      ...covers,
     ];
   }
-  return lines.length ? [line(`Gate B needs ${many} from you:`), ...flags] : [line("Gate B needs nothing from you but your approval.")];
+  return [...(lines.length ? [line(`Gate B needs ${many} from you:`), ...flags] : [line("Gate B needs nothing from you but your approval.")]), ...covers];
 }
 
 function blockB(x: GateBFacts): GateBlock {
@@ -1328,7 +1363,7 @@ function blockB(x: GateBFacts): GateBlock {
       ...section("who", "WHO", whoAtB(x)),
       ...section("risks", "COULD GO WRONG", [...newer(x), ...risksAtB(x, questioned), ...otherPlays(x)]),
       ...section("cost", "COST", costAtB(x)),
-      ...section("answer", "YOUR ANSWER", answersAtB(r, x.owed.some((l) => /approve with --ack-todo/.test(l.text)), x.siblings ?? [], x.refusal)),
+      ...section("answer", "YOUR ANSWER", answersAtB(r, x.owed.some((l) => /approve with --ack-todo/.test(l.text)), x.siblings ?? [], x.undecided ?? [], x.refusal)),
       ...more(x.ref, details),
     ],
     details,
@@ -1643,7 +1678,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
       cost: { measured: measuredLine(f, play), spent: spentLine(f, play), others: othersLine(f, play), signals: signalPrices(f, play, "B"), estimate: estimated && estimated.source === "draft" ? runCost(estimated) : null },
       siblings: play.deliverable === "workflow" ? recordedLiveSiblings(f, play) : [],
       ...capsOf(f, play), untested: untestedSteps(f, play),
-      got: play.deliverable === "workflow" ? whoGotRows(f, play) : null, gets: sendLines(f, play, "B"), outs: optOutListLines(f, play, "B"), records: optOutRecordLines(f, play, "B"), suppression: unusedSuppressionLines(f, play, "B"), keeps: play.deliverable === "workflow" ? namedLines(f, play, "B") : [],
+      got: play.deliverable === "workflow" ? whoGotRows(f, play) : null, gets: sendLines(f, play, "B"), outs: optOutListLines(f, play, "B"), lists: savedListLines(f, play, "B"), undecided: undecidedAtB(f, play), records: optOutRecordLines(f, play, "B"), suppression: unusedSuppressionLines(f, play, "B"), keeps: play.deliverable === "workflow" ? namedLines(f, play, "B") : [],
       owed: owedLines(f, play), refusal: gateBRefusal(f, play), ...(exportCommands(f, play).length ? { results: exportCommands(f, play) } : {}), later: laterLines(f, play), repsChanged: repsChangedLines(f, play), signals: engineSignalLines(f, play), trusts: trustsListLine(f, play),
     };
   }
@@ -1678,7 +1713,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
   }
   return {
     gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play), others, ...moved, missing: cuts.problem ? [cuts.problem] : [], idea: play.idea, reading: currentReading(f, play), plan: play.deliverable === "workflow" ? planShape(dir) : null, workflow: play.deliverable === "workflow", runs: runsOf(play),
-    sends: readPlanSends(f, play), outs: optOutListLines(f, play, "A"), records: optOutRecordLines(f, play, "A"), ...(play.deliverable === "workflow" ? { gets: sendLines(f, play, "A"), keeps: namedLines(f, play, "A") } : {}), counts: cuts.cuts, ...(countedAt ? { countedAt: utc(countedAt) } : {}),
+    sends: readPlanSends(f, play), outs: optOutListLines(f, play, "A"), lists: savedListLines(f, play, "A"), records: optOutRecordLines(f, play, "A"), ...(play.deliverable === "workflow" ? { gets: sendLines(f, play, "A"), keeps: namedLines(f, play, "A") } : {}), counts: cuts.cuts, ...(countedAt ? { countedAt: utc(countedAt) } : {}),
     cost: estimate ? { ...estimate, ...base } : { perRun: null, ...base },
     goLive: goLiveOf(f, play), words: [...partOf(dir, "spec.md", "Goal", "The goal, as spec.md writes it"), ...partOf(dir, "plan.md", "Cost estimate", "The planner's notes on cost (plan.md)")],
     privateFields: fields.filter((x) => PRIVATE.test(x)),

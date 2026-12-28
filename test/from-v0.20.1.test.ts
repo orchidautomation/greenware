@@ -24,6 +24,7 @@ import { createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, sav
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { publishStop, recordPersonTodoDone } from "../src/core/setup.ts";
+import { MAP_SAYS } from "../src/core/shown.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { StageContext } from "../src/runner/types.ts";
 import { loadBoard } from "../src/tui/model.ts";
@@ -135,16 +136,30 @@ describe("approved at Gate A, on a plan that doesn't say how its writes are swit
   });
 });
 
-/** Approved at Gate B as v0.20.1 did it: nothing was asked about the open to-do, and nothing says it was. */
-async function approvedWith(todo: { key: string }) {
+/**
+ * Approved at Gate B as v0.20.1 did it: nothing was asked about the open to-do, and nothing says it was, or what the
+ * client's audience map said. `sends`: this gw sends the first publish in v0.20.1's place, which didn't ask about the map;
+ * call what comes back once that is done.
+ */
+async function approvedWith(todo: { key: string }, { sends = false } = {}) {
   await atGateA({ external: [todo] });
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: REASON });
   await go();
   expect(now()).toMatchObject({ stage: "gate_b", status: "gate" });
   decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: REASON, ackNoStandards: true, ackTodos: [todo.key] });
-  const { acknowledgedTodos, acceptedByYes: _a, shown: _s, review: _r, reviewHash: _h, mac: _m, ...given } = loadApproval(t.f, ref, "B")!;
+  const { acknowledgedTodos, acceptedByYes: _a, shown, review: _r, reviewHash: _h, mac: _m, ...given } = loadApproval(t.f, ref, "B")!;
   expect(acknowledgedTodos).toEqual([todo.key]);
-  writeSignedRecord(t.f, path("approvals/B.json"), "approval", given);
+  const older = () => writeSignedRecord(t.f, path("approvals/B.json"), "approval", given);
+  if (sends) writeSignedRecord(t.f, path("approvals/B.json"), "approval", { ...given, shown: { [MAP_SAYS]: shown![MAP_SAYS]! } });
+  else older();
+  return older;
+}
+/** That approval doesn't say what the client's audience map said, so Publish asks for one new yes, and says why. */
+async function yesOnceMore() {
+  expect(await go()).toMatchObject({ stage: "gate_b", status: "gate" });
+  expect(now().statusMessage).toStartWith("Publish came back and published nothing, because your approval doesn't cover this: what the client's audience map says of whom this play leaves out. An earlier Greenware recorded your approval without it");
+  expect(published()).toBe(0);
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: REASON, ackNoStandards: true });
 }
 const stop = async () => {
   const play = await go();
@@ -174,6 +189,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     expect(nextStep(t.f, now())).toMatchObject({ command: "gw retry acme/old", needsHuman: false, reason: "what Publish waited for is recorded: this publishes what Gate B approved" });
     expect(recheck()).toEqual([]);
     resetForRetry(t.f, ref);
+    await yesOnceMore();
     await go();
     expect([now().status, published(), builds()]).toEqual(["done", 1, 1]);
   });
@@ -210,7 +226,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     ["got no answer, and Clay shows a version live", { command: "workflows publish", kind: "timeout", commit: false }, /Clay shows wf_\w+ live at snapshot .* Unpublish it there/],
   ] as const) {
     test(`an earlier publish ${what}: recording what the person owed isn't enough to publish again without them`, async () => {
-      await approvedWith(channel);
+      const older = await approvedWith(channel, { sends: true });
       const record = (value: { value: string } | { noValue: true }) => recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", ...value });
       record({ noValue: true });
       if (what === "waits for approval in Clay") process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
@@ -225,6 +241,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
       };
       injectFault(t.f.root, sent);
       await go();
+      older();
       const { wait } = now();
       if (wait?.until) setSystemTime(new Date(Date.parse(wait.until)));
       else resetForRetry(t.f, ref);
@@ -320,6 +337,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     await approvedWith(channel);
     const [approved, open] = [now(), readFileSync(path("setup.json"), "utf8")];
     recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", noValue: true });
+    await yesOnceMore();
     await go();
     expect(now().status).toBe("done");
     // As v0.20.1 left it when its read of the live version failed: live, not recorded, and the to-do never asked about.

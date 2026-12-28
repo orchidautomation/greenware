@@ -137,6 +137,9 @@ function heldUntil(play: PlayState, now = Date.now()): string | null {
 const acceptsNote = (list: GateAList | null): string =>
   [
     list?.risks.length ? (list.risksSaid === "unsaid" ? `; tell the user first: ${list.risks.join("; ")}` : `; tell the user first what the plan itself says: ${list.risks.join("; ")}`) : "",
+    list?.agreed?.state === "unchecked" ? "; tell the user first: This plan doesn't say whether it leaves out anything they asked for or agreed to, so gw didn't check that" : "",
+    list?.agreedSays?.marked.length ? `; not everything the user asked for or agreed to has a place in the plan, so tell them each before they decide: ${list.agreedSays.marked.join("; ")}` : "",
+    list?.agreedSays?.facts.length ? `; tell the user once, as a plain fact: ${list.agreedSays.facts.join("; ")}` : "",
     list?.kept.length ? `; kept from the user's earlier approval, and given again by the next one, so tell them: ${list.kept.map((x) => x.text).join("; ")}` : "",
     list?.settled ? `; the plan keeps answers from Clarify and doesn't ask again, so read the user each: ${list.settled.lines.join("; ")}` : "",
     list?.accepts.length ? `; approving also accepts, so tell the user first: ${list.accepts.map((x) => x.what).join("; ")}` : "",
@@ -437,7 +440,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           action: "supply_list",
           command: `gw client suppression ${play.client} ${name} --csv <file>`,
           needsHuman: true,
-          reason: `the plan needs suppression lists${names.length ? ` (${names.join(", ")})` : ""}; ask the user for each CSV, then have them run the command in their own terminal and confirm what every play will exclude (the prompt, not --yes; an agent never confirms); saving the last one moves the play to Gate A`,
+          reason: `the plan needs suppression lists${names.length ? ` (${names.join(", ")})` : ""}; ask the user for each CSV, then have them run the command in their own terminal and confirm it (the prompt, not --yes; an agent never confirms); saving the last one moves the play to Gate A`,
         };
       }
       const asked = play.stage === "clarify" ? loadQuestions(f, play) : null;
@@ -527,8 +530,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         // The same for new fields that duplicate the client's, and for a saved audience approving would change.
         const maps = list.asks.filter((a) => a.kind === "field_map");
         const changed = list.asks.filter((a) => a.kind === "audience");
-        const otherFlags = `${maps.length ? ' --waive-field-map "<the token, only if the user approved it>"' : ""}${changed.map((_, i) => ` --update-audience "<audience ${i + 1}, only if the user approved it>"`).join("")}`;
-        const otherNote = [...maps, ...changed].map((a) => `; ${a.text}: put ${a.flag!.value} in ${a.flag!.name} only if the user approves it`).join("");
+        const without = list.asks.filter((a) => a.kind === "list");
+        const otherFlags = `${maps.length ? ' --waive-field-map "<the token, only if the user approved it>"' : ""}${changed.map((_, i) => ` --update-audience "<audience ${i + 1}, only if the user approved it>"`).join("")}${without.map((_, i) => ` --without-list "<list ${i + 1}, only if the user says that it doesn't apply>"`).join("")}`;
+        const listNote = without.map((a) => `; ${a.text}: put ${a.flag!.value} in ${a.flag!.name} only if the user says that it doesn't apply, else reject so that the plan applies it`).join("");
+        const otherNote = [...maps, ...changed].map((a) => `; ${a.text}: put ${a.flag!.value} in ${a.flag!.name} only if the user approves it`).join("") + listNote;
         const flags = `${tableFlags}${todoFlags}${otherFlags}`;
         const notes = `${accepts}${tableNote}${todoNote}${otherNote}`;
         const review = gateReviewFiles(f, play, "A");

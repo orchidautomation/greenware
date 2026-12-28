@@ -428,6 +428,18 @@ test("Build records which version of each opt-out list a function holds, and ref
   expect(changed.play.attempts.at(-1)!.errors[0]).toContain("holds other code than clients/acme/suppression/customers.py as it is saved now");
 });
 
+test("a list saved after a function's Gate B approval, that the function doesn't hold, makes nothing and goes back to Gate B", async () => {
+  const { runner } = await functionAtGateB(null);
+  approveB(fn);
+  save("b@optedout.example");
+  const back = await advance(f, fn, { runner });
+  expect(back).toMatchObject({ stage: "gate_b", status: "gate", statusMessage: expect.stringContaining("this function doesn't apply every saved opt-out list, and since you approved, customers was saved again") });
+  expect(made()).toEqual([]);
+  // Shown now, so a yes covers it.
+  approveB(fn);
+  expect((await advance(f, fn, { runner })).status).toBe("done");
+});
+
 test("Gate B and Publish refuse a function whose list changed after Build, and Build puts the new one in", async () => {
   const { runner } = await functionAtGateB(holding);
   save("b@optedout.example");
@@ -1002,7 +1014,7 @@ test("Spec itself fails on such a line, and both gates always say which lists a 
 
   const line = (gate: "A" | "B") => gateReviewLines(f, loadPlay(f, fn), gate).filter((x) => x.text.startsWith("Opt-out lists this function applies"));
   await functionAtGateB(null, { scope: "It never returns anybody on `suppression/customers`." });
-  const none = { text: "Opt-out lists this function applies: none (saved: customers)", tone: "warn" as const };
+  const none = { text: "Opt-out lists this function applies: none (saved, and not applied here: customers)", tone: "warn" as const };
   expect([line("A"), line("B")]).toEqual([[none], [none]]);
   // At Gate A, gw approve refuses such a line with the command gw show gives.
   createPlay(f, "acme", "Normalize incoming domains as a reusable function", { id: "again" });
@@ -1218,12 +1230,12 @@ test("Build refuses a list step that is given nobody to look up, in every play t
     expect(play.attempts.at(-1)!.errors[0]).toContain('nothing is pinned to the input `email` of the step "[GREENWARE] suppress: customers", so it clears nobody.');
     expect(play.attempts.at(-1)!.errors[0]).toContain(pins);
   }
-  // By what its code looks people up by; with hidden code, one of the two.
+  // By what its code looks people up by: a list of companies by either, and with hidden code one of the two.
   const domains = () => suppressionCode({ ...list, kind: "domain", values: ["old.example"] });
   const step = (more: object) => ({ nodes: [{ id: "nd_1", nodeType: "code", name: "[GREENWARE] suppress: customers", ...more }] });
   const from = (name: string) => ({ inputSchema: { [name]: { sourceNodeId: "nd_0", sourcePath: "$.x" } }, incomingEdges: [{ sourceNode: "nd_0" }] });
   const refused = (more: object) => idleLists(step(more)).join().match(/input `[^ ]+(?: or `\w+`)?/)?.[0];
-  expect([refused({ code: domains(), ...from("email") }), refused({ code: domains(), ...from("domain") }), refused({}), refused(from("domain")), refused(from("email"))]).toEqual(["input `domain`", undefined, "input `email` or `domain`", undefined, undefined]);
+  expect([refused({ code: domains(), ...from("email") }), refused({ code: domains(), ...from("domain") }), refused({ code: domains(), ...from("website") }), refused({}), refused(from("domain")), refused(from("email"))]).toEqual([undefined, undefined, "input `domain` or `email`", "input `email` or `domain`", undefined, undefined]);
 });
 
 test("a list step pinned to a step that doesn't run before it is refused, and one pinned to a step nobody can see never says applies", async () => {
@@ -1580,7 +1592,6 @@ test("Plan and Build each refuse a go-live edit to an opt-out list step or its r
   expect(validateStage("plan", playDir(f, mine), f.config, "acme/mine").join("\n")).toContain('golive.md line 2 changes "[GREENWARE] suppress: customers", the step that holds an opt-out list');
   rmSync(file(mine, "golive.md"));
   // Build knows the rule by what it reads: Gate A approved the edit with the rest of the plan.
-  save("a@old.example");
   const inner = addsStep();
   const runner: Runner = { name: "scripted", async runStage(ctx) {
     const r = await inner.runStage(ctx);
@@ -1589,7 +1600,9 @@ test("Plan and Build each refuse a go-live edit to an opt-out list step or its r
   } };
   decideGate(f, mine, { gate: "B", decision: "rejected", to: "plan", comment: "also leave out everyone on our customers opt-out list" });
   expect((await advance(f, mine, { runner })).stage).toBe("gate_a");
-  approveShown(f, mine, { waiveGold: "The twin has no holdout data" });
+  // Saved after Plan, so the plan has no step for it. Build adds one all the same.
+  save("a@old.example");
+  approveShown(f, mine, { waiveGold: "The twin has no holdout data", withoutLists: ["customers"] });
   expect((await advance(f, mine, { runner })).attempts.at(-1)!.errors.join()).toMatch(/golive\.md line \d+ changes "Cleared by the opt-out list\?", a step that acts on an opt-out list/);
 });
 

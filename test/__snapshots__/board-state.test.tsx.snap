@@ -8,7 +8,7 @@ exports[`the board renders within 100×30: the Now panel's state shows, nothing 
 │ ✗ stopped · to do                      ││⛨ Gate A: review the plan and its cost, then approve or█│
 │                                        ││reject.                                                █│
 │▸ acme/la-01                            ││                                                       █│
-│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Simulated Clay: nothing reaches a real workspace (     █│
+│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Simulated Clay: nothing reaches a real workspace (     ▀│
 │  0m · at Gate A · review and decide    ││workspace ws_demo, not confirmed by a person)           │
 │                                        ││DOES                                                    │
 │                                        ││  You asked for: "lookalikes off last 45 days of        │
@@ -90,6 +90,9 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││COULD GO WRONG                                          │
 │                                        ││  The plan names no risk that Build stops, or that      │
 │                                        ││  nothing is sent or found.                             │
+│                                        ││  The plan names a place for each of the 7 things you   │
+│                                        ││  asked for or agreed to; gw didn't check that the plan │
+│                                        ││  does what you asked.                                  │
 │                                        ││YOUR ANSWER                                             │
 │                                        ││  No question to answer. Approving says yes to all of   │
 │                                        ││  the above and to what stands here.                    │
@@ -125,9 +128,6 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││  your idea, before the plan; the goal, as spec.md      │
 │                                        ││  writes it; the planner's notes on cost (plan.md). To  │
 │                                        ││  read them: gw show acme/la-01 --details               │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │

@@ -263,6 +263,8 @@ export const PlayState = z.object({
     triggerSettings: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
     workflowSettings: z.record(z.string(), z.unknown()).optional(),
   }).optional(),
+  /** Saved opt-out lists a person decided at Gate A don't apply to this play (`--without-list`), by name. No stage's agent sets it. */
+  withoutLists: z.record(z.string(), z.object({ by: z.string(), at: z.string(), /** The list they decided about, by its fingerprint: another one under the name is asked about again. */ list: z.string().optional() })).optional(),
   /** Findings a person accepted with `gw accept` (shown at Gate B for the snapshot they were made on). */
   accepted: rulings({}).optional(),
   /** Needs-a-human findings a person sent back to Build to fix with `gw accept --fix`: "sent to Build" until a later passing run confirms them. */
@@ -420,6 +422,17 @@ export const QuestionsFile = z.object({
 });
 export type QuestionsFile = z.infer<typeof QuestionsFile>;
 
+/** What gw saved of everything the play's person agreed to (kept.ts, `.greenware/agreed.json`). */
+export const KeptAgreed = z.object({
+  /** breakdown.json, as Decompose left it. */
+  reading: z.string().optional(),
+  /** Every settled question, whole. */
+  questions: z.array(Question),
+  /** The `agreed` list of requirements.json and contract.json, as the stage that wrote it left it. */
+  stated: z.object({ research: z.unknown().optional(), spec: z.unknown().optional() }),
+  mac: z.string(),
+});
+
 export const Assertion = z.object({
   pathNode: z.string().trim().min(1).optional(),
   id: z.string().regex(/^A\d+$/),
@@ -443,6 +456,8 @@ export const Contract = z.object({
   schema: z.literal("greenware.contract/v1"),
   play: z.string(),
   assertions: z.array(Assertion).min(3),
+  /** Where Spec has each thing the person agreed to, or why not. Read by agreed.ts, which says what is wrong with it. */
+  agreed: z.unknown().optional(),
   /** What a function's or routine's spec leaves to the person at Gate A. Read by gate-decisions.ts, which says what is wrong with one. */
   decisions: z.unknown().optional(),
 });
@@ -846,6 +861,8 @@ export const Prereqs = z.object({
   /** New fields that duplicate a mapped client field, each with the reason a person approves at Gate A (ORCHID-286). */
   fieldMapRequest: z.array(z.object({ field: GreenwareName, concept: FieldConcept, reason: z.string().trim().min(1) })).optional(),
   existingTables: TableUses.default([]),
+  /** Where the plan has each thing the person agreed to, or why not. Read by agreed.ts, which says what is wrong with it. */
+  agreed: z.unknown().optional(),
   /**
    * Every trigger Build creates, as a fact Plan states instead of prose the engine sniffs (ORCHID-431): its plan-level
    * `name`, the role `need` it serves (ORCHID-422's table), Clay's `type`, and the `recordOrigin` of its test rows.
@@ -1115,6 +1132,8 @@ export const Covered = z.object({
   risks: z.array(z.string()),
   /** What leaves every row with nobody until the person does it. */
   waits: z.array(z.string()).default([]),
+  /** What the person asked for or agreed to that the plan leaves out or doesn't account for (agreed.ts). Absent when there is none. */
+  leftOut: z.array(z.string()).optional(),
   settled: z.array(z.string()),
   accepts: z.array(AcceptedByYes),
   kept: z.array(z.object({ kind: z.enum(["gold", "todo", "table"]), key: z.string(), text: z.string() })),
@@ -1162,6 +1181,10 @@ export const Approval = z.object({
   /** Gate B: the person explicitly acknowledged publishing a workflow with zero applied client standards (--ack-no-standards, ORCHID-439). */
   acknowledgedNoStandards: z.boolean().optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),
+  /** Gate A: the saved opt-out lists the person said, with this decision, don't apply to the play (--without-list). */
+  withoutLists: z.array(z.string()).optional(),
+  /** The client's saved opt-out lists as they were when this was decided, by fingerprint. What was said about them covers no other. */
+  savedLists: z.record(z.string(), z.string()).optional(),
   /** The most items one input fans out to, in approvals signed before ORCHID-740. Never written or used now; kept so those approvals still load and verify. */
   maxFanout: z.int().positive().optional(),
   /** sha256 of the reviewed artifacts; approval is void if they change afterwards. */
