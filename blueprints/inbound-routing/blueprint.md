@@ -66,17 +66,17 @@ flowchart LR
 - Phone lookups only for T1.
 - Classify, not Claygent, for persona.
 - An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before any sequence or draft. Someone who asked for a demo still goes to the owner. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
-- Records with the same website are one company: look up every company record with it, with `domain` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before routing. If any of them is a customer or has an open deal, the lead goes to that record's owner; if any is on the do-not-contact list, nobody is enrolled. Leave it out as well if a lookup fails or can't tell (`09-same-company.md`).
+- Records with the same website are one company: look up every company record with it, with `domain` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before routing. If any of them is a customer or has an open deal, the lead goes to that record's owner; if any is on the do-not-contact list, nobody is enrolled. No record means a new company, which goes on to the fit and tier steps. A personal email domain or a shared site never decides an owner. If a lookup fails or can't tell, a person gets the lead with the reason, and nobody is enrolled (`09-same-company.md`, "Where the company comes to you").
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** suppression and the customer/open-opp check run before any paid enrichment beyond key resolution.
-- **A2 (deterministic):** every lead ends on exactly one route (owner, T1, T2 or DQ); no lead is dropped.
+- **A2 (deterministic):** every lead ends on exactly one route (owner, T1, T2, DQ, or a person when a lookup fails or can't tell); no lead is dropped, also when no record has its website.
 - **A3 (holdout):** routing matches the ops rule table on 50 historical leads: 100% for existing-owner cases and at least 95% overall.
 - **A4 (holdout):** T1 precision at least 60% (T1s that became SQLs in history), including 10 personal-email cases.
 - **A5 (deterministic):** no enroll or CRM create without the QA gate upstream on every path.
 - **A6 (judgment):** p95 trigger-to-routed time under 5 minutes over 50 test fills.
 - **A7 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
-- **A8 (deterministic):** a company whose own record is clear, but whose other record with the same website is a customer, has an open deal or is on the do-not-contact list, goes to that record's owner, or nobody when it is on the do-not-contact list, and is never enrolled.
+- **A8 (deterministic):** a company whose own record is clear, but whose other record with the same website is a customer, has an open deal or is on the do-not-contact list, goes to that record's owner, or nobody when it is on the do-not-contact list, and is never enrolled. A lead from a personal email domain goes to no owner because of a record with that domain.
 
 ## Reusable functions
 `resolve_company`, `crm_account_match`, `suppression_check`, `icp_fit_score`, `persona_classify`, `person_resolve`, `route_owner`, `qa_send_gate`, `draft_message`.
