@@ -192,9 +192,10 @@ export function runCredits(read: ReadJson, from: number): RunCredits {
  * is one workflow run for one input record, so two comparisons: what the runs since publish cost against the most a
  * record was said to cost, times the runs observed, and that total against the most a month was, prorated over the
  * window (at least a week, so one early batch isn't read as a month's overspend). Where Gate B couldn't tell what a month
- * costs, the number of runs is held against the plan's, and with neither a note says that a month can't be compared. The worse of the two is reported. The estimate of a fan-out graph
- * is a per-item floor, so there is nothing to compare a run with until one was measured. Every run in the window counts;
- * the detail says how many had their own credits read.
+ * costs, the number of runs is held against the plan's; with neither, once it has run, a note says that a month can't be
+ * compared. The worse of the two is reported. The estimate of a fan-out graph is a per-item floor, so there is nothing to
+ * compare a run with until one was measured. Every run in the window counts; the detail says how many had their own
+ * credits read.
  */
 function spendItem(f: Factory, read: ReadJson, live: LivePlay, runs: Run[], credits: RunCredits, now: Date): { item?: Pick<InboxItem, "title" | "facts" | "detail">; notes: string[] } {
   const est = creditEstimate(f, live.play);
@@ -206,11 +207,13 @@ function spendItem(f: Factory, read: ReadJson, live: LivePlay, runs: Run[], cred
   const planned = told ? null : planEstimate(f, live.play)?.perMonth ?? null;
   const [perMonth, monthSaid] = told ? [told.month?.high ?? null, told.month && `${kept ? "what Gate B said" : "what its tests and the last count of its audience come to"}: ${creditWords(told.month, " a month", (x) => n(Math.round(x)))}`] : [planned, `the ~${planned}/month estimate`];
   const volume = perMonth ? null : planVolume(f, live.play);
-  // A function's month is its callers' to say, and none of theirs is read here.
-  const notes = perMonth || volume || live.kind === "function" ? [] : [`what it spends in a month can't be compared: ${told ? `what a month costs wasn't known${kept ? " at Gate B" : ""}` : "there is no figure of what a month costs"}, and the plan doesn't say how many runs a month it counts on`];
   const from = windowStart(live, now);
   const window = runs.filter((r) => r.status !== "cancelled" && (!r.createdAt || Date.parse(r.createdAt) >= from));
-  if (!window.length || (!perRun && !perMonth && !volume)) return { notes };
+  if (!window.length) return { notes: [] };
+  // Said only when it has run and a run's cost is known but a month's isn't: with no cost or no run there is nothing to compare.
+  // A function's month is its callers' to say, and none of theirs is read here.
+  const notes = !told || perMonth || volume || live.kind === "function" ? [] : [`what it spends in a month can't be compared: what a month costs wasn't known${kept ? " at Gate B" : ""}, and the plan doesn't say how many runs a month it counts on`];
+  if (!perRun && !perMonth && !volume) return { notes };
   const known = credits();
   let priced = window.flatMap((r) => known?.get(r.runId) ?? []);
   if (!priced.length) {

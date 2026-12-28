@@ -140,13 +140,15 @@ test("spend: each run on estimate, but far more runs than the month was planned 
 test("spend: with no month's cost and no number of runs in the plan, gw check says that a month can't be compared", () => {
   const est = creditEstimate(t.f, ref)!;
   const notes = () => checkClient(t.f, "acme").plays[0]!.notes ?? [];
-  addRuns(t.f, wf, [{ status: "completed", credits: est.total! }]);
   // Gate B couldn't say what a month costs, and the plan's runs are there to hold against.
   expect(notes()).toEqual([]);
   const plan = join(playDir(t.f, ref), "plan.md");
   const text = readFileSync(plan, "utf8");
   writeFileSync(plan, text.replace(/^## Cost estimate[\s\S]*?(?=^## )/m, "## Cost estimate\n\nNot known yet.\n\n"));
   expect(planVolume(t.f, ref)).toBeNull();
+  // It hasn't run since it was published, so it has spent nothing to compare.
+  expect(notes()).toEqual([]);
+  addRuns(t.f, wf, [{ status: "completed", credits: est.total! }]);
   const said = "what it spends in a month can't be compared: what a month costs wasn't known at Gate B, and the plan doesn't say how many runs a month it counts on";
   expect(notes()).toEqual([said]);
   // It is no fault of the play, and one run is still held against what a run cost.
