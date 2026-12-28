@@ -1,14 +1,24 @@
 import { auditAgain } from "./audited.ts";
 import { type HumanFinding, humanFindings } from "./checks.ts";
 import type { Factory } from "./factory.ts";
+import { loadApproval } from "./gates.ts";
 import { appendEvent, savePlay } from "./play.ts";
 import type { PlayState, Ruling, SnapshotRecord } from "./schemas.ts";
 import { HIDDEN } from "./secrets.ts";
 import { readSnapshot, snapshotOf } from "./snapshot.ts";
 import { reportHash } from "./verify-evidence.ts";
 
-/** One ruling per finding: a new one replaces an earlier one on the same finding, so a re-raised finding is never listed twice. */
-const sameFinding = (a: Ruling, b: Ruling) => a.stage === b.stage && a.finding === b.finding && (a.finding !== null || a.snapshotId === b.snapshotId);
+/**
+ * One ruling per finding: a new one replaces an earlier one on the same finding, so a re-raised finding is never listed
+ * twice. Verify's id is its assertion. Audit numbers its findings afresh each run, so there the words say which one it
+ * is; the number does only for a ruling recorded before gw kept the words.
+ */
+function sameFinding(a: Ruling, b: Ruling): boolean {
+  if (a.stage !== b.stage) return false;
+  if (a.finding === null || b.finding === null) return a.finding === b.finding && a.snapshotId === b.snapshotId;
+  if (a.stage === "audit" && a.findingText !== undefined && b.findingText !== undefined) return a.findingText === b.findingText;
+  return a.finding === b.finding;
+}
 
 /** The accepted and fixed lists with new rulings added, each replacing its earlier one. */
 export function withRulings(play: PlayState, added: { accepted: Ruling[]; sent: Ruling[] }): Pick<PlayState, "accepted" | "fixed"> {
@@ -21,10 +31,12 @@ export function withRulings(play: PlayState, added: { accepted: Ruling[]; sent: 
 
 /**
  * A later Verify or Audit pass cleared these findings: what was "sent to Build" is now fixed, on the snapshot
- * that passed. `cleared` says, for a finding id, whether the passing run no longer raises it.
+ * that passed. `cleared` says, for a finding id, whether the passing run no longer raises it. One Build changed nothing
+ * for is confirmed again on each later draft of the same plan: nothing was fixed, so Gate B has to go on saying it.
  */
 export function confirmFixes(f: Factory, play: PlayState, stage: Ruling["stage"], cleared: (finding: string | null) => boolean): PlayState {
-  const sent = (play.fixed ?? []).filter((x) => x.stage === stage && x.state !== "fixed" && cleared(x.finding));
+  const plan = loadApproval(f, play, "A")?.artifactHash;
+  const sent = (play.fixed ?? []).filter((x) => x.stage === stage && (x.state !== "fixed" || (x.kept && x.plan === plan)) && cleared(x.finding));
   if (!sent.length) return play;
   const at = snapshotOf(f, play)?.snapshotId ?? null;
   return savePlay(f, { ...play, fixed: play.fixed!.map((x) => (sent.includes(x) ? { ...x, state: "fixed" as const, fixedAt: at } : x)) });

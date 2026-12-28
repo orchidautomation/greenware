@@ -1269,6 +1269,9 @@ function againstPlan(x: GateBFacts, differences: readonly string[]): { first: Bl
   return { first, rest, above, match };
 }
 
+/** Whose word it is that the draft stays as it is after a person's ruling. */
+const whoKept = (k: { by: "build" | "person"; reason?: string }) => (k.by === "person" ? "You kept the draft as it is" : `Build's reason: "${k.reason ?? ""}" (Build says so; nothing has checked it)`);
+
 function risksAtB(x: GateBFacts, questioned: ReadonlyMap<string, string>): BlockLine[] {
   const { report: r } = x;
   const weight = (a: GateBAssertion) => ["failed", "unverified", "step_tested", "passed"].indexOf(a.status);
@@ -1299,9 +1302,12 @@ function risksAtB(x: GateBFacts, questioned: ReadonlyMap<string, string>): Block
     ...r.underRuling.flatMap((a) => [line(`${a.finding} didn't stop the play: ${a.text}`, "warn"), line(`under your earlier ruling ${a.ruling}`, "warn", 1)]),
     ...(r.ruledUnchanged ?? []).flatMap((a) => [
       line(`you ruled on this, the draft wasn't changed for it, and a later Audit didn't raise it again: ${a.text}`, "warn"),
-      line(a.by === "person" ? "You kept the draft as it is" : `Build's reason: "${a.reason ?? ""}" (Build says so; nothing has checked it)`, "warn", 1),
+      line(whoKept(a), "warn", 1),
     ]),
-    ...r.sentToBuild.map((a) => line(`sent to Build on a person's ruling, not confirmed fixed by a later passing run: ${a.text}`, "warn")),
+    ...r.sentToBuild.flatMap((a) => [
+      line(`sent to Build on a person's ruling, not confirmed fixed by a later passing run: ${a.text}`, "warn"),
+      ...(a.kept ? [line(`The draft wasn't changed for it. ${whoKept(a.kept)}`, "warn", 1)] : []),
+    ]),
     ...taken(x.owed), ...lostRest(x), ...taken(x.repsChanged), ...(x.trusts ? [line(x.trusts, "warn")] : []), ...taken(x.later),
   ];
 }

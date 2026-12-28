@@ -1204,12 +1204,9 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
     ...fresh.map((x): Unruled => ({ finding: x.id, stage: play.stage as Unruled["stage"], findingText: x.text, ...filed(x), snapshotId })),
   ];
   const rulings = withRulings(play, { accepted: acceptedNow, sent: fixed.map((x) => ({ ...rule(x), state: "sent" as const, fixedAt: null })) });
-  // Audit numbers its findings afresh each run, so a new F1 is another finding: accepting it leaves the old F1's ruling standing.
-  const standing = (play.accepted ?? []).filter((r) => r.stage === "audit" && r.findingText && !rulings.accepted?.includes(r) && ![...accepted, ...fixed].some((x) => x.text === r.findingText));
   const cleared = savePlay(f, {
     ...play,
     ...rulings,
-    ...(standing.length ? { accepted: [...standing, ...(rulings.accepted ?? [])] } : {}),
     unruled: unruled.length ? unruled : undefined,
     // Its Audit ran under an older gw, which kept no record: the person's ruling is on the files as they are.
     ...(play.stage === "audit" && !play.auditedHashes ? { auditedHashes: auditedHashes(f, play) } : {}),

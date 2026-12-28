@@ -243,6 +243,80 @@ describe("a ruling on what Audit found that needs no change to the draft (ORCHID
     expect(shown(ref)).toContain("You kept the draft as it is");
   }, 120_000);
 
+  const SENDER = { area: "style", severity: "needs_human", finding: "the sender name is not agreed", fix: "pick the sender name" };
+
+  /** `first` stops Audit's first run and is sent to Build, which changes nothing for it; Audit's second run raises `second`. */
+  async function ruledTwice(first: object[], second: object[]) {
+    t = tempFactory();
+    const ref = await toGateA();
+    let audits = 0;
+    let builds = 0;
+    const runner: Runner = {
+      name: "scripted+",
+      runStage: async (ctx: StageContext) => {
+        if (ctx.stage === "build" && builds++ > 0) {
+          rewriteOutputs(ctx.dir, ["build.json", "build.md"]);
+          const file = join(ctx.dir, "build.json");
+          const { retestOnly: _, ...build } = JSON.parse(readFileSync(file, "utf8"));
+          if (builds === 2) writeFileSync(file, JSON.stringify({ ...build, retestOnly: REASON }));
+          else {
+            const r = await scripted.runStage(ctx);
+            const wf = JSON.parse(readFileSync(file, "utf8")).workflowId;
+            editTwin(t.f, (s) => { Object.assign(s.workflows[wf]!.nodes.find((n) => n.nodeType === "code" && !n.name.includes("suppress"))!, { description: `Changed for the second ruling` }); });
+            return r;
+          }
+          return { ok: true };
+        }
+        const r = await scripted.runStage(ctx);
+        if (ctx.stage === "audit") {
+          const findings = [first, second][audits++] ?? [];
+          writeFileSync(join(ctx.dir, "audit.json"), JSON.stringify(findings.length ? { verdict: "changes_requested", findings } : { verdict: "pass", findings: [] }));
+        }
+        return r;
+      },
+    };
+    const go = () => advance(t.f, ref, { runner, maxSteps: 30 });
+    expect(await go()).toMatchObject({ stage: "audit", status: "manual" });
+    acceptFindings(t.f, ref, { comment: "Take the write tool away: it must never write to the CRM", fix: ["F1"], by: "sam" });
+    expect(await go()).toMatchObject({ stage: "audit", status: "manual" });
+    return { ref, go };
+  }
+  const FIRST = "Take the write tool away: it must never write to the CRM";
+
+  test("a ruling Build changed nothing for stays at Gate B when the next Audit gives its number to another finding", async () => {
+    const { ref } = await ruledTwice([AGENT], [SENDER]);
+    const play = acceptFindings(t.f, ref, { comment: "The sender is Dana", by: "sam" });
+    expect(play.fixed).toMatchObject([{ finding: "F1", said: FIRST, kept: { by: "build", reason: REASON } }]);
+    expect(play.accepted).toMatchObject([{ finding: "F1", said: "The sender is Dana" }]);
+    const text = shown(ref);
+    expect(text).toContain(FIRST);
+    expect(text).toContain("The draft wasn't changed for it");
+    expect(text).toContain(REASON);
+    expect(text).toContain("The sender is Dana");
+  }, 120_000);
+
+  test("the same finding raised and ruled on again is listed once, with the newer ruling", async () => {
+    const { ref } = await ruledTwice([AGENT], [SENDER, AGENT]);
+    const play = acceptFindings(t.f, ref, { comment: "The sender is Dana, and I checked that the agent only reads", by: "sam" });
+    expect(play.fixed).toBeUndefined();
+    expect(play.accepted?.map((x) => x.finding)).toEqual(["F1", "F2"]);
+    expect(shown(ref)).not.toContain(FIRST);
+  }, 120_000);
+
+  test("a ruling Build changed nothing for stays at Gate B when a later ruling changes the draft", async () => {
+    // Audit's second run raises nothing new: only the finding the first --fix left unruled is still open.
+    const { ref, go } = await ruledTwice([AGENT, SENDER], []);
+    const before = snapshotOf(t.f, ref)!.snapshotId;
+    acceptFindings(t.f, ref, { comment: "Put Dana in as the sender", fix: "all", by: "sam" });
+    const play = await go();
+    expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
+    expect(snapshotOf(t.f, ref)!.snapshotId).not.toBe(before);
+    const text = shown(ref);
+    expect(text).toContain(FIRST);
+    expect(text).toContain(REASON);
+    expect(text).toContain("Put Dana in as the sender");
+  }, 120_000);
+
   test("a list with something Build has to fix still needs a change, whatever Build or a person says", async () => {
     const { ref, go } = await ruled([BLOCKER, AGENT], REASON);
     expect(read(ref, feedback(ref, "audit-").at(-1)!)).toContain("Fix every item in the draft workflow");

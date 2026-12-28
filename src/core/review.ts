@@ -822,7 +822,7 @@ export interface GateBReport {
   accepted: { finding: string | null; text: string }[];
   /** Findings Verify or Audit raised again that a person's earlier ruling covers, so the play didn't stop on them. */
   underRuling: { finding: string; text: string; ruling: string }[];
-  sentToBuild: { finding: string | null; text: string }[];
+  sentToBuild: { finding: string | null; text: string; kept?: { by: "build" | "person"; reason?: string } }[];
   fixed: { finding: string | null; text: string }[];
   /** Ruled on, not raised again by a later passing run, and Build changed nothing in the draft for it. */
   ruledUnchanged?: { finding: string | null; text: string; by: "build" | "person"; reason?: string }[];
@@ -976,7 +976,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),
     underRuling: play ? [...underRuling(f, play)].filter(([, x]) => !x.changed).map(([finding, x]) => ({ finding, text: x.text, ruling: `${x.ruling.id}: ${x.ruling.what} (${x.ruling.by})` })) : [],
-    sentToBuild: rulings.sent.map(({ finding, text }) => ({ finding, text })),
+    sentToBuild: rulings.sent.map(({ finding, text, kept }) => ({ finding, text, ...(kept ? { kept } : {}) })),
     fixed: rulings.fixed.map(({ finding, text }) => ({ finding, text })),
     ...(rulings.kept.length ? { ruledUnchanged: rulings.kept.map(({ finding, text, kept }) => ({ finding, text, ...kept! })) } : {}),
     gateAComments: gateAComments(f, ref, contract.value),

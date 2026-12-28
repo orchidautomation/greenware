@@ -2810,6 +2810,8 @@ Each `--fix` round counts against `maxBuildLoops`; once none is left it is refus
     Build's reason: "The agent is on record as read-only now, which is outside the draft." (Build says so; nothing has checked it)
 ```
 
+A ruling the draft wasn't changed for stays on that list when a later ruling changes the draft, and when the next Audit gives its number to another finding: Audit numbers its findings afresh each run, so gw tells them apart by their words.
+
 A finding is shown as "sent to Build" until a later Verify or Audit passes without raising it, and only then as fixed. Every ruling is tied to the snapshot it was made on, so Gate B lists only the rulings about the draft you are approving and counts the earlier ones it does not carry. `gw accept` is a person's command: it is refused inside a stage session, and stage agents are denied it.
 
 ### Reopen a passed gate
