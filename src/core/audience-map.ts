@@ -111,6 +111,8 @@ export function mapElsewhere(f: Factory, clientId: string): string | null {
   if (readHere(loadClient(f, clientId), workspace)) return null;
   return `the map on file ${workspace ? "was read from another Clay workspace than" : "doesn't say that it was read from"} the one ${clientId} uses now, so Greenware checks no play against it. A plan still leaves out whoever it names itself. The map's answers have to be given again`;
 }
+/** Whether the client has a map at all: one gw can't read, or of another workspace, is still one. */
+export const hasMap = (f: Factory, clientId: string): boolean => existsSync(mapPath(f, clientId));
 /**
  * The client's map, or null when none was collected from its workspace. Where its values aren't on this machine, each entry
  * is a gap and `away` says why. So it is with a file gw can't read: never "no map", and never the end of a play or of `--refresh`.

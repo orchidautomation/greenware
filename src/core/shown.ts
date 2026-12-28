@@ -18,7 +18,7 @@ import { overlapFacts, SHARED, UNKNOWN, UNKNOWN_BUT_LISTED } from "./overlap.ts"
 import { audienceNumbers, mostExpected, numbersAtGateB, records } from "./plan-audiences.ts";
 import { playDir } from "./play.ts";
 import { loadReps } from "./reps.ts";
-import { audienceMapAtGate, gateReviewFiles, gateReviewLines } from "./review.ts";
+import { audienceMapAtGate, gateReviewFiles, gateReviewLines, NO_MAP_PRINT } from "./review.ts";
 import type { PlayState } from "./schemas.ts";
 
 const DECISION = "the client decision ";
@@ -43,8 +43,13 @@ export function numbersAtGate(f: Factory, play: PlayState, gate: "A" | "B", shar
  * Whether the map says something else of whom this play leaves out than the Gate B approval was given on: Publish asks
  * before anything is sent. The words hold nothing of the map, because git takes the play's status; the gate has its lines.
  */
-export const mapMoved = (f: Factory, play: PlayState, shown: Record<string, string> | undefined): string | null =>
-  (shown?.[MAP_SAYS] ?? null) === audienceMapAtGate(f, play, "B").print ? null : "what the client's audience map says now of whom this play leaves out. Gate B lists it.";
+export function mapMoved(f: Factory, play: PlayState, shown: Record<string, string> | undefined): string | null {
+  const [then, now] = [shown?.[MAP_SAYS] ?? null, audienceMapAtGate(f, play, "B").print];
+  if (then === now) return null;
+  if (now === NO_MAP_PRINT && then) return "the client's audience map is gone, so nothing shows whom this play fails to leave out.";
+  if (!then) return "what the client's audience map says of whom this play leaves out. An earlier Greenware recorded your approval without it, so look at Gate B once more.";
+  return "what the client's audience map says now of whom this play leaves out. Gate B lists it.";
+}
 
 /** Each part under the words that name it to the person: a number as it is, a hash of anything else. `printed`: the numbers a review gave, in place of today's. */
 export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B", printed?: Record<string, string>): Record<string, string> {

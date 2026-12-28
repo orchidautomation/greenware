@@ -1827,7 +1827,21 @@ The client's [audience map](/guides/running-plays) can be the reason too:
 Publish came back and published nothing, because your approval doesn't cover this: what the client's audience map says now of whom this play leaves out. Gate B lists it.
 ```
 
-The map was read or answered again after you approved, and it now says something else of this play, such as more people who opted out and aren't left out. The lines that start with `Audience map:` at Gate B say what it is now. Approve if that is right, or use the `gw reject` command a line gives to plan it again. The message itself names nobody, because git takes a play's status.
+The map was read or answered again after you approved, and it now says something else of this play, such as more people who opted out and aren't left out. The lines that start with `Audience map:` at Gate B say what it is now. Approve if that is right, or use the `gw reject` command a line gives to plan it again. The message itself names nobody, because git takes a play's status. The line can read the same as before: another list or field with as many people on it is another answer.
+
+Two more reasons are about the map itself:
+
+```text
+Publish came back and published nothing, because your approval doesn't cover this: the client's audience map is gone, so nothing shows whom this play fails to leave out.
+```
+
+The client had a map when you approved, and `audience-map.json` is no longer there. Gate B says so now, on an `Audience map:` line and beside the prompt. Restore the file from git, or run `gw client audience map <client>` and answer it again, then look at Gate B once more. Approving without a map publishes the play with nobody having checked whom it leaves out.
+
+```text
+Publish came back and published nothing, because your approval doesn't cover this: what the client's audience map says of whom this play leaves out. An earlier Greenware recorded your approval without it, so look at Gate B once more.
+```
+
+You approved before Greenware kept that with your yes. It happens once for such a play, also when the client has no map: read Gate B and approve again.
 
 The message quotes what you typed with that approval (`what you said with it: "…"`), because the approval has ended and you type it again. When a decision of the client was added, changed or taken back since you approved, the message names it too (`Changed since you approved: the client decision …`).
 
