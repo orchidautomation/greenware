@@ -3,7 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gateCreditWarning } from "../src/core/checks.ts";
 import { advance } from "../src/core/engine.ts";
-import { gateHash } from "../src/core/gates.ts";
+import { openReview } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -64,7 +64,7 @@ function setSnapshotEstimate(ref: { client: string; id: string }, estimatedCredi
 
 test("gw show prints the gate hash and --json reports the same one (ORCHID-427)", async () => {
   const ref = await gateA();
-  const hash = gateHash(t.f, ref, "A");
+  const { hash } = openReview(t.f, ref, "A");
   expect(showJson(t.f, loadPlay(t.f, ref)).gate?.hash).toBe(hash);
   expect(flat(gw("show", "acme/gates").out)).toContain(`gate A hash ${hash}`);
 });
