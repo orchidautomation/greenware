@@ -364,9 +364,10 @@ test("nor does it block approving this play after its record was saved again", a
   const frame = await pressA(() => (unreadable(file("p-02", "plan.md")), void savePlay(t.f, { ...loadPlay(t.f, P), statusMessage: "Saved again" })), undefined, 80);
   expect(frame).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor"); // whole, at 80 columns
   expect(frame).toContain("Type approve to confirm");
-  // The review is longer than this screen: its end comes first.
-  setup!.mockInput.pressKey("\u001b[6~");
-  await frameNow();
+  // The review is longer than this screen: its end comes first, however many pages it takes.
+  expect(frame).toContain("read to the end to approve");
+  for (let page = 0; page < 5 && (await frameNow()).includes("read to the end to approve"); page++) setup!.mockInput.pressKey("\u001b[6~");
+  expect(await frameNow()).not.toContain("read to the end to approve");
   await setup!.mockInput.typeText("approve");
   setup!.mockInput.pressEnter();
   await frameNow();

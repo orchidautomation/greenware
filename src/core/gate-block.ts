@@ -9,6 +9,7 @@ import { decidedSinceLines, decidedSincePlan, otherSinceLines, sincePlanLines } 
 import { settledReuse } from "./declarations.ts";
 import { functionsIn } from "./draft-reach.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
+import { keptDraftLines, keptDraftShort } from "./kept-draft.ts";
 import { engineSignalLines } from "./engine-signals.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { type GateAList, gateAList } from "./gate-asks.ts";
@@ -1310,8 +1311,12 @@ function answersAtB(r: GateBReport, holds: boolean, siblings: { id: string }[], 
   return [...(lines.length ? [line(`Gate B needs ${many} from you:`), ...flags] : [line("Gate B needs nothing from you but your approval.")]), ...covers];
 }
 
+/** What the person asked to have changed, and under each what became of the draft. gw doesn't judge whether that answers it, so an agent says both. */
+const requested = (x: GateBFacts): BlockLine[] => taken(keptDraftLines(x.report.keptDraft, x.ref || "<client>/<play>")).map((l) => (l.severity === "info" ? said(l) : l));
+
 function blockB(x: GateBFacts): GateBlock {
   const { report: r } = x;
+  const kept = keptDraftShort(r.keptDraft);
   const outside = letsOut(r).map((s) => s.name);
   const questioned = new Map(r.assertions.flatMap((a) => { const why = doubts(a, outside); return why ? [[a.id, why] as const] : []; }));
   const differences = r.planGraph?.differences ?? [];
@@ -1363,7 +1368,7 @@ function blockB(x: GateBFacts): GateBlock {
     title: plainLine(`Gate B · ${x.ref}`),
     where: x.where ? whereLine(x.where) : line("", "dim"),
     sections: [
-      ...section("first", "READ THIS FIRST", [...unreadLedger(x), ...lostFirst(x), ...(x.replan ? [line(x.replan, "bad")] : []), ...(x.unaudited ? [line(x.unaudited, "bad")] : []), ...(x.ownerMoved ? [line(x.ownerMoved, "bad")] : []), ...(x.leftOwner ?? []).map((l) => line(l, "bad")), ...newer({ moved: x.decided }), ...unshown(x), ...against.first]),
+      ...section("first", "READ THIS FIRST", [...requested(x), ...unreadLedger(x), ...lostFirst(x), ...(x.replan ? [line(x.replan, "bad")] : []), ...(x.unaudited ? [line(x.unaudited, "bad")] : []), ...(x.ownerMoved ? [line(x.ownerMoved, "bad")] : []), ...(x.leftOwner ?? []).map((l) => line(l, "bad")), ...newer({ moved: x.decided }), ...unshown(x), ...against.first]),
       ...section("verdict", "VERDICT", verdict(x)),
       ...section("does", "DOES", doesAtB(x)),
       ...section("acts", "WHEN YOU APPROVE, THIS GOES LIVE", live ? actsAtB(x, against.above, against.match) : []),
@@ -1378,7 +1383,7 @@ function blockB(x: GateBFacts): GateBlock {
     ...(yes ? { yes: plainLine(yes) } : {}),
     ...(x.refusal ? { besideFirst: plainLine(`can't be approved yet: ${x.refusal.short}`) } : {}),
     // The first line of the verdict stands beside the prompt already, and says when nothing was confirmed.
-    ...besides([...(x.ownerMoved ? ["who owns a record is read from another field now"] : []), ...(x.leftOwner?.length ? ["a rep task can go to an owner who left"] : []), ...(x.movedShort ?? []), ...(x.got?.short ? [x.got.short] : []), ...(r.confirmed ? confirmedInShort(r.confirmed).filter((l) => l !== NOTHING) : [])], x.notLeftOutShort),
+    ...besides([...(kept ? [kept] : []), ...(x.ownerMoved ? ["who owns a record is read from another field now"] : []), ...(x.leftOwner?.length ? ["a rep task can go to an owner who left"] : []), ...(x.movedShort ?? []), ...(x.got?.short ? [x.got.short] : []), ...(r.confirmed ? confirmedInShort(r.confirmed).filter((l) => l !== NOTHING) : [])], x.notLeftOutShort),
     ...(r.confirmed && earlierInShort(r.confirmed).length ? { besideWhole: earlierInShort(r.confirmed).map(plainLine) } : {}),
   };
 }

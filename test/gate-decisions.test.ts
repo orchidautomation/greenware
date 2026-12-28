@@ -8,7 +8,7 @@ import { showJson } from "../src/cli/views.ts";
 import { advance } from "../src/core/engine.ts";
 import { DECISION_ACTIONS, decisionErrors, decisionsText, gateDecisions, plannerText, renderDecisions } from "../src/core/gate-decisions.ts";
 import { gateAList, rulingsFor } from "../src/core/gate-asks.ts";
-import { gateHash, isGateApproved, openDecisions, pendingRulings, ruledAtGateA } from "../src/core/gates.ts";
+import { gateHash, isGateApproved, openDecisions, openReview, pendingRulings, ruledAtGateA } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { personsWords } from "../src/core/open-decisions.ts";
@@ -230,7 +230,7 @@ describe("an option whose text could mean a no (ORCHID-775)", () => {
     const list = gateAList(t!.f, loadPlay(t!.f, REF));
     expect(list.asks.map((a) => a.text)).toContain(`2. What happens to a personal email? (recommended: ${what})`);
     expect(rulingsFor(list.asks)).toBe("all as recommended");
-    const reviewed = gateHash(t!.f, REF, "A");
+    const reviewed = openReview(t!.f, REF, "A").hash;
     const decide = (comment: string, expectedArtifactHash?: string) => decideGate(t!.f, REF, { gate: "A", decision: "approved", comment, expectedArtifactHash });
     // Without the review it is for, or in other words, it is shown back. That says nothing of past results, which nobody mentioned.
     for (const said of [refusal(() => decide("all as recommended")), refusal(() => decide("yes to all", reviewed)), refusal(() => decide("1: everyone; 2: hold-them", reviewed))]) {
@@ -248,7 +248,7 @@ describe("an option whose text could mean a no (ORCHID-775)", () => {
     expect(decisionsText(gateDecisions(dir, "workflow"))).toContain("- Or (builds this version, whatever its text says): `legal-gate` Don't build until legal signs");
     const said = refusal(() => say("1: everyone; 2: legal-gate"));
     expect(said).toContain(`Nothing was approved yet: Build would be told exactly this, and would start right away: 2. What happens to a personal email? → legal-gate (Don't build until legal signs) (this builds this version, whatever its text says).`);
-    expect(said).toContain(`--comment "1: everyone; 2: legal-gate" --expect ${gateHash(t!.f, REF, "A")} --as-is`);
+    expect(said).toContain(`--comment "1: everyone; 2: legal-gate" --expect ${openReview(t!.f, REF, "A").hash} --as-is`);
     say("1: everyone; 2: legal-gate", true);
     expect(settled("decision.personal-email")).toContain("legal-gate (Don't build until legal signs)");
   });
@@ -513,14 +513,14 @@ describe("what a new plan is held to", () => {
 
   test("the command printed after answers are shown back is refused once the plan has changed", async () => {
     const dir = await atGateA(scope, mail);
-    const shown = gateHash(t!.f, REF, "A");
+    const shown = openReview(t!.f, REF, "A").hash;
     for (const comment of ["1: only the CFO; 2: drop", "1: ?; 2: drop", "2: drop", "yes"]) expect([comment, refusal(() => say(comment))]).toEqual([comment, expect.stringContaining(`--expect ${shown}`)]);
     const p = join(dir, "prereqs.json");
     writeFileSync(p, readFileSync(p, "utf8").replace("Drop them", "Send them on"));
     const run = (expectedArtifactHash: string) => decideGate(t!.f, REF, { gate: "A", decision: "approved", comment: "1: only the CFO; 2: drop", asIs: true, expectedArtifactHash });
     expect(refusal(() => run(shown))).toContain("Gate A changed since you reviewed it");
     expect(refusal(() => run(shown))).toContain("Changed: prereqs.json");
-    run(gateHash(t!.f, REF, "A"));
+    run(openReview(t!.f, REF, "A").hash);
     expect(loadPlay(t!.f, REF).stage).toBe("build");
   });
 

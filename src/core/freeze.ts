@@ -7,7 +7,8 @@ import { canonical } from "./integrity.ts";
 import { edgesFingerprint, matchesEdges, matchesFingerprint, recordedFingerprint } from "./graph-diff.ts";
 import { goLiveEdits, nodeFacts, stepsBefore } from "./golive.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
-import type { SetupRecord, SnapshotRecord } from "./schemas.ts";
+import { draftParts } from "./draft-parts.ts";
+import type { DraftParts, SetupRecord, SnapshotRecord } from "./schemas.ts";
 import { keepFilter, keptAt, sameAsKept } from "./kept-filter.ts";
 import { printable } from "./printable.ts";
 import { changedSettings, recordTrigger } from "./trigger-record.ts";
@@ -38,6 +39,8 @@ export interface DraftFreeze {
   rawTriggers: Record<string, Settings>;
   workflowSettings: Settings;
   draftNodes: Fingerprints;
+  /** The same draft by its parts, to say what is different by name. */
+  parts: DraftParts;
   /** The graph as Clay answered it: for the committed record of what was built (core/built-graph.ts), and to judge its opt-out lists. */
   graph: Settings;
 }
@@ -51,19 +54,19 @@ const WORKFLOW_SETTINGS = ["budget", "budgetId", "onNodeFailure"];
 /** The pseudo-node that fingerprints the graph's wiring. */
 const EDGES = "(edges)";
 
-function reader(f: Factory, ref: PlayRef, stage: ReadStage) {
+function reader(f: Factory, ref: PlayRef, stage: ReadStage, mustAnswer = stage === "build") {
   const play = loadPlay(f, ref);
   return (args: string[]) => {
     const r = clayx(args, { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay });
     // Build's checks block the stage when Clay is unreachable instead of scoring the agent's draft as wrong.
-    if (stage === "build" && r.exitCode !== 0) throwIfClayUnavailable(r);
+    if (mustAnswer && r.exitCode !== 0) throwIfClayUnavailable(r);
     return r;
   };
 }
 
-/** The draft's trigger settings (`triggers get` for each trigger in the graph) and a fingerprint of every node and edge. A string is the reason a read failed. */
-export function readDraftFreeze(f: Factory, ref: PlayRef, workflowId: string, stage: ReadStage): DraftFreeze | string {
-  const read = reader(f, ref, stage);
+/** The draft's trigger settings (`triggers get` for each trigger in the graph) and a fingerprint of every node and edge. A string is the reason a read failed; with `mustAnswer`, a Clay that can't be reached throws instead. */
+export function readDraftFreeze(f: Factory, ref: PlayRef, workflowId: string, stage: ReadStage, mustAnswer?: boolean): DraftFreeze | string {
+  const read = reader(f, ref, stage, mustAnswer);
   const graph = read(["workflows", "graph", "get", workflowId, "--mode", "full"]);
   const body = graph.json as { summary?: { triggers?: { id?: unknown }[]; edges?: unknown }; nodes?: { id?: unknown; nodeId?: unknown; name?: unknown }[] } | undefined;
   if (graph.exitCode !== 0 || !Array.isArray(body?.summary?.triggers) || !Array.isArray(body.nodes)) {
@@ -92,7 +95,7 @@ export function readDraftFreeze(f: Factory, ref: PlayRef, workflowId: string, st
     rawTriggers[id] = Object.fromEntries(Object.entries(trigger.json as Settings).filter(([key]) => !VOLATILE.has(key)));
     ({ settings: triggerSettings[id], hashes: triggerHashes[id] } = recordTrigger(f.root, id, rawTriggers[id]));
   }
-  return { triggerSettings, triggerHashes, rawTriggers, workflowSettings, draftNodes, graph: body as Settings };
+  return { triggerSettings, triggerHashes, rawTriggers, workflowSettings, draftNodes, parts: draftParts(f.root, body, rawTriggers, workflowSettings), graph: body as Settings };
 }
 
 function short(value: unknown): string {

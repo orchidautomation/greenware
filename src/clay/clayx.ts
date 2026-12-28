@@ -527,14 +527,42 @@ function tooLong(args: readonly string[]): Raw | null {
   };
 }
 
+/** How often a read whose answer didn't arrive whole is asked again. */
+const CUT_OFF_READS = 2;
+/**
+ * Whether a call that exited 0 has no answer that can be read: Clay always answers in JSON, and Bun can lose the end of a
+ * long one (10 of some 62,600 calls). A read has to answer something; what another command that prints nothing did is
+ * for its caller to find out.
+ */
+function cutOff(args: string[], r: Raw): boolean {
+  if (r.exitCode !== 0 || parseJson(r.stdout) !== undefined) return false;
+  const c = classify(args);
+  return !c.help && (c.cls === "read" || r.stdout.trim() !== "");
+}
+/** Half an answer is a call without a clear one (exit 5, as when the connection broke), never an empty list or a success. */
+function wholeAnswer(args: string[], r: Raw): Raw {
+  if (!cutOff(args, r)) return r;
+  const c = classify(args);
+  const read = c.cls === "read";
+  return {
+    exitCode: 5, stdout: "",
+    stderr: errorEnvelope("answer_cut_off", `Clay's answer to \`clay ${c.path.join(" ")}\` didn't arrive whole, so it can't be read${read ? "" : "; the call may have gone through"}`, {
+      retryable: read,
+      hint: read ? "run the same command again" : "check in Clay what happened before running it again; runs and writes are not idempotent",
+    }),
+  };
+}
+const readAgain = (args: string[], r: Raw): boolean => cutOff(args, r) && classify(args).cls === "read";
+
 function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args), stdin?: string): Raw {
   let raw = execOnce(args, o, timeoutMs, stdin);
+  for (let i = 0; i < CUT_OFF_READS && readAgain(args, raw); i++) raw = execOnce(args, o, timeoutMs, stdin);
   if (isSearch(args)) for (const ms of readRetry.waitsMs) {
     if (!brokeInClay(raw)) break;
     sleepSync(ms);
     raw = execOnce(args, o, timeoutMs, stdin);
   }
-  return raw;
+  return wholeAnswer(args, raw);
 }
 
 function execOnce(args: string[], o: ClayCallOptions, timeoutMs: number, stdin?: string): Raw {
@@ -3320,7 +3348,11 @@ function atMost(most: number) {
 const largeInTurn = atMost(AT_ONCE);
 const smallInTurn = atMost(SMALL_AT_ONCE);
 
-const execAsync = (args: string[], o: ClayCallOptions): Promise<Raw> => (isLarge(args) ? largeInTurn : smallInTurn)(() => execAsyncOnce(args, o));
+const execAsync = (args: string[], o: ClayCallOptions): Promise<Raw> => (isLarge(args) ? largeInTurn : smallInTurn)(async () => {
+  let raw = await execAsyncOnce(args, o);
+  for (let i = 0; i < CUT_OFF_READS && readAgain(args, raw); i++) raw = await execAsyncOnce(args, o);
+  return wholeAnswer(args, raw);
+});
 
 function execAsyncOnce(args: string[], o: ClayCallOptions): Promise<Raw> {
   const refusal = tooLong(args);

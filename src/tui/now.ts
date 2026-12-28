@@ -3,6 +3,7 @@ import { spentLine } from "../core/credits.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { headline } from "../cli/format.ts";
+import { commandForReader, reasonFor } from "../cli/next-words.ts";
 import { humanNext, statusSummary } from "../cli/views.ts";
 import { checkProblems, lastChecked, loadCheck, uncheckedPlays } from "../core/check.ts";
 import type { Factory } from "../core/factory.ts";
@@ -10,7 +11,7 @@ import { loadClient } from "../core/factory.ts";
 import { heldFor, heldPlay, isHeld, settleLines } from "../core/hold.ts";
 import { type InboxItem, listInbox } from "../core/inbox.ts";
 import { inspectRun, unrun } from "../core/lease.ts";
-import { nextStep, publishNeeds } from "../core/next.ts";
+import { nextStep, publishFirst, publishNeeds } from "../core/next.ts";
 import { gateACommand, type GateReview, type OpenedReview, tryReview } from "../core/gates.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { pendingWait } from "../core/wait-out.ts";
@@ -53,8 +54,8 @@ const KIND_TONE: Record<InboxItem["kind"], DetailLine["tone"]> = { "opt-out": "b
 export function inboxItemLines(x: InboxItem, withRef = false): DetailLine[] {
   return [
     { text: `${x.kind}: ${withRef && x.play ? `${x.play} · ` : ""}${x.title}`, tone: KIND_TONE[x.kind] },
-    ...(x.detail ? [{ text: `  ${x.detail}`, tone: "dim" as const }] : []),
-    ...(x.next ? [{ text: `  next: ${x.next}`, tone: "id" as const }] : []),
+    ...(x.detail ? [{ text: `  ${reasonFor(x.detail)}`, tone: "dim" as const }] : []),
+    ...(x.next ? [{ text: `  next: ${commandForReader(x.next)}`, tone: "id" as const }] : []),
   ];
 }
 
@@ -93,7 +94,7 @@ function working(f: Factory, play: PlayState, now: number): DetailLine[] {
   const title = stageDef(play.stage, play.deliverable).title;
   const started = [...readEvents(f, play)].reverse().find((e) => e.type === "stage.started" && e.stage === play.stage);
   const attempt = started ? Number((started.data as { attempt?: number }).attempt ?? 1) : null;
-  const needs = play.status === "ready" ? publishNeeds(f, play) : null;
+  const needs = play.status === "ready" ? reasonFor(publishNeeds(f, play) ?? "") : null;
   const lines: DetailLine[] = [
     needs ? { text: `${title} waits for you: ${needs}`, tone: "warn" } : { text: `${play.status === "running" ? `◐ ${title} is running.` : (pendingWait(play) && play.statusMessage) || `${title} is next.`}${play.attention || (pendingWait(play) && play.statusMessage) ? "" : " Nothing needed from you."}`, tone: "work" },
   ];
@@ -217,15 +218,23 @@ function gate(f: Factory, play: PlayState, opened?: NowOptions["opened"]): Detai
   ];
 }
 
+/** What an earlier publish asks of the person before the play goes on, and when to press r. */
+function beforeRetry(f: Factory, play: PlayState, press: string): { first: DetailLine[]; press: DetailLine } {
+  const first = publishFirst(f, play);
+  return { first: first ? [{ text: `First: ${reasonFor(first.why)}.`, tone: "warn" }] : [], press: { text: first?.undecided ? "Press r only after you denied it." : first ? "Press r once that is settled." : press, tone: "dim" } };
+}
+
 function stopped(f: Factory, play: PlayState): DetailLine[] {
   const title = stageDef(play.stage, play.deliverable).title;
   const why = statusSummary(play) || play.status;
+  const { first, press } = beforeRetry(f, play, "Press r to retry once the cause is fixed.");
   return [
     { text: `✗ ${title} ${play.status === "blocked" ? "is blocked" : "stopped"}: ${why}.`, tone: "bad" },
     ...(play.attention ? [{ text: `! ${play.attention}`, tone: "warn" as const }] : []),
+    ...first,
     { text: `full reason: gw show ${refString(play)}`, tone: "dim" },
     { text: "" },
-    { text: "Press r to retry once the cause is fixed.", tone: "dim" },
+    press,
     ...nextLines(f, play),
   ];
 }
@@ -291,10 +300,12 @@ export function stoppedBanner(f: Factory, play: PlayState, running: string[] = [
 
 /** A play that says it runs, with nobody running it: its tab was closed, Herdr was stopped, or gw was killed. */
 function interrupted(f: Factory, play: PlayState, reason: string): DetailLine[] {
+  const { first, press } = beforeRetry(f, play, "It no longer runs. Press r to run this stage again.");
   return [
     { text: `✗ ${stageDef(play.stage, play.deliverable).title} stopped partway: ${reason}.`, tone: "bad" },
+    ...first,
     { text: "" },
-    { text: "It no longer runs. Press r to run this stage again.", tone: "dim" },
+    press,
     ...nextLines(f, play),
   ];
 }
@@ -307,7 +318,10 @@ export function nowLines(f: Factory, play: PlayState, now = Date.now(), opts: No
       return run.state === "stale" ? interrupted(f, play, run.reason) : working(f, play, now);
     }
     case "ready":
-      if (unrun(f, play, now)) return [{ text: `✗ ${stageDef(play.stage, play.deliverable).title} hasn't started, and nothing is running it.`, tone: "bad" }, { text: "" }, { text: "Press r to start it.", tone: "dim" }, ...nextLines(f, play)];
+      if (unrun(f, play, now)) {
+        const { first, press } = beforeRetry(f, play, "Press r to start it.");
+        return [{ text: `✗ ${stageDef(play.stage, play.deliverable).title} hasn't started, and nothing is running it.`, tone: "bad" }, ...first, { text: "" }, press, ...nextLines(f, play)];
+      }
       return working(f, play, now);
     case "waiting_human":
       return questions(f, play, Boolean(opts.besideInbox));

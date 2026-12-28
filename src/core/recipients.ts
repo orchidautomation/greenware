@@ -102,7 +102,8 @@ function roleOf(key: string): Role {
   if (/^ids?$/.test(ws.join(" "))) return "record";
   // What it says, whose mailbox it goes out of, or somebody's name: never where it goes. An address found in one still counts.
   const last = ws.filter((w) => w !== "id").at(-1);
-  if (last === "name" || (!has(ws, "to", "recipient", "recipients", "cc", "bcc") && (last === "template" || /^(?:email|mail|sending) account(?: id)?$/.test(ws.join(" "))))) return "other";
+  // A `domain_name` is a company's site.
+  if ((last === "name" && ws.at(-2) !== "domain") || (!has(ws, "to", "recipient", "recipients", "cc", "bcc") && (last === "template" || /^(?:email|mail|sending) account(?: id)?$/.test(ws.join(" "))))) return "other";
   if (has(ws, "email", "emails", "mail", "recipient", "recipients", "cc", "bcc") || ws[0] === "to" || ws.at(-1) === "to") return "address";
   if (has(ws, "domain", "domains", "website", "homepage")) return "site";
   return ["contact", "contacts", "lead", "leads", "person", "people", "prospect", "prospects", "record", "records", "member", "members", "user", "users"].includes(ws.join(" ")) ? "record" : "other";

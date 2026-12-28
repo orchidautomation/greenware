@@ -455,7 +455,8 @@ test("a stage gets the approved profile through the standards it already reads, 
   const standards = readFileSync(join(dirs.client, "standards.md"), "utf8");
   expect(standards).toContain("- Rule: Companies with 51–2,000 employees.");
   expect(standards).toContain("- Implementation: Filter on companies: `");
-  for (const name of ["icp.json", "icp.proposed.json", "standards.json"]) expect(file(f, name)).not.toMatch(/Company \d|\.example|555/);
+  // The phone number is matched as one (+1 555 0100): the time gw wrote can end in .555Z.
+  for (const name of ["icp.json", "icp.proposed.json", "standards.json"]) expect(file(f, name)).not.toMatch(/Company \d|\.example|555[ .-]?01\d\d/);
 });
 
 test("no stage sees how many companies a profile had when it was approved, and one an older gw wrote stays in force", async () => {

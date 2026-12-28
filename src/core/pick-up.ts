@@ -10,6 +10,7 @@ import { type ClayCallResult, ClayUnavailableError, clayx, throwIfClayUnavailabl
 import { writeSignedRecord } from "./artifacts.ts";
 import { previewCuts } from "./cuts.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
+import { earlierPublish, personSaidGo } from "./earlier-publish.ts";
 import { nowIso } from "./fsutil.ts";
 import { approvalPath, decideGate, loadApproval, tellVoided } from "./gates.ts";
 import { holderName, inspectRun, type RunInspection } from "./lease.ts";
@@ -109,12 +110,14 @@ const ownLine = (message: string): string => message.split(AGAIN).at(-1)!.split(
  * then isn't started again (wait-out.ts): `gw run <play>` still does it.
  */
 export function goesOnInTime(f: Factory, play: PlayState, now = Date.now()): boolean {
-  if (!goesOn(f, play)) return false;
+  if (!goesOn(f, play) || earlierPublish(f, play)) return false;
   const left = halfMoved(play) ? lastDecision(f, play) : play.status === "gate" ? decidedHere(f, play) : null;
   return !left || now - Date.parse(left.at) <= MAX_DEAD_MS;
 }
+/** In Herdr, gw retry leaves the start to the play's window: that one carries out the person's word. */
+const saidGoHere = (f: Factory, play: PlayState): boolean => f.config.runner === "herdr" && play.status === "ready" && personSaidGo(play);
 /** Whether a driver that runs by itself should try: not over and over while Clay is away. `gw run` tries again. */
-export const goesOnUnasked = (f: Factory, play: PlayState): boolean => goesOnInTime(f, play) && !play.statusMessage?.includes(UNAVAILABLE);
+export const goesOnUnasked = (f: Factory, play: PlayState): boolean => (goesOnInTime(f, play) || saidGoHere(f, play)) && !play.statusMessage?.includes(UNAVAILABLE);
 
 /** A person's free read of Clay. One Clay didn't answer is thrown: it is not a number that moved. */
 const reader = (f: Factory, play: PlayState) => (args: string[]): ClayCallResult => {

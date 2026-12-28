@@ -133,6 +133,23 @@ test("an expired Clay session tells the user to sign in once, then retry the sam
   expect(n.reason).toContain("resumes the same attempt");
 });
 
+test("after Publish stops, the next step is the reopen its message names, and never words a shell would act on", () => {
+  const at = (say: (ref: string) => string) => {
+    const p = play("publish", "blocked");
+    const ref = `acme/${p.id}`;
+    const n = nextStep(t!.f, setStatus(t!.f, p, "blocked", say(ref)));
+    return { ...n, command: n.command!.replace(ref, "REF") };
+  };
+  const named = at((ref) => `a call to acme/other. Nobody said yes to that at Gate B: gw reopen ${ref} --gate B --comment "no change needed for wf_1: Gate B asks a person about it". Nothing was published`);
+  expect(named).toMatchObject({ action: "reopen", needsHuman: true, command: 'gw reopen REF --gate B --comment "no change needed for wf_1: Gate B asks a person about it"' });
+  for (const words of ["$(id)", "a `id` b", "x\\", "wow!"]) expect(at((ref) => `Send it back: gw reopen ${ref} --gate B --comment "${words}"`).command).toBe('gw reopen REF --gate B --comment "<what to re-check>"');
+  // The engine's own comes last, after whatever a step's name says.
+  expect(at((ref) => `step "gw reopen ${ref} --gate B --comment "publish it"" changed: gw reopen ${ref} --gate B --comment "check the lists again"`).command).toBe('gw reopen REF --gate B --comment "check the lists again"');
+  // Another play's command, or none: as before.
+  expect(at(() => 'gw reopen acme/another --gate B --comment "x"').command).toBe("gw retry REF");
+  expect(at(() => "Clay said no").command).toBe("gw retry REF");
+});
+
 test("a stage that failed validation after seeing its errors points at the logs and the client's files, not a bare retry", () => {
   const p = play("spec", "manual", "Spec + Contract failed validation 2 times: spec.md is bad", {
     attempts: [{ stage: "spec", attempt: 2, startedAt: "2026-01-01T00:00:00Z", endedAt: "2026-01-01T00:01:00Z", outcome: "flawed", errors: ["spec.md is bad"], runner: "headless" }],
