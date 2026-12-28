@@ -111,6 +111,8 @@ function liveFactory(replies: Record<string, unknown>) {
   writeFileSync(join(playDir(t.f, play), "published.json"), JSON.stringify({ workflowId: "wf_play", publishedSnapshotId: "snap_1", publishedAt: new Date().toISOString() }));
   // Gate B binds a workflow play to its signed snapshot, so a published one always has it.
   liveSnapshot(t.f, play, "wf_play", "snap_1");
+  // The plan's runs a month, so what it spends has something to be held against.
+  writeFileSync(join(playDir(t.f, play), "plan.md"), "# Plan\n\n## Cost estimate\n\nVolume: 100 runs/month\n");
   // What Gate B recorded (ORCHID-294): the same contract the fake serves, so only the workflow comparison speaks.
   const fn = { id: "wf_fn", kind: "workflow_function", name: "route_to_owner", inputs: [], outputs: ["a", "b"], hash: contractHash([], ["a", "b"]), version: null };
   writeFileSync(join(playDir(t.f, play), FUNCTION_RECORD), JSON.stringify({ workflowId: "wf_play", recordedAt: new Date().toISOString(), functions: [fn] }));

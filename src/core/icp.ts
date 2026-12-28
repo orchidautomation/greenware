@@ -9,7 +9,7 @@ import { type ClientPart, MADE_FROM, madeFrom, pickedIn, type ReadBack, readFrom
 import { clientDir, type Factory, FactoryError, loadClient, normalizeDomain } from "./factory.ts";
 import { collectFieldMeanings, isRecordType, meaningsRead, newBusiness, RECORD_TYPES } from "./field-meanings.ts";
 import { isMapped, loadFieldMap } from "./fields.ts";
-import { gateBStandardsProblem } from "./gates.ts";
+import { gateAEnded } from "./gates.ts";
 import { nowIso, readFile, sha256, writeJson } from "./fsutil.ts";
 import { bare, barsIn, blocksAlone, blocksOf, covers, denies, type Doubt, doubtfulSign, exclusionsIn, headingMode, isMarket, kept, labelOf, leaveOut, Masked, namesSomething, parseStated, rulesOut, saysNo as mayRuleOut, type Bars, type Settled, type Stated, unreadWords } from "./icp-read.ts";
 import { AgentReading, linesAlone, ReadLine, readTogether } from "./icp-reading.ts";
@@ -1947,7 +1947,7 @@ export function playsOnOldProfile(f: Factory, clientId: string): OldProfilePlay[
     }
     if (then?.rule === now?.rule && then?.implementation === now?.implementation) return [];
     const stage = stageDef(play.stage, play.deliverable);
-    return [{ ref: refString(play), at: stage.gate ? `Gate ${stage.gate}` : stage.title, next: (play.stage === "gate_b" && gateBStandardsProblem(f, play, play)?.command) || changeCommand(f, play, "plan it for the approved customer profile").replace(/^To change it: /, "") }];
+    return [{ ref: refString(play), at: stage.gate ? `Gate ${stage.gate}` : stage.title, next: (play.stage === "gate_b" && gateAEnded(f, play, play)?.command) || changeCommand(f, play, "plan it for the approved customer profile").replace(/^To change it: /, "") }];
   });
 }
 

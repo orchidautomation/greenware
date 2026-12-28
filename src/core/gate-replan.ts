@@ -3,20 +3,20 @@ import { join } from "node:path";
 import { VERSION } from "../version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { requireReadable } from "./fsutil.ts";
-import { gateAArtifactProblem, gateBStandardsProblem, listedAfterGateA } from "./gates.ts";
+import { gateAArtifactProblem, gateAEnded, listedAfterGateA } from "./gates.ts";
 import { auditProblem } from "./audited.ts";
 import { neverTurnsOn } from "./gate-steps.ts";
 import { type GoLiveEdit, goLiveEdits, runModeSetBy } from "./golive.ts";
 import { inspectRun } from "./lease.ts";
 import { newPlanCommand, switchesOf } from "./made-guard.ts";
 import { approvalGone, nextStep, publishWaits } from "./next.ts";
-import { gateBNeeds, notLiveYet, owedTodos } from "./owed.ts";
+import { gateBNeeds, liveValuesNeed } from "./owed.ts";
 import { stageDef } from "./pipeline.ts";
-import { loadSetup, requireSetup } from "./setup.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import type { PlayState, StageId } from "./schemas.ts";
-import { loadPrereqs, missingWords } from "./setup.ts";
+import { loadPrereqs, loadSetup, requireSetup, uncheckedWords } from "./setup.ts";
+import { recordProblem } from "./snapshot.ts";
 import { primitiveNodes } from "./standard-constraints.ts";
 
 /**
@@ -36,12 +36,14 @@ export interface GateReplan {
   olderUnknown: boolean;
   /** The exact command; `<their …>` is the person's words. */
   command: string;
+  /** A record gw signed was edited, damaged or lost: putting it back settles it too, and the check says so. */
+  undo?: true;
 }
 
 /**
  * The replan a play at a gate needs before it can be approved, or null when the gate can be decided as it stands.
  * Gate A: the approval's artifact checks (gateAArtifactProblem, the same function `gw approve` runs). Gate B: the
- * client's standards are the ones Gate A was approved under (gateBStandardsProblem) and, for workflows, the plan compares
+ * Gate A approval behind it still counts (gateAEnded) and, for workflows, the plan compares
  * with no list (listedAfterGateA), golive.md reads as edits Publish can apply and its run mode opens the live-run check;
  * Gate B's approval refuses all four. Read-only.
  */
@@ -56,8 +58,6 @@ export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
     if (!problem) return null;
     return { gate: "A", checks: problem.checks, to: problem.to, ...plannedUnder(f, play, problem.to), command: problem.command };
   }
-  const standards = play.stage === "gate_b" ? gateBStandardsProblem(f, play, play) : null;
-  if (standards) return { gate: "B", checks: [standards.check], to: play.deliverable === "workflow" ? "plan" : "spec", plannedUnder: null, olderUnknown: false, command: standards.command };
   // Publish stops on a plan that compares with a list, so the approval refuses it too.
   const listed = play.stage === "gate_b" ? listedAfterGateA(f, play, true) : null;
   if (listed) return { gate: "B", checks: listed.errors, to: "plan", ...plannedUnder(f, play, "plan"), command: listed.command };
@@ -65,9 +65,11 @@ export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
     const edits = goLiveEdits(f, play);
     const shut = neverTurnsOn(f, play);
     if (shut) return { gate: "B", checks: [shut.why], to: "plan", ...plannedUnder(f, play, "plan"), command: `gw reject ${ref} --gate B --to plan --comment "${shut.replan}"` };
-    if (typeof edits !== "string") return null;
-    return { gate: "B", checks: [edits], to: "plan", ...plannedUnder(f, play, "plan"), command: `gw reject ${ref} --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"` };
+    if (typeof edits === "string") return { gate: "B", checks: [edits], to: "plan", ...plannedUnder(f, play, "plan"), command: `gw reject ${ref} --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"` };
   }
+  // Last, because the reasons above say more: a file they are about also ends the approval when it was changed since. As at Gate A, not for a play no stage has planned.
+  const ended = play.stage === "gate_b" && (existsSync(join(playDir(f, play), "contract.json")) || hadGateA(f, play)) ? gateAEnded(f, play, play) : null;
+  if (ended) return { gate: "B", checks: [ended.check], to: play.deliverable === "workflow" ? ended.to ?? "plan" : "spec", plannedUnder: null, olderUnknown: false, command: ended.command, ...(ended.undo ? { undo: true as const } : {}) };
   return null;
 }
 
@@ -95,8 +97,8 @@ export function plannedUnder(f: Factory, play: PlayState, from: StageId): { plan
 }
 
 /** `replan needed (planned under 0.16.2)`: the status words for a play at a gate that needs a replan. */
-export function replanSummary(r: Pick<GateReplan, "plannedUnder" | "olderUnknown">): string {
-  return r.plannedUnder ? `replan needed (planned under ${r.plannedUnder})` : r.olderUnknown ? "replan needed (planned under an older gw)" : "replan needed";
+export function replanSummary(r: Pick<GateReplan, "plannedUnder" | "olderUnknown" | "undo">): string {
+  return r.undo ? "a signed file was changed" : r.plannedUnder ? `replan needed (planned under ${r.plannedUnder})` : r.olderUnknown ? "replan needed (planned under an older gw)" : "replan needed";
 }
 
 /** Whether a rejection starts that replan. A function's Gate B only sends it back to Build, under a Gate A approval that just ended. */
@@ -173,6 +175,8 @@ export interface InFlightReplan {
   reaudit?: true;
   /** Set when no replan is needed, only what the person still owes. */
   todo?: true;
+  /** Set when nobody knows whether the workflow holds a value the person gave: not looked for yet, or it can't be. */
+  unknown?: true;
   /** Set when the play couldn't be checked because a file of its own or its client's can't be read. */
   damaged?: true;
 }
@@ -201,21 +205,19 @@ export function inFlightReplans(f: Factory, plays: PlayState[]): InFlightReplan[
 
 function inFlightReplan(f: Factory, play: PlayState): InFlightReplan[] {
   const ref = refString(play);
-  if (play.status === "done" && play.deliverable === "workflow") {
-    // It is live, and a value the person gave isn't in it: only a new play puts it there.
-    const late = [...notLiveYet(f, play).values()];
-    const command = owedTodos(f, play).find((x) => x.isNewPlay)?.command;
-    return late.length && command ? [{ ref, where: "published", summary: "live without a value you gave", checks: [missingWords(late, "live workflow").join(". Also, ")], command, todo: true }] : [];
+  if (play.status === "done") {
+    const need = liveValuesNeed(f, play);
+    return need ? [{ ref, where: "published", summary: need.summary, checks: [need.problem], command: need.command, todo: true, ...(need.unknown ? { unknown: true as const } : {}) }] : [];
   }
-  if (play.status === "done" || play.status === "retired") return [];
+  if (play.status === "retired") return [];
   requireFiles(f, play);
   const where = play.status === "gate" ? `at Gate ${play.stage === "gate_b" ? "B" : "A"}` : `${play.status} at ${stageDef(play.stage, play.deliverable).title}`;
   const gate = gateReplan(f, play);
   if (gate) {
-    return [{ ref, where, summary: replanSummary(gate), checks: gate.checks, command: gate.command }];
+    return [{ ref, where, summary: replanSummary(gate), checks: gate.checks, command: gate.command, ...(gate.undo ? { todo: true as const } : {}) }];
   }
   const audit = play.stage === "gate_b" && play.status === "gate" ? auditProblem(f, play) : null;
-  if (audit) return [{ ref, where, summary: `needs ${audit.to === "build" ? "Build, " : ""}Verify and Audit again`, checks: [audit.why], command: audit.command, reaudit: true }];
+  if (audit) return [{ ref, where, summary: play.deliverable !== "workflow" ? "needs Build and Verify again" : `needs ${audit.to === "build" ? "Build, " : ""}Verify and Audit again`, checks: [audit.why], command: audit.command, reaudit: true }];
   const noPathNode = assertionsWithoutPathNode(f, play);
   if (noPathNode) {
     return [{ ref, where, summary: "replan needed (specced before v0.10.0)", checks: [`contract.json names no pathNode for ${noPathNode.join(", ")}`], command: `gw reopen ${ref} --gate A --comment "<why>"` }];
@@ -232,7 +234,9 @@ function inFlightReplan(f: Factory, play: PlayState): InFlightReplan[] {
   const again = play.stage === "build" && play.status === "manual" ? newPlanCommand(ref, play.attempts.at(-1)?.errors ?? []) : null;
   if (again) return [{ ref, where, summary: replanSummary(plannedUnder(f, play, "plan")), checks: [play.statusMessage ?? "Build can't finish on this plan"], command: again }];
   const needs = gateBNeeds(f, play);
-  if (needs) return [{ ref, where, summary: "can't be approved yet", checks: [needs.problem], command: needs.command, todo: true }];
+  const unchecked = play.stage === "gate_b" && play.status === "gate" ? uncheckedWords(f, play) : null;
+  if (needs) return [{ ref, where, summary: "can't be approved yet", checks: [needs.problem, ...(unchecked && !recordProblem(f, play) ? [unchecked] : [])], command: needs.command, todo: true }];
+  if (unchecked) return [{ ref, where, summary: "not checked yet", checks: [unchecked], command: `gw show ${ref}`, todo: true, unknown: true }];
   const gone = approvalGone(f, play);
   if (gone) return [{ ref, where, summary: "can't publish on this approval", checks: [gone.problem], command: gone.command, todo: true }];
   const owed = publishWaits(f, play);

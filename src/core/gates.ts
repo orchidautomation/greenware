@@ -41,7 +41,7 @@ import { playDamage } from "./inbox.ts";
 import { ledgerNotes } from "./ledger-notes.ts";
 import { keepSpent, lostLines } from "./spent-record.ts";
 import { withPlayLease } from "./lease.ts";
-import { clearUntold, refuseWhileOpen } from "./wait-out.ts";
+import { clearUntold, lookFirst, refuseWhileOpen } from "./wait-out.ts";
 import { ackableTodos, checkOwedTodos, owedTodos, readDraftValues } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, ListChanged, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
@@ -69,7 +69,7 @@ import { CUT_COUNTS, type CutCount, cutLine, emptyCuts, expectsNone, loadCutCoun
 import { savedLists } from "./list-checks.ts";
 import { listChanges, planLists } from "./saved-lists.ts";
 import { listProblem, listProblems, planSuppressionHashes, suppressionListDrift, suppressionLists } from "./suppression.ts";
-import { readSnapshot, snapshotMismatch, snapshotOf } from "./snapshot.ts";
+import { readSnapshot, recordProblem, shownSnapshot, snapshotMismatch, snapshotOf } from "./snapshot.ts";
 import { refuseSecrets, type Vouched, shownBack } from "./secrets.ts";
 import { flagWords, goOnWords, keptFlags, type TypedFlag } from "./typed-flags.ts";
 
@@ -134,8 +134,8 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
     try {
       text = given ?? readFile(p);
     } catch {
-      // Gate B is also sent back because one of its files is gone.
-      if (rejecting && (deliverable !== "workflow" || gate === "B")) {
+      // Going back approves nothing, so what is lost never holds it up.
+      if (rejecting) {
         files[file] = missing ? "missing" : "unreadable";
         return [`${files[file]}: ${file}`];
       }
@@ -503,16 +503,18 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
   const p = approvalPath(f, ref, gate);
   // Without the factory's secret the play can't be read either, and the missing secret is what to say.
   const at = hasFactorySecret(f.root) ? loadPlay(f, ref).stage : null;
-  // Said with its command: a retry finds the same approval, so it only stops there again.
-  const reopen = `: ${at === "gate_b" ? `gw reject ${where} --gate B --to ${gate === "A" ? "plan" : "build"}` : `gw reopen ${where} --gate ${gate}`} --comment "<what to re-check>"`;
+  // Said with its command: a retry finds the same approval, so it only stops there again. At Gate B neither a retry nor a reopening is taken.
+  const waysBack = (why: string) => (at === "gate_b" ? (gate === "A" ? backToGateA(loadPlay(f, ref), why) : `gw reject ${where} --gate B${loadPlay(f, ref).deliverable === "workflow" ? " --to build" : ""} --comment "${why}"`) : `gw reopen ${where} --gate ${gate} --comment "${why}"`);
+  const reopen = `: ${waysBack("<what to re-check>")}`;
+  const goOn = at === "gate_b" ? "approve Gate B" : `gw retry ${where}`;
   if (!existsSync(p)) return `Gate ${gate} isn't approved (no ${file}); review and approve it${reopen}`;
   const raw = readRecord(p);
   if (!raw) {
-    return `${where}: ${file} is empty, cut short or not JSON, so Gate ${gate} counts as not approved. Restore the file from git, then gw retry ${where}; or review and approve again: gw reopen ${where} --gate ${gate} --comment "approve again, ${file} was damaged"`;
+    return `${where}: ${file} is empty, cut short or not JSON, so Gate ${gate} counts as not approved. Restore the file from git, then ${goOn}; or review and approve again: ${waysBack(`approve again, ${file} was damaged`)}`;
   }
   if (!verifyRecord(f.root, raw)) {
     return `${unverifiedRecordProblem(f.root, file)}, so the engine ignores it and Gate ${gate} no longer counts. ${
-      hasFactorySecret(f.root) ? `Undo the edit (restore what was changed), then gw retry ${where}; or review and approve Gate ${gate} again${reopen}` : `Copy the original .greenware/secret in (see above), then gw retry ${where}`
+      hasFactorySecret(f.root) ? `Undo the edit (restore what was changed), then ${goOn}; or review and approve Gate ${gate} again${reopen}` : `Copy the original .greenware/secret in (see above), then gw retry ${where}`
     }`;
   }
   const workflowA = gate === "A" && loadPlay(f, ref).deliverable === "workflow";
@@ -550,7 +552,7 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
       return `${(e as Error).message} Gate ${gate} can't be checked until then.`;
     }
     if (fieldMap.length) {
-      return `The client's field map changed since Gate A was approved (${fieldMap.map((c) => `fields.${c}`).join(", ")}), so the approval no longer counts. Reopen it so the plan is written against the new map: gw reopen ${where} --gate A --comment "<what changed>"`;
+      return `The client's field map changed since Gate A was approved (${fieldMap.map((c) => `fields.${c}`).join(", ")}), so the approval no longer counts. Reopen it so the plan is written against the new map: ${waysBack("<what changed>")}`;
     }
     if (gate === "B") {
       const changedLists = suppressionListDrift(f, ref, snapshotOf(f, ref)?.suppressionHashes);
@@ -1689,10 +1691,21 @@ function readApproval(f: Factory, state: PlayState, gate: "A" | "B", comment: st
   }
 }
 
+/** Why nothing the plan has in golive.md would go live, with the replan that says what to change. `typed`: the flags the person used, kept in the command. */
+function goLiveRefusal(f: Factory, state: PlayState, typed?: Parameters<typeof goOnWords>[0]): string | null {
+  if (state.deliverable !== "workflow") return null;
+  const again = (words: string) => `Reject to Plan so it is rewritten: gw reject ${refString(state)} --gate B --to plan${goOnWords(typed)} --comment "${words}"`;
+  const shut = neverTurnsOn(f, state);
+  if (shut) return `Gate B: nothing was approved. ${shut.why}. ${again(shut.replan)}`;
+  const edits = goLiveEdits(f, state);
+  return typeof edits === "string" ? `Gate B: nothing was approved. ${edits}. ${again("rewrite golive.md as edits Publish can apply")}` : null;
+}
+
 /** A plan no approval can pass is refused as that, whatever was typed: a printed `--as-is` command would only be refused in turn. */
 function refuseUnapprovable(f: Factory, state: PlayState, gate: "A" | "B"): void {
-  const problem = gate === "A" ? gateAArtifactProblem(f, state, state) : gateBStandardsProblem(f, state, state);
-  if (problem) throw new FactoryError(problem.message);
+  const problem = gate === "A" ? gateAArtifactProblem(f, state, state) : gateAEnded(f, state, state);
+  // golive.md changed since Gate A ends that approval too: what is wrong with it says more, as in gateReplan.
+  if (problem) throw new FactoryError((gate === "B" && !("undo" in problem && problem.undo) && goLiveRefusal(f, state)) || problem.message);
   const listed = gate === "B" ? listedAfterGateA(f, state, true) : null;
   if (listed) throw new FactoryError(`Gate B: ${listed.message}`);
 }
@@ -2411,19 +2424,35 @@ export const fieldMapToken = (f: Factory, ref: PlayRef, artifactHash: string, re
   sha256([refString(ref), loadClient(f, ref.client).clayWorkspaceId ?? "", artifactHash, JSON.stringify(requests.map(({ field, concept, reason }) => ({ field, concept, reason })))]);
 
 /**
- * Why Publish would refuse this play whatever Gate B says: Gate A's approval ended when the client's standards changed,
- * as a newly approved customer profile does. Only a replan under the new ones settles it. `command` starts that replan.
+ * Why Publish would refuse this play whatever Gate B says: Gate A's approval doesn't count. It ends when the client's
+ * standards change, as a newly approved customer profile does, or a file it covers; one edited by hand never counts.
+ * `command` starts the replan that settles it. `undo`: putting the file back settles it too.
  */
-export function gateBStandardsProblem(f: Factory, ref: PlayRef, state: PlayState): { message: string; check: string; command: string } | null {
+export function gateAEnded(f: Factory, ref: PlayRef, state: PlayState): { message: string; check: string; command: string; to?: "spec" | "plan"; undo?: true } | null {
   if ((!buildsFunction(state.deliverable) && state.deliverable !== "workflow") || isGateApproved(f, ref, "A")) return null;
   const byKey = (all: ReturnType<typeof loadStandards>) => new Map(all.map((s) => [s.key, canonical(s)]));
   const [now, planned] = [byKey(loadStandards(f, ref.client)), byKey(standardsIn(playDir(f, ref)))];
   const changed = [...new Set([...now.keys(), ...planned.keys()])].filter((k) => now.get(k) !== planned.get(k)).sort();
-  if (!changed.length) return null;
-  const where = refString(ref);
-  const why = `--comment "plan it again under the changed ${changed.join(", ")}"`;
-  // A function's Gate B only sends it back to Build, which needs the Gate A approval that just ended.
-  const command = state.deliverable === "workflow" ? `gw reject ${where} --gate B --to plan ${why}` : `gw stop ${where} --comment "the client's standards changed" && gw reopen ${where} --gate A ${why}`;
+  // A record gw signed: only putting it back keeps what it says, so that comes first.
+  const lost = !loadApproval(f, ref, "A")
+    ? `the record of its Gate A approval (approvals/A.json) is ${existsSync(approvalPath(f, ref, "A")) ? "damaged" : "missing"}`
+    : state.deliverable === "workflow" && !existsSync(join(playDir(f, ref), "setup.json")) ? "Gate A's record of what this play has in Clay (setup.json) is missing" : null;
+  if (!changed.length && lost) {
+    const command = backToGateA(state);
+    const check = `${lost}. Restore the file from git`;
+    return { message: `Gate B: nothing was approved, because ${check} and approve again, or have the play planned and approved at Gate A again: ${command}`, check, command, undo: true };
+  }
+  if (!changed.length) {
+    const broken = gateAArtifactProblem(f, ref, state);
+    const rule = broken?.checks.join("; ");
+    const why = rule ? `what Gate A approved no longer holds: ${rule}` : gateApprovalProblem(f, ref, "A");
+    // Plan reads what Spec writes, so a contract.json that is gone or can't be read needs Spec.
+    const to = broken?.to ?? "plan";
+    const command = backToGateA(state, undefined, undefined, to);
+    const check = why.replace(/: gw (?:reject|stop) .*$/s, "");
+    return { message: `Gate B: ${check.replace(/[.\s]+$/, "")}. Nothing publishes on it. To have it ${to === "spec" ? "written" : "planned"} again: ${command}`, check, command, to };
+  }
+  const command = backToGateA(state, `plan it again under the changed ${changed.join(", ")}`, "the client's standards changed");
   const check = `the client's standards changed since Gate A was approved (${changed.join(", ")}), so its approval no longer counts and Publish would stop`;
   return { message: `Gate B: ${check}. Have it planned again: ${command}`, check, command };
 }
@@ -2509,20 +2538,20 @@ function refuseDamaged(f: Factory, play: PlayState, gate: "A" | "B"): void {
   const [list] = listProblems(f, play.client);
   if (list) throw new FactoryError(`Gate ${gate}: nothing was approved. ${list.text}`);
   // Publish goes by Gate A's record too, so an approval without one would only stop the play there.
-  if (gate === "B" && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) && !loadApproval(f, play, "A")) {
-    throw new FactoryError(`Gate B: nothing was approved, because the record of its Gate A approval (approvals/A.json) is ${existsSync(approvalPath(f, play, "A")) ? "damaged" : "missing"}. Restore the file from git and approve again, or have the play planned and approved at Gate A again: ${backToGateA(play)}`);
-  }
+  const ended = gate === "B" && !loadApproval(f, play, "A") ? gateAEnded(f, play, play) : null;
+  if (ended) throw new FactoryError(ended.message);
 }
 
 /** From Gate B back to a Gate A approval. gw reopen takes only a play that has stopped, and a function's Gate B rejection goes to Build, not Plan. */
-export function backToGateA(play: PlayState): string {
+export function backToGateA(play: PlayState, why = "<what changed>", stopped = "Gate A no longer holds", to: "spec" | "plan" = "plan"): string {
   const ref = refString(play);
-  return play.deliverable === "workflow" ? `gw reject ${ref} --gate B --to plan --comment "<what changed>"` : `gw stop ${ref} --comment "Gate A no longer holds" && gw reopen ${ref} --gate A --comment "<what changed>"`;
+  return play.deliverable === "workflow" ? `gw reject ${ref} --gate B --to ${to} --comment "${why}"` : `gw stop ${ref} --comment "${stopped}" && gw reopen ${ref} --gate A --comment "${why}"`;
 }
 
 /** Gate B rests on Audit's result: one that changed since, or that asks for changes nobody ruled on, is never approved. */
 function refuseUnaudited(f: Factory, play: PlayState): void {
   snapshotOf(f, play); // throws on one that isn't this play's own, which is the reason to give then
+  refuseUnapprovable(f, play, "B"); // before the audit, as every view has it: a play that is planned again is audited again too
   const problem = auditProblem(f, play);
   if (problem) throw new FactoryError(`Gate B: nothing was approved, because ${auditProblemLine(problem)}`);
 }
@@ -2601,6 +2630,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     for (const note of ledger) d.report?.(note); // for one approved without looking at the gate
     keepSpent(f, ref);
   }
+  // Verify tests against Build's record of the draft: without one it only stops, and a retry ends at the same record.
+  const unusable = d.decision === "rejected" && d.gate === "B" && d.to === "verify" ? recordProblem(f, state) : undefined;
+  if (unusable) throw new FactoryError(`Nothing was changed: Verify can't test again. ${snapshotMismatch(f, ref, unusable)}`);
   if (d.decision === "rejected" && !d.comment?.trim()) {
     throw new FactoryError("A rejection needs a comment telling the next stage what to change or retest.");
   }
@@ -2806,8 +2838,6 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       },
     }));
   }
-  // First: every check below reads the draft from snapshot.json, so one that isn't this play's is the reason to give.
-  if (d.gate === "B" && d.decision === "approved") snapshotOf(f, ref);
   // Before anything a person could settle: Publish stops on it, so only a new plan helps.
   if (d.gate === "B" && d.decision === "approved") refuseUnapprovable(f, state, "B");
   if (d.gate === "B" && d.decision === "approved" && state.unruled?.length) {
@@ -2888,8 +2918,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   if (standards.refusal) throw new FactoryError(standards.refusal);
   // After the reading above, so it judges the draft as Clay shows it now.
-  const shut = d.gate === "B" && d.decision === "approved" ? neverTurnsOn(f, state) : null;
-  if (shut) throw new FactoryError(`Gate B: nothing was approved. ${shut.why}. Reject to Plan so it is rewritten: gw reject ${refString(ref)} --gate B --to plan${goOnWords(d.vouched?.typed)} --comment "${shut.replan}"`);
+  const shut = d.gate === "B" && d.decision === "approved" ? goLiveRefusal(f, state, d.vouched?.typed) : null;
+  if (shut) throw new FactoryError(shut);
   // Publish sends a play back here before it ends the approval: one a kill left standing in between is never finished.
   const now = d.recorded && d.gate === "B" && state.deliverable === "workflow" ? neverOnAtPublish(f, state) : null;
   const unseen = !now ? null : "off" in now ? offUnseen(now, d.recorded!.staysOff) : "shut" in now ? now.shut.why : now.unread;
@@ -3226,11 +3256,17 @@ export function publishSent(f: Factory, state: PlayState): "published" | "maybe"
 /**
  * Before a person's reopening takes the draft from Publish, golive.md's tested values go back into it: Build, Verify and
  * the next plan get the draft that was tested, never one switched to live. The approval it was changed under still stands.
+ * Returns what a person has to look at when Build's record of the draft can't be used: without it nobody can tell what
+ * Publish had set, and only going back gets a new record.
  */
-function restoreTested(f: Factory, state: PlayState): void {
-  if (state.stage !== "publish" || state.deliverable !== "workflow") return;
-  const snap = snapshotOf(f, state);
-  if (!snap) return;
+function restoreTested(f: Factory, state: PlayState): string | null {
+  if (state.stage !== "publish" || state.deliverable !== "workflow") return null;
+  const { snap, problem } = readSnapshot(f, state);
+  if (!snap) {
+    const edits = goLiveEdits(f, state);
+    if (typeof edits !== "string" && !edits.length && currentApproval(f, state, "A")) return null; // nothing was to change at go-live
+    return `Greenware couldn't check the draft for golive.md's go-live values: ${problem ?? "its snapshot.json is missing"}. They may still be in it, and then a test would run as if it were live. Look at the draft in Clay, and set back what is still at its go-live value`;
+  }
   const stays = `${refString(state)} can't be reopened yet: golive.md's go-live values are still in the draft`;
   const approval = approvedAsBuilt(f, state);
   const edits = goLiveEdits(f, state);
@@ -3239,7 +3275,7 @@ function restoreTested(f: Factory, state: PlayState): void {
     if (why) throw new FactoryError(`${stays}, and putting the tested ones back failed (${why}). Nothing was changed on the play. Run this again, or first set them back in Clay yourself.`);
   }
   // Gate A approved golive.md. When it, or another file a gate covers, was changed or deleted since, it can't say what Publish edited.
-  if (approval && currentApproval(f, state, "A")) return;
+  if (approval && currentApproval(f, state, "A")) return null;
   const left = untestedValues(f, state, snap);
   if (typeof left === "string") throw new FactoryError(`${refString(state)} can't be reopened yet: golive.md's go-live values may still be in the draft, and it couldn't be read (${left}). Nothing was changed on the play. Run this again.`);
   if (left.length) {
@@ -3247,6 +3283,7 @@ function restoreTested(f: Factory, state: PlayState): void {
       `${stays}, and golive.md or another file you approved has changed since, so Greenware can't tell which edits were its own. Nothing was changed on the play. Set these back in Clay, then run this again:\n${left.map((x) => `- ${x}`).join("\n")}\nOr put golive.md and the other approved files back as they were and run this again: Greenware then sets the values back itself.`,
     );
   }
+  return null;
 }
 
 /** Who a voided approval names when no person took it back. */
@@ -3302,8 +3339,9 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   // What Clay shows, not what the last stop said: the person may have denied a request or recorded an answer since.
   const left = sent === "maybe" ? { what: "Clay was sent the conversion, and gw has no record that it went through" } : state.status === "done" ? null : leftByPublish(f, state);
   if (left) {
+    const code = lookFirst(f, state)?.code; // a bare retry is refused until they say that they looked
     throw new FactoryError(
-      `${ref.client}/${ref.id} may already be published: ${left.what}. ${"todo" in left && left.todo ? `${left.todo}. Then run this again. ` : ""}gw retry ${refString(ref)} checks Clay, and finishes the play when a version is live. ${asNew.replace("This play is finished; to change it, start a new one:", "To change it, start a new play:")}`,
+      `${ref.client}/${ref.id} may already be published: ${left.what}. ${"todo" in left && left.todo ? `${left.todo}. Then run this again. ` : ""}${code ? `Once you have looked in Clay, gw retry ${refString(ref)} --looked ${code}` : `gw retry ${refString(ref)}`} checks Clay, and finishes the play when a version is live. ${asNew.replace("This play is finished; to change it, start a new one:", "To change it, start a new play:")}`,
     );
   }
   if (sent === "unconfirmed" && d.gate === "A") {
@@ -3332,7 +3370,9 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
     }
   }
   const standing = d.approve ? standingApproval(f, state, d.comment, d.asIs, "reopen", d.vouched?.typed) : undefined;
-  const gone = letReportGo(f, state, () => restoreTested(f, state));
+  const artifacts = d.gate === "A" ? gateAArtifactProblem(f, ref, state) : null;
+  let mayBeLive: string | null = null;
+  const gone = letReportGo(f, state, () => { mayBeLive = restoreTested(f, state); });
   // The code covers those calls for good: Build doesn't ask about them again after the replan.
   const said = d.looked ? clearUntold(f, { ...state, failedChecks: gone.failedChecks }).said : state.said;
   const voided = Approval.parse({
@@ -3346,9 +3386,11 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
     sentBack: { approve: d.approve || undefined, asIs: d.asIs || undefined },
   });
   writeSignedRecord(f, approvalPath(f, ref, d.gate), "approval", voided as unknown as Record<string, unknown>);
-  writeAtomic(join(playDir(f, ref), "feedback", `gate-${d.gate}-reopened-${Date.now()}.md`), `# Gate ${d.gate} reopened from ${state.stage}\n\n${feedbackText(d.comment)}\n${plannersText(undefined, "", standing?.came)}`);
-  appendEvent(f, ref, "gate.reopened", { gate: d.gate, from: state.stage, comment: d.comment }, gateStage);
-  const back: StageId = legacy ? "spec" : (d.approve ? undefined : answersStage(state, d.gate, d.comment, null)) ?? revisionStage(state.deliverable, d.gate);
+  writeAtomic(join(playDir(f, ref), "feedback", `gate-${d.gate}-reopened-${Date.now()}.md`), `# Gate ${d.gate} reopened from ${state.stage}\n\n${feedbackText(d.comment)}\n${mayBeLive ? `\n## Before any test\n\n${mayBeLive}.\n` : ""}${plannersText(undefined, "", standing?.came)}`);
+  appendEvent(f, ref, "gate.reopened", { gate: d.gate, from: state.stage, comment: d.comment, ...(mayBeLive ? { mayBeLive } : {}) }, gateStage);
+  if (mayBeLive) (d.report ?? console.log)(`${mayBeLive}.`);
+  // So does a contract Spec has to write again (gateAEnded).
+  const back: StageId = legacy || (d.gate === "A" && state.deliverable === "workflow" && artifacts?.to === "spec") ? "spec" : (d.approve ? undefined : answersStage(state, d.gate, d.comment, null)) ?? revisionStage(state.deliverable, d.gate);
   // With --json, console.log is stderr, so stdout stays one JSON object.
   if (d.gate === "A" && ANSWER_STAGES.includes(back)) {
     const rulings = applyRulingAnswers(f, ref, d.comment, voided.by);
@@ -3359,7 +3401,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   for (const name of [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
   // A refusal Publish couldn't act on yet goes along: Build gets Clay's reasons beside the person's words.
   const waits = state.refusalWaits;
-  const refused = waits && snapshotOf(f, state);
+  const refused = waits && shownSnapshot(f, state);
   if (refused) clayList(f, state, "publish", "a person reopened a gate", waits.reasons);
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing, decided: decidedAsShown(f, state) } : undefined;
   setStatus(f, { ...state, ...decidedSince(state), ...startedAgain(state, "gw reopen"), said, stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, ...gone, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);

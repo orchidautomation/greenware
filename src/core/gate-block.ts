@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { auditProblem, auditProblemLine } from "./audited.ts";
+import { gateReplan } from "./gate-replan.ts";
 import { confirmedInShort, confirmedOpening, earlierInShort, NOTHING, otherwiseConfirmed, type Proof, stopTexts, WEAK } from "./confirmed.ts";
 import { costCaps, creditEstimate, creditLines, draftEstimate, measuredCredits, measuredLine, othersLine, planEstimate, planVolume, spentLine } from "./credits.ts";
 import { type CutCount, cutLine, loadCounts, readCutCounts, utc } from "./cuts.ts";
@@ -51,7 +52,7 @@ import { savedListLines, undecidedAtB } from "./saved-lists.ts";
 import { ApprovedCosts, type PlayState } from "./schemas.ts";
 import { declaredSends, sendLines } from "./send-to.ts";
 import { loadPrereqs, loadSetup, personTodos } from "./setup.ts";
-import { readSnapshot, shownSnapshot } from "./snapshot.ts";
+import { readSnapshot, shownSnapshot, signedSnapshot } from "./snapshot.ts";
 import { catalogNames, declaredWriteSwitches, primitiveNodes } from "./standard-constraints.ts";
 import { TRIGGER_TYPES } from "../clay/triggers.ts";
 import { againstLimit, type Cost, costOf, creditWords, recordCost, type Runs, runsAMonth, runsAStart, usable, type Volume } from "./live-cost.ts";
@@ -1655,18 +1656,18 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
   if (gate === "B") {
     // Approved at Gate A by an older gw, and refused at Gate B: said before what was built.
     const replan = listedAfterGateA(f, play);
-    const unaudited = play.stage === "gate_b" ? auditProblem(f, play) : null;
+    const unaudited = play.stage === "gate_b" && !gateReplan(f, play) ? auditProblem(f, play) : null; // a new plan comes first, and is audited again
     const plan = readPlanSends(f, play);
     const estimated = creditEstimate(f, play);
     const cuts = readCutCounts(dir);
     const builds = play.deliverable === "workflow" || buildsFunction(play.deliverable);
-    // One that isn't this play's own is named among the report's problems, and nothing is shown from it.
-    const { snap, problem: notOwn } = builds ? readSnapshot(f, play) : { snap: null };
+    // One that isn't this play's own is named among the report's problems, and nothing is shown from it. A missing or damaged one is the first thing to read.
+    const { snap } = builds ? readSnapshot(f, play) : { snap: null };
     const edited = plan ? editedNumbers(f, play) : new Map<string, Edited[]>();
     const planned = plan && (plannedSteps({ plan: planOf(dir) ?? "", sends: plan, functions: catalogNames(dir), twin: f.config.clay !== "live" })?.map((p) => (edited.has(p.key) ? { ...p, approved: edited.get(p.key)! } : p)) ?? null);
     const built = plan ? withFieldNames(f, play, builtSteps(f, play)) : null;
     const missing = [
-      ...(builds && !snap && !notOwn ? [`snapshot.json ${existsSync(join(dir, "snapshot.json")) ? "can't be read, or isn't as Greenware signed it" : "is missing"}. Without it this can't show which version goes live, which steps it has, or what Build added and left out`] : []),
+      ...(builds && !signedSnapshot(f, play) ? [`snapshot.json ${existsSync(join(dir, "snapshot.json")) ? "can't be read, or isn't as Greenware signed it" : "is missing"}. Without it this can't show which version goes live, which steps it has, or what Build added and left out`] : []),
       ...(play.deliverable === "workflow" && snap && !snap.planGraph ? ["snapshot.json holds no comparison of the draft with the plan, so this can't show what Build added or left out"] : []),
       ...(play.deliverable === "workflow" && snap && !planned ? ["Greenware can't read the steps of the plan you approved (plan.md), so it can't say which of the draft's steps you approved, or what is missing. Compare the draft with the plan yourself"] : []),
       ...(play.deliverable === "workflow" && snap && planned && !built ? ["Greenware can't read which steps the draft has, so it can't compare them with the plan you approved"] : []),

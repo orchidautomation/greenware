@@ -10,7 +10,7 @@ import { buildsFunction } from "./pipeline.ts";
 import { playDir, type PlayRef } from "./play.ts";
 import type { OptOutUse, PlayState, SnapshotRecord } from "./schemas.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { shownSnapshot } from "./snapshot.ts";
 import { primitiveNodes } from "./standard-constraints.ts";
 import { audienceTable, section, SUPPRESSION_REF } from "./validate.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
@@ -288,7 +288,7 @@ export function recordsLine(f: Factory, play: PlayState, gate: "A" | "B"): { tex
     if (text === null || !planReaches(text)) return null;
     live = tested = planUse(f, play, text);
   } else {
-    const snap = snapshotOf(f, play);
+    const snap = shownSnapshot(f, play);
     if (!draftReaches(snap)) return null;
     live = snap?.optOuts?.live;
     tested = snap?.optOuts?.tested;

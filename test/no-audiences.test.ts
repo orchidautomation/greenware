@@ -589,7 +589,7 @@ test("gw export reads the workflow the engine signed, and refuses when build.jso
     [build.replace("nd_res", "nd_raw"), snapshot, /build\.json says the step nd_raw is "\[GREENWARE\] result", and the signed snapshot says it is "Look up person"/],
     [build.replace("nd_res", "nd_gone"), snapshot, /the signed snapshot has no such step/],
     // The snapshot changed to match, without this factory's signature; another play's, signed; none.
-    [build.replace("wf_9", "wf_other"), snapshot.replace("wf_9", "wf_other"), /snapshot\.json that isn't as this factory signed it/],
+    [build.replace("wf_9", "wf_other"), snapshot.replace("wf_9", "wf_other"), /its snapshot\.json isn't as this factory signed it.*so it isn't used\./],
     [build, resigned({ play: "acme/p2" }), /snapshot\.json is acme\/p2's, not its own/],
     [build, null, /has no signed snapshot/],
   ];
