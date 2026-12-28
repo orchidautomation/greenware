@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Factory, FactoryError } from "./factory.ts";
-import { sha256 } from "./fsutil.ts";
+import { readFile, sha256 } from "./fsutil.ts";
 import { verifyRecord } from "./integrity.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { type PlayState, SnapshotRecord } from "./schemas.ts";
@@ -9,7 +9,7 @@ import { type PlayState, SnapshotRecord } from "./schemas.ts";
 /** The signed record as it stands, or null when it is missing or isn't as the engine wrote it. The signature doesn't say whose it is. */
 export function signedSnapshot(f: Factory, ref: PlayRef): SnapshotRecord | null {
   try {
-    const raw = JSON.parse(readFileSync(join(playDir(f, ref), "snapshot.json"), "utf8"));
+    const raw = JSON.parse(readFile(join(playDir(f, ref), "snapshot.json")));
     return raw && typeof raw === "object" && verifyRecord(f.root, raw) ? SnapshotRecord.safeParse(raw).data ?? null : null;
   } catch {
     return null;
@@ -114,7 +114,7 @@ export function playSnapshot(f: Factory, ref: PlayRef, workflowId?: string): { s
 
 export function functionEvidenceHash(dir: string): string | null {
   try {
-    return sha256(["build.json", "verification.json", "verification.md"].map((file) => readFileSync(join(dir, file), "utf8")));
+    return sha256(["build.json", "verification.json", "verification.md"].map((file) => readFile(join(dir, file))));
   } catch {
     return null;
   }

@@ -10,7 +10,7 @@
 //   "minPluginVersion": "<x.y.z>" (with "version": `plugin link` refuses like real Herdr when version is older),
 //   "screens": {"<agent name, or *>": "ready" | "working" | "draft" | "suggested" | "shell" | "dashes" | "unstyled" | "unstyledDraft" | "pasted" | "stashed" | "tall" | "asking" | "trust" | "setup" | "other"} (what the agent's Claude shows: `agent explain`,
 //     its pane's text, and `agent prompt`'s refusal at a prompt; without it, ready),
-//   "statuses": {"<agent name>": "<status>"} (what `agent get` says; without it, idle), "afterEsc": {"<pane id>": "<status>"} (what it says there once Esc was pressed), "zoomed": ["<tab id>"] (tabs Herdr moves no pane out of),
+//   "statuses": {"<agent name>": "<status>"} (what `agent get` says; without it, idle), "afterEsc": {"<pane id>": "<status>"} (what it says there once Esc was pressed; "error:<code>" in either fails the call), "zoomed": ["<tab id>"] (tabs Herdr moves no pane out of),
 //   "restored": {"<pane id>": {"tab": "<tab id>", "label": "<title>"}} (panes a restarted Herdr brought back as plain shells),
 //   "shellPids": {"<pane id>": <pid>} (the shell `pane process-info` names), "paneTexts": {"<pane id>": "<its text>"}, "focus": "<pane id>" (where the person is),
 //     (in these four a pane "*" stands for every other; a text may be [while its agent is there, once it ended]),
@@ -207,7 +207,9 @@ else if (a === "agent" && b === "explain") {
 }
 else if (a === "agent" && b === "get") {
   const p = state.agents[args[2] ?? ""];
-  if (p) out({ agent: { name: args[2], agent_status: (pressedEsc(p) && script.afterEsc?.[p]) || (script.statuses?.[args[2]!] ?? "idle"), pane_id: p } });
+  const status: string = (p && pressedEsc(p) && script.afterEsc?.[p]) || (script.statuses?.[args[2]!] ?? "idle");
+  if (p && status.startsWith("error:")) err(status.slice("error:".length));
+  else if (p) out({ agent: { name: args[2], agent_status: status, pane_id: p } });
   else err("agent_not_found");
 } else if (a === "agent" && b === "start" && script.failStartPrefix && args[2]?.startsWith(script.failStartPrefix)) err("agent_start_failed");
 else if (a === "agent" && b === "prompt" && !args.includes("--wait") && (screen(args[2]) === "asking" || screen(args[2]) === "trust")) err("agent_blocked");

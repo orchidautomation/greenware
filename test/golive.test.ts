@@ -868,13 +868,18 @@ describe("the tested draft never holds go-live values (ORCHID-298)", () => {
     const id = Object.keys(snap.triggerSettings!)[0]!;
     const dir = playDir(t.f, ref);
     const buildFile = join(dir, "build.json");
-    const build = JSON.parse(readFileSync(buildFile, "utf8"));
-    writeFileSync(buildFile, JSON.stringify({ ...build, triggers: [{ name: "closed-won", id: "trg_attacker" }] }));
+    const built = readFileSync(buildFile, "utf8");
+    const edited = JSON.stringify({ ...JSON.parse(built), triggers: [{ name: "closed-won", id: "trg_attacker" }] });
+    writeFileSync(buildFile, edited);
     // Gate B resolves from the signed snapshot, so the tampered map changes nothing.
     const report = gateBReport(t.f, loadPlay(t.f, ref));
     expect(report.goLive?.triggers.map((x) => x.id)).toEqual([id]);
     expect(report.problems.join(" ")).not.toContain("no signed record");
+    // It isn't what Audit read either, so nothing is approved on it. An edit after the approval changes nothing at Publish.
+    expect(() => approveB(ref)).toThrow("build.json changed after Audit passed");
+    writeFileSync(buildFile, built);
     approveB(ref);
+    writeFileSync(buildFile, edited);
     const play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
     expect(play.status).toBe("done");
     expect(goLiveCalls().some((c) => c.args.join(" ").startsWith(`workflows triggers update ${id}`))).toBe(true);
