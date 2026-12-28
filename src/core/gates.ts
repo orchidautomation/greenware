@@ -15,7 +15,7 @@ import { HOLD_ALL, NO_REPS, noteApprovedList, nothingHandedOff, ownerFieldNow, r
 import { followReps } from "./reps-question.ts";
 import { clayList } from "./fix-list.ts";
 import { revertGoLive, untestedValues } from "./golive-publish.ts";
-import { earlierPublishes, refusedDraft } from "./publish-refusal.ts";
+import { draftNames, earlierPublishes, refusedDraft, savedReasons } from "./publish-refusal.ts";
 import { askedWith } from "./kept-draft.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
@@ -3836,9 +3836,10 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   }
   const kept = state.attempts.filter((a) => a.stage !== back || a.outcome === "success");
   for (const name of [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
-  if (refused) clayList(f, state, "publish", "a person reopened a gate", waits.reasons);
+  const reasons = refused ? savedReasons(waits, draftNames(refused)) : [];
+  if (refused) clayList(f, state, "publish", "a person reopened a gate", reasons);
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing, decided: decidedAsShown(f, state) } : undefined;
-  setStatus(f, { ...state, ...decidedSince(state), ...startedAgain(state, "gw reopen"), said, builtGone: builtGone ?? state.builtGone, stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(state.stage === "publish" && state.deliverable === "workflow" ? { publishSeen: { live: null, requests, sent: earlierPublishes(f, state).count, ...(builtGone ? { gone: true as const } : {}) } } : {}), ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), asked: askedWith(state, { gate: d.gate, did: "reopened", at: voided.at, text: d.comment }), goLive: undefined, testedDraft: undefined, ...gone, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
+  setStatus(f, { ...state, ...decidedSince(state), ...startedAgain(state, "gw reopen"), said, builtGone: builtGone ?? state.builtGone, stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(state.stage === "publish" && state.deliverable === "workflow" ? { publishSeen: { live: null, requests, sent: earlierPublishes(f, state).count, ...(builtGone ? { gone: true as const } : {}) } } : {}), ...(refused ? { publishRefused: refusedDraft(refused, reasons, waits.same) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), asked: askedWith(state, { gate: d.gate, did: "reopened", at: voided.at, text: d.comment }), goLive: undefined, testedDraft: undefined, ...gone, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
 }
 
 /**

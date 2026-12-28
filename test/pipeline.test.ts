@@ -107,7 +107,7 @@ describe("the full factory on the Clay twin", () => {
     const play = await advance(t.f, ref, { runner });
     expect(play.status).toBe("manual");
     const errs = play.attempts.filter((a) => a.stage === "build").flatMap((a) => a.errors);
-    expect(errs.some((e) => e.includes("graph validate: Workflow has no trigger"))).toBe(true);
+    expect(errs.some((e) => e.includes("graph validate: something it needs is missing (gw show acme/"))).toBe(true);
   }, 30_000);
 
   test("a node update that is never read back fails Build (incomingEdges is replaced wholesale)", async () => {

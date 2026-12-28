@@ -11,9 +11,10 @@ import { addClient, loadFactory } from "../src/core/factory.ts";
 import { decideGate, GATE_ARTIFACTS, gateAArtifactProblem, gateArtifacts, gateFingerprint, isGateApproved } from "../src/core/gates.ts";
 import { goesToGit } from "../src/core/kept-addresses.ts";
 import { listPlays, loadPlay, playDir, readEvents } from "../src/core/play.ts";
+import { hideAddressesIn } from "../src/core/private-errors.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
-import { Conversion, WorkbookSnapshot } from "../src/core/schemas.ts";
+import { Conversion, type StageId, WorkbookSnapshot } from "../src/core/schemas.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { WORKBOOK_FILE, withoutSecrets } from "../src/core/workbook.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
@@ -292,6 +293,33 @@ test("each address a column's logic uses is asked for once, and the play goes on
   writeFileSync(file, `${readFileSync(file, "utf8")}\nSend UK leads to ${mark("email 2")}\n`);
   expect(validateStage("plan", playDir(t.f, ref), t.f.config, "acme/wb").join("\n")).toContain('plan.md holds "[hidden-by-greenware: …]"');
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow('plan.md holds "[hidden-by-greenware: …]"');
+});
+
+test("what agents report in a workbook play keeps each numbered marker whole, beside an address that is taken out", async () => {
+  await importedColumns(routes(US!, UK!));
+  const dir = playDir(t.f, ref);
+  const marks = [mark("email 1"), mark("email 2"), mark("phone number 1"), mark("phone number 12")];
+  // Each one alone, in a formula, escaped, and right beside what a failed row's error said.
+  const said = [
+    ...marks, ...marks.map((m) => `to == "${m}"`), marks.join(""), encodeURIComponent(marks[1]!), JSON.stringify({ to: marks[1] }),
+    ...marks.flatMap((m) => [`${m} LEAK`, `LEAK ${m}`, `${m}: LEAK`, `'LEAK' ${m}`, `phone ${m} LEAK`]),
+  ];
+  const files: Partial<Record<StageId, [json: string, md: string]>> = {
+    build: ["build.json", "build.md"], verify: ["verification.json", "verification.md"], audit: ["audit.json", "audit.md"], document: ["blocked.json", join("deliverables", "README.md")],
+  };
+  mkdirSync(join(dir, "deliverables"), { recursive: true });
+  const saved = readFileSync(join(dir, WORKBOOK_FILE), "utf8");
+  for (const leak of ["row.person@acme.example", "+44 20 7946 0999", "415-555-0199"]) {
+    const [given, kept] = [leak, "…"].map((x) => said.map((line) => line.replaceAll("LEAK", x)));
+    for (const [stage, [json, md]] of Object.entries(files) as [StageId, [string, string]][]) {
+      writeFileSync(join(dir, json), JSON.stringify({ notes: given }));
+      writeFileSync(join(dir, md), given!.join("\n"));
+      hideAddressesIn(t.f, ref, stage);
+      expect([stage, leak, JSON.parse(readFileSync(join(dir, json), "utf8")).notes]).toEqual([stage, leak, kept]);
+      expect([stage, leak, readFileSync(join(dir, md), "utf8").split("\n")]).toEqual([stage, leak, kept!]);
+    }
+  }
+  expect(readFileSync(join(dir, WORKBOOK_FILE), "utf8")).toBe(saved);
 });
 
 function overlayOf(conversion: unknown): string {

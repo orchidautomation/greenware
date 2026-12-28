@@ -275,6 +275,29 @@ describe("Verify keeps earlier acceptances, keyed by snapshot (GREE-14 #17)", ()
     expect(play.statusMessage).toContain("A2: Accept or reject the 400-credit overrun");
   }, 90_000);
 
+  test("a ruling on a finding with an address taken out is asked again on the next draft, cited or not: another address reads the same", async () => {
+    for (const cites of [{}, { ruling: "verify.A2" }]) {
+      t = tempFactory();
+      const ref = await toGateA();
+      let n = 0;
+      const verify: Override = verifyWith((v) => {
+        n++;
+        v[1] = { id: "A2", status: "failed", needsHuman: true, evidence: "sent", fix: `Accept that ${n === 1 ? "sam" : "kim"}@globex.example is written to`, ...(n > 1 ? cites : {}) };
+        if (n === 1) v[0] = { id: "A1", status: "failed", evidence: "dropped", fix: "Hold lookup-failed rows" };
+      });
+      const run = () => advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 30 });
+      await run();
+      acceptFindings(t.f, ref, { comment: "Hold them. That one asked for it.", by: "sam" });
+      const asked = await run();
+      expect(asked).toMatchObject({ stage: "verify", status: "manual" });
+      expect(asked.statusMessage).toContain("A2: Accept that … is written to");
+      // Ruled on for this draft, the play goes on.
+      acceptFindings(t.f, ref, { comment: "This one asked for it too.", by: "sam" });
+      expect(await run()).toMatchObject({ stage: "gate_b", status: "gate" });
+      t.cleanup();
+    }
+  }, 90_000);
+
   test("the Verify prompt points at the rulings", () => {
     expect(readFileSync(join(import.meta.dir, "..", "prompts", "stages", "verify.md"), "utf8")).toContain("feedback/accepted-verify-");
   });

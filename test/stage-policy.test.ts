@@ -146,7 +146,7 @@ test("the other signs match themselves: a stage starts, with the folder as it is
     expect([name, problems(root).headless, problems(root).herdr]).toEqual([name, null, null]);
     const play = join(root, "plays", "acme", "p1");
     const rules = stageDisallowedTools({ factory: { root } as Factory, play: { client: "acme", id: "p1" }, stage: "build", attempt: 1, dir: play } as unknown as StageContext);
-    for (const rule of [`Read(/${root}/clients/**)`, `Edit(/${root}/factory.yaml)`, `Edit(/${play}/state.json)`, `Edit(/${play}/**/tsconfig.json)`]) expect(rules).toContain(rule);
+    for (const rule of [`Read(/${root}/clients/**)`, `Edit(/${root}/factory.yaml)`, `Edit(/${play}/state.json)`, `Edit(/${play}/.greenware/errors.jsonl)`, `Edit(/${play}/**/tsconfig.json)`]) expect(rules).toContain(rule);
   }
 });
 

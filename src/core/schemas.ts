@@ -1,10 +1,14 @@
 import { z } from "zod";
 import { closest } from "./fsutil.ts";
 import { asList, asNumber, asText, AUDIT_AREAS, auditFinding } from "./lenient.ts";
+import { isSavedKind, withoutErrorText } from "./error-kind.ts";
 import { fieldKey, SHARED_LEDGER_FIELDS } from "./field-budget.ts";
 import { DEFAULT_MAX_UNVERIFIED_SHARE, DEFAULT_MIN_REAL_ROWS, RECORD_ORIGINS } from "./coverage.ts";
 import { TRIGGER_NEEDS } from "./trigger-plan.ts";
 import { TRIGGER_TYPES } from "../clay/triggers.ts";
+
+/** What a file git takes says of an error: its kind and the run it was in, never its text (private-errors.ts). */
+const ErrorNamed = { errorKind: z.string().refine(isSavedKind).optional().catch(undefined), runId: z.string().optional().catch(undefined) };
 
 /** Stages in pipeline order. S1 implements decompose → gate_a; later slices add the rest. */
 export const STAGES = [
@@ -251,7 +255,7 @@ export const PlayState = z.object({
    * The first step that failed on every real row and went back to Build for it, once for each plan (a hash of plan.md): the
    * step, its error, and Build's answer when it changed nothing. Gate B says so while plan, step and error are the same (ORCHID-782).
    */
-  firstStepSent: z.object({ plan: z.string(), step: z.string(), error: z.string().optional(), answer: z.string().optional() }).optional().catch(undefined),
+  firstStepSent: z.preprocess(withoutErrorText, z.object({ plan: z.string(), step: z.string(), ...ErrorNamed, answer: z.string().optional() }).optional()).catch(undefined),
   /** For each stage, the stop a person last started the play again from, and how often in a row it was that one (same-stop.ts). */
   startedAgain: z.array(z.object({ stage: StageId, key: z.string(), times: z.number().int().positive(), /** The stage's output had passed its checks, and the play stopped after that. */ passed: z.boolean().optional(), /** A reopening was tried at this stop, whatever came later. */ reopened: z.boolean().optional() })).optional().catch(undefined),
   /** Checks that failed in an accepted report and that none has proven on real records since (failed-checks.ts), each with a hash of what the contract asks. Missing: no report was accepted since gw keeps this. `at`: when it was recorded; only runs since then can clear it. `draft`: only a read of this draft showed the failure. `unread`: the earlier report can't be read, so nobody knows. */
@@ -344,7 +348,10 @@ export const PlayState = z.object({
     at: z.string(),
     workflowId: z.string(),
     snapshotId: z.string(),
+    /** The draft's steps Clay named and what is wrong with each, in Greenware's words: Clay's own are in the play's private file (private-errors.ts). */
     reasons: z.array(z.string()),
+    /** A keyed hash of Clay's first reason, to know it again. */
+    same: z.string().optional(),
     /** Clay gave the same reason for the draft before this one. */
     repeated: z.boolean().optional(),
     /** The refused draft as Build recorded it. */
@@ -363,6 +370,7 @@ export const PlayState = z.object({
     failure: z.string(),
     about: z.enum(["draft", "unnamed", "argument", "access"]),
     reasons: z.array(z.string()),
+    same: z.string().optional(),
   }).optional(),
   /**
    * What Clay showed when Publish last read it: the live version no play recorded, and each approval request. `sent`: how
@@ -1168,16 +1176,14 @@ export const Verification = z.object({
     )
     .min(1),
   /** Tests Verify says were meant to stop, each with words of the approved plan or contract it says ask for the stop (expected-stops.ts). */
-  expectedStops: z.array(z.object({
+  expectedStops: z.array(z.preprocess(withoutErrorText, z.object({
     nodeId: z.string().min(1), runId: z.string().min(1),
-    /** Words of the error the step had to stop with. */
-    says: z.string().trim().min(8),
+    /** Words of the error the step had to stop with. The engine takes them out as Verify ends and keeps them in the play's private file (private-errors.ts). */
+    says: z.string().trim().min(8).optional(),
     line: z.string().trim().min(12),
-    /** Written by the engine: the error the step really stopped with, secrets hidden. */
-    error: z.string().optional().catch(undefined),
-    /** Written by the engine: that error holds what looks like a secret, so nothing of it is kept. */
-    hidden: z.literal(true).optional().catch(undefined),
-  })).optional(),
+    /** Written by the engine: the kind of error the step really stopped with. */
+    errorKind: ErrorNamed.errorKind,
+  }))).optional(),
   creditsUsed: z.number().nonnegative().default(0),
   /** The engine counts these itself and writes its number here when Verify passes, so nothing Verify writes can be wrong. */
   realRecordsTested: z.preprocess(asNumber, z.number().int().nonnegative()).catch(0),
@@ -1193,12 +1199,12 @@ export const Verification = z.object({
    * `passedLater`: how many of `rows` completed every step they failed at, in a run that finished after their last failure;
    * `morePassedLater`, of the ones that failed elsewhere. `notReached`: how many of `rows` had later runs, none of which reached `step`.
    */
-  stopped: z.object({
-    step: z.string(), rows: z.number().int().positive(), of: z.number().int().positive(), first: z.boolean(), error: z.string().optional(),
+  stopped: z.preprocess(withoutErrorText, z.object({
+    step: z.string(), rows: z.number().int().positive(), of: z.number().int().positive(), first: z.boolean(), ...ErrorNamed,
     failed: z.number().int().positive().optional(), kind: z.literal("other").optional(),
     passedLater: z.number().int().positive().optional(), notReached: z.number().int().positive().optional(), morePassedLater: z.number().int().positive().optional(),
     others: z.object({ rows: z.number().int().positive(), of: z.number().int().positive(), passedLater: z.number().int().positive().optional() }).optional(),
-  }).optional().catch(undefined),
+  }).optional()).catch(undefined),
   /** Written by the engine: how many of those runs it couldn't read, or hadn't finished. */
   runsUnread: z.number().int().positive().optional().catch(undefined),
   /** Written by the engine: it read who supplied each row it counted. Missing when an older gw counted them by Clay's label alone. */

@@ -8,6 +8,7 @@ import { readJson, writeJson } from "./fsutil.ts";
 import { contentChanges, edgeChanges, matchesFingerprint, nodeContent } from "./graph-diff.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
 import { type DraftView, editLabel, editLine, type GoLiveEdit, holds, MISSING, type Read, readDraft, resolve, type Resolved, show, shown, signedTriggerNames, stable, valueAt, withValueAt } from "./golive.ts";
+import { clayFailure } from "./publish-refusal.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { changedSettings } from "./trigger-record.ts";
 
@@ -149,7 +150,7 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
     const top = edit.path[0]!;
     const input = JSON.stringify({ [top]: body[top] });
     const sent = r.kind === "node" ? write(["workflows", "nodes", "update", wf, r.id, "--input", input]) : write(["workflows", "triggers", "update", r.id, "--input", input]);
-    if (sent.exitCode !== 0) return `go-live: Clay refused ${editLabel(edit)} (exit ${sent.exitCode}: ${sent.stderr.trim().slice(0, 200)}). gw published nothing now; gw retry resumes from the edits already applied`;
+    if (sent.exitCode !== 0) return `go-live: Clay refused ${editLabel(edit)} (exit ${sent.exitCode}: ${clayFailure(f, play, snap, sent)}). gw published nothing now; gw retry resumes from the edits already applied`;
   }
   // Read back every edit, then prove nothing else moved: untargeted nodes by fingerprint, targeted nodes and
   // triggers with their edited paths set back to the tested value, the wiring and the workflow's settings.
@@ -197,7 +198,7 @@ export function revertGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, 
     const top = r.edit.path[0]!;
     const input = JSON.stringify({ [top]: body[top] ?? null });
     const sent = r.kind === "node" ? write(["workflows", "nodes", "update", wf, r.id, "--input", input]) : write(["workflows", "triggers", "update", r.id, "--input", input]);
-    if (sent.exitCode !== 0) return `Clay refused ${editLabel(r.edit)} (exit ${sent.exitCode}: ${sent.stderr.trim().slice(0, 200)})`;
+    if (sent.exitCode !== 0) return `Clay refused ${editLabel(r.edit)} (exit ${sent.exitCode}: ${clayFailure(f, play, snap, sent)})`;
   }
   const after = readDraft(read, wf);
   if (typeof after === "string") return after;

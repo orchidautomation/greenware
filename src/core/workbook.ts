@@ -11,7 +11,7 @@ import { FactoryError, readJson, zodIssues } from "./fsutil.ts";
 import { foldName, saysNothing } from "./lenient.ts";
 import { nodeKind, planGraph } from "./plan-graph.ts";
 import { printable } from "./printable.ts";
-import { hidePeopleAs, marker } from "./private-data.ts";
+import { marker, peopleIn } from "./private-data.ts";
 import { Conversion, type PlayState, WorkbookSnapshot } from "./schemas.ts";
 import { findSecrets, plain } from "./secrets.ts";
 
@@ -121,7 +121,7 @@ const PERSON = /^(?:email|phone number) \d+$/;
  * its own number across the workbook, in the order they are read, so two people never read as one.
  */
 function withoutPeople(text: string, found: Set<string>, hidden: Hidden): string {
-  return hidePeopleAs(text, (kind, value) => {
+  return peopleIn(text, (value, kind) => {
     const same = kind === "email" ? value.replace(/^'+/, "").replace(/%40/i, "@").toLowerCase() : value.replace(/[^\d+]/g, "");
     const name = hidden.get(same) ?? `${kind} ${[...hidden.values()].filter((x) => x.startsWith(kind)).length + 1}`;
     hidden.set(same, name);

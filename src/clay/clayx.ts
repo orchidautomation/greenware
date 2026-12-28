@@ -11,6 +11,7 @@ import { canonical, keyedHash } from "../core/integrity.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { type HeldData, type JudgedStep, type LeavingStep, ledgerPath, type LedgerResolution, type LedgerStart, readLedger, resolveCallCommand, unanswered as unansweredCall } from "../core/ledger.ts";
 import { GENERATED_VALUE, hiddenArgs, hiddenInWrite, hideArgs, hidePrivate } from "../core/private-data.ts";
+import { keepErrors } from "../core/private-errors.ts";
 import { keepSpent, requireSpentFolder } from "../core/spent-record.ts";
 import { holdsTestDataset } from "../core/trigger-plan.ts";
 import { BUILD_TEST_ALLOWANCE, buildTestSpend, costOf, costShape, CREATED_SLACK_MS, creditLimit, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, nextRunCost, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, settlesIn, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
@@ -3080,6 +3081,10 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
   if (!classified.help) {
     const sent = { ...(callId ? { call: callId } : {}), since: new Date(asked).toISOString() };
     if (result.exitCode === 0) {
+      if (o.play) {
+        const { flags, positionals } = argParts(args, classified.path.length);
+        keepErrors(o.factory, o.play, classified.path.join(" "), json, positionals, flags.get("--node-id"));
+      }
       if (o.play && classified.path.join(" ") === "workflows runs get") meterRun(o, json, workflowScope(o.factory, o.client, o.play).ids, asked);
       recordResource(o, args, classified, json, sent);
     } else if (!definitelyNotAccepted(result)) recordAmbiguousCreate(o, args, sent);

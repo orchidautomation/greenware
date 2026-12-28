@@ -6,6 +6,7 @@ import { heldPublish, isPublishCall, type LedgerCall, type LedgerResolution, typ
 import { lostLines } from "./spent-record.ts";
 import { refString } from "./play.ts";
 import { hideClayText } from "./private-data.ts";
+import { clayWordsAt, keepClayWords, reasonKey, reasonShown } from "./private-errors.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
 import { shownSnapshot } from "./snapshot.ts";
 
@@ -15,9 +16,11 @@ import { shownSnapshot } from "./snapshot.ts";
  * workflow what neither names a step of the draft nor comes with a failed validation of it stays at Publish.
  */
 
-/** What Clay found wrong with the draft, in its words, when it refused to publish it (capReasons). */
+/** What Clay found wrong with the draft when it refused to publish it: the steps it names and what is wrong with each, never its words (private-errors.ts). */
 export interface DraftRefusal {
   reasons: string[];
+  /** A keyed hash of its first reason, to know the same one again. */
+  same?: string;
   /** Clay passes the tested draft and refuses it only with golive.md's edits in: Build has nothing to fix, the plan does. */
   goLive?: boolean;
 }
@@ -73,22 +76,15 @@ const Refusal = z.object({
   }),
 });
 
-/** The play keeps Clay's reasons in committed files and Build reads them, so what Clay quotes of a step loses its keys first. */
+/** What Clay quotes of a step loses its keys first, also for the play's private file. */
 const oneLine = (s: string) => hideClayText(s.replace(/\s+/g, " ").trim()).slice(0, 400);
 
 /** Enough to fix a draft by; Clay can list one per step and input. */
 const MAX_REASONS = 10;
 export function capReasons(reasons: string[]): string[] {
-  // What validation found comes in here as Clay said it.
-  const all = [...new Set(reasons.map(hideClayText))];
+  const all = [...new Set(reasons)];
   return all.length > MAX_REASONS ? [...all.slice(0, MAX_REASONS), `${all.length - MAX_REASONS} more reasons Clay gave are left out here`] : all;
 }
-
-/** Two refusals give the same reason, whatever ids Clay put in it. */
-export const sameReason = (a: string | undefined, b: string | undefined): boolean => {
-  const bare = (s: string) => s.replace(/\b[a-z]+_[A-Za-z0-9]{4,}\b/g, "").toLowerCase().trim();
-  return a !== undefined && b !== undefined && bare(a) === bare(b);
-};
 
 /** The names a person or an agent gave the draft's steps and triggers. */
 export const draftNames = (snap: SnapshotRecord): string[] => [...Object.values(snap.draftNodes ?? {}).map((n) => n.name), ...Object.values(snap.planTriggers ?? {})].filter((n) => n.trim());
@@ -118,8 +114,20 @@ function withoutNames(text: string, names: string[]): { text: string; quoted: st
  */
 export interface Refused {
   about: "draft" | "unnamed" | "argument" | "access";
+  /** Clay's own words from `draftRefusal`; what is saved of them says only the steps and what is wrong (keptRefusal). */
   reasons: string[];
+  same?: string;
 }
+
+/** What Clay said of a draft, put away in the play's private file, and what may be said of it everywhere else. */
+export function keptReasons(f: Factory, play: PlayState, snap: SnapshotRecord | null, said: readonly string[], of = snap?.snapshotId ?? "the draft", names = snap ? draftNames(snap) : []): string[] {
+  keepClayWords(f, play, of, said.map(oneLine));
+  return [...new Set(said.map((x) => reasonShown(x, names)))];
+}
+
+/** The same for a refused publish. One that was saved before stays as it is. */
+export const keptRefusal = (f: Factory, play: PlayState, snap: SnapshotRecord, r: Refused | null): Refused | null =>
+  r && { ...r, reasons: keptReasons(f, play, snap, r.reasons), same: reasonKey(f.root, r.reasons[0]) };
 
 /** What Clay's answer says about a publish it refused as invalid; null for every other failure. */
 export function draftRefusal(r: { exitCode: number; stderr: string; denied?: string }, names: string[] = []): Refused | null {
@@ -142,6 +150,25 @@ export function draftRefusal(r: { exitCode: number; stderr: string; denied?: str
   return { about, reasons };
 }
 
+/** What the play has of a refusal, as it may be said and saved: an earlier Greenware kept Clay's own words, which have no key beside them. */
+export const savedReasons = (r: { reasons: string[]; same?: string }, names: readonly string[]): string[] =>
+  r.same === undefined ? [...new Set(r.reasons.map((x) => reasonShown(x, names)))] : r.reasons;
+
+/** What a line says of something Clay didn't do to the draft: of a refusal, the steps it names and what is wrong, with its words put away; of anything else (no answer, a login), Clay's message. */
+export function clayFailure(f: Factory, play: PlayState, snap: SnapshotRecord, r: { exitCode: number; stderr: string; denied?: string }): string {
+  const refused = keptRefusal(f, play, snap, draftRefusal(r, draftNames(snap)));
+  return refused ? `${refused.reasons[0]} (${clayWordsAt(play)})` : errorMessage(r.stderr);
+}
+
+/** The message in Clay's error envelope, or the start of what it printed. */
+export function errorMessage(stderr: string): string {
+  try {
+    return (JSON.parse(stderr.trim().split("\n").at(-1)!) as { error: { message: string } }).error.message;
+  } catch {
+    return stderr.trim().slice(0, 200);
+  }
+}
+
 /** Whether Build can fix it: Clay names something in the draft, or its validation of the draft fails too (`found`). */
 export const draftAtFault = (r: Refused, found: string[] | null): boolean => r.about === "draft" || (r.about !== "access" && Boolean(found?.length));
 
@@ -149,9 +176,9 @@ export const draftAtFault = (r: Refused, found: string[] | null): boolean => r.a
 export const reopenForDraft = (play: PlayState): string => `gw reopen ${refString(play)} --gate B --comment "<what Build should change in the draft>"`;
 
 /** The refused draft, for the play's record. */
-export function refusedDraft(snap: SnapshotRecord, reasons: string[]): NonNullable<PlayState["publishRefused"]> {
+export function refusedDraft(snap: SnapshotRecord, reasons: string[], same?: string): NonNullable<PlayState["publishRefused"]> {
   return {
-    at: nowIso(), workflowId: snap.workflowId, snapshotId: snap.snapshotId, reasons,
+    at: nowIso(), workflowId: snap.workflowId, snapshotId: snap.snapshotId, reasons, ...(same ? { same } : {}),
     ...(snap.draftNodes ? { draftNodes: Object.fromEntries(Object.entries(snap.draftNodes).map(([id, n]) => [id, { name: n.name, hash: n.hash }])) } : {}),
     ...(snap.triggerSettings ? { triggers: triggerHashes(snap) } : {}),
   };

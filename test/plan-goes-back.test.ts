@@ -16,6 +16,7 @@ import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
+import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { StageContext } from "../src/runner/types.ts";
 import { detailLines } from "../src/tui/model.ts";
@@ -204,7 +205,9 @@ test("a draft an older gw built that Clay refuses now goes back to Build before 
   expect(now()).toMatchObject({ stage: "build", status: "ready", buildLoops: 1 });
   expect(now().attempts.filter((a) => a.stage === "verify")).toEqual([]);
   const feedback = join(playDir(t.f, play), "feedback");
-  expect(readFileSync(join(feedback, readdirSync(feedback)[0]!), "utf8")).toMatch(/Clay refuses the draft: .*entity_type/);
+  expect(readFileSync(join(feedback, readdirSync(feedback)[0]!), "utf8")).toMatch(/Clay refuses the draft: .*\(gw show \S+ has Clay's own words\)/);
+  // Its own words name the input, which Build needs: its prompt has them, from the play's private file.
+  expect(renderStagePrompt(t.f, now(), "build", [])).toMatch(/## The errors, word for word[\s\S]*Clay, of the draft: .*entity_type/);
   await advance(t.f, play, { runner });
   expect(now()).toMatchObject({ stage: "gate_b", status: "gate" });
 });

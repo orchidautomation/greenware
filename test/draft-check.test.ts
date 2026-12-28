@@ -6,6 +6,7 @@ import { acceptFindings, advance, recoverInterrupted, resetForRetry } from "../s
 import { loadApproval, reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
+import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { decideConfirmed as decideGate, decideShown, factoryAt, tempFactory, type TempFactory, wsFacts } from "./helpers.ts";
 
@@ -46,8 +47,11 @@ test("a draft Clay's validation fails goes back to Build with every reason, and 
   expect(back.statusMessage).toContain("Gate B wasn't asked");
   const file = readdirSync(join(playDir(t.f, ref), "feedback")).find((x) => x.startsWith("gate_b-"))!;
   const list = readFileSync(join(playDir(t.f, ref), "feedback", file), "utf8");
-  expect(list).toContain("lost its input");
-  expect(list).toContain("Trigger has no audience");
+  expect(list).toEndWith('> - "Find similar companies": something it needs is missing\n> - something it needs is missing\n');
+  // Clay's own words, which can quote a record, are in Build's prompt and in no file git takes.
+  expect(list + JSON.stringify(back)).not.toMatch(/lost its input|has no audience/);
+  const prompt = renderStagePrompt(t.f, back, "build", []);
+  for (const said of ['Node "Find similar companies" lost its input', "Trigger has no audience"]) expect(prompt).toContain(`> Clay, of the draft: ${said}`);
   validation = null;
   expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
 }, 60_000);
@@ -58,7 +62,7 @@ test("with no build loop left it stops with the reason, and the command it print
   watchValidation(INVALID);
   const stopped = await step();
   expect(stopped).toMatchObject({ stage: "build", status: "manual" });
-  expect(stopped.statusMessage).toContain("lost its input");
+  expect(stopped.statusMessage).toContain('"Find similar companies": something it needs is missing (gw show acme/p-01 has Clay\'s own words)');
   expect(nextStep(t.f, stopped).command).toBe("gw retry acme/p-01 --from build");
   validation = null;
   resetForRetry(t.f, ref, "build");
@@ -130,7 +134,8 @@ test("a function play is checked before Gate B, and one Clay refuses to convert 
   };
   const back = await advance(t.f, fn, { runner: scripted, maxSteps: 1 });
   expect(back).toMatchObject({ stage: "build", status: "ready", buildLoops: 2 });
-  expect(back.statusMessage).toContain("block conversion");
+  expect(back.statusMessage).toContain("Clay refused to publish the draft: a value isn't one Clay takes (gw show acme/fn-01 has Clay's own words)");
+  expect(renderStagePrompt(t.f, back, "build", [])).toContain("block conversion");
   expect(loadApproval(t.f, fn, "B")!.decision).toBe("rejected");
   expect(await advance(t.f, fn, { runner: scripted })).toMatchObject({ stage: "gate_b", status: "gate" });
   approve();

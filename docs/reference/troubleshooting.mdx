@@ -857,7 +857,7 @@ A step test runs one step alone, on made-up inputs. It counts only for a `determ
 
 ```txt
 Nothing was confirmed on real records: 0 of 10 checks, and no real record was tested.
-It stopped at "Find recent wins", the first step: all 3 real records that were run failed there (SOQL query can't be read near ":45 LIMIT 200"). Build was sent this error once and changed nothing: the query is right for Salesforce; simulated Clay can't read it.
+It stopped at "Find recent wins", the first step: all 3 real records that were run failed there (run wfr_7: gw show acme/la-01 has the whole error). Build was sent this failure once and changed nothing: the query is right for Salesforce; simulated Clay can't read it.
 ```
 
 The play is finished as far as the agents could take it, but no check passed on a real record of the client's. The lines after the first say what else was confirmed, which step stopped the records and what publishing turns on. When the first line ends with `checks passed on a file Greenware can't show is the client's own`, the rows came from a CSV file an agent uploaded: save your own list as `test-rows/<trigger>.csv` in the play folder, or add rows you know with `gw test-data <client>/<play> add --rows '[…]'`, and have it verified again. You decide:
@@ -871,8 +871,10 @@ A play that reached Gate B under an older Greenware shows the line too, worked o
 
 ```txt
 3 of 3 checks were confirmed on real records.
-It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner). Greenware couldn't read 2 test runs on this draft, so it can't say how they ended.
+It stopped at "Rank": 1 of the 3 real records that were run failed there (KeyError, run wfr_12: gw show acme/la-01 has the whole error). Greenware couldn't read 2 test runs on this draft, so it can't say how they ended.
 ```
+
+An error can hold the contact it failed on, so the line names only its kind and one run that failed there. `gw show <client>/<play>` prints the words on the computer that ran the test ([how](/guides/running-plays#what-a-failing-step-said)).
 
 Enough records passed for every check, and at least one test run on the same draft failed. Greenware reads every test run its own ledger names, not only the ones Verify's report cites, and a record that failed once is counted even if a later run of it passed. The line then adds `2 of them passed in a later run; 1 has not passed since`, or `All 3 of them passed in a later run` when each completed the step it had failed at. `In a later run it didn't reach "Rank"` means the record took another way that time, so its failure is still open. It doesn't stop you from publishing. Find out whether live records can fail the same way: `gw clay --client <client> workflows runs list <workflowId> --status failed` lists the runs. Then approve, or send it back with `gw reject <client>/<play> --gate B --comment '<what to fix>'`.
 
@@ -973,7 +975,7 @@ Verify declared a test in which a step was [meant to stop](/guides/running-plays
 | `that run took a test row through the draft` | Only a test of the step alone can be declared. A record that stops is always reported |
 | `that run isn't one of this draft's` | The run tested an earlier draft, or doesn't exist |
 
-A declaration that holds is still only the agent's claim, and Greenware can't judge whether the plan asks for the stop. Gate B asks you that under "To check:", with the real error, the plan's whole section with the quoted line marked, the contract's checks of the step, every other line that names the step or its number, and how many lines it doesn't show ([what it prints](/guides/running-plays#what-each-check-was-confirmed-by)). In both, what looks like a key or a password by itself is left out as `…`. The error also loses whatever stands after a name such as `password:`, unless it is plainly a sentence about it, the values in a link's query and a login before a host. In the plan's text, plain words stay, and the line says where to read what is left out. Where part of the error is left out, or all of it, the line prints the `gw clay workflows runs get` command that shows the run.
+A declaration that holds is still only the agent's claim, and Greenware can't judge whether the plan asks for the stop. Gate B asks you that under "To check:", with the kind of error and the run (`gw show` prints the error itself, on the computer that ran the test), the plan's whole section with the quoted line marked, the contract's checks of the step, every other line that names the step or its number, and how many lines it doesn't show ([what it prints](/guides/running-plays#what-each-check-was-confirmed-by)). In both, what looks like a key or a password by itself is left out as `…`. The error also loses whatever stands after a name such as `password:`, unless it is plainly a sentence about it, the values in a link's query and a login before a host. In the plan's text, plain words stay, and the line says where to read what is left out. `gw clay workflows runs get <run> --nodes` shows the run as Clay has it.
 
 Verify retries with the message, so there is usually nothing to do. "The only tests of it on this draft are ones it was meant to stop in" is the other side of the same rule: a check of that step also needs a test in which it works.
 
@@ -1140,7 +1142,15 @@ Build can't finish on this plan: it doesn't say how the workflow is switched on 
 Back to Build: 1 verify finding to fix
 ```
 
-Before Verify starts, Greenware asks Clay whether the draft is valid. A draft an older `gw` built can name an input that Clay no longer takes, and then no test run of it would say anything. The play goes to Build with Clay's reason, as with any other finding, and you have nothing to do. The reason is in the newest `feedback/verify-….md` of the play folder.
+Before Verify starts, Greenware asks Clay whether the draft is valid. A draft an older `gw` built can name an input that Clay no longer takes, and then no test run of it would say anything. The play goes to Build with Clay's reason, as with any other finding, and you have nothing to do. The newest `feedback/verify-….md` of the play folder names the step, and `gw show` has Clay's words.
+
+### "The whole error of … is on the computer that ran the test"
+
+```txt
+The whole error of "Rank" in run wfr_12 is on the computer that ran the test; gw clay workflows runs get wfr_12 --nodes reads it from Clay.
+```
+
+What a failing step said can hold a contact's email, name or phone number, so git never takes it. This computer has a clone of the play, without that file (`plays/<client>/<play>/.greenware/errors.jsonl`). Run `gw show` on the computer that ran the test, or read the run from Clay with the command in the line. "What Clay said of the draft is on the computer that asked it" is the same for a draft Clay refused: the command asks Clay again. Don't commit that file or paste an error into a comment: comments are saved with the play.
 
 ### Verify says rows were left by an older Greenware
 
@@ -2032,7 +2042,7 @@ If the plan table is right and the draft is wrong, rebuild the draft; if the pla
 
 ### "Clay refused to publish the draft"
 
-Clay read the approved draft and wouldn't publish it, and Clay shows nothing live. The play went back to Build with Clay's reason (`feedback/publish-<timestamp>.md`, at most ten reasons and how many more there were); Verify, Audit and Gate B run again. Gate B says why it asks once more and which steps changed. The earlier approval no longer counts.
+Clay read the approved draft and wouldn't publish it, and Clay shows nothing live. The play went back to Build with Clay's reason. `feedback/publish-<timestamp>.md` names the steps Clay means and what is wrong with each, at most ten and how many more there were. Clay's own words can quote a value from the draft, so they are in no file git takes: `gw show <client>/<play>` prints them on the computer that asked Clay, and Build has them in its prompt. Verify, Audit and Gate B run again. Gate B says why it asks once more and which steps changed. The earlier approval no longer counts.
 
 - "…, and no build loop left": every fix round (`maxBuildLoops`) is used, so the play stops. Read the reason, then `gw retry <client>/<play> --from build` starts a fresh budget.
 - "… with golive.md's edits in it": Clay passes the draft as it was tested and refuses it only with the go-live values. Build can't change those: `gw reopen <client>/<play> --gate A --comment '<what golive.md should change instead>'`.
@@ -2052,7 +2062,7 @@ Clay refused the publish as invalid, but its answer names no step of the draft a
 
 Clay's reason names your plan or package, a seat, billing, credits, an account that is disconnected or expired, a right somebody lacks, or that Clay is unavailable for now. Fix it in Clay, then `gw retry <client>/<play>` publishes the same draft.
 
-Greenware goes by Clay's words, so read them. "Tool node … has no connected account selected" can be the step's own setting. When it is the draft after all, the message ends with the `gw reopen … --gate B` command. If an earlier publish of the draft may still go live, the message says first what to deny or record in Clay, for example "Deny aar_… in Clay". Do that, then reopen: Greenware checks Clay itself, and Build gets Clay's reason with your comment.
+Greenware goes by Clay's words, so read them in `gw show <client>/<play>`. "Tool node … has no connected account selected" can be the step's own setting. When it is the draft after all, the message ends with the `gw reopen … --gate B` command. If an earlier publish of the draft may still go live, the message says first what to deny or record in Clay, for example "Deny aar_… in Clay". Do that, then reopen: Greenware checks Clay itself, and Build gets Clay's reason with your comment.
 
 ### "never got a clear answer from Clay, so it may still go live"
 
