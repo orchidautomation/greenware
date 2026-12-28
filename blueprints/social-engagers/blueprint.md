@@ -55,7 +55,7 @@ flowchart LR
 - Scraper runs on the client's key.
 - Filter on the headline first: most engagers fail the persona filter, so resolve only the kept ones.
 - Email waterfall only for fit-passing records.
-- An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before drafting, after the email waterfall. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
+- An opt-out belongs to the person: look up every record with the same email address, with `email` listed in the lookup's `fields|fieldsToFilterBy` and its `limit` at 50, before drafting, after the email waterfall. When the record has an email of its own, check that one too, before the search. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** the persona filter and dedupe run before any paid person or company resolution.
