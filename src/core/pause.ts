@@ -14,7 +14,7 @@ import { pauseTarget, type PauseTarget } from "./live-plays.ts";
 import { type Caller, callersOf, clean, count, type FoundSchedule, otherStarts, pages, publishedVersion, reachedFrom, readMap, Reads, readSchedules, readStarts, reason, savedSchedule, scheduleOwners, startName, strings, type Touched, workflowUrl } from "./live-starts.ts";
 import { graphChanges, readLiveState, readSnapshotGraph, readTriggers, snapshotGraph, stateChanges } from "./live-state.ts";
 import { type Block, type ListCheck, ListGuard, listRisk, type Unchecked, type WouldRun } from "./live-lists.ts";
-import { isStopped, loadPause, type LiveState, otherPauses, pausePath, type PauseRecord, type SavedSchedule, savePause, setPauseAside, type Start } from "./pause-record.ts";
+import { isPaused, loadPause, type LiveState, otherPauses, pausePath, type PauseRecord, type SavedSchedule, savePause, setPauseAside, type Start } from "./pause-record.ts";
 import { loadPlay, type PlayRef, refString } from "./play.ts";
 import { shellArg } from "./printable.ts";
 import { refuseInStage } from "./questions.ts";
@@ -318,7 +318,8 @@ export async function pausePlay(f: Factory, ref: PlayRef, opts: PauseOptions = {
       s.problems.push(waits ? `${startName(x)} is still live: Clay holds the pause for approval (${waits}). Approve it in Clay, then run gw pause ${s.ref} again`
         : `${startName(x)} is still live${r && r.exitCode !== 0 ? `: Clay refused to pause it (${reason(r)})` : r ? ": Clay accepted the pause but still shows it live" : ": it started while this ran"}. Pause it in Clay: ${workflowUrl(x.workflowId ?? own.id)}`);
     }
-    for (const x of result.also) s.problems.push(x.kind === "schedule" ? `${alsoName(x)}, is still active and can start it` : `${alsoName(x)}, is still live and can start it: ${x.starts.map((y) => `${y.label} trigger ${y.id}`).join(", ")}`);
+    const others = result.also.map((x) => (x.kind === "schedule" ? `${alsoName(x)}, is still active and can start it` : `${alsoName(x)}, is still live and can start it: ${x.starts.map((y) => `${y.label} trigger ${y.id}`).join(", ")}`));
+    s.problems.push(...others);
     const down = (x: Start) => !live.some((y) => y.id === x.id);
     result.stopped = ((record as PauseRecord | null)?.starts ?? []).filter((x) => held.has(x.id) && down(x));
 
@@ -337,7 +338,7 @@ export async function pausePlay(f: Factory, ref: PlayRef, opts: PauseOptions = {
     s.problems.splice(0, s.problems.length, ...problems);
     result.proven = problems.length === 0;
     const last = (record ?? same) as PauseRecord | null;
-    if (last) savePause(f, ref, { ...spent(last), resuming: undefined, verifiedAt: nowIso(), proven: result.proven, problems, sequences: last.sequences.length ? last.sequences : sequences });
+    if (last) savePause(f, ref, { ...spent(last), resuming: undefined, verifiedAt: nowIso(), proven: result.proven, problems, onlyOthers: problems.length && problems.every((x) => others.includes(x)) ? true : undefined, sequences: last.sequences.length ? last.sequences : sequences });
     return clean(result);
   });
 }
@@ -477,7 +478,7 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
   const retired = loadPlay(f, ref).status === "retired" && map.whole && !map.live.some((w) => w.id === record.workflowId);
   // A pause whose record can't be used still holds what leads to its workflow; it says nothing about any other start.
   const others = otherPauses(f, ref).map((o) => {
-    if (o.record) return { ref: o.ref, ids: new Set(o.record.starts.map((x) => x.id)), workflowId: o.record.workflowId as string | null, problem: null, half: !isStopped(o.record) };
+    if (o.record) return { ref: o.ref, ids: new Set(o.record.starts.map((x) => x.id)), workflowId: o.record.workflowId as string | null, problem: null, half: !isPaused(o.record) };
     let workflowId: string | null = null;
     try {
       const target = pauseTarget(f, loadPlay(f, o.ref));
@@ -617,7 +618,7 @@ export async function resumePlay(f: Factory, ref: PlayRef, approved: Pick<Resume
     const waiting = kept.starts.map((x) => (seen.has(x.id) ? { ...x, ours: !seen.get(x.id), sent: undefined, accepted: undefined } : x));
     const finished = !waiting.some((x) => x.ours);
     if (finished) rmSync(pausePath(f, ref), { force: true });
-    else savePause(f, ref, { ...kept, starts: waiting, resuming: undefined, problems: s.problems });
+    else savePause(f, ref, { ...kept, starts: waiting, resuming: undefined, onlyOthers: undefined, problems: s.problems });
     return clean({ ref: p.ref, started: p.starts.filter((x) => seen.get(x.id)), problems: s.problems, finished });
   });
 }

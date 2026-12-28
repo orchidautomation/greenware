@@ -284,7 +284,7 @@ export function pausedStep(f: Factory, play: PlayState): Next | null {
         { action: "resume", command: `gw resume ${ref}`, needsHuman: true, reason: "when all of it should run: it starts what is still paused" },
         { action: "pause", command: pauseCommand(play), needsHuman: true, reason: "when none of it should run" },
       ];
-      return { action: "check", command: `gw check ${play.client}`, needsHuman: true, reason: `published, and ${partOfIt(play.client)}`, alternatives: ways };
+      return { action: "check", command: `gw check ${play.client}`, needsHuman: true, reason: `published, and ${partOfIt(play.client, was)}`, alternatives: ways };
     }
     // The last gw check found it running all the same, which the inbox says.
     if (was && checkedItems(f, play.client).some((x) => x.key === `drift:${ref}:unpaused`)) return null;

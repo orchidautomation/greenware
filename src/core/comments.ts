@@ -68,7 +68,7 @@ const COMMENTS: Readonly<Record<string, readonly string[]>> = {
   "client reps --accept": ["confirm the names Clay gave"],
   "client reps --rep": ["or: left, Riley Novak takes over"],
   "client audience forget": ["drop a recipe no play should reuse"],
-  check: ["find calls from plays published before Greenware recorded them", "after a re-publish: each caller whose function changed since Gate B", "part of it may be running", "reads in Clay what runs now"],
+  check: ["find calls from plays published before Greenware recorded them", "after a re-publish: each caller whose function changed since Gate B", "part of it may be running", "still paused, but something live can start it", "reads in Clay what runs now"],
   "bench run": ["replay it on the twin"],
   "blueprint promote --accept": ["in your own terminal"],
   "blueprint promote --accept --as": ["in your own terminal"],

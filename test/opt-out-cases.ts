@@ -12,13 +12,13 @@ import { audienceMapWarnings, audiencesPart, loadAudienceMap, recheckAudienceMap
 import { type Factory, loadClient } from "../src/core/factory.ts";
 import { planLeavesOut } from "../src/core/leaves-out.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
-import { gateReviewLines, playsWithoutOptOuts } from "../src/core/review.ts";
+import { playsWithoutOptOuts } from "../src/core/review.ts";
 import { loadPrereqs } from "../src/core/setup.ts";
 import { planApplies } from "../src/core/validate.ts";
 import { readWorkspaceFacts } from "../src/core/workspace.ts";
 import { flat, heldBy as holdsOf, page, runs } from "./exclusion-cases.ts";
 import { and, aud, type FakeClay, fakeWorkspace, type FakeWorkspace, messyWorkspace, person } from "./fake-workspace.ts";
-import { tempFactory } from "./helpers.ts";
+import { gateText, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(180_000);
 
@@ -191,7 +191,7 @@ export function optOutCases(window: boolean, half: 1 | 2): void {
           const was = [...MARKED, ...SUBSCRIBED];
           clay.edit(change.edit);
           await reread(f);
-          const gates = { A: gateReviewLines(f, loadPlay(f, { client: "acme", id: "p-wait" }), "A"), B: gateReviewLines(f, loadPlay(f, { client: "acme", id: "p-built" }), "B") };
+          const gates = { A: gateText(f, loadPlay(f, { client: "acme", id: "p-wait" }), "A"), B: gateText(f, loadPlay(f, { client: "acme", id: "p-built" }), "B") };
           const texts = { page: flat((await page(f)).join(" ")), A: gates.A.map((l) => l.text).join("\n"), B: gates.B.map((l) => l.text).join("\n") };
 
           if (change.unread) {

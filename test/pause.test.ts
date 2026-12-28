@@ -275,6 +275,26 @@ describe("a pause or a resume that didn't get through: no view says that nothing
     }
   }, 60_000);
 
+  test("one that did get through while another live workflow calls the play: said as that, and a resume cut short is still one that didn't finish", async () => {
+    addWorkflow(f, "wf_caller", "Their caller", { calls: wf });
+    const r = await pausePlay(f, ref);
+    expect(r).toMatchObject({ proven: false, problems: [expect.stringContaining("is still live and can start it")] });
+    expect(both()).toEqual(["paused", "paused"]);
+    published(new Date(Date.now() + 60_000).toISOString());
+    expect(pausedStep(f, loadPlay(f, ref))).toMatchObject({ action: "check", reason: expect.stringMatching(/^published, and still paused, but not everything that can start it is: "Their caller" \(wf_caller\).* is still live and can start it: .*gw check acme says what runs$/) });
+    for (const out of views()) {
+      expect(out).toMatch(/still paused, but (not everything that can start it is: "Their caller" \(wf_caller\)|something live can start it)/);
+      expect(out).not.toMatch(/didn't finish|nothing starts it|part of it may be running/);
+    }
+    refuse("trg_two");
+    expect(await resumePlay(f, ref, await previewResume(f, ref))).toMatchObject({ finished: false });
+    expect(pausedStep(f, loadPlay(f, ref))).toMatchObject({ reason: `published, and ${HALF}` });
+    // Its own trigger refuses the pause too: that one didn't get through.
+    refuse(trigger);
+    await pausePlay(f, ref);
+    expect(pausedStep(f, loadPlay(f, ref))).toMatchObject({ reason: `published, and ${HALF}` });
+  }, 60_000);
+
   test("one that did get through: every view says that it is still paused", async () => {
     expect((await pausePlay(f, ref)).proven).toBe(true);
     expect(both()).toEqual(["paused", "paused"]);

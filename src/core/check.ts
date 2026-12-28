@@ -12,7 +12,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { creditEstimate, planEstimate, planVolume } from "./credits.ts";
-import { liveCostsOf } from "./gate-block.ts";
+import { approvedCosts, liveCostsOf } from "./gate-block.ts";
 import { creditWords } from "./live-cost.ts";
 import { calledFunctions, checkWorkflowFunction, driftSummary, REFRESH_FIX } from "./function-contracts.ts";
 import { currentFunction, loadFunctionRecord, type RecordedFunction, recordedChange } from "./function-records.ts";
@@ -188,27 +188,31 @@ export function runCredits(read: ReadJson, from: number): RunCredits {
 }
 
 /**
- * Spend against what Gate B said it would be (`liveCostsOf`), or, for a play none was measured for, the estimate. A run
+ * Spend against what Gate B said it would be, as its approval keeps it (`approvedCosts`). For an approval made before gw
+ * kept that, against what the tests and the last count of the audience come to now, which the text then says; and for a
+ * play that no run was measured for, against the estimate. A run
  * is one workflow run for one input record, so two comparisons: what the runs since publish cost against the most a
  * record was said to cost, times the runs observed, and that total against the most a month was, prorated over the
  * window (at least a week, so one early batch isn't read as a month's overspend). Where Gate B couldn't tell what a month
- * costs, the number of runs is held against the plan's. The worse of the two is reported. The estimate of a fan-out graph
+ * costs, the number of runs is held against the plan's, and with neither a note says that a month can't be compared. The worse of the two is reported. The estimate of a fan-out graph
  * is a per-item floor, so there is nothing to compare a run with until one was measured. Every run in the window counts;
  * the detail says how many had their own credits read.
  */
-function spendItem(f: Factory, read: ReadJson, live: LivePlay, runs: Run[], credits: RunCredits, now: Date): Pick<InboxItem, "title" | "facts" | "detail"> | null {
+function spendItem(f: Factory, read: ReadJson, live: LivePlay, runs: Run[], credits: RunCredits, now: Date): { item?: Pick<InboxItem, "title" | "facts" | "detail">; notes: string[] } {
   const est = creditEstimate(f, live.play);
-  if (!est) return null;
   const n = (x: number) => (Math.round(x * 10) / 10).toLocaleString("en-US");
-  const costs = est.source === "measured" ? liveCostsOf(f, live.play) : null;
+  const kept = approvedCosts(f, live.play);
+  const costs = kept ?? (est?.source === "measured" ? liveCostsOf(f, live.play) : null);
   const told = costs?.record ? { run: costs.record, month: "why" in costs.month ? null : costs.month.cost } : null;
-  const [perRun, runSaid] = told ? [told.run.high, `what Gate B said: ${creditWords(told.run, " a run", n)}`] : [est.atLeast ? null : est.total, `the ~${est.total}/run estimate`];
+  const [perRun, runSaid] = told ? [told.run.high, `${kept ? "what Gate B said" : "what its tests come to"}: ${creditWords(told.run, " a run", n)}`] : [!est || est.atLeast ? null : est.total, `the ~${est?.total}/run estimate`];
   const planned = told ? null : planEstimate(f, live.play)?.perMonth ?? null;
-  const [perMonth, monthSaid] = told ? [told.month?.high ?? null, told.month && `what Gate B said: ${creditWords(told.month, " a month", (x) => n(Math.round(x)))}`] : [planned, `the ~${planned}/month estimate`];
-  const volume = told && !told.month ? planVolume(f, live.play) : null;
+  const [perMonth, monthSaid] = told ? [told.month?.high ?? null, told.month && `${kept ? "what Gate B said" : "what its tests and the last count of its audience come to"}: ${creditWords(told.month, " a month", (x) => n(Math.round(x)))}`] : [planned, `the ~${planned}/month estimate`];
+  const volume = perMonth ? null : planVolume(f, live.play);
+  // A function's month is its callers' to say, and none of theirs is read here.
+  const notes = perMonth || volume || live.kind === "function" ? [] : [`what it spends in a month can't be compared: ${told ? `what a month costs wasn't known${kept ? " at Gate B" : ""}` : "there is no figure of what a month costs"}, and the plan doesn't say how many runs a month it counts on`];
   const from = windowStart(live, now);
   const window = runs.filter((r) => r.status !== "cancelled" && (!r.createdAt || Date.parse(r.createdAt) >= from));
-  if (!window.length || (!perRun && !perMonth && !volume)) return null;
+  if (!window.length || (!perRun && !perMonth && !volume)) return { notes };
   const known = credits();
   let priced = window.flatMap((r) => known?.get(r.runId) ?? []);
   if (!priced.length) {
@@ -227,13 +231,13 @@ function spendItem(f: Factory, read: ReadJson, live: LivePlay, runs: Run[], cred
     volume ? { ratio: window.length / (volume * share), title: (r: number) => `${plural(window.length, "run")} for ~${spent} credits ${since}, ${times(r)}× the plan's ${plural(Math.round(volume), "run")} a month` } : null,
   ].filter((c): c is NonNullable<typeof c> => !!c && Number.isFinite(c.ratio));
   const worst = checks.sort((a, b) => b.ratio - a.ratio)[0];
-  if (!worst || worst.ratio < SPEND_RATIO) return null;
-  return {
+  if (!worst || worst.ratio < SPEND_RATIO) return { notes };
+  return { notes, item: {
     title: worst.title(worst.ratio),
     // Acknowledged spend comes back when it doubles again, not on every new run.
     facts: `x${Math.floor(Math.log2(worst.ratio))}`,
     detail: `${priced.length} of ${plural(window.length, "run")} since ${day(new Date(from).toISOString())} read for credits${window.length > priced.length ? "; the rest priced at their mean" : ""}.`,
-  };
+  } };
 }
 
 const windowStart = (live: LivePlay, now: Date) => Math.max(Date.parse(live.publishedAt), now.getTime() - 30 * DAY);
@@ -343,11 +347,11 @@ export function checkPlay(f: Factory, live: LivePlay, now: Date = new Date(), re
   items.push(...drift.items);
 
   const spend = spendItem(f, read, live, runs, credits, now);
-  if (spend) items.push({ ...base, key: `spend:${ref}`, kind: "spend", ...spend, next: `${clay} workflows analysis runs ${wf}` });
+  if (spend.item) items.push({ ...base, key: `spend:${ref}`, kind: "spend", ...spend.item, next: `${clay} workflows analysis runs ${wf}` });
 
   const quiet = quietItem(live, state, runs, now);
   if (quiet) items.push({ ...base, ...quiet, key: `quiet:${ref}`, kind: "quiet", next: `${clay} workflows triggers list --workflow-id ${wf}` });
-  return done(state.publishedSnapshotId, [...drift.notes, ...drift.unread], drift.unread);
+  return done(state.publishedSnapshotId, [...drift.notes, ...spend.notes, ...drift.unread], drift.unread);
 }
 
 /** When a schedule starts, or null without a date. One with no offset is in the schedule's own zone, so it counts from when that hour has come everywhere. */
