@@ -57,7 +57,12 @@ beforeAll(async () => {
   acceptAllDefaults(f, REF);
   await advance(f, REF, { runner });
   bases.A = f;
-  const b = (bases.B = at("A"));
+  const b = (bases.B = await toB(at("A")));
+  expect([loadPlay(f, REF).stage, loadPlay(b, REF)]).toMatchObject(["gate_a", { stage: "gate_b", status: "gate" }]);
+});
+/** On from Gate A with the plan as it is there, to Gate B with A1 failed and A2 not confirmed. */
+async function toB(b: Factory): Promise<Factory> {
+  const runner = new ScriptedRunner("lookalikes");
   decideGate(b, REF, { gate: "A", decision: "approved", expectedArtifactHash: reviewGate(b, REF, "A").hash, waiveGold: WITHOUT_RESULTS });
   await advance(b, REF, { runner, maxSteps: 30 });
   const path = join(playDir(b, REF), "verification.json");
@@ -65,8 +70,8 @@ beforeAll(async () => {
   report.verdicts = report.verdicts.map((v: { id: string }) => (v.id === "A1" ? { ...v, status: "failed", evidence: "0 of 40 matched" } : v));
   writeFileSync(path, JSON.stringify(report));
   savePlay(b, { ...loadPlay(b, REF), verifiedReportHash: reportHash(b, REF) });
-  expect([loadPlay(f, REF).stage, loadPlay(b, REF)]).toMatchObject(["gate_a", { stage: "gate_b", status: "gate" }]);
-});
+  return b;
+}
 
 /** Nothing approved, nothing published, and the play still waits. */
 function untouched(f: Factory, gate: "A" | "B", what: unknown): void {
@@ -274,9 +279,11 @@ test("one refusal serves every surface: a command, a yes at a terminal, and the 
 });
 
 test("the one question at a terminal names everything its yes accepts", async () => {
-  const f = at("B");
+  const f = at("A");
+  // In the plan before Gate A: its approval covers this file, so a change after it is a new plan.
   const file = join(playDir(f, REF), "prereqs.json");
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), external: [{ key: "crm.owner", what: "Name the owner in the CRM", neededBy: "launch" }] }));
+  await toB(f);
   const p = person("y");
   const approved = await withReason(async (yes) => decideGate(f, REF, { gate: "B", decision: "approved", acceptUnverified: "once Sam is back", ...yes }), p.at);
   expect(p.asked).toEqual(["Approve with that on record, accepting 5 things: A1 failed; A2 not confirmed; no client standards; crm.owner not done; all else listed above? [y/N] › "]);
