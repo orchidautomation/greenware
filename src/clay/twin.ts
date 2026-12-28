@@ -22,7 +22,7 @@ import { SEARCH_RECORDS } from "./twin-directory.ts";
 import { assertFilter, companiesOf, DEAL_FIELDS, deals, enterWorld, type EntityType, type FieldTypes, fieldValues, InvalidScope, isParseError, matchFilter, RECORDS, runQuery, searchCalls, UnmodelledScope } from "./twin-records.ts";
 import { type ExportedRun, RUN_EXPORT_COMMANDS, RunExport, runExport } from "./twin-run-export.ts";
 import { compileRunQuery, entriesPage, leavesAndReenters, listStep, nodeViews, progressOf, RUN_QUERY_REFERENCE, stepRows } from "./twin-run-views.ts";
-import { AUDIENCE_LOOKUP, lookupByIssue } from "./audience-lookup.ts";
+import { AUDIENCE_LOOKUP, lookupAudiences, lookupByIssue } from "./audience-lookup.ts";
 import { type Job, type Node, type Ran, runCost, runGraph, Step, triggerOutput, type World } from "./twin-runs.ts";
 import { readSavedRecords, type SavedRecords, savedRecordsPath, saveOnRecord, withSaved } from "./twin-saved-records.ts";
 import { outputProblem, schemaOf, schemaProblem } from "./twin-simulate.ts";
@@ -226,6 +226,13 @@ function lookupFieldsIssue(action: CatalogAction, mapping: Record<string, unknow
   const set = mapping[AUDIENCE_LOOKUP.by];
   if (isObject(set) && set.type !== undefined && set.type !== "static") return null; // a run settles it
   return lookupByIssue(isObject(set) ? set.value : undefined, Object.keys(mapping));
+}
+/** Why a lookup in Audiences can't be limited to the saved audiences a node names, or null. The input is recorded; that Clay's own validation refuses a wrong one is ASSUMED. */
+function audiencesIssue(action: CatalogAction, mapping: Record<string, unknown>, exists: (id: string) => boolean): string | null {
+  if (action.actionKey !== AUDIENCE_LOOKUP.key) return null;
+  const { ids, issue } = lookupAudiences(mapping);
+  const missing = ids.find((id) => !exists(id));
+  return issue ?? (missing === undefined ? null : `this workspace has no saved audience ${missing}`);
 }
 const dynamicContainer = (action: CatalogAction) => action.inputParameters.find((p) => p.type === "dynamic-fields")?.name;
 
@@ -532,7 +539,7 @@ interface Issue {
   nodeId?: string;
 }
 
-export function validateGraph(wf: Wf): { errors: Issue[]; warnings: Issue[] } {
+export function validateGraph(wf: Wf, audienceExists: (id: string) => boolean = () => true): { errors: Issue[]; warnings: Issue[] } {
   const errors: Issue[] = [];
   const warnings: Issue[] = [];
   const ids = new Set([...wf.nodes.map((n) => n.id), ...wf.triggers.map((t) => t.nodeId)]);
@@ -566,6 +573,8 @@ export function validateGraph(wf: Wf): { errors: Issue[]; warnings: Issue[] } {
               const container = dynamicContainer(a);
               const limit = limitIssue(a, tool.inputMappingConfig ?? {});
               const by = lookupFieldsIssue(a, tool.inputMappingConfig ?? {});
+              const audiences = audiencesIssue(a, tool.inputMappingConfig ?? {}, audienceExists);
+              if (audiences) errors.push({ code: "invalid_input_mapping", message: `Tool node "${n.name}": ${audiences}`, nodeId: n.id });
               if (by) errors.push({ code: "invalid_input_mapping", message: `Tool node "${n.name}": ${by}`, nodeId: n.id });
               if (limit) errors.push({ code: "invalid_input_mapping", message: `Tool node "${n.name}" ${limit}`, nodeId: n.id });
               for (const key of dropped) warnings.push({ code: "input_dropped", message: `Tool node "${n.name}" maps "${key}", which is not an input of ${a.actionKey}: Clay drops it when the step runs${container ? `. Bind a field as ${container}|<field>` : ""}`, nodeId: n.id });
@@ -1317,6 +1326,13 @@ export class ClayTwin {
     return settled && (status === "completed" || status === "failed") ? (this.runRecord(run.id)?.steps ?? []) : [];
   }
 
+  /** A saved audience of this workspace by its ID: what it holds, and its filter. */
+  private savedAudience(s: State, id: string): { entity: string; filter: unknown } | undefined {
+    const audience = s.audiences.find((a) => a?.id === id);
+    if (audience) return { entity: audience.entityType, filter: audience.filter };
+    return isSeeded(s.workspace) && id === SEEDED_AUDIENCE_ID ? { entity: "companies", filter: seededFilter(s.workspace) } : undefined;
+  }
+
   /** The graph and workspace a run executes in (twin-runs.ts). */
   private world(s: State, w: Wf, budget: CodeBudget): World {
     const cat = twinCatalog();
@@ -1327,6 +1343,10 @@ export class ClayTwin {
       action: (packageId, actionKey) => {
         const a = cat.actions.find((x) => x.packageId === packageId && x.actionKey === actionKey);
         return a && { ...a, ...(a.recorded ? { dropped: (inputs: Record<string, unknown>) => boundWrongly(a, inputs).dropped, container: dynamicContainer(a) } : {}) };
+      },
+      audience: (id) => {
+        const found = this.savedAudience(s, id);
+        return found && { entity: found.entity, members: () => new Set(matchFilter(found.entity as EntityType, found.filter, (e) => this.fieldTypes(s, e))) };
       },
       fieldNames: (entity) => new Map(this.fieldsHeld(s, entity).map((f) => [f.id, f.name])),
       tableFunction: (id) => cat.functions.find((f) => f.id === id && f.kind !== "workflow_function"),
@@ -1961,13 +1981,13 @@ export class ClayTwin {
       case "workflows graph validate": {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
-        const { errors, warnings } = validateGraph(w);
+        const { errors, warnings } = validateGraph(w, (id) => !!this.savedAudience(s, id));
         return ok({ valid: errors.length === 0, errors, warnings, suggestions: [] }); // exit 0 either way, like the real CLI
       }
       case "workflows graph format": {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
-        const { errors, warnings } = validateGraph(w);
+        const { errors, warnings } = validateGraph(w, (id) => !!this.savedAudience(s, id));
         const report = (suggestions: string[]) => ok({ valid: errors.length === 0, errors, warnings, suggestions });
         if (!w.nodes.length) return report([]);
         // Clay takes a snapshot before the layout and one after (mechanics reference, §5). The twin keeps no positions.
@@ -2022,7 +2042,7 @@ export class ClayTwin {
           this.save(s);
           return { exitCode: 1, stdout: "", stderr: JSON.stringify({ error: { code: "approval_required", message: "Publishing the function needs approval", details: { actionApprovalRequestId: id } } }) };
         }
-        if (validateGraph(w).errors.length) return fail(2, "validation_error", "Cannot publish an invalid function draft");
+        if (validateGraph(w, (id) => !!this.savedAudience(s, id)).errors.length) return fail(2, "validation_error", "Cannot publish an invalid function draft");
         const members = w.nodes.filter((n) => group.nodeIds.includes(n.id));
         const inputs = members.flatMap((n) => edgesOf(n).filter((e) => !group.nodeIds.includes(e.sourceNode)));
         if (members.length !== group.nodeIds.length || inputs.length !== 1 ||
@@ -2202,7 +2222,7 @@ export class ClayTwin {
         }
         const wanted = all ? trigger.testRows.map((r) => r.id) : ids;
         if (!wanted.length) return bad("--all on an empty test dataset: seed or add rows first");
-        const { errors, warnings } = validateGraph(w);
+        const { errors, warnings } = validateGraph(w, (id) => !!this.savedAudience(s, id));
         const est = estimate(w);
         const snap = w.snapshots[0]?.id ?? "snap_none";
         const data: { row: { id: string }; run: { id: string } }[] = [];
@@ -2463,7 +2483,7 @@ export class ClayTwin {
         if (process.env.GW_TWIN_PUBLISH_APPROVAL === "1") {
           return { exitCode: 1, stdout: "", stderr: `${JSON.stringify({ error: { code: "approval_required", message: "Approval required for this action.", details: { actionApprovalRequestId: `aar_twinpub${w.id.slice(3)}` } } })}\n` };
         }
-        const { errors } = validateGraph(w);
+        const { errors } = validateGraph(w, (id) => !!this.savedAudience(s, id));
         if (errors.length) return fail(2, "validation_error", `Cannot publish: ${errors[0]!.message}`);
         // "Re-publishing an unchanged draft keeps its existing live version" (workflows publish --help).
         if (!w.publishedSnapshotId || w.publishedSnapshotId !== w.snapshots[0]?.id) w.versions += 1;
