@@ -332,9 +332,10 @@ test("a plan changed while the board's approve prompt is open is not approved (O
   await advance(t.f, ref, { runner });
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner });
-  const { s, press, until } = await liveBoard();
+  const { s, press, until, readOn } = await liveBoard();
   await press("a");
   await until("Type approve to confirm");
+  await readOn();
   appendFileSync(join(playDir(t.f, ref), "plan.md"), "\n- Route every lead to one AE.\n");
   await s.mockInput.typeText("approve");
   s.mockInput.pressEnter();
