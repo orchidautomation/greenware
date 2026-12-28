@@ -1,7 +1,7 @@
 import { type SheetSection, unreadSays } from "../core/client-facts.ts";
 import { type Factory, loadClient } from "../core/factory.ts";
 import { UsageError } from "../core/fsutil.ts";
-import { chooseCommand, evidenceTables, ICP_STANDARD, type IcpDecision, icpDecision, icpPart, isPreviewed, needsPreview, noes, playsOnOldProfile, type Preview, previewCorrections, readingProblems } from "../core/icp.ts";
+import { chooseCommand, evidenceTables, ICP_STANDARD, type IcpDecision, icpDecision, icpPart, isPreviewed, needsPreview, noes, notKnown, playsOnOldProfile, type Preview, previewCorrections, readingProblems } from "../core/icp.ts";
 import { printable, shellArg } from "../core/printable.ts";
 import type { Parsed } from "./args.ts";
 import type { Io } from "./drive.ts";
@@ -34,6 +34,7 @@ function showLines(d: IcpDecision): void {
     console.log("");
     console.log(bold(d.question.asks));
     for (const x of d.question.lines) headed(x.heading, x.lines);
+    if (d.question.both) say(d.question.both);
     say(`To answer (${d.question.fill}), and see what that saves:`);
     console.log(`  ${d.question.command}`);
   }
@@ -81,15 +82,21 @@ function showDecision(d: IcpDecision): void {
   say(`${d.state === "confirmed" ? "✓ " : ""}${d.title}`, "", heading);
   console.log("");
   for (const x of d.evidence) say(x);
-  d.options.forEach((o, i) => {
+  d.options.filter((o) => !(d.notKnown?.by && o.choice === "unknown")).forEach((o, i) => {
     console.log("");
-    wrapHanging(printable(`${o.label}${o.suggested ? " (suggested)" : o.recommended ? " (recommended)" : ""}`), termWidth() - 3).forEach((line, k) => console.log(bold(`${k ? "  " : `${i + 1}.`} ${line}`)));
+    wrapHanging(printable(`${o.label}${o.choice === "unknown" ? " (what a plain yes approves)" : o.suggested ? " (suggested)" : o.recommended ? " (recommended)" : ""}`), termWidth() - 3).forEach((line, k) => console.log(bold(`${k ? "  " : `${i + 1}.`} ${line}`)));
     say(`Plays target: ${o.targets}.`, "   ");
     say(o.cost, "   ");
   });
   console.log("");
   // Every limit, the missing ones too: "140 companies match" doesn't say which.
-  if (d.targets) say(`${d.accept || d.state === "confirmed" ? "Plays target" : "Read so far"}: ${d.targets}.`);
+  if (d.which) {
+    say(d.which.asks, "", bold);
+    for (const x of d.which.choices) say(x, "  ");
+    console.log("");
+  }
+  for (const [i, x] of d.background.entries()) say(`${i ? "" : "Background, in the client's own words, which limits nothing: "}"${x}"`);
+  if (d.targets && !d.which) say(`${(d.accept && !d.notKnown) || d.state === "confirmed" ? "Plays target" : "Read so far"}: ${d.targets}.`);
   if (d.across) say(d.across);
   say(`Never: ${d.never}.`);
   showWords(d, "", d.lines.length > 0 && !d.question, d.lines.some((x) => x.says.some((y) => /^in words only|^left out, and/.test(y))));
@@ -133,13 +140,25 @@ function show(f: Factory, cid: string, d: IcpDecision, s: SheetSection, read: st
   if (details) showDetails(f, cid, s, read);
   console.log("");
   // Whole commands on their own lines: each names what was read, so a yes saves exactly that.
-  if (d.accept) {
+  if (d.notKnown?.by) console.log(`"Not known yet" was approved by ${printable(d.notKnown.by)}. It holds until you answer.`);
+  if (d.accept && d.notKnown && d.options.length < 2) {
+    if (d.question || d.background.length) say("Until then each play reads these words too, marked as not agreed yet, so nothing they rule out is lost.");
+    say('To approve "not known yet", so no play targets by a customer profile until you answer:');
+    console.log(`  ${d.accept}`);
+  }
+  else if (d.accept) {
     console.log(d.options.length > 1 ? `Option 1:  ${d.accept}` : `To approve:  ${d.accept}`);
     d.options.slice(1).forEach((o, i) => console.log(`Option ${i + 2}:  ${chooseCommand(cid, d.hash, o)}`));
   } else if (d.state === "proposed" || d.options.length) d.options.filter((o) => !o.recommended).forEach((o) => console.log(`${o.label}:  ${chooseCommand(cid, d.hash, o)}`));
-  if (d.nameTypes) console.log(`To say which deal types are new business (${d.nameTypes.slice(0, 6).map((x) => `"${printable(x)}"`).join(", ")}), correct fields.new_business on the client sheet:  gw client sheet ${cid}`);
+  if (d.nameTypes) console.log(`To say which deal types are new business (${d.nameTypes.slice(0, 6).map((x) => `"${printable(x)}"`).join(", ")}), correct fields.new_business on the client sheet${d.typesAre ? " to the id that means it" : ""}:  gw client sheet ${cid}`);
+  // After the ids it is about.
+  if (d.nameTypes && d.typesAre) say(d.typesAre);
+  if (d.notKnown && d.options.length) {
+    say(d.which ? "To answer with one or more of them, or others, and see what that saves:" : 'To say who it sells to ("any" where there is no limit), and see what that saves:');
+    console.log(`  ${d.which ? `gw client icp ${cid} --set ${shellArg(`${d.which.part}=${d.which.example}`)}` : d.notKnown.answer}`);
+  }
   const counts = d.state !== "confirmed" && !details;
-  if (d.state !== "confirmed" && !d.restated && !d.nameTypes && !d.question) console.log(`${d.accept || d.options.length ? "To correct a part and see what that saves" : "To give the profile yourself"}:  gw client icp ${cid} --set ${d.accept || d.options.length ? "size=50-1,000" : shellArg("rule=50-1,000 employees in the United States")}`);
+  if (d.state !== "confirmed" && !d.restated && !d.nameTypes && !d.question && !d.notKnown) console.log(`${d.accept || d.options.length ? "To correct a part and see what that saves" : "To give the profile yourself"}:  gw client icp ${cid} --set ${d.accept || d.options.length ? "size=50-1,000" : shellArg("rule=50-1,000 employees in the United States")}`);
   console.log(dim(counts ? "Every count behind this:" : "To read the deals again:"));
   console.log(nextCommand(counts ? `gw client icp ${cid} --details` : `gw client icp ${cid} --refresh`));
 }
@@ -163,11 +182,15 @@ function showPreview(cid: string, p: Preview, set: Record<string, string>): void
 function showSaved(f: Factory, cid: string): void {
   const s = icpPart.section(f, cid)!;
   const rule = s.facts.find((x) => x.key === "rule")!;
-  console.log(`${green("✓")} Approved ${cid}'s customer profile. Every play follows it from now on, as the ${ICP_STANDARD} standard.`);
-  say(rule.says, "  ");
+  const open = notKnown(f, cid);
+  if (open) {
+    console.log(`${green("✓")} Approved: who ${cid} sells to is not known yet. No play targets by a customer profile until somebody answers.`);
+    say(open.rule, "  ");
+  } else console.log(`${green("✓")} Approved ${cid}'s customer profile. Every play follows it from now on, as the ${ICP_STANDARD} standard.`);
+  if (!open) say(rule.says, "  ");
   const how = s.facts.find((x) => x.key === "how");
   if (how) say(how.says, "  ");
-  say(rule.evidence, "  ", dim);
+  if (!open) say(rule.evidence, "  ", dim);
   const old = playsOnOldProfile(f, cid);
   if (old.length) {
     console.log("");

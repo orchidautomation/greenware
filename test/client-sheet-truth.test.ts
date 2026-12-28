@@ -13,6 +13,7 @@ import { clientParts } from "../src/core/client-parts.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { advance } from "../src/core/engine.ts";
 import { nextStep } from "../src/core/next.ts";
+import { ICP_STANDARD } from "../src/core/icp.ts";
 import { loadPlay } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { decideField, loadFieldMap } from "../src/core/fields.ts";
@@ -150,7 +151,8 @@ describe("what is saved is what was typed or kept", () => {
       return typed.shift() ?? null;
     };
     expect(await reviewSheet(t.f, "acme", ask, (l) => log.push(l))).toBe(true);
-    expect(loadStandards(t.f, "acme").map((s) => `${s.key}: ${s.rule}`)).toEqual(["persona.default: VP Finance", "reach.person.exclude: Anyone who opted out"]);
+    // What Clay says of its customers is a question, so the yes saves that it isn't known yet.
+    expect(loadStandards(t.f, "acme").map((s) => `${s.key}: ${s.rule}`)).toEqual([expect.stringMatching(/^icp\.company\.default: Not known yet: /), "persona.default: VP Finance", "reach.person.exclude: Anyone who opted out"]);
     expect(loadMeanings(t.f, "acme")!.closed_won!.values).toEqual(["Closed Won"]);
     expect(before).toContain('holds no value "Paid"');
     for (const saved of ["VP Finance", "Anyone who opted out"]) expect(before.slice(before.lastIndexOf("will be saved"))).toContain(saved);
@@ -172,7 +174,8 @@ describe("words gw refuses (ORCHID-757)", () => {
     expect(fact("rules.customer.definition")!.evidence).toContain("gw client standards acme --accept --not-a-secret");
     expect(fact("rules.outreach.policy")!.evidence).not.toContain("--not-a-secret"); // a key's own shape is never let through
     expect(yes().kind).toBe("approved");
-    expect(loadStandards(t.f, "acme").map((s) => s.key)).toEqual(["persona.default"]);
+    expect(loadStandards(t.f, "acme").map((s) => s.key)).toEqual([ICP_STANDARD, "persona.default"]);
+    expect(standard(ICP_STANDARD).rule).toStartWith("Not known yet:");
     expect(JSON.parse(readFileSync(file("standards.proposed.json"), "utf8")).standards.map((s: { key: string }) => s.key)).toEqual(["customer.definition", "outreach.policy"]);
     for (const x of [secret, key]) expect(everyFile()).not.toContain(x);
     // A person's own words settle it.

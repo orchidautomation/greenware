@@ -420,10 +420,10 @@ export function standingOf(dir: string, planFile: string, deliverable: Deliverab
   const quotes = beyond(quoted.map(reaches));
   const short = read.map((s) => ({ ...s, parts: PARTS.filter((p) => rule[p] && (s.blind || s.cuts.some((c) => !c[p].whole))) })).filter((s) => s.blind || s.parts.length);
 
-  // "New Jersey" is no country. What a filter already shows isn't said twice.
-  const { items } = new Masked(saidIn(dir, answer).replace(/\bnew (?:jersey|mexico)\b/gi, " "), rule.industries ?? []);
+  // What a filter already shows isn't said twice.
+  const { items } = new Masked(saidIn(dir, answer), rule.industries ?? []);
   const tooWide = rule.size !== null && !taken.sizes.length && sizesOf(items).some((s) => wide(s, true));
-  const says = items.filter((i) => (i.kind === "size" ? tooWide && wide(i.size!, true) : rule.countries !== null && (i.kind === "region" || (i.kind === "countries" && outside("countries", i.values).some((x) => !taken.countries.has(x))))));
+  const says = items.filter((i) => (i.kind === "size" ? tooWide && wide(i.size!, true) : rule.countries !== null && ((i.kind === "region" && !(i.state && rule.countries.includes("United States"))) || (i.kind === "countries" && outside("countries", i.values).some((x) => !taken.countries.has(x))))));
   const asked = [...quotes.names.filter((x) => !taken.names.includes(x)), ...quotes.ruled.flatMap((x) => x.hit)];
   return {
     departs: [...(taken.names.length ? [`it aims at ${taken.names.join(", and at ")}`] : []), ...taken.ruled.map((x) => `it aims at ${orList(x.hit)}, and the profile says "${x.said}"`)],

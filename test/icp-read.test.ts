@@ -27,7 +27,7 @@ function offered(text: string) {
 }
 
 test("the CRM used here does get markets added, when the words leave them open", () => {
-  expect(offered("Construction in the United States, 50-500 employees").markets.sort()).toEqual([US, CA, "France", CO, RE, SW].sort());
+  expect(offered("Construction in the United States with 50-500 employees").markets.sort()).toEqual([US, CA, "France", CO, RE, SW].sort());
 });
 
 test("a market the words rule out, or may, is never a target and never suggested", () => {
@@ -38,18 +38,24 @@ test("a market the words rule out, or may, is never a target and never suggested
 /** Bare lists of markets and sizes: every one has to be read in full, with nothing left in doubt. */
 const LISTS: Array<[text: string, limits: string]> = [
   ["Construction companies in the United States with 50 to 500 employees", `50-500 | ${US} | ${CO}`],
-  ["Construction or retail, 50+ employees, US and Canada", `50-null | ${US},${CA} | ${CO},${RE}`],
+  ["Construction or retail with 50+ employees in the US and Canada", `50-null | ${US},${CA} | ${CO},${RE}`],
   ["Industries: construction, retail\nGeography: US, Canada\nEmployees: 50-500", `50-500 | ${US},${CA} | ${CO},${RE}`],
   ["**Industry:** Construction\n**Country:** United States\n**Company size:** 50-500 employees", `50-500 | ${US} | ${CO}`],
-  ["## Target\n- Construction\n- United States\n- 50-500 employees", `50-500 | ${US} | ${CO}`],
-  ["**Ideal customers**\n- Construction\n- Retail\n\n**Countries**\n- Canada", ` | ${CA} | ${CO},${RE}`],
+  ["50-500 employees in the US", `50-500 | ${US} | `],
+  ["## Target\n- Construction in the United States with 50-500 employees", `50-500 | ${US} | ${CO}`],
+  ["**Industries**\n- Construction\n- Retail\n\n**Countries**\n- Canada", ` | ${CA} | ${CO},${RE}`],
   ["| Attribute | Value |\n|---|---|\n| Industry | Construction |\n| Employees | 50-500 |\n| Country | US |", `50-500 | ${US} | ${CO}`],
-  ["no more than 500 employees, construction", `null-500 | | ${CO}`],
+  ["construction with no more than 500 employees", `null-500 | | ${CO}`],
   ["Less than 500 employees, no fewer than 50 employees", "50-499 | | "],
-  ["Construction\nUnited States\n50-500 employees", `50-500 | ${US} | ${CO}`],
+  ["Construction\nRetail", ` | | ${CO},${RE}`],
 ];
 /** Each relates its markets to somebody: who sells, who buys, where who is. Only a person or an agent can tell which. */
 const RELATED = [
+  // A comma between two kinds may start another group.
+  "Construction, 50-500 employees", "Construction or retail, 50+ employees, US and Canada", "no more than 500 employees, construction", "Retail, Construction in Canada",
+  // Lines of different kinds without a label each: any one of them may be a fit by itself.
+  "## Target\n- Industry: Construction\n- Country: United States\n- 50-500 employees",
+  "Construction\nUnited States\n50-500 employees",
   "We are based in Canada and sell to construction companies in the United States, 50-500 employees.",
   "We are based in Canada and sell to construction companies",
   "We sell software to retail companies",
@@ -90,13 +96,13 @@ test("a block with any word or sign that could deny, limit or doubt gives no tar
   }
 });
 
-test("a block is what stands between two headings, and doubt in one takes nothing from another", () => {
+test("a block is what stands between two headings, and doubt in one leaves no target in any and every \"no\" as it was", () => {
   const is = (text: string) => blocksOf(text, INDUSTRIES).map((b) => `${b.heading}: ${b.is}`);
-  expect(is("## Target\n- Construction\n- United States\n\n## Never\n- Retail, Canada\n- freight brokers\n\n## Signals\n- Hiring SDRs\n\n## Region\n- Canada, maybe")).toEqual(["Target: plain", "Never: never", "Signals: reach", "Region: doubt"]);
+  expect(is("## Target\n- Industry: Construction\n- Country: United States\n\n## Never\n- Retail, Canada\n- freight brokers\n\n## Signals\n- Hiring SDRs\n\n## Region\n- Canada, maybe")).toEqual(["Target: plain", "Never: never", "Signals: reach", "Region: doubt"]);
   const r = read("## Target\n- Construction\n\n## Region\n- Canada, maybe\n\n## Never\n- Retail\n- freight brokers");
-  expect([r.rule, r.doubt.map((d) => [d.heading, d.lines])]).toEqual([{ size: null, countries: null, industries: [CO], also: ["exclude Retail", "exclude freight brokers"] }, [["Region", ["- Canada, maybe"]]]]);
+  expect([r.rule, r.doubt.map((d) => [d.heading, d.lines])]).toEqual([{ size: null, countries: null, industries: null, also: ["exclude Retail", "exclude freight brokers"] }, [["Target", ["- Construction"]], ["Region", ["- Canada, maybe"]]]]);
   // What isn't settled is asked for: each part a doubtful line names, or that no plain line limits.
-  expect(Object.keys(r.unread)).toEqual(["size", "countries"]);
+  expect(Object.keys(r.unread)).toEqual(["size", "countries", "industries"]);
   // Only a `#` heading surely ends a "no"; and one gw can't read, or that has nothing under it, casts doubt.
   expect(is("**Never**\n- Retail\n\n**Countries**\n- Canada")).toEqual(["Never: never", "Countries (after \"Never\"): doubt"]);
   expect(is("## Never\n- Retail\n\n## Countries\n- Canada")).toEqual(["Never: never", "Countries: plain"]);
@@ -104,10 +110,12 @@ test("a block is what stands between two headings, and doubt in one takes nothin
   expect(is("## Target\n- Retail\n\n## Never")).toEqual(["Target: doubt", "null: doubt"]);
   // A heading that may be about the client itself asks, and one that says who is wanted, or which part it lists, doesn't.
   for (const h of ["Company", "Companies", "Business", "Our business", "Staff", "Employees", "Customer", "Core customer", "Organisation"]) expect([h, is(`## ${h}\n- Canada`)]).toEqual([h, [`${h}: doubt`]]);
-  for (const h of ["Target companies", "Ideal customer", "Company size", "Countries", "Industry", "Target", "Primary markets"]) expect([h, is(`## ${h}\n- Canada`)]).toEqual([h, [`${h}: plain`]]);
+  for (const [line, want] of [["50-500 employees", "plain"], ["Canada", "doubt"]] as const) expect(is(`## Company size\n- ${line}`)).toEqual([`Company size: ${want}`]);
+  expect(is("## Industry\n- Retail")).toEqual(["Industry: plain"]);
+  for (const h of ["Target companies", "Ideal customer", "Countries", "Target", "Primary markets"]) expect([h, is(`## ${h}\n- Canada`)]).toEqual([h, [`${h}: plain`]]);
   // A lone dash, however it is marked, may be the answer to what it stands beside.
   for (const dash of ["**-**", "__-__", "*-*", "-", "**–**", "## -"]) for (const text of [`Canada\n${dash}`, `${dash}\nCanada`, `## Never\nretail\n\n${dash}\n- Canada`]) expect([text, read(text).rule.countries]).toEqual([text, null]);
-  expect(is("Construction\n\n---\n\nCanada\n***")).toEqual(["null: plain"]);
+  expect(is("Construction\n\n---\n\nRetail\n***")).toEqual(["null: plain"]);
   // Under a "no", one more "no" or a wish may turn a line round.
   for (const line of ["Not in the US", "We also sell to Canada", "Everything but retail"]) expect([line, is(`## Never\n- ${line}`)]).toEqual([line, ["Never: doubt"]]);
 });
@@ -131,7 +139,7 @@ test("a bare list of markets and sizes is read in full, and one word that relate
   }
   // The template's blank labels say nothing, and "us" is a word.
   expect(read("- Firmographics (industry, headcount, geography, revenue):\n- Disqualifiers:")).toEqual({ rule: { size: null, countries: null, industries: null, also: [] }, unread: {}, doubt: [] });
-  expect(read("- Construction, United States\n- Disqualifiers:").rule).toMatchObject({ countries: [US], industries: [CO] });
+  expect(read("- Construction in the United States\n- Disqualifiers:").rule).toMatchObject({ countries: [US], industries: [CO] });
   expect(read("Companies that buy from us").rule.countries).toBeNull();
   // A region without a settled list, and two sizes, are for a person to say.
   for (const text of ["Construction in EMEA", "Construction, 10-50 employees or 200-500 employees", "Construction, 500-50 employees"]) expect([text, read(text).doubt.length]).toEqual([text, 1]);
@@ -172,7 +180,7 @@ test("any word gw doesn't know, beside a market, puts the block in doubt", () =>
 }, 60_000);
 
 test("what is under a \"no\" is ruled out, by name where Clay has one", () => {
-  const never = (...lines: string[]) => read(`${CO}, ${US}\n\n## Not a fit\n${lines.map((x) => `- ${x}`).join("\n")}`);
+  const never = (...lines: string[]) => read(`${CO} in the ${US}\n\n## Not a fit\n${lines.map((x) => `- ${x}`).join("\n")}`);
   const r = never("Retail, Canada", "10,000+ employees", "blockchain startups", "no website", "existing customers");
   expect(r.rule.also).toEqual(["exclude Retail", "exclude Canada", "exclude 10,000+ employees", "exclude blockchain startups", "no website", "exclude existing customers"]);
   expect([r.doubt, bars(...r.rule.also)]).toEqual([[], { countries: [CA], industries: [RE], sizes: [{ min: 10_000, max: null }], only: {}, unsettled: ["exclude blockchain startups", "no website"] }]);
@@ -200,7 +208,8 @@ test("one shape of \"no\" is read by itself, and any other stays unsettled", () 
   expect(bars("not in the US")).toMatchObject({ countries: [US], unsettled: [] });
   expect(bars("exclude construction and retail")).toMatchObject({ industries: [CO, RE], unsettled: [] });
   expect(bars("exclude our customers and competitors", "must run Salesforce", "VP Operations", "$10M+ revenue").unsettled).toEqual([]);
-  for (const x of ["exclude healthcare", "exclude construction and schools", "no agencies", "never union contractors", "Canada is a stretch", "with retail partners", "never outside the US", "US only", "Canada: none"]) expect([x, bars(x)]).toEqual([x, { countries: [], industries: [], sizes: [], only: {}, unsettled: [x] }]);
+  expect(bars("US only")).toEqual({ countries: [], industries: [], sizes: [], only: { countries: [US] }, unsettled: [] });
+  for (const x of ["exclude healthcare", "exclude construction and schools", "no agencies", "never union contractors", "Canada is a stretch", "with retail partners", "never outside the US", "Canada: none"]) expect([x, bars(x)]).toEqual([x, { countries: [], industries: [], sizes: [], only: {}, unsettled: [x] }]);
   // The same answer however often it is asked.
   for (let i = 0; i < 3; i++) expect(bars("exclude our customers").unsettled).toEqual([]);
 });

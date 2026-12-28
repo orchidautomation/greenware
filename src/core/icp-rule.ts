@@ -43,6 +43,10 @@ const COUNTRY_ALIASES: Record<string, string> = {
   usa: "US", "u.s.": "US", "u.s.a.": "US", "united states of america": "US", "great britain": "GB", england: "GB", "u.k.": "GB", gbr: "GB", can: "CA", uae: "AE",
   holland: "NL", "the netherlands": "NL", "czech republic": "CZ", "republic of korea": "KR", "korea, republic of": "KR", turkey: "TR", "viet nam": "VN", "hong kong": "HK", "russian federation": "RU",
 };
+/** Countries that share their name with a place in the US, so the name alone may be either. */
+const SHARED = ["Georgia", "Jersey", "Lebanon"];
+/** And those where the name alone is the country, and "Peru, US" may be the place. */
+const SHARED_IN_US = ["Angola", "Brazil", "Chile", "China", "Cuba", "Denmark", "Holland", "Jordan", "Malta", "Norway", "Panama", "Peru", "Poland", "Turkey"];
 const COUNTRIES: ReadonlyMap<string, string> = (() => {
   const names = new Intl.DisplayNames(["en"], { type: "region" });
   const letters = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
@@ -54,6 +58,7 @@ const COUNTRIES: ReadonlyMap<string, string> = (() => {
     out.set(name.toLowerCase(), name);
   }
   for (const [alias, code] of Object.entries(COUNTRY_ALIASES)) out.set(alias, names.of(code)!);
+  for (const name of [...SHARED, ...SHARED_IN_US].map((x) => x.toLowerCase())) for (const said of [`the country ${name}`, `${name} (the country)`, `${name} (country)`]) out.set(said, out.get(name)!);
   return out;
 })();
 
@@ -78,12 +83,22 @@ const SHORT_COUNTRIES: ReadonlyArray<[RegExp, string]> = [
   [/(?<![\w.])(?:UK|U\.K\.?)(?!\w)/g, COUNTRIES.get("gb")!],
   [/(?<![\w.])UAE(?!\w)/g, COUNTRIES.get("ae")!],
 ];
-/** Every way to write a country, longest first. `list`: a region that stands for several. */
-export const COUNTRY_FORMS: ReadonlyArray<{ re: RegExp; countries: string[]; list?: true }> = [
-  ...REGIONS.map(([re, countries]) => ({ re, countries, list: true as const })),
-  ...SHORT_COUNTRIES.map(([re, country]) => ({ re, countries: [country] })),
-  ...[...COUNTRIES.entries()].filter(([k]) => k.length > 3 && !k.includes(".")).sort(([a], [b]) => b.length - a.length)
-    .map(([name, country]) => ({ re: new RegExp(`(?<![\\w])${escapeRe(name)}(?![\\w])`, "gi"), countries: [country] })),
+/** A US state is no country, so no filter here holds one. A name that is a country's too is a question, until somebody says which. */
+export const US_STATE = new RegExp(String.raw`(?<![\w-])(?:(?<!\bthe country )(?:${SHARED.join("|")}|(?:${SHARED_IN_US.join("|")})(?=,?\s+(?:the )?(?:USA?|U\.S\.|United States)(?!\w)))(?! \((?:the )?country\))|Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New (?:Hampshire|Jersey|Mexico|York)|(?:North|South) (?:Carolina|Dakota)|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|Tennessee|Texas|Utah|Vermont|(?:West )?Virginia|Washington|Wisconsin|Wyoming)(?!\w)`, "gi");
+/** Whether a name alone may be a country or a place in the US. */
+export const isShared = (name: string): boolean => SHARED.some((x) => x.toLowerCase() === squash(name).toLowerCase());
+/** How a country is written where a person or gw reads it back: "Georgia" alone would be asked about again. */
+export const countryName = (key: string): string => (isShared(key) ? `the country ${key}` : key);
+/** Which of the two a name is, as a question. */
+export const whichPlace = (name: string): string => `"${name}": the ${name === "Georgia" ? "US state or the country" : "country, or the place in the US"}?`;
+/** Every way to write a country. `list`: a region that stands for several. The names are one pattern, longest first. */
+export const COUNTRY_FORMS: ReadonlyArray<{ re: RegExp; countries: (said: string) => string[]; list?: true }> = [
+  ...REGIONS.map(([re, countries]) => ({ re, countries: () => countries, list: true as const })),
+  ...SHORT_COUNTRIES.map(([re, country]) => ({ re, countries: () => [country] })),
+  {
+    re: new RegExp(`(?<![\\w])(?:${[...COUNTRIES.keys()].filter((k) => k.length > 3 && !k.includes(".") && k !== "georgia").sort((a, b) => b.length - a.length).map(escapeRe).join("|")})(?![\\w])`, "gi"),
+    countries: (said) => [COUNTRIES.get(said.toLowerCase())!],
+  },
 ];
 /** An industry's name in a text, singular or plural, with "&" or "and". */
 export function industryForm(value: string): RegExp {
@@ -95,7 +110,7 @@ export function industryForm(value: string): RegExp {
 
 const NUM = String.raw`(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(k\b)?`;
 const UNIT = String.raw`\s*(?:full[- ]time\s+)?(?:employees?|people|staff|headcount|ftes?)\b`;
-const LABEL = String.raw`\b(?:headcount|employees|employee count|company size|team size|size)\s*(?:of|between|from|is|:)?\s*(?:about|around|roughly|~)?\s*`;
+const LABEL = String.raw`\b(?:headcount|employees|employee count|(?:company|team|staff|employee|firm|business) size|(?<![\w-][ \t])size)\s*(?:of|between|from|is|:)?\s*(?:about|around|roughly|~)?\s*`;
 const BETWEEN = String.raw`(?:between\s+|from\s+)?${NUM}\s*(?:-|–|—|to|and)\s*${NUM}`;
 /** "No more than 500" is a most, not a least: a negation before these words is part of them or stops them. */
 const OVER = String.raw`(?<!\b(?:no|not)\s)(no less than|no fewer than|no smaller than|not less than|not fewer than|not under|not below|at least|minimum of|minimum|min\.?|more than|larger than|bigger than|greater than|over|above|>=|≥|>)\s*${NUM}`;
@@ -195,7 +210,7 @@ const THE = /^(?:United |Netherlands$|Philippines$|Bahamas$|Maldives$|Gambia$|Cz
 /** The whole rule as the client's standard states it. Agents read it, so what only the CRM says is quoted as data. */
 export function ruleSentence(r: Rule, labels: Labels = {}): string {
   const data = (key: string) => `"${label(labels)(key)}"`;
-  const country = (key: string) => (COUNTRIES.has(key.toLowerCase()) ? `${THE.test(key) ? "the " : ""}${key}` : data(key));
+  const country = (key: string) => (COUNTRIES.has(key.toLowerCase()) ? `${THE.test(key) ? "the " : ""}${countryName(key)}` : data(key));
   const parts = [r.size ? `with ${sizeWords(r.size)}` : "", r.countries ? `based in ${orList(r.countries.map(country))}` : "", r.industries ? `whose industry is ${orList(r.industries.map(data))}` : ""].filter(Boolean);
   return `${parts.length ? `Companies ${parts.join(", ")}` : "Any company"}.${r.also.length ? ` ${ALSO_PREFIX} ${LIMITS_WIN}: ${r.also.join("; ")}.` : ""}`;
 }
