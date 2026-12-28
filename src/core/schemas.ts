@@ -198,7 +198,7 @@ export const WorkbookSnapshot = z.object({
   })),
   /** Tables of the workbook that were not read, and why. */
   skipped: z.array(z.object({ id: z.string(), name: z.string(), why: z.string() })),
-  /** Columns whose settings held a password, key or webhook address, and what kind. Never the value. */
+  /** Columns whose settings held a password, key, webhook address, email address or phone number, and what kind. Never the value. */
   redacted: z.array(z.object({ table: z.string(), column: z.string(), what: z.array(z.string()) })),
 });
 export type WorkbookSnapshot = z.infer<typeof WorkbookSnapshot>;

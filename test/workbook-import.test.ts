@@ -1,16 +1,17 @@
 /** ORCHID-823: `gw idea --workbook` reads a Clay workbook's columns, and the plan accounts for every one of them. */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { parseCommand, UsageError } from "../src/cli/args.ts";
 import type { Io } from "../src/cli/drive.ts";
 import { ideaCommand } from "../src/cli/idea-input.ts";
 import { advance } from "../src/core/engine.ts";
 import { addClient, loadFactory } from "../src/core/factory.ts";
 import { decideGate, GATE_ARTIFACTS, gateAArtifactProblem, gateArtifacts, gateFingerprint, isGateApproved } from "../src/core/gates.ts";
-import { listPlays, loadPlay, playDir } from "../src/core/play.ts";
-import { acceptAllDefaults } from "../src/core/questions.ts";
+import { goesToGit } from "../src/core/kept-addresses.ts";
+import { listPlays, loadPlay, playDir, readEvents } from "../src/core/play.ts";
+import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { Conversion, WorkbookSnapshot } from "../src/core/schemas.ts";
 import { validateStage } from "../src/core/validate.ts";
@@ -194,14 +195,78 @@ test("withoutSecrets takes out what a person typed and keeps what the rebuild ne
   for (const name of ["Email signature", "Token usage", "Has API key"]) expect(clean({ formulaText: "{{f_1}} > 3" }, name)).toEqual({ v: { formulaText: "{{f_1}} > 3" }, n: 0 });
 });
 
-async function planned(columns: unknown) {
-  await imported();
+// ---- Email addresses in a column's logic ----
+
+const TYPED = ["prompt.person@acme.example", "formula.person@acme.example", "filter.person@acme.example", "key.person@acme.example"];
+/** A workbook on live Clay with an address typed in a prompt, a formula, a filter and a setting's own name. */
+async function importedWithAddresses() {
+  const columns = [
+    { type: "action", id: "f_1", name: "Write intro", settings: { prompt: `Sign as ${TYPED[0]}. Use {{f_2}}` } },
+    { type: "formula", id: "f_2", name: "Mine", settings: { formulaText: `{{f_owner}} == "${TYPED[1]}" && {{f_size}} >= 200` } },
+    { type: "source", id: "f_3", name: "Deals", sources: [{ filter: { field: "owner", operator: "is", values: [TYPED[2], "Closed Won", "acme.example"] }, byOwner: { [TYPED[3]!]: 3, [TYPED[0]!]: 5 } }] },
+  ];
+  live(`  "tables columns") echo '${JSON.stringify({ data: columns })}';;`);
+  return idea("acme", "--workbook", "wb_1", "--id", "wb", "--table", "t_a");
+}
+/** The files git takes that hold one of the planted addresses. */
+const inGit = () =>
+  readdirSync(t.f.root, { recursive: true, withFileTypes: true })
+    .filter((x) => x.isFile())
+    .map((x) => relative(t.f.root, join(x.parentPath, x.name)))
+    .filter((x) => goesToGit(x) && TYPED.some((a) => readFileSync(join(t.f.root, x), "utf8").includes(a)));
+
+test("an email address in a prompt, a formula or a filter reaches no file that git takes, and the rest of the logic stays", async () => {
+  const { out } = await importedWithAddresses();
+  // The fake Clay is a script in the factory's folder, so it is the one file that has them.
+  expect(inGit()).toEqual(["fake-clay"]);
+  const hidden = "[hidden-by-greenware: email]";
+  const [intro, mine, deals] = snapshot().tables[0]!.columns;
+  expect(intro!.settings).toEqual({ prompt: `Sign as ${hidden}. Use {{f_2}}` });
+  expect(mine!.settings).toEqual({ formulaText: `{{f_owner}} == "${hidden}" && {{f_size}} >= 200` });
+  expect(deals!.sources).toEqual([{ filter: { field: "owner", operator: "is", values: [hidden, "Closed Won", "acme.example"] }, byOwner: { [`${hidden} 1`]: 3, [`${hidden} 2`]: 5 } }]);
+  expect(snapshot().redacted.map((x) => x.column)).toEqual(["f_1", "f_2", "f_3"]);
+  expect(out).toContain("Hid email addresses or phone numbers in 3 columns before saving");
+  expect(out).not.toContain("Connect those tools");
+});
+
+test("the address a column's logic uses is asked for once, and the play goes on with the answer", async () => {
+  await importedWithAddresses();
+  expect(renderStagePrompt(t.f, loadPlay(t.f, ref), "clarify", [])).toContain("Clarify asks the person once for each one a column's logic uses");
+  // From here on the play runs on the twin: its stages are scripted.
+  writeFileSync(join(t.f.root, "factory.yaml"), readFileSync(join(t.f.root, "factory.yaml"), "utf8").replace("clay: live", "clay: twin"));
+  t.f = loadFactory(t.f.root);
+  const overlay = overlayOf({ columns: [{ table: "t_a", column: "f_1", outcome: "node", target: "Code: fit score" }, { table: "t_a", column: "f_2", outcome: "node", target: "Code: fit score" }, { table: "t_a", column: "f_3", outcome: "trigger", target: "closed-won" }] });
+  const asks = JSON.parse(readFileSync(join(SCRIPTED_DIR, "lookalikes", "clarify", "questions.json"), "utf8"));
+  asks.questions.push({ id: "Q6", question: 'Whose deals does "Mine" keep? Its formula compares the owner with an email address that is kept out of git.', why: "The formula needs it.", default: "Every owner's deals", source: "human", priority: "P0", status: "open" });
+  mkdirSync(join(overlay, "clarify"));
+  writeFileSync(join(overlay, "clarify", "questions.json"), JSON.stringify(asks));
+  const runner = new ScriptedRunner("lookalikes", { overlay });
+  const waiting = await advance(t.f, ref, { runner });
+  expect([waiting.stage, waiting.status]).toEqual(["clarify", "waiting_human"]);
+  answerQuestion(t.f, ref, "Q6", "riley@acme.example");
+  acceptAllDefaults(t.f, ref);
+  const play = await advance(t.f, ref, { runner });
+  expect([play.stage, play.status, play.attempts.at(-1)?.errors]).toEqual(["gate_a", "gate", []]);
+  const q = JSON.parse(readFileSync(join(playDir(t.f, ref), "questions.json"), "utf8"));
+  expect(q.questions.filter((x: { id: string }) => x.id === "Q6")).toEqual([expect.objectContaining({ status: "answered", answer: "riley@acme.example", answeredBy: "human" })]);
+  expect(readEvents(t.f, ref).filter((e) => e.type === "question.answered" && e.data?.id === "Q6")).toHaveLength(1);
+  // Clarify asks once, then reads the answers.
+  expect(play.attempts.filter((a) => a.stage === "clarify").map((a) => a.outcome)).toEqual(["needs_clarification", "success"]);
+});
+
+function overlayOf(conversion: unknown): string {
   const overlay = mkdtempSync(join(tmpdir(), "gw-overlay-"));
   dirs.push(overlay);
   cpSync(join(SCRIPTED_DIR, "lookalikes", "plan"), join(overlay, "plan"), { recursive: true });
   const script = join(overlay, "plan", "script.ts");
   writeFileSync(script, readFileSync(script, "utf8").replaceAll("../../../../src/", `${join(import.meta.dir, "..", "src")}/`).replaceAll('"../../cite-answers.ts"', JSON.stringify(join(SCRIPTED_DIR, "cite-answers.ts"))));
-  if (columns) writeFileSync(join(overlay, "plan", "conversion.json"), JSON.stringify({ columns }));
+  if (conversion) writeFileSync(join(overlay, "plan", "conversion.json"), JSON.stringify(conversion));
+  return overlay;
+}
+
+async function planned(columns: unknown) {
+  await imported();
+  const overlay = overlayOf(columns && { columns });
   const runner = new ScriptedRunner("lookalikes", { overlay });
   await advance(t.f, ref, { runner });
   acceptAllDefaults(t.f, ref);

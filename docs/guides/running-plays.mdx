@@ -125,6 +125,7 @@ Rebuilds workbook "Closed-won lookalikes" (wb_demo1), read 2026-12-28: 2 tables,
 - **The workbook keeps running.** gw never changes it or turns it off. Once the workflow is live, stop the workbook in Clay yourself, or both do the job.
 - **Changes after the import aren't seen.** The play works from what gw read when it started. If the workbook changes, start a new play.
 - **Logins are taken out.** gw removes passwords, keys and webhook addresses it recognizes in a column's settings before it saves them. It can miss one written in an unusual way, so read `source-workbook.json` before you commit the play to git.
+- **Email addresses and phone numbers are hidden.** `source-workbook.json` says `[hidden-by-greenware: email]` where one stood, in a prompt, a formula or a filter. If the column's logic uses it, Clarify asks you for it once. Your answer is saved with the play's other answers.
 
 ## Answer the questions
 

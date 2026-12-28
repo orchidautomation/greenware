@@ -14,7 +14,7 @@ import { nowIso } from "../core/fsutil.ts";
 import { heldPlay, heldStep, refuseWhileMoving, waysOn } from "../core/hold.ts";
 import { clientInFront, otherClientsNamed, whichClient } from "../core/named-clients.ts";
 import type { WorkbookSnapshot } from "../core/schemas.ts";
-import { columnCount } from "../core/workbook.ts";
+import { columnCount, takenOut } from "../core/workbook.ts";
 import { readWorkbook } from "../core/workbook-import.ts";
 import { tellAboutWait } from "../core/notices.ts";
 import { checkIdea, createPlay, listPlays, loadPlay, playDir, type PlayRef, refString } from "../core/play.ts";
@@ -157,7 +157,7 @@ function workbookLines(w: WorkbookSnapshot): string[] {
     dim(`  workbook: ${printable(w.workbook.name)} (${w.workbook.id}): ${n(w.tables.length, "table")}, ${n(columnCount(w), "column")}`),
     ...w.tables.map((t) => dim(`    ${printable(t.name)} (${t.id}): ${n(t.columns.length, "column")}`)),
     ...w.skipped.map((t) => yellow(`! Not read: ${printable(t.name)} (${t.id}), ${t.why}`)),
-    ...(w.redacted.length ? [yellow(`! Took passwords, keys or webhook addresses out of ${n(w.redacted.length, "column")} before saving. Connect those tools in Clay`)] : []),
+    ...takenOut(w).map((x) => yellow(`! ${x[0]!.toUpperCase()}${x.slice(1)}`)),
     dim("  A table missing here is one this Clay login can't see."),
   ];
 }
