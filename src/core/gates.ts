@@ -27,6 +27,8 @@ import { auditProblem, auditProblemLine } from "./audited.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { addReadingQuestion, advisedAnswers, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, questionsMayChange, questionsPrint, type ReadFrom, refuseInStage, refuseUnseenAnswers, rejectPlaceholderAnswers, withLeaseToChange, wordsAgain } from "./questions.ts";
 import { bare, bareId, clarifyBasis, type DecisionAction, decisionsText, type DecisionOption, earlierAnswer, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, isPlainYes, SAYS_NO, settledInClarify, yesIsPlain } from "./gate-decisions.ts";
+import { agreedAtGate, agreedBasis } from "./agreed.ts";
+import { agreedSays, notInPlan } from "./agreed-words.ts";
 import { planRisks } from "./plan-risks.ts";
 import { askedIn, type Decision, feedbackText, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, setsCondition, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isPlaceholder, isYes, linesOf, oneLine, quoteArg, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, wordsSetAside, WHAT_IS_WRONG } from "./reasons.ts";
@@ -163,6 +165,13 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
   if (basis) {
     files["questions.json"] = sha256([basis]);
     parts.push(`clarify\n${basis}`);
+  }
+  // And how the idea was read, with every question the person settled: Gate A says what became of each. A plan from before
+  // it did has no such list, and keeps the hash it had.
+  const agreed = gate === "A" && deliverable === "workflow" ? agreedBasis(dir, instead) : null;
+  for (const [file, part] of Object.entries(agreed ?? {})) {
+    files[file] = sha256([...(files[file] ? [files[file]] : []), part]);
+    parts.push(`agreed ${file}\n${part}`);
   }
   // An approval is bound to the Clay mode, the pinned workspace, the client's standards and its machine-checked
   // decisions it was made under. Only `constraint.` decisions enter, so a casual decision never voids a gate.
@@ -981,7 +990,7 @@ function sameAgain(command: "reject" | "reopen", ref: PlayRef, d: { vouched?: Vo
 const asTyped = (words: string) => linesOf(words).join("; ");
 
 /** `gw reject` with the person's words, or a placeholder when they don't say what to change, going on as the approval would have. */
-function rejectCommand(f: Factory, state: PlayState, gate: "A" | "B", comment: string, d: ApprovalFlags): string {
+export function rejectCommand(f: Factory, state: PlayState, gate: "A" | "B", comment: string, d: ApprovalFlags): string {
   const again = wordsAgain(f, state, comment);
   const words = classifyReply(comment) === "vague" || isBareAcknowledgement(comment) || !comment.trim() ? `"<what is wrong>"` : quoteArg(asTyped(again.words));
   const who = changesWho(comment);
@@ -3451,6 +3460,8 @@ function autoApproveBlocker(f: Factory, ref: PlayRef, answersRulings: boolean): 
   // Gate A only shows these, so a plan nobody sees can't rest on them.
   const risks = answersRulings ? [] : planRisks(playDir(f, ref));
   if (risks.length) return `the plan names ${risks.length === 1 ? "a risk" : "risks"} you haven't seen: ${risks.join("; ")}`;
+  const out = answersRulings ? [] : notInPlan(agreedSays(agreedAtGate(playDir(f, ref), loadPlay(f, ref).idea)));
+  if (out.length) return `not everything you asked for or agreed to has a place in the plan, and you haven't seen this: ${out.join("; ")}`;
   const settled = answersRulings ? [] : settledInClarify(playDir(f, ref), loadPlay(f, ref).deliverable);
   if (settled.length) return `the plan says you already settled ${settled.map((d) => `"${d.question}"`).join(", ")} in Clarify, which only you can check`;
   const gaps = missingGold(f, ref);

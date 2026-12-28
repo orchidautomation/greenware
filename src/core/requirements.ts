@@ -7,6 +7,7 @@ import { feedbackFrom, personsWords } from "./open-decisions.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { loadQuestions } from "./questions.ts";
 import { isGateYes } from "./reasons.ts";
+import { settledAsKept } from "./kept.ts";
 import { type Question, QuestionsFile } from "./schemas.ts";
 
 /**
@@ -43,6 +44,8 @@ export type Requirement = z.infer<typeof Requirement>;
 export const RequirementsFile = z.object({
   decisions: z.array(z.object({ id: z.string().regex(/^D\d+$/), title: z.string().min(1) })).min(1),
   requirements: z.array(Requirement).min(1),
+  /** Which requirement carries each thing the person agreed to, or why none does. Read by agreed.ts, which says what is wrong with it. */
+  agreed: z.unknown().optional(),
 });
 export type RequirementsFile = z.infer<typeof RequirementsFile>;
 
@@ -69,14 +72,14 @@ export interface ClarifyAnswer { id: string; said: string; byDefault: boolean; s
 const PLANNING: ReadonlySet<unknown> = new Set(["decompose", "clarify", "research", "spec", "plan"]);
 
 /** What the person settled in Clarify, by question. A default the agent assumed without asking isn't theirs: only taking one while asked leaves an event. */
-export function clarifyAnswers(dir: string): Map<string, ClarifyAnswer> {
+export function clarifyAnswers(dir: string, questions: readonly Question[] = settledAsKept(dir)): Map<string, ClarifyAnswer> {
   const events = join(dir, "events.jsonl");
   const taken = new Set<string>();
   /** Answered since the person's words at a gate last sent the play back, if they ever did (`replanned`). */
   const since = new Set<string>();
   let [words, replanned] = [false, false];
   for (const line of existsSync(events) ? readFileSync(events, "utf8").split("\n") : []) {
-    let e: { type?: string; stage?: string; data?: { id?: string; by?: string; gate?: string; decision?: string; comment?: string } };
+    let e: { type?: string; stage?: string; data?: { id?: string; by?: string; gate?: string; decision?: string; comment?: string; retryFrom?: string } };
     try {
       e = JSON.parse(line);
     } catch {
@@ -86,13 +89,15 @@ export function clarifyAnswers(dir: string): Map<string, ClarifyAnswer> {
       [words, replanned] = [false, true];
       since.clear();
     }
+    // The idea read again gets new questions under the same numbers: a default taken before is not this Q3's.
+    if ((e.type === "stage.started" && e.stage === "decompose") || (e.type === "note" && ["decompose", "clarify"].includes(e.data?.retryFrom ?? ""))) taken.clear();
     if (e.type === "question.answered" && e.data?.id) {
       since.add(e.data.id);
       if (e.data.by === "default") taken.add(e.data.id);
     } else if (e.type === "gate.reopened") words ||= e.data?.by !== "greenware";
     else if (e.type === "gate.decided") words = e.data?.decision === "rejected" || Boolean(e.data?.comment?.trim() && !isGateYes(e.data.comment, e.data.gate === "B" ? "B" : "A"));
   }
-  return new Map((readQuestions(dir)?.questions ?? []).flatMap((x): [string, ClarifyAnswer][] => {
+  return new Map(questions.flatMap((x): [string, ClarifyAnswer][] => {
     const byDefault = x.status === "assumed" && x.answeredBy === "default" && taken.has(x.id);
     return x.answer?.trim() && (byDefault || humanAnswered(x)) ? [[x.id, { id: x.id, said: x.answer.trim(), byDefault, sentBack: replanned && !since.has(x.id) }]] : [];
   }));
