@@ -11,19 +11,23 @@ import { reportHash } from "./verify-evidence.ts";
 /**
  * One ruling per finding: a new one replaces an earlier one on the same finding, so a re-raised finding is never listed
  * twice. Verify's id is its assertion. Audit numbers its findings afresh each run, so there the words say which one it
- * is; the number does only for a ruling recorded before gw kept the words.
+ * is; the number does only for a ruling recorded before gw kept the words. Words with an address taken out don't say
+ * which address, so a ruling on them gives way only to one on the same number and draft, and never once the draft was
+ * kept as it is for it.
  */
-function sameFinding(a: Ruling, b: Ruling): boolean {
+function replaces(b: Ruling, a: Ruling): boolean {
   if (a.stage !== b.stage) return false;
   if (a.finding === null || b.finding === null) return a.finding === b.finding && a.snapshotId === b.snapshotId;
-  if (a.stage === "audit" && a.findingText !== undefined && b.findingText !== undefined) return a.findingText === b.findingText;
+  if (a.stage === "audit" && a.findingText !== undefined && b.findingText !== undefined) {
+    return a.findingText === b.findingText && (!a.findingText.includes(HIDDEN) || (a.finding === b.finding && a.snapshotId === b.snapshotId && !a.kept));
+  }
   return a.finding === b.finding;
 }
 
 /** The accepted and fixed lists with new rulings added, each replacing its earlier one. */
 export function withRulings(play: PlayState, added: { accepted: Ruling[]; sent: Ruling[] }): Pick<PlayState, "accepted" | "fixed"> {
   const incoming = [...added.accepted, ...added.sent];
-  const kept = (list: Ruling[] = []) => list.filter((x) => !incoming.some((y) => sameFinding(x, y)));
+  const kept = (list: Ruling[] = []) => list.filter((x) => !incoming.some((y) => replaces(y, x)));
   const accepted = [...kept(play.accepted), ...added.accepted];
   const fixed = [...kept(play.fixed), ...added.sent];
   return { accepted: accepted.length ? accepted : undefined, fixed: fixed.length ? fixed : undefined };
@@ -31,12 +35,10 @@ export function withRulings(play: PlayState, added: { accepted: Ruling[]; sent: 
 
 /**
  * A later Verify or Audit pass cleared these findings: what was "sent to Build" is now fixed, on the snapshot
- * that passed. `cleared` says, for a finding id, whether the passing run no longer raises it. One Build changed nothing
- * for is confirmed again on each later draft of the same plan: nothing was fixed, so Gate B has to go on saying it.
+ * that passed. `cleared` says, for a finding id, whether the passing run no longer raises it.
  */
 export function confirmFixes(f: Factory, play: PlayState, stage: Ruling["stage"], cleared: (finding: string | null) => boolean): PlayState {
-  const plan = loadApproval(f, play, "A")?.artifactHash;
-  const sent = (play.fixed ?? []).filter((x) => x.stage === stage && (x.state !== "fixed" || (x.kept && x.plan === plan)) && cleared(x.finding));
+  const sent = (play.fixed ?? []).filter((x) => x.stage === stage && x.state !== "fixed" && cleared(x.finding));
   if (!sent.length) return play;
   const at = snapshotOf(f, play)?.snapshotId ?? null;
   return savePlay(f, { ...play, fixed: play.fixed!.map((x) => (sent.includes(x) ? { ...x, state: "fixed" as const, fixedAt: at } : x)) });
@@ -47,7 +49,7 @@ export function withKept(play: PlayState, snap: SnapshotRecord | null): Pick<Pla
   const same = snap?.ruledUnchanged;
   if (!same || !play.gateFeedback?.ruled) return {};
   const { snapshotId, ...kept } = same;
-  return { fixed: play.fixed?.map((x) => (x.stage === "audit" && x.state !== "fixed" && x.snapshotId === snapshotId ? { ...x, kept } : x)) };
+  return { fixed: play.fixed?.map((x) => (x.stage === "audit" && x.state !== "fixed" && !x.kept && x.snapshotId === snapshotId ? { ...x, kept } : x)) };
 }
 
 /**
@@ -100,7 +102,7 @@ export interface CurrentRulings {
   sent: Ruling[];
   /** Confirmed fixed on the snapshot Gate B approves. */
   fixed: Ruling[];
-  /** Not raised again on the snapshot Gate B approves, and Build changed nothing for it. */
+  /** Not raised again by a later Audit, and nothing in the draft was changed for it: said on every later draft of the plan it was given under. */
   kept: Ruling[];
   /** Rulings made about an earlier draft, which Gate B no longer shows as applying. */
   other: number;
@@ -122,9 +124,11 @@ export function currentRulings(f: Factory, play: PlayState): CurrentRulings {
   const snapshotId = readSnapshot(f, play).snap?.snapshotId ?? null;
   const accepted = (play.accepted ?? []).filter((x) => x.snapshotId === null || x.snapshotId === snapshotId);
   const sent = (play.fixed ?? []).filter((x) => x.state !== "fixed");
-  const confirmed = (play.fixed ?? []).filter((x) => x.state === "fixed" && x.fixedAt === snapshotId);
-  const fixed = confirmed.filter((x) => !x.kept);
-  const kept = confirmed.filter((x) => x.kept);
-  const other = (play.accepted?.length ?? 0) - accepted.length + (play.fixed?.length ?? 0) - sent.length - confirmed.length;
+  const confirmed = (play.fixed ?? []).filter((x) => x.state === "fixed");
+  const fixed = confirmed.filter((x) => !x.kept && x.fixedAt === snapshotId);
+  // Nothing was fixed for these, so a later change to the draft for something else doesn't settle them.
+  const plan = confirmed.some((x) => x.kept) ? loadApproval(f, play, "A")?.artifactHash : undefined;
+  const kept = confirmed.filter((x) => x.kept && (x.fixedAt === snapshotId || x.plan === plan));
+  const other = (play.accepted?.length ?? 0) - accepted.length + (play.fixed?.length ?? 0) - sent.length - fixed.length - kept.length;
   return { accepted, sent, fixed, kept, other };
 }

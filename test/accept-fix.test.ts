@@ -245,31 +245,31 @@ describe("a ruling on what Audit found that needs no change to the draft (ORCHID
 
   const SENDER = { area: "style", severity: "needs_human", finding: "the sender name is not agreed", fix: "pick the sender name" };
 
-  /** `first` stops Audit's first run and is sent to Build, which changes nothing for it; Audit's second run raises `second`. */
-  async function ruledTwice(first: object[], second: object[]) {
+  /** Audit's runs raise `audits` in turn, then nothing. Build's runs after the first answer with `builds` in turn: a reason to change nothing, or null for a change to the draft. */
+  async function rounds(audits: object[][], builds: (string | null)[]) {
     t = tempFactory();
     const ref = await toGateA();
-    let audits = 0;
-    let builds = 0;
+    let audit = 0;
+    let build = -1;
     const runner: Runner = {
       name: "scripted+",
       runStage: async (ctx: StageContext) => {
-        if (ctx.stage === "build" && builds++ > 0) {
-          rewriteOutputs(ctx.dir, ["build.json", "build.md"]);
-          const file = join(ctx.dir, "build.json");
-          const { retestOnly: _, ...build } = JSON.parse(readFileSync(file, "utf8"));
-          if (builds === 2) writeFileSync(file, JSON.stringify({ ...build, retestOnly: REASON }));
-          else {
+        const file = join(ctx.dir, "build.json");
+        if (ctx.stage === "build" && build++ >= 0) {
+          const reason = builds[build - 1];
+          if (!reason) {
             const r = await scripted.runStage(ctx);
             const wf = JSON.parse(readFileSync(file, "utf8")).workflowId;
-            editTwin(t.f, (s) => { Object.assign(s.workflows[wf]!.nodes.find((n) => n.nodeType === "code" && !n.name.includes("suppress"))!, { description: `Changed for the second ruling` }); });
+            editTwin(t.f, (x) => { Object.assign(x.workflows[wf]!.nodes.find((n) => n.nodeType === "code" && !n.name.includes("suppress"))!, { description: `Changed in round ${build}` }); });
             return r;
           }
+          rewriteOutputs(ctx.dir, ["build.json", "build.md"]);
+          writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), retestOnly: reason }));
           return { ok: true };
         }
         const r = await scripted.runStage(ctx);
         if (ctx.stage === "audit") {
-          const findings = [first, second][audits++] ?? [];
+          const findings = audits[audit++] ?? [];
           writeFileSync(join(ctx.dir, "audit.json"), JSON.stringify(findings.length ? { verdict: "changes_requested", findings } : { verdict: "pass", findings: [] }));
         }
         return r;
@@ -277,7 +277,12 @@ describe("a ruling on what Audit found that needs no change to the draft (ORCHID
     };
     const go = () => advance(t.f, ref, { runner, maxSteps: 30 });
     expect(await go()).toMatchObject({ stage: "audit", status: "manual" });
-    acceptFindings(t.f, ref, { comment: "Take the write tool away: it must never write to the CRM", fix: ["F1"], by: "sam" });
+    return { ref, go };
+  }
+  /** `first` stops Audit's first run and its F1 is sent to Build, which changes nothing for it; Audit's second run raises `second`. */
+  async function ruledTwice(first: object[], second: object[], later: object[][] = [], builds: (string | null)[] = [null]) {
+    const { ref, go } = await rounds([first, second, ...later], [REASON, ...builds]);
+    acceptFindings(t.f, ref, { comment: FIRST, fix: ["F1"], by: "sam" });
     expect(await go()).toMatchObject({ stage: "audit", status: "manual" });
     return { ref, go };
   }
@@ -315,6 +320,37 @@ describe("a ruling on what Audit found that needs no change to the draft (ORCHID
     expect(text).toContain(FIRST);
     expect(text).toContain(REASON);
     expect(text).toContain("Put Dana in as the sender");
+  }, 120_000);
+
+  test("it stays there too when a plain accept of a new finding ends the round that changed the draft", async () => {
+    const SUBJECT = { area: "style", severity: "needs_human", finding: "the subject line is long", fix: "shorten it" };
+    const { ref, go } = await ruledTwice([AGENT, SENDER], [], [[SUBJECT]]);
+    acceptFindings(t.f, ref, { comment: "Put Dana in as the sender", fix: "all", by: "sam" });
+    expect(await go()).toMatchObject({ stage: "audit", status: "manual" });
+    expect(acceptFindings(t.f, ref, { comment: "The subject line is fine as written", by: "sam" })).toMatchObject({ stage: "gate_b" });
+    const text = shown(ref);
+    expect(text).toContain(FIRST);
+    expect(text).toContain(REASON);
+    expect(text).toContain("The subject line is fine as written");
+  }, 120_000);
+
+  test("two findings that differ only by an address gw hides keep a ruling each", async () => {
+    const who = (address: string) => ({ area: "safety", severity: "needs_human", finding: `the task goes to ${address}, and nobody has said who that is` });
+    const { ref } = await ruledTwice([who("dana@northwind.com"), who("lee@globex.com")], []);
+    const play = acceptFindings(t.f, ref, { comment: "The second one is right as it is", by: "sam" });
+    expect(play.fixed).toMatchObject([{ said: FIRST, kept: { by: "build", reason: REASON } }]);
+    // Without this the test would pass on words that differ.
+    expect(play.accepted![0]!.findingText).toBe(play.fixed![0]!.findingText!);
+    const text = shown(ref);
+    expect(text).toContain(FIRST);
+    expect(text).toContain("The second one is right as it is");
+  }, 120_000);
+
+  test("each ruling keeps Build's own reason for it", async () => {
+    const { ref, go } = await ruledTwice([AGENT, SENDER], [SENDER], [], ["Dana is already the sender."]);
+    acceptFindings(t.f, ref, { comment: "Put Dana in as the sender", fix: "all", by: "sam" });
+    expect(await go()).toMatchObject({ stage: "gate_b", status: "gate" });
+    expect(loadPlay(t.f, ref).fixed?.map((x) => [x.said, x.kept?.reason])).toEqual([[FIRST, REASON], ["Put Dana in as the sender", "Dana is already the sender."]]);
   }, 120_000);
 
   test("a list with something Build has to fix still needs a change, whatever Build or a person says", async () => {
