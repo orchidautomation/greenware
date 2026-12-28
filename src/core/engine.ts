@@ -355,7 +355,7 @@ function blockedStopRefusal(f: Factory, ref: PlayRef, play: PlayState, report: B
     if (early) return `blocked.json: ${early}`;
   }
   if (!artifactErrors.length && !(report.kind === "plan" && play.stage === "build")) {
-    return `blocked.json was written, but ${stageDef(play.stage).title}'s artifacts are valid: a stage stops only when it cannot produce a valid artifact, so finish the stage`;
+    return `blocked.json was written, but ${stageDef(play.stage).title}'s artifacts are valid: a stage stops only when it cannot produce a valid artifact, so finish the stage and don't write blocked.json again`;
   }
   return null;
 }
@@ -1860,6 +1860,9 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       if (aside) appendEvent(f, ref, "note", { message: `${name} wasn't an ordinary file, so ${def.title} couldn't write it: it is now ${basename(aside)}` }, play.stage);
     }
   }
+  // What an earlier attempt stopped on is in the play's record. Its file goes: the agent can't delete it, and whatever it
+  // wrote over it to say that the stop is settled would count as a report of this attempt (ORCHID-744).
+  if (!recheck) rmSync(join(ctx.dir, "blocked.json"), { recursive: true, force: true });
   // Every shared artifact as the attempt found it: whatever the agent creates or changes must parse (ORCHID-568).
   const artifactsBefore = sharedArtifactStamps(ctx.dir);
   const personRows = personRowFiles(ctx.dir);

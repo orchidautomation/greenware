@@ -178,6 +178,35 @@ test("a Build that needs another plan stops though its draft is valid, and the n
   expect((await advance(t.f, ref, { runner: after((dir) => writeFileSync(join(dir, "blocked.json"), report("environment"))), maxSteps: 1 })).attempts.at(-1)).toMatchObject({ outcome: "flawed", errors: [expect.stringContaining("artifacts are valid")] });
 }, 30_000);
 
+test("a play sent back to Plan isn't stopped again by the old blocked.json, and one the new attempt writes still stops it", async () => {
+  const ref = await atBuild();
+  const file = join(playDir(t.f, ref), "blocked.json");
+  await advance(t.f, ref, { runner: after((dir) => writeFileSync(join(dir, "blocked.json"), report("plan"))), maxSteps: 1 });
+  const replanned = async () => {
+    reopenGate(t.f, ref, { gate: "A", comment: "Read the won deals from Salesforce, read only" });
+    await advance(t.f, ref, { runner: scripted });
+    expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
+    decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  };
+  await replanned();
+  // What a real agent did with the file it found and couldn't delete: it wrote over it that nothing is blocked.
+  let found: boolean | undefined;
+  const tidy: Runner = { name: "tidies-up", runStage: async (ctx) => {
+    if (existsSync(join(ctx.dir, "blocked.json"))) { found = true; writeFileSync(join(ctx.dir, "blocked.json"), '{"blocked": false}'); }
+    return scripted.runStage(ctx);
+  } };
+  const built = await advance(t.f, ref, { runner: tidy, maxSteps: 1 });
+  expect([found, built.stage, built.attempts.at(-1)!.outcome, existsSync(file)]).toEqual([undefined, "verify", "success", false]);
+
+  // The same play, built once more: this time the attempt itself reports a stop.
+  expect(await advance(t.f, ref, { runner: scripted })).toMatchObject({ stage: "gate_b", status: "gate" });
+  decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "build", comment: "Build it again" });
+  const stopped = await advance(t.f, ref, { runner: after((dir) => writeFileSync(join(dir, "blocked.json"), report("plan", { blockedReason: "A second reason" }))), maxSteps: 1 });
+  expect(stopped).toMatchObject({ stage: "build", status: "blocked", statusMessage: expect.stringContaining("A second reason") });
+  // The file is there for the person until the stage starts again.
+  expect(readFileSync(file, "utf8")).toContain("A second reason");
+}, 60_000);
+
 test("only Build and Verify can say that the plan has to change", async () => {
   t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "plan-early" });
