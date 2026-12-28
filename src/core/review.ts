@@ -21,6 +21,7 @@ import { cutId, type Debt, howMany, notApplied, records, titleOf } from "./audie
 import { exclusionOf, filterKey } from "./audience-roles.ts";
 import { audienceMapNotes, audienceMapWarnings, awaySays, groupsChanged, hasMap, loadAudienceMap, mapElsewhere, mapLost, readAt, unanswered, unansweredSays } from "./audience-map.ts";
 import { neverKey, optOutUnchecked, standing, todayOnlySays, usesRefused } from "./audience-opt-outs.ts";
+import { planUnusedSuppressions, recordsLine } from "./opt-out-records.ts";
 import { loadQuestions } from "./questions.ts";
 import { meaningLines } from "./field-meaning-checks.ts";
 import { humanAnswered } from "./requirements.ts";
@@ -387,12 +388,28 @@ function audienceReview(f: Factory, play: PlayState, prereqs: NonNullable<Return
   return lines;
 }
 
-/** Saved suppression lists the client has on disk that this no-Audiences plan didn't include (ORCHID-249). */
-export function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
+/** Which opt-out field or list the play reads (ORCHID-792), at both gates of a play that may draft, send or enroll. */
+export function optOutRecordLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
+  const line = recordsLine(f, play, gate);
+  return line ? [{ text: line.text, ...(line.warn ? { tone: "warn" as const } : {}) }] : [];
+}
+
+/**
+ * What the plan lists to leave people out by and nothing uses: an audience no step is given (ORCHID-792), or, without
+ * Audiences, a list the client saved and the plan didn't include (ORCHID-249).
+ */
+export function unusedSuppressionLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   if (play.deliverable !== "workflow") return [];
   const dir = playDir(f, play);
   const plan = join(dir, "plan.md");
-  if (!existsSync(plan) || !planDescribesData(dir)) return [];
+  if (!existsSync(plan)) return [];
+  if (gate === "B" || !planDescribesData(dir)) {
+    const audiences = gate === "B" ? (snapshotOf(f, play)?.unusedSuppressions ?? []).map((name) => ({ name, steps: [] })) : planUnusedSuppressions(f, play, readFileSync(plan, "utf8"));
+    const where = gate === "B" ? "nothing that goes live uses it" : "no step of the plan is given it";
+    return audiences.map(({ name, steps }) => ({ tone: "warn", text: steps.length
+      ? `The plan names ${name} in step${steps.length > 1 ? "s" : ""} ${steps.length > 1 ? `${steps.slice(0, -1).join(", ")} and ${steps.at(-1)}` : steps[0]}, and Greenware can't tell whether ${steps.length > 1 ? "those steps leave" : "that step leaves"} those people out.`
+      : `The plan lists ${name} as a suppression, and ${where}. Unless something else leaves the same people out, they can still be contacted.` }));
+  }
   const saved = suppressionLists(f, play.client);
   if (!saved.length) return [];
   const used = planSuppressionLists(readFileSync(plan, "utf8"));

@@ -641,6 +641,22 @@ test("beside a prompt: why it can't be approved yet, then who should have been l
   ]);
 });
 
+test("an opt-out audience the plan lists and nothing uses stands first at both gates and is the marked line beside the prompt, after why it can't be approved yet", () => {
+  const unused = { text: "The plan lists Email opt-outs as a suppression, and nothing uses it.", tone: "warn" as const };
+  const reads = { text: "Opt-outs: this play reads the field Email Opt-Out.", tone: "warn" as const };
+  for (const name of ["small.A", "small.B"]) {
+    const facts = structuredClone(saved(name).facts) as GateFacts;
+    Object.assign(facts, { records: [reads] });
+    if (name === "small.A") Object.assign((facts as GateAFacts).groups, { suppression: [unused] });
+    else Object.assign(facts, { suppression: [unused], refusal: { short: "needs one more build first", why: "the draft doesn't hold it", ways: [] } });
+    const b = buildGateBlock(facts);
+    expect([name, inSection(b, "first"), inSection(b, "who").includes(reads.text)]).toEqual([name, expect.arrayContaining([unused.text]), true]);
+    const rows = problemRows(b, 120);
+    expect([name, rows.at(-1)]).toEqual([name, expect.stringContaining(`! ${unused.text}`)]);
+    if (name === "small.B") expect(rows[0]).toBe("! can't be approved yet: needs one more build first");
+  }
+});
+
 test("an agent hears the marked lines in the screen's own order, and what a yes covers unasked", () => {
   for (const name of NAMES) {
     const b = block(name);
