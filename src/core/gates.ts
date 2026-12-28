@@ -1297,7 +1297,7 @@ const afterKey = (text: string, key: string): string | null => {
 /** Takes the recommendation of a decision the plan holds as data, by saying so. */
 const asRecommended = (answer: string): boolean => /^(?:yes\W+)?(?:as )?(?:you )?recommend(?:ed)?$/i.test(bare(answer));
 /** An answer that is only the recommendation, by that name: "the default", "ok, as recommended", "go with your recommendation, thanks". */
-const NAMES_DEFAULT = /^(?:(?:ok|okay|yes)\W+)?(?:(?:take|use|go with|accept|keep) )?(?:the |your |its |as (?:you )?)?(?:defaults?|recommend(?:ations?|ed)?(?: one)?)(?:\W+(?:please|thanks|thank you))?$/i;
+const NAMES_DEFAULT = /^(?:(?:ok|okay|yes)[\s,]+)?(?:(?:take|use|go with|accept|keep) )?(?:the |your |its |as (?:you )?)?(?:defaults?|recommend(?:ations?|ed)?(?: one)?)(?:\W+(?:please|thanks|thank you))?$/i;
 const plainYes = (answer: string): boolean => isYes(answer) || isYes(bare(answer));
 
 /**
@@ -1953,8 +1953,11 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
   // What the person ruled on stays as typed; what they left out takes the recommendation, or waits for their words.
   // Next to a ruling gw can't place, or an answer that may be about another question, a recommendation filled in could
   // contradict it: each open one waits for their words.
-  const doubt = sorted.doubt || (missing.length > 0 && sortWords(state, [...sorted.rulings, "rest as recommended"].join("\n"), pending, open).doubt);
-  const asks = missing.filter((d) => !d.follow || leftOpen.has(d.name) || sorted.unplaced.length || doubt);
+  const doubt = sorted.doubt || (missing.length > 0 && sortWords(state, [...sorted.rulings, ...sorted.confirm.map((c) => c.line), "rest as recommended"].join("\n"), pending, open).doubt);
+  // "1: yes; 3: yes; not 2": a line that names question 2 and is no answer gw can read.
+  const left = sorted.refused.filter((l) => !sorted.confirm.some((c) => c.line === l));
+  const named = (d: OpenDecision) => /^\d+$/.test(d.name) && left.some((l) => new RegExp(String.raw`(?<![\w.])${d.name}(?![\w%]|[.:]\d)`).test(l));
+  const asks = missing.filter((d) => !d.follow || leftOpen.has(d.name) || sorted.unplaced.length || doubt || named(d));
   const unasked = sorted.unsettled.filter((u) => !numberedAs(`${u.name}: x`)).map((u) => u.name).filter((n) => !missing.some((d) => d.name === n));
   const finish = (kept: string[]) => [...kept, ...[...unasked, ...asks.map((d) => d.name)].map((n) => `${n}: <your ruling>`), ...(missing.length > asks.length ? [`${kept.length || asks.length || unasked.length ? "rest" : "all"} as recommended`] : [])].join("\n");
 
