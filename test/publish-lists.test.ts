@@ -1774,7 +1774,7 @@ describe("after Verify stopped on a step no test ran", () => {
     expect(run([step, ...step.alternatives!].find((x) => x.action === "reopen")!.command!)).toMatchObject({ code: 0 });
     expect(at()).toEqual(["gate_a", "gate"]);
     replanned();
-    decideGate(f, fn, { gate: "A", decision: "approved" });
+    decideShown(f, fn, { gate: "A", decision: "approved" });
   };
   /** Build looks at the draft and leaves it as it is; `says` goes into its build.json. */
   const idle = (says: Record<string, unknown> = {}, told: string[] = []): Runner => {
