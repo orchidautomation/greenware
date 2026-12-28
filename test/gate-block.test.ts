@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { confirmedLine, type Proof } from "../src/core/confirmed.ts";
 import { type BlockLine, blockLines, buildGateBlock, gateWarnings, type GateAFacts, type GateBFacts, type GateBlock, type GateFacts, inShort, type SectionId } from "../src/core/gate-block.ts";
+import { firstRun } from "../src/core/first-run.ts";
 import { goLiveChange } from "../src/core/golive-changes.ts";
 import { parseGoLive } from "../src/core/golive.ts";
 import { stepKey } from "../src/core/plan-graph.ts";
@@ -236,6 +237,20 @@ test("Gate A shows every go-live edit, what can't be undone first and marked", (
     for (const b of [without("gone"), without("none")]) expect(blockLines(b).map((l) => l.text).join("\n")).not.toContain("Nothing changes at go-live");
     expect(heavy(without("gone")).join("\n")).toContain("golive.md is gone: an earlier review of this play had it. Unless the plan was written again without it, this can't show what was to change at go-live");
     expect(inSection(without("none"), "acts").join("\n")).toContain("There is no golive.md, the file that says what changes at go-live");
+    // Settings are all that Publish leaves alone: a trigger that starts runs by itself is still turned on.
+    const starting = (missing: "gone" | "none", type: string, schedule: unknown = null) => blockLines(block(name, (f) => {
+      f.goLive = { changes: [], problem: null, missing };
+      if (f.gate === "A") f.plan!.starts = [`Trigger (${type}) daily: the source audience`];
+      else { Object.assign(f.report.goLive!, { edits: [], doors: [] }); f.starting = [firstRun(type, schedule, new Date("2026-12-28T10:00:00Z"))]; }
+    })).map((l) => l.text).join("\n");
+    for (const type of ["audience_scheduled", "audience_segment", "webhook"]) expect([type, starting("none", type)]).toEqual([type, expect.stringContaining("so Publish changes no settings; it still turns the trigger on. A plan that changes nothing may leave it out.")]);
+    expect(starting("gone", "audience_scheduled")).toContain("and Publish would change no settings; it would still turn the trigger on");
+    expect(starting("none", "csv_upload")).toContain("so Publish changes no settings. A plan that changes nothing may leave it out.");
+    if (name === "small.B") {
+      const until = (startDate: string, endDate?: string) => starting("none", "audience_scheduled", { value: { startDate, endDate, timezone: "UTC" } });
+      expect(until("2027-03-01")).toContain("it still turns the trigger on");
+      expect(until("2026-01-01", "2026-06-01")).toContain("so Publish changes no settings. A plan");
+    }
   }
   expect(heavy(block("small.A", (f) => void (f.goLive = { changes: [], problem: "line 3 isn't an edit" }))).join("\n")).toContain("line 3 isn't an edit");
 });

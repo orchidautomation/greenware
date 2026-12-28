@@ -168,6 +168,19 @@ Source: `WF/account-agents.md`.
 - **No Repeat or list mode.** Model and variables are platform-managed: never set or name the model.
 - `accountId` is auto-wired from a single upstream accounts audience trigger. Otherwise wire it ref-only to the **numeric Audiences account id**: usually `$.fields.id`, or `$.id` on flattened schemas. Read the trigger's `outputSchema` before choosing. An `inputSchema` update replaces the whole schema.
 - `upgrade-to-account-agent` is **one-way**. The only way back is a snapshot restore.
+
+### 2.3a Where a step gets deal facts
+
+**Look up in Audiences (`lookup-in-audiences`) never tells a step about deals.** `entityType` is only `CONTACT` (people) or `ACCOUNT` (companies), and `dataToInclude` offers only `fields`, `signals`, `related_ids` and `connectedSources` (all of them when none is selected; read from Clay's own settings of the step, CLI 1.39.0). There is no section for deals: no stage, won or lost, date, amount or owner. What `related_ids` holds isn't recorded, and neither is what a lookup limited to a saved audience (`segmentFilters|segmentIds`) returns, so neither can carry a rule about deals.
+
+A deal fact (an open deal, the date of the latest won deal, its stage, type or owner) comes from one of these. Take the first that fits, and name it in the plan:
+
+1. **The audience the trigger runs on**, when the cut decides it: `opportunities.exists(…)` (the saved filter's leaves are in §1's table of cuts). Whoever enters has the deal, or has no open one, and no step reads it again. It speaks for the record that enters, not for another company a step finds later.
+2. **A company field that sums the deals up** (the latest won close date, how many deals are open), once Research has profiled it: how often it is filled, and what a blank means. A trigger or a lookup can read it like any field.
+3. **An account agent under an Audiences trigger** (§2.3): Clay documents that it reads its account's opportunities. Use it to sum up or judge. A rule on a date, or on open or closed, needs 1, 2 or 4.
+4. **A read-only Salesforce query** on `Opportunity` in the run (07b), when Salesforce is connected. It can use action credits, so say so when the person asked for a free check.
+
+When none of them is there, it is a question at Clarify or an open decision at Gate A, with the choices in plain words (sync a field, allow the Salesforce read, a list of companies taken at build time that gets old). Never plan a step in the hope that it returns deals, with Build to find out: that play stops after the person approved it.
 - Always add a downstream Write to Audiences for its outputs. Under a people trigger, write account results to `entityType: ACCOUNT` with `lookupFields|id` = the associated account id.
 - `auth_forbidden` from these commands is ambiguous: it can mean missing edit access or that the capability is missing. Read the message.
 
@@ -1042,7 +1055,7 @@ Write to Audiences for the fit branch (`write-fit.json`). Field ids here are ill
   "incomingEdges": [{ "sourceNode": "RT", "ruleId": "icp_fit" }] }
 ```
 
-To read one record from Audiences instead (`find-account.json`), use `lookup-in-audiences` of the same package. A record's own ID is the field `__entity_id__`, for companies (`ACCOUNT`) and people (`CONTACT`) alike, and it has no input named `id`. Optional: `segmentFilters|segmentIds`, `signalDaysLookback` (1 to 180, default 90), `dataToInclude`, and `limit` (default 5, at most 50). One lookup takes one ID, so several records need a Repeat.
+To read one record from Audiences instead (`find-account.json`), use `lookup-in-audiences` of the same package. A record's own ID is the field `__entity_id__`, for companies (`ACCOUNT`) and people (`CONTACT`) alike, and it has no input named `id`. Optional: `segmentFilters|segmentIds`, `signalDaysLookback` (1 to 180, default 90), `dataToInclude`, and `limit` (default 5, at most 50). One lookup takes one ID, so several records need a Repeat. It never returns deals: see §2.3a.
 
 ```json
 { "nodeType": "tool", "name": "Look up in Audiences: account",

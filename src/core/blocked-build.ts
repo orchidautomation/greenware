@@ -10,6 +10,7 @@ import { isGateApproved, loadApproval, PLANNERS_TEXT, ruledAtGateA } from "./gat
 import { type BuildReason, BUILD_REASONS, oneLineOf, openTodos, rawPrereqs, reasonProblem } from "./open-settings.ts";
 import { CHECKED_BY, connectionIn, hasConnection, noteChecks } from "./owed.ts";
 import { readProvesIt } from "./todo-values.ts";
+import { stageDef } from "./pipeline.ts";
 import { playDir, refString } from "./play.ts";
 import { isGateYes, isYes } from "./reasons.ts";
 import { blockedRequirements } from "./requirements.ts";
@@ -25,6 +26,9 @@ import { readSnapshot } from "./snapshot.ts";
 
 /** How a Build that stopped on a person's to-do starts its status message; `next:` keys on it. */
 export const BUILD_BLOCKED = "Build stopped on ";
+
+/** Whether the stage's agent stopped the play (`blocked.json`, kind `plan`) because only another plan gets it further: a retry stops there again. The engine writes the message's start. */
+export const blockedOnPlan = (play: PlayState): boolean => play.status === "blocked" && (play.statusMessage ?? "").startsWith(`${stageDef(play.stage, play.deliverable).title} blocked (plan): `);
 
 export type BlockedBuildStop = { message: string; key: string | null } | { errors: string[] };
 

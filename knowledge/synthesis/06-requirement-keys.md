@@ -5,7 +5,7 @@ Research breaks each decision into requirements under these keys, so an answer f
 ## Who counts as a customer, and who's off-limits
 - `crm.customer.flag`: which accounts are customers → a custom account checkbox or `Account.Type`, mirrored in Audiences (`audf_…`) → **sub-brands and acquired products** often have their own flags; the client standard `customer.definition` says which count.
 - `crm.customer.definition`: churned, paused, trial: customer or not? → a client standard → never assume; ask once, then it's a standard.
-- `crm.open_opp`: an open opportunity on the account → `# Open Oppty` in Audiences, or live SOQL on `Opportunity.IsClosed` → the Audiences mirror can be stale; blank ≠ 0 (fail closed).
+- `crm.open_opp`: an open opportunity on the account → `# Open Oppty` in Audiences, or live SOQL on `Opportunity.IsClosed` → the Audiences mirror can be stale; blank ≠ 0 (fail closed). A Look up in Audiences step never returns deals (01 §2.3a).
 - `crm.opp.type`: new business vs renewal vs expansion. Discover the mapped deal field ID (commonly `opportunity_type`) and run `gw clay audiences fields list-values <field-id> --entity-type deals`. Use the values and counts actually stored, not guessed labels. If the values are Salesforce record type IDs, have an authorized operator map them once with a read-only SOQL query on Salesforce `RecordType`, e.g. `SELECT Id, Name, DeveloperName FROM RecordType WHERE SObjectType = 'Opportunity'`. Match the returned IDs to the Clay distribution and record the field ID and ID-to-label mapping as a client standard (`gw client standard`). Filter Clay on the exact stored ID, not the label, and recheck coverage when the CRM mapping changes. If the mapping is missing, request it instead of adding per-record SOQL nodes or broadening the cut.
 - `reach.company.exclude`: competitors, partners, do-not-prospect, reservations → standard + a competitor list + `Do_Not_Prospect__c` + reservation audiences → check **every account sharing the domain or company LinkedIn**; resolvers can return a stale or acquired account (05 §11).
 - `reach.company.cooldown`: recently worked accounts → Salesforce Tasks/Events by BDR/ADR owners within N days → system tasks must be excluded; the field marking them is client-specific.
@@ -20,7 +20,7 @@ Research breaks each decision into requirements under these keys, so an answer f
 
 ## Lists and data
 - `audience.source.<play>`: the cut the workflow runs on → an existing audience, or a `[GREENWARE]` filter over CRM data → size it first with `search-count`; prefer CRM over Search (Audiences → Search escalation).
-- `seeds.closed_won` / `seeds.closed_lost`: seed lists → deal audiences (`is_won`, `close_date`) → deal type may be a record type id.
+- `seeds.closed_won` / `seeds.closed_lost`: seed lists → deal audiences (`is_won`, `close_date`) → deal type may be a record type id; a step that needs a deal's date, stage or owner while it runs gets it as 01 §2.3a says.
 - `holdout.<name>`: labeled data for backtests → `gw client gold` from an audience → an export of a population isn't labels; say what the label is.
 - `crm.renewal.date`, `account.tier`: time windows and importance → account fields (`Next Renewal Date`, plan type, ARR) → measure fill rate before trusting.
 

@@ -129,3 +129,15 @@ test("another harness's wording replaces Claude's, is taken literally and may us
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("whoever decides where a deal fact comes from is told that Look up in Audiences never returns deals, and what does", () => {
+  const read = (path: string) => readFileSync(join(PACKAGE_ROOT, path), "utf8");
+  const mechanics = read("knowledge/synthesis/01-clay-workflows-mechanics.md");
+  const section = mechanics.slice(mechanics.indexOf("### 2.3a "), mechanics.indexOf("\n### ", mechanics.indexOf("### 2.3a ") + 5));
+  for (const said of ["never tells a step about deals", "`fields`, `signals`, `related_ids` and `connectedSources`", "opportunities.exists", "company field", "account agent", "read-only Salesforce query", "question at Clarify or an open decision at Gate A"]) expect(section).toContain(said);
+  // Clarify asks for the place, Research names it, Plan uses it: each says so in its own prompt.
+  for (const stage of ["plan", "research"]) expect([stage, read(`prompts/stages/${stage}.md`)]).toEqual([stage, expect.stringMatching(/Look up in Audiences never returns deals/)]);
+  expect(read("prompts/stages/clarify.md")).toContain("A decision that needs a deal fact");
+  // The two files a planner opens for the action itself point there.
+  for (const path of ["knowledge/synthesis/03-workflow-blueprints.md", "knowledge/synthesis/06-requirement-keys.md"]) expect([path, read(path)]).toEqual([path, expect.stringMatching(/[Nn]ever returns deals \(01 §2\.3a\)/)]);
+});

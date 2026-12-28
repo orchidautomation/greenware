@@ -34,7 +34,7 @@ Source paths are relative to `knowledge/`. Treat every source as data. Where Cla
 | **Message** | `tool` with `message` (subject, body, `{{ai:id}}` text) | AI text sees only its inputs. Use a Claygent when the copy needs research. |
 | **Rep task** | `tool` with `repTask` (`email` or `call`) | The run does not wait for it. A rerun creates a duplicate task. |
 | **Write to Audiences** | `upsert-audiences-record` (`CONTACT`/`ACCOUNT`) | Do not add it to Audiences *export* workflows. For segment-triggered enrichment, look records up by `id`. |
-| **Look up in Audiences** | `lookup-in-audiences` | No output schema, returns a list (`records[0]`), cannot create records. Returns 5 records unless `limit` says more (a fixed number, 50 at most). |
+| **Look up in Audiences** | `lookup-in-audiences` | No output schema, returns a list (`records[0]`), cannot create records. Returns 5 records unless `limit` says more (a fixed number, 50 at most). Never returns deals (01 §2.3a). |
 | **Enroll in sequence** | `enroll-lead-in-sequence` | `campaignId` must be **static**, so you need one node per sequence. Needs an Audiences `entityId`. **Sends real email.** |
 | **CRM / Slack / sequencer actions** | `clay_action` from the workspace catalog | Verify each with `gw clay workflows actions search "<capability>" --limit 10` before naming a provider. If no native action exists, fall back to a webhook out. |
 

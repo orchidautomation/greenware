@@ -82,7 +82,7 @@ Build a lookup the plan writes as `GET https://…` exactly so: the method, the 
 ```json
 { "blocked": true, "reason": "connection_missing", "connection": "hubspot", "blockedReason": "The workflow writes the owner to HubSpot, and Clay has no HubSpot connection", "personAction": "Connect HubSpot in Clay: Settings > Connections" }
 ```
-Add `"prereq": "<key>"` when `prereqs.json` `external` lists it. A Clay outage or a refused permission goes in the shared `blocked.json` described above instead. Never edit `setup.json`: the engine signs it.
+Add `"prereq": "<key>"` when `prereqs.json` `external` lists it. A Clay outage, a refused permission, or a plan that can't work as written (`kind` `plan`) goes in the shared `blocked.json` described above instead. Never edit `setup.json`: the engine signs it.
 
 **`golive.md` is never yours to apply.** Build every value it names with its tested (`from`) value, under the node names it uses: Publish applies the go-live (`to`) values after Gate B. The engine fails Build when an edit's node or trigger is missing, or already holds the go-live value. On a fix loop, never switch a value to production to test it.
 

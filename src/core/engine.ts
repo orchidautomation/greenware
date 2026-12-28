@@ -323,7 +323,7 @@ function currentBlockedReport(dir: string, startedAt: string): { report?: Return
 
 /** The stop message: the agent's report plus the facts the engine itself observed (a failure's exit code, a prerequisite). */
 function blockedStopMessage(def: { title: string }, play: PlayState, report: BlockedReport, observed: string[]): string {
-  const action = report.personAction ?? `gw retry ${refString(play)} to run ${def.title} again`;
+  const action = report.personAction ?? (report.kind === "plan" ? "say what the plan should use instead" : `gw retry ${refString(play)} to run ${def.title} again`);
   const facts = observed.length ? ` · engine observed: ${observed.join("; ")}` : "";
   return `${def.title} blocked (${report.kind}): ${report.blockedReason}${report.prereq ? ` · prerequisite: ${report.prereq}` : ""}${facts} · do this: ${action}`;
 }
@@ -331,9 +331,13 @@ function blockedStopMessage(def: { title: string }, play: PlayState, report: Blo
 /**
  * Why a blocked.json stop cannot stand: the engine can see that the named prerequisite isn't one (prereqs.json
  * doesn't list it, or the signed setup.json records it done), or that the stage's own artifacts are valid, so there
- * was nothing to be blocked on. Null when the stop is legitimate.
+ * was nothing to be blocked on. Null when the stop is legitimate. A draft Clay takes can still be one that can't do what
+ * the plan says, so a Build that needs another plan stops whatever its files look like.
  */
 function blockedStopRefusal(f: Factory, ref: PlayRef, play: PlayState, report: BlockedReport, artifactErrors: string[]): string | null {
+  if (report.kind === "plan" && play.stage !== "build" && play.stage !== "verify") {
+    return `blocked.json says the plan has to change, and only Build and Verify work from an approved plan: finish ${stageDef(play.stage).title}, or use another kind`;
+  }
   if (report.prereq) {
     const todos = personTodos(f, ref);
     const todo = todos.find((x) => x.key === report.prereq);
@@ -350,8 +354,8 @@ function blockedStopRefusal(f: Factory, ref: PlayRef, play: PlayState, report: B
     const early = named && todoCannotStop(named);
     if (early) return `blocked.json: ${early}`;
   }
-  if (!artifactErrors.length) {
-    return `blocked.json was written, but ${stageDef(play.stage).title}'s artifacts are valid: a stage stops only when it cannot produce a valid artifact, so finish the stage. Leave blocked.json as it is: it counts only when an attempt writes it again`;
+  if (!artifactErrors.length && !(report.kind === "plan" && play.stage === "build")) {
+    return `blocked.json was written, but ${stageDef(play.stage).title}'s artifacts are valid: a stage stops only when it cannot produce a valid artifact, so finish the stage`;
   }
   return null;
 }

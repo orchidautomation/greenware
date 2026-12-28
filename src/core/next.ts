@@ -51,7 +51,7 @@ import { isStopped, partOfIt, type PauseRecord, standingPause } from "./pause-re
 import { CANT_FINISH, DELETED, LIVE_UNANSWERED, NEVER_SHOWN, NOTHING_DONE, NOT_APPROVED, buildAgain, endPlay, leftOf, newPlay, pauseCommand } from "./way-on.ts";
 import { readLedger } from "./ledger.ts";
 import { ALREADY_DECIDED, earlierPublishes, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, notLiveCommand, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
-import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
+import { blockedOnPlan, BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
 
 /**
  * The one next step for a play, for every view: the CLI prints it as `next: <reason> → <command>` when that
@@ -861,7 +861,9 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       // Said by staleGateB: Publish never goes by such a file, so a retry stops here again.
       if (gone?.gate === "B" && gone.problem.startsWith(STALE_GATE_B)) return goneStep(f, play, gone);
       if (play.status === "manual" && play.attempts.at(-1)?.outcome !== "flawed" && (play.stage === "verify" || play.stage === "audit") && !(play.stage === "verify" && play.gateFeedback && !play.verifiedReportHash) && (!buildsFunction(play.deliverable) || play.attempts.at(-1)?.outcome === "success")) {
-        const ids = stoppedOn(f, play).map((x) => x.id);
+        const stops = stoppedOn(f, play);
+        const ids = stops.map((x) => x.id);
+        const needPlan = stops.filter((x) => x.needsPlan).map((x) => x.id);
         const fixable = (() => {
           try {
             return fixableFindings(f, play);
@@ -889,7 +891,8 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
             alternatives: [reopen],
           };
         }
-        const fix: Next[] = ids.length && !noBuildLoopLeft(f, play)
+        // Build has nothing to fix for a finding that only another plan settles.
+        const fix: Next[] = ids.length > needPlan.length && !noBuildLoopLeft(f, play)
           ? [
               {
                 action: "fix_findings",
@@ -908,6 +911,19 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
                 : []),
             ]
           : [];
+        if (needPlan.length) {
+          return {
+            action: "accept_or_reopen",
+            command: `gw reopen ${ref} --gate A --comment "<their words: what the plan should use instead>"`,
+            needsHuman: true,
+            reason: `${title} says that only another plan settles ${needPlan.join(", ")} (${cut(msg, 200)}): the user reopens Gate A so Plan changes it, then approves again`,
+            review: existing(f, play, ["verification.md"]),
+            alternatives: [
+              ...fix,
+              { action: "accept_or_reopen", command: `gw accept ${ref} --comment "<their words>"`, needsHuman: true, reason: `go on with the draft as it is: it accepts every needs-a-human finding (${ids.join(", ")})` },
+            ],
+          };
+        }
         return {
           action: "accept_or_reopen",
           command: `gw accept ${ref} --comment "<their words>"`,
@@ -1247,6 +1263,18 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           needsHuman: false,
           reason: `${title} failed validation after the agent saw the errors (${firstError(play)}). Read them all with gw logs; if the cause is in the client's files or settings (standards, decisions, gw client refresh), fix that first, then retry`,
           alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "every attempt's errors" }],
+        };
+      }
+      if (blockedOnPlan(play)) {
+        return {
+          action: "reopen",
+          command: `gw reopen ${ref} --gate A --comment "<their words: what the plan should use instead>"`,
+          needsHuman: true,
+          reason: `${title} can't do what the approved plan says (${firstError(play)}), and a retry stops there again: the user reopens Gate A so Plan changes it, then approves again`,
+          alternatives: [
+            { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: "only if what the plan names has been put right outside Greenware since" },
+            { action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" },
+          ],
         };
       }
       const held = heldUntil(play);
