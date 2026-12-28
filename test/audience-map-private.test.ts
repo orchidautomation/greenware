@@ -42,6 +42,15 @@ const written = (v: string | number): string[] => {
   const once = JSON.stringify(String(v)).slice(1, -1);
   return [...new Set([String(v), once, JSON.stringify(once).slice(1, -1), encodeURIComponent(String(v)), String(v).replace(/["`]/g, "'")])].map((x) => x.toLowerCase());
 };
+/**
+ * Where a value stands in a text, or -1. A number counts where it is the only one in its word ("4173", "4173d"): the same
+ * digits inside a longer number, or among the other digits of a hash or an id, are there by chance.
+ */
+function found(text: string, v: string | number): number {
+  if (typeof v === "string") return Math.max(...written(v).map((x) => text.indexOf(x)));
+  for (const word of text.matchAll(/[0-9a-z]+/g)) if (word[0].match(/\d+/g)?.join() === String(v)) return word.index;
+  return -1;
+}
 
 async function agreed() {
   const w: FakeWorkspace = messyWorkspace();
@@ -77,9 +86,11 @@ function committed(f: Factory): string[] {
   for (const name of ["audience-map.json", "audience-map.md", "workspace.json"]) expect(files).toContain(`clients/acme/${name}`);
   return files.flatMap((path) => {
     if (/(?:prereqs\.json|plan\.md)$/.test(path)) return [];
-    // A record's signature is no value of a client, and its hex digits can hold the ones looked for by chance.
-    const text = readFileSync(join(f.root, path), "utf8").replace(/"mac": ?"[0-9a-f]{64}"/g, '"mac":""').toLowerCase();
-    return Object.entries(V).filter(([, v]) => written(v).some((x) => text.includes(x))).map(([kind, v]) => `${path}: ${kind} ${v}`);
+    const text = readFileSync(join(f.root, path), "utf8").toLowerCase();
+    return Object.entries(V).flatMap(([kind, v]) => {
+      const at = found(text, v);
+      return at < 0 ? [] : [`${path}: ${kind} ${v}, in: ${text.slice(Math.max(0, at - 60), at + 60)}`];
+    });
   });
 }
 /** A play that leaves them out by a new audience, through Research, its plan and Publish's record. */
@@ -105,7 +116,9 @@ function play(f: Factory, id = "p-01"): PlayRef {
   writeFileSync(join(dir, "plan.md"), "# Plan\n\n## Audiences\n\n| Role | Audience |\n|---|---|\n| suppression | `[GREENWARE] Opted out` |\n");
   writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ fields: [], audiences: [{ name: "[GREENWARE] Opted out", entityType: "people", role: "suppression", description: "Who opted out", query: "count from people", filter }] }));
   appendEvent(f, ref, "note", { errors: validateStage("plan", dir, f.config, `acme/${id}`) });
-  savePlay(f, { ...loadPlay(f, ref), deliverable: "workflow", stage: "document" });
+  // As the engine keeps them: with the attempt that failed, and in what the play says.
+  const attempts = [{ stage: "research" as const, attempt: 1, runner: "scripted", startedAt: new Date().toISOString(), outcome: "flawed" as const, errors: owed }];
+  savePlay(f, { ...loadPlay(f, ref), deliverable: "workflow", stage: "document", attempts, statusMessage: owed.join("; ") });
   return ref;
 }
 const publish = (f: Factory, ref: PlayRef) => writeFileSync(join(playDir(f, ref), "published.json"), JSON.stringify({ ...leavesOutKept(f, ref), publishedAt: new Date().toISOString() }));
@@ -159,6 +172,17 @@ test("a value of any kind, from any place it can come from, is in no file git ta
   await refreshWorkspace(f, "acme");
   expect(committed(f)).toEqual([]);
   expect(readFileSync(join(playDir(f, ref), "events.jsonl"), "utf8")).not.toContain("Quill");
+  // The search itself: a number that got into the play's record is found, in a sentence, in a setting and beside a line break.
+  const record = readFileSync(join(playDir(f, ref), "state.json"), "utf8");
+  for (const leak of [{ statusMessage: `within the last ${V.days} days` }, { asked: { value: V.days } }, { statusMessage: `Left out:\n${V.days}` }, { unit: `${V.days}d` }]) {
+    writeFileSync(join(playDir(f, ref), "state.json"), JSON.stringify({ ...JSON.parse(record), ...leak }));
+    expect(committed(f)).toEqual([expect.stringMatching(/^plays\/acme\/p-01\/state\.json: days 4173, in: /)]);
+  }
+  for (const chance of [{ mac: `a18ad0${V.days}dee4525` }, { at: 176684173123 }, { id: "aar_9x4173k2" }]) {
+    writeFileSync(join(playDir(f, ref), "state.json"), JSON.stringify({ ...JSON.parse(record), ...chance }));
+    expect(committed(f)).toEqual([]);
+  }
+  writeFileSync(join(playDir(f, ref), "state.json"), record);
   const facts = readWorkspaceFacts(join(f.root, "clients/acme/workspace.json"))!;
   expect(facts.audiences.people!.find((a) => a.id === "audseg_stop")!.filter).toEqual(STOP);
   expect([facts.audiences.people!.find((a) => a.id === "audseg_named")!.name, facts.fields.people!.find((x) => x.id === "audf_named")!.name]).toEqual([`Friends of ${V.named}`, `Knows ${V.named}`]);
