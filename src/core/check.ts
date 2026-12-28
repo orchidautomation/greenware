@@ -539,8 +539,9 @@ export function checkClient(f: Factory, client: string, opts: { now?: Date } = {
     } catch (e) {
       const lost = setupLoss(f, live);
       // Left out of the comparison below, where silence would read as "writes nowhere another play does".
-      const overlaps = lost && lives.length > 1 ? { unread: [lost] } : {};
-      plays.push({ play: live.ref, workflowId: live.workflowId, items: [], error: (e as Error).message.replaceAll(`${f.root}/`, ""), ...overlaps });
+      const error = (e as Error).message.replaceAll(`${f.root}/`, "");
+      const overlaps = lost && lives.length > 1 ? { unread: [error.includes(lost.problem) ? `its ${NO_OVERLAPS} either` : lost.line] } : {};
+      plays.push({ play: live.ref, workflowId: live.workflowId, items: [], error, ...overlaps });
     }
   }
   // A play whose own state can't be read may still run in Clay: named here, or nobody would know it isn't watched.
@@ -572,14 +573,16 @@ function waiting(f: Factory, client: string, plays: PlayCheck[], now: Date): Pic
   return { ...(Object.keys(found).length ? { found } : {}), ...(cannot ? { unreadSince: before?.unreadSince ?? now.toISOString() } : {}) };
 }
 
+const NO_OVERLAPS = "overlaps with the client's other live plays couldn't be checked";
+
 /** That a live play's overlaps can't be told, because its setup.json, which names the fields it writes, can't be read; null when it can, or there is none. The file comes first: a terminal cuts the line. */
-function setupLoss(f: Factory, live: LivePlay): string | null {
+function setupLoss(f: Factory, live: LivePlay): { problem: string; line: string } | null {
   try {
     loadSetup(f, live.play);
     return null;
   } catch (e) {
     const { file, problem } = damageFrom(f, live.play, e);
-    return `${file} can't be read, so its overlaps with the client's other live plays couldn't be checked: ${problem.replace(`${file} `, "it ")}. Restore it from git`;
+    return { problem, line: `${file} can't be read, so its ${NO_OVERLAPS}: ${problem.replace(`${file} `, "it ")}. Restore it from git` };
   }
 }
 
@@ -590,7 +593,7 @@ function addOverlaps(f: Factory, read: ReadJson, running: Array<{ live: LivePlay
   const fields = new Map(running.flatMap(({ live }) => (lost.get(live.ref) ? [] : Object.entries(loadSetup(f, live.play)?.fields ?? {}).map(([name, id]) => [id, name] as const))));
   const writes: Writes[] = [];
   for (const { live, snapshotId, check } of running) {
-    const unreadable = lost.get(live.ref);
+    const unreadable = lost.get(live.ref)?.line;
     if (unreadable) {
       check.unread = [...(check.unread ?? []), unreadable];
       continue;
