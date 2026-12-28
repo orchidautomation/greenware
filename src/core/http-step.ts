@@ -1,3 +1,5 @@
+import { isFlat } from "./pins.ts";
+
 /**
  * What an HTTP step calls (ORCHID-752): whether it is a plain GET, a call that can send, or one whose settings
  * Greenware doesn't fully recognise, and the call as a person may see it. A webhook is called with the same step as a
@@ -94,7 +96,8 @@ export function httpCall(step: unknown, action: string): HttpCall {
       if (!url) unclear = true;
       else if (/^\s*\{\{/.test(url) || /\?[\s\S]*\{\{/.test(url)) byRow = true;
     }
-    walk(x, key);
+    // Flat fields describe the step's inputs, as JSON Schema's `properties` do.
+    walk(x, key === "inputSchema" && isRecord(x) && isFlat(x) ? "properties" : key);
   };
   const walk = (v: unknown, under: string): void => {
     if (typeof v === "string") {
@@ -150,7 +153,7 @@ export function testBodyOf(step: unknown): string | undefined {
     return Object.values(v).map(said).find(Boolean);
   };
   const bodies = (v: unknown): unknown[] =>
-    Array.isArray(v) ? v.flatMap(bodies) : isRecord(v) ? Object.entries(v).flatMap(([k, x]) => (BODY.test(k) ? [x] : k === "properties" ? [] : bodies(x))) : [];
+    Array.isArray(v) ? v.flatMap(bodies) : isRecord(v) ? Object.entries(v).flatMap(([k, x]) => (BODY.test(k) ? [x] : k === "properties" || k === "inputSchema" ? [] : bodies(x))) : [];
   return bodies(step).map(said).find(Boolean);
 }
 

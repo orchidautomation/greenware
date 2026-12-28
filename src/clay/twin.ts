@@ -1906,7 +1906,6 @@ export class ClayTwin {
         if (!n) return fail(6, "not_found", `No node ${pos[1]}`);
         // outgoingEdges is read-only: Clay derives it from the other nodes' incoming edges.
         const { outgoingEdges: _out, ...spec } = (input ?? {}) as Record<string, unknown>;
-        // Live Clay was seen to refuse these schemas on `nodes create` only. That `nodes update` does the same is assumed.
         const refused = schemaProblem(spec) ?? (isAccountAgent(n) ? accountAgentProblem(spec) : null);
         if (refused) return bad(refused);
         // Like the real CLI: top-level fields replace; incomingEdges is a FULL replacement, not a merge.

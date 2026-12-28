@@ -1,6 +1,6 @@
 import { bareId, functionRef, type GraphNode, graphNodes } from "./function-contracts.ts";
 import type { Called } from "./list-use.ts";
-import type { Pin } from "./pins.ts";
+import { fieldsOf, type Pin } from "./pins.ts";
 
 /**
  * What the rules about a draft's opt-out lists (list-use.ts) need from Clay besides its graph (ORCHID-762): what a step is
@@ -41,8 +41,7 @@ const plain = (path: string) => path.replace(/^\$/, "").replace(/\[["']([^"']+)[
 /** Every field a schema declares, by its path: JSON Schema, or Clay's flat fields. */
 function schemaPaths(schema: unknown, at = ""): string[] {
   if (!isRecord(schema)) return [];
-  const flat = !at && !isRecord(schema.properties) && schema.type !== "object" && schema.type !== "array";
-  const fields = isRecord(schema.properties) ? schema.properties : flat ? schema : {};
+  const fields = !at && schema.type !== "array" ? fieldsOf(schema) : isRecord(schema.properties) ? schema.properties : {};
   const own = Object.entries(fields).flatMap(([name, x]) => [`${at}${at ? "." : ""}${name}`, ...schemaPaths(x, `${at}${at ? "." : ""}${name}`)]);
   return isRecord(schema.items) ? [...own, ...schemaPaths(schema.items, `${at}[]`)] : own;
 }
