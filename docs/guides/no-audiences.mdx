@@ -61,7 +61,7 @@ Gate A shows it as `Only after go-live, you: table.accounts: …`. After the bat
 
 ## Suppression lists
 
-A suppression list is a set of domains or emails every play for the client must never reach. Without Audiences, it lives in the factory:
+A suppression list is a set of domains or emails of people the client's plays must not contact. It lives in the factory. Every workflow that reaches people applies each saved list, with or without Audiences, unless a person decides at Gate A that one doesn't apply ([what each kind of play does with it](/guides/onboarding#suppression-lists)):
 
 ```bash
 gw client suppression initech customers --csv customers.csv
@@ -69,7 +69,11 @@ gw client suppression initech customers --csv customers.csv
 
 ```txt
 2 domains from customers.csv, e.g. acme.com, northbeam.io
-Save it as initech's "customers" suppression list? Plays will never reach these domains. [y/N] › y
+From now on gw refuses a workflow plan that reaches people without a step that checks this list first, unless a
+person decides at Gate A that it doesn't apply. Gate B says what the built step does. A segment or search is never
+checked against it, and a function only when its spec names it. Plays already planned or live change only when you
+have them changed.
+Save it as initech's "customers" suppression list? [y/N] › y
 ✓ Saved initech "customers" (2 domains) → clients/initech/suppression/customers.csv
 ```
 
@@ -77,7 +81,7 @@ Save it as initech's "customers" suppression list? Plays will never reach these 
 - Without `--column`, the first column whose header looks like a domain (for example `domain`, `website`) is used, else one that looks like an email. `--column <c>` names it; it's read as emails if any value has an `@`, else as domains. Values are normalized and deduplicated; rows with no usable value are skipped and counted.
 - List names are lowercase letters, digits and dashes.
 - A list holds at most 10,000 entries (one code node). Split a bigger list.
-- Build turns each list into a `[GREENWARE] suppress: <name>` code node. The engine generates its handler (saved beside the CSV as `<name>.py`), so no agent rewrites the list. Only a record the list clears goes on: one that is on it, or has no readable email or domain, stops ([Which opt-out lists it holds](/guides/running-plays#which-opt-out-lists-it-holds)).
+- Build turns each list into a `[GREENWARE] suppress: <name>` code node. The engine generates its handler (saved beside the CSV as `<name>.py`), so no agent rewrites the list. A list of domains looks up the company's own domain, the domain of a work email, or both. Only a record the list clears goes on: one that is on it, or has no readable email or domain, stops ([Which opt-out lists it holds](/guides/running-plays#which-opt-out-lists-it-holds)).
 - A function or routine play has no plan: the Scope of its spec has a line of its own for each list it applies, `Opt-out list: suppression/<name>`. A line that starts like it in other words fails Spec, `Opt-out list: none` says there is none, and any other mention is text. Build puts the same code node inside the function and records which version it holds, and Gate B and Publish refuse the function once you save that list again, until it is rebuilt.
 - `gw client suppression initech` lists the saved lists.
 - A play that is already live keeps the list it was built with. Saving a new one names those plays and offers to pause the ones that send ([When someone opts out](/guides/live-plays#when-someone-opts-out)).
@@ -86,7 +90,7 @@ Lists live in `clients/<id>/suppression/` (`.csv`, `.py`, `.json`), which the fa
 
 ### Lists your standards name, caught at Clarify
 
-When a client's `standards.md` names lists such as `[GREENWARE] suppression: customers` or `suppression/competitors` and none is saved yet, Clarify asks one question up front: save each now (`gw client suppression <client> <name> --csv <file>`) or say which to leave out. Plan then doesn't stop on them later. Clients whose plan has Audiences are never asked: a saved audience holds the list there.
+When a client's `standards.md` names lists such as `[GREENWARE] suppression: customers` or `suppression/competitors` and none is saved yet, Clarify asks one question up front: save each now (`gw client suppression <client> <name> --csv <file>`) or say which to leave out. Plan then doesn't stop on them later. Clients whose plan has Audiences aren't asked, since a saved audience may hold the list there. `gw client status` names the ones nobody saved.
 
 ### A plan that names a list you haven't saved
 

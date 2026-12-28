@@ -5,10 +5,12 @@ import { clayx } from "../src/clay/clayx.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { clientDir, loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
+import { gateReplan } from "../src/core/gate-replan.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { runSearch, validateSearchContract } from "../src/core/searches.ts";
+import { validateStage } from "../src/core/validate.ts";
 import { goesOnByItself } from "../src/core/wait-out.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { fakeClayBin, type TempFactory, tempFactory, wsFacts, callRecord } from "./helpers.ts";
@@ -60,6 +62,17 @@ test("the run stops at the approved cap, and a finished run is never paged again
   }
   expect(JSON.parse(readFileSync(join(dir, "published.json"), "utf8"))).toMatchObject({ count: 2, stoppedBecause: "max_results" });
   expect(pages()).toHaveLength(2);
+});
+
+test("a placeholder in the search is refused by Spec and at Gate A, which say what it is, and nothing is searched", async () => {
+  await toGate();
+  const search = JSON.parse(readFileSync(join(dir, "search.json"), "utf8")) as { query: string };
+  writeJson(join(dir, "search.json"), { ...search, query: `${search.query} and name != "[hidden-by-greenware: 1 opt-out value, 3f9c0d1e2a4b5c6d]"` });
+  const said = 'search.json holds "[hidden-by-greenware: …]", which stands where Greenware left a value out of a file and is no value itself';
+  expect(validateStage("spec", dir, t.f.config, "acme/search-01", "one_off_search").join("\n")).toContain(said);
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(said);
+  expect(gateReplan(t.f, loadPlay(t.f, ref))).toMatchObject({ gate: "A", to: "spec", command: "gw reject acme/search-01 --gate A --comment 'write each value itself where a placeholder stands now'" });
+  expect(pages()).toEqual([]);
 });
 
 test("the factory cap and the query's entity type are enforced on the contract", () => {

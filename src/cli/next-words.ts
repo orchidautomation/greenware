@@ -11,7 +11,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/: the user reopens Gate A (to rerun .*?|so Plan .*?), then approves again/, ": reopen Gate A $1, then approve again"],
   [/( needs it): the user signs in again in their own terminal first$/, "$1: sign in again first"],
   [/'s agent needs the user: /, "'s agent needs you: "],
-  [/; ask the user for each CSV, then have them run the command in their own terminal and confirm what every play will exclude \(the prompt, not --yes; an agent never confirms\); /, "; save each CSV with this command and confirm what every play will exclude; "],
+  [/; ask the user for each CSV, then have them run the command in their own terminal and confirm it \(the prompt, not --yes; an agent never confirms\); /, "; save each CSV with this command and confirm it; "],
   [/^the user wants changes: /, "if you want changes: "],
   [/; tell the user before they review it, and pass any rulings they've already given in --comment/, "; do that before reviewing it, and put any rulings you've already made in --comment"],
   [/"Qn: <their answer>"/, '"Qn: <your answer>"'],
@@ -26,6 +26,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/; kept from the user's earlier approval, and given again by the next one, so tell them: /, "; kept from your earlier approval, and given again by the next one: "],
   [/; approving also accepts, so tell the user first: /, "; approving also accepts: "],
   [/ only if the user approves it(?=;|$)/g, " only if you approve it"],
+  [/ only if the user says that it doesn't apply, else reject so that the plan applies it(?=;|$)/g, " only if it doesn't apply, else reject so that the plan applies it"],
   [/Gate A is the user's decision: show them /, "Gate A is your decision: review "],
   [/, and they stop for the user's ruling/, ", and they stop for your ruling"],
   [/: the user sends it back to Verify for a fresh run/, ": send it back to Verify for a fresh run"],
@@ -87,6 +88,7 @@ const COMMANDS: readonly [RegExp, string][] = [
   [/<(?:the user's|their) /g, "<your "],
   [/<the user's>/g, "<yours>"],
   [/, only if the user approved it>/g, ", only if you approve it>"],
+  [/, only if the user says that it doesn't apply>/g, ", only if it doesn't apply>"],
   [/, once the user has seen it>/g, ", once you have read it>"],
 ];
 

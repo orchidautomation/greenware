@@ -173,6 +173,7 @@ export function pickUp(f: Factory, play: PlayState): PlayState {
       // Gate B: the review of the draft's steps they read, held against what Clay shows now. Without steps, the files alone.
       expectedArtifactHash: a.gate === "A" ? a.reviewHash : a.review?.hash ?? a.artifactHash,
       updateAudiences: a.updatedAudiences,
+      withoutLists: a.withoutLists,
       by: a.by,
       comment: a.comment,
       asIs: true, // gw already took these words, or was told to let them stand

@@ -76,6 +76,8 @@ export interface WriteStep {
   bare?: string;
   /** What the body of its call to a web address says of the mode, when that is "test": `"mode": "test"`. */
   testBody?: string;
+  /** Not proven, and still something an ordinary lookup or Clay's own research does: a GET, Clay's AI step with no tools, an account agent as Clay makes it. Said for a step the plan gives to nobody (send-to.ts); any other check counts it as it counts the rest. */
+  ordinary?: true;
   /** A save to Audiences that something it calls makes, or that an agent decides on: that the step completed doesn't say that it happened. */
   inside?: true;
 }
@@ -243,12 +245,18 @@ function actionWrites(tool: string, nodeType: string, body: unknown): Finding | 
   if (nodeReach(nodeType === "agent" ? "tool" : nodeType, [tool]).inside) return null;
   if (/(?:^|-)http(?:-|$)/.test(action)) {
     if (body === undefined) return { why: "calls a web address, and Greenware can't prove that it only reads", kind: "unsure", what };
-    const { does, overridden, shown } = httpCall(body, action);
+    const { does, get, overridden, shown } = httpCall(body, action);
     if (does === "sends") return { why: `can send to a web address (${shown}): ${overridden ? "a header or a parameter can turn its method into another" : "its method isn't fixed at GET everywhere the step holds one"}`, kind: "sends", what: `a web address (${shown})` };
-    return { why: `calls a web address (${shown}), and Greenware ${does === "reads" ? "can't prove that it only reads" : "can't tell what its settings make of the call"}`, kind: "unsure", what: `a web address (${shown})` };
+    return { why: `calls a web address (${shown}), and Greenware ${does === "reads" ? "can't prove that it only reads" : "can't tell what its settings make of the call"}`, kind: "unsure", what: `a web address (${shown})`, ...(get ? { ordinary: true as const } : {}) };
   }
-  return WRITE_WORDS.test(action) || LABELLED.has(id) ? { why: `writes or sends outside Clay (${action})`, kind: "sends", what } : { why: cantTellAction(pkg, action, tool), kind: "unsure", what };
+  return WRITE_WORDS.test(action) || LABELLED.has(id) ? { why: `writes or sends outside Clay (${action})`, kind: "sends", what } : { why: cantTellAction(pkg, action, tool), kind: "unsure", what, ...(isUseAi(pkg, action) && body !== undefined && !givesTools(body) ? { ordinary: true as const } : {}) };
 }
+
+/** Whether a step's settings give Clay's AI step anything to act with: a tool, an MCP server, a browser or a saved Claygent. The names of its inputs and outputs aren't settings. */
+const givesTools = (v: unknown): boolean =>
+  Array.isArray(v) ? v.some(givesTools) : isRecord(v) && Object.entries(v).some(([k, x]) =>
+    !/^(?:(?:input|output)Schema|toolType)$/.test(k) && ((k !== "tools" && /mcp|browser|tool|claygent/i.test(k) && !holdsNothing(x)) || givesTools(k === "tools" && Array.isArray(x) ? x.map((y) => (isRecord(y) ? y : { tool: y })) : x)));
+const holdsNothing = (v: unknown): boolean => v === null || v === undefined || v === "" || v === "[]" || v === false || (Array.isArray(v) && !v.length) || (isRecord(v) && "value" in v && holdsNothing(v.value));
 
 /**
  * What an action may do once live, by its key alone, for a plan that names it before a draft exists: judged as a draft's
@@ -283,7 +291,7 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
     if (nodeType === "agent" && !tool.startsWith("clay_action:")) return [];
     const does = actionWrites(tool, nodeType, body);
     const address = does?.kind === "unsure" && !facts.oneStep ? getsOnly(body) : undefined;
-    if (address) return unproven(`asks for ${address}`, ", and Greenware can't prove that this only looks something up", address, facts);
+    if (address) return unproven(`asks for ${address}`, ", and Greenware can't prove that this only looks something up", address, facts).map((w) => ({ ...w, ordinary: true as const }));
     return does ? [nodeType === "agent" ? savedInside(does.kind === "unsure" ? { ...does, kind: "unproven" } : does) : does] : [];
   });
   const others = nodeType === "agent" ? list(body.tools).filter((x) => !/^(?:clay_action|clay_function|document_source)$/.test(str(x.toolType) || str(x.type))) : [];
@@ -539,7 +547,7 @@ export function agentWrites(body: Raw, facts: DraftFacts, seen: readonly string[
   }
   if (opensMore(body)) found.push({ why: `is an agent (${id}) whose step turns on a browser or an MCP server (${opened(body)}), so it counts as a write`, kind: "unproven", what: `${opened(body)} on ${id}` });
   // Clay keeps these itself and doesn't return them (`clay claygents get --help`), whatever id the step names.
-  if (fields.some(([k, v]) => k === "agentType" && v === "account")) return [...found, ...unproven(`is an agent with account context (${id})`, ", whose tools Clay doesn't show", id, facts, !found.length)];
+  if (fields.some(([k, v]) => k === "agentType" && v === "account")) return [...found, ...unproven(`is an agent with account context (${id})`, ", whose tools Clay doesn't show", id, facts, !found.length).map((w) => ({ ...w, ...(found.length ? {} : { ordinary: true as const }) }))];
   // Its saved tools count too, beside what the step itself turns on.
   return [...found, ...claygentWrites(id, facts, fields.flatMap(([k, v]) => (/version/i.test(k) && /agent/i.test(k) ? [String(v)] : [])), seen, !found.length)];
 }
@@ -633,7 +641,7 @@ export function claygentWrites(id: string, facts: DraftFacts, pins: readonly str
   // Something else that no word about this agent settles.
   const helps = settles && found.every((w) => w.declare);
   if (unknown.length) return [...found, ...unproven(`is an agent (${id}) that can use ${allNames(unknown)}`, `, and ${cantTell(unknown.length)}${older ? ", nor what an older version that this step may use does" : ""}`, id, facts, helps).map((w) => ({ ...w, what: allNames(unknown) }))];
-  return [...found, ...(older ? unproven(`is an agent (${id})`, " of which Clay shows only the current version, and this step may use an older one", id, facts, helps) : [])];
+  return [...found, ...(older ? unproven(`is an agent (${id})`, " of which Clay shows only the current version, and this step may use an older one", id, facts, helps).map((w) => ({ ...w, ...(pins.length ? {} : { ordinary: true as const }) })) : [])];
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
