@@ -1522,7 +1522,7 @@ function capsOf(f: Factory, play: PlayState): Pick<GateBFacts, "monthCaps" | "ru
 }
 
 /** What the measured cost has nothing of. Without a reading of the draft, any change of a step at go-live but a limit may turn steps on. */
-function untestedSteps(f: Factory, play: PlayState): GateBFacts["untested"] {
+function untestedSteps(f: Factory, play: PlayState, draft = true): GateBFacts["untested"] {
   const edits = goLiveEdits(f, play);
   const turnsOn = typeof edits === "string" || edits.some((e) => e.target.kind === "node" && !goLiveChange(e).volume);
   const estimate = draftEstimate(f, play);
@@ -1531,7 +1531,7 @@ function untestedSteps(f: Factory, play: PlayState): GateBFacts["untested"] {
   const waterfall = nodes.some((n) => n.nodeType === "waterfall") && (true as const);
   // An older Build didn't look inside the functions, so none of them is known to have no waterfall.
   const { holds: inside, unsure } = snap?.waterfallsInFunctions ?? { holds: [], unsure: [...new Set(nodes.flatMap((n) => functionsIn(n.tools)))] };
-  return { skipped: (typeof edits === "string" ? null : builtSteps(f, play)?.onlyLive) ?? (turnsOn ? null : []), estimate: estimate && { total: estimate.total, atLeast: estimate.atLeast || waterfall || inside.length + unsure.length > 0, ...(waterfall ? { waterfall } : {}), ...(inside.length ? { inside } : {}), ...(unsure.length ? { unsure } : {}) } };
+  return { skipped: (typeof edits === "string" || !draft ? null : builtSteps(f, play)?.onlyLive) ?? (turnsOn ? null : []), estimate: estimate && { total: estimate.total, atLeast: estimate.atLeast || waterfall || inside.length + unsure.length > 0, ...(waterfall ? { waterfall } : {}), ...(inside.length ? { inside } : {}), ...(unsure.length ? { unsure } : {}) } };
 }
 
 /** What is newer than the plan in a few words each: `sincePlanLines` has them whole. */
@@ -1553,7 +1553,8 @@ function movedShort(f: Factory, play: PlayState, gate: "A" | "B"): string[] {
 /** `planLines`: the most lines of the plan about a step that was meant to stop; for more, the block says where to read them. */
 /** `map`: what that review said of the client's audience map, which its hash holds. */
 /** `others`: false leaves out what changes without this play: the client's other plays, its decisions, the records its audiences hold, and its audience map (shown.ts keeps those by name). */
-export interface Opened { list?: GateAList | null; steps?: DraftSteps; map?: MapAtGate; others?: boolean; planLines?: number }
+/** `draft`: false leaves out what the last reading of Clay says of the draft's steps, beside `steps` (shown.ts: Clay itself is asked about those). */
+export interface Opened { list?: GateAList | null; steps?: DraftSteps; map?: MapAtGate; others?: boolean; planLines?: number; draft?: boolean }
 
 export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?: Opened | null): GateFacts {
   const dir = playDir(f, play);
@@ -1574,7 +1575,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     const { snap, problem: notOwn } = builds ? readSnapshot(f, play) : { snap: null };
     const edited = plan ? editedNumbers(f, play) : new Map<string, Edited[]>();
     const planned = plan && (plannedSteps({ plan: planOf(dir) ?? "", sends: plan, functions: catalogNames(dir), twin: f.config.clay !== "live" })?.map((p) => (edited.has(p.key) ? { ...p, approved: edited.get(p.key)! } : p)) ?? null);
-    const built = plan ? withFieldNames(f, play, builtSteps(f, play)) : null;
+    const built = plan && opened?.draft !== false ? withFieldNames(f, play, builtSteps(f, play)) : null;
     const missing = [
       ...(builds && !snap && !notOwn ? [`snapshot.json ${existsSync(join(dir, "snapshot.json")) ? "can't be read, or isn't as Greenware signed it" : "is missing"}. Without it this can't show which version goes live, which steps it has, or what Build added and left out`] : []),
       ...(play.deliverable === "workflow" && snap && !snap.planGraph ? ["snapshot.json holds no comparison of the draft with the plan, so this can't show what Build added or left out"] : []),
@@ -1586,7 +1587,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
       gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play), others, ...moved, held: all ? heldAudienceLines(f, play) : [], replan: replan ? `Can't be published as planned: the plan compares with a list. To plan it again: ${replan.command}` : null, missing, idea: play.idea, reading: currentReading(f, play), people: all && play.deliverable === "workflow" ? peopleOf(dir, cuts.cuts) : [], sources: all && play.deliverable === "workflow" ? otherSources(dir, cuts.cuts) : [], starting: play.deliverable === "workflow" ? firstRuns(f, play) : null, isFunction: buildsFunction(play.deliverable), report: gateBReport(f, play, opened?.steps), opening: confirmedOpening(f, play), toCheck: stopTexts(f, play, opened?.planLines ?? MOST_PLAN_LINES), goLive: goLiveOf(f, play), measured: measuredCredits(f, play), ...(plan ? { planned, built, ...(snap ? { starts: startsFacts(f, play, planOf(dir) ?? "") } : {}) } : {}),
       cost: { measured: measuredLine(f, play), spent: spentLine(f, play), others: othersLine(f, play), signals: signalPrices(f, play, "B"), estimate: estimated && estimated.source === "draft" ? runCost(estimated) : null },
       siblings: play.deliverable === "workflow" ? recordedLiveSiblings(f, play) : [],
-      ...capsOf(f, play), untested: untestedSteps(f, play),
+      ...capsOf(f, play), untested: untestedSteps(f, play, opened?.draft),
       got: play.deliverable === "workflow" ? whoGotRows(f, play) : null, gets: sendLines(f, play, "B"), outs: optOutListLines(f, play, "B"), keeps: play.deliverable === "workflow" ? namedLines(f, play, "B") : [],
       owed: owedLines(f, play), todos: play.deliverable === "workflow" ? ackableTodos(f, play).map(({ key }) => ({ key })) : [], ...(exportCommands(f, play).length ? { results: exportCommands(f, play) } : {}), later: laterLines(f, play), repsChanged: repsChangedLines(f, play), signals: engineSignalLines(f, play), trusts: trustsListLine(f, play),
     };

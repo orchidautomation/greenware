@@ -12,6 +12,7 @@ import { type Factory, loadClient } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { PLANNER_FILE } from "./gate-decisions.ts";
 import { gateAList } from "./gate-asks.ts";
+import { NO_STEPS } from "./gate-steps.ts";
 import { NEEDS_RULING, pendingRulings } from "./gates.ts";
 import { canonical } from "./integrity.ts";
 import { recordedAudiences } from "./live-audience.ts";
@@ -44,8 +45,8 @@ export function numbersAtGate(f: Factory, play: PlayState, gate: "A" | "B", shar
   return { ...(gate === "B" ? numbersAtGateB(f, play) : audienceNumbers(dir)), ...Object.fromEntries(run.map((a) => [`records in the audience trigger ${a.triggerId} runs on`, records(a.count)])), ...shared, ...(map ? { [MAP_SAYS]: map } : {}) };
 }
 
-/** Each part under the words that name it to the person: a number as it is, a hash of anything else. `printed`: the numbers a review gave, in place of today's. */
-export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B", printed?: Record<string, string>): Record<string, string> {
+/** Each part under the words that name it to the person: a number as it is, a hash of anything else. `printed`: the numbers a review gave, in place of today's; `draft`: false leaves out what Clay showed last of the draft's steps. */
+export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B", printed?: Record<string, string>, draft = true): Record<string, string> {
   const dir = playDir(f, play);
   const text = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : null);
   const { clayWorkspaceId } = loadClient(f, play.client);
@@ -61,7 +62,7 @@ export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B", printe
     "the client's rep list": loadReps(f, play.client).reps,
     "your rulings on findings": [play.accepted ?? null, play.fixed ?? null, play.unruled ?? null, play.replanned ?? null],
     // How old the client's notes are grows by itself.
-    [LINES]: gateReviewLines(f, play, gate, null, { others: false, planLines: Infinity }).map((l) => l.text.replace(/(Audience in Clay: .*) · [^·]*$/, "$1").replace(/\b\d+ days? old\b/g, "some days old")),
+    [LINES]: gateReviewLines(f, play, gate, draft ? null : { steps: NO_STEPS, draft }, { others: false, planLines: Infinity }).map((l) => l.text.replace(/(Audience in Clay: .*) · [^·]*$/, "$1").replace(/\b\d+ days? old\b/g, "some days old")),
   };
   return { ...Object.fromEntries(Object.entries(parts).map(([name, value]) => [name, sha256([canonical(JSON.parse(JSON.stringify(value ?? null)))])])), ...(printed ?? numbersAtGate(f, play, gate, others.shared)) };
 }
@@ -72,11 +73,13 @@ const HASH = /^[0-9a-f]{64}$/;
 /**
  * The same for a review a person is shown, to hold their yes against (gates.ts, reviewToRead): all of it, whatever a
  * later gw adds, but for what other plays do by themselves. A play that turns out to share people with this one, or
- * more or fewer of them, counts. A gate that can't be read in full is the same one while the reason is. `counted`: the numbers there were before the approval itself counted again, in place of today's.
+ * more or fewer of them, counts. A gate that can't be read in full is the same one while the reason is. What the draft's
+ * steps do is held against Clay itself (gate-steps.ts, comparedSteps), never against what another window read last.
+ * `counted`: the numbers there were before the approval itself counted again, in place of today's.
  */
 export function seenAtGate(f: Factory, play: PlayState, gate: "A" | "B", counted?: Record<string, string>): Record<string, string> {
   try {
-    return Object.fromEntries(Object.entries(shownAtGate(f, play, gate, counted)).filter(([k, v]) => k !== OTHERS && !(k.startsWith(SHARED) && [UNKNOWN, NONE].includes(v))));
+    return Object.fromEntries(Object.entries(shownAtGate(f, play, gate, counted, false)).filter(([k, v]) => k !== OTHERS && !(k.startsWith(SHARED) && [UNKNOWN, NONE].includes(v))));
   } catch (e) {
     return { "what it shows": sha256([(e as Error).message]) };
   }

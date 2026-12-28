@@ -723,7 +723,7 @@ test("a decision moves the play and its status in one write, so a kill can't lea
 const COUNTS = "audience-counts.json";
 const SOURCE = "audseg_closedwon45d";
 const recordedCounts = (dsl: number) =>
-  writeFileSync(join(playDir(t.f, REF), COUNTS), JSON.stringify({ at: new Date().toISOString(), cuts: [{ name: SOURCE, origin: "existing", entityType: "companies", role: "source", expected: "~40", dsl, ast: null }] }));
+  writeFileSync(join(playDir(t.f, REF), COUNTS), JSON.stringify({ at: new Date().toISOString(), cuts: [{ name: SOURCE, origin: "existing", entityType: "companies", role: "source", expected: "~40 seeds", dsl, ast: null }] }));
 /** What the twin's Clay counts for that audience now: its three records, or none. */
 function liveCount(records: 0 | 3): void {
   const file = join(t.f.root, ".greenware", "twin", "state.json");

@@ -124,7 +124,7 @@ test("B rejections to Verify, Plan and Build share the same loop budget", async 
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "plan", buildLoops: 2 });
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
   expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_a");
-  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  decideShown(t.f, ref, { gate: "A", decision: "approved" });
   expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_b");
   decideGate(t.f, ref, { gate: "B", decision: "rejected", comment: "Try again" });
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "build", status: "ready", buildLoops: 3 }); // three loops are three rounds

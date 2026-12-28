@@ -21,7 +21,7 @@ import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { readyReason } from "../src/core/ready-reason.ts";
 import { gateReviewFiles } from "../src/core/review.ts";
 import { recordPersonTodoDone } from "../src/core/setup.ts";
-import { seenAtGate } from "../src/core/shown.ts";
+import { onlyRecounted, seenAtGate } from "../src/core/shown.ts";
 import { reportHash } from "../src/core/verify-evidence.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { everythingAtB } from "./everything.ts";
@@ -254,4 +254,15 @@ test("a to-do done after the review leaves it read, so the command that was prin
   addFinding(g);
   done(g);
   expect(refusal(g, "B", rest).message).toContain("Changed: audit.json");
+});
+
+test("an approval's own count of an audience that only drifted leaves the review read; one that moved more, or fell to none, doesn't", () => {
+  const f = at("A");
+  const file = path(f, "audience-counts.json");
+  const counted = (dsl: number) => {
+    writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), cuts: [{ name: "audseg_closedwon45d", origin: "existing", entityType: "companies", role: "source", expected: "~40 seeds", dsl, ast: null }] }));
+    return seenAtGate(f, loadPlay(f, REF), "A");
+  };
+  const then = counted(40);
+  expect([42, 40, 60, 0].map((n) => [n, onlyRecounted(then, counted(n))])).toEqual([[42, true], [40, true], [60, false], [0, false]]);
 });

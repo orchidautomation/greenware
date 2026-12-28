@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { decide } from "../src/core/decisions.ts";
 import { advance } from "../src/core/engine.ts";
-import { isGateApproved } from "../src/core/gates.ts";
+import { decideGate as decideUnshown, isGateApproved } from "../src/core/gates.ts";
 import { createPlay, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -33,7 +33,7 @@ test("a checked decision recorded after the plan was written stops Gate A", asyn
 test("an unrelated decision recorded after the plan was written is named once to somebody who opened no review, and does not stop Gate A", async () => {
   const ref = await gateA();
   decide(t.f, "acme", { key: "outreach.sequencer", value: "instantly", by: "sam" });
-  expect(() => readBy(() => decideGate(t.f, ref, { gate: "A", decision: "approved" }))).toThrow('NOT IN THIS PLAY: the client\'s decision outreach.sequencer: "instantly", which the plan was made without');
+  expect(() => readBy(() => decideUnshown(t.f, ref, { gate: "A", decision: "approved" }))).toThrow('NOT IN THIS PLAY: the client\'s decision outreach.sequencer: "instantly", which the plan was made without');
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   expect(isGateApproved(t.f, ref, "A")).toBe(true);
 });
