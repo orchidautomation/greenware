@@ -15,7 +15,7 @@ import { type Before, gitSays, keepOutOfGit, keptOutOfGit, neverInGit, putOn, SC
 import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, SETTINGS_NODE } from "./open-settings.ts";
 import { type GraphEdge, nodeKind, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import { type Compared, compareCompanies } from "./person-companies.ts";
-import { appendEvent, listPlays, type PlayRef, playDir, readEvents, refString } from "./play.ts";
+import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { goLiveEdits } from "./golive.ts";
 import { neededFiles } from "./needed-files.ts";
 import { withGoLive } from "./made-guard.ts";
@@ -1274,7 +1274,7 @@ function notAsInClay(x: Compared): string {
  * Clay lists, and the owner used is the one on them, with nobody left of whom Greenware can't tell. `wrong`: a run that wasn't as Clay has it.
  */
 function companiesSeen(f: Factory, ref: PlayRef): { says: string; proven: boolean; wrong: boolean } | null {
-  const { companies: by, inClay } = lastRepRows(f, ref) ?? {};
+  const { companies: by, inClay } = repRowsIn(repRecord(f, ref)) ?? {};
   if (!by) return null;
   const { unseen = 0, ...counted } = by;
   const people = testedPeople;
@@ -1301,13 +1301,6 @@ export function twoCompaniesCheck(f: Factory, play: PlayState): string {
   const seen = companiesSeen(f, play);
   return !seen || seen.proven ? "" : `\n## Check a person with two companies\n\n${NOT_PROVEN}. Look at a run of a person who you know has two companies in Clay: \`accounts\` in the trigger's output must list both. If it lists one, pause the trigger, and hand over from an audience of companies instead.\n`;
 }
-/** Who the tested rows of the draft on show went to, as Verify last noted it. */
-interface RepRows { snapshotId?: unknown; tested: number; to: Record<string, number>; held: Record<string, number>; stopped: Record<string, number>; unsure: Record<string, number>; companies?: Record<string, number>; inClay?: Compared }
-function lastRepRows(f: Factory, ref: PlayRef): RepRows | undefined {
-  const snap = shownSnapshot(f, ref);
-  return snap?.repsHash ? readEvents(f, ref).flatMap((e) => { const r = (e.data as { repRows?: RepRows }).repRows; return r?.snapshotId === snap.snapshotId ? [r] : []; }).at(-1) : undefined;
-}
-
 /** Why Greenware can't tell who gets a tested row, and what the plan has to change for Gate B to say it. */
 interface Unsure { says: (step: string) => string; is: RegExp; ask: (step: string) => string }
 const ONLY_LIVE: Unsure = { says: (x) => `only a live run shows whether they pass "${x}"`, is: /^only a live run shows whether they pass "(.*)"$/, ask: (x) => `ask what "${x}" asks of the row in a step before the live-run check, and let that check ask only for the live run` };
@@ -1316,15 +1309,43 @@ const NO_VIEW: Unsure = { says: (x) => `Greenware can't see who "${x}" sends to`
 /** The words for Plan that settle every one of these. */
 const settling = (whys: readonly string[]): string => whys.flatMap((why) => [ONLY_LIVE, NO_FIELD, NO_VIEW].flatMap((x) => { const step = x.is.exec(why)?.[1]; return step === undefined ? [] : [x.ask(step)]; })).join("; ");
 
+/** Who the tested rows went to, as Verify notes it. `companies` and `inClay`: of people, how many companies came with each, and how the run compares with Clay. */
+interface RepRows { tested: number; to: Record<string, number>; held: Record<string, number>; stopped: Record<string, number>; unsure: Record<string, number>; companies?: Record<string, number>; inClay?: Compared }
+const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+
+/** The record noteHandoffs left, if it is whole. An older gw kept only how many rows got through; that says nothing of who. */
+function repRowsIn(x: unknown): RepRows | null {
+  const r = x as Partial<Record<keyof RepRows, unknown>> | null;
+  const whole = !!r && isCount(r.tested) && [r.to, r.held, r.stopped, r.unsure, r.companies ?? {}, r.inClay ?? {}].every((all) => typeof all === "object" && all !== null && !Array.isArray(all) && Object.values(all).every(isCount));
+  return whole && Object.keys(r.held as object).every((key) => WHYS.has(key)) ? (r as RepRows) : null;
+}
+/** The last record of the draft on show, as it stands. One that doesn't say which draft it is of may be this one's, so it isn't passed over. */
+function repRecord(f: Factory, ref: PlayRef): unknown {
+  const snap = shownSnapshot(f, ref);
+  return snap?.repsHash ? readEvents(f, ref).flatMap((e) => {
+    if (!("repRows" in e.data)) return [];
+    const of = (e.data.repRows as { snapshotId?: unknown } | null)?.snapshotId;
+    return typeof of !== "string" || of === snap.snapshotId ? [e.data.repRows] : [];
+  }).at(-1) : undefined;
+}
+
 /** What Gate B says of who the tested rows go to: `short` for one line, and a tone when somebody has to look. Null when the play hands nothing to a rep. */
 export function whoGotRows(f: Factory, ref: PlayRef): { text: string; short: string | null; tone?: "bad" | "warn" } | null {
-  const rows = lastRepRows(f, ref);
-  if (!rows) return null;
+  const snap = shownSnapshot(f, ref);
+  if (!snap?.repsHash) return null;
+  const again = (comment: string) => `gw reject ${refString(ref)} --gate B --to verify --comment "${comment}"`;
+  const record = repRecord(f, ref);
+  // Verify keeps one for every draft it passes. Before that there is nothing to say.
+  if (record === undefined && !loadPlay(f, ref).verifiedReportHash) return null;
+  const rows = repRowsIn(record);
+  if (!rows) {
+    const tested = (record as { tested?: unknown } | null | undefined)?.tested;
+    return { tone: "bad", short: "not known who gets the tested rows", text: `Greenware can't tell who gets the ${isCount(tested) && tested ? listed(tested, "real row") : "real rows"} tested, or whether any was held: ${record === undefined ? "the play has no record of it" : "its record of that is damaged, or an older gw wrote it"}. To test again and record it: ${again("test again: the record of who gets the rows can't be read")}` };
+  }
   const list = readable(f, ref.client);
   // A name is shown to the person, and never written to the play.
   const name = (id: string) => { const rep = typeof list === "string" ? undefined : repOf(list.reps, id); return rep?.name ? `${rep.name} (owner ${id})` : `owner ${id}`; };
   const held = [...WHYS].flatMap(([key, text]) => (rows.held[key] ? [`${rows.held[key]}: ${text}`] : [])).concat(Object.entries(rows.stopped).map(([step, n]) => `${n}: stopped by a later step, "${step}"`), Object.entries(rows.unsure).map(([why, n]) => `${n}: ${why}`)).join("; ");
-  const again = (comment: string) => `gw reject ${refString(ref)} --gate B --to verify --comment "${comment}"`;
   // Another test of the same draft would end at the same place, so only the plan can settle it.
   const ask = settling(Object.keys(rows.unsure));
   const settle = ask ? `. To settle it, change the plan: gw reject ${refString(ref)} --gate B --to plan --comment ${quoteArg(oneLine(ask))}` : "";

@@ -893,6 +893,9 @@ function firstStepFinding(f: Factory, play: PlayState): { finding: string; note:
 /** Clarify has asked: the play waits for the person's answers. */
 const waitForAnswers = (f: Factory, play: PlayState): PlayState => setStatus(f, play, "waiting_human", questionsWaiting(f, play, loadQuestions(f, play)));
 
+/** What failed in the report an older gw accepted, kept before that report goes (failed-checks.ts). */
+const earlierFailures = (f: Factory, play: PlayState): PlayState["failedChecks"] => failedOnDisk(f, play, loadApproval(f, play, "A")?.at);
+
 /** Stage-specific consequences of a valid stage result. */
 function afterSuccess(f: Factory, play: PlayState): PlayState {
   const dir = playDir(f, play);
@@ -1182,7 +1185,7 @@ function leaveOldGoLivePass(f: Factory, play: PlayState): PlayState {
     "# Restore the tested draft\n\nAn older Greenware applied golive.md to the draft before Gate B. Go-live edits now apply at Publish, after Gate B approves, and the draft must hold the tested values. Set every value golive.md changes back to its tested value (the left side of each edit), read each node back, and change nothing else.\n",
   );
   appendEvent(f, play, "note", { goLive: "left the pre-Gate B go-live pass; Build restores the tested values" }, play.stage);
-  return savePlay(f, { ...play, stage: "build", goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined });
+  return savePlay(f, { ...play, stage: "build", goLive: undefined, testedDraft: undefined, failedChecks: earlierFailures(f, play), verifiedReportHash: undefined });
 }
 
 /** A deterministic engine stage (no agent). */
@@ -1576,6 +1579,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const stamped = recheck || !REWRITE_STAGES.includes(play.stage) ? new Map<string, string>() : stampOutputs(playDir(f, play), outputsToRewrite(f, play, def.outputs));
   play = savePlay(f, {
     ...play,
+    // In the write that opens the attempt: from here on Build changes the draft that report was about, or Verify the report.
+    failedChecks: earlierFailures(f, play),
     attempts: [
       ...play.attempts,
       { stage: play.stage, attempt, startedAt: attemptStartedAt, ...(recheck ? { wroteFrom: recheck.startedAt } : {}), ledger: from, errors: [], runner: runner.name, engine: VERSION, stamp: attemptStamp, runId: run.runId, owner: { pid: process.pid, host: hostName(), bootId: bootId(), ...(selfStart ? { start: selfStart } : {}) } },
@@ -1645,7 +1650,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   // Read before the copy its agent reads, so a decision that lands in between is named at the gate, never missed.
   const decided = decidedAtStart(f, play, recheck !== undefined);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
-  if (play.stage === "verify") play = savePlay(f, { ...ownedPlay(f, ref, run, key), testSample: startSample(f, play), gateFeedback: stillProven(f, play), failedChecks: failedOnDisk(f, play, prior.at(-1), loadApproval(f, play, "A")?.at) });
+  if (play.stage === "verify") play = savePlay(f, { ...ownedPlay(f, ref, run, key), testSample: startSample(f, play), gateFeedback: stillProven(f, play) });
   const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs) + stageAddendum(f, play) + repsPrompt(f, play) + wholeTargetsPrompt(playDir(f, play), play.stage) + oldRows;
   const promptHash = sha256([prompt]);
   {

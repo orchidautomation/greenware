@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as briefs from "../src/core/briefs.ts";
@@ -9,7 +9,7 @@ import { clientDir, type Factory, loadFactory } from "../src/core/factory.ts";
 import { injectFault, clearFaults } from "../src/clay/twin-faults.ts";
 import { INBOX_KINDS, inboxLine, listInbox } from "../src/core/inbox.ts";
 import { acknowledge, parseDuration } from "../src/core/inbox-acks.ts";
-import { loadPlay, savePlay, type PlayRef } from "../src/core/play.ts";
+import { loadPlay, playDir, savePlay, type PlayRef } from "../src/core/play.ts";
 import { type TempFactory, tempFactory, callRecord } from "./helpers.ts";
 import { addRuns, pauseTriggers, publishedPlay, republishEdited, schedule, unpublish } from "./twin-post-publish.ts";
 
@@ -135,6 +135,25 @@ test("spend: each run on estimate, but far more runs than the month was planned 
   const [item] = listInbox(t.f);
   expect(item!.kind).toBe("spend");
   expect(item!.title).toMatch(/^\d+ runs for ~\d+ credits since \d{4}-\d\d-\d\d, \d+(\.\d)?× the plan's 33 runs a month$/);
+});
+
+test("spend: with no month's cost and no number of runs in the plan, gw check says that a month can't be compared", () => {
+  const est = creditEstimate(t.f, ref)!;
+  const notes = () => checkClient(t.f, "acme").plays[0]!.notes ?? [];
+  addRuns(t.f, wf, [{ status: "completed", credits: est.total! }]);
+  // Gate B couldn't say what a month costs, and the plan's runs are there to hold against.
+  expect(notes()).toEqual([]);
+  const plan = join(playDir(t.f, ref), "plan.md");
+  const text = readFileSync(plan, "utf8");
+  writeFileSync(plan, text.replace(/^## Cost estimate[\s\S]*?(?=^## )/m, "## Cost estimate\n\nNot known yet.\n\n"));
+  expect(planVolume(t.f, ref)).toBeNull();
+  const said = "what it spends in a month can't be compared: what a month costs wasn't known at Gate B, and the plan doesn't say how many runs a month it counts on";
+  expect(notes()).toEqual([said]);
+  // It is no fault of the play, and one run is still held against what a run cost.
+  expect(kinds()).not.toContain("spend");
+  addRuns(t.f, wf, Array.from({ length: 3 }, () => ({ status: "completed" as const, credits: est.total! * 4 })));
+  expect(notes()).toEqual([said]);
+  expect(listInbox(t.f).find((x) => x.kind === "spend")!.title).toContain("what Gate B said: about 14 to 16 credits a run");
 });
 
 test("spend: runs on estimate within the month's volume raise nothing", () => {
