@@ -922,7 +922,7 @@ export function settingsOf(code: string): ReadonlyMap<string, AtMost | undefined
 }
 
 /** A text Clay fills in when the step runs. */
-const isTemplate = (v: unknown) => typeof v === "string" && /\{\{|\$\{|\{%/.test(v);
+export const isTemplate = (v: unknown) => typeof v === "string" && /\{\{|\$\{|\{%/.test(v);
 
 /**
  * Every place a step holds an input, wherever Clay keeps it: on the step, under `nodeConfig` or on a tool entry.

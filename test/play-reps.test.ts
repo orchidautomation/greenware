@@ -1189,7 +1189,7 @@ test("a record an older gw wrote, a damaged one or none: Gate B says it can't te
   process.env.TEST_OWNERS = JSON.stringify({ "northwind.example": PAT, "globex.example": SAM });
   confirm([RILEY, `Riley Novak, ${EMAIL}`], [SAM, "Sam Idris, sam@acme.example"]);
   confirm([PAT, "left, Riley Novak takes over"]);
-  approve("1: as recommended");
+  approveRead("go");
   const built = await toGateB();
   const { snapshotId } = snapshotOf(t.f, REF)!;
   const events = join(dir(), "events.jsonl");

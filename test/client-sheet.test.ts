@@ -292,7 +292,7 @@ describe("setup's review step", () => {
     expect(await reviewSheet(t.f, "acme", typed("persona.default=CFO", "nonsense", "customer.definition=Active subscription", ""), (l) => log.push(l))).toBe(true);
     const all = JSON.parse(files()["standards.json"]!).standards.map((s: { key: string; rule: string }) => `${s.key}: ${s.rule}`);
     expect(all).toEqual(["customer.definition: Active subscription", "persona.default: CFO"]);
-    expect(log.join("\n")).toContain("Not taken: Owner 005SIM000000001AAA: the work email is");
+    expect(log.join("\n")).toContain("Not taken: no question is open");
   });
 
   test("stopping saves nothing and gives the typed words back in the command", async () => {

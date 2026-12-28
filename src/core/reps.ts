@@ -1081,4 +1081,10 @@ function readBack(f: Factory, clientId: string, corrections: Record<string, stri
   return unsaid.length ? { lines: unsaid.map((x) => readsAs([x.rep])), say: { ...corrections, ...Object.fromEntries(unsaid.map((x) => [x.key, repWords(x.rep)])) } } : null;
 }
 
-export const repsPart = { id: "reps" as const, collect, section, accept, readBack, private: true as const, alone: true as const, rereads: [OWNER_FIELD], readAt: (f: Factory, clientId: string) => loadReps(f, clientId).found?.at ?? null } satisfies ClientPart;
+/** When the list was last read whole. One that was cut short again leaves what the page says of the part it didn't get. */
+const readWholeAt = (f: Factory, clientId: string): string | null => {
+  const { found } = loadReps(f, clientId);
+  return found && !found.partial ? found.at : null;
+};
+
+export const repsPart = { id: "reps" as const, collect, section, accept, readBack, private: true as const, alone: true as const, rereads: [OWNER_FIELD], readAt: readWholeAt } satisfies ClientPart;

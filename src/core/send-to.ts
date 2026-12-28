@@ -1,4 +1,4 @@
-import { type DraftFacts, draftRoutes, fixedField, isKnown, leavesClay, stepWrites } from "./draft-reach.ts";
+import { type DraftFacts, draftRoutes, fixedField, isKnown, isTemplate, leavesClay, stepWrites } from "./draft-reach.ts";
 import { namesSend } from "../clay/action-reach.ts";
 import { type Factory, FactoryError } from "./factory.ts";
 import { nodeFacts, nodeReach } from "./golive.ts";
@@ -343,12 +343,22 @@ const theField = (d: SendsOf, n: BuiltNode, c: Call, gets?: Gets | null): Field 
 };
 /** The input that says whom a rep task goes to, when its settings leave that to one: Clay takes a user's ID or a member's email there. */
 const ASSIGNEE = ["assignee", "assigneeId"];
-/** The one Clay user a rep task goes to, whatever the row, by id or email. */
+/** Those of them this step has anything in, wherever it stands. */
+function assigneeInputs(d: Pick<SendsOf, "graph">, n: BuiltNode): string[] {
+  const { repTask: _, ...rest } = n.raw;
+  const has = (v: unknown, key: string): boolean => (Array.isArray(v) ? v.some((x) => has(x, key)) : isRecord(v) && (key in v || Object.values(v).some((x) => has(x, key))));
+  return ASSIGNEE.filter((x) => has(rest, x) && fixedField(d.graph, n.raw, x) !== "");
+}
+/**
+ * The one Clay user a rep task goes to, whatever the row, by id or email. Only a plain value settles it: a template is
+ * filled in by row, and of two inputs that could name different people nobody knows which one Clay takes.
+ */
 function userOf(d: Pick<SendsOf, "graph">, n: BuiltNode): string | null {
   const said = isRecord(n.raw.repTask) && isRecord(n.raw.repTask.assignee) ? n.raw.repTask.assignee : null;
   if (!said) return null;
-  const value = said.type === "input" ? ASSIGNEE.map((x) => fixedField(d.graph, n.raw, x)).find((x) => x !== undefined) : said.userId;
-  return (typeof value === "string" || typeof value === "number") && String(value).trim() ? String(value).trim() : null;
+  const values = said.type === "input" ? assigneeInputs(d, n).map((x) => fixedField(d.graph, n.raw, x)) : [said.userId];
+  const [one, ...more] = values.map((v) => ((typeof v === "string" || typeof v === "number") && !isTemplate(v) ? String(v).trim() : ""));
+  return one && more.every((x) => x === one) ? one : null;
 }
 
 /** The CRMs' own fields for a record's owner. */
@@ -362,7 +372,9 @@ const escaped = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function assigneeOf(d: SendsOf, nodes: readonly BuiltNode[], who: ReadonlySet<string>, n: BuiltNode): NonNullable<DraftSend["assignee"]> {
   const fixed = userOf(d, n);
   if (fixed) return { by: "fixed", value: fixed };
-  const at = isRecord(n.raw.repTask) && isRecord(n.raw.repTask.assignee) && n.raw.repTask.assignee.type === "input" ? ASSIGNEE.flatMap((x) => callsOf(n).calls.flatMap((c) => c.fields.filter((y) => y.key === x)))[0]?.straight ?? ASSIGNEE.map((x) => pinOf(isRecord(n.raw.inputSchema) ? n.raw.inputSchema[x] : null)).find((x) => x) : null;
+  const taken = isRecord(n.raw.repTask) && isRecord(n.raw.repTask.assignee) && n.raw.repTask.assignee.type === "input" ? assigneeInputs(d, n) : [];
+  const pins = taken.map((x) => callsOf(n).calls.flatMap((c) => c.fields.filter((y) => y.key === x))[0]?.straight ?? pinOf(isRecord(n.raw.inputSchema) ? n.raw.inputSchema[x] : null));
+  const at = pins.every((p) => p && p.from === pins[0]!.from && p.path === pins[0]!.path) ? pins[0] : null;
   if (!at) return { by: "unknown" };
   const fields = [...new Set([...(d.ownerFields ?? []), ...CRM_OWNERS])].map((x) => x.split(".").at(-1)!);
   const field = `(?:${fields.map(escaped).join("|")})`;
