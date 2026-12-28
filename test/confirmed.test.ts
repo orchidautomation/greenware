@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, extractTestRuns } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
@@ -29,7 +29,7 @@ import { maestroMessage } from "../src/herdr/maestro.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { detailLines } from "../src/tui/model.ts";
-import { approvedAtGateA, decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { approvedAtGateA, auditedPlay, decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-782: a play in which nothing was confirmed on a real record says so first, everywhere, and counts apart what
 // was confirmed another way.
@@ -257,7 +257,11 @@ describe("a real record confirms only what it reached (ORCHID-782)", () => {
   }, 60_000);
 });
 
-const atGateB = (v: { play: PlayState }): PlayState => ({ ...v.play, stage: "gate_b", status: "gate" });
+const atGateB = (v: { f: TempFactory["f"]; play: PlayState }): PlayState => {
+  const report = join(playDir(v.f, v.play), "verification.md");
+  if (!existsSync(report)) writeFileSync(report, "# Verification\n");
+  return auditedPlay(v.f, { ...v.play, stage: "gate_b", status: "gate" });
+};
 /** What stands beside the prompt that approves it. */
 const beside = (v: { f: TempFactory["f"]; play: PlayState }) => gateBlock(v.f, atGateB(v), "B").beside ?? [];
 /** What Gate B says under VERDICT, right after what stands to be read first. */

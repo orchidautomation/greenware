@@ -73,7 +73,7 @@ async function paste(f: Factory, line: string): Promise<{ code: number; said: st
   return { code, said: `${out}${err}`.replace(/\s+/g, " ") };
 }
 /** Every command in a text that moves the play, whole. */
-const commandsIn = (said: string): string[] => [...said.replace(/\s+/g, " ").matchAll(/gw (?:approve|reject|reopen|retry) acme\/p\b(?: --(?:gate|to|from) \w+| --comment "[^"]*")*/g)].map((m) => m[0]);
+const commandsIn = (said: string): string[] => [...said.replace(/\s+(?:\\\s+)?/g, " ").matchAll(/gw (?:approve|reject|reopen|retry) acme\/p\b(?: --(?:gate|to|from) \w+| --comment "[^"]*")*/g)].map((m) => m[0]);
 const filled = (command: string) => command.replace(/<[^<>]*>/g, "build it again and record the draft"); // gw's own words, so the same way back is walked once
 /** What gw show, gw recheck, the inbox, the board and the next step say now. */
 async function screens(f: Factory): Promise<string[]> {
@@ -138,7 +138,7 @@ describe.each(Object.keys(DAMAGE))("snapshot.json %s", (what) => {
     const said = await screens(f);
     for (const x of said) expect(x).not.toMatch(/review and decide|gw approve acme\/p/);
     const all = [...new Set([...said, refused].flatMap(commandsIn).map(filled))];
-    expect(all).toContain('gw reject acme/p --gate B --to build --comment "build it again and record the draft"');
+    expect(all).toContainEqual(expect.stringMatching(/^gw reject acme\/p --gate B --to build --comment "[^"]+"$/));
     await Promise.all(all.map(async (command) => {
       const x = copy(f);
       expect([command, await paste(x, command)]).toEqual([command, { code: 0, said: expect.anything() }]);

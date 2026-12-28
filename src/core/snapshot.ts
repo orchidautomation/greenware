@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Factory, FactoryError } from "./factory.ts";
-import { sha256 } from "./fsutil.ts";
+import { readable, readFile, sha256 } from "./fsutil.ts";
 import { gateReplan } from "./gate-replan.ts";
 import { isGateApproved } from "./gates.ts";
 import { verifyRecord } from "./integrity.ts";
@@ -11,7 +11,7 @@ import { type PlayState, SnapshotRecord } from "./schemas.ts";
 /** The signed record as it stands, or null when it is missing or isn't as the engine wrote it. The signature doesn't say whose it is. */
 export function signedSnapshot(f: Factory, ref: PlayRef): SnapshotRecord | null {
   try {
-    const raw = JSON.parse(readFileSync(join(playDir(f, ref), "snapshot.json"), "utf8"));
+    const raw = JSON.parse(readFile(join(playDir(f, ref), "snapshot.json")));
     return raw && typeof raw === "object" && verifyRecord(f.root, raw) ? SnapshotRecord.safeParse(raw).data ?? null : null;
   } catch {
     return null;
@@ -43,14 +43,14 @@ function notPublished(snap: SnapshotRecord, built: string | undefined, tested: s
 /**
  * A play's snapshot.json, only when it is that play's own, of the workflow and the version its last Build recorded. The
  * signature alone says this factory wrote it, not for which play or when. `problem`: there is a file, and it is another's
- * or can't be read. Without a `problem`, null means there is none.
+ * or isn't as gw signed it. Without a `problem`, null means there is none, or no ordinary file (recordProblem).
  * A play built by an earlier gw has no `builtDraft` in its signed state; once it is published, published.json says which
  * draft it was, and until then its Gate B approval is bound to the file (gates.ts).
  */
 export function readSnapshot(f: Factory, ref: PlayRef): { snap: SnapshotRecord | null; problem?: string } {
   const snap = signedSnapshot(f, ref);
   const not = (problem: string) => ({ snap: null, problem });
-  if (!snap) return existsSync(join(playDir(f, ref), "snapshot.json")) ? not(UNREADABLE) : { snap };
+  if (!snap) return readable(join(playDir(f, ref), "snapshot.json")) === null ? { snap } : not(UNREADABLE);
   if (snap.play !== undefined && snap.play !== refString(ref)) return not(`its snapshot.json is ${snap.play}'s, not its own`);
   let play: PlayState;
   try {
@@ -72,12 +72,13 @@ export function readSnapshot(f: Factory, ref: PlayRef): { snap: SnapshotRecord |
 }
 
 const MISSING = "its snapshot.json is missing";
+const NO_FILE = "its snapshot.json isn't an ordinary file";
 
 /** Why Build's record of the draft can't be used, for a play that has one on its state or is published: the file is gone, another's, or can't be read. */
 export function recordProblem(f: Factory, play: PlayState): string | undefined {
   const { snap, problem } = readSnapshot(f, play);
   if (snap || problem) return problem;
-  return play.builtDraft || existsSync(join(playDir(f, play), "published.json")) ? MISSING : undefined;
+  return play.builtDraft || existsSync(join(playDir(f, play), "published.json")) ? (existsSync(join(playDir(f, play), "snapshot.json")) ? NO_FILE : MISSING) : undefined;
 }
 
 /** The replan a play at Gate B needs besides: going back to Build alone would only stop there on the same thing. */
@@ -151,7 +152,7 @@ export function playSnapshot(f: Factory, ref: PlayRef, workflowId?: string): { s
 
 export function functionEvidenceHash(dir: string): string | null {
   try {
-    return sha256(["build.json", "verification.json", "verification.md"].map((file) => readFileSync(join(dir, file), "utf8")));
+    return sha256(["build.json", "verification.json", "verification.md"].map((file) => readFile(join(dir, file))));
   } catch {
     return null;
   }

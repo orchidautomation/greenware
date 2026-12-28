@@ -748,8 +748,10 @@ function differences(then: Review, now: Reading): string[] {
 
 /**
  * Whether Gate B can be approved on what Clay shows now. `expected` is the hash of the review the person read, and only
- * that review counts. Without one it is the last review a person opened. A refusal is itself a new review, once it is
+ * that review counts. Without one it is the last review a person opened, and all its hash covers has to be the same, not
+ * only the steps. A refusal is itself a new review, once it is
  * `printed`: what changed, the whole list, and the hash that approves it. When it can be approved, `covers` is the review that counted.
+ * `changed` is empty when every step is as it was, and something else the hash covers moved.
  * `first`: nobody was ever shown one, so nothing can be approved yet, and `changed` is what is different since the play
  * reached the gate.
  */
@@ -759,7 +761,7 @@ export function comparedSteps(f: Factory, play: PlayState, files: string, expect
   const before = kept(f, play);
   const hash = reviewHash(files, now);
   const saw = expected === undefined ? before?.reviews[0] : before?.reviews.find((x) => x.hash === expected);
-  if (expected === undefined ? saw?.fingerprint === now.fingerprint : hash === expected) {
+  if ((expected ?? saw?.hash) === hash) {
     keep(f, play, now, {});
     return { covers: { ...(saw ? { at: saw.at } : {}), ...(expected !== undefined ? { hash: expected } : saw?.hash ? { hash: saw.hash } : {}) } };
   }
@@ -767,7 +769,7 @@ export function comparedSteps(f: Factory, play: PlayState, files: string, expect
   const basis = saw ?? (expected === undefined ? before?.arrival : undefined);
   const changed = basis ? differences(basis, now) : [];
   const first = expected === undefined && !saw;
-  return { first, changed: changed.length || first ? changed : [saw ? "something about these steps has changed" : "Greenware has no record of a review with that hash"], list: now.list, hash, printed };
+  return { first, changed: changed.length || first || saw?.fingerprint === now.fingerprint ? changed : [saw ? "something about these steps has changed" : "Greenware has no record of a review with that hash"], list: now.list, hash, printed };
 }
 
 const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

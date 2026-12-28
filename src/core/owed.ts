@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../clay/clayx.ts";
+import { auditProblem, auditProblemLine } from "./audited.ts";
 import { type Factory, loadClient } from "./factory.ts";
+import { gateReplan } from "./gate-replan.ts";
 import { sha256, writeAtomic } from "./fsutil.ts";
 import { firstRuns, nothingBefore } from "./first-run.ts";
 import { loadApproval } from "./gates.ts";
@@ -191,6 +193,9 @@ export function gateBNeeds(f: Factory, play: PlayState): { short: string; proble
   const problem = recordProblem(f, play);
   if (problem) {
     const { does, command } = recordAgain(f, play);
+    // A file that is gone is told with the rest of what Audit passed on.
+    const lost = gateReplan(f, play) ? null : auditProblem(f, play);
+    if (lost) return { short: "needs Build to record the draft again", problem: `Gate B can't be approved: ${auditProblemLine(lost)}`, command: lost.command, value: true };
     return { short: "needs Build to record the draft again", problem: `Gate B can't be approved: ${problem}. ${does}, and Verify tests that draft`, command, value: true };
   }
   if (play.deliverable !== "workflow") return null;

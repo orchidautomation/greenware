@@ -367,7 +367,7 @@ test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one go
       ],
     }),
   );
-  playMod.setStatus(f, playMod.savePlay(f, { ...playMod.loadPlay(f, ref), stage: "audit" }), "manual", "Needs a human: F1 · F2");
+  playMod.setStatus(f, playMod.savePlay(f, { ...playMod.loadPlay(f, ref), stage: "audit", auditedHashes: undefined }), "manual", "Needs a human: F1 · F2");
 
   const show = gw("show", "acme/p-01");
   expect(show.out).toContain("needs a human: F1: [prompts] no candidate can reach qualified");

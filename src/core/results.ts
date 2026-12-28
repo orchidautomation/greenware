@@ -9,7 +9,7 @@ import { BuildRecord, type SnapshotRecord } from "./schemas.ts";
 import { RESULT_NODE } from "./validate.ts";
 import { currentApproval } from "./gates.ts";
 import { snapshotOf } from "./snapshot.ts";
-import { UsageError, writeAtomic, writeJson } from "./fsutil.ts";
+import { readFile, UsageError, writeAtomic, writeJson } from "./fsutil.ts";
 import { RUN_STATUSES } from "./meter.ts";
 import { parseCsv } from "./suppression.ts";
 import { type SortedRuns, sortedRuns } from "./run-sorting.ts";
@@ -185,7 +185,7 @@ function writeResults(f: Factory, ref: PlayRef, opts: ExportOptions, path: strin
   const dir = playDir(f, ref);
   const buildFile = join(dir, "build.json");
   if (!existsSync(buildFile)) throw new FactoryError(`${refString(ref)} has no build yet; results come from its built workflow.`);
-  const build = BuildRecord.parse(JSON.parse(readFileSync(buildFile, "utf8")));
+  const build = BuildRecord.parse(JSON.parse(readFile(buildFile)));
   const snap = signedWorkflow(f, ref, build);
   const { workflowId } = snap;
   const table = opts.table;
