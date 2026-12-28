@@ -1270,7 +1270,8 @@ function againstPlan(x: GateBFacts, differences: readonly string[]): { first: Bl
 }
 
 /** Whose word it is that the draft stays as it is after a person's ruling. */
-const whoKept = (k: { by: "build" | "person"; reason?: string }) => (k.by === "person" ? "You kept the draft as it is" : `Build's reason: "${k.reason ?? ""}" (Build says so; nothing has checked it)`);
+const whoKept = (k: { by: "build" | "person"; reason?: string }) =>
+  k.by === "person" ? "You kept the draft as it is" : k.reason ? `Build's reason: "${k.reason}" (Build says so; nothing has checked it)` : "Build gave no reason";
 
 function risksAtB(x: GateBFacts, questioned: ReadonlyMap<string, string>): BlockLine[] {
   const { report: r } = x;

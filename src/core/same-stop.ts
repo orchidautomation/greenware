@@ -90,7 +90,7 @@ const ABOUT_PLAN = /\b(?:plan\.md|prereqs\.json|golive\.md|the (?:approved )?pla
 
 /** Reopening a gate, in the person's words: the last way on, because it gives up an approval and what was built and tested on it. */
 function reopening(play: PlayState, gate: "A" | "B"): Next {
-  const ruled = play.accepted?.length || play.fixed?.length;
+  const ruled = play.accepted?.length || play.fixed?.some((x) => gate === "A" || !x.kept);
   const again = gate === "B" ? "Build" : play.deliverable === "workflow" ? "Plan, Build" : "Spec, Build";
   return {
     action: "reopen",

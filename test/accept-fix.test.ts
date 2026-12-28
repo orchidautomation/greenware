@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { clayx } from "../src/clay/clayx.ts";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
-import { approvalPath } from "../src/core/gates.ts";
+import { approvalPath, reopenGate } from "../src/core/gates.ts";
+import { readLedger } from "../src/core/ledger.ts";
+import { loadClient } from "../src/core/factory.ts";
 import { nextStep } from "../src/core/next.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
@@ -344,6 +347,52 @@ describe("a ruling on what Audit found that needs no change to the draft (ORCHID
     const text = shown(ref);
     expect(text).toContain(FIRST);
     expect(text).toContain("The second one is right as it is");
+  }, 120_000);
+
+  test("it is still there after Gate B is reopened: the plan is the same, and nothing was changed for it", async () => {
+    const { ref, go } = await ruled([AGENT], REASON);
+    expect(await go()).toMatchObject({ stage: "gate_b", status: "gate" });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The sample client has no holdout data", ackNoStandards: true });
+    reopenGate(t.f, ref, { gate: "B", comment: "Use the values I supplied" });
+    expect(await advance(t.f, ref, { runner: scripted, maxSteps: 30 })).toMatchObject({ stage: "gate_b", status: "gate" });
+    expect(shown(ref)).toContain("I checked the agent in Clay: it only reads");
+    expect(shown(ref)).toContain(REASON);
+    // Another plan is other work.
+    savePlay(t.f, { ...loadPlay(t.f, ref), status: "stopped" });
+    reopenGate(t.f, ref, { gate: "A", comment: "Plan again" });
+    expect(loadPlay(t.f, ref).fixed).toBeUndefined();
+  }, 120_000);
+
+  test("a Build that only adds test rows fixed nothing, and Gate B doesn't call it fixed", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    let audits = 0;
+    const runner: Runner = {
+      name: "scripted+",
+      runStage: async (ctx: StageContext) => {
+        if (ctx.stage === "build" && audits) {
+          rewriteOutputs(ctx.dir, ["build.json", "build.md"]);
+          const file = join(ctx.dir, "build.json");
+          const build = JSON.parse(readFileSync(file, "utf8"));
+          const added = clayx(["workflows", "test-data", "add", build.workflowId, "--rows", '[{"inputs":{"org_name":"Northwind","domain":"northwind.example"}}]'], { factory: t.f, client: loadClient(t.f, "acme"), play: ref, stage: "build", mode: "twin" });
+          if (added.exitCode) throw new Error(added.stderr);
+          writeFileSync(file, JSON.stringify({ ...build, retestOnly: REASON }));
+          return { ok: true };
+        }
+        const r = await scripted.runStage(ctx);
+        if (ctx.stage === "audit") writeFileSync(join(ctx.dir, "audit.json"), JSON.stringify(audits++ ? { verdict: "pass", findings: [] } : { verdict: "changes_requested", findings: [AGENT] }));
+        return r;
+      },
+    };
+    expect(await advance(t.f, ref, { runner, maxSteps: 30 })).toMatchObject({ stage: "audit", status: "manual" });
+    const since = acceptFindings(t.f, ref, { comment: FIRST, fix: "all", by: "sam" }).gateFeedback!.at;
+    const play = await advance(t.f, ref, { runner, maxSteps: 30 });
+    expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
+    // Build did write to Clay: rows, and nothing in the draft.
+    expect(readLedger(t.f, "acme").calls.some((e) => e.ts >= since && e.stage === "build" && e.changedRows)).toBe(true);
+    expect(play.fixed).toMatchObject([{ said: FIRST, kept: { by: "build", reason: REASON } }]);
+    expect(play.statusMessage).not.toContain("fixed on a person's ruling");
+    expect(shown(ref)).toContain(REASON);
   }, 120_000);
 
   test("each ruling keeps Build's own reason for it", async () => {

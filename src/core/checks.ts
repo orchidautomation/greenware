@@ -450,7 +450,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     if (!changed && !(mayStand && (stands || saysSomething(build.retestOnly)))) {
       const without = feedback.firstStep ? "if the step is right as it is" : feedback.ruled ? "if the person's ruling on Audit's findings needs no change to the draft" : feedback.gate === "B" ? "if it only calls for new test runs" : "if the draft already does all that the approved spec and plan ask for";
       unchanged = `${NO_CHANGES}. Apply the feedback to the draft and read it back${mayStand ? `; ${without}, set "retestOnly" in build.json to why and make no edit, and the play goes on to Verify` : ""}.${changedParts?.length ? ` ${HALF_CHANGED}: ${changedParts.join(", ")} changed before it.` : ""}`;
-    } else if (!changed && ruled && before) {
+    } else if (ruled && before) { // test rows are no change to the draft
       const reason = agentWords(build.retestOnly ?? "", 400);
       ruledUnchanged = { snapshotId: before.snapshotId, ...(stands ? { by: "person" } : { by: "build", ...(reason ? { reason } : {}) }) };
     }
