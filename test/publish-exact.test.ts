@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { Factory } from "../src/core/factory.ts";
 import { reopenGate } from "../src/core/gates.ts";
-import { nextStep } from "../src/core/next.ts";
+import { resetForRetry } from "../src/core/engine.ts";
+import { nextStep, publishFirst } from "../src/core/next.ts";
 import { pausePlay } from "../src/core/pause.ts";
 import { approved, eventAtEveryCall, killedCopy, type Kind, KINDS, LOST, normal, SCENARIO, sends, tidyAfterwards, undisturbed, World } from "./publish-world.ts";
 
@@ -61,6 +62,53 @@ for (const kind of KINDS) {
     }, 300_000);
   });
 }
+
+test("Clay doesn't answer while gw reads back the version it just published: look, then gw retry records it, and nobody is told to pause or unpublish it", async () => {
+  const calls = await undisturbed("workflow");
+  const sent = calls.findIndex((c) => c.startsWith("workflows publish"));
+  // The read of the workflow, golive.md's two, and the first of the live triggers and of their settings.
+  for (let at = sent + 1; at <= sent + 6; at++) {
+    const w = new World(await approved("workflow"), "workflow");
+    w.onCall = (n, _args, run) => (n === at ? LOST : run());
+    w.watching = true;
+    await w.run();
+    w.watching = false;
+    const where = `call ${at} (${calls[at]})`;
+    expect({ where, status: w.play.status, published: w.published() }).toEqual({ where, status: "blocked", published: false });
+    const live = w.state((s) => s.workflows[w.wf].publishedSnapshotId);
+    const next = nextStep(w.f, w.play);
+    expect(next, where).toMatchObject({ action: "retry", command: "gw retry acme/p-01", needsHuman: true });
+    const said = JSON.stringify([w.play.statusMessage, next, publishFirst(w.f, w.play)?.why]);
+    expect(said, where).not.toMatch(/gw pause|gw stop|pauses it/);
+    // The first read is the one that shows which version is live: without it, the approved one is named as the one to leave.
+    if (at === sent + 1) expect(next.reason).toContain(`If the version live there is snapshot ${live}, the one Gate B approved, leave it: gw retry checks its settings and records it`);
+    else expect(said, where).not.toMatch(/unpublish/i);
+    expect(/snap_\w+/.exec(next.reason)?.[0], where).toBe(live);
+    // The person changes nothing in Clay and runs what is printed.
+    resetForRetry(w.f, w.ref);
+    await w.run();
+    expect({ where, published: w.published(), made: w.made, live: w.state((s) => s.workflows[w.wf].publishedSnapshotId) }).toEqual({ where, published: true, made: 1, live });
+  }
+}, 120_000);
+
+test("the approved snapshot is live on another schedule, also when a later read fails, or with its audience deleted: every view says to pause it, and none to leave it live", async () => {
+  for (const change of ["schedule", "schedule, and the next read fails", "audience"] as const) {
+    const w = new World(await approved("workflow"), "workflow");
+    w.watching = true;
+    w.onCall = (_n, args, run) => {
+      if (change.endsWith("fails") && args.slice(0, 2).join(" ") === "audiences get" && w.made) return LOST;
+      if (change === "audience" && args.slice(0, 2).join(" ") === "audiences get" && w.made) return { exitCode: 6, stdout: "", stderr: JSON.stringify({ error: { code: "not_found", message: "no such audience" } }) };
+      const r = run();
+      if (change !== "audience" && args.slice(0, 2).join(" ") === "workflows publish") w.scheduleLive();
+      return r;
+    };
+    await w.run();
+    w.watching = false;
+    expect({ change, status: w.play.status, published: w.published() }).toEqual({ change, status: "blocked", published: false });
+    expect(nextStep(w.f, w.play), change).toMatchObject({ action: "pause", command: "gw pause acme/p-01", needsHuman: true });
+    expect(JSON.stringify([w.play.statusMessage, nextStep(w.f, w.play), publishFirst(w.f, w.play)?.why]), change).not.toContain("eave it live");
+  }
+}, 60_000);
 
 /** Runs a command as printed, in a shell, with this checkout's gw. */
 function shell(f: Factory, kind: Kind, command: string) {

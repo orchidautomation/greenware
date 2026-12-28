@@ -5,7 +5,8 @@ import { ClayUnavailableError, clayx, notFound } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { CANT_TELL, MADE_BEFORE } from "./conversion.ts";
 import { readJson } from "./fsutil.ts";
-import { loadApproval } from "./gates.ts";
+import { isGateApproved, loadApproval } from "./gates.ts";
+import { goLiveEdits } from "./golive.ts";
 import { goLiveJournal } from "./golive-publish.ts";
 import { liveSnapshot, liveWaysOn, WENT_LIVE } from "./live-version.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -30,6 +31,25 @@ export const NEVER_SHOWN = "The approved version is live, and gw can't confirm t
 /** Only a new version settles that, once this one is unpublished. */
 export const neverShown = (play: PlayState, workflowId: string, detail: string): string =>
   `${NEVER_SHOWN}: ${workflowId}: ${detail}. gw recorded nothing. It runs like that now, so stop it first: ${pauseCommand(play)}. ${liveWaysOn(play, `gw reopen ${refString(play)} --gate B --comment "The live settings can't be confirmed: build it again"`)}`;
+
+/** How a stop says that the approved version is live and a read that proves its settings failed (next.ts reads it). */
+export const LIVE_UNANSWERED = "a read of what it runs with failed";
+/** Nothing is wrong with it as far as anybody knows, so nobody is told to pause or unpublish it. */
+export const liveUnanswered = (play: PlayState, workflowId: string, snapshotId: string, why: string): string =>
+  `${workflowId} is live at the approved snapshot ${snapshotId}, and ${LIVE_UNANSWERED} (${why}). gw recorded nothing. gw retry ${refString(play)} reads it again: while that version is live, it records it and publishes nothing`;
+
+/** The snapshot that goes live under the Gate B approval that stands, by the play's records. Null when they don't say. */
+export function approvedToGoLive(f: Factory, play: PlayState): string | null {
+  try {
+    const approval = isGateApproved(f, play, "B") ? loadApproval(f, play, "B") : null;
+    const edits = goLiveEdits(f, play);
+    if (!approval || typeof edits === "string") return null;
+    return (edits.length ? goLiveJournal(f, play, approval.artifactHash)?.goLiveSnapshotId : shownSnapshot(f, play)?.snapshotId) ?? null;
+  } catch {
+    return null; // a damaged record says nothing, so no version counts as approved by it
+  }
+}
+
 export const pauseCommand = (play: PlayState): string => `gw pause ${refString(play)}`;
 
 /** What a stop says when it names the version live itself, and what comes after unpublishing it. */
