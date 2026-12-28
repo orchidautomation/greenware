@@ -68,7 +68,7 @@ import { previewAudienceChanges } from "./gate-asks.ts";
 import { riskErrors } from "./plan-risks.ts";
 import { readyFlag } from "./ready-reason.ts";
 import { putBackApproved } from "./approved-files.ts";
-import { acceptanceIds, isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, listedAfterGateA, notCheckedLine, loadApproval, ENGINE, replanByItself, voidGateB } from "./gates.ts";
+import { acceptanceIds, earlierFailures, isGateApproved, letReportGo, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, listedAfterGateA, notCheckedLine, loadApproval, ENGINE, replanByItself, voidGateB } from "./gates.ts";
 import { clayList, LOOP_FROM, writeList } from "./fix-list.ts";
 import { capReasons, changedSinceRefused, type DraftRefusal, earlierPublishes, GO_LIVE_REFUSED, refusedDraft, reopenForDraft, SAME_REFUSAL, sameReason } from "./publish-refusal.ts";
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
@@ -110,7 +110,7 @@ import { checkSegmentCount } from "./segments.ts";
 import { attemptEnded, startedAgain } from "./same-stop.ts";
 import { confirmedLines, noteConfirmed, planHash } from "./confirmed.ts";
 import { untestedBecause } from "./untested.ts";
-import { failedOnDisk, failedPrompt, failedSoFar } from "./failed-checks.ts";
+import { failedPrompt, failedSoFar } from "./failed-checks.ts";
 import { endSample, samplePrompt, startSample, stillProven } from "./test-sample.ts";
 import { cutLine, previewCuts, utc } from "./cuts.ts";
 import { andList } from "./icp-rule.ts";
@@ -895,9 +895,6 @@ function firstStepFinding(f: Factory, play: PlayState): { finding: string; note:
 /** Clarify has asked: the play waits for the person's answers. */
 const waitForAnswers = (f: Factory, play: PlayState): PlayState => setStatus(f, play, "waiting_human", questionsWaiting(f, play, loadQuestions(f, play)));
 
-/** What failed in the report an older gw accepted, kept before that report goes (failed-checks.ts). */
-const earlierFailures = (f: Factory, play: PlayState): PlayState["failedChecks"] => failedOnDisk(f, play, loadApproval(f, play, "A")?.at);
-
 /** Stage-specific consequences of a valid stage result. */
 function afterSuccess(f: Factory, play: PlayState): PlayState {
   const dir = playDir(f, play);
@@ -1187,7 +1184,7 @@ function leaveOldGoLivePass(f: Factory, play: PlayState): PlayState {
     "# Restore the tested draft\n\nAn older Greenware applied golive.md to the draft before Gate B. Go-live edits now apply at Publish, after Gate B approves, and the draft must hold the tested values. Set every value golive.md changes back to its tested value (the left side of each edit), read each node back, and change nothing else.\n",
   );
   appendEvent(f, play, "note", { goLive: "left the pre-Gate B go-live pass; Build restores the tested values" }, play.stage);
-  return savePlay(f, { ...play, stage: "build", goLive: undefined, testedDraft: undefined, failedChecks: earlierFailures(f, play), verifiedReportHash: undefined, auditedHashes: undefined });
+  return savePlay(f, { ...play, stage: "build", goLive: undefined, testedDraft: undefined, ...letReportGo(f, play) });
 }
 
 /** A deterministic engine stage (no agent). */
@@ -1255,7 +1252,7 @@ function backToVerify(f: Factory, play: PlayState): PlayState {
   const since = play.attempts.slice(play.attempts.map((a) => a.stage !== "verify" && a.stage !== "audit").lastIndexOf(true) + 1);
   const again = since.filter((a) => a.stage === "verify" && a.outcome === "success").length > 1;
   // What failed before is read while the hash still shows that this report isn't the accepted one.
-  const next: PlayState = { ...play, stage: "verify", failedChecks: earlierFailures(f, play), verifiedReportHash: undefined, auditedHashes: undefined };
+  const next: PlayState = { ...play, stage: "verify", ...letReportGo(f, play) };
   const why = "verification.json changed after Verify's checks passed, so Gate B couldn't be approved on it";
   return again
     ? setStatus(f, next, "blocked", `Verify: ${why}, and it isn't the first time. Find out what writes to it, such as an agent left open in another pane. Then have Verify test the draft again, and Audit after it: gw retry ${refString(play)}`)
@@ -2066,6 +2063,12 @@ function keptOnRetry(play: PlayState, stage: StageId): StageAttempt[] {
   return play.attempts.filter((a) => a.stage !== stage || a.outcome === "success" || a.outcome === "blocked");
 }
 
+/** A dropped Verify may have written over the accepted report, and nothing else shows that it did: what failed is read while it is still there. */
+function retried(f: Factory, play: PlayState, stage: StageId): Pick<PlayState, "attempts"> & Partial<Pick<PlayState, "failedChecks">> {
+  const attempts = keptOnRetry(play, stage);
+  return { attempts, ...(play.attempts.some((a) => a.stage === "verify" && !attempts.includes(a)) ? { failedChecks: earlierFailures(f, play) } : {}) };
+}
+
 /** `resetForRetry` for a caller that holds the play's lease. `save`: how the play is saved once it is ready again, for a caller that changes more of it in the same write. */
 export function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspected?: RunInspection, opts: RetryOptions & { save?: (play: PlayState) => PlayState } = {}): PlayState {
   let play = loadPlay(f, ref);
@@ -2116,7 +2119,7 @@ export function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, i
   let stage = play.stage;
   if (from === "verify" && stuckOnRetest(f, play)) {
     // Build changed nothing because the feedback only calls for new test runs: the tested draft stands, so go on to Verify.
-    return setStatus(f, { ...play, stage: "verify", gateFeedback: { ...play.gateFeedback!, buildPending: false }, attempts: keptOnRetry(play, "verify"), buildLoops: 0 }, "ready", "Retrying Verify: Build had nothing to change");
+    return setStatus(f, { ...play, stage: "verify", gateFeedback: { ...play.gateFeedback!, buildPending: false }, ...retried(f, play, "verify"), buildLoops: 0 }, "ready", "Retrying Verify: Build had nothing to change");
   }
   if (from) {
     const route = pipelineFor(play.deliverable);
@@ -2137,14 +2140,13 @@ export function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, i
     clearRounds(playDir(f, play));
     questionsMayChange(f, play);
   }
-  const kept = keptOnRetry(play, stage);
   // The loop budget resets only when a person starts over on purpose (--from, --fresh-budget): a crash or a Clay error retried in the middle of the loops keeps its count.
   const fresh = from || opts.freshBudget ? { buildLoops: 0 } : {};
   // Build loops only exist from Build on: a Plan or Research retry has no loop count to show.
   const inLoop = stage === "build" || stage === "verify" || stage === "audit";
   const loopCount = fresh.buildLoops ?? play.buildLoops;
   const budget = !inLoop ? "" : loopCount === 0 ? ` (build loops 0/${f.config.maxBuildLoops})` : ` (Build change ${loopCount} of ${f.config.maxBuildLoops})`;
-  const next: PlayState = { ...play, stage, attempts: kept, wait: undefined, ...fresh, ...(freshRounds ? { clarifyRounds: 0 } : {}) };
+  const next: PlayState = { ...play, stage, ...retried(f, play, stage), wait: undefined, ...fresh, ...(freshRounds ? { clarifyRounds: 0 } : {}) };
   return opts.save ? opts.save(next) : setStatus(f, next, "ready", `Retrying ${stageDef(stage).title}${budget}`);
 }
 
