@@ -2027,6 +2027,29 @@ describe("after Verify stopped on a step no test ran", () => {
     expect(asked()).toEqual(["Take the mailing step out", 'Since you said this, Build changed: "Tell them" (renamed from "Mail them").']);
   });
 
+  test("what Build changes in a new workflow it was stopped in before the newest words is named, not called a new draft", async () => {
+    await mailingAtGateB();
+    const old = snapshotOf(f, fn)!.workflowId;
+    reject("Start again in a new workflow");
+    const inner = building("function", mailing);
+    await advance(f, fn, { runner: { name: "scripted", async runStage(ctx) {
+      const done = await inner.runStage(ctx);
+      return ctx.stage === "build" ? { ok: false, error: "the agent was stopped" } : done;
+    } } });
+    expect(json(fn, "build.json").workflowId).not.toBe(old);
+    await reopenWith("Call the mailing step something clearer");
+    await advance(f, fn, { runner: edits(() => update("nd_odd", { name: "Tell them" })) });
+    // The new workflow's test rows are there now, and one that gets to the step takes the play to Gate B.
+    expect(at()).toEqual(["verify", "manual"]);
+    addRow();
+    resetForRetry(f, fn);
+    await advance(f, fn, { runner: idle() });
+    expect(asked()).toEqual([
+      "Call the mailing step something clearer", 'Since you said this, Build changed: "Tell them" (renamed from "Mail them").',
+      "Start again in a new workflow", 'Since you said this, Build made the draft anew, in another workflow. Its steps by name: "Mail them" (removed), "Tell them" (new).',
+    ]);
+  });
+
   test("a draft changed in Clay by somebody else can't be kept as it is, also when that happens after the retry", async () => {
     await mailingAtGateB();
     reject("Take the mailing step out");

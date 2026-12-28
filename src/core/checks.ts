@@ -213,9 +213,9 @@ function buildWrites(f: Factory, play: PlayState): (at: string) => boolean {
  */
 export function recordBuildStart(f: Factory, play: PlayState): PlayState {
   if (!startOwed(play)) return play;
-  // The draft the person knows; before the first one, whatever Build had begun.
-  const ids = play.builtDraft ? [play.builtDraft.workflowId] : [...workflowScope(f, loadClient(f, play.client), play).ids];
-  const drafts = ids.map((id) => {
+  // The draft the person knows first, then whatever else Build had begun: it may go on in a workflow it was stopped in.
+  const ids = new Set([...(play.builtDraft ? [play.builtDraft.workflowId] : []), ...workflowScope(f, loadClient(f, play.client), play).ids]);
+  const drafts = [...ids].map((id) => {
     const read = readDraftFreeze(f, play, id, "human", true); // no stage runs yet, and only a running Build may call Clay
     return [id, typeof read === "string" ? null : read.parts] as const;
   });
