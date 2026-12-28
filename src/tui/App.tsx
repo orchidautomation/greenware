@@ -15,6 +15,7 @@ import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-
 import { type ApprovalStep, ListChanged, StepNeeded } from "../core/setup.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { wrapReflow } from "../cli/format.ts";
+import { reasonFor } from "../cli/next-words.ts";
 import { statusCell } from "../cli/views.ts";
 import { retryPublishes } from "../core/next.ts";
 import { createPlay, loadPlay } from "../core/play.ts";
@@ -558,7 +559,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   /** What `r` says first of a play whose retry publishes although an earlier publish isn't settled, or "". */
   const beforeRetry = (row: BoardRow): string => {
     const first = retryPublishes(f, row.play);
-    return first ? `${row.ref} isn't retried yet. First: ${first.why}. ${first.undecided ? "Press r again only after you denied it." : "Press r again once that is settled."}` : "";
+    return first ? `${row.ref} isn't retried yet. First: ${reasonFor(first.why)}. ${first.undecided ? "Press r again only after you denied it." : "Press r again once that is settled."}` : "";
   };
   useKeyboard((key) => {
     const read = notice();

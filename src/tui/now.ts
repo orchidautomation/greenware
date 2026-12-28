@@ -3,6 +3,7 @@ import { spentLine } from "../core/credits.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { headline } from "../cli/format.ts";
+import { reasonFor } from "../cli/next-words.ts";
 import { humanNext, statusSummary } from "../cli/views.ts";
 import { checkProblems, lastChecked, loadCheck, uncheckedPlays } from "../core/check.ts";
 import type { Factory } from "../core/factory.ts";
@@ -53,7 +54,7 @@ const KIND_TONE: Record<InboxItem["kind"], DetailLine["tone"]> = { "opt-out": "b
 export function inboxItemLines(x: InboxItem, withRef = false): DetailLine[] {
   return [
     { text: `${x.kind}: ${withRef && x.play ? `${x.play} · ` : ""}${x.title}`, tone: KIND_TONE[x.kind] },
-    ...(x.detail ? [{ text: `  ${x.detail}`, tone: "dim" as const }] : []),
+    ...(x.detail ? [{ text: `  ${reasonFor(x.detail)}`, tone: "dim" as const }] : []),
     ...(x.next ? [{ text: `  next: ${x.next}`, tone: "id" as const }] : []),
   ];
 }
@@ -224,7 +225,7 @@ function stopped(f: Factory, play: PlayState): DetailLine[] {
   return [
     { text: `✗ ${title} ${play.status === "blocked" ? "is blocked" : "stopped"}: ${why}.`, tone: "bad" },
     ...(play.attention ? [{ text: `! ${play.attention}`, tone: "warn" as const }] : []),
-    ...(first ? [{ text: `First: ${first.why}.`, tone: "warn" as const }] : []),
+    ...(first ? [{ text: `First: ${reasonFor(first.why)}.`, tone: "warn" as const }] : []),
     { text: `full reason: gw show ${refString(play)}`, tone: "dim" },
     { text: "" },
     { text: first?.undecided ? "Press r only after you denied it." : "Press r to retry once the cause is fixed.", tone: "dim" },

@@ -66,6 +66,8 @@ const REASONS: readonly [RegExp, string][] = [
   [/\. Only the user records that nothing went live, once they have looked; then gw retry goes on/, ". Record that nothing went live once you have looked; then gw retry goes on"],
   [/\. Only the user records that nothing went live, once they have looked; then they reopen Gate B/, ". Record that nothing went live once you have looked; then reopen Gate B"],
   [/\. Only the user can decide it, in Clay: once they have, retry goes on/, ". Only you can decide it, in Clay: once you have, retry goes on"],
+  [/\. Only the user can deny it\. A gw retry before that publishes the play/, ". Only you can deny it. A gw retry before that publishes the play"],
+  [/ Only the user can say whether that version should run: once they have settled it there, retry goes on/, " Only you can say whether that version should run: once you have settled it there, retry goes on"],
   [/: the user fixes that in Clay first, then retry publishes/, ": fix that in Clay first, then retry publishes"],
   [/, and the user is asked at Gate B again/, ", and you're asked at Gate B again"],
   [/and a retry stops here again: the user reopens Gate B, and /, "and a retry stops here again: reopen Gate B, and "],
@@ -92,8 +94,8 @@ const reword = (text: string, rules: readonly [RegExp, string][]) => rules.reduc
 /** Gate B's opening line, which next.ts writes as a JSON string because Clay's own words are in it. */
 const OPENING = /^tell the user this before anything else, word for word: ("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*") Then /;
 
-/** Those words are shown as they are; only what next.ts says after them is reworded. */
-function reasonFor(reason: string): string {
+/** A step's reason as the person reads it, for a view that shows it without the step. Clay's own words are shown as they are; only what next.ts says after them is reworded. */
+export function reasonFor(reason: string): string {
   const opening = OPENING.exec(reason);
   return opening ? `${JSON.parse(opening[1]!) as string} Then: ${reword(reason.slice(opening[0].length), REASONS)}` : reword(reason, REASONS);
 }

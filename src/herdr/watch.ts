@@ -2,6 +2,7 @@ import { STATUS_GLYPH, STRIP_LEGEND, stageCells, stageWords } from "../cli/board
 import { terminalGone } from "../cli/terminal-gone.ts";
 import { Changes, seePlay } from "../core/changes.ts";
 import { headline, termWidth, truncate, wrap, wrapHanging } from "../cli/format.ts";
+import { reasonFor } from "../cli/next-words.ts";
 import { cutShortLine, humanNext, statusCell } from "../cli/views.ts";
 import { playNow } from "../core/confirmed.ts";
 import { gateReplan } from "../core/gate-replan.ts";
@@ -185,7 +186,7 @@ function nowLines(f: Factory, play: PlayState, open: number, maestro: boolean, d
     case "manual":
     case "blocked": {
       const first = retryPublishes(f, play);
-      return [`Stopped: ${headline(play.statusMessage ?? "a stage failed", 100)}.`, ...(first ? [`First: ${first.why}.`] : []), "The full reason is in gw show."];
+      return [`Stopped: ${headline(play.statusMessage ?? "a stage failed", 100)}.`, ...(first ? [`First: ${reasonFor(first.why)}.`] : []), "The full reason is in gw show."];
     }
     case "done":
       return ["Done."];

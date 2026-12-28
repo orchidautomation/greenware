@@ -1322,12 +1322,12 @@ To publish without slack.channel instead, go back to Gate B and approve there wi
 
 When an earlier publish was already sent, `gw retry` reads Clay first: a version that is live is recorded and the play finishes, with the to-do still listed under what needs you.
 
-When an earlier publish could still go live, that comes first, also once the to-do is recorded. `gw next`, the board and the inbox then say what to settle:
+When an earlier publish could still go live, that comes first, also once the to-do is recorded. `gw show`, the board and the inbox then say what to settle:
 
 - **A publish that got no answer:** look in Clay, and if nothing went live, run the `gw client resolve-call … did-not-happen` they show. With several, record each one.
 - **A request Clay holds for approval:** deny it in Clay, then `gw retry`. A `gw retry` before that publishes the play, because gw then approves the request itself.
 - **A version live that this play has no record of:** unpublish it in Clay if it shouldn't run, then `gw retry`.
-- **`An earlier gw stopped this play, and what Clay showed then isn't on record`:** a version may be live, or a request may wait there. Look at the workflow in Clay, unpublish or deny what shouldn't run, then `gw retry`.
+- **`what Clay showed then isn't on record`:** a version may be live, or a request may wait there. Look at the workflow in Clay, unpublish or deny what shouldn't run, then `gw retry`.
 
 On the board, the first `r` opens **Now** and shows this; only a second `r`, with it still on screen, retries.
 

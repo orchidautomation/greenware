@@ -16,7 +16,8 @@ import { readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { renderPlay } from "../src/herdr/watch.ts";
 import { App } from "../src/tui/App.tsx";
-import { nowLines } from "../src/tui/now.ts";
+import { inboxItemLines, nowLines } from "../src/tui/now.ts";
+import { forReader } from "../src/cli/next-words.ts";
 import { questionsJson, statusCell, statusItem } from "../src/cli/views.ts";
 import { FIX_DOES, printDoctor } from "../src/cli/doctor.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
@@ -369,6 +370,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     resolveInterruptedCall(t.f, "acme", lostIds()[0]!, "did-not-happen", { by: "dana" });
     expect(await stop()).toMatch(/published at snapshot snap_theirs .*, not .*inspect the workflow in Clay\.$/);
     expect(nextStep(t.f, now())).toMatchObject({ action: "retry", command: "gw retry acme/old", needsHuman: true, reason: expect.stringContaining("Only the user can say whether that version should run") });
+    expect(forReader(nextStep(t.f, now())).reason).toEndWith("inspect the workflow in Clay. Only you can say whether that version should run: once you have settled it there, retry goes on");
   });
 
   test("r on the board, from another tab at 80 by 24: the first press shows what comes first on Now, the second retries", async () => {
@@ -384,7 +386,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
         for (let i = 0; i < 3; i++) await s.renderOnce();
         return s.captureCharFrame();
       };
-      const warned = (frame: string) => frame.replace(/\s+/g, " ").includes(`Deny ${request()} in Clay. Only the user can deny it. A gw retry before that publishes the play: gw then approves the request itself. Press r again only after you denied it.`);
+      const warned = (frame: string) => frame.replace(/\s+/g, " ").includes(`Deny ${request()} in Clay. Only you can deny it. A gw retry before that publishes the play: gw then approves the request itself. Press r again only after you denied it.`);
       await s.renderOnce();
       expect(warned(await press("l"))).toBe(false);
       const frame = await press("r");
@@ -431,6 +433,14 @@ describe("approved at Gate B with a to-do for launch still open", () => {
       const says = held ? "A gw retry before that publishes the play" : "never got a clear answer from Clay";
       expect([pane.replace(/\s+/g, " "), board]).toEqual([expect.stringContaining(says), expect.stringContaining(says)]);
       expect(listInbox(t.f)).toMatchObject([{ play: "acme/old", next: command, detail: expect.stringContaining(says) }]);
+      // Whoever reads a view is the person: every one speaks to them, and only --json keeps the agent's wording.
+      if (held) {
+        const inbox = inboxItemLines(listInbox(t.f)[0]!).map((l) => l.text).join("\n");
+        for (const view of [pane.replace(/\s+/g, " "), board, inbox, forReader(nextStep(t.f, now())).reason]) {
+          expect(view).toContain("Only you can deny it. A gw retry before that publishes the play");
+          expect(view).not.toContain("the user");
+        }
+      }
       t.cleanup();
       delete process.env.GW_TWIN_PUBLISH_APPROVAL;
       ClayTwin.prototype.exec = realExec;
