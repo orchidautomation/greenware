@@ -1,16 +1,19 @@
 /** Everything a client's audience map says at a gate is on the gate block, at the gate it belongs to and where it belongs (ORCHID-746). */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gateLines, problemRows } from "../src/cli/gate-view.ts";
 import { cutKeys } from "../src/core/audience-roles.ts";
+import { advance } from "../src/core/engine.ts";
 import type { Factory } from "../src/core/factory.ts";
 import { gateBlock, gateWarnings, type SectionId, type Severity } from "../src/core/gate-block.ts";
-import { decideGate, reviewGate } from "../src/core/gates.ts";
+import { approvalPath, decideGate, reviewGate } from "../src/core/gates.ts";
+import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { audienceMapAtGate } from "../src/core/review.ts";
 import type { AudienceMap } from "../src/core/schemas.ts";
 import { changedParts, MAP_SAYS, shownAtGate } from "../src/core/shown.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { and, company, person } from "./fake-workspace.ts";
 import { decideConfirmed, factoryAt, factoryAtGateA, tempFactory } from "./helpers.ts";
 
@@ -120,7 +123,7 @@ const SAID: Array<{ what: string; make: (f: Factory) => PlayRef; says: string[];
   },
   { what: "a group that needs a look", make: (f) => (setMap(f, map([never()])), planned(f, "p-01", "gate_a")), says: ["Who is already a customer isn't known: the map has no entry for it (gw client audience map acme)"], not: "B" },
   { what: "a note on the map", make: (f) => (setMap(f, map([customers(), never()], { noCompany: { people: 3, lists: ["Not at a VIP"] } })), planned(f, "p-01", "gate_a")), says: ["3 people have no company in Clay"], as: QUIET, not: "B" },
-  { what: "a live client with no map", make: (f) => planned(f, "p-01", "gate_a"), says: ["aren't confirmed: this client has no audience map (gw client audience map acme)"], not: "B", live: true },
+  { what: "a live client with no map", make: (f) => planned(f, "p-01", "gate_a"), says: ["aren't confirmed: this client has no audience map (gw client audience map acme)"], live: true },
   { what: "that nobody said who opted out", make: (f) => (setMap(f, map([customers()])), planned(f, "p-01", "gate_a")), says: ["Opt-outs aren't settled: nobody has confirmed yet who must never be contacted (gw client audience map acme)"], not: "A" },
   { what: "that Clay couldn't be asked about the opt-outs, and that another group changed", make: (f) => (setMap(f, map([customers({ flag: { kind: "count", says: "4 companies now, and 40 when it was agreed", at: AT } }), never()], { optOuts: optOuts({ unchecked: "Clay is away" }) })), planned(f, "p-01", "gate_a")), says: ["Never contact: ", "Customers: 4 companies now, and 40 when it was agreed"], not: "A" },
 ];
@@ -165,6 +168,7 @@ test("beside the prompt each has a row of its own at both gates, which no other 
     const f = factory();
     const ref = planned(f, "p-01", "gate_a");
     expect(at(f, ref, gate).notLeftOut).toBeUndefined();
+    rmSync(join(playDir(f, ref), "plan.md")); // nobody is missed by a plan there isn't yet
     setMap(f, map([customers(), never()]));
     expect(at(f, ref, gate).notLeftOut).toBeUndefined();
     setMap(f, map([LOST, never({ state: "proposed", by: undefined })]));
@@ -175,6 +179,66 @@ test("beside the prompt each has a row of its own at both gates, which no other 
     expect(rows(f, ref, gate)[1]).toStartWith("! something else ");
     expect(gateLines(at(f, ref, gate)).some((l) => l.text.includes("can't be told here"))).toBe(true);
   }
+});
+
+describe("beside the prompt, how many people who opted out this plan reaches", () => {
+  const companies = (count: number) => group("never_contact_companies", "Never contact (companies)", cut("companies", CUST, count, "Do Not Contact"));
+  const of = (count: number, more: Partial<Entry> = {}) => never({ cut: cut("people", NEVER, count, "Do Not Contact"), parts: undefined, ...more });
+  const sub = cut("people", SUB, 9, "Email Status", { today: TODAY });
+  const CASES: Array<[string, Entry[], string[], Parameters<typeof planned>[3]?, unknown[]?]> = [
+    ["some people", [of(14)], ["14 people who opted out aren't left out"]],
+    ["one person", [of(1)], ["1 person who opted out isn't left out"]],
+    ["people and companies", [of(14), companies(3)], ["14 people and 3 companies who opted out aren't left out"]],
+    ["only the companies", [of(14), companies(3)], ["3 companies who opted out aren't left out"], [byPeople(NEVER)]],
+    ["how many isn't known", [never({ cut: { ...cut("people", NEVER, 0, "Do Not Contact"), count: null }, parts: undefined })], ["some people who opted out aren't left out"]],
+    ["nobody has confirmed them", [of(14, { state: "proposed", by: undefined })], ["who opted out isn't settled", "14 people who may have opted out aren't left out"]],
+    ["they are left out", [of(14)], [], [byPeople(NEVER)]],
+    ["nobody is on it", [of(0)], []],
+    ["the plan says why", [of(14)], [], [], [{ entry: "never_contact", why: "It only writes a score back to Clay." }]],
+    ["whoever has one of today's values is left out", [never({ cut: sub, parts: [{ cut: sub, alone: 9 }] })], [], [byPeople(TODAY)]],
+    ["only another group is missed", [customers(), of(14)], [], [byPeople(NEVER)]],
+  ];
+  test.each(CASES)("%s", (_, entries, says, by = [], leftIn = []) => {
+    const f = factory();
+    setMap(f, map(entries));
+    const ref = planned(f, "p-01", "gate_a", by, leftIn);
+    for (const gate of ["A", "B"] as const) {
+      const block = at(f, ref, gate);
+      expect([gate, block.notLeftOut ?? []]).toEqual([gate, says]);
+      expect(problemRows(block, 80).slice(0, says.length)).toEqual(says.map((x) => `! ${x}`));
+    }
+  });
+});
+
+describe("how many records the client has in all is shown and not compared", () => {
+  const people = (count: number, more: Partial<Entry> = {}) => never({ cut: cut("people", NEVER, count, "Do Not Contact"), parts: undefined, ...more });
+  const dnc = (count: number) => field("audf_dnc", "Do Not Contact", "boolean", { count });
+  const status = (count: number, no: number) => field("audf_sub", "Email Status", "text", { count, guess: "check", values: [{ value: "Unsubscribed", count: no }, { value: "Active", count: count - no }] });
+  const open = (count: number, total: number, filled = 60, no = 3) => map([customers(), people(count, { state: "proposed", by: undefined })], { optOuts: optOuts({ items: [dnc(count), status(filled, no)], totals: { people: total, companies: 50 }, settled: undefined }) });
+  const print = (f: Factory, ref: PlayRef, m: AudienceMap, gate: Gate) => {
+    setMap(f, m);
+    const { lines, print } = audienceMapAtGate(f, loadPlay(f, ref), gate);
+    return { text: lines.map((l) => l.text).join("\n"), print };
+  };
+  const same = (what: string, a: AudienceMap, b: AudienceMap, equal: boolean, gates: Gate[], says: [string, string]) => test(what, () => {
+    const f = factory();
+    const ref = planned(f, "p-01", "gate_a");
+    for (const gate of gates) {
+      const [was, now] = [print(f, ref, a, gate), print(f, ref, b, gate)];
+      expect(was.text).toContain(says[0]);
+      expect(now.text).toContain(says[1]);
+      expect(was.print).not.toBeNull();
+      expect([gate, was.print === now.print]).toEqual([gate, equal]);
+    }
+  });
+  same("one record more in Clay", open(14, 200), open(14, 201), true, ["A", "B"], ["14 of 200 people", "14 of 201 people"]);
+  same("a share that rounds to another number", open(14, 200), open(14, 260), true, ["A", "B"], ["(7%)", "(5%)"]);
+  same("one more who opted out", open(14, 200), open(15, 200), false, ["A", "B"], ["14 of 200 people", "15 of 200 people"]);
+  same("a field that is filled in for more people", open(14, 200, 60), open(14, 200, 61), true, ["A"], ["60 of 200 people (30%) it is filled in for", "61 of 200 people (31%) it is filled in for"]);
+  same("one more whose value sounds like it", open(14, 200, 60, 3), open(14, 200, 60, 4), false, ["A"], ['"Unsubscribed" (3)', '"Unsubscribed" (4)']);
+  same("people with no company", map([customers(), people(14)], { noCompany: { people: 3, lists: ["Not at a VIP"] } }), map([customers(), people(14)], { noCompany: { people: 4, lists: ["Not at a VIP"] } }), true, ["A"], ["3 people have no company", "4 people have no company"]);
+  same("another list that never holds them", map([customers(), people(14)], { noCompany: { people: 3, lists: ["Not at a VIP"] } }), map([customers(), people(14)], { noCompany: { people: 3, lists: ["Not a partner"] } }), false, ["A"], ["Not at a VIP", "Not a partner"]);
+  same("one more who opted out and isn't left out", map([customers(), people(14)]), map([customers(), people(15)]), false, ["A", "B"], ["doesn't leave out never contact: 14 people", "doesn't leave out never contact: 15 people"]);
 });
 
 describe("a yes is to what the map said in the review", () => {
@@ -245,5 +309,149 @@ describe("a yes is to what the map said in the review", () => {
     }
     setMap(f, before);
     for (const gate of ["A", "B"] as const) expect(changedParts(was[gate].shown, kept(gate).shown, null)).toContain(MAP_SAYS);
+  });
+
+  describe("Publish looks at it once more before anything goes live", () => {
+    const scripted = new ScriptedRunner("lookalikes");
+    const file = (f: Factory) => join(playDir(f, ref), "published.json");
+    const status = (f: Factory) => loadPlay(f, ref).statusMessage ?? "";
+    const yes = (f: Factory) => decideConfirmed(f, ref, { gate: "B", decision: "approved", ackNoStandards: true, acceptUnverified: "The twin has no holdout data" });
+    async function approvedOn(m: AudienceMap | null) {
+      const { f, cleanup } = await factoryAt("gate_b");
+      undo.push(cleanup);
+      if (m) setMap(f, m);
+      reviewGate(f, ref, "B");
+      yes(f);
+      expect(loadPlay(f, ref).stage).toBe("publish");
+      return f;
+    }
+    const sent = (f: Factory) => readFileSync(join(f.root, "clients/acme/ledger.jsonl"), "utf8").split("\n").filter((l) => l.includes('"workflows","publish"')).length;
+
+    test("one that says something else of this play sends it back to Gate B, and the next yes publishes", async () => {
+      const f = await approvedOn(before);
+      setMap(f, after);
+      const back = await advance(f, ref, { runner: scripted });
+      expect(back).toMatchObject({ stage: "gate_b", status: "gate" });
+      expect(status(f)).toStartWith("Publish came back and published nothing, because your approval doesn't cover this: what the client's audience map says now of whom this play leaves out. Gate B lists it.");
+      // git takes the play's status, and a line of the map can name who opted out.
+      expect(status(f)).not.toContain(CHANGED);
+      expect([existsSync(file(f)), sent(f)]).toEqual([false, 0]);
+      expect(where(f, ref, "B", CHANGED)).toEqual(MARKED);
+      reviewGate(f, ref, "B");
+      yes(f);
+      expect(await advance(f, ref, { runner: scripted })).toMatchObject({ stage: "document", status: "done" });
+      expect(existsSync(file(f))).toBe(true);
+    });
+
+    test("a yes an earlier gw recorded, without what the map said, comes back once", async () => {
+      const f = await approvedOn(before);
+      const path = approvalPath(f, ref, "B");
+      const { mac: _, shown: __, ...old } = JSON.parse(readFileSync(path, "utf8"));
+      writeFileSync(path, JSON.stringify(signRecord(f.root, old)));
+      expect(await advance(f, ref, { runner: scripted })).toMatchObject({ stage: "gate_b", status: "gate" });
+      expect(sent(f)).toBe(0);
+    });
+
+    const GONE = "Publish came back and published nothing, because your approval doesn't cover this: the client's audience map is gone, so nothing shows whom this play fails to leave out.";
+    const NO_MAP = "this client has no audience map (gw client audience map acme)";
+    const short = (f: Factory) => audienceMapAtGate(f, loadPlay(f, ref), "B").short;
+    const compared = (f: Factory) => audienceMapAtGate(f, loadPlay(f, ref), "B").lines.filter((l) => l.own !== null).map((l) => l.text);
+    const drop = (f: Factory) => rmSync(join(f.root, MAP));
+    /** Back at Gate B with nothing sent, and then a yes to what it shows now publishes. */
+    async function backOnce(f: Factory, why: string, atGate: () => void) {
+      expect(await advance(f, ref, { runner: scripted })).toMatchObject({ stage: "gate_b", status: "gate" });
+      expect(status(f)).toStartWith(why);
+      expect([existsSync(file(f)), sent(f)]).toEqual([false, 0]);
+      atGate();
+      reviewGate(f, ref, "B");
+      yes(f);
+      await publishes(f);
+    }
+    async function publishes(f: Factory) {
+      expect(await advance(f, ref, { runner: scripted })).toMatchObject({ stage: "document", status: "done" });
+      expect(existsSync(file(f))).toBe(true);
+    }
+    /** Nobody is in either group, so the gate has nothing to say of this play. */
+    const clean = map([customers({ cut: cut("companies", CUST, 0, "Active Customer"), parts: undefined }), never({ cut: cut("people", NEVER, 0, "Do Not Contact"), parts: undefined })]);
+    const held = (why: string, id: string) => {
+      const c = cut("people", and(person(id, "True")), 3, why);
+      return map([customers(), never({ cut: c, parts: [{ cut: c, alone: 3 }] })]);
+    };
+
+    test("a map with nothing to say that is deleted after the yes sends it back, and Gate B says that there is none", async () => {
+      const f = await approvedOn(clean);
+      expect([compared(f), short(f)]).toEqual([[], []]);
+      drop(f);
+      await backOnce(f, GONE, () => {
+        expect(where(f, ref, "B", NO_MAP)).toEqual(MARKED);
+        expect(short(f)).toEqual(["who opted out can't be told here"]);
+      });
+    });
+
+    test("a map with people this play misses that is deleted after the yes leaves the line and the row that say so", async () => {
+      const f = await approvedOn(before);
+      expect(short(f)).toEqual(["12 people who opted out aren't left out"]);
+      drop(f);
+      await backOnce(f, GONE, () => {
+        expect(where(f, ref, "B", NO_MAP)).toEqual(MARKED);
+        expect(gateLines(at(f, ref, "B")).map((l) => l.text).join("\n")).toContain("this client has no audience map");
+        expect(problemRows(at(f, ref, "B"), 100).join("\n")).toContain("who opted out can't be told here");
+      });
+    });
+
+    test("another list of as many people sends it back, with the same words on screen", async () => {
+      const f = await approvedOn(held("Legal hold", "audf_legal"));
+      const was = compared(f);
+      expect(was.join("\n")).toContain("doesn't leave out never contact: 3 people");
+      setMap(f, held("Court order", "audf_court"));
+      expect(compared(f)).toEqual(was);
+      await backOnce(f, "Publish came back and published nothing, because your approval doesn't cover this: what the client's audience map says now of whom this play leaves out.", () => {});
+    });
+
+    test("no map, one with nothing to say and one gw can't read are three different ones", async () => {
+      const { f, cleanup } = await factoryAt("gate_b");
+      undo.push(cleanup);
+      const print = (m: AudienceMap | string) => (setMap(f, m), audienceMapAtGate(f, loadPlay(f, ref), "B").print);
+      const prints = [audienceMapAtGate(f, loadPlay(f, ref), "B").print, print(clean), print("{"), print(before)];
+      expect(new Set(prints).size).toBe(4);
+      expect(prints).not.toContain(null);
+    });
+
+    for (const [what, m] of [["nothing changed", before], ["nothing changed and the map has nothing to say", clean], ["the client never had a map", null]] as const) {
+      test(`when ${what} it publishes without a stop`, async () => {
+        await publishes(await approvedOn(m));
+      });
+    }
+
+    for (const [what, m] of [["with a map", before], ["whose map has nothing to say", clean], ["that never had one", null]] as const) {
+      test(`a yes an earlier gw recorded without the map, for a client ${what}, comes back once and says why`, async () => {
+        const f = await approvedOn(m);
+        const path = approvalPath(f, ref, "B");
+        const { mac: _, ...old } = JSON.parse(readFileSync(path, "utf8"));
+        delete old.shown[MAP_SAYS];
+        writeFileSync(path, JSON.stringify(signRecord(f.root, old)));
+        await backOnce(f, "Publish came back and published nothing, because your approval doesn't cover this: what the client's audience map says of whom this play leaves out. An earlier Greenware recorded your approval without it", () => {});
+      });
+    }
+
+    test("a later reading that says the same of this play publishes it", async () => {
+      const f = await approvedOn(before);
+      setMap(f, { ...before, collectedAt: "2026-12-21T09:30:00.000Z" });
+      published(f, "p-live");
+      expect(await advance(f, ref, { runner: scripted })).toMatchObject({ stage: "document", status: "done" });
+    });
+
+    test("a version that is live already is recorded, whatever the map says since", async () => {
+      const f = await approvedOn(before);
+      await advance(f, ref, { runner: scripted });
+      const once = sent(f);
+      expect(once).toBeGreaterThan(0);
+      // As a gw killed after Clay's answer leaves it.
+      rmSync(file(f));
+      savePlay(f, { ...loadPlay(f, ref), stage: "publish", status: "ready" });
+      setMap(f, after);
+      expect(await advance(f, ref, { runner: scripted })).toMatchObject({ stage: "document", status: "done" });
+      expect([existsSync(file(f)), sent(f)]).toEqual([true, once]);
+    });
   });
 });

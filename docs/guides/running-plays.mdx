@@ -224,9 +224,22 @@ Beside the prompt that takes your yes, in the popup and on the board, each of th
 ! people you agreed to leave out no longer are
 ! who opted out can't be told here
 ! who opted out isn't settled
+! 14 people who opted out aren't left out
 ```
 
-Your yes is to what the map said in the review you read. When one of its lines about this play changes before you approve, Greenware approves nothing and shows the new line with the command that approves that. A later date for when Clay was read, and what the map says of your other plays, ask for no new yes.
+`who opted out can't be told here` also stands at Gate B when a client in a real workspace has no audience map, beside the line that says so:
+
+```txt
+Audience map: Who is already a customer and who must never be contacted aren't confirmed: this client has no audience map (gw client audience map acme)
+```
+
+The last row counts the people and companies this plan reaches although they opted out, when the plan gives no reason. It says `may have opted out` until somebody has confirmed the list.
+
+Your yes is to what the map said in the review you read. When one of its lines about this play changes before you approve, Greenware approves nothing and shows the new line with the command that approves that. The same goes for a map that changes after your yes to Gate B: Publish compares it once more before it sends anything, and [brings the play back to Gate B](/reference/troubleshooting#publish-came-back-and-published-nothing) when it says something else of whom this play leaves out. Another list or field that holds as many people is something else too, although the line reads the same, and so is a map that was deleted. A client that never had a map isn't sent back for that.
+
+A later date for when Clay was read, what the map says of your other plays, and how many records the client has in all ask for no new yes: `14 of 200 people` may become `14 of 201 people`. One more person who opted out does, whether this play leaves them out or not.
+
+Publish compares the map as Greenware last read it, and doesn't read all of Clay again. Somebody who gets on a list or field you agreed to is left out by the workflow's own filter. A new list or field that says who opted out is noticed at the next reading, before the next play's Research or with `gw client audience map <client> --refresh`.
 
 They don't block approval.
 
@@ -500,6 +513,7 @@ Read each line before you run it. A decision takes the plan's recommendation (`-
 | a table the workflow reads, or one you import into | `--allow-table <use>` |
 | a new field that duplicates one of the client's | `--waive-field-map <token>` |
 | a saved audience the approval would change | `--update-audience <id>` |
+| a [saved opt-out list](#when-a-saved-list-doesnt-apply-to-a-play) the plan has no step for: people on it can be contacted | `--without-list <list>` |
 
 Your approval also accepts three things without a flag, once the list has shown them: missing gold data, more new fields than the factory's limit, and an audience cut with no records when the plan expected exactly `0`. The signed decision records them as accepted by your approval, not as something you said. Gate B still asks why there is no gold data, and its command has the place for the reason.
 
@@ -2197,12 +2211,12 @@ the draft>"
 Build records every opt-out list the draft's steps hold, also one you asked for at Gate B that the plan doesn't name. For a function or routine, both gates print one line about it. For a workflow, Gate B prints it when the draft holds a list:
 
 ```text
-Opt-out lists this function applies: none (saved: customers)
+Opt-out lists this function applies: none (saved, and not applied here: customers)
 ```
 
 At Gate A that is what `spec.md` promises in a line `Opt-out list: suppression/<name>`, and at Gate B what the built steps hold. If it says `none` and people must be left out, reject with the list to apply.
 
-The step that holds a list looks up one email or domain and answers `clear`: yes only when it could read the value and didn't find it on the list. A rule step after it lets only those people go on. Everyone else stops: people on the list, and people it couldn't check because the email is blank, missing, or not one readable address.
+The step that holds a list of emails looks up one email. A list of companies looks up the company's own domain, the domain of a work email, or both. The step answers `clear`: yes only when it could read what it was given and found none of it on the list. A rule step after it lets only those people go on. Everyone else stops: people on the list, and people it couldn't check because the email is blank, missing, or not one readable address. For a list of companies, a personal address (`gmail.com` and the like) without a company domain can't be checked either.
 
 Gate B says "applies" only when that holds on every path a run can take, from every trigger, with the changes in `golive.md` applied:
 
@@ -2231,7 +2245,7 @@ The first line names the address that was checked. A person can have two: a form
 Opt-out lists this workflow checks: customers, by $.email of the trigger. Greenware can't see that the list looked up everyone it contacts: "Send the email" goes to $.email of "Find the work email", and the list checked $.email of the trigger. Look at it: gw clay --client acme workflows nodes get wf_7f2 nd_41
 ```
 
-You also get that line when Greenware can't follow the address: code or an agent makes it, the step takes a CRM record or a contact ID, somebody is in cc, or an agent or a function after the check could contact anyone. A list of domains with a step that sends to an email gives it too, since nobody looked up that email. To get "applies", reject with "check the address that is sent to, after the last step that finds it".
+You also get that line when Greenware can't follow the address: code or an agent makes it, the step takes a CRM record or a contact ID, somebody is in cc, or an agent or a function after the check could contact anyone. A list of companies with a step that sends to an email gives it too, unless the list step was given that same email: a company's domain alone doesn't say who the email goes to. To get "applies", reject with "check the address that is sent to, after the last step that finds it".
 
 When the list cleared nobody, Gate B warns you, because the play as it is built may do nothing for anybody:
 
@@ -2280,6 +2294,70 @@ Gate B says that the caller must stop them only when the built function gives th
 Build refuses a list step that would do nothing: one with no email or domain pinned to it, one pinned to a field its source doesn't give, and one whose answer no later step reads. Plan refuses the second kind already when the plan names the fields.
 
 A list has to be saved before Build can put it in: `gw client suppression <client> <name> --csv <file>`.
+
+#### Saved lists a workflow has to apply
+
+A workflow with a step that contacts somebody, hands a record over or writes outside Clay needs a step for each list you saved with `gw client suppression`, with or without Audiences. Plan is refused without it, or when one of those steps can run without the list step before it. Gate A says which lists the plan checks:
+
+```text
+Opt-out lists this plan checks before every step that contacts somebody, hands a record over or writes outside Clay: customers. Gate B says what the built steps do
+```
+
+That is what the plan says. Gate B reads the built steps ("applies" or "checks", above).
+
+Greenware takes what a step does from the plan's "Who gets it" column. A step that the plan says nobody gets anything from, and whose name says that it may send, needs the lists too. A plan that says it sends nothing outside Clay needs no list step, and Gate A then says so under `READ THIS FIRST`:
+
+```text
+! Saved opt-out lists not applied: customers. The plan says nothing leaves Clay
+```
+
+Build holds every plan to that. A step that the plan says nobody gets anything from can only hold what reads: Clay's own web research, enrichment, lookups and an HTTP call fixed at GET. Build is refused when such a step holds an MCP server, a tool or an action Greenware hasn't reviewed, an HTTP call with any other method, or a function or subworkflow Greenware can't read. Build first tries to take it out. If it can't, the play goes back to Plan by itself, and the new plan comes to you at Gate A. A function or agent that you said only reads, with [`gw client read-only`](/reference/cli#gw-client-read-only), is fine as it is. Greenware can't see the tools of an agent with account context, so it lets that one through, and Gate B lists it as not checked.
+
+Publish reads your saved lists again right before it publishes. When you save a list after you approved Gate B, nothing is published, and the play goes back to Gate B, which says what changed.
+
+The rule after a list step has to read its `clear` and have a route of its own for everybody the list didn't clear. A rule that sends everyone to the same step is refused at Plan and at Build.
+
+A segment or a search can't hold the step, so Gate A says it in one line:
+
+```text
+Saved opt-out lists aren't applied to a segment: whoever is on customers can be in it
+```
+
+##### When a saved list doesn't apply to a play
+
+Only a person decides that, at Gate A, for one play and one named list. Plan always plans the step, so you send the plan back with the list to leave out:
+
+```bash
+gw reject acme/renewals-01 --gate A --without-list customers --comment 'This play is for customers, so leave the customers list out'
+```
+
+When the plan has no step for the list, because you saved the list after Plan ran, Gate A asks about it with the rest of its list, and approving names it:
+
+```bash
+gw approve acme/renewals-01 --gate A --without-list customers
+```
+
+Without that, the approval is refused. The decision is signed into the play with who made it and when, and both gates show it:
+
+```text
+Opt-out list customers: not applied, as pat decided on 2026-12-20. People on it can be contacted
+```
+
+The decision is about the list as it was then. Save the list again with other entries and Gate A asks again for a play that waits there or is planned again, Gate B says that the decision doesn't cover the list, and `gw client suppression` names the play.
+
+When no row of a play can carry what a list holds, such as a list of emails and rows that are companies, the plan says so instead of having a step for it, and Gate A asks you with the plan's reason:
+
+```text
+this plan checks nobody against the saved opt-out list dnc (emails), because the planner says that no row can be looked up in it: "every row is a company". A yes says that dnc doesn't apply to this play, and people on it can be contacted
+```
+
+To take it back, reject with a comment that asks for the list again. Approving a plan that has the step ends the decision too.
+
+At Gate B, a list you saved after Build is named with the command that has it applied. You can approve without it, and your approval covers the saved lists you were shown. If one is saved or changed after you read Gate B, the approval is refused and shows what changed. If that happens between your approval and Publish, nothing is published and the play comes back to Gate B:
+
+```text
+This workflow doesn't apply the saved opt-out list partners: people on it can be contacted. To have it applied: gw reject acme/renewals-01 --gate B --to plan --comment "apply the saved opt-out list partners"
+```
 
 #### Workflows the draft calls
 

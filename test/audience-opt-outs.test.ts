@@ -101,7 +101,7 @@ describe("what a person is shown", () => {
     expect(conditions(PEOPLE(), "dnc")).toEqual([["NotEmpty"], ["NotEqual", "No"]]);
     expect(conditions(PEOPLE(), "lead")).toEqual([["NotEmpty"], ["NotEqual", "New"], ["NotEqual", "Open"]]);
     // It never says that nothing says it.
-    expect(page(of(field("vip", "boolean", 2)))).toEqual(['Never contact: not settled, and nobody is left out. Nothing below looks like it to Greenware, which goes by names and values alone: say "also <name>" for each one that means it. Only Clay Audiences was read: Clay tables, deal fields and the unsubscribe list of the tool that sends weren\'t checked. A number in brackets is how many people or companies that is.', 'People, not left out unless you say so.\nFields, with every value:\n  "Speaker": yes (2).', "Your answer also says that the one list or field here isn't an opt-out, unless you name it."]);
+    expect(page(of(field("vip", "boolean", 2)))).toEqual(['Never contact: not settled, and nobody is left out. Nothing on this list looks like it to Greenware, which goes by names and values alone: say "also <name>" for each one that means it. Only Clay Audiences was read: Clay tables, deal fields and the unsubscribe list of the tool that sends weren\'t checked. A number in brackets is how many people or companies that is.', 'People, not left out unless you say so.\nFields, with every value:\n  "Speaker": yes (2).', "Your answer also says that the one list or field here isn't an opt-out, unless you name it."]);
   });
 
   test("until somebody answers, the gate of a play says that opt-outs aren't settled", () => {

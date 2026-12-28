@@ -581,7 +581,7 @@ test("what isn't known ends in a command with the real ids to choose from, and a
   expect(() => parseCommand("client", ["audience", "map", "acme", "--accept", "--set", "never_contact=<your answer>"], () => new UsageError("no")).refuseBlanks()).toThrow("must be real text");
 });
 
-test("gw client audience map: short, the questions first, and the plays that need planning again", async () => {
+test("gw client audience map: short, the questions last while every list is named, and the plays that need planning again", async () => {
   const { f } = messy();
   const width = process.env.COLUMNS;
   process.env.COLUMNS = "80";
@@ -594,7 +594,19 @@ test("gw client audience map: short, the questions first, and the plays that nee
     expect(out[0]).toBe("acme's audience map: 3 questions");
     expect(out.at(-1)).toBe(`next: gw client audience map acme --accept --expect ${hash(f)}`);
     expect(out.filter((l) => l.length > 80 && !l.includes("--expect"))).toEqual([]); // a wrapped command doesn't paste
-    expect(out[2]).toStartWith("? Never contact: ");
+    // The long lists of names come first, then what is settled, then every question, right above the command that answers them.
+    const starts = out.filter((l) => /^[?!•✓] /.test(l));
+    const names = starts.filter((l) => l.includes("not left out unless you say so"));
+    const asks = starts.filter((l) => l.startsWith("? "));
+    expect(names).toEqual(["• People, not left out unless you say so.", "• Companies, not left out unless you say so."]);
+    expect(starts.slice(0, 2)).toEqual(names);
+    expect(asks.map((l) => l.split(":")[0])).toEqual(["? Never contact", "? Customers", "? Recent wins"]);
+    expect(starts.slice(-3)).toEqual(asks);
+    // Each line is there once, whichever order it stands in, and the code is of all of them.
+    for (const x of part.section(f, "acme")!.facts.filter((x) => !x.key.startsWith("example."))) {
+      const said = x.says.split("\n")[0]!.slice(0, 40);
+      expect([said, out.join(" ").replace(/\s+/g, " ").split(said).length - 1]).toEqual([said, 1]);
+    }
     const text = out.join(" ").replace(/\s+/g, " ");
     expect(text).toContain("customers: everyone on any of these (recommended) · without All customers (lets 2 back in) · none of these");
     expect(out).toContain(`  gw client audience map acme --accept --expect ${hash(f)} --set "customers=without All customers"`);

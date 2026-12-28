@@ -8,9 +8,10 @@ import { ClayTwin } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
-import { gateHash } from "../src/core/gates.ts";
+import { openReview } from "../src/core/gates.ts";
 import { acceptAllDefaults, loadQuestions, questionsPrint } from "../src/core/questions.ts";
 import { loadSetup } from "../src/core/setup.ts";
+import { saveSuppressionList } from "../src/core/suppression.ts";
 import { canVouch, type TypedFlag } from "../src/core/typed-flags.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -53,8 +54,8 @@ function flagsOf(line: string): TypedFlag[] {
   const [command, , ...argv] = paste(line, "printf '%s\\n'").out.trimEnd().split("\n");
   return sorted(parseArgs(command!, SPECS[command!]!, argv).typed);
 }
-/** The hash of the plan as it is, which a printed Gate A approval is bound to: a plan that changes before it is pasted is refused. */
-const asItIs = (ref: PlayRef): TypedFlag => ["expect", gateHash(t.f, ref, "A")];
+/** The hash of the plan and the saved opt-out lists as they are, which a printed Gate A approval is bound to: a plan that changes before it is pasted is refused. */
+const asItIs = (ref: PlayRef): TypedFlag => ["expect", openReview(t.f, ref, "A").hash];
 const sorted = (flags: readonly TypedFlag[]) => [...flags].sort((a, b) => a.join(" ").localeCompare(b.join(" ")));
 const flagNames = (spec: CommandSpec) => [...(spec.boolean ?? []), ...(spec.value ?? []), ...(spec.int ?? []), ...(spec.repeatable ?? [])];
 /** The message of a refusal, on stderr or in its JSON. */
@@ -110,7 +111,8 @@ test("the approval a refusal prints keeps every flag gw approve takes, one added
   expect(paste(`gw reopen ${REF} --gate A --comment "Cap the list at 10 companies" --no-run`).code).toBe(0);
   await advance(t.f, ref, { runner });
   expect(where(ref)).toBe("gate_a gate");
-  check("A", "--reuse-waive-gold --no-run", (typed) => typed.map((x): TypedFlag => (x[0] === "reuse-waive-gold" ? ["waive-gold", "Going ahead without past results"] : x)));
+  saveSuppressionList(t.f, "acme", { name: "dnc", kind: "domain", values: ["listed.example"], skipped: 0, source: "dnc.csv" });
+  check("A", "--reuse-waive-gold --no-run --without-list dnc", (typed) => typed.map((x): TypedFlag => (x[0] === "reuse-waive-gold" ? ["waive-gold", "Going ahead without past results"] : x)));
   expect([...seen].sort()).toEqual(flagNames(SPECS.approve!).sort());
 });
 
@@ -200,7 +202,9 @@ test("a rejection or reopening gw prints in place of the refused one keeps its f
   const same: TypedFlag[] = [["gate", "A"], ["no-run"], ["not-a-secret"]];
   expect(flagsOf(between(beside, /To pre-approve the limit alone: /, ". To send"))).toEqual(sorted([...same, ["approve"], ["comment", limit]]));
   expect(flagsOf(between(beside, /To send everything back and review the replan yourself: /, ". To keep"))).toEqual(sorted([...same, ["comment", `${limit}; only US`]]));
-  expect(paste(`gw approve ${REF} --gate A --no-run`).code).toBe(0);
+  saveSuppressionList(t.f, "acme", { name: "dnc", kind: "domain", values: ["listed.example"], skipped: 0, source: "dnc.csv" });
+  vague("reject", "A", "--no-run --without-list dnc");
+  expect(paste(`gw approve ${REF} --gate A --no-run --without-list dnc`).code).toBe(0);
   await advance(t.f, ref, { runner });
   // A draft that no longer matches is named by a deeper check, and its command holds back too.
   const [cut] = Object.values(loadSetup(t.f, ref)!.audiences);

@@ -35,7 +35,7 @@ import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
 import { handoffPlay } from "./handoff-play.ts";
-import { approveShown, cutShort, readBy, tempFactory, type TempFactory } from "./helpers.ts";
+import { approveShown, auditedPlay, builtPlay, cutShort, readBy, tempFactory, type TempFactory } from "./helpers.ts";
 
 /** Gate A's question about a client's reps follows their list while the play waits, and never quietly holds everyone (ORCHID-793). */
 setDefaultTimeout(110_000);
@@ -462,7 +462,7 @@ test("the yes to an address says nothing of the gate: a wait, a stop or a no bes
   confirm([0, "Riley Novak, riley@acme.example, active"]);
   for (const x of GATE_ARTIFACTS.B) writeFileSync(join(dir(), x), x.endsWith(".json") ? "{}\n" : "# Checked\n");
   writeFileSync(join(dir(), "verification.json"), JSON.stringify({ snapshotId: "snap-1", verdicts: [{ id: "A1", status: "passed", evidence: "40 of 40 rows matched" }] }));
-  savePlay(t.f, { ...play(), stage: "gate_b", status: "gate" });
+  savePlay(t.f, auditedPlay(t.f, { ...play(), stage: "gate_b", status: "gate" }));
   expect(saysOf(() => decideGate(t.f, REF, { gate: "B", decision: "approved", by: "dana", comment: words, vouched: { address: [words] } }))).toContain("isn't a plain yes");
   expect(loadApproval(t.f, REF, "B")).toBeNull();
 });
@@ -672,6 +672,7 @@ test("the same rule for a stop, a reopening, an answer and a correction, and for
 
 /** The play where Audit stopped on two findings for a person. */
 function atAudit(): void {
+  builtPlay(t.f, play());
   savePlay(t.f, { ...play(), stage: "audit", status: "manual", statusMessage: "Needs a human", attempts: [{ stage: "audit", attempt: 1, startedAt: "2026-12-25T00:00:00Z", endedAt: "2026-12-25T00:01:00Z", runner: "scripted", errors: [], outcome: "success" }] });
   writeFileSync(join(dir(), "verification.json"), JSON.stringify({ snapshotId: "snap_1", verdicts: [{ id: "A1", status: "passed", evidence: "run 1" }] }));
   writeFileSync(join(dir(), "audit.json"), JSON.stringify({ verdict: "changes_requested", findings: [{ area: "safety", severity: "needs_human", finding: "who gets the alerts" }, { area: "style", severity: "needs_human", finding: "pick the sender" }] }));
@@ -803,7 +804,7 @@ const FLAGS: Record<string, { there?: () => void; line: (flags: string) => strin
     flags: {
       gate: { value: RILEY_AT }, comment: { value: `Build it, and tell ${RILEY_AT}` }, "waive-field-budget": { value: `${RILEY_AT} said so` }, "waive-field-map": { value: `${RILEY_AT} said so` }, "waive-gold": { value: `${RILEY_AT} said so` },
       "accept-unverified": { value: `${RILEY_AT} said so`, says: AT_B }, "accept-failed": { value: `${RILEY_AT} said so`, says: AT_B }, confirm: { value: RILEY_AT }, expect: { value: RILEY_AT }, "max-fanout": { value: RILEY_AT },
-      "allow-table": { value: RILEY_AT }, "ack-live": { value: RILEY_AT, says: AT_B }, "ack-todo": { value: RILEY_AT }, "update-audience": { value: RILEY_AT },
+      "allow-table": { value: RILEY_AT }, "ack-live": { value: RILEY_AT, says: AT_B }, "ack-todo": { value: RILEY_AT }, "update-audience": { value: RILEY_AT }, "without-list": { value: RILEY_AT, says: "no saved opt-out list by that name" },
     },
   },
 };

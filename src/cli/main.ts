@@ -204,7 +204,7 @@ Decide
       Read the questions again before you answer any: they may have changed
   gw approve <client>/<play> --gate A|B [--comment '...'] [--as-is]
         [--allow-table source:t_ID | destination:t_ID]
-        [--update-audience <audseg_ID>]...
+        [--update-audience <audseg_ID>]... [--without-list <list>]...
         [--waive-field-budget <token>] [--waive-field-map <token>]
         [--waive-gold '<reason>' | --reuse-waive-gold |
         --accept-unverified '<reason>' | --accept-failed '<reason>']
@@ -227,6 +227,9 @@ Decide
       --update-audience <id> (workflow A): change that saved audience, named by
       the plan, to the reviewed filter as you approve; prints the diff and both
       counts. Without it, a differing saved filter is shown and refused
+      --without-list <list> (workflow A): a saved opt-out list the plan has no
+      step for doesn't apply to this play. Both gates show it. When the plan has
+      the step, gw reject takes the flag, and Plan leaves the step out
       --ack-todo <key> (workflow A): you've seen a to-do of yours Build needs
       (an app Clay has no connection for, or a Clay login); Gate A refuses until
       each is named
@@ -238,8 +241,9 @@ Decide
       Without it, B counts the last review somebody opened, and refuses once,
       showing it, if nobody did
   gw reject <client>/<play> --gate A|B --comment 'what to change'
-        [--approve | --to <stage>] [--as-is] [--rows <ids>] [--expect <print>]
-        [--not-a-secret] [--no-run | --detach] [--json]
+        [--approve [--as-is] | --to <stage>] [--rows <ids>] [--expect <print>]
+        [--without-list <list>]... [--not-a-secret] [--no-run | --detach]
+        [--json]
       send a gate back with what to change
       To Plan (workflow A), Spec (segment/function A) or Build (B). --to picks
       the stage: A decompose|research|spec|plan (native routes: decompose|spec),
@@ -1986,6 +1990,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           allowTables: cmd === "approve" ? p.list("allow-table") : [],
           ackTodos: cmd === "approve" ? p.list("ack-todo") : undefined,
           updateAudiences: cmd === "approve" ? p.list("update-audience") : undefined,
+          withoutLists: p.list("without-list"),
           // With --json, console.log is stderr, so stdout stays one JSON object.
           report: (line) => console.log(line),
           // Said after what was recorded, which comes first (OUTPUT-STYLE.md). With --json nothing is printed there.
@@ -3051,22 +3056,25 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "suppression") {
-    const { readSuppressionCsv, saveSuppressionList, suppressionLists } = await import("../core/suppression.ts");
+    const { listProblems, readSuppressionCsv, SAVED_LIST_DOES, saveSuppressionList, suppressionLists } = await import("../core/suppression.ts");
     if (!p.positional[1]) {
       const lists = suppressionLists(f, cid);
       console.log(lists.length ? lists.join("\n") : `No suppression lists. Add one: gw client suppression ${cid} <name> --csv <file>`);
-      return 0;
+      const broken = listProblems(f, cid);
+      for (const x of broken) console.error(`gw: ${x.text}`);
+      return broken.length ? 1 : 0;
     }
     if (p.bool("yes") && !process.stdin.isTTY) throw new UsageError(yesNeedsTerminal(`gw client suppression ${cid} ${p.positional[1]} --csv <file>`));
     const list = readSuppressionCsv(p.positional[1], need(p.str("csv"), "--csv <file>"), { column: p.str("column") });
     console.log(`${list.values.length} ${list.kind}s from ${list.source}${list.skipped ? ` (${list.skipped} ${list.skipped === 1 ? "row has" : "rows have"} no usable ${list.kind}, skipped: ${(list.skippedExamples ?? []).map((x) => JSON.stringify(x)).join(", ")}${list.skipped > (list.skippedExamples?.length ?? 0) ? ", …" : ""})` : ""}, e.g. ${list.values.slice(0, 3).join(", ")}`);
-    // A person confirms what every play will exclude, at the terminal.
+    // A person confirms it at the terminal, knowing what gw does with it.
+    if (process.stdin.isTTY) for (const l of wrap(SAVED_LIST_DOES)) console.log(l);
     let ok = p.bool("yes");
     if (!ok && process.stdin.isTTY) {
       const { ttyAsker } = await import("./tty.ts");
       const r = ttyAsker();
       try {
-        ok = saidYes(((await r.question(`Save it as ${cid}'s "${list.name}" suppression list? Plays will never reach these ${list.kind}s. [y/N] › `)) ?? "").trim());
+        ok = saidYes(((await r.question(`Save it as ${cid}'s "${list.name}" suppression list? [y/N] › `)) ?? "").trim());
       } finally {
         r.close();
       }
@@ -3083,6 +3091,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const { playSnapshot } = await import("../core/snapshot.ts");
     const { suppressionListDrift } = await import("../core/suppression.ts");
     const { liveListLines, lostListLines, renderListSaved, sendingNow } = await import("./suppression-save.ts");
+    const { playsWithoutLists, withoutListLines } = await import("../core/saved-lists.ts");
     const { listsNow, oldLists } = await import("../core/opt-outs.ts");
     const { lostPlays } = await import("../core/live-lists.ts");
     const live = new Set(oldLists(f, cid).map((x) => x.ref));
@@ -3092,6 +3101,8 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     // Only what Clay shows now says whether one of them is stopped, never an earlier pause or check.
     const old = listsNow(f, cid);
     const sending = sendingNow(list.name, old);
+    // One whose live steps were just read is told of below, with what they hold.
+    for (const l of withoutListLines(list.name, playsWithoutLists(f, cid, list.name).filter((x) => !old.some((y) => y.ref === x.ref)))) console.log(l);
     const ask = sending.length > 0 && process.stdin.isTTY === true;
     for (const l of [...lostListLines(cid, list.name, lostPlays(f, cid), termWidth()), ...liveListLines(list.name, old, termWidth(), ask)]) console.log(l);
     if (ask) {
