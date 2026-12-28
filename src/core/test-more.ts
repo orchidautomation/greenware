@@ -1,6 +1,8 @@
 import { resetHeld } from "./engine.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
+import { failedOnDisk } from "./failed-checks.ts";
 import { nowIso } from "./fsutil.ts";
+import { loadApproval } from "./gates.ts";
 import { withPlayLease } from "./lease.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, refString, setStatus } from "./play.ts";
 import { refuseInStage } from "./questions.ts";
@@ -33,7 +35,8 @@ export function testMore(f: Factory, ref: PlayRef, d: { credits?: number; by?: s
     const last = found.gateFeedback?.goesOn;
     // A report Verify was refused proves nothing, so what an earlier one proved is what stands.
     const accepted = !!found.verifiedReportHash && found.verifiedReportHash === reportHash(f, found);
-    const kept = accepted ? provenSoFar(f, found) : { runs: last?.runs ?? [], proven: last?.proven ?? [] };
+    const failedChecks = failedOnDisk(f, found, loadApproval(f, ref, "A")?.at);
+    const kept = accepted ? provenSoFar(f, { ...found, failedChecks }) : { runs: last?.runs ?? [], proven: last?.proven ?? [] };
     // Rows a person required count until a report with them was accepted, as after any other ruling.
     const rowIds = found.verifiedReportHash ? [] : found.gateFeedback?.rowIds ?? [];
     const since = last ? last.since : found.gateFeedback?.at;
@@ -43,6 +46,7 @@ export function testMore(f: Factory, ref: PlayRef, d: { credits?: number; by?: s
     // Saved once, with its message: a play cut off between two saves would say it is at a gate it has left, or have no credits.
     const save = (play: PlayState): PlayState => setStatus(f, {
       ...play,
+      failedChecks,
       stage: "verify",
       ...(d.credits ? { testCredits: [...(play.testCredits ?? []), { credits: d.credits, by, at }] } : {}),
       gateFeedback: { at, rowIds, buildPending: false, gate: "B", goesOn: { ...(since ? { since } : {}), ...kept } },

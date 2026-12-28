@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { z } from "zod";
 import { type Factory, FactoryError } from "./factory.ts";
 import { signRecord } from "./integrity.ts";
+import { ApprovedCopy } from "./approved-files.ts";
 import { writeJson } from "./fsutil.ts";
 import { DraftValues } from "./draft-values.ts";
 import { GateReview } from "./gate-steps.ts";
@@ -15,7 +16,7 @@ import { ReadOnlyFunctions } from "./read-only-functions.ts";
 import { RepsRecord } from "./reps.ts";
 import { RequirementsFile } from "./requirements.ts";
 import { CachedVersion } from "./test-guard.ts";
-import { Approval, ApprovedCopy, AudienceRecipesFile, AuditRecord, Breakdown, BuildRecord, Contract, KeptAgreed, ListCheck, PlayState, Prereqs, QuestionsFile, SearchSize, SegmentCount, SetupRecord, SnapshotRecord, SpentRecord, Verification } from "./schemas.ts";
+import { Approval, AudienceRecipesFile, AuditRecord, Breakdown, BuildRecord, Contract, KeptAgreed, ListCheck, PlayState, Prereqs, QuestionsFile, SearchSize, SegmentCount, SetupRecord, SnapshotRecord, SpentRecord, Verification } from "./schemas.ts";
 
 /**
  * The one writer for the play artifacts stage agents and the engine share (ORCHID-568). Every file named here is

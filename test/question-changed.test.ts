@@ -341,7 +341,11 @@ test("an assumed answer that changes while its review is read in the popup is sh
     await gatesPopup(t.f, { asker: { question: async (prompt: string) => {
       // Somebody else changes what Q1 is taken as while the first pages are read.
       if (prompt.includes("enter for more")) {
-        if (!asks++) writeFileSync(path, JSON.stringify({ ...loadQuestions(t.f, ref)!, questions: all(ref).map((x) => (x.id === "Q1" ? { ...x, answer: "nobody at Initech" } : x)) }));
+        if (!asks++) {
+          const file = JSON.stringify({ ...loadQuestions(t.f, ref)!, questions: all(ref).map((x) => (x.id === "Q1" ? { ...x, answer: "nobody at Initech" } : x)) });
+          rmSync(join(playDir(t.f, ref), KEPT_FILE)); // gw did it, so its copy isn't the old answer
+          writeFileSync(path, file);
+        }
         return "";
       }
       reviews++;

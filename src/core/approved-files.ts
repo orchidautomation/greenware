@@ -5,6 +5,7 @@
  */
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import { writeSignedRecord } from "./artifacts.ts";
 import { withVerdicts } from "./checks.ts";
 import type { Factory } from "./factory.ts";
@@ -12,9 +13,10 @@ import { moveAsIs, nowIso, readJson, writeAtomic } from "./fsutil.ts";
 import { contractDefinitions, gateArtifacts, gateHash, isGateApproved, loadApproval } from "./gates.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { appendEvent, playDir, readEvents, refString } from "./play.ts";
-import { ApprovedCopy, Contract, type PlayState, Verification } from "./schemas.ts";
+import { Contract, type PlayState, Verification } from "./schemas.ts";
 import { reportHash } from "./verify-evidence.ts";
 
+export const ApprovedCopy = z.object({ hash: z.string(), files: z.record(z.string(), z.string()) });
 const KEPT = ".greenware/approved";
 const copyPath = (dir: string) => join(dir, KEPT, "A.json");
 const text = (path: string): string | null => {
@@ -38,7 +40,7 @@ export function keepApproved(f: Factory, play: PlayState, hash: string): void {
 }
 
 /** The copy of what this play's Gate A approval signed. Null when there is none, as for a play an older gw approved. */
-function copyOf(dir: string, approved: string | undefined, root?: string): ApprovedCopy | null {
+function copyOf(dir: string, approved: string | undefined, root?: string): z.infer<typeof ApprovedCopy> | null {
   const raw = text(copyPath(dir));
   if (!raw || !approved) return null;
   try {

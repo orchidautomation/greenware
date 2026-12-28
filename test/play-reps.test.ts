@@ -1174,6 +1174,54 @@ test("when nobody gets anything, Gate B leads with it; and it never claims what 
   expect(whoGotRows(t.f, REF)).toMatchObject({ tone: "bad", short: "not known who gets the tested rows", text: expect.stringContaining("Greenware can't tell who gets the 2 real rows tested (1: it stopped before that was decided; 1: Clay didn't show what the step decided)") });
 });
 
+test("a record an older gw wrote, a damaged one or none: Gate B says it can't tell who gets the rows, and testing again settles it", async () => {
+  process.env.TEST_OWNERS = JSON.stringify({ "northwind.example": PAT, "globex.example": SAM });
+  confirm([RILEY, `Riley Novak, ${EMAIL}`], [SAM, "Sam Idris, sam@acme.example"]);
+  confirm([PAT, "left, Riley Novak takes over"]);
+  approve("1: as recommended");
+  const built = await toGateB();
+  const { snapshotId } = snapshotOf(t.f, REF)!;
+  const events = join(dir(), "events.jsonl");
+  const right = readFileSync(events, "utf8");
+  const AGAIN = 'gw reject acme/p-01 --gate B --to verify --comment "test again: the record of who gets the rows can\'t be read"';
+  const verdict = () => gateBlock(t.f, loadPlay(t.f, REF), "B").sections.find((s) => s.id === "verdict")!.lines.filter((l) => /real rows?\b.* tested/.test(l.text) && /[Gg]ets/.test(l.text));
+  const whole = { snapshotId, tested: 3, to: { [RILEY]: 1 }, held: { no_owner: 2 }, stopped: {}, unsure: {} };
+  const older = "its record of that is damaged, or an older gw wrote it";
+  const cases: [unknown, string, string][] = [
+    [{ snapshotId, tested: 3, reached: 0 }, "the 3 real rows", older],
+    [{ snapshotId, tested: 3, reached: 1, held: { no_owner: 2 } }, "the 3 real rows", older],
+    [{ ...whole, tested: "3" }, "the real rows", older],
+    [{ ...whole, to: null }, "the 3 real rows", older],
+    [{ ...whole, to: { [RILEY]: "one" } }, "the 3 real rows", older],
+    [{ ...whole, unsure: ["x"] }, "the 3 real rows", older],
+    // A reason this gw has no words for would be left out of the count.
+    [{ ...whole, held: { moved: 2 } }, "the 3 real rows", older],
+    [{ ...whole, snapshotId: undefined }, "the 3 real rows", ""],
+    [{ ...whole, to: undefined, snapshotId: undefined }, "the 3 real rows", older],
+    [null, "the real rows", older],
+    ["x", "the real rows", older],
+  ];
+  for (const [repRows, rows, why] of cases) {
+    writeFileSync(events, right);
+    appendEvent(t.f, built, "note", { repRows }, "verify");
+    const label = JSON.stringify(repRows);
+    if (!why) { expect(verdict()[0]!.text, label).toStartWith("Who gets the 3 real rows tested: 1 to Riley Novak"); continue; }
+    expect([label, verdict()]).toEqual([label, [{ severity: "bad", text: `Greenware can't tell who gets ${rows} tested, or whether any was held: ${why}. To test again and record it: ${AGAIN}` }]]);
+    expect(gateBlock(t.f, built, "B").beside, label).toContain("not known who gets the tested rows");
+  }
+  // The line that held it was cut short.
+  writeFileSync(events, right.split("\n").map((l) => (l.includes('"repRows"') ? l.slice(0, 80) : l)).join("\n"));
+  expect(verdict().map((l) => l.text)).toEqual([`Greenware can't tell who gets the real rows tested, or whether any was held: the play has no record of it. To test again and record it: ${AGAIN}`]);
+
+  // The way on is one gw command, and it puts a record there that says who.
+  const [cmd, ...more] = inAShell(AGAIN);
+  expect([cmd!.slice(0, 6), more]).toEqual([["reject", "acme/p-01", "--gate", "B", "--to", "verify"], []]);
+  decideShown(t.f, REF, { gate: "B", decision: "rejected", to: "verify", comment: cmd!.at(-1)!, by: "dana" });
+  const again = await advance(t.f, REF, { runner: runner() });
+  expect([again.stage, again.status, again.statusMessage]).toEqual(["gate_b", "gate", again.statusMessage]);
+  expect(verdict().map((l) => l.text)).toEqual([expect.stringContaining(`Who gets the 3 real rows tested: 1 to Riley Novak (owner ${RILEY})`)]);
+});
+
 test("a rep, a takeover or only a name corrected after Build blocks publishing, and so does a list nobody can vouch for", async () => {
   process.env.TEST_OWNER = SAM;
   confirm([RILEY, `Riley Novak, ${EMAIL}`]);

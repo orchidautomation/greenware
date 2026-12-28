@@ -126,7 +126,7 @@ function ownStep(b: Block, names: readonly string[]): string | undefined {
   const cells = b.cells ?? [];
   const column = b.header?.findIndex((h) => /^(?:node|step)(?: name)?$/.test(bare(h))) ?? -1;
   const cell = column >= 0 ? cells[column] : /^\d+[.)]?$/.test(cells[0] ?? "") ? cells[1] : cells[0];
-  return cell === undefined ? undefined : names.find((n) => n === bare(cell));
+  return cell === undefined ? undefined : names.find((n) => n === bare(cell) || unmarked(n) === unmarked(cell));
 }
 
 /** The step a block belongs to: by its own first words, or by the ones it hangs under. */
