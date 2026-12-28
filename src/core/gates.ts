@@ -41,7 +41,7 @@ import { playDamage } from "./inbox.ts";
 import { ledgerNotes } from "./ledger-notes.ts";
 import { keepSpent, lostLines } from "./spent-record.ts";
 import { withPlayLease } from "./lease.ts";
-import { clearUntold, lookFirst, refuseWhileOpen } from "./wait-out.ts";
+import { blockedIfOpen, clearUntold, lookFirst, refuseWhileOpen } from "./wait-out.ts";
 import { ackableTodos, checkOwedTodos, owedTodos, readDraftValues } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, ListChanged, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
@@ -3316,7 +3316,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   checkAdvice(d.comment);
   refuseUnseenReopening(f, ref, d);
   if (d.approve && d.gate !== "A") throw new FactoryError("--approve applies to Gate A only; Gate B (publishing) always needs your explicit approval");
-  const state = loadPlay(f, ref);
+  let state = loadPlay(f, ref);
   assertNotRetired(state, "be reopened");
   if (d.asIs && !d.approve) throw new FactoryError("--as-is goes with --approve here: a reopening without it takes your words as they are.");
   if (state.deliverable !== "workflow" && d.approve) throw new FactoryError("Native deliverables need an explicit approval of the revised contract.");
@@ -3336,6 +3336,8 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   const sent = state.status === "done" ? null : publishSent(f, state);
   const asNew = changeCommand(f, { ...state, status: "done" }, words, { typed: d.vouched?.typed });
   if (sent === "published") throw new FactoryError(`${ref.client}/${ref.id} is already published. ${asNew}`);
+  // Ctrl-C leaves a play ready, whatever Clay didn't answer: it waits for the look in Clay as one that stopped does (refuseWhileOpen).
+  state = blockedIfOpen(f, state);
   // What Clay shows, not what the last stop said: the person may have denied a request or recorded an answer since.
   const left = sent === "maybe" ? { what: "Clay was sent the conversion, and gw has no record that it went through" } : state.status === "done" ? null : leftByPublish(f, state);
   if (left) {
