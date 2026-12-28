@@ -53,6 +53,7 @@ export function testMore(f: Factory, ref: PlayRef, d: { credits?: number; by?: s
       autoApprove: undefined,
       testedDraft: undefined,
       verifiedReportHash: undefined,
+      auditedHashes: undefined,
     }, "ready", `Testing goes on${d.credits ? ` with ${d.credits} more credits` : ""}: ${proven ? `${proven} check${proven === 1 ? "" : "s"} proven so far ${proven === 1 ? "stays" : "stay"} proven` : "nothing was proven yet"}`);
     // The retry knows every stop that may not be passed this way.
     const play = stopped ? resetHeld(f, ref, undefined, undefined, { save }) : save(found);

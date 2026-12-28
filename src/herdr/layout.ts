@@ -9,7 +9,7 @@ import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, re
 import type { PlayState, PlayStatus, StageId } from "../core/schemas.ts";
 import { z } from "zod";
 import { type ClaudeLook, claudeLook, holdsPaste } from "./claude-ready.ts";
-import { Herdr, HerdrError } from "./cli.ts";
+import { type AgentInfo, Herdr, HerdrError } from "./cli.ts";
 import { maestroName, readMaestroRecord } from "./maestro-settings.ts";
 import { bareShell, LOOK_WAIT_MS, LOOKS, onlyShell, paneShell, type PaneUse, paneUse, settledUse, startedAt } from "./pane-use.ts";
 
@@ -283,12 +283,14 @@ export async function letGoOfStagePane(f: Factory, h: Herdr, ref: PlayRef, pane:
     }
     const why = hiddenDraft(look);
     if (why) {
-      const pressed = stopWorking(h, agent, pane);
+      const worked = stopWorking(h, agent, pane);
       const use = leaveOpen(why);
-      if (pressed) {
+      if (worked !== false) {
         // Esc may only have closed a list or a search that stood open there, and what the person had queued is sent after it.
         await Bun.sleep(waitMs ?? ESC_LOOK_MS);
-        appendEvent(f, ref, "note", { stagePane: works(h, agent, pane) ? "still working" : "stopped working", pane });
+        const now = works(h, agent, pane);
+        const said = now === null ? "may still work" : now ? "still working" : worked ? "stopped working" : null;
+        if (said) appendEvent(f, ref, "note", { stagePane: said, pane });
       }
       return use;
     }
@@ -309,17 +311,29 @@ export async function letGoOfStagePane(f: Factory, h: Herdr, ref: PlayRef, pane:
   return use === "in_use" ? leaveOpen("shell in use") : use;
 }
 
-const works = (h: Herdr, agent: string, pane: string) => {
-  const now = h.agentGet(agent);
-  return now?.pane_id === pane && now.agent_status === "working";
-};
+/** Herdr's answers that say the agent, or its pane, isn't there any more. */
+const NOT_THERE = new Set(["agent_not_running", "agent_not_found", "pane_not_found"]);
+
+/** Whether that agent works in that pane; null when Herdr doesn't say: no answer, or a status it doesn't know. */
+function works(h: Herdr, agent: string, pane: string): boolean | null {
+  try {
+    const { agent: now } = h.call(["agent", "get", agent]) as { agent?: AgentInfo };
+    if (!now) return null;
+    return now.pane_id === pane && (now.agent_status === "unknown" ? null : now.agent_status === "working");
+  } catch (e) {
+    if (!(e instanceof HerdrError)) throw e;
+    return NOT_THERE.has(e.code) ? false : null;
+  }
+}
 
 /**
  * A Claude left open because of a draft has nothing to work on any more: its stage is over. One Esc stops it, most times,
- * and leaves its box alone; two in a row can clear the draft, so gw never sends another. Whether it was working.
+ * and leaves its box alone; two in a row can clear the draft, so gw never sends another, and none when it can't tell that
+ * the Claude works. Whether it was working, as `works` says it.
  */
-function stopWorking(h: Herdr, agent: string, pane: string): boolean {
-  if (!works(h, agent, pane)) return false;
+function stopWorking(h: Herdr, agent: string, pane: string): boolean | null {
+  const now = works(h, agent, pane);
+  if (!now) return now;
   try {
     h.call(["pane", "send-keys", pane, "esc"]);
   } catch (e) {

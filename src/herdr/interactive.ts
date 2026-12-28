@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { readable } from "../core/fsutil.ts";
 import { addClient, cleanClientId, clayConfigHome, clientDir, type Factory, FactoryError, listClients, loadClient, normalizeDomain } from "../core/factory.ts";
 import { shortlistFunctions } from "../core/functions.ts";
 import { currentReading } from "../core/reading.ts";
@@ -728,7 +728,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         const to = gate === "B" ? last.trim().toLowerCase() || "build" : undefined;
         await decide({ gate, decision: "rejected", comment, approveReplan: auto, to });
       };
-      const read = (n: string) => (existsSync(join(dir, n)) ? plainText(readFileSync(join(dir, n), "utf8")) : "");
+      const read = (n: string) => plainText(readable(join(dir, n)) ?? "");
       console.log("");
       review = [];
       // The idea is the block's own first words, whole.
