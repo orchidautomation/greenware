@@ -5,6 +5,7 @@ import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { earlierPublish } from "../src/core/earlier-publish.ts";
 import { resetForRetry } from "../src/core/engine.ts";
 import { approvalPath, loadApproval } from "../src/core/gates.ts";
+import { readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
 import { playDir, savePlay } from "../src/core/play.ts";
 import { approved, LOST, tidyAfterwards, World } from "./publish-world.ts";
@@ -44,6 +45,12 @@ test("a run nobody asked for sends nothing while the earlier publish is unknown,
   writeSignedRecord(w.f, approvalPath(w.f, w.ref, "B"), "approval", { ...loadApproval(w.f, w.ref, "B")!, onlyRecords: true });
   resetForRetry(w.f, w.ref);
   expect(w.play.publishGo).toBeString();
+  await w.run();
+  // Gate B asks again only once nothing of the earlier one can land any more.
+  const { callId } = readLedger(w.f, "acme").calls.find((c) => c.args.join(" ").startsWith(PUBLISH))!;
+  expect(w.play).toMatchObject({ stage: "publish", status: "blocked", statusMessage: expect.stringContaining(`gw client resolve-call acme ${callId} did-not-happen. Then the play goes back to Gate B: gw retry acme/p-01`) });
+  resolveInterruptedCall(w.f, "acme", callId!, "did-not-happen", { by: "dana" });
+  resetForRetry(w.f, w.ref);
   await w.run();
   expect(w.play.stage).toBe("gate_b");
   expect(sent(w)).toBe(0);

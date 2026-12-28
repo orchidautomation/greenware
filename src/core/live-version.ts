@@ -87,7 +87,13 @@ export interface MayLand {
   todo: string;
   /** Nobody knows what became of a call, so the draft waits for an answer about it. */
   answer?: true;
+  /** Clay didn't show the request, so it may be decided already. */
+  unread?: true;
 }
+
+/** A request nobody decided, or that couldn't be read. */
+const requestOut = (id: string, decision: "unread" | null): MayLand =>
+  decision ? { what: `Clay approval ${id} couldn't be read, and it may still publish this draft`, todo: "Wait until Clay answers", unread: true } : { what: `Clay approval ${id} ${UNDECIDED}`, todo: `Deny ${id} in Clay` };
 
 /**
  * Why a version may still go live although Clay shows none, or null: an earlier publish of this play that waits for a
@@ -103,8 +109,7 @@ export function stillOut(f: Factory, play: PlayState, stage: "human" | "publish"
   for (const h of held) {
     const decision = approvalDecision(f, play, h.id, stage);
     read[h.id] = decision ?? "undecided";
-    if (decision === "unread") return { what: `Clay approval ${h.id} couldn't be read, and it may still publish this draft`, todo: "Wait until Clay answers" };
-    if (!decision) return { what: `Clay approval ${h.id} ${UNDECIDED}`, todo: `Deny ${h.id} in Clay` };
+    if (!decision || decision === "unread") return requestOut(h.id, decision);
     if (decision === "approved" && !h.settled) ask.push(...h.ask.filter((c) => !ask.includes(c)));
   }
   return ask.length ? { ...openPublishes(play, ask, workflowId ?? "the workflow"), answer: true } : null;
@@ -128,4 +133,28 @@ export function leftByPublish(f: Factory, play: PlayState, read?: NonNullable<Pl
   // Read again last of all: a publish can land while its request is being read.
   // Nothing of a deleted workflow is live, and nothing sent for it can land.
   return live() ?? (deleted ? null : stillOut(f, play, "human", read) ?? live());
+}
+
+/**
+ * Every publish of a workflow play that Clay may still carry out, whatever stage the play is at: for `gw stop` and
+ * `gw retire`, after which nobody looks again. `published`: the play has a version on record, so only a request Clay
+ * still holds is open.
+ */
+export function openInClay(f: Factory, play: PlayState, published: boolean): MayLand[] {
+  const { held, workflowId } = earlierPublishes(f, play);
+  if (play.deliverable !== "workflow" || !workflowId) return [];
+  // What gw approved itself, with Clay's yes to it, was decided then: only a version that isn't on record leaves it open.
+  const mine = published ? held.filter((h) => !h.ask.some((c) => c.args[0] === "approvals" && "exitCode" in c && c.exitCode === 0)) : held;
+  if (published && !mine.length) return [];
+  const now = liveSnapshot(f, play, workflowId);
+  if ("deleted" in now) return []; // nothing sent for it can land
+  const read: NonNullable<PlayState["publishSeen"]>["requests"] = {};
+  const first = published ? null : stillOut(f, play, "human", read);
+  // Once a version is live, a publish without an answer says nothing more.
+  const settled = "snapshotId" in now && now.snapshotId !== null;
+  const rest = mine.filter((h) => !read[h.id]).flatMap((h) => {
+    const decision = approvalDecision(f, play, h.id, "human");
+    return !decision || decision === "unread" ? [requestOut(h.id, decision)] : [];
+  });
+  return [...(first && !(first.answer && settled) ? [first] : []), ...rest];
 }
