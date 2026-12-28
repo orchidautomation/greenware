@@ -1597,10 +1597,8 @@ const staysFor = (play: PlayState, u: MayLand): string => {
 
 /** Publish stopped because the live workflow doesn't hold what Gate B approved going live. It is live: a person acts in Clay. */
 function wentLiveWrong(play: PlayState, workflowId: string, snapshotId: string, back: string | { errors: string[] }): string {
-  const said = `${workflowId} is published at snapshot ${snapshotId}, but the go-live read-back ${typeof back === "string" ? `failed (${back})` : `differs: ${back.errors.join("; ")}`}. Nothing was recorded.`;
-  // Nothing is known to be wrong with what Clay didn't show (readDraft), so nobody is told to unpublish it. A step that is gone is wrong.
-  const unread = typeof back === "string" && back.startsWith("cannot read ");
-  return `${said} ${unread ? `gw retry ${refString(play)} reads it back again` : "It is live as it stands: fix it or unpublish it in Clay, then gw retry reads it back again"}. To stop it meanwhile: ${pauseCommand(play)}`;
+  const why = typeof back === "string" ? `the go-live read-back failed (${back})` : `the go-live read-back differs: ${back.errors.join("; ")}`;
+  return `${workflowId} is published at snapshot ${snapshotId}, but ${why}. Nothing was recorded. It is live as it stands: fix it or unpublish it in Clay, then gw retry reads it back again. To stop it meanwhile: ${pauseCommand(play)}`;
 }
 
 /** Why Publish stopped on drift. A changed Gate A cut is a person's to restore (then gw retry); any other drift reopens Gate B. */
