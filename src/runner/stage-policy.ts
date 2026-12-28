@@ -2,6 +2,7 @@ import { dirname } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { privateClayLauncher } from "../clay/bin.ts";
 import { anyCase, BUN_PATH_CONFIGS } from "../core/factory.ts";
+import { WORKBOOK_FILE } from "../core/workbook.ts";
 import type { StageContext } from "./types.ts";
 
 /**
@@ -84,6 +85,8 @@ export function stagePolicy(ctx: StageContext): StagePolicy {
     ...FACTORY_FILE_GLOBS.map((p) => write(inPlay(p))),
     // The person's answers: Clarify writes the questions, every later stage only reads them.
     write(inPlay("questions-round-*.json")),
+    // The workbook a play rebuilds, as the engine read it. It isn't signed itself: the signed state.json holds its hash.
+    write(inPlay(WORKBOOK_FILE)),
     ...(ctx.stage === "clarify" ? [] : [write(inPlay("questions.json"))]),
     // Holdouts: only Verify reads them, and only its own play's copy is ever in its folder. No other stage may read any
     // play's copy (a Verify of another play of the same client may be running next to this one). This play's is named by

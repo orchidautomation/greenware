@@ -87,6 +87,7 @@ const denyFor = (stage: string) => [
   "Edit(//T/factory/plays/acme/p1/factory.yaml)",
   "Edit(//T/factory/plays/acme/p1/**/factory.yaml)",
   "Edit(//T/factory/plays/acme/p1/questions-round-*.json)",
+  "Edit(//T/factory/plays/acme/p1/source-workbook.json)",
   ...(stage === "clarify" ? [] : ["Edit(//T/factory/plays/acme/p1/questions.json)"]),
   ...(stage === "verify" ? [] : ["Read(//T/factory/plays/**/.greenware/context/client/gold/**)", "Read(//T/factory/plays/acme/p1/.greenware/context/client/gold/**)"]),
   "Edit(//T/factory/plays/acme/p1/.greenware/context/**)",

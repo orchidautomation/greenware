@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { WORKBOOK_FILE } from "../core/workbook.ts";
 import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT, PLAY_CONFIG_CODE, PLAY_CONFIG_HINT, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { appendJsonl, nowIso, sha256 } from "../core/fsutil.ts";
 import { canonical } from "../core/integrity.ts";
@@ -392,7 +393,9 @@ function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? com
     const field = parts.positionals[0];
     const scoped = type === "deals" && key === "audiences_fields_list" ? key + "_deals" :
       type === "deals" && key === "audiences_fields_list-values" && field && /^[a-zA-Z0-9_-]+$/.test(field) ? key + "_deals_" + field : null;
-    const candidates = [scenario, "default"].flatMap((name) => (scoped ? [scoped, key] : [key]).map((file) => join(TWIN_DIR, name, "clay", file + ".json")));
+    // Several tables can be recorded for one scenario, each under its own id.
+    const table = path[0] === "tables" && parts.positionals.length === 1 && /^t_[A-Za-z0-9]+$/.test(field ?? "") ? `${key}_${field}` : null;
+    const candidates = [scenario, "default"].flatMap((name) => (scoped ? [scoped, key] : table ? [table, key] : [key]).map((file) => join(TWIN_DIR, name, "clay", file + ".json")));
     const hit = candidates.find((p) => existsSync(p));
     if (!hit) {
       return {
@@ -630,7 +633,7 @@ function protectedInPlay(rel: string): boolean {
     if (p.endsWith("/**")) return parts.includes(p.slice(0, -3));
     return p.endsWith(".*") ? name.startsWith(p.slice(0, -1)) : name === p;
   });
-  return planted || [...ENGINE_OWNED_PLAY_FILES, ...AGENT_CONFIG_FILES, ".greenware/**", "questions.json"].some(under) ||
+  return planted || [...ENGINE_OWNED_PLAY_FILES, ...AGENT_CONFIG_FILES, ".greenware/**", "questions.json", WORKBOOK_FILE].some(under) ||
     /^questions-round-.*\.json$/.test(path);
 }
 

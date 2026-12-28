@@ -10,6 +10,9 @@ import { assertHeld, moveHeld } from "../core/engine.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { heldPlay, heldStep, refuseWhileMoving, waysOn } from "../core/hold.ts";
 import { clientInFront, otherClientsNamed, whichClient } from "../core/named-clients.ts";
+import type { WorkbookSnapshot } from "../core/schemas.ts";
+import { columnCount } from "../core/workbook.ts";
+import { readWorkbook } from "../core/workbook-import.ts";
 import { tellAboutWait } from "../core/notices.ts";
 import { checkIdea, createPlay, listPlays, loadPlay, playDir, type PlayRef, refString } from "../core/play.ts";
 import { listed, printable } from "../core/printable.ts";
@@ -30,12 +33,18 @@ const SHOWN_WIDTHS = 2;
 
 /** The `gw idea` command. `opts.asker` is the person at the keyboard; without a terminal nothing is asked. */
 export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?: boolean; detach?: boolean; id?: string; from?: PlayRef; asker?: () => Asker } = {}): Promise<number> {
-  if (opts.from) return moveCommand(f, p, io, opts.from, opts);
+  const workbookId = p.str("workbook");
+  const tables = p.list("table");
+  if (tables.length && !workbookId) throw new UsageError("--table picks tables of a workbook, so it goes with --workbook <wb_id>. See gw help idea.");
+  if (opts.from) {
+    if (workbookId) throw new UsageError("--from starts the words of a waiting play and --workbook reads a workbook: use one of them. See gw help idea.");
+    return moveCommand(f, p, io, opts.from, opts);
+  }
   const [first] = p.positional;
   const named = first ? findClient(f, first) : null;
   let notASecret = p.bool("not-a-secret");
   const id = p.str("id");
-  const flags = [...(id ? ['--id "<the same id>"'] : []), ...(["no-run", "detach", "json"] as const).filter((x) => p.bool(x)).map((x) => `--${x}`)];
+  const flags = [...(workbookId ? ["--workbook <the same id>", ...tables.map(() => "--table <the same id>")] : []), ...(id ? ['--id "<the same id>"'] : []), ...(["no-run", "detach", "json"] as const).filter((x) => p.bool(x)).map((x) => `--${x}`)];
   const goOn = `gw idea ${named ?? "<client>"} -${flags.map((x) => ` ${x}`).join("")} ${NOT_A_SECRET}`;
   const atTerminal = !io.json && process.stdin.isTTY === true && process.stdout.isTTY === true;
   // Before anything else: an error below may show the idea back in the command to run.
@@ -50,13 +59,19 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
   const typed = p.text();
   // Only a `-` reads stdin. In a loop over a file, an empty idea must not take the lines of the clients after it.
   if (piped && p.positional.length === 1) throw new UsageError(`Something is piped in, but gw reads the idea from there only when a - stands where the idea goes.\nnext: gw idea ${named} -`);
-  if (!typed) throw new UsageError(`What should the play do for ${named}? Put the idea in quotes, or run gw idea ${named} - and paste it.\nnext: gw idea ${named} ${ASK}`);
+  if (!typed && !workbookId) throw new UsageError(`What should the play do for ${named}? Put the idea in quotes, or run gw idea ${named} - and paste it.\nnext: gw idea ${named} ${ASK}`);
   const fromStdin = typed === "-";
-  const idea = fromStdin ? await readStdin(named) : typed;
+  const given = fromStdin ? await readStdin(named) : typed;
+  if (fromStdin && workbookId && !given.trim()) throw new UsageError(`Nothing came in on stdin. To rebuild the workbook as it is, leave the - out.\nnext: gw idea ${named} --workbook <wb_id>`);
+  // A known key is refused before Clay is asked anything; the rest of the checks come below, once.
+  if (workbookId) refuseSecrets(given, "This idea", { notASecret: true });
+  const workbook = workbookId ? await readWorkbook(f, named, workbookId, tables) : undefined;
+  const idea = given || `Rebuild the Clay workbook "${printable(workbook!.workbook.name)}" as a Clay Workflow that does the same job.`;
 
   // The client the idea names, when it isn't the one the command names: only the person knows which is right.
   let client = named;
-  const others = otherClientsNamed(f, named, idea);
+  // A workbook says it itself: it was found in this client's own workspace, and no other client could build from it.
+  const others = workbook ? [] : otherClientsNamed(f, named, idea);
   let asked = false;
   if (atTerminal) {
     const secrets = notASecret ? [] : findSecrets(idea);
@@ -93,26 +108,38 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
   const twin = sameIdea(f, client, idea);
   const t0 = nowIso();
   // Nobody was there to say which client it is for, so it waits: the words are safe, and nothing runs for the wrong one.
-  const play = createPlay(f, client, idea, { id: opts.id, notASecret, namesClients: asked ? [] : others });
+  const play = createPlay(f, client, idea, { id: opts.id, notASecret, namesClients: asked ? [] : others, workbook });
   const ref = refString(play);
   const undo = (why: string) => `gw stop ${ref} --force --comment "${why}"`;
   const notes: string[] = [];
   if (clientNames(f, client).some((n) => nameKey(n) === nameKey(idea))) notes.push(`That is only the client's name, so the play has nothing to build. Undo: ${undo("started without an idea")}`);
   if (twin) notes.push(`${twin} already has this exact idea. Undo: ${undo(`repeat of ${twin}`)}`);
-  if (!fromStdin && LOST_DOLLARS.test(idea)) notes.push(`The shell may have dropped part of a dollar amount. If so: ${undo("the shell changed the idea")}, then put the idea in single quotes`);
+  if (!fromStdin && LOST_DOLLARS.test(given)) notes.push(`The shell may have dropped part of a dollar amount. If so: ${undo("the shell changed the idea")}, then put the idea in single quotes`);
   const settle = others.length && !asked ? heldPlay(f, play) : null;
   if (settle) notes.unshift(`The idea names ${listed(others.map((o) => o.name), "and")}, ${others.length === 1 ? "another client" : "other clients"} here, so it is saved and not started. ${waysOn(settle)}`);
 
   const notOnboarded = readinessWarning(f, client);
-  const lines = [`${green("✓")} Created ${refString(play)}`, ...savedIdea(f, play, idea), ...notes.map((n) => yellow(`! ${n}`)), ...notOnboardedLines(f, client, notOnboarded)];
+  const lines = [`${green("✓")} Created ${refString(play)}`, ...savedIdea(f, play, idea), ...(workbook ? workbookLines(workbook) : []), ...notes.map((n) => yellow(`! ${n}`)), ...notOnboardedLines(f, client, notOnboarded)];
   const warnings = [...(notOnboarded ? [notOnboarded] : []), ...notes];
-  const extra = { idea, ...(warnings.length ? { warnings } : {}), ...(settle ? { held: { clients: settle.clients, run: settle.run, move: settle.move } } : {}) };
+  const extra = { idea, ...(workbook ? { workbook: { id: workbook.workbook.id, name: workbook.workbook.name, tables: workbook.tables.length, columns: columnCount(workbook), skipped: workbook.skipped, redacted: workbook.redacted } } : {}), ...(warnings.length ? { warnings } : {}), ...(settle ? { held: { clients: settle.clients, run: settle.run, move: settle.move } } : {}) };
   if (!settle) return carryOn(f, io, { command: "idea", ref: play, created: true, t0, extra }, { noRun: opts.noRun, detach: opts.detach, herdrOpen: true, lines });
   // An agent does what `next` says, so there it asks the person first instead of running the play.
   const asks: Io = { ...io, emit: (o) => io.emit({ ...(o as object), next: heldStep(f, play) }) };
   const code = await carryOn(f, asks, { command: "idea", ref: play, created: true, t0, extra, text: (x) => [playLine(x)] }, { noRun: true, lines });
   await tellAboutWait(f, play); // nobody was at a terminal to ask
   return code;
+}
+
+/** What was read of a workbook, so a person can see at once that a table is missing. */
+function workbookLines(w: WorkbookSnapshot): string[] {
+  const n = (count: number, what: string) => `${count} ${what}${count === 1 ? "" : "s"}`;
+  return [
+    dim(`  workbook: ${printable(w.workbook.name)} (${w.workbook.id}): ${n(w.tables.length, "table")}, ${n(columnCount(w), "column")}`),
+    ...w.tables.map((t) => dim(`    ${printable(t.name)} (${t.id}): ${n(t.columns.length, "column")}`)),
+    ...w.skipped.map((t) => yellow(`! Not read: ${printable(t.name)} (${t.id}), ${t.why}`)),
+    ...(w.redacted.length ? [yellow(`! Took passwords, keys or webhook addresses out of ${n(w.redacted.length, "column")} before saving. Connect those tools in Clay`)] : []),
+    dim("  A table missing here is one this Clay login can't see."),
+  ];
 }
 
 /** `gw idea globex --from acme/p-01`: the words of a held play start for the client a person names, and it stops. */

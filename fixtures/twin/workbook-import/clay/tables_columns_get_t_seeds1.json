@@ -1,0 +1,47 @@
+{
+  "exitCode": 0,
+  "stdout": {
+    "data": [
+      {
+        "type": "source",
+        "id": "f_src1",
+        "name": "Closed-won deals",
+        "updatedAt": "2026-11-02T10:00:00.000Z",
+        "sources": [
+          {
+            "id": "s_1",
+            "name": "Closed-won, 45 days",
+            "numSourceRecords": 120,
+            "sourceType": "audience",
+            "audience": {
+              "entityType": "companies",
+              "segments": [
+                {
+                  "id": "audseg_won1"
+                }
+              ],
+              "isGlobal": false,
+              "entityIdOnly": false
+            }
+          }
+        ]
+      },
+      {
+        "type": "basic",
+        "id": "f_dom1",
+        "name": "Domain",
+        "updatedAt": "2026-11-02T10:00:00.000Z",
+        "settings": {
+          "dataType": "text"
+        }
+      },
+      {
+        "type": "basic",
+        "id": "f_created_at",
+        "name": "Created At",
+        "updatedAt": "2026-11-02T10:00:00.000Z",
+        "system": true
+      }
+    ]
+  }
+}

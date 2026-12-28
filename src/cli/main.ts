@@ -74,12 +74,17 @@ Get started
         [--not-a-secret] [--json]
   gw idea [<client>] --from <client>/<play> [--id <play-id>]
         [--no-run | --detach] [--json]
+  gw idea <client> --workbook <wb_id> ["<what to change>"] [--table <t_id>]...
+        [--id <play-id>] [--no-run | --detach] [--not-a-secret] [--json]
       start a play from a raw GTM idea
       in the client's own words, saved exactly. A - in place of the idea reads
       it from stdin (paste it, or pipe it in), so the shell can't change a $ or
       a quote in it. --not-a-secret: you read the line gw took for a password,
       and it isn't one. --from: a play that waits because its idea names another
-      client is for this one: start its words here and stop it there
+      client is for this one: start its words here and stop it there.
+      --workbook: rebuild an existing Clay workbook as a workflow. gw reads its
+      tables and columns (no rows; nothing in it changes) and the plan has to
+      account for every column. --table: only this table of it (repeatable)
 
 Run and watch
   gw run [<client>/<play>] [--detach] [--json]
