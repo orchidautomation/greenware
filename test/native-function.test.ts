@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
-import { confirmedOpening, stopTexts } from "../src/core/confirmed.ts";
+import { confirmedOpening, stopTexts, wholeErrors } from "../src/core/confirmed.ts";
 import { advance, resetForRetry, runCurrentStage } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { sha256 } from "../src/core/fsutil.ts";
@@ -488,15 +488,15 @@ for (const skips of [false, true]) test(`a function's rows from a file nobody ca
     expect(play.attempts.at(-1)!.errors).toEqual([]);
     expect(play.stage).toBe("gate_b");
     const report = json(ref, "verification.json");
-    expect(report).toMatchObject({ realRecordsTested: 0, csvRows: { rows: 3 }, stopped: { rows: 1, of: 3, kind: "other", error: "no owner" } });
+    expect(report).toMatchObject({ realRecordsTested: 0, csvRows: { rows: 3 }, stopped: { rows: 1, of: 3, kind: "other", errorKind: "error" } });
     const [first, warning] = confirmedOpening(t.f, play);
     if (skips) {
-      expect(warning).toMatch(/^It stopped at ("[^"]+").*: 1 of the 3 test rows that were run failed there \(no owner\)\. In a later run it didn't reach \1\.$/);
+      expect(warning).toMatch(/^It stopped at ("[^"]+").*: 1 of the 3 test rows that were run failed there \(run \S+: gw show \S+ has the whole error\)\. In a later run it didn't reach \1\.$/);
       return;
     }
     expect(report.verdicts[0]).toMatchObject({ id: "A1", status: "passed", confirmedBy: "file" });
     expect(first).toContain("1 check passed on a file Greenware can't show is the client's own");
-    expect(warning).toEndWith("1 of the 3 test rows that were run failed there (no owner). It passed in a later run.");
+    expect(warning).toMatch(/1 of the 3 test rows that were run failed there \(run \S+: gw show \S+ has the whole error\)\. It passed in a later run\.$/);
   } finally {
     ClayTwin.prototype.exec = exec;
   }
@@ -659,8 +659,10 @@ test("a function member that stopped as the plan asks, in a test Verify declared
   expect((await runCurrentStage(t.f, ref, { runner: declares() })).attempts.at(-1)).toMatchObject({ stage: "verify", outcome: "success" });
   // The engine keeps the real error, for the person at Gate B to hold beside the line.
   const [stop] = json(ref, "verification.json").expectedStops;
-  expect(stop.error).toContain(stop.says);
-  expect(confirmedOpening(t.f, loadPlay(t.f, ref)).join("\n")).toMatch(/Does the plan ask for this stop\? .* The error it stopped with: ".*Verify quotes plan\.md line \d+/);
+  // The words Verify gave are the error's own, so they are checked and not kept.
+  expect(Object.keys(stop).sort()).toEqual(["errorKind", "line", "nodeId", "runId"]);
+  expect(wholeErrors(t.f, loadPlay(t.f, ref)).join("\n")).toContain(`stopped in run ${stop.runId} with: `);
+  expect(confirmedOpening(t.f, loadPlay(t.f, ref)).join("\n")).toMatch(/Does the plan ask for this stop\? .* It stopped with .+ in run \S+: gw show \S+ has the whole error\. Verify quotes plan\.md line \d+/);
   expect(stopTexts(t.f, loadPlay(t.f, ref), 40).map((l) => l.text).join("\n")).toMatch(/> \d+ \| .*Code: `[^`]+`\. A domain that isn't text stops the step\./);
   // A line under it stays indented on the way to the screen: in the review every view prints, and in gw show.
   const nested = "  2 |       - Not in the pilot.";

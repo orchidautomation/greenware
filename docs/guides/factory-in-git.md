@@ -22,7 +22,7 @@ gh repo create "<you>/<agency>-factory" --private --source . --push
 | `clients/*/reps/` | the [client's sales reps](/cookbook/route-to-reps#the-clients-rep-list): names and work emails. A clone without it stops before Build and says so |
 | `clients/*/ledger.jsonl` | the spend and call ledger: large and operational |
 | `.greenware/` | the engine's signing secret, cache, locks and shim, and the twin's simulated workspace |
-| `plays/*/*/.greenware/` | per-stage context snapshots (copies) |
+| `plays/*/*/.greenware/` | per-stage context snapshots (copies), and `errors.jsonl`: what a failing step or Clay said, word for word. It can hold a contact's email, name or phone number, so the files git takes [name only the step, the kind of error, how many rows and the run](/guides/running-plays#what-a-failing-step-said) |
 | the files listed in `plays/<client>/<play>/.gitignore` | files a stage's agent wrote that name [one of the client's sales reps](/cookbook/route-to-reps#the-clients-rep-list), such as the code of the step that decides who gets a row. gw writes that list, the gates and `gw show` say which files and which words, and deleting a line lets git take that file. A file that a gate or a later stage needs is never on it, such as `verification.md`: without it the play couldn't go on from a clone, so git takes it even when it names a rep, and the gate says so |
 | `plays/*/*/deliverables/*.csv`, `plays/*/*/deliverables/results.json`, `plays/*/*/results.json`, `plays/*/*/.table-export-*/` | the people and companies a play found: client data. The rest of `deliverables/` isn't kept out |
 | `plays/*/*/test-rows/`, `plays/*/*/evidence/` | the rows you gave to test with, and what Verify read back |

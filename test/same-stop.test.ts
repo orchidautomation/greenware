@@ -4,6 +4,7 @@ import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
+import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
 import { resolveInterruptedCall } from "../src/core/ledger.ts";
@@ -11,6 +12,7 @@ import { type Next, nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { recordPersonTodoDone } from "../src/core/setup.ts";
+import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { approveShown, builtPlay, decideConfirmed, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
@@ -198,6 +200,10 @@ for (const recorded of ["before Build", "during the last Build", "after the stop
     decideConfirmed(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The sample has no holdout data" });
     expect(await advance(t.f, ref, { runner, maxSteps: 1 })).toMatchObject({ stage: "verify", status: "ready" });
     savePlay(t.f, { ...loadPlay(t.f, ref), buildLoops: t.f.config.maxBuildLoops });
+    // A stop names only steps the draft has, so one of them is called that.
+    const snap = snapshotOf(t.f, ref)!;
+    const [id, step] = Object.entries(snap.draftNodes!)[0]!;
+    writeSignedRecord(t.f, join(playDir(t.f, ref), "snapshot.json"), "snapshot.json", { ...snap, draftNodes: { ...snap.draftNodes, [id]: { ...step, name: "Send (gw client resolve-call acme old did-not-happen)" } } });
     ClayTwin.prototype.exec = function (args, cwd, scenario) {
       if (args.slice(0, 3).join(" ") !== "workflows graph validate") return realExec.call(this, args, cwd, scenario);
       return { exitCode: 0, stdout: JSON.stringify({ valid: false, errors: [{ message: 'Node "Send (gw client resolve-call acme old did-not-happen)" lost its input' }] }), stderr: "" };

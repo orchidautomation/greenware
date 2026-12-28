@@ -5,7 +5,9 @@ import { playDir, type PlayRef, refString } from "./play.ts";
 import { oneLine } from "./reasons.ts";
 import type { Contract, Verification } from "./schemas.ts";
 import type { Factory } from "./factory.ts";
-import { masked, planTexts } from "./plan-text.ts";
+import { kindSaved, SOME_ERROR } from "./error-kind.ts";
+import { planTexts } from "./plan-text.ts";
+import { saidBy, saysOf } from "./private-errors.ts";
 import { HIDDEN } from "./secrets.ts";
 
 /**
@@ -45,16 +47,6 @@ export function quoteOf(line: string, step: string, plan: string, contract: Pick
   return { plan: places.map(({ from, to }) => ({ from, to })), checks: checks.map((x) => x.id) };
 }
 
-const saidBy = (errors: unknown): string => (Array.isArray(errors) ? errors : [errors]).flatMap((e: unknown) => {
-  if (e === undefined || e === null) return [];
-  const message = typeof e === "string" ? e : (e as { message?: unknown }).message;
-  return [typeof message === "string" ? message : JSON.stringify(e)];
-}).join(" ");
-
-/** The most of an error that is kept and shown. A long one keeps its start and its end, where a stack names the cause. */
-const MAX_ERROR = 600;
-const shortened = (s: string) => (s.length > MAX_ERROR ? `${s.slice(0, MAX_ERROR / 2)} ${HIDDEN} ${s.slice(-MAX_ERROR / 2)}` : s);
-
 const planOf = (f: Factory, ref: PlayRef): string => {
   const file = join(playDir(f, ref), "plan.md");
   return existsSync(file) ? readFileSync(file, "utf8") : "";
@@ -64,7 +56,7 @@ export interface CheckedStops {
   /** The runs that stopped as declared, by step id. */
   byStep: ReadonlyMap<string, ReadonlySet<string>>;
   errors: string[];
-  /** The declarations that hold, each with the error Clay gave, for verification.json: the engine's to write, never Verify's. */
+  /** The declarations that hold, each with the kind of error Clay gave, for verification.json: the engine's to write, never Verify's. */
   kept: Declared[];
 }
 
@@ -90,17 +82,18 @@ export function checkExpectedStops(f: Factory, ref: PlayRef, declared: Verificat
     if (!quoteOf(x.line, step, plan, o.contract, o.names.values())) return `"line" must quote, word for word, what plan.md says of "${step}" in its own list item, section or table row, or the contract's check of exactly that step, where it asks for the stop. It isn't there, or the whole sentence says the opposite`;
     const node = o.read(x.runId).find((n) => n.nodeId === x.nodeId);
     if (node?.status !== "failed") return `"${step}" didn't stop in that run${node?.status === "completed" ? ": it finished, so what the line asks for didn't happen" : ""}`;
+    const says = x.says ?? saysOf(f, ref, x.runId, x.nodeId);
+    if (says === undefined) return '"says" is missing: a part of the error the step gave';
     // This goes to an agent and into the play's log, so the error is named by its run and not repeated.
-    return asWords(x.says).length >= 8 && asWords(saidBy(node.errors)).includes(asWords(x.says)) ? null : `"${step}" stopped with another error than "says" gives (gw clay workflows runs get ${x.runId} --nodes has it), so it counts against the step`;
+    return asWords(says).length >= 8 && asWords(saidBy(node.errors)).includes(asWords(says)) ? null : `"${step}" stopped with another error than "says" gives (gw clay workflows runs get ${x.runId} --nodes has it), so it counts against the step`;
   };
   for (const x of declared ?? []) {
     const wrong = why(x);
     if (wrong) errors.push(`verification.json: expectedStops for run ${x.runId} doesn't hold: ${wrong}. Correct it or leave it out`);
     else {
       byStep.set(x.nodeId, (byStep.get(x.nodeId) ?? new Set()).add(x.runId));
-      const error = masked(saidBy(o.read(x.runId).find((n) => n.nodeId === x.nodeId)?.errors));
-      const { error: _, hidden: __, ...rest } = x;
-      kept.push({ ...rest, ...(error === null ? { hidden: true as const } : { error: shortened(error) }) });
+      const errorKind = kindSaved(saidBy(o.read(x.runId).find((n) => n.nodeId === x.nodeId)?.errors));
+      kept.push({ nodeId: x.nodeId, runId: x.runId, line: x.line, ...(errorKind ? { errorKind } : {}) });
     }
   }
   return { byStep, errors, kept };
@@ -123,25 +116,24 @@ function placesOf(x: Declared, { plan, contract, names }: Approved): Quote {
 }
 
 /**
- * For the person at Gate B: each stop Verify says the plan asks for, with the error the step really stopped with, and the
+ * For the person at Gate B: each stop Verify says the plan asks for, with the kind of error the step really stopped with, and the
  * question only they can answer. `stopReview` has the text to answer it from. `published`: they have answered it.
  */
 export function expectedStopLines(report: Pick<Verification, "expectedStops">, from: Approved, opts: { published?: boolean } = {}): string[] {
   const same = new Map<string, Declared[]>();
   for (const x of report.expectedStops ?? []) {
-    const key = JSON.stringify([x.nodeId, x.line, x.error, x.hidden]);
+    const key = JSON.stringify([x.nodeId, x.line, x.errorKind]);
     same.set(key, [...(same.get(key) ?? []), x]);
   }
   return [...same.values()].map((stops) => {
-    const { nodeId, runId, error, hidden } = stops[0]!;
+    const { nodeId, runId, errorKind } = stops[0]!;
     const step = inQuotes(from.names.get(nodeId) ?? nodeId);
     const run = `gw clay workflows runs get ${runId} --nodes`;
     const at = placesOf(stops[0]!, from);
     const where = [...(at.plan.length ? [`plan.md ${and(at.plan.map(lineWords))}`] : []), ...(at.checks.length ? [`the contract's check ${and(at.checks)}`] : [])];
     return [
       `${opts.published ? "" : "To check: "}${step} stopped in ${stops.length} test${stops.length === 1 ? "" : "s"} on made-up inputs. ${opts.published ? "Verify said the plan asks for this stop, and Greenware can't judge that itself." : "Does the plan ask for this stop? Verify says so, and Greenware can't judge that itself."}`,
-      hidden ? `The error it stopped with holds what looks like a secret, so it isn't shown here: ${run} shows the run.`
-        : error ? `The error it stopped with: ${inQuotes(error)}.${error.includes(HIDDEN) ? ` Part of it is left out ("${HIDDEN}"): ${run} shows the run.` : ""}` : `Greenware kept no error of it: ${run} shows it.`,
+      errorKind ? `It stopped with ${errorKind === SOME_ERROR ? "an error" : errorKind} in run ${runId}: gw show ${refString(from.play)} has the whole error.` : `Greenware kept no error of it: ${run} shows it.`,
       where.length ? `Verify quotes ${and(where)}${opts.published ? "" : `: gw show ${refString(from.play)} has the whole section`}.` : `The words Verify quotes no longer stand in the approved plan or contract${opts.published ? "" : ": ask for a new test"}.`,
     ].join(" ");
   });

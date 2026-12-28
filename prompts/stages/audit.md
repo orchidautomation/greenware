@@ -16,6 +16,8 @@ Official Clay reference (when installed): read `{{claySkillsDir}}/workflows-simp
 ```json
 { "verdict": "pass", "findings": [ { "area": "credits", "severity": "suggestion", "finding": "…", "fix": "…" } ] }
 ```
+These files go into git, and a step's error can hold a real person's data: name the step, the kind of error (`KeyError`) and the run, never what the error says.
+
 The engine rejects `"verdict": "pass"` when any finding is a `blocker`: a blocker always means `changes_requested`. Use `changes_requested` **only** for blockers: something that would break the contract or risk an unwanted outside write. Suggestions don't block. If only a person can resolve a finding (grant access, make a decision), use severity `needs_human`: the play stops for them instead of looping back to Build. Something the builder can fix in the draft (a threshold no record can reach, a write that fires after a failed lookup, a setting) is a `blocker`, never `needs_human`, however large the fix. A person can still send a `needs_human` finding back to Build with a ruling; What they already settled is listed below under **Already settled by a person**: a finding one of those covers carries its id in `"ruling"`, and stops the play again only with `"changed"` saying which fact moved. An empty setting that holds its rows with a reason is the design, not a finding.
 4. Write `audit.md` with `## Credits`, `## Simplify`, `## Prompts`, `## Style`, `## Verdict`.
 

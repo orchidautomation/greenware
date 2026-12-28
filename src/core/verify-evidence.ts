@@ -22,7 +22,7 @@ import { type RowSource, rowSources, uploadedFiles } from "./row-source.ts";
 import { snapshotOf, snapshotRecord } from "./snapshot.ts";
 import { inSource } from "./test-sample.ts";
 import { oneLine } from "./reasons.ts";
-import { errorShown } from "./plan-text.ts";
+import { kindSaved } from "./error-kind.ts";
 import { checkExpectedStops } from "./expected-stops.ts";
 import { lacksTestDataset, NODE_TEST_TOOL, type RowlessCheck, rowlessCheck, stepTestRefusal } from "./trigger-plan.ts";
 
@@ -273,12 +273,12 @@ export function runsOnSnapshot(f: Factory, play: PlayState, workflowId: string, 
 export interface RunRead { runId?: string; workflow?: { id?: string }; startedAt?: string; status?: string; error?: unknown; nodes?: RunNode[] }
 
 /** The step a run failed at; `nodeId` is missing when Clay named none. `first`: it failed before any step after the trigger finished, so its row tested nothing. */
-export interface Stop { step: string; nodeId?: string; error?: string; first: boolean }
+export interface Stop { step: string; nodeId?: string; errorKind?: string; runId?: string; first: boolean }
 
 const errorText = (e: unknown): string | undefined => {
   const one = Array.isArray(e) ? e[0] : e;
   const said = typeof one === "string" ? one : (one as { message?: unknown } | null | undefined)?.message;
-  return typeof said === "string" && oneLine(said) ? errorShown(said).slice(0, 400) : undefined;
+  return typeof said === "string" && oneLine(said) ? said : undefined;
 };
 
 /** `setup`: the steps that finishing says nothing of a record, its trigger and the ones that only hand on fixed values. */
@@ -287,7 +287,9 @@ export function stopOf(run: RunRead, setup: ReadonlySet<string>): Stop | null {
   const steps = (run.nodes ?? []).filter((n) => !setup.has(n.nodeId ?? ""));
   const failed = steps.find((n) => n.status === "failed");
   const error = errorText(failed?.errors) ?? errorText(run.error);
-  return { step: oneLine(failed?.nodeName ?? ""), ...(failed?.nodeId ? { nodeId: failed.nodeId } : {}), first: !steps.some((n) => n.status === "completed"), ...(error ? { error } : {}) };
+  // Only its kind and the run go on from here: the text can hold the record's own values, and clayx has kept it (private-errors.ts).
+  const errorKind = error && kindSaved(error);
+  return { step: oneLine(failed?.nodeName ?? ""), ...(failed?.nodeId ? { nodeId: failed.nodeId } : {}), first: !steps.some((n) => n.status === "completed"), ...(errorKind ? { errorKind } : {}), ...(run.runId ? { runId: run.runId } : {}) };
 }
 
 /** Who supplied a test row, as far as a pass resting on it goes: only `real` ones confirm a check on real records. */
@@ -366,12 +368,13 @@ export function whereStopped(ends: readonly RowEnd[], tested: number): Verificat
   const open = (x: Stop) => at(x).length - later(at(x));
   const [worst] = [...main.failed].sort((x, y) => Number(!open(x)) - Number(!open(y)) || Number(!x.step) - Number(!y.step) || open(y) - open(x) || at(y).length - at(x).length);
   const here = at(worst!);
-  const error = (here.find((s) => s.error && !s.passedLater) ?? here.find((s) => s.error))?.error;
+  /** The run that is named for all of them: one that says what went wrong, and of a row that hasn't passed since. */
+  const named = here.find((s) => s.errorKind && !s.passedLater) ?? here.find((s) => s.errorKind) ?? here.find((s) => !s.passedLater) ?? here[0]!;
   const others = group(all.filter((x) => !main.of.includes(x)));
   const passed = { here: later(here), all: later(main.failed), others: later(others.failed) };
   const notReached = here.filter((x) => x.notReached).length;
   return {
-    step: worst!.step, rows: here.length, of: main.of.length, first, ...(error ? { error } : {}),
+    step: worst!.step, rows: here.length, of: main.of.length, first, ...(named.errorKind ? { errorKind: named.errorKind } : {}), ...(named.runId ? { runId: named.runId } : {}),
     ...(main.failed.length > here.length ? { failed: main.failed.length } : {}),
     ...(passed.here ? { passedLater: passed.here } : {}),
     ...(notReached ? { notReached } : {}),

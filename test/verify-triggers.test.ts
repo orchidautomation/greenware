@@ -305,13 +305,13 @@ test("a stop the plan asks for, declared by Verify, doesn't count against the st
 const QUESTION = "Does the plan ask for this stop? Verify says so, and Greenware can't judge that itself.";
 
 test("each error under one quoted line is one question for the person, and a declaration can't ask for the opposite (ORCHID-796)", () => {
-  const stop = { nodeId: "nd_1", says: SAYS, line: ASKS, error: "ValueError: the account lookup failed" };
+  const stop = { nodeId: "nd_1", says: SAYS, line: ASKS, errorKind: "ValueError" };
   const none = { assertions: [] };
   const from = { play: { client: "acme", id: "la-01" }, plan: PLAN, contract: none, names: new Map([["nd_1", "Enrich"], ["nd_2", "Score"]]) };
   const [both, ...others] = expectedStopLines({ expectedStops: [{ ...stop, runId: "wfr_1" }, { ...stop, runId: "wfr_2" }] }, from);
   expect(others).toEqual([]);
-  expect(both).toStartWith(`To check: "Enrich" stopped in 2 tests on made-up inputs. ${QUESTION} The error it stopped with: "ValueError: the account lookup failed". Verify quotes plan.md line 5: `);
-  const two = expectedStopLines({ expectedStops: [{ ...stop, runId: "wfr_1" }, { ...stop, error: undefined, runId: "wfr_2" }] }, from);
+  expect(both).toStartWith(`To check: "Enrich" stopped in 2 tests on made-up inputs. ${QUESTION} It stopped with ValueError in run wfr_1: gw show acme/la-01 has the whole error. Verify quotes plan.md line 5: `);
+  const two = expectedStopLines({ expectedStops: [{ ...stop, runId: "wfr_1" }, { ...stop, errorKind: undefined, runId: "wfr_2" }] }, from);
   expect(two).toHaveLength(2);
   expect(two[1]).toContain("Greenware kept no error of it: gw clay workflows runs get wfr_2 --nodes shows it.");
   const holds = (line: string, step = "Enrich", plan = `1. Code: \`Enrich\`. ${line}.`) => quoteOf(line, step, plan, none) !== null;
@@ -337,13 +337,13 @@ test("a declared stop holds only when the step stopped that way and the plan ask
   }
 }, 100_000);
 
-test("Gate B asks about each declared stop with the plan's whole section and the real error, and never shows what the agent wrote (ORCHID-796)", async () => {
+test("Gate B asks about each declared stop with the plan's whole section and the kind of the real error, and never shows what the agent wrote (ORCHID-796)", async () => {
   const [KEY_ERROR, ZERO] = ['{"found":{}}', '{"n":0}'];
   const declared = async (line: string, input: string, says: string, plan = line) => {
     let runId = "";
     const errors = await stepPass("Enrich", GUARDED, "node test", (test) => { runId = test("--inputs", input); test("--inputs", WORKS!); },
       () => ({ plan: `# Plan\n\n1. Code: \`Enrich\`. ${plan}.\n`, expectedStops: [{ runId, says, line, error: "written by the agent" }] }));
-    return { errors, ...(errors ? {} : lastGateB()) };
+    return { errors, runId, ...(errors ? {} : lastGateB()) };
   };
   const never = "A failed lookup must never stop the run";
   const goOn = "If the lookup fails, leave the owner blank and go on";
@@ -352,13 +352,13 @@ test("Gate B asks about each declared stop with the plan's whole section and the
   // Quoting only a part of the sentence changes nothing.
   for (const [line, plan] of [["stop the run", never], ["a failed lookup stops the run", "Never let it happen that a failed lookup stops the run: leave the owner blank and go on"]] as const) expect((await declared(line, KEY_ERROR!, "KeyError", plan)).errors).toContain("the whole sentence says the opposite");
   // The word check passes these, and the person sees that the line and the error have nothing to do with each other.
-  for (const [line, input, says, real] of [[ASKS, ZERO!, "division by zero", "division by zero"], ["If the lookup fails, leave the owner blank", KEY_ERROR!, "KeyError", "KeyError: 'owner'"]] as const) {
-    const { errors, opening, review } = await declared(line, input, says);
+  for (const [line, input, says, real] of [[ASKS, ZERO!, "division by zero", "ZeroDivisionError"], ["If the lookup fails, leave the owner blank", KEY_ERROR!, "KeyError", "KeyError"]] as const) {
+    const { errors, runId, opening, review } = await declared(line, input, says);
     expect(errors).toBe("");
     const shown = opening!.filter((l) => l.startsWith("To check: "));
     expect(shown).toHaveLength(1);
-    expect(shown[0]).toStartWith(`To check: "Enrich" stopped in 1 test on made-up inputs. ${QUESTION} The error it stopped with: "`);
-    expect(shown[0]).toContain(real);
+    expect(shown[0]).toStartWith(`To check: "Enrich" stopped in 1 test on made-up inputs. ${QUESTION} It stopped with ${real} in run ${runId}: gw show acme/`);
+    expect(shown[0]).toContain("has the whole error");
     expect(shown[0]).toContain("Verify quotes plan.md line 3: gw show acme/");
     expect(opening!.join("\n")).not.toContain("written by the agent");
     const at = review!.findIndex((l) => l.text === shown[0]);
@@ -374,7 +374,7 @@ test("Gate B asks about each declared stop with the plan's whole section and the
   // A secret in the error is never kept.
   const secret = await declared(ASKS, JSON.stringify({ said: ["sk_live", "_51H8xYzAbCdEf", "GhIjKlMnOpQr"] }), "the call was refused");
   expect(secret.errors).toBe("");
-  expect(secret.opening!.join("\n")).toMatch(/the call was refused: ….*Part of it is left out \("…"\): gw clay workflows runs get wfr_\w+ --nodes shows the run\./);
+  expect(secret.opening!.join("\n")).toMatch(/It stopped with ValueError in run wfr_\w+: gw show \S+ has the whole error\./);
   expect(JSON.stringify(secret)).not.toContain("51H8xYz");
 }, 100_000);
 

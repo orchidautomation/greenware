@@ -12,7 +12,9 @@ import { buildsFunction } from "./pipeline.ts";
 import { playDir, type PlayRef, refString } from "./play.ts";
 import { oneLine } from "./reasons.ts";
 import { type Assertion, Contract, type PlayState, Verification } from "./schemas.ts";
+import { SOME_ERROR } from "./error-kind.ts";
 import { errorShown } from "./plan-text.ts";
+import { clayWords, CLAYS_WORDS, ELSEWHERE, runError } from "./private-errors.ts";
 import { shownSnapshot } from "./snapshot.ts";
 import { sampleLines, testMoreCommand } from "./test-sample.ts";
 import { rowlessCheck } from "./trigger-plan.ts";
@@ -196,6 +198,13 @@ const sinceThen = (failed: number, later = 0, notReached = 0, step = "that step"
 /** Every row that failed got through the step it failed at in a later run. */
 const allPassedLater = (s: NonNullable<Confirmed["stopped"]>): boolean => (s.passedLater ?? 0) + (s.morePassedLater ?? 0) === (s.failed ?? s.rows) && (s.others?.passedLater ?? 0) === (s.others?.rows ?? 0);
 
+/** What a line that git takes says of an error: its kind, its run, and what shows the rest of it. */
+const errorNamed = (play: PlayRef, s: { errorKind?: string; runId?: string }): string => {
+  const kind = s.errorKind && s.errorKind !== SOME_ERROR ? s.errorKind : null;
+  const where = [kind, s.runId && `run ${s.runId}`].filter(Boolean).join(", ");
+  return where && ` (${where}${s.errorKind && s.runId ? `: gw show ${refString(play)} has the whole error` : ""})`;
+};
+
 /** Where test rows stopped, cited by Verify or not, and how many runs nobody could read; null when every run on this draft went through. */
 function stoppedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
   const unread = c.runsUnread ? `Greenware couldn't read ${c.runsUnread} test run${c.runsUnread === 1 ? "" : "s"} on this draft, so it can't say how ${c.runsUnread === 1 ? "it" : "they"} ended.` : null;
@@ -206,14 +215,14 @@ function stoppedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
   const more = (s.failed ?? s.rows) - s.rows;
   const step = s.step ? `"${oneLine(s.step)}"` : undefined;
   const parts = [
-    `It stopped at ${step ?? "a step Clay didn't name"}${s.first ? ", the first step" : ""}: ${which} failed there${s.error ? ` (${cut(errorShown(s.error), 200)})` : ""}.`,
+    `It stopped at ${step ?? "a step Clay didn't name"}${s.first ? ", the first step" : ""}: ${which} failed there${errorNamed(play, s)}.`,
     ...sinceThen(s.rows, s.passedLater, s.notReached, step),
     ...(more ? [`${more} more failed at other steps.`, ...sinceThen(more, s.morePassedLater)] : []),
     ...(s.others ? [`${s.others.rows} of the ${s.others.of} other test rows that were run failed too.`, ...sinceThen(s.others.rows, s.others.passedLater)] : []),
   ];
   const sent = s.first ? play.firstStepSent : undefined;
-  if (sent && sent.step === s.step && sent.error === s.error && existsSync(join(playDir(f, play), "plan.md")) && sent.plan === planHash(f, play)) {
-    parts.push(`Build was sent this error once${sent.answer ? ` and changed nothing: ${cut(sent.answer, 200)}` : s.notReached ? ", and no record has got through it since" : ", and the step still fails"}.`);
+  if (sent && sent.step === s.step && sent.errorKind === s.errorKind && existsSync(join(playDir(f, play), "plan.md")) && sent.plan === planHash(f, play)) {
+    parts.push(`Build was sent this failure once${sent.answer ? ` and changed nothing: ${cut(sent.answer, 200)}` : s.notReached ? ", and no record has got through it since" : ", and the step still fails"}.`);
   }
   return [...parts, ...(unread ? [unread] : [])].join(" ");
 }
@@ -318,6 +327,38 @@ function stopsToCheck(f: Factory, play: PlayState, opts: { published?: boolean }
   return stops ? expectedStopLines(stops.report, stops.from, opts) : [];
 }
 
+/** How a line starts that has the words themselves: only `gw show` prints it, and it is saved nowhere. */
+const KEPT_HERE = "Kept on this computer, in no file git takes:";
+
+/**
+ * For `gw show` alone: what the steps the play's lines name stopped with, and what Clay said of a draft it refused, word
+ * for word from the play's private file (private-errors.ts). On a computer without it, where it is.
+ */
+export function wholeErrors(f: Factory, play: PlayState): string[] {
+  const report = join(playDir(f, play), "verification.json");
+  let read: Verification | null = null;
+  try {
+    read = existsSync(report) ? readJson(report, Verification) : null;
+  } catch {
+    // The views name an unreadable report themselves.
+  }
+  const names = shownSnapshot(f, play)?.draftNodes ?? {};
+  const stops = [
+    ...(read?.stopped?.errorKind && read.stopped.runId ? [{ step: read.stopped.step || "A step Clay didn't name", run: read.stopped.runId, node: undefined as string | undefined }] : []),
+    ...(read?.expectedStops ?? []).flatMap((x) => (x.errorKind ? [{ step: names[x.nodeId]?.name ?? x.nodeId, run: x.runId, node: x.nodeId as string | undefined }] : [])),
+  ];
+  const said = stops.map(({ step, run, node }) => {
+    const error = runError(f, play, run, node);
+    return error === null
+      ? `The whole error of "${oneLine(step)}" in run ${run} is ${ELSEWHERE}; gw clay workflows runs get ${run} --nodes reads it from Clay.`
+      : `${KEPT_HERE} "${oneLine(step)}" stopped in run ${run} with: ${oneLine(error)}`;
+  });
+  const refused = play.publishRefused || play.refusalWaits || (play.statusMessage ?? "").includes(CLAYS_WORDS);
+  if (!refused) return said;
+  const words = clayWords(f, play);
+  return [...said, ...(words.length ? words.map((x) => `${KEPT_HERE} Clay said of the draft: ${oneLine(x)}`) : [`What Clay said of the draft is on the computer that asked it; gw clay workflows graph validate ${shownSnapshot(f, play)?.workflowId ?? "<workflow>"} asks it again.`])];
+}
+
 /** The plan's text those stops are checked against, if it is at most `most` lines (stopReview). */
 export function stopTexts(f: Factory, play: PlayState, most: number): StopLine[] {
   const stops = confirmedChecks(f, play) ? declaredStops(f, play) : null;
@@ -340,10 +381,12 @@ export function confirmedLines(f: Factory, play: PlayState, opts: { published?: 
  * without it, or without its warning, so a view shows it from the play's files.
  */
 export function messageNow(f: Factory, play: PlayState): string | undefined {
-  const message = play.statusMessage && withOtherClients(f, play.client, play.statusMessage);
+  let message = play.statusMessage && withOtherClients(f, play.client, play.statusMessage);
   if (play.stage !== "gate_b" || play.status !== "gate") return message;
   const opening = confirmedOpening(f, play);
   if (!opening.length || opening.every((l) => message?.includes(l))) return message;
+  // One an earlier Greenware kept may repeat what the step said.
+  message = message?.split(" · ").filter((x, i) => i === 0 || !/^(?:It stopped at |To check: )/.test(x)).join(" · ");
   if (message?.includes(opening[0]!)) return message.replace(opening[0]!, () => opening.join(" · "));
   return `Gate B: ${[...confirmedLines(f, play), (message ?? "").replace(/^Gate B: /, "")].filter(Boolean).join(" · ")}`;
 }

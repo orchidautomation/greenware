@@ -1633,9 +1633,28 @@ When a test row failed anywhere on this draft, the next line says so, on every o
 
 ```txt
 3 of 3 checks were confirmed on real records.
-It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner). Greenware couldn't read 2
-test runs on this draft, so it can't say how they ended.
+It stopped at "Rank": 1 of the 3 real records that were run failed there (KeyError, run wfr_12: gw show
+acme/la-01 has the whole error). Greenware couldn't read 2 test runs on this draft, so it can't say how they ended.
 ```
+
+##### What a failing step said
+
+An error can hold the record it failed on, such as `KeyError: 'pat@example.com'`. So no file git takes repeats one. `verification.json`, the play's status, the fix lists in `feedback/` and `deliverables/README.md` name the step, the kind of error, how many rows failed and the run. A kind is a known name such as `KeyError`, `ValueError` or `HTTP 404`; when the error has none, only the run is named. What an agent wrote of an error in `build.md`, `verification.md` or `audit.md` is taken out too (`…`).
+
+The words stay on the computer that ran the test, in `plays/<client>/<play>/.greenware/errors.jsonl`, which git ignores. `gw show` prints them from there, and Build's prompt has them:
+
+```txt
+Kept on this computer, in no file git takes: "Rank" stopped in run wfr_12 with: KeyError: 'pat@example.com'
+```
+
+In a clone on another computer, `gw show` says where they are, with the command that reads the run from Clay:
+
+```txt
+The whole error of "Rank" in run wfr_12 is on the computer that ran the test; gw clay workflows runs get wfr_12
+--nodes reads it from Clay.
+```
+
+What Clay says when it refuses a draft is kept the same way ([below](#when-clay-refuses-to-publish)).
 
 When no real record was tested at all, because every test was refused, the play first [goes back to Build once](/reference/troubleshooting#gate-b-greenware-runs-no-test-through-the-whole-draft) if Build can fix the cause. If it still can't be tested, Gate B says so in its opening, with the step and the reason.
 
@@ -1643,8 +1662,8 @@ A step can be meant to stop: the plan says a failed lookup ends the run, so Veri
 
 ```txt
 To check: "Find account" stopped in 1 test on made-up inputs. Does the plan ask for this stop? Verify says so,
-and Greenware can't judge that itself. The error it stopped with: "ValueError: the account lookup failed".
-Verify quotes plan.md line 63: gw show acme/la-01 has the whole section.
+and Greenware can't judge that itself. It stopped with ValueError in run wfr_12: gw show acme/la-01 has the
+whole error. Verify quotes plan.md line 63: gw show acme/la-01 has the whole section.
 
 The approved plan there, whole (plan.md, ">" is what Verify quotes):
    1 | # Plan
@@ -1664,7 +1683,7 @@ You see the plan's whole section, from its heading to the next one of the same o
 
 Read the section and the error side by side. If the plan asks for no such stop, or the error is something else, such as a crash in the step's code, the step has a fault: send it back with `gw reject <client>/<play> --gate B --to build --comment '<what is wrong>'`. What looks like a secret by itself is left out (`…`), in the error and in the plan's text: a known kind of key, or a longer run that mixes letters with digits. After a name such as `password:` or `token:`, a short value that mixes letters, digits and signs is left out too, such as 'Acme-2026!'.
 
-An error comes from outside, so more of it is left out. After such a name and a colon, the rest of the line goes, whatever it looks like. Only a sentence that is plainly about the field stays, such as 'password: is required' or 'Expired token: **never** stops'. The value of a header, a cookie, a quoted field or `name=value` goes too, and so do every value of a link's query and a login before a host. One that still holds what looks like a secret isn't shown at all. The line then prints the command that shows the run.
+An error comes from outside, so more of it is left out, also where `gw show` prints it. After such a name and a colon, the rest of the line goes, whatever it looks like. Only a sentence that is plainly about the field stays, such as 'password: is required' or 'Expired token: **never** stops'. The value of a header, a cookie, a quoted field or `name=value` goes too, and so do every value of a link's query and a login before a host. One that still holds what looks like a secret isn't kept or shown at all: `gw clay workflows runs get <run> --nodes` shows the run.
 
 In the plan's text, plain words always stay, so a password made of them stays too: one word, or a passphrase with spaces such as 'my dog Rex 1987'. Keep passwords out of a plan. Where something is left out, the line says so and names its place: `[… is what looks like a secret: read line 63 of plan.md]`.
 
@@ -1674,27 +1693,27 @@ When you fix what stopped the records and have them tested again, the failures s
 
 ```txt
 3 of 3 checks were confirmed on real records.
-It stopped at "Rank": all 3 real records that were run failed there (no owner). 2 of them passed in a later run; 1
-has not passed since.
+It stopped at "Rank": all 3 real records that were run failed there (KeyError, run wfr_12: gw show
+acme/la-01 has the whole error). 2 of them passed in a later run; 1 has not passed since.
 ```
 
 `Passed in a later run` means that a run which finished later completed the step the record had failed at. When the later run took another way, the line says so instead, because that shows nothing of the step:
 
 ```txt
-It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner). In a later run it didn't
-reach "Rank".
+It stopped at "Rank": 1 of the 3 real records that were run failed there (KeyError, run wfr_12: gw show
+acme/la-01 has the whole error). In a later run it didn't reach "Rank".
 ```
 
 A record that has not passed since, or didn't reach the step, is still an open problem: look at it before you publish.
 
-An error that looks like it holds a key or a password is neither saved nor shown, and control characters in an error are taken out.
+An error that looks like it holds a key or a password isn't kept, and control characters in an error are taken out.
 
 When nothing was confirmed on real records, the verdict opens with that, then what stopped it and what else was confirmed:
 
 ```txt
 Nothing was confirmed on real records: 0 of 10 checks, and no real record was tested.
-It stopped at "Find recent wins", the first step: all 3 real records that were run failed there (SOQL query
-can't be read near ":45 LIMIT 200"). Build was sent this error once and changed nothing: the query is right
+It stopped at "Find recent wins", the first step: all 3 real records that were run failed there (run wfr_7:
+gw show acme/la-01 has the whole error). Build was sent this failure once and changed nothing: the query is right
 for Salesforce; simulated Clay can't read it.
 Of the 10 checks: 4 by step tests on made-up inputs, 2 by reading the workflow, 4 not confirmed.
 ```
@@ -2230,6 +2249,15 @@ followed by the audience's filter in a `json` code block. Publishing also needs 
 
 #### When Clay refuses to publish
 
+What Clay says can quote a value from the draft, so the play's files and messages name only the steps it means and what is wrong in Greenware's words: something the step needs is missing, a connection between steps is wrong, a value isn't one Clay takes, or a plan, an account or a right is in the way. `gw show` prints Clay's own words on the computer that asked Clay, and Build gets them in its prompt:
+
+```txt
+Kept on this computer, in no file git takes: Clay said of the draft: Cannot publish: Node "Find similar
+companies": input "limit" is not valid
+```
+
+On another computer `gw show` prints the `gw clay workflows graph validate` command that asks again.
+
 What happens depends on why:
 
 | Why Clay refused | What the play does |
@@ -2255,8 +2283,8 @@ For a refused draft, `gw approve` runs on to the next question instead of stoppi
 acme/p-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin36
   · Publish then applies 1 go-live edit from golive.md
   · --ack-no-standards (no client standards apply) required
-  · asked again because Clay refused to publish the draft you approved before: Cannot publish: Node "Find
-    similar companies": input "limit" is not valid
+  · asked again because Clay refused to publish the draft you approved before: "Find similar companies": a
+    value isn't one Clay takes (gw show acme/p-01 has Clay's own words)
   · since that draft, Build changed "Find similar companies"
   · Clay showed nothing live at 17:35 UTC
 ```
@@ -2274,8 +2302,8 @@ A publish can time out and still go live later, with the draft as it is by then.
 If the version turns out to be live, `gw retry` records it and nobody has to do anything. Otherwise look at the workflow in Clay and record that it never went live, with the command in the play's message:
 
 ```text
-Publish: publish failed: Cannot publish: Node "Find similar companies": input "limit" is not valid. A publish
-sent at 2026-12-25 17:35 UTC never got a clear answer from Clay, so it may still go live, and Build doesn't get
+Publish: publish failed: "Find similar companies": a value isn't one Clay takes (gw show acme/p-01 has Clay's own
+words). A publish sent at 2026-12-25 17:35 UTC never got a clear answer from Clay, so it may still go live, and Build doesn't get
 the draft until that is known. Look at wf_twin1 in Clay. If no version of it went live and no request to publish it
 waits there, record that: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen. Then, or
 if one is live, gw retry acme/p-01
@@ -2286,8 +2314,8 @@ In a workspace that holds publishes for approval, a request nobody decided works
 Clay's reason can be about an account and still be the draft. Then you decide, and the message has both ways on:
 
 ```text
-Publish: publish needs Clay approval aar_held1, and approving it failed: Tool node "Find similar companies" has
-no connected account selected. Clay shows no published version. This looks like the Clay plan, billing, an
+Publish: publish needs Clay approval aar_held1, and approving it failed: "Find similar companies":
+Clay names a plan, an account or a right (gw show acme/p-01 has Clay's own words). Clay shows no published version. This looks like the Clay plan, billing, an
 account, a permission or Clay itself, not the draft: fix that in Clay, then gw retry acme/p-01 publishes the same
 draft. If it's the draft after all: Clay approval aar_held1 is undecided, and approving it would still publish
 this draft. Deny aar_held1 in Clay. Then gw reopen acme/p-01 --gate B --comment "<what Build should change in
@@ -2513,7 +2541,7 @@ Nothing was published, and the earlier approval no longer counts. Decide again: 
 | `manual`: "failed validation 2 times: attempt 2 failed with the same errors as attempt 1, so another attempt on the same inputs can't pass" | The retry was shown the errors and changed nothing they check, so the engine stopped instead of spending another attempt (even when `maxStageAttempts` allows more). The cause is usually outside the agent's output: read every error with `gw logs <client>/<play> --errors`, fix it (the client's files or settings, a decision in the plan), then `gw retry` |
 | "This play ended in the same stop as last time (2 times now)" | The stop reads the same as last time, so `next:` leads with the errors. Trying again is under `or`, and so is reopening Gate A where another plan could help: that is the last way, because it ends your approval, and Plan, Build and the tests run again. See [Troubleshooting](/reference/troubleshooting) |
 | `interrupted · <stage> stopped partway` | The process running it died (a closed terminal, a reboot, a killed job): the next `gw run`, the open board or `gw retry` goes on with it, and [`gw resume`](#after-a-reboot) with every such play at once. After 24 hours, only `gw retry` does |
-| `manual` at Build: "Clay refused to publish the draft …" or "Clay says the draft can't be published …, and no build loop left" | Read Clay's reason in the message, then the command it ends with: `gw retry <client>/<play> --from build` for a fresh loop budget, or `gw reopen … --gate A` when `golive.md` is at fault ([details](#when-clay-refuses-to-publish)) |
+| `manual` at Build: "Clay refused to publish the draft …" or "Clay says the draft can't be published …, and no build loop left" | Read Clay's own words in `gw show <client>/<play>`, then run the command the message ends with: `gw retry <client>/<play> --from build` for a fresh loop budget, or `gw reopen … --gate A` when `golive.md` is at fault ([details](#when-clay-refuses-to-publish)) |
 | `blocked` at Publish: "It isn't clear whether the draft is the reason" or "Clay refused the rebuilt draft for the same reason …" | `gw reopen <client>/<play> --gate B --comment '<what Build should change in the draft>'`, or `gw retry` once something outside the draft is fixed ([details](#when-clay-refuses-to-publish)) |
 | `blocked` at Publish: "Clay shows a version live that Gate B didn't approve" | Somebody published or edited the workflow in Clay, or changed its schedule or another setting. Pause it with `gw pause`, unpublish it in Clay, then `gw retry`; or keep it and end the play with `gw stop` ([details](/reference/troubleshooting#clay-shows-a-version-live-that-gate-b-didnt-approve)) |
 | `blocked` at Publish: "The approved version is live, and gw can't confirm the settings it runs with" | Somebody deleted a trigger from the draft right after the publish. Pause it with `gw pause`, unpublish it in Clay, then run the `gw reopen … --gate B` in the message; or keep it and end the play with `gw stop` ([details](/reference/troubleshooting#the-approved-version-is-live-and-gw-cant-confirm-the-settings-it-runs-with)) |

@@ -5,12 +5,13 @@ import { join } from "node:path";
 import { type Approved, expectedStopLines, MOST_PLAN_LINES, quoteOf, stopReview } from "../src/core/expected-stops.ts";
 import { asWords, linesOf, namesStep, sectionOf, sentencesWith } from "../src/core/plan-steps.ts";
 import { errorShown, masked, planTexts } from "../src/core/plan-text.ts";
+import { Verification } from "../src/core/schemas.ts";
 
 const none = { assertions: [] };
 const STEPS = ["Enrich", "Score", "Find", "Find buyers", "Code: fit score", "Fit >= 70", "Look up v1"];
 const quoted = (plan: string, line: string, step = "Enrich") => quoteOf(line, step, plan, none, STEPS)?.plan ?? null;
 const from = (plan: string, contract: Approved["contract"] = none): Approved => ({ play: { client: "acme", id: "la-01" }, plan, contract, names: new Map(STEPS.map((s) => [s, s])) });
-const stop = (line: string, step = "Enrich", more: object = {}) => ({ nodeId: step, runId: "wfr_1", says: "KeyError", line, error: "KeyError: 'owner'", ...more });
+const stop = (line: string, step = "Enrich", more: object = {}) => ({ nodeId: step, runId: "wfr_1", says: "KeyError", line, errorKind: "KeyError", ...more });
 const review = (plan: string, line: string, step = "Enrich", most = MOST_PLAN_LINES) => stopReview({ expectedStops: [stop(line, step)] }, from(plan), most).map((l) => l.text);
 
 const QUOTE = "A failed lookup stops the run";
@@ -122,11 +123,14 @@ test("a heading inside a code block ends no section", () => {
 test("Gate B asks the person one question, and says what it can't judge", () => {
   const plan = `## Build steps\n\n- \`Enrich\`: ${QUOTE}.\n`;
   const line = (more: object, p = plan) => expectedStopLines({ expectedStops: [stop(QUOTE, "Enrich", more)] }, from(p))[0]!;
-  expect(line({})).toBe('To check: "Enrich" stopped in 1 test on made-up inputs. Does the plan ask for this stop? Verify says so, and Greenware can\'t judge that itself. The error it stopped with: "KeyError: \'owner\'". Verify quotes plan.md line 3: gw show acme/la-01 has the whole section.');
-  expect(line({ error: undefined, hidden: true })).toContain("holds what looks like a secret, so it isn't shown here: gw clay workflows runs get wfr_1 --nodes shows the run.");
-  expect(line({ error: "401 for /v1?key=…" })).toContain('Part of it is left out ("…"): gw clay workflows runs get wfr_1 --nodes shows the run.');
+  expect(line({})).toBe('To check: "Enrich" stopped in 1 test on made-up inputs. Does the plan ask for this stop? Verify says so, and Greenware can\'t judge that itself. It stopped with KeyError in run wfr_1: gw show acme/la-01 has the whole error. Verify quotes plan.md line 3: gw show acme/la-01 has the whole section.');
+  expect(line({ errorKind: "error" })).toContain("It stopped with an error in run wfr_1: gw show acme/la-01 has the whole error.");
+  // A report an earlier Greenware saved held the error itself.
+  const old = Verification.parse({ snapshotId: "s", verdicts: [{ id: "A1", status: "unverified", evidence: "x" }], expectedStops: [{ ...stop(QUOTE), errorKind: undefined, error: "KeyError: 'pat@example.com'" }, { ...stop(QUOTE), errorKind: undefined, hidden: true }] });
+  expect(old.expectedStops!.map((x) => x.errorKind)).toEqual(["KeyError", "error"]);
+  expect(JSON.stringify(old)).not.toContain("pat@");
   // Once published, the person has answered it, and gw show no longer prints the section.
-  expect(expectedStopLines({ expectedStops: [stop(QUOTE)] }, from(plan), { published: true })).toEqual(['"Enrich" stopped in 1 test on made-up inputs. Verify said the plan asks for this stop, and Greenware can\'t judge that itself. The error it stopped with: "KeyError: \'owner\'". Verify quotes plan.md line 3.']);
+  expect(expectedStopLines({ expectedStops: [stop(QUOTE)] }, from(plan), { published: true })).toEqual(['"Enrich" stopped in 1 test on made-up inputs. Verify said the plan asks for this stop, and Greenware can\'t judge that itself. It stopped with KeyError in run wfr_1: gw show acme/la-01 has the whole error. Verify quotes plan.md line 3.']);
   expect(line({}, "# Another plan")).toContain("no longer stand in the approved plan or contract");
 });
 

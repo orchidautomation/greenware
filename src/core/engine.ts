@@ -73,7 +73,7 @@ import { readyFlag } from "./ready-reason.ts";
 import { putBackApproved } from "./approved-files.ts";
 import { acceptanceIds, earlierFailures, isGateApproved, letReportGo, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, listedAfterGateA, notCheckedLine, loadApproval, ENGINE, replanByItself, voidGateB } from "./gates.ts";
 import { clayList, LOOP_FROM, writeList } from "./fix-list.ts";
-import { capReasons, changedSinceRefused, type DraftRefusal, earlierPublishes, GO_LIVE_REFUSED, refusedDraft, reopenForDraft, SAME_REFUSAL, sameReason } from "./publish-refusal.ts";
+import { capReasons, changedSinceRefused, type DraftRefusal, earlierPublishes, GO_LIVE_REFUSED, refusedDraft, reopenForDraft, SAME_REFUSAL, savedReasons } from "./publish-refusal.ts";
 import { earlierPublish, personSaidGo, saysGo } from "./earlier-publish.ts";
 import { leftByPublish, liveAfterRefusal, liveAtGateB, liveWaysOn } from "./live-version.ts";
 import { deletedOnceLive, isDeleted, withWayOn } from "./way-on.ts";
@@ -81,6 +81,8 @@ import { overlapNote, publishInTurn } from "./overlap.ts";
 import { asksAgain, answered as clarifyAnswered, countAtGateB, endUnapplied, pickUp, voidApproval, wordsOf } from "./pick-up.ts";
 import { decidedSinceApproval } from "./shown.ts";
 import { writeAtomic } from "./fsutil.ts";
+import { SOME_ERROR } from "./error-kind.ts";
+import { clayWordsAt, hideErrorsIn } from "./private-errors.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { VERSION } from "../version.ts";
 import { SHARED_ARTIFACTS, type SharedArtifact, sharedArtifactStamps, stageArtifactErrors } from "./artifacts.ts";
@@ -772,11 +774,12 @@ function draftFailsClay(f: Factory, play: PlayState): { stopped: PlayState } | {
 function askedAgain(f: Factory, play: PlayState): string {
   const refused = play.publishRefused;
   if (!refused) return "";
+  const why = savedReasons(refused, Object.values(refused.draftNodes ?? {}).map((n) => n.name))[0] ?? "it gave no reason";
   // A gw killed right after Clay's refusal left the old approval standing: it was for a draft that no longer exists.
   const last = loadApproval(f, play, "B");
-  if (last?.decision === "approved" && last.at < refused.at) voidGateB(f, play, `Clay refused to publish it: ${refused.reasons[0] ?? "it gave no reason"}`);
+  if (last?.decision === "approved" && last.at < refused.at) voidGateB(f, play, `Clay refused to publish it: ${why}`);
   const snap = shownSnapshot(f, play);
-  return ` · asked again because Clay refused to publish the draft you approved before: ${refused.reasons[0] ?? "it gave no reason"}${snap ? ` · ${changedSinceRefused(refused, snap)}` : ""} · ${buildsFunction(play.deliverable) ? "nothing was converted into a function" : `Clay showed nothing live at ${nowIso().slice(11, 16)} UTC`}`;
+  return ` · asked again because Clay refused to publish the draft you approved before: ${why} (${clayWordsAt(play)})${snap ? ` · ${changedSinceRefused(refused, snap)}` : ""} · ${buildsFunction(play.deliverable) ? "nothing was converted into a function" : `Clay showed nothing live at ${nowIso().slice(11, 16)} UTC`}`;
 }
 
 /**
@@ -789,17 +792,17 @@ function draftRefused(f: Factory, play: PlayState, refusal: DraftRefusal): PlayS
   const first = refusal.reasons[0] ?? "it gave no reason";
   const snap = snapshotOf(f, play)!;
   const before = play.publishRefused;
-  const repeated = !refusal.goLive && sameReason(before?.reasons[0], first) && (before!.snapshotId !== snap.snapshotId || Boolean(before!.repeated));
+  const repeated = !refusal.goLive && refusal.same !== undefined && before?.same === refusal.same && (before!.snapshotId !== snap.snapshotId || Boolean(before!.repeated));
   // Saved with the play's next stage, so a gw killed in between never forgets why Gate B asks again.
-  const next: PlayState = { ...play, publishRefused: { ...refusedDraft(snap, refusal.reasons), ...(repeated ? { repeated } : {}) } };
+  const next: PlayState = { ...play, publishRefused: { ...refusedDraft(snap, refusal.reasons, refusal.same), ...(repeated ? { repeated } : {}) } };
   appendEvent(f, play, "note", { publishRefused: refusal }, "publish");
   if (repeated) {
     clayList(f, next, "publish", "the same reason as before, so a person was asked", refusal.reasons);
-    return setStatus(f, next, "blocked", `Publish: ${SAME_REFUSAL}: ${first}. ${buildsFunction(play.deliverable) ? "Nothing was converted" : "Clay shows no published version"}. ${reopenForDraft(play)} gives Build your words with Clay's reason`);
+    return setStatus(f, next, "blocked", `Publish: ${SAME_REFUSAL}: ${first} (${clayWordsAt(play)}). ${buildsFunction(play.deliverable) ? "Nothing was converted" : "Clay shows no published version"}. ${reopenForDraft(play)} gives Build your words with Clay's reason`);
   }
   // The state moves first: a gw killed in between leaves an approval of an older draft, never a play stuck at Publish.
   const back = refusal.goLive
-    ? setStatus(f, { ...next, stage: "build", gateFeedback: loopCheckpoint(play) }, "manual", `${GO_LIVE_REFUSED}: ${first}. The tested draft passes Clay's validation, so Build has nothing to fix, and Clay shows no published version. gw reopen ${refString(play)} --gate A --comment "<what golive.md should change instead>" has Plan write other edits`)
+    ? setStatus(f, { ...next, stage: "build", gateFeedback: loopCheckpoint(play) }, "manual", `${GO_LIVE_REFUSED}: ${first} (${clayWordsAt(play)}). The tested draft passes Clay's validation, so Build has nothing to fix, and Clay shows no published version. gw reopen ${refString(play)} --gate A --comment "<what golive.md should change instead>" has Plan write other edits`)
     : loopToBuild(f, next, "publish", refusal.reasons);
   voidGateB(f, back, `Clay refused to publish it: ${first}`);
   return back;
@@ -866,9 +869,9 @@ function loopToBuild(f: Factory, play: PlayState, from: keyof typeof LOOP_FROM, 
   else writeList(f, play, from, `# ${LOOP_FROM[from]} (${heading})\n\nFix every item in the draft workflow, read each node back, then stop.${ruled}\n\n${fixes.map((x) => `- ${x}`).join("\n")}\n`);
   const clay = from === "publish" ? "Clay refused to publish the draft" : from === "gate_b" ? "Clay says the draft can't be published, so Gate B wasn't asked" : null;
   // Past Verify and Audit there is no finding to accept: the play waits at Build, where a fresh loop budget can start.
-  if (spent && clay) return setStatus(f, { ...play, stage: "build", gateFeedback: loopCheckpoint(play) }, "manual", `${clay}, and no build loop left (${loops} of ${f.config.maxBuildLoops} used): ${fixes[0] ?? ""}. gw retry ${refString(play)} --from build starts a fresh loop budget`);
+  if (spent && clay) return setStatus(f, { ...play, stage: "build", gateFeedback: loopCheckpoint(play) }, "manual", `${clay}, and no build loop left (${loops} of ${f.config.maxBuildLoops} used): ${fixes[0] ?? ""} (${clayWordsAt(play)}). gw retry ${refString(play)} --from build starts a fresh loop budget`);
   if (spent) return setStatus(f, play, "manual", `${loops} build loops without passing ${from}: ${fixes[0] ?? ""}`);
-  return setStatus(f, { ...play, buildLoops: loops, stage: "build", gateFeedback: { ...loopCheckpoint(play), ...(firstStep ? { firstStep } : {}) } }, "ready", clay ? `Back to Build: ${clay}: ${fixes[0] ?? ""}` : `Back to Build: ${fixes.length} ${from} finding${fixes.length === 1 ? "" : "s"} to fix`);
+  return setStatus(f, { ...play, buildLoops: loops, stage: "build", gateFeedback: { ...loopCheckpoint(play), ...(firstStep ? { firstStep } : {}) } }, "ready", clay ? `Back to Build: ${clay}: ${fixes[0] ?? ""} (${clayWordsAt(play)})` : `Back to Build: ${fixes.length} ${from} finding${fixes.length === 1 ? "" : "s"} to fix`);
 }
 
 /**
@@ -915,9 +918,9 @@ function firstStepFinding(f: Factory, play: PlayState): { finding: string; note:
   const plan = planHash(f, play);
   if (play.firstStepSent?.plan === plan) return null;
   return {
-    sent: { plan, step: stopped.step, ...(stopped.error ? { error: stopped.error } : {}) },
-    finding: `"${stopped.step}", the first step, failed on ${stopped.of === 1 ? `the only ${stopped.kind ? "test row" : "real record"}` : `every one of the ${stopped.of} ${stopped.kind ? "test rows" : "real records"}`} Verify ran${stopped.error ? `: ${stopped.error}` : ""}. Nothing after it was tested`,
-    note: `If the step is wrong, fix it. If it is right for the client's own systems${f.config.clay === "twin" ? " and only simulated Clay can't run it" : ""}, change nothing for it: set "retestOnly" in build.json to the reason, in words a person at Gate B can read. Never bend a correct query or call so that a test gets past it. This is sent once: if the step still fails, Gate B says that nothing was tested on real records, with this error and your reason.`,
+    sent: { plan, step: stopped.step, ...(stopped.errorKind ? { errorKind: stopped.errorKind } : {}), ...(stopped.runId ? { runId: stopped.runId } : {}) },
+    finding: `"${stopped.step}", the first step, failed on ${stopped.of === 1 ? `the only ${stopped.kind ? "test row" : "real record"}` : `every one of the ${stopped.of} ${stopped.kind ? "test rows" : "real records"}`} Verify ran${stopped.errorKind && stopped.errorKind !== SOME_ERROR ? `, with ${stopped.errorKind}` : ""}${stopped.runId ? ` (gw clay workflows runs get ${stopped.runId} --nodes has the whole error)` : ""}. Nothing after it was tested`,
+    note: `If the step is wrong, fix it. If it is right for the client's own systems${f.config.clay === "twin" ? " and only simulated Clay can't run it" : ""}, change nothing for it: set "retestOnly" in build.json to the reason, in words a person at Gate B can read. Never bend a correct query or call so that a test gets past it. This is sent once: if the step still fails, Gate B says that nothing was tested on real records, with the kind of this error and your reason.`,
   };
 }
 
@@ -1883,6 +1886,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const i = findAttempt(cur, key);
     if (i < 0 || cur.attempts[i]!.endedAt || !run.lease.held()) return cur;
     keepOut();
+    hideErrorsIn(f, play, play.stage);
     // The next run would take what this one left for how it found it.
     guardPersonAnswers(play.stage, ctx.dir, questionsBefore);
     keptAfter(f, play, kept);
@@ -1904,11 +1908,13 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const lastTry = trailingFlawed({ ...play, attempts: play.attempts.slice(0, -1) }) + 1 >= f.config.maxStageAttempts;
     wroteItself = found && !told && !lastTry;
   }
-  // Taken before the result is checked, and saved with its success: whatever writes to one of these files later is seen.
-  const audited = play.stage === "audit" ? { auditedHashes: auditedHashes(f, play) } : {};
   const movedOn = readByAudit ? changedDuringAudit(f, play, readByAudit) : [];
   // Judged on what the agent left, before the engine writes anything: its own write must never make a stale file look fresh.
   const unrewritten = unrewrittenOutputs(ctx.dir, stamped);
+  // Before anything reads them, and whatever the checks say next: the person may commit these files now.
+  hideErrorsIn(f, play, play.stage);
+  // Taken before the result is checked, and saved with its success: whatever writes to one of these files later is seen.
+  const audited = play.stage === "audit" ? { auditedHashes: auditedHashes(f, play) } : {};
   // Research's agent writes its judgment; the engine writes what it can compute from it (ORCHID-731). What only the
   // agent can put right comes back as errors, in place of the ones the validator would find in the uncompleted file.
   const completionErrors = result.ok && play.stage === "research" && !unrewritten.length ? completeAudienceResolution(...audienceResolutionInputs(ctx.dir)) : [];

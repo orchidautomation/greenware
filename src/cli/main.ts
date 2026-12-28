@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { putBackLine } from "../core/approved-files.ts";
-import { confirmedLines } from "../core/confirmed.ts";
+import { confirmedLines, wholeErrors } from "../core/confirmed.ts";
 import { checksOnlyNext, PlayBusyError, putBackFirst, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
@@ -962,6 +962,9 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false, requests = f
     if (play.status === "done") for (const c of next.results ?? []) say(`\n${resultsLine(c, true)}`);
     for (const l of lastCheckLines(f, play)) say(l.warn ? yellow(block(l.text, "  ")) : l.text && block(l.text, ""));
   }
+  const errors = wholeErrors(f, play);
+  if (errors.length) say("");
+  for (const l of errors) say(block(l, ""));
   const live = liveNowLines(f, play, width);
   if (live.length) say(`\n${live.join("\n")}`);
   if (play.stage !== "gate_b") for (const l of repsChangedLines(f, play)) say(`\n${yellow(block(l.text, ""))}`);
