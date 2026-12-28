@@ -1,11 +1,14 @@
-import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lostRecipes, recipesHere, saveRecipes } from "../src/core/audience-recipes.ts";
+import { lostRecipes, recipeAudienceKeep, recipesHere, saveRecipes } from "../src/core/audience-recipes.ts";
 import type { Factory } from "../src/core/factory.ts";
 import { clientDir, loadClient } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
+import { writeSignedRecord } from "../src/core/artifacts.ts";
+import { inventoryCandidate } from "../src/core/audience-resolution.ts";
+import { createPlay, playDir } from "../src/core/play.ts";
 import type { WorkspaceFacts } from "../src/core/schemas.ts";
 import { ensureWorkspaceFacts, readWorkspaceFacts, refreshWorkspace, rereadAudiences, saveReread } from "../src/core/workspace.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
@@ -30,15 +33,18 @@ const text = (f: Factory) => readFileSync(path(f), "utf8");
 const committed = (f: Factory) => (JSON.parse(text(f)) as WorkspaceFacts).audiences.companies!;
 const filters = (facts: WorkspaceFacts | null) => facts!.audiences.companies!.map((a) => a.filter);
 /** What git carries from one machine to the other. */
-const pull = (from: Factory, to: Factory) => cpSync(clientDir(from, "acme"), clientDir(to, "acme"), { recursive: true, filter: (src) => !src.includes(".clay") });
+const pull = (from: Factory, to: Factory) => {
+  for (const name of ["workspace.json", "audience-recipes.json", "audiences.md"]) copyFileSync(path(from, name), path(to, name));
+  expect(text(to)).toBe(text(from));
+};
 const gets = () => {
   const file = join(t.f.root, "clay-calls.txt");
   return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter((l) => l.startsWith("audiences get")).length : 0;
 };
 /** Clay with two saved audiences that nobody edits, and what doesn't answer now. `filter`: what it says audseg_1 has. */
-function clay(o: { down?: "all" | "list" | "get"; filter?: unknown; edited?: boolean } = {}) {
+function clay(o: { down?: "all" | "list" | "get"; filter?: unknown; edited?: boolean; texts?: { name: string; description: string; field: string; signal: string } } = {}) {
   const at = (id: string) => (o.edited && id === "audseg_1" ? "2026-12-20T00:00:00.000Z" : "2026-12-10T00:00:00.000Z");
-  const row = (id: string) => ({ id, name: `List ${id}`, entityType: "companies", description: null, updatedAt: at(id) });
+  const row = (id: string) => ({ id, name: id === "audseg_1" && o.texts ? o.texts.name : `List ${id}`, entityType: "companies", description: id === "audseg_1" && o.texts ? o.texts.description : null, updatedAt: at(id) });
   const say = (x: object) => `echo '${JSON.stringify({ workspace: { id: "ws_demo" }, ...x })}'`;
   const fails = `echo '{"error":{"code":"network_error","message":"reset"}}' >&2; exit 5`;
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, [
@@ -46,7 +52,8 @@ function clay(o: { down?: "all" | "list" | "get"; filter?: unknown; edited?: boo
     `  "audiences list") case "$*" in *companies*) ${o.down === "list" ? fails : say({ data: [row("audseg_1"), row("audseg_2")] })};; *) ${say({ data: [] })};; esac;;`,
     `  "audiences get") case "$3" in audseg_1) ${o.down === "get" ? fails : say({ ...row("audseg_1"), filter: o.filter === undefined ? CUT : o.filter })};; *) ${say({ ...row("audseg_2"), filter: OTHER })};; esac;;`,
     `  "audiences records") ${say({ count: 42 })};;`,
-    `  "audiences fields"|"signals list") ${say({ data: [] })};;`,
+    `  "audiences fields") ${say({ data: o.texts ? [{ id: "audf_1", name: o.texts.field, dataType: "text" }] : [] })};;`,
+    `  "signals list") ${say({ data: o.texts ? [{ id: "sig_1", name: o.texts.signal, input: { audiences: { segmentIds: ["audseg_1"] } } }] : [] })};;`,
   ].join("\n"));
 }
 
@@ -178,4 +185,62 @@ test("a list Clay didn't give says nothing about its audiences: a recipe on one 
   clay({ down: "list" });
   expect((await refreshWorkspace(second, "acme")).audiences.companies).toBeUndefined();
   expect(recipesHere(second, "acme").recipes[0]!.status).toBe("active");
+});
+
+describe("what people wrote in Clay about an audience", () => {
+  const WHO = /jo@northwind|555-0132/;
+  const TEXTS = { name: "Fit, for jo@northwind.example", description: "Asked for by jo@northwind.example, 415-555-0132.\nOnly large ones", field: "Owner (jo@northwind.example)", signal: "New hires for jo@northwind.example, 415-555-0132" };
+  const SIGNAL = `sig_1 (${TEXTS.signal})`;
+  const audience = (f: Factory) => readWorkspaceFacts(path(f))!.audiences.companies!.find((a) => a.id === "audseg_1")!;
+
+  test("the committed file has no address and no phone number in any text; the machine that read them knows them, by the ids", async () => {
+    clay({ texts: TEXTS, edited: true });
+    await refreshWorkspace(first, "acme");
+    expect(text(first)).not.toMatch(WHO);
+    expect(committed(first)[0]).toMatchObject({ id: "audseg_1", name: "Fit, for [hidden-by-greenware: email]", description: "Asked for by [hidden-by-greenware: email], [hidden-by-greenware: phone number].\nOnly large ones", pinnedBy: ["sig_1 (New hires for [hidden-by-greenware: email], [hidden-by-greenware: phone number])"] });
+    expect(audience(first)).toMatchObject({ name: TEXTS.name, description: TEXTS.description, pinnedBy: [SIGNAL] });
+    expect(readWorkspaceFacts(path(first))!.fields.companies).toEqual([{ id: "audf_1", name: TEXTS.field, dataType: "text" }]);
+
+    // Another machine has them hidden until it reads Clay itself.
+    pull(first, second);
+    expect(audience(second)).toMatchObject({ description: expect.stringContaining("Only large ones"), pinnedBy: [expect.stringContaining("sig_1 (")] });
+    expect(JSON.stringify(audience(second))).not.toMatch(WHO);
+    await refreshWorkspace(second, "acme");
+    expect(audience(second)).toMatchObject({ name: TEXTS.name, description: TEXTS.description, pinnedBy: [SIGNAL] });
+
+    // A play's audiences.json is committed too.
+    const found = inventoryCandidate(readWorkspaceFacts(path(first))!, [], { role: "source", entityType: "companies", target: CUT, expected: null }, "audseg_1");
+    expect(JSON.stringify(found)).toContain("sig_1 (");
+    expect(JSON.stringify(found)).not.toMatch(WHO);
+  });
+
+  test("a file an earlier gw wrote with them is clean after one refresh, though nothing changed in Clay", async () => {
+    clay({ texts: TEXTS });
+    await refreshWorkspace(first, "acme");
+    const facts = JSON.parse(text(first)) as WorkspaceFacts;
+    Object.assign(facts.audiences.companies![0]!, { name: TEXTS.name, description: TEXTS.description, pinnedBy: [SIGNAL] });
+    writeFileSync(path(first), JSON.stringify(facts));
+    const before = gets();
+    await refreshWorkspace(first, "acme");
+    expect(gets()).toBe(before);
+    expect(text(first)).not.toMatch(WHO);
+    expect(audience(first)).toMatchObject({ description: TEXTS.description, pinnedBy: [SIGNAL] });
+  });
+
+  test("a signal that a play set up and the file has with its name hidden is one signal", async () => {
+    clay({ texts: TEXTS });
+    await refreshWorkspace(first, "acme");
+    pull(first, second);
+    const play = createPlay(second, "acme", "watch for new hires", { id: "p-01" });
+    const input = { entityType: "ACCOUNT", segmentIds: ["audseg_1"] };
+    writeFileSync(join(playDir(second, play), "prereqs.json"), JSON.stringify({ fields: [], audiences: [], records: [], external: [{ key: "signal.hires", what: "New hires", neededBy: "build" }], signals: [{ key: "signal.hires", type: "NewHire", name: `[GREENWARE] ${TEXTS.signal}`, input }] }));
+    writeSignedRecord(second, join(playDir(second, play), "setup.json"), "setup.json", { appliedAt: "2026-12-10T00:00:00.000Z", fields: {}, audiences: {}, audienceFilters: {}, existingAudiences: [], audienceCounts: {}, records: {}, external: [{ key: "signal.hires", what: "New hires", neededBy: "build", status: "done", value: "sig_1" }] });
+    expect(recipeAudienceKeep(second, "acme", "audseg_1")).toContain(`still used by signal sig_1 ([GREENWARE] ${TEXTS.signal}); retire or replan it first`);
+  });
+
+  test("Clay's own words for a plan without Audiences are kept without who asked", async () => {
+    process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `  audiences*) echo '{"error":{"code":"plan_upgrade_required","message":"The plan of jo@northwind.example has no Audiences"}}' >&2; exit 1;;`);
+    expect((await refreshWorkspace(first, "acme")).audiencesUnavailable).toContain("has no Audiences");
+    expect(text(first)).not.toMatch(WHO);
+  });
 });

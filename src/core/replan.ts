@@ -23,11 +23,12 @@ function contractScope(bytes: Buffer): string {
 /**
  * prereqs.json without `decisions`: a standing approval is only given once every open decision is answered
  * (standingApproval, gates.ts), so a replan that drops them is what the ruling asked for. One that still raises a question
- * gets a needs-ruling.md, which stops a standing approval on its own.
+ * gets a needs-ruling.md, which stops a standing approval on its own. And without `agreed`: it builds nothing, an older
+ * plan has none, and one that leaves something out stops a standing approval on its own too (autoApproveBlocker).
  */
 function prereqsScope(bytes: Buffer): string | Buffer {
   try {
-    const { decisions, ...rest } = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    const { decisions, agreed, ...rest } = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     return canonical(rest);
   } catch {
     return bytes;

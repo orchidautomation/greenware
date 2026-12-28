@@ -77,11 +77,19 @@ test("a follow-up round keeps every answer the person gave and carries the next 
   writeFileSync(join(d, "questions.json"), JSON.stringify({ round: 2, questions: [...answered, q("Q3", "P0")] }));
   expect(validateStage("clarify", d, config)).toEqual([]);
   writeFileSync(join(d, "questions.json"), JSON.stringify({ round: 1, questions: [q("Q1", "P0", { status: "answered", answer: "US and Canada", answeredBy: "human" })] }));
+  const again = "To ask something else, add a new question with a new id";
   expect(validateStage("clarify", d, config)).toEqual([
     "questions.json: round is 1; this is round 2",
-    'questions.json: Q1 was answered by human in round 1 ("US only"); keep it exactly as it was',
-    'questions.json: Q2 was assumed by default in round 1 ("d"); keep it exactly as it was',
+    `questions.json: Q1 was answered by human in round 1 ("US only"); keep it exactly as it was (answer: "US only" became "US and Canada"). ${again}`,
+    `questions.json: Q2 was assumed by default in round 1 ("d"); keep it exactly as it was (it was removed). ${again}`,
   ]);
+  // The question they answered is as much a part of the answer as its words, and so is every other field of it.
+  for (const [field, value] of [["question", "Which accounts are left out?"], ["default", "EU"], ["why", "Because"], ["priority", "P2"], ["unknowns", ["U1"]]] as const) {
+    writeFileSync(join(d, "questions.json"), JSON.stringify({ round: 2, questions: [{ ...answered[0], [field]: value }, answered[1]] }));
+    const errors = validateStage("clarify", d, config);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain(`keep it exactly as it was (${field}: `);
+  }
 });
 
 test("spec rejects a contract with pre-passed assertions or no holdout", () => {

@@ -2,6 +2,7 @@ import { dirname } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { privateClayLauncher } from "../clay/bin.ts";
 import { anyCase, BUN_PATH_CONFIGS } from "../core/factory.ts";
+import { KEPT_FILE } from "../core/kept.ts";
 import type { StageContext } from "./types.ts";
 
 /**
@@ -87,6 +88,8 @@ export function stagePolicy(ctx: StageContext): StagePolicy {
     // The person's answers: Clarify writes the questions, every later stage only reads them.
     write(inPlay("questions-round-*.json")),
     ...(ctx.stage === "clarify" ? [] : [write(inPlay("questions.json"))]),
+    // How the idea was read, which the person confirmed: Decompose writes it, every later stage only reads it.
+    ...(ctx.stage === "decompose" ? [] : [write(inPlay("breakdown.json"))]),
     // Holdouts: only Verify reads them, and only its own play's copy is ever in its folder. No other stage may read any
     // play's copy (a Verify of another play of the same client may be running next to this one). This play's is named by
     // its own folder too: when plays/<client> is a link, the first rule doesn't reach where it leads (ORCHID-722).
@@ -94,6 +97,8 @@ export function stagePolicy(ctx: StageContext): StagePolicy {
     // The context snapshot is what this stage is validated against (standards, workspace facts, decisions);
     // only the engine writes it. Other plays' snapshots are outside the working directory and already blocked.
     write(inPlay(".greenware/context/**")),
+    // What the person agreed to, as gw saved it (kept.ts): the files the stages read are compared with it.
+    write(inPlay(KEPT_FILE)),
     write(`${CLAY_SKILLS}/**`),
     // Greenware's own Clay CLI (ORCHID 591): its launcher runs every Clay call, so no stage may rewrite it.
     write(`${dirname(dirname(privateClayLauncher()))}/**`),

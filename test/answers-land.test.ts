@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { correctReading } from "../src/core/gates.ts";
+import { KEPT_FILE } from "../src/core/kept.ts";
 import { hostName, leasePath } from "../src/core/lease.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, loadQuestions, markShown, questionsPath, questionsPrint } from "../src/core/questions.ts";
@@ -180,6 +181,8 @@ async function runPrinted(at: At, text: string, typed: string): Promise<number> 
           const q = JSON.parse(before) as { questions: { question: string }[] };
           q.questions[0]!.question = "Which domains must never be emailed?";
           writeFileSync(questionsPath(f, REF), JSON.stringify(q));
+          // What gw saved of the settled questions goes with them: Clarify asked these afresh.
+          rmSync(join(playDir(f, REF), KEPT_FILE), { force: true });
         }
         const was = questionsOf(f);
         const { out } = await sh(f, how === "as printed" ? line : line.replaceAll("<your answer>", FILLED));
