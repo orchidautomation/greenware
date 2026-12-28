@@ -2276,9 +2276,18 @@ Greenware takes what a step does from the plan's "Who gets it" column. A step th
 ! Saved opt-out lists not applied: customers. The plan says nothing leaves Clay
 ```
 
-Build holds every plan to that. A step that the plan says nobody gets anything from can only hold what reads: Clay's own web research, enrichment, lookups and an HTTP call fixed at GET. Build is refused when such a step holds an MCP server, a tool or an action Greenware hasn't reviewed, an HTTP call with any other method, or a function or subworkflow Greenware can't read. Build first tries to take it out. If it can't, the play goes back to Plan by itself, and the new plan comes to you at Gate A. A function or agent that you said only reads, with [`gw client read-only`](/reference/cli#gw-client-read-only), is fine as it is. Greenware can't see the tools of an agent with account context, so it lets that one through, and Gate B lists it as not checked.
+Build holds every plan to that. A step that the plan says nobody gets anything from can only hold what reads: Clay's own web research, enrichment, lookups and an HTTP call fixed at GET, with a row's values only in its address and query fields. Build is refused when such a step holds an MCP server, a tool or an action Greenware hasn't reviewed, an HTTP call with any other method, or a function or subworkflow Greenware can't read. Build first tries to take it out. If it can't, the play goes back to Plan by itself, and the new plan comes to you at Gate A. A function or agent that you said only reads, with [`gw client read-only`](/reference/cli#gw-client-read-only), is fine as it is. Greenware can't see the tools of an agent with account context, so it lets that one through, and Gate B lists it as not checked.
 
-Publish reads your saved lists again right before it publishes. When you save a list after you approved Gate B, nothing is published, and the play goes back to Gate B, which says what changed.
+Publish reads your saved lists again right before it publishes. When you save a list after you approved Gate B, nothing is published, and the play goes back to Gate B, which says what changed. If the draft holds an earlier version of that list, Gate B's next step is `gw reject <client>/<play> --gate B --to build`, so Build puts the new one in.
+
+In a workspace that holds every publish for approval, gw reads the lists once more before it approves the request. If one was saved meanwhile, gw leaves the request alone and says which one to deny in Clay:
+
+```txt
+Gate B's approval doesn't cover this: this workflow doesn't apply every saved opt-out list, and since you approved,
+partners is new. gw published nothing now. Clay holds the request aar_held1 for this publish, and gw didn't approve
+it. Deny aar_held1 in Clay: approving it there publishes this draft as it is. Then the play goes back to Gate B:
+gw retry acme/p-01
+```
 
 The rule after a list step has to read its `clear` and have a route of its own for everybody the list didn't clear. A rule that sends everyone to the same step is refused at Plan and at Build.
 

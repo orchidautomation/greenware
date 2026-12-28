@@ -1,9 +1,9 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
-import { advance } from "../src/core/engine.ts";
+import { advance, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { decideGate, type GateDecision, loadApproval, reopenGate, reviewGate } from "../src/core/gates.ts";
 import { idleLists } from "../src/core/held-lists.ts";
@@ -429,12 +429,134 @@ for (const [what, name, cut] of [["a new list", "partners"], ["the list its step
       expect([play.stage, play.status]).toEqual(["publish", "blocked"]);
       reopenGate(f, ref, { gate: "B", comment: "put the new list in" });
       expect(loadPlay(f, ref).stage).toBe("build");
-    } else expect([play.stage, play.status]).toEqual(["gate_b", "gate"]);
+    } else {
+      expect([play.stage, play.status]).toEqual(["gate_b", "gate"]);
+      // The next step is the one that works: approving again when the list isn't in the draft, and Build when the draft holds the old one.
+      const next = nextStep(f, play).command!;
+      if (name !== DNC) expect(next).toStartWith("gw approve acme/p --gate B");
+      else {
+        expect(next).toBe(`gw reject acme/p --gate B --to build --comment "rebuild with updated ${DNC} suppression list"`);
+        expect(lines(f, "B").join("\n")).toContain(next);
+        expect(said(() => approveB(f))).toContain("--to build");
+        decideGate(f, ref, { gate: "B", decision: "rejected", to: "build", comment: "rebuild" });
+        expect(loadPlay(f, ref).stage).toBe("build");
+      }
+    }
     const twin = (...args: string[]) => JSON.parse(new ClayTwin(f.root).exec(args, f.root)!.stdout);
     expect(twin("workflows", "get", wf).publishedSnapshotId ?? null).toBeNull();
     // The draft holds the tested values again.
     const settings = twin("workflows", "graph", "get", wf, "--mode", "full").nodes.find((n: { name: string }) => n.name === "Play settings");
     expect([JSON.stringify(settings).includes('"test"'), JSON.stringify(settings).includes('"live"')]).toEqual([true, false]);
+  });
+}
+
+/** What the draft holds in the two places golive.md of `twoEdits` changes. */
+const goLiveValues = (f: Factory): unknown[] => {
+  const { nodes } = JSON.parse(new ClayTwin(f.root).exec(["workflows", "graph", "get", snapshotOf(f, ref)!.workflowId, "--mode", "full"], f.root)!.stdout) as { nodes: { name: string; tools?: { inputMappingConfig: { limit: { value: number } } }[] }[] };
+  return [JSON.stringify(nodes.find((n) => n.name === "Play settings")).includes('"live"') ? "live" : "test", nodes.find((n) => n.name === "Find similar companies")!.tools![0]!.inputMappingConfig.limit.value];
+};
+const twoEdits = { name: "scripted", async runStage(ctx: Parameters<typeof runner.runStage>[0]) {
+  const r = await runner.runStage(ctx);
+  if (ctx.stage === "plan") appendFileSync(join(ctx.dir, "golive.md"), '- node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 500\n');
+  return r;
+} } as typeof runner;
+for (const [what, name] of [["a new list", "partners"], ["the list its steps hold", DNC]] as const) {
+  test(`${what} saved while Publish is at work, and putting the tested values back fails halfway: the command it names finishes that`, async () => {
+    t = tempFactory();
+    const f = t.f;
+    save(f, DNC);
+    await toGateA(f, ref, twoEdits);
+    approveShown(f, ref, waive);
+    await advance(f, ref, { runner: twoEdits });
+    approveB(f);
+    const real = ClayTwin.prototype.exec;
+    let edits = 0;
+    const spy = spyOn(ClayTwin.prototype, "exec").mockImplementation(function (this: ClayTwin, args: string[], ...rest) {
+      const edit = args[1] === "nodes" && args[2] === "update";
+      // Two edits go in, the first comes out again, and Clay refuses the second.
+      if (edit && ++edits === 4) return { exitCode: 1, stdout: "", stderr: '{"error":{"code":"bad_request","message":"no"}}' };
+      const r = real.call(this, args, ...rest);
+      if (edit && edits === 2) save(f, name, three);
+      return r;
+    });
+    let play;
+    try {
+      play = await advance(f, ref, { runner: twoEdits });
+    } finally {
+      spy.mockRestore();
+    }
+    expect([edits, play.stage, play.status]).toEqual([4, "publish", "blocked"]);
+    expect(goLiveValues(f)).not.toEqual(["live", 500]);
+    expect(goLiveValues(f)).not.toEqual(["test", 25]);
+    const way = name === DNC ? `gw reopen acme/p --gate B --comment "rebuild with the updated ${DNC} suppression list"` : "gw retry acme/p";
+    expect(play.statusMessage).toContain(`putting the tested values back failed: `);
+    expect(play.statusMessage).toEndWith(`This tries again, and then ${name === DNC ? "Build puts the updated list in" : "the play goes back to Gate B"}: ${way}`);
+    expect(play.statusMessage!.match(/gw re\w+/g)).toEqual([way.slice(0, way.indexOf(" acme"))]);
+    expect(nextStep(f, play).command).toStartWith(way.replace(/ --comment.*/, ""));
+    if (name === DNC) reopenGate(f, ref, { gate: "B", comment: "rebuild" });
+    else {
+      resetForRetry(f, ref);
+      expect(await advance(f, ref, { runner: twoEdits })).toMatchObject({ stage: "gate_b", status: "gate", statusMessage: expect.stringContaining("partners is new") });
+    }
+    expect(loadPlay(f, ref).stage).toBe(name === DNC ? "build" : "gate_b");
+    expect(goLiveValues(f)).toEqual(["test", 25]);
+  });
+}
+
+for (const [what, name, at] of [["a new list", "partners", "workflows publish"], ["the list its steps hold", DNC, "workflows publish"], ["the list its steps hold, right as gw approves,", DNC, "approvals get"]] as const) {
+  test(`${what} saved while Clay holds the publish for approval: gw doesn't approve it, and says which request to deny and what works then`, async () => {
+    const f = copy(listed);
+    approveShown(f, ref, waive);
+    await advance(f, ref, { runner });
+    approveB(f);
+    const wf = snapshotOf(f, ref)!.workflowId;
+    const request = `aar_twinpub${wf.slice(3)}`;
+    const approved: string[] = [];
+    let [saved, denied] = [false, false];
+    const real = ClayTwin.prototype.exec;
+    const before = process.env.GW_TWIN_PUBLISH_APPROVAL;
+    process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
+    const spy = spyOn(ClayTwin.prototype, "exec").mockImplementation(function (this: ClayTwin, args: string[], ...rest) {
+      const call = args.slice(0, 2).join(" ");
+      if (call === "approvals approve") approved.push(args[2]!);
+      const r = real.call(this, args, ...rest);
+      if (call === at && !saved) {
+        saved = true;
+        save(f, name, three);
+      }
+      // As Clay shows a request: with its result, and denied once the person has done that.
+      return call === "approvals get" ? { ...r!, stdout: JSON.stringify({ ...JSON.parse(r!.stdout), ...(denied ? { decision: "denied" } : {}), result: null }) } : r;
+    });
+    try {
+      const play = await advance(f, ref, { runner });
+      expect([saved, approved, play.stage, play.status]).toEqual([true, [], "publish", "blocked"]);
+      const way = name === DNC ? `gw reopen acme/p --gate B --comment "rebuild with the updated ${DNC} suppression list"` : "gw retry acme/p";
+      expect(play.statusMessage).toContain(name === DNC ? `the saved opt-out list ${DNC} changed after Build` : "since you approved, partners is new");
+      expect(play.statusMessage).toEndWith(`Clay holds the request ${request} for this publish, and gw didn't approve it. Deny ${request} in Clay: approving it there publishes this draft as it is. Then ${name === DNC ? "Build puts the updated list in" : "the play goes back to Gate B"}: ${way}`);
+      const next = nextStep(f, play);
+      expect(next.command).toStartWith(way.replace(/ --comment.*/, ""));
+      expect(next).toMatchObject({ needsHuman: true, reason: expect.stringContaining(`Deny ${request} in Clay`) });
+      const go = async () => {
+        if (name === DNC) return reopenGate(f, ref, { gate: "B", comment: "rebuild" });
+        resetForRetry(f, ref);
+        await advance(f, ref, { runner });
+      };
+      // While it is undecided, that same command says so again and changes nothing.
+      if (name === DNC) expect(await go().then(() => "", (e: Error) => e.message)).toContain(`Deny ${request} in Clay`);
+      else {
+        await go();
+        expect(loadPlay(f, ref)).toMatchObject({ stage: "publish", status: "blocked", statusMessage: expect.stringContaining(`Deny ${request} in Clay`) });
+      }
+      denied = true;
+      await go();
+      expect([approved, loadPlay(f, ref).stage]).toEqual([[], name === DNC ? "build" : "gate_b"]);
+      expect(JSON.parse(real.call(new ClayTwin(f.root), ["workflows", "get", wf], f.root)!.stdout).publishedSnapshotId ?? null).toBeNull();
+      expect(goLiveValues(f)[0]).toBe("test");
+    } finally {
+      spy.mockRestore();
+      if (before === undefined) delete process.env.GW_TWIN_PUBLISH_APPROVAL;
+      else process.env.GW_TWIN_PUBLISH_APPROVAL = before;
+    }
   });
 }
 

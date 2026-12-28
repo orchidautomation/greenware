@@ -17,7 +17,7 @@ import { NO_REPS, nothingHandedOff } from "./play-reps.ts";
 import { changeCommand, loadQuestions, questionsPrint } from "./questions.ts";
 import { oneLine, visible } from "./reasons.ts";
 import { todoText } from "./review.ts";
-import { planLists, undecidedText } from "./saved-lists.ts";
+import { passedOver, undecidedText } from "./saved-lists.ts";
 import type { AcceptedByYes, Covered, PlayState } from "./schemas.ts";
 import { applySetup, loadPrereqs, pendingBuildTodos, type SavedAudienceChange } from "./setup.ts";
 
@@ -96,7 +96,7 @@ export function consentAsks(f: Factory, play: PlayState): GateAsk[] {
     ...(prereqs?.existingTables ?? []).filter((use) => !allowed.includes(use)).map((use): GateAsk => ({ kind: "table", flag: { name: "--allow-table", value: use }, text: `${use}: ${use.startsWith("source:") ? "the workflow reads this table's rows" : "you import a CSV into this table by hand"}` })),
     ...(map.length ? [{ kind: "field_map", flag: { name: "--waive-field-map", value: fieldMapToken(f, play, gateHash(f, play, "A"), map) }, text: `approving creates new fields that duplicate ones the client has: ${map.map((r) => `"${oneLine(r.field)}" (fields.${r.concept}: ${stop(r.reason)})`).join("; ")}` } satisfies GateAsk] : []),
     ...loadAudienceChanges(f, play).map((c): GateAsk => ({ kind: "audience", flag: { name: "--update-audience", value: c.id }, change: { saved: c.saved, reviewed: c.reviewed, ...(c.reach ? { reach: c.reach } : {}) }, text: `approving changes a saved audience: ${c.lines.map((l) => oneLine(l)).join("; ")}` })),
-    ...planLists(f, play).undecided.map((x): GateAsk => ({ kind: "list", flag: { name: "--without-list", value: x.list }, text: undecidedText(f, play, x) })),
+    ...passedOver(f, play).undecided.map((x): GateAsk => ({ kind: "list", flag: { name: "--without-list", value: x.list }, text: undecidedText(f, play, x) })),
   ], "text");
 }
 

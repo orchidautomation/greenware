@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { buildFixableFindings, fixableFindings, noBuildLoopLeft, stoppedOn } from "./checks.ts";
+import { rebuildCommand } from "./freeze.ts";
 import { readSnapshot } from "./snapshot.ts";
+import { suppressionListDrift } from "./suppression.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { confirmedOpening } from "./confirmed.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
@@ -487,6 +489,17 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           review: gateReviewFiles(f, play, "B"),
         };
       }
+      // A list the draft holds was saved again: approving is refused until Build has put the new one in. A value only the person can give comes first, since Build needs it too.
+      const old = gate === "B" && !gateBNeeds(f, play)?.value ? suppressionListDrift(f, play, readSnapshot(f, play).snap?.suppressionHashes) : [];
+      if (old.length) {
+        return {
+          action: "reject_gate",
+          command: rebuildCommand(f, play, "human", `rebuild with updated ${old.join(", ")} suppression list`),
+          needsHuman: true,
+          reason: `the saved opt-out list${old.length === 1 ? "" : "s"} ${old.join(", ")} changed after Build, and the draft still holds ${old.length === 1 ? "the earlier one" : "the earlier ones"}, so Gate B can't be approved. Rejecting has Build put the updated list in, and Verify test that draft`,
+          review: gateReviewFiles(f, play, "B"),
+        };
+      }
       if (play.deliverable !== "workflow") {
         const fn = buildsFunction(play.deliverable);
         const list = fn && gate === "A" ? gateAList(f, play) : null;
@@ -752,7 +765,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           action: "reopen",
           command: `gw reopen ${ref} --gate B --comment "<what to re-check>"`,
           needsHuman: true,
-          reason: `the draft no longer matches what was reviewed (${cut(msg, 200)}); a retry repeats the same failure, so the user reopens Gate B: Build restores or re-records it, Verify and Audit run again, and they approve again`,
+          reason: `the draft no longer matches what was reviewed (${cut(msg, 600)}); a retry repeats the same failure, so the user reopens Gate B: Build restores or re-records it, Verify and Audit run again, and they approve again`,
           review: existing(f, play, GATE_B_FILES),
         };
       }
@@ -804,6 +817,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           reason: `Clay may have accepted the submission, so a retry never resends it: check Clay for it, and if it isn't there the user reopens Gate ${unconfirmed} and re-approves to send it once more`,
           alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
         };
+      }
+      // A request gw didn't approve is the person's to deny in Clay: a retry before that says the same again.
+      if (play.status === "blocked" && play.stage === "publish" && /, and gw didn't approve it\. Deny /.test(msg)) {
+        return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: cut(msg.replace(/^Publish: /, ""), 600), review: existing(f, play, GATE_B_FILES) };
       }
       if (play.status === "blocked" && play.deliverable === "one_off_search" && play.stage === "publish") {
         const said = (play.statusMessage ?? "").replace(/^Publish: /, "");
