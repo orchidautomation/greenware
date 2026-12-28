@@ -88,7 +88,7 @@ export function stillOut(f: Factory, play: PlayState, stage: "human" | "publish"
  * What a play stopped at Publish leaves in Clay, or null when nothing it sent is live or can still go live. Asked by
  * whoever takes the play out of Publish: `gw reopen`, which gives the draft to Build or Plan, and `gw stop`.
  */
-export function leftByPublish(f: Factory, play: PlayState): (Omit<MayLand, "todo"> & { todo?: string }) | null {
+export function leftByPublish(f: Factory, play: PlayState, read?: NonNullable<PlayState["publishSeen"]>["requests"]): (Omit<MayLand, "todo"> & { todo?: string }) | null {
   if (play.stage !== "publish" || play.deliverable !== "workflow") return null;
   const wf = earlierPublishes(f, play).workflowId;
   if (!wf) return null;
@@ -98,5 +98,5 @@ export function leftByPublish(f: Factory, play: PlayState): (Omit<MayLand, "todo
     return now.snapshotId ? { what: `${wf} is live in Clay at snapshot ${now.snapshotId}` } : null;
   };
   // Read again last of all: a publish can land while its request is being read.
-  return live() ?? stillOut(f, play, "human") ?? live();
+  return live() ?? stillOut(f, play, "human", read) ?? live();
 }

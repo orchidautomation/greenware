@@ -52,7 +52,8 @@ import { buildTriggerNames, checkedPlanTriggers, type GoLiveEdit, goLiveBuildErr
 import { givenValues, loadPrereqs, loadSetup, playSettings } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished, revertGoLive } from "./golive-publish.ts";
 import { clayPassing, type Passing } from "./passing.ts";
-import { CUT_OFF, INSPECT, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, NO_ACCESS, type Refused, reopenForDraft, settleSeenLive, UNCLEAR } from "./publish-refusal.ts";
+import { earlierPublish } from "./earlier-publish.ts";
+import { CUT_OFF, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, earlierPublishes, NO_ACCESS, type Refused, reopenForDraft, settleSeenLive, UNCLEAR } from "./publish-refusal.ts";
 import { approvalDecision, HeldRequest, liveWaysOn, type MayLand, stillOut, WENT_LIVE } from "./live-version.ts";
 import { describeSibling } from "./live-workflows.ts";
 import { liveBesides } from "./overlap.ts";
@@ -763,7 +764,7 @@ const FunctionSubmission = z.object({ review: z.string(), approvedAt: z.string()
  * what the publish itself failed on, when that passes with time, whatever Clay answered since. `backToGateB`: Gate
  * B's approval doesn't cover what would go live now, so the person is asked again, and `error` is what they are told.
  */
-type PublishResult = { ok: true; versionNumber: number | null; notes?: PlayState["liveNotes"] } | { ok: false; error: string; draft?: DraftRefusal; unclear?: string[]; waits?: NonNullable<PlayState["refusalWaits"]>; seen?: PlayState["publishSeen"]; backToGateB?: true; final?: true; passing?: Passing | null };
+type PublishResult = { ok: true; versionNumber: number | null; notes?: PlayState["liveNotes"] } | { ok: false; error: string; draft?: DraftRefusal; unclear?: string[]; waits?: NonNullable<PlayState["refusalWaits"]>; backToGateB?: true; final?: true; passing?: Passing | null };
 
 /**
  * Clay's own validation of the play's draft: what it finds wrong, [] when it passes. Throws ClayUnavailableError when
@@ -1020,17 +1021,36 @@ export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): st
  * workflow's latest snapshot is still the one Gate B approved, and never launching draft sequences. `owed`: what the
  * person still owes. Nothing is sent then, but a version an earlier publish put live is recorded all the same.
  */
-export function runPublish(f: Factory, play: PlayState, owed?: string): PublishResult {
+export function runPublish(f: Factory, play: PlayState, o: PublishRun = {}): PublishResult & { seen?: PlayState["publishSeen"] } {
   let r: PublishResult;
+  const look: Look = { requests: {} };
   try {
-    r = publishPlay(f, play, owed);
+    r = publishPlay(f, play, o, look);
   } catch (e) {
     // Clay didn't answer one of the checks: the message says how to try again.
     if (!(e instanceof DraftUnread)) throw e;
-    return { ok: false, error: e.message };
+    r = { ok: false, error: e.message };
+  }
+  // Every end leaves on record what Clay showed, also of the requests this end didn't need to ask about.
+  if (!r.ok && look.seen) {
+    if (earlierPublishes(f, play).held.some((h) => !look.requests[h.id])) stillOut(f, play, "publish", look.requests);
+    return { ...r, seen: { ...look.seen, requests: look.requests } };
   }
   if (r.ok && (play.deliverable === "workflow" || buildsFunction(play.deliverable))) recordLive(f, play);
   return r;
+}
+
+interface PublishRun {
+  /** What the person still owes: Publish then only says what comes first. */
+  owed?: string;
+  /** Nobody said go for this run: with an earlier publish open it only looks, and records a version that is live. */
+  unasked?: boolean;
+}
+
+/** What a run of Publish saw in Clay: the last read of the workflow, and every request it read. */
+interface Look {
+  seen?: { live: string | null; sent: number };
+  requests: NonNullable<PlayState["publishSeen"]>["requests"];
 }
 
 /** Signs which version went live, so what Build recorded of its lists is never taken for another version's. A yes to lists nobody could check goes with it. */
@@ -1048,7 +1068,7 @@ function recordLive(f: Factory, play: PlayState): void {
   if (approval && yes?.lists) rememberListCheck(f, play.client, { workflowId, version: live.publishedSnapshotId, lists: yes.lists }, yes.why, approval.by, approval.at);
 }
 
-function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult {
+function publishPlay(f: Factory, play: PlayState, { owed, unasked }: PublishRun, look: Look): PublishResult {
   if (play.deliverable === "one_off_search") {
     try {
       const error = runSearch(f, play);
@@ -1078,6 +1098,7 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
   const readWorkflow = (): { publishedSnapshotId: string | null; url: string | null } | string => {
     const r = clay(f, play, "publish", ["workflows", "get", snap.workflowId]);
     const wf = z.object({ id: z.literal(snap.workflowId), publishedSnapshotId: z.string().min(1).nullable(), url: z.string().nullish() }).safeParse(r.json);
+    if (r.exitCode === 0 && wf.success) look.seen = { live: wf.data.publishedSnapshotId, sent: earlierPublishes(f, play).count };
     return r.exitCode === 0 && wf.success ? { publishedSnapshotId: wf.data.publishedSnapshotId, url: wf.data.url ?? null } : `cannot read ${snap.workflowId} to see whether it is published (workflows get exit ${r.exitCode})`;
   };
   const dir = playDir(f, play);
@@ -1171,7 +1192,7 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
     if (!refusal && !decided) return { ok: false, error: `${failure}. Clay shows no published version; ${readsFirst}.`, passing };
     // Until every publish of this draft has a known answer, the draft stays as it was sent: what goes live is the draft
     // as it is when Clay gets to it, so nobody may change it, neither gw nor Build.
-    const unsure = stillOut(f, play, "publish");
+    const unsure = stillOut(f, play, "publish", look.requests);
     if (!refusal) return { ok: false, error: `${failure}. ${unsure ? `${unsure.what}. ${unsure.todo}. Then` : "Clay shows no published version."} ${reopenForDraft(play)}: Build makes another draft, and your approval of that one sends a new request` };
     if (unsure && refusal.about === "access") return { ok: false, error: `${failure}. Clay shows no published version. ${NO_ACCESS}: fix that in Clay, then gw retry ${refString(play)} publishes the same draft. If it's the draft after all: ${unsure.what}. ${unsure.todo}. Then ${reopenForDraft(play)}` };
     if (unsure) return { ok: false, error: `${failure}. ${staysFor(play, unsure)}` };
@@ -1196,10 +1217,9 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
   const waits = play.refusalWaits;
   if (waits && waits.about !== "access" && waits.snapshotId === snap.snapshotId && waits.approvedAt === approval?.at) return notPublished(waits.failure, waits);
   /** What Clay may have live although gw published nothing: a version nobody recorded, or an earlier publish with no answer. */
-  const requests: NonNullable<PlayState["publishSeen"]>["requests"] = {};
   const elsewhere = (): string | null => {
     if (before.publishedSnapshotId) return `Clay shows ${snap.workflowId} live at snapshot ${before.publishedSnapshotId}${before.publishedSnapshotId === snap.snapshotId ? ", the draft as it was tested" : ""}, and this play has no record of that: somebody published it in Clay, or an earlier publish landed. Unpublish it there if it shouldn't run`;
-    const out = stillOut(f, play, "publish", requests);
+    const out = stillOut(f, play, "publish", look.requests);
     return out && `${out.what}${/ still (?:go live|publish)/.test(out.what) ? "" : ", so a version may still go live"}. ${out.todo}`;
   };
   const known = () => elsewhere() ?? "Clay shows no version live";
@@ -1209,7 +1229,13 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
   if (unanswered) return { ok: false, final: true, error: `${CUT_OFF} ${snap.workflowId}. It isn't live, but Clay may hold that request for approval, so nothing is sent again. Look for it in Clay and approve or decline it, record what you found (${resolveCallCommand(play.client, unanswered.callId)}), then gw retry ${refString(play)}` };
   if (owed) {
     const live = elsewhere();
-    return { ok: false, final: true, error: `${owed}. gw published nothing now${live ? `. ${live}` : ""}`, seen: { live: before.publishedSnapshotId, requests } };
+    return { ok: false, final: true, error: `${owed}. gw published nothing now${live ? `. ${live}` : ""}` };
+  }
+  // Clay was read just now, so this is what it shows: with nothing open, the play goes on by itself.
+  if (unasked) {
+    elsewhere();
+    const first = earlierPublish(f, { ...play, publishSeen: { ...look.seen!, requests: look.requests } });
+    if (first) return { ok: false, final: true, error: `${first.why}. gw published nothing now. Then gw retry ${refString(play)}` };
   }
   // Gate B refuses this now, but a play an older gw took past it is only stopped here. Nothing was changed or sent.
   found = neverOnAtPublish(f, play);
@@ -1281,7 +1307,7 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
   const claimed = out?.workflow?.publishedSnapshotId;
   if (after.publishedSnapshotId !== publishing || (claimed && claimed !== after.publishedSnapshotId)) {
     const expected = publishing === snap.snapshotId ? `the snapshot ${snap.snapshotId} Gate B approved` : `the snapshot ${publishing} Publish made by applying golive.md to the tested ${snap.snapshotId}`;
-    return { ok: false, error: `Clay shows ${snap.workflowId} published at snapshot ${after.publishedSnapshotId}${claimed && claimed !== after.publishedSnapshotId ? ` (the publish answer said ${claimed})` : ""}, not ${expected}. ${INSPECT}` };
+    return { ok: false, error: `Clay shows ${snap.workflowId} published at snapshot ${after.publishedSnapshotId}${claimed && claimed !== after.publishedSnapshotId ? ` (the publish answer said ${claimed})` : ""}, not ${expected}. Nothing was recorded; inspect the workflow in Clay.` };
   }
   if (!edits.length) return record(after, out?.publishedVersion ?? null, false);
   // What went live is read back from Clay, never assumed from the edit having been sent.

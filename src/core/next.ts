@@ -40,9 +40,10 @@ import { gateBNeeds, owedSummary, owedTodos } from "./owed.ts";
 import { draftLacks, loadPrereqs, loadSetup, missingWords, notNeededWhen, pendingBuildTodos, personTodos, type PublishStop, publishStop, setupLost, SETUP_WITHOUT_COPY, OWED_STOP } from "./setup.ts";
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
+import { type EarlierPublish, earlierPublish } from "./earlier-publish.ts";
 import { WENT_LIVE } from "./live-version.ts";
 import { readLedger } from "./ledger.ts";
-import { ALREADY_DECIDED, earlierPublishes, GO_LIVE_REFUSED, CUT_OFF, INSPECT, MAY_LAND, NO_ACCESS, notLiveCommand, openPublishes, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
+import { ALREADY_DECIDED, earlierPublishes, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, notLiveCommand, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
 import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
 
 /**
@@ -158,7 +159,7 @@ const snapshotId = (f: Factory, play: PlayState): string => readSnapshot(f, play
 const CALLS_CLAY: ReadonlySet<NextAction> = new Set(["approve_gate", "rule", "run", "open_tab"]);
 
 export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next {
-  const n = notAgain(f, play, asPublishSaid(f, play, stepFor(f, play, run)));
+  const n = personFirst(f, play, notAgain(f, play, asPublishSaid(f, play, stepFor(f, play, run))), run);
   if ((play.status !== "gate" && play.status !== "ready") || !CALLS_CLAY.has(n.action) || !loginExpired(f, play.client)) return n;
   const { alternatives = [], ...held } = n;
   return {
@@ -189,7 +190,7 @@ const does = (command: string | null) => command?.split(/ --(?:comment|value|no-
  * what they look for in Clay (lookFirst): once that is settled, the code in the text is refused.
  */
 function asPublishSaid(f: Factory, play: PlayState, n: Next): Next {
-  if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || publishWaits(f, play) || beforePublishing(f, play)) return n;
+  if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || publishWaits(f, play) || (OWED_STOP.test(play.statusMessage ?? "") && earlierPublish(f, play))) return n;
   const gone = approvalGone(f, play);
   if (gone && (gone.edited || gone.command === n.command)) return n;
   const [first, ...rest] = waysNamed(play);
@@ -289,50 +290,50 @@ export function publishWaits(f: Factory, play: PlayState): PublishStop | null {
 /** What stops an approved play at Publish before it has run again, in one sentence for the board and the inbox. Null when nothing does. */
 export function publishNeeds(f: Factory, play: PlayState): string | null {
   const gone = approvalGone(f, play);
-  return gone ? gone.problem.split(". ")[0]! : publishWaits(f, play)?.problem.split(". Then ")[0] ?? null;
+  const needs = gone ? gone.problem.split(". ")[0]! : publishWaits(f, play)?.problem.split(". Then ")[0];
+  const first = publishFirst(f, play)?.why;
+  return needs && first ? `${needs}. First: ${first}` : needs ?? first ?? null;
 }
 
-/**
- * What may still put a version live, or already has, while Publish is stopped on what a person owes. The ledger says which
- * publishes have no answer and which ones Clay held for approval; what Clay showed of those, and a live version no play
- * recorded, is what the stop saved (publishSeen). A stop that saved none says nothing about Clay, so the person looks there
- * first. None of it is read from the stop's words. `undecided`: a request that a retry would approve.
- */
-function beforePublishing(f: Factory, play: PlayState): { why: string; record: string | null; undecided: boolean } | null {
-  if (!OWED_STOP.test(play.statusMessage ?? "")) return null;
-  const { running, open, held, ...sent } = earlierPublishes(f, play);
-  const workflowId = sent.workflowId ?? "the workflow";
-  const seen = play.publishSeen;
-  const { live, requests } = seen ?? { live: null, requests: {} };
-  const waiting = held.filter((h) => !seen || ["undecided", "unread"].includes(requests[h.id] ?? "") || (!requests[h.id] && !h.settled));
-  const approved = held.filter((h) => requests[h.id] === "approved" && !h.settled);
-  const calls = [...new Set([...open.filter((c) => c.args[0] !== "approvals"), ...approved.flatMap((h) => h.ask)])];
-  const said = calls.length ? openPublishes(play, calls, workflowId) : null;
-  const shown = [
-    !seen && (sent.workflowId || running || open.length || held.length) && `An earlier gw stopped this play, and what Clay showed then isn't on record, so a version may be live. Look at ${workflowId} in Clay, and unpublish a version that shouldn't run`,
-    live && `Clay shows ${workflowId} live at snapshot ${live}, and this play has no record of that. Unpublish it there if it shouldn't run`,
-    running && "Another gw process is still publishing it. Wait until that has ended",
-    ...waiting.map((h) => `${requests[h.id] === "undecided" ? `Clay approval ${h.id} ${UNDECIDED}` : `Clay held a publish of this draft for approval ${h.id}, and gw doesn't know that it was denied`}. Deny ${h.id} in Clay`),
-  ].filter(Boolean);
-  const why = [...shown, ...(said ? [`${said.what}. ${said.todo}`] : [])].join(". ");
-  // With a version live or a request held, that a call did not happen isn't the first thing to say.
-  return why ? { why, record: !shown.length && calls[0] ? notLiveCommand(play, calls[0]) : null, undecided: waiting.length > 0 } : null;
-}
+const PUBLISHES = "A gw retry before that publishes the play: gw then approves the request itself";
 
-/** The step once what the person owed is recorded, while another publish could be a second one or approve a held request: that comes first. */
-function settleFirst(f: Factory, play: PlayState): Next | null {
-  const first = beforePublishing(f, play);
-  if (!first) return null;
+/** What the person does about an earlier publish, and then says go: once nothing else is in the way of publishing. */
+function settleFirst(play: PlayState, first: EarlierPublish): Next {
   const retry: Next = { action: "retry", command: `gw retry ${refString(play)}`, needsHuman: true, reason: "when a version is live, or once every such publish is recorded: it reads Clay first. Run before that, it publishes again" };
   if (first.record) return { action: "resolve_call", command: first.record, needsHuman: true, reason: `${first.why}. Only the user records that nothing went live, once they have looked; then gw retry publishes`, alternatives: [retry] };
-  return { ...retry, reason: `${first.why}. ${first.undecided ? "Only the user can deny it. A gw retry before that publishes the play: gw then approves the request itself" : "Once the user has settled that, retry publishes what Gate B approved"}` };
+  return { ...retry, reason: `${first.why}. ${first.undecided ? `Only the user can deny it. ${PUBLISHES}` : "Once the user has settled that, retry publishes what Gate B approved"}` };
 }
 
-/** What a view says beside the retry of a play stopped at Publish, when that retry would publish although an earlier publish isn't settled. */
-export function retryPublishes(f: Factory, play: PlayState): { why: string; undecided: boolean } | null {
-  if (play.status !== "blocked" || play.stage !== "publish" || approvalGone(f, play) || publishWaits(f, play)) return null;
-  const why = settleFirst(f, play)?.reason;
-  return why ? { why, undecided: Boolean(beforePublishing(f, play)?.undecided) } : null;
+/** Whether a run of the play is under way, so that there is nothing to say before it starts. */
+const runsNow = (f: Factory, play: PlayState, run?: RunInspection): boolean => ["running", "ready"].includes(play.status) && (run ?? inspectRun(f, play)).state === "live";
+
+/**
+ * With an earlier publish open, no step at Publish goes on without the person, whatever stopped the play and also when it
+ * is ready: starting it again is theirs to say, and any other step says what comes first.
+ */
+function personFirst(f: Factory, play: PlayState, n: Next, run?: RunInspection): Next {
+  const first = earlierPublish(f, play);
+  if (!first || runsNow(f, play, run)) return n;
+  const alternatives = n.alternatives?.map((a) => ({ ...a, needsHuman: a.needsHuman || a.action !== "logs" }));
+  if (["run", "open_tab", "wait", "retry"].includes(n.action) && !n.needsHuman) {
+    const step = settleFirst(play, first);
+    const why = play.status === "blocked" || play.status === "manual" ? cut((play.statusMessage ?? "").replace(/^Publish: /, "").split(/\. (?:First: |gw published nothing now)/)[0]!, 300) : "";
+    // What the person owed is done, so that stop says nothing any more; another one still names what else is wrong.
+    const also = why && !OWED_STOP.test(play.statusMessage ?? "") && !first.why.startsWith(why.slice(0, 60)) ? `. It stopped because ${why}` : "";
+    return { ...step, reason: `${step.reason}${also}`, alternatives: [...(step.alternatives ?? []), ...(alternatives ?? []).filter((a) => a.command !== step.command)] };
+  }
+  const said = first.about.every((x) => n.reason.includes(x)) ? n.reason : `${n.reason}. First: ${first.why}`;
+  // A plain retry approves the request: said beside each one, however the step came about.
+  const warns = first.undecided && n.command === `gw retry ${refString(play)}` && !said.includes(PUBLISHES);
+  return { ...n, needsHuman: true, reason: warns ? `${said}. ${PUBLISHES}` : said, ...(alternatives ? { alternatives } : {}) };
+}
+
+/** What every view says first of a play at Publish with an earlier publish open, and that a retry publishes where it does. */
+export function publishFirst(f: Factory, play: PlayState, run?: RunInspection): { why: string; undecided: boolean } | null {
+  const first = earlierPublish(f, play);
+  if (!first || !["blocked", "manual", "ready", "running"].includes(play.status) || runsNow(f, play, run)) return null;
+  const stopsAgain = approvalGone(f, play) || publishWaits(f, play);
+  return { why: stopsAgain ? first.why : settleFirst(play, first).reason, undecided: first.undecided };
 }
 
 /** Publish waits for something the person still owes: running it stops there again, and only Gate B takes a yes to publishing without it. */
@@ -340,7 +341,7 @@ function owedAtPublish(f: Factory, play: PlayState): Next | null {
   const owed = publishWaits(f, play);
   if (!owed) return null;
   // A version Clay shows live comes with the stop, and has to be dealt with first.
-  const live = beforePublishing(f, play)?.why;
+  const live = earlierPublish(f, play)?.why;
   const keys = owed.without?.keys ?? [];
   const around: Next[] = owed.without ? [{ action: "reopen", command: owed.without.command, needsHuman: true, reason: `only if the user says to publish without ${keys.join(" and ")}: it is built and checked again, and Gate B takes that yes with ${keys.map((k) => `--ack-todo ${k}`).join(" ")}` }] : [];
   const notNeeded = owed.notNeeded.map((command): Next => ({ action: "record_todo", command, needsHuman: true, reason: "only if the user says that no step needs the value, or that one holds it in another form; then gw retry publishes" }));
@@ -793,8 +794,6 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       const owes = owedAtPublish(f, play);
       if (owes) return owes;
       if (play.stage === "publish" && OWED_STOP.test(msg)) {
-        const first = settleFirst(f, play);
-        if (first) return first;
         return { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "what Publish waited for is recorded: this publishes what Gate B approved" };
       }
       const notApproved = play.status === "blocked" ? /approvals\/([AB])\.json is empty, cut short or not JSON/.exec(msg)?.[1] : undefined;
@@ -924,10 +923,6 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
             { action: "reopen", command: reopenForDraft(play), needsHuman: true, reason: `when it's the draft after all${deny ? `, once ${deny} is denied in Clay` : record ? ", once every such publish is recorded" : ""}` },
           ],
         };
-      }
-      // Clay shows another version live than the one gw published: only a person can say which one should run.
-      if (atPublish && msg.includes(INSPECT)) {
-        return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `${cut(said, 400)} Only the user can say whether that version should run: once they have settled it there, retry goes on` };
       }
       // Clay keeps answering with a request that was decided: publishing the same draft again only ends here again.
       if (atPublish && msg.includes(ALREADY_DECIDED)) {

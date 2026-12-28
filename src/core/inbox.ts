@@ -21,7 +21,7 @@ import { cutShort, inspectRun, leasePath, type RunInspection, unreadLease, unrun
 import { liveItems } from "./opt-outs.ts";
 import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
 import { ledgerPath } from "./ledger.ts";
-import { nextStep, publishNeeds, retryPublishes, showFirst } from "./next.ts";
+import { nextStep, publishFirst, publishNeeds, showFirst } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
 import { knownSilent, silentTitle, stopCommand } from "./silent.ts";
 import { listPlaysWithProblems, playDir, refString } from "./play.ts";
@@ -126,7 +126,7 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
     }
     case "manual":
     case "blocked": {
-      const first = retryPublishes(f, play);
+      const first = publishFirst(f, play);
       return [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped: ${play.statusMessage ?? play.status}`, next, ...(first ? { detail: first.why } : {}) }];
     }
     case "running": {

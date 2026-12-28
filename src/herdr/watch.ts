@@ -8,7 +8,7 @@ import { playNow } from "../core/confirmed.ts";
 import { gateReplan } from "../core/gate-replan.ts";
 import { gateBNeeds } from "../core/owed.ts";
 import { isHeld } from "../core/hold.ts";
-import { nextStep, publishNeeds, retryPublishes } from "../core/next.ts";
+import { nextStep, publishFirst, publishNeeds } from "../core/next.ts";
 import { putBackLine } from "../core/approved-files.ts";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededError } from "../core/engine.ts";
 import { existsSync } from "node:fs";
@@ -169,13 +169,16 @@ function localTime(ts: string): string {
 /** What the person should know right now, in one or two sentences. `died`: why nobody runs a play that says it runs. */
 function nowLines(f: Factory, play: PlayState, open: number, maestro: boolean, died?: string): string[] {
   const title = stageDef(play.stage).title;
-  if (died) return [cutShortLine(play), `Why: ${died}.`];
+  if (died) {
+    const first = publishFirst(f, play);
+    return [cutShortLine(play), `Why: ${died}.`, ...(first ? [`First: ${reasonFor(first.why)}.`] : [])];
+  }
   switch (play.status) {
     case "running":
       return [`${title} is running.${play.attention ? "" : " Nothing needed from you."}`];
     case "ready": {
       const needs = publishNeeds(f, play);
-      if (needs) return [`${title} waits for you: ${headline(needs, 160)}.`];
+      if (needs) return [`${title} waits for you: ${publishFirst(f, play) ? reasonFor(needs) : headline(needs, 160)}.`];
       return [`${pendingWait(play) ? play.statusMessage : `${title} is next.`}${play.attention ? "" : " Nothing needed from you."}`];
     }
     case "waiting_human":
@@ -188,7 +191,7 @@ function nowLines(f: Factory, play: PlayState, open: number, maestro: boolean, d
     }
     case "manual":
     case "blocked": {
-      const first = retryPublishes(f, play);
+      const first = publishFirst(f, play);
       return [`Stopped: ${headline(play.statusMessage ?? "a stage failed", 100)}.`, ...(first ? [`First: ${reasonFor(first.why)}.`] : []), "The full reason is in gw show."];
     }
     case "done":

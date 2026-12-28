@@ -42,9 +42,6 @@ const NOT_SEEN = `was recorded as happened, but Clay shows no version of it live
 /** How a stop starts when Clay answers a publish with a request that was decided before (next.ts reads it). */
 export const ALREADY_DECIDED = "Clay holds this publish on approval";
 
-/** How the stop ends when Clay shows another version live than the one gw had it publish (next.ts reads it). */
-export const INSPECT = "Nothing was recorded; inspect the workflow in Clay.";
-
 /** How a stop says that Clay holds a publish nobody decided yet (next.ts reads it). */
 export const UNDECIDED = "is undecided, and approving it would still publish this draft";
 
@@ -192,6 +189,8 @@ export interface HeldPublish {
   ask: PublishCall[];
   /** Every call on it is known not to have published: a person recorded that of each, or Clay refused what was approved. */
   settled: boolean;
+  /** Clay refused what was approved: nothing of it can go live any more. */
+  refused: boolean;
 }
 
 /** This play's publishes that may still put its workflow live. A publish takes the draft as it is when Clay gets to it. */
@@ -201,6 +200,8 @@ export interface EarlierPublishes {
   /** Calls without a known answer: only seeing the version live, or a person who looked in Clay, can settle one. */
   open: PublishCall[];
   held: HeldPublish[];
+  /** How many publish calls the ledger holds: what Clay showed before the last of them says nothing about it. */
+  count: number;
   /** The workflow they publish, undefined when none was sent. */
   workflowId?: string;
 }
@@ -220,6 +221,7 @@ export function earlierPublishes(f: Factory, play: PlayState): EarlierPublishes 
     if (id && (isOpen(c) || c.resolution || request || refusedOnce(c))) held.set(id, [...(held.get(id) ?? []), c]);
   }
   return {
+    count: sent.length + running.length,
     running: running.length > 0,
     open,
     // An answer settles the call it was given for, never a later call on the same request: Clay can hold a second
@@ -227,7 +229,7 @@ export function earlierPublishes(f: Factory, play: PlayState): EarlierPublishes 
     held: [...held].map(([id, calls]) => {
       const waiting = calls.filter(isOpen);
       const last = calls.at(-1)!;
-      return { id, ask: waiting.length ? waiting : [last], settled: !waiting.length && Boolean(last.resolution || refusedOnce(last)) };
+      return { id, ask: waiting.length ? waiting : [last], settled: !waiting.length && Boolean(last.resolution || refusedOnce(last)), refused: !waiting.length && refusedOnce(last) };
     }),
     workflowId: sent.length || running.length ? (snapshotOf(f, play)?.workflowId ?? [...sent, ...running].filter((c) => c.args[0] === "workflows").at(-1)?.args[2]) : undefined,
   };

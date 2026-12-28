@@ -1322,12 +1322,12 @@ To publish without slack.channel instead, go back to Gate B and approve there wi
 
 When an earlier publish was already sent, `gw retry` reads Clay first: a version that is live is recorded and the play finishes, with the to-do still listed under what needs you.
 
-When an earlier publish could still go live, that comes first, also once the to-do is recorded. `gw show`, the board and the inbox then say what to settle:
+When an earlier publish could still go live, that comes first, also once the to-do is recorded, and whatever else the play stopped on. Nothing starts Publish without you then. `gw show`, the board and the inbox say what to settle:
 
 - **A publish that got no answer:** look in Clay, and if nothing went live, run the `gw client resolve-call … did-not-happen` they show. With several, record each one.
 - **A request Clay holds for approval:** deny it in Clay, then `gw retry`. A `gw retry` before that publishes the play, because gw then approves the request itself.
 - **A version live that this play has no record of:** unpublish it in Clay if it shouldn't run, then `gw retry`.
-- **`what Clay showed then isn't on record`:** a version may be live, or a request may wait there. Look at the workflow in Clay, unpublish or deny what shouldn't run, then `gw retry`.
+- **`hasn't seen in Clay what became of an earlier publish of this play`:** a version may be live, or a request may wait there. Look at the workflow in Clay, unpublish or deny what shouldn't run, then `gw retry`.
 
 On the board, the first `r` opens **Now** and shows this; only a second `r`, with it still on screen, retries.
 
@@ -1894,7 +1894,7 @@ When the message starts with `Publish: Gate B's approval doesn't cover this`, so
 
 ### Publish: "Clay didn't show the draft, so gw can't tell which steps would stay off"
 
-Greenware reads the draft before it publishes, and Clay gave no answer. During an outage, a rate limit or an expired login the play waits and tries again by itself, like [any other wait](/guides/running-plays#when-a-play-waits-by-itself). It is `blocked` only when waiting wouldn't help or has gone on too long: `gw retry <client>/<play>` reads the draft again.
+Greenware reads the draft before it publishes, and Clay gave no answer. During an outage, a rate limit or an expired login the play waits and tries again by itself, like [any other wait](/guides/running-plays#when-a-play-waits-by-itself). It is `blocked` only when waiting wouldn't help or has gone on too long, or when [an earlier publish may still go live](/guides/running-plays#a-publish-without-an-answer): `gw retry <client>/<play>` reads the draft again.
 
 When Clay shows the draft and only gives no answer about a function or an agent one of its steps calls, nothing waits. The workflow is published, and `gw show` says `Clay gave no answer about …`, as `ops.md` does under "What Greenware couldn't check": Greenware couldn't tell what that step does. Open the function in Clay if you want to be sure.
 

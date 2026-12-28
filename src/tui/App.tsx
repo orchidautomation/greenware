@@ -17,7 +17,7 @@ import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { wrapReflow } from "../cli/format.ts";
 import { reasonFor } from "../cli/next-words.ts";
 import { statusCell } from "../cli/views.ts";
-import { retryPublishes } from "../core/next.ts";
+import { publishFirst } from "../core/next.ts";
 import { createPlay, loadPlay } from "../core/play.ts";
 import { askWhich, type NamedClient, namesOthers, otherClientsNamed, pickedClient, pickOne } from "../core/named-clients.ts";
 import { inOnePass } from "../core/hold.ts";
@@ -558,11 +558,15 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const typesHere = () => mode().kind === "approve" || mode().kind === "step";
   /** What `r` says first of a play whose retry publishes although an earlier publish isn't settled, or "". */
   const beforeRetry = (row: BoardRow): string => {
-    const first = retryPublishes(f, row.play);
+    const first = publishFirst(f, row.play);
     return first ? `${row.ref} isn't retried yet. First: ${reasonFor(first.why)}. ${first.undecided ? "Press r again only after you denied it." : "Press r again once that is settled."}` : "";
   };
+  /** The notice the terminal has got: one nobody could see yet was not read. Any key ends it. */
+  let drawing = "";
+  let drawn = "";
   useKeyboard((key) => {
-    const read = notice();
+    const read = drawn;
+    drawn = "";
     if (mode().kind === "normal") setNotice("");
     // The approve confirm reads keys itself: an input element would also receive the "a" that opened it.
     if (typesHere()) {
@@ -648,8 +652,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       setDraft(unsent.get(`${row.ref} ${gate}`) ?? "");
       return ask({ kind: "reject", ref: row.ref, gate, print: questionsPrint(loadQuestions(f, row.play)), to: replan ? replanTo(row.play, replan) : undefined });
     }
-    if (k === "r" && (row.dead || row.play.status === "blocked" || row.play.status === "manual")) {
-      const first = beforeRetry(row);
+    const first = k === "r" ? beforeRetry(row) : "";
+    if (k === "r" && (first || row.dead || row.play.status === "blocked" || row.play.status === "manual")) {
       const fits = height(first) + LEAST_PANEL <= dims().height - 3 - height(damagedLine());
       // Only a second press, with all of it still on screen, retries.
       if (first && (read !== first || !fits)) {
@@ -747,6 +751,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   let painted: OpenedReview | null = null;
   const onPaint = () => {
     painted = null;
+    drawing = notice();
     if (!nowReview || !detailBox || !showDetail() || !panels()) return;
     const { scrollTop, scrollHeight, viewport } = detailBox;
     if (viewport.height < 1) return;
@@ -755,6 +760,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   };
   const onFrame = () => {
     painted?.printed();
+    drawn = drawing;
     painted = null;
   };
   renderer.addPostProcessFn(onPaint);
