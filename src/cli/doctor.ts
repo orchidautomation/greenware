@@ -355,6 +355,15 @@ export function playScopedPrecedentChecks(f: Factory): Check[] {
 /** A play one unreadable file stops: the file, what is wrong with it, and how to put it back. */
 function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
   const inPlay = d.file?.startsWith("plays/");
+  // Its state may be what can't be read, so this goes by the files Gate B's approval and Publish leave.
+  // In a folder this user can't open nobody can tell, so it may be live.
+  const mayBeLive = ["published.json", "approvals/B.json"].some((x) => {
+    try {
+      return lstatSync(join(f.root, "plays", d.ref, x), { throwIfNoEntry: false });
+    } catch {
+      return true;
+    }
+  });
   return {
     name: `play ${d.ref}`,
     ok: false,
@@ -363,6 +372,8 @@ function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
       ? `give gw idea the words in plays/${d.ref}/idea.md again and it finishes this play, or restore ${d.file} from git if it was there; then run gw doctor again`
       : inPlay && d.file?.endsWith("/setup.json")
       ? `restore ${d.file} from git${d.problem.includes("failed signature") ? " or undo the edit" : ""}, then run gw doctor again. ${SETUP_WITHOUT_COPY}`
+      : inPlay && mayBeLive
+      ? `restore ${d.file} from git or a backup, then run gw doctor again. Leave plays/${d.ref} where it is: its workflow may be live, and gw knows of it only from there`
       : inPlay
       ? `restore ${d.file} from git, or move plays/${d.ref} out of plays/, then run gw doctor again`
       // Not existsSync, which says a link whose file is gone isn't there: the client's folder is, and git can't bring its ledger back.

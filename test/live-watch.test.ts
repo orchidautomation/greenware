@@ -326,7 +326,7 @@ test("overlap: a live play whose setup.json can't be read is named, never read a
   const file = join(playDir(f, second.ref), "setup.json");
   const whole = readFileSync(file, "utf8");
   const { mac: _, ...record } = JSON.parse(whole);
-  const says = "plays/acme/second/setup.json can't be read, so its overlaps with the client's other live plays couldn't be checked: it ";
+  const overlap = "its overlaps with the client's other live plays couldn't be checked";
   // Without the signed snapshot nothing before the comparison reads setup.json, and the whole client used to fail there.
   for (const snapshot of [true, false]) {
     if (!snapshot) rmSync(join(playDir(f, second.ref), "snapshot.json"));
@@ -334,7 +334,10 @@ test("overlap: a live play whose setup.json can't be read is named, never read a
       writeFileSync(file, text);
       expect(overlaps()).toEqual(["overlap:acme/third:lookalikes"]);
       const plays = checkClient(f, "acme").plays;
-      expect(plays.map((p) => [p.play, couldNotCheck(p).filter((x) => x.startsWith(`${says}${why}`)).length])).toEqual([["acme/lookalikes", 0], ["acme/second", 1], ["acme/third", 0]]);
+      // The reason is said once, whichever part of the check met it first.
+      expect(couldNotCheck(plays[1]!)).toEqual(snapshot
+        ? [expect.stringContaining(`plays/acme/second/setup.json ${why}`), `${overlap} either`]
+        : [expect.stringContaining(`plays/acme/second/setup.json can't be read, so ${overlap}: it ${why}`)]);
       expect(plays.filter((p) => p.play !== "acme/second").flatMap(couldNotCheck)).toEqual([]);
     }
   }

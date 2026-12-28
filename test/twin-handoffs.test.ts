@@ -102,6 +102,7 @@ const task = (link: string, id: string) => ({ object_type: lit("Task"), "object_
 function routing(settings: { onNodeFailure?: string; accounts?: string; contacts?: string; emailLeads?: string; tell?: object; runMode?: string; members?: boolean } = {}) {
   const d = draft(settings);
   const ids: Record<string, string> = {};
+  const toldField = clay("audiences", "fields", "create", "--entity-type", "companies", "--name", `Handoff told ${d.wf}`, "--data-type", "text").id as string;
   const made = (name: string, spec: object) => (ids[name] = d.node({ name, ...spec }));
   const row = (name: string) => pin(d.start, `$.${name}`);
   const from = (sourceNode: string, edge: object = {}) => ({ incomingEdges: [{ sourceNode, ...edge }] });
@@ -156,11 +157,11 @@ function routing(settings: { onNodeFailure?: string; accounts?: string; contacts
   made("Already handed over", { nodeType: "code", code: 'def handler(context):\n    return {"status": "skipped"}\n', incomingEdges: [{ sourceNode: fresh, isDefaultRoute: true }, { sourceNode: freshLead, isDefaultRoute: true }, { sourceNode: told, ruleId: "told" }] });
   const tell = made("Tell the team", { nodeType: "tool", inputSchema: inputs({ company: row("company"), domain: row("domain"), reason: pin(held, "$.reason"), check: pin(held, "$.check") }), tools: settings.tell ?? tool("send-message-to-channel-botname", { targetSlackChannel: lit("C0ROUTING"), summary: ref("{{company}} ({{domain}}): {{reason}}. Check: {{check}}") }), ...live("Tell the team", from(told, { isDefaultRoute: true })) });
   const sent = code("Message sent?", { sent: whole(tell) }, from(tell));
-  made("Mark as told", { nodeType: "tool", inputSchema: inputs({ record: row("record"), reason: pin(held, "$.reason") }), tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: { entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["id"]), "lookupFields|id": ref("{{record}}"), "recordFields|selectedRecordFields": lit(["handoff_told"]), "recordFields|handoff_told": ref("{{reason}}") } }], ...from(sent) });
+  made("Mark as told", { nodeType: "tool", inputSchema: inputs({ record: row("record"), reason: pin(held, "$.reason") }), tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: { entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["id"]), "lookupFields|id": ref("{{record}}"), "recordFields|selectedRecordFields": lit([toldField]), [`recordFields|${toldField}`]: ref("{{reason}}") } }], ...from(sent) });
   if (stops.length) made("Test run: nothing written", { nodeType: "code", code: 'def handler(context):\n    return {"status": "test"}\n', incomingEdges: stops.map((sourceNode) => ({ sourceNode, isDefaultRoute: true })) });
 
   const run = (...given: (string | Json)[]) => {
-    const all = given.map((g) => ({ company: "New Company", new_owner: OWNER_ID, record: "9001", told: "", ...(typeof g === "string" ? { domain: g } : g) }));
+    const all = given.map((g) => ({ company: "New Company", new_owner: OWNER_ID, record: "101", told: "", ...(typeof g === "string" ? { domain: g } : g) }));
     const rows = (clay("workflows", "test-data", "add", d.wf, "--rows", JSON.stringify(all.map((values) => ({ inputs: values })))).data as Json[]).map((r) => r.id);
     const answer = clay("workflows", "test-data", "run", d.wf, "--rows", rows.join(","));
     const runs = (answer.runs ? answer.runs.map((r: Json) => r.workflowRunId) : answer.data.map((r: Json) => r.run.id)) as string[];
@@ -170,7 +171,7 @@ function routing(settings: { onNodeFailure?: string; accounts?: string; contacts
       return { status: got.status ?? got.run?.status, at, done: (got.nodes as Json[]).filter((n) => ENDS.includes(n.nodeName) && n.status === "completed").map((n) => n.nodeName as string) };
     });
   };
-  return { ...d, ids, run };
+  return { ...d, ids, run, toldField };
 }
 /** Every step that ends a row's path or writes something. */
 const ENDS = ["Create account task", "Create lead task", "Create lead", "Create task for the new lead", "Already handed over", "Tell the team", "Mark as told"];
@@ -224,7 +225,7 @@ test("the cookbook graph takes each case where the handoff guide says, and holds
   expect(input(3, "Create account task")).toMatchObject({ "object_fields|WhatId": "001SIM000000006AAA", "object_fields|OwnerId": OWNER_ID });
   expect(input(6, "Create lead task")).toMatchObject({ "object_fields|WhoId": "00QSIM000000001AAA", "object_fields|OwnerId": OWNER_ID });
   expect(input(5, "Create task for the new lead")["object_fields|WhoId"]).toBe(runs[5]!.at("Create lead").outputs.result.id);
-  expect(input(9, "Mark as told")["recordFields|handoff_told"]).toBe("its owner has left");
+  expect(input(9, "Mark as told")[`recordFields|${d.toldField}`]).toBe("its owner has left");
 
   // The page's results block is this run.
   const shown = [0, 2, 3, 4, 6, 8, 9, 10, 13, 11, 15, 16, 22].map((i) => `${String(cases[i]![0].domain).padEnd(22)} → ${cases[i]![1].filter((e) => e !== "Mark as told").join(", ").padEnd(43)} ${cases[i]![2]}`);
@@ -390,7 +391,7 @@ test("the graph tests end to end up to its live-run checks: no stop, every branc
   const owned = (runMode?: string) => {
     const d = routing(runMode === undefined ? {} : { runMode });
     addResource(t.f, client, { kind: "workflow", id: d.wf, name: "Handoff", createdAt: "x", stage: "build", play: refString(play), workspaceId: client.clayWorkspaceId!, mode: "twin" });
-    const rows = (...domains: string[]) => (verify("workflows", "test-data", "add", d.wf, "--rows", JSON.stringify(domains.map((domain) => ({ inputs: { domain, company: "New Company", new_owner: OWNER_ID, record: "9001", told: "" } })))).json.data as Json[]).map((r) => r.id as string);
+    const rows = (...domains: string[]) => (verify("workflows", "test-data", "add", d.wf, "--rows", JSON.stringify(domains.map((domain) => ({ inputs: { domain, company: "New Company", new_owner: OWNER_ID, record: "101", told: "" } })))).json.data as Json[]).map((r) => r.id as string);
     return { ...d, rows };
   };
   const calls = () => (existsSync(outsideCallsPath(t.f.root)) ? readFileSync(outsideCallsPath(t.f.root), "utf8").trim().split("\n") : []);
