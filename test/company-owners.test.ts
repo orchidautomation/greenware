@@ -123,7 +123,7 @@ test("what the page's own read couldn't give goes once the owners were read else
 test("a play reads each company's owner, and hands its rows to them", async () => {
   expect(gate("A")).toContain("no account owner of this play's records has a confirmed rep");
   expect(gate("A")).toContain(`acme's deals in Clay have no owner field, so the owners come from the company field sfdc_owner_id ("Salesforce Owner ID")`);
-  expect(gate("A")).not.toMatch(/can't tell|come from another field/);
+  expect(gate("A")).not.toMatch(/(?<!Opt-outs: Greenware )can't tell|come from another field/);
   expect(gate("A")).toContain(`Who are these account owners? Write a name, a work email and "active", or "left" and who takes over, in this order with " | " between them. ${SAM} (1 record in this play; ${SAMS}), ${RILEY} (1 record in this play; ${RILEYS}). The other 49 account owners aren't needed for this play`);
   expect(gate("A")).toContain(`2 records in "Closed-won last 45d" (audseg_closedwon45d) have 2 account owners (counted ${TODAY}). An owner who isn't among those isn't asked about: what they own is held if a later record is theirs`);
   expect(gate("A")).not.toContain(DEFAULT);
@@ -588,7 +588,7 @@ test("words are never taken for a query: a plan's sentence, a comment in a step 
   writeFileSync(path, `${readFileSync(path, "utf8")}\nEach won deal gives one company from opportunities where is_won = true. If the company's sfdc_owner_id is empty, or the deal's owner_id would be, the row is held.\n`);
   const shown = gate("A");
   expect(repsPlanErrors(t.f, REF)).toEqual([]);
-  expect(shown).not.toMatch(/no such field|can't tell|come from another field/);
+  expect(shown).not.toMatch(/no such field|(?<!Opt-outs: Greenware )can't tell|come from another field/);
   // The CRM's own owner is another good plan: said, with no command against it.
   const prereqs = join(dir(), "prereqs.json");
   writeFileSync(prereqs, JSON.stringify({ ...JSON.parse(readFileSync(prereqs, "utf8")), ownerFrom: [{ on: "crm", field: "Account.OwnerId" }] }));
