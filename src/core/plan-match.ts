@@ -431,15 +431,17 @@ type Routes = ReturnType<typeof through>;
 
 /**
  * Whether a step stands on the route of a condition that the plan put it on. A rule by the plan's own name for the route
- * settles it. Else the default route is told from the others, and one rule from another only by such a name. `unclear`:
- * Greenware can't tell. Null: the condition leads nowhere else, on either side, so there is no other route to be on.
+ * settles it. Else the default route is told from the others, and one rule from another only by such a name. A default
+ * route also takes everyone the condition got no answer for, so it is never as planned unless the plan put the step there.
+ * `unclear`: Greenware can't tell. Null: the condition leads nowhere else, on either side, so there is no other route to be on.
  */
 function onItsRoute(was: Routes, now: Routes): "same" | "other" | "unclear" | null {
   const called = (w: Wire, by: readonly Wire[]) => by.some((p) => p.rule?.some((x) => w.rule?.some((y) => fold(x) === fold(y))));
-  if (now.on.every((w) => called(w, was.on))) return "same";
+  const onDefault = was.on.some((w) => w.other === true);
+  if (now.on.every((w) => called(w, was.on) && (onDefault || w.other !== true))) return "same";
   if (now.on.some((w) => called(w, was.off))) return "other";
-  // Every other route has the plan's name for it, so this is the one that is left, whichever of them the default is.
-  if (was.off.length && now.off.length && now.off.every((w) => called(w, was.off)) && was.off.every((w) => called(w, now.off))) return "same";
+  // Every other route has the plan's name for it, so this is the one that is left, unless it is a default the plan doesn't have.
+  if ((onDefault || now.on.every((w) => w.other === false)) && was.off.length && now.off.length && now.off.every((w) => called(w, was.off)) && was.off.every((w) => called(w, now.off))) return "same";
   const [before, after] = [was, now].map((x) => x.on.map((w) => w.other)) as [(boolean | null)[], (boolean | null)[]];
   if (before.includes(null)) return was.off.length || after.includes(true) ? "unclear" : null;
   if (after.some((x) => x !== null && !before.includes(x))) return "other";
