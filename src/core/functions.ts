@@ -7,7 +7,7 @@ import type { StageContext } from "../runner/types.ts";
 import { agentSettings } from "./agents.ts";
 import { clientDir, type Factory, FactoryError, loadClient, PACKAGE_ROOT } from "./factory.ts";
 import { nowIso, sha256, writeAtomic, writeJson } from "./fsutil.ts";
-import { hideClay, hideClayText } from "./private-data.ts";
+import { hideClay, hideClayText, hidePeople } from "./private-data.ts";
 import { assertClientAgentFolder, assertClientAgentIsolated, type ClientAgent, clientAgentArgs, clientAgentSettingsPath, runClientAgent } from "./onboard.ts";
 import { bareId, type ContractCheck, compareContract, driftSummary, functionRef, isWorkflowFunction, REFRESH_FIX, schemaFields } from "./function-contracts.ts";
 import type { ClientConfig } from "./schemas.ts";
@@ -133,7 +133,8 @@ export async function collectFunctions(f: Factory, client: ClientConfig, detailD
     } else {
       entry.error = `functions get failed (exit ${d.exitCode})`;
     }
-    return hideClay(entry);
+    // git takes functions.json.
+    return hideClay({ ...entry, description: entry.description && hidePeople(entry.description) });
   });
   await compareWorkflowContracts(f, client, functions);
   return { collectedAt: nowIso(), workspaceId: client.clayWorkspaceId, functions };
