@@ -28,6 +28,7 @@ import { type LedgerCall, personRowIds, readLedger, resolveCallCommand } from ".
 import { lostLines } from "./spent-record.ts";
 import { canonical } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
+import { builtOptOuts } from "./opt-out-records.ts";
 import { ownLists, publishProblem, rebuildListsCommand, submittedProblem } from "./live-lists.ts";
 import { type BuiltLists, builtLists, specLists, stepScript } from "./held-lists.ts";
 import { rememberListCheck } from "./list-checks.ts";
@@ -349,6 +350,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const unrecorded = recordMissingAudienceFilters(f, play);
   if (unrecorded) return [...wrong, unrecorded];
   let planTriggers: Record<string, string> | undefined;
+  let optOuts: Pick<SnapshotRecord, "optOuts" | "unusedSuppressions"> = {};
   let goLiveChanges: GoLiveEdit[] = [];
   if (play.deliverable === "workflow") {
     // The tested draft keeps the test values: golive.md's edits are Publish's to apply, after Gate B.
@@ -370,6 +372,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     }
     const goLive = goLiveBuildErrors((args) => checkRead(f, play, "build", args), wf, edits, new Map(Object.entries(planTriggers).map(([id, name]) => [name, id])));
     wrong.push(...goLive);
+    if (!wrong.length) optOuts = builtOptOuts(f, play, freeze, edits, new Map(Object.entries(planTriggers).map(([id, name]) => [name, id])), (args) => checkRead(f, play, "build", args));
   }
   // Every list the steps hold, planned or not: feedback at Gate B can add one that no plan names.
   let lists: BuiltLists | undefined;
@@ -384,6 +387,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     wrong.push(...lists.errors);
   }
   if (wrong.length) return wrong;
+  if (buildsFunction(play.deliverable)) optOuts = builtOptOuts(f, play, freeze, [], new Map(), (args) => checkRead(f, play, "build", args));
   const called = [...new Set(Object.values(freeze.draftNodes).flatMap((n) => functionsIn(n.tools)))].map((id) => ({ id, holds: holdsWaterfall(id, facts) }));
   const takenAt = nowIso();
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
@@ -402,6 +406,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       triggerHashes: freeze.triggerHashes,
       ...(planTriggers ? { planTriggers } : {}),
       workflowSettings: freeze.workflowSettings,
+      ...optOuts,
       // Recorded also when it holds none: every later check then knows Build looked.
       ...(lists ? { suppressionHashes: lists.hashes, suppressionFrom: "steps" as const, ...(lists.unknown.length ? { uncheckedLists: lists.unknown, ...(lists.unnamed ? { uncheckedUnnamed: true as const } : {}) } : {}), ...(Object.keys(lists.onlyChecked).length ? { onlyCheckedLists: lists.onlyChecked } : {}), ...(Object.keys(lists.applied).length ? { appliedLists: lists.applied } : {}), ...(Object.keys(lists.steps).length ? { listSteps: lists.steps } : {}) } : {}),
       ...(repsHash ? { repsHash } : {}),

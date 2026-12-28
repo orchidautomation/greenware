@@ -3,6 +3,15 @@
  "source": "clay workflows actions schema",
  "cli": "1.23.0",
  "recordedAt": "2026-12-24",
+ "readings": {
+  "lookup-in-audiences": {
+   "cli": "1.39.0",
+   "recordedAt": "2026-12-27",
+   "_note": "Its inputs, written down from the live schema: names, types, which are required, the limit's text and range. The descriptions and choices of the others were not copied. Clay declares no output and no run is recorded, so what it returns is not known.",
+   "_fields": "What the live form showed for `fields` with entityType CONTACT; nothing was executed. One required input, `fields|fieldsToFilterBy`: a select of several, \"Select the fields you want to use for filtering\", whose choices are field ids such as `email`, each with a display name such as \"Email\". Only once it holds [\"email\"] does `fields|email` appear: text, required, \"Value to filter by for Email\". The nested form {\"fields\": {\"fieldsToFilterBy\": [\"email\"]}} doesn't show it: use the flat names.",
+   "_assumed": "ASSUMED: simulated Clay refuses a lookup without `fields|fieldsToFilterBy`, with a `fields|<id>` that isn't listed in it, or with a listed one that has no value. What real Clay does then is not known."
+  }
+ },
  "actions": [
   {
    "packageId": "6e7ab2da-0d97-49ab-ba78-a6b2f3bf2029",
@@ -2215,6 +2224,85 @@
     },
     {
      "parameterPath": "fields",
+     "type": "input"
+    }
+   ]
+  },
+  {
+   "packageId": "b1ab3d5d-b0db-4b30-9251-3f32d8b103c1",
+   "actionKey": "lookup-in-audiences",
+   "displayName": "Look up in Audiences",
+   "outputParameters": [],
+   "inputParameters": [
+    {
+     "name": "entityType",
+     "optional": false,
+     "typeSettings": {
+      "type": "select"
+     },
+     "type": "select",
+     "required": true
+    },
+    {
+     "name": "fields",
+     "optional": true,
+     "typeSettings": {
+      "type": "dynamic-fields"
+     },
+     "type": "dynamic-fields"
+    },
+    {
+     "name": "segmentFilters",
+     "optional": true,
+     "typeSettings": {
+      "type": "dynamic-fields"
+     },
+     "type": "dynamic-fields"
+    },
+    {
+     "name": "signalDaysLookback",
+     "optional": true,
+     "typeSettings": {
+      "type": "number",
+      "min": 1,
+      "max": 180,
+      "defaultValue": 90
+     },
+     "type": "number",
+     "required": false
+    },
+    {
+     "name": "dataToInclude",
+     "optional": true,
+     "typeSettings": {
+      "type": "select",
+      "isMultiSelect": true
+     },
+     "type": "select",
+     "required": false
+    },
+    {
+     "name": "limit",
+     "optional": true,
+     "description": "The maximum number of records to return. Defaults to 5.",
+     "typeSettings": {
+      "type": "number",
+      "constant": true,
+      "min": 1,
+      "max": 50,
+      "defaultValue": 5
+     },
+     "type": "number",
+     "required": false
+    }
+   ],
+   "dynamicParameters": [
+    {
+     "parameterPath": "fields",
+     "type": "input"
+    },
+    {
+     "parameterPath": "segmentFilters",
      "type": "input"
     }
    ]
