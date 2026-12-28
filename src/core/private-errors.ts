@@ -137,8 +137,9 @@ export function clayWords(f: Factory, ref: { client: string; id: string }): stri
 }
 
 /** What a message that names Clay's refusal ends with; `gw show` prints the words when it sees this. */
-export const CLAYS_WORDS = "has Clay's own words";
-export const clayWordsAt = (ref: { client: string; id: string }): string => `gw show ${ref.client}/${ref.id} ${CLAYS_WORDS}`;
+export const CLAYS_WORDS = "Clay's own words:";
+/** The command stands last, so that it can be copied to the end of the line. */
+export const clayWordsAt = (ref: { client: string; id: string }): string => `${CLAYS_WORDS} gw show ${ref.client}/${ref.id}`;
 
 /** What a computer without the file says. */
 export const ELSEWHERE = "on the computer that ran the test";

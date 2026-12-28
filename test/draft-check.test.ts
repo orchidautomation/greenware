@@ -62,7 +62,7 @@ test("with no build loop left it stops with the reason, and the command it print
   watchValidation(INVALID);
   const stopped = await step();
   expect(stopped).toMatchObject({ stage: "build", status: "manual" });
-  expect(stopped.statusMessage).toContain('"Find similar companies": something it needs is missing (gw show acme/p-01 has Clay\'s own words)');
+  expect(stopped.statusMessage).toContain('"Find similar companies": something it needs is missing (Clay\'s own words: gw show acme/p-01)');
   expect(nextStep(t.f, stopped).command).toBe("gw retry acme/p-01 --from build");
   validation = null;
   resetForRetry(t.f, ref, "build");
@@ -134,7 +134,7 @@ test("a function play is checked before Gate B, and one Clay refuses to convert 
   };
   const back = await advance(t.f, fn, { runner: scripted, maxSteps: 1 });
   expect(back).toMatchObject({ stage: "build", status: "ready", buildLoops: 2 });
-  expect(back.statusMessage).toContain("Clay refused to publish the draft: a value isn't one Clay takes (gw show acme/fn-01 has Clay's own words)");
+  expect(back.statusMessage).toContain("Clay refused to publish the draft: a value isn't one Clay takes (Clay's own words: gw show acme/fn-01)");
   expect(renderStagePrompt(t.f, back, "build", [])).toContain("block conversion");
   expect(loadApproval(t.f, fn, "B")!.decision).toBe("rejected");
   expect(await advance(t.f, fn, { runner: scripted })).toMatchObject({ stage: "gate_b", status: "gate" });

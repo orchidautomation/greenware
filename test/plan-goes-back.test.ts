@@ -205,7 +205,7 @@ test("a draft an older gw built that Clay refuses now goes back to Build before 
   expect(now()).toMatchObject({ stage: "build", status: "ready", buildLoops: 1 });
   expect(now().attempts.filter((a) => a.stage === "verify")).toEqual([]);
   const feedback = join(playDir(t.f, play), "feedback");
-  expect(readFileSync(join(feedback, readdirSync(feedback)[0]!), "utf8")).toMatch(/Clay refuses the draft: .*\(gw show \S+ has Clay's own words\)/);
+  expect(readFileSync(join(feedback, readdirSync(feedback)[0]!), "utf8")).toMatch(/Clay refuses the draft: .*\(Clay's own words: gw show \S+\)/);
   // Its own words name the input, which Build needs: its prompt has them, from the play's private file.
   expect(renderStagePrompt(t.f, now(), "build", [])).toMatch(/## The errors, word for word[\s\S]*Clay, of the draft: .*entity_type/);
   await advance(t.f, play, { runner });

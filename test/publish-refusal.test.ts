@@ -84,7 +84,7 @@ describe("a refused draft goes back to Build", () => {
 
     const again = await advance(t.f, ref, { runner });
     expect(again).toMatchObject({ stage: "gate_b", status: "gate" });
-    expect(again.statusMessage).toContain(`asked again because Clay refused to publish the draft you approved before: ${SHOWN} (gw show acme/p-01 has Clay's own words) · since that draft, Build changed "`);
+    expect(again.statusMessage).toContain(`asked again because Clay refused to publish the draft you approved before: ${SHOWN} (Clay's own words: gw show acme/p-01) · since that draft, Build changed "`);
     expect(again.statusMessage).toMatch(/Clay showed nothing live at \d\d:\d\d UTC/);
     expect(again.statusMessage).not.toContain("never went live");
     expect(snapshotOf(t.f, ref)!.snapshotId).not.toBe(first);

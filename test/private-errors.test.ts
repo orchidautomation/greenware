@@ -145,7 +145,7 @@ test("a failing row's contact is in no file git takes, after Verify, at Gate B, 
   injectFault(t.f.root, { command: "workflows publish", kind: "error", exitCode: 2, code: "validation_error", message: `Cannot publish: Node "Find similar companies" has no input for ${NAME} (${EMAIL}, ${PHONE})` });
   const refused = await until("build");
   expect(committed()).toEqual([]);
-  expect(refused.statusMessage).toBe('Back to Build: Clay refused to publish the draft: "Find similar companies": something it needs is missing (gw show acme/p-01 has Clay\'s own words)');
+  expect(refused.statusMessage).toBe('Back to Build: Clay refused to publish the draft: "Find similar companies": something it needs is missing (Clay\'s own words: gw show acme/p-01)');
   expect(shown()).toContain(`Clay said of the draft: Cannot publish: Node "Find similar companies" has no input for ${NAME} (${EMAIL}, ${PHONE})`);
   expect(renderStagePrompt(t.f, refused, "build", [])).toContain(`> Clay, of the draft: Cannot publish: Node "Find similar companies" has no input for ${NAME}`);
   expect((await until("gate_b")).statusMessage).toContain('asked again because Clay refused to publish the draft you approved before: "Find similar companies": something it needs is missing');

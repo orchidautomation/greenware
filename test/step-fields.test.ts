@@ -250,14 +250,19 @@ const review = () => gateReviewLines(t!.f, loadPlay(t!.f, REF), "B", { steps: ga
 describe("a play already past Build", () => {
   test("at Verify, a draft simulated Clay now refuses goes to Build by itself, is corrected, and goes on", async () => {
     await atGateA();
-    const run = runner((ctx, attempt) => { if (attempt > 1) rename(builtIn(ctx.dir).workflowId, true); });
+    const told: string[] = [];
+    const run = runner((ctx, attempt) => { told.push(ctx.prompt); if (attempt > 1) rename(builtIn(ctx.dir).workflowId, true); });
     await advance(t!.f, REF, { runner: run, maxSteps: 1 });
     const dir = playDir(t!.f, REF);
     leftBehind(builtIn(dir).workflowId, STEP, wrongTool);
     await advance(t!.f, REF, { runner: run, maxSteps: 1 });
     expect(loadPlay(t!.f, REF)).toMatchObject({ stage: "build", status: "ready", buildLoops: 1 });
-    expect(lists(dir).at(-1)).toContain('has no "toolType" in its tools entry (it has "type": "clay_action" instead)');
+    // The list, which git takes, names the step and what is wrong. Clay's words, with the field in them, are in Build's prompt.
+    const field = 'has no "toolType" in its tools entry (it has "type": "clay_action" instead)';
+    expect(lists(dir).at(-1)).toContain(`"${STEP}": something it needs is missing (Clay's own words: gw show acme/${REF.id})`);
+    expect(lists(dir).at(-1)).not.toContain(field);
     expect(await advance(t!.f, REF, { runner: run })).toMatchObject({ stage: "gate_b", status: "gate", buildLoops: 1 });
+    expect(told.map((x) => x.includes(field))).toEqual([false, true]);
   });
 
   test("when a cause Build can fix kept every test off the real records, it goes back once for each plan, and Gate B then says nothing was tested and why", async () => {
