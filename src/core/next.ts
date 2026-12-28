@@ -493,7 +493,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           review: gateReviewFiles(f, play, replan.gate),
         };
       }
+      const audit = gate === "B" ? auditProblem(f, play) : null;
+      const auditStep = (x: NonNullable<typeof audit>): Next => ({ action: "reject_gate", command: x.command, needsHuman: true, reason: `Gate B can't be approved: ${x.why}. The user sends it back to ${play.deliverable !== "workflow" ? "Build, and Verify runs" : x.to === "build" ? "Build, and Verify and Audit run" : "Verify, and Audit runs"} again after it`, review: gateReviewFiles(f, play, "B") });
       if (play.deliverable !== "workflow") {
+        if (audit) return auditStep(audit);
         const fn = buildsFunction(play.deliverable);
         const list = fn && gate === "A" ? gateAList(f, play) : null;
         const asks = (list?.asks ?? []).flatMap((a) => a.decision?.name ?? []);
@@ -586,8 +589,6 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           alternatives: [reject],
         };
       }
-      const audit = auditProblem(f, play);
-      const auditStep = (x: NonNullable<typeof audit>): Next => ({ action: "reject_gate", command: x.command, needsHuman: true, reason: `Gate B can't be approved: ${x.why}. The user sends it back to ${x.to === "build" ? "Build, and Verify and Audit run" : "Verify, and Audit runs"} again after it`, review: gateReviewFiles(f, play, "B") });
       // First: what Verify and Audit work on is gone, so sending it back to them gets nowhere.
       if (audit?.to === "build") return auditStep(audit);
       if (play.unruled?.length) {

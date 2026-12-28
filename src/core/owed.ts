@@ -198,7 +198,10 @@ export function gateBNeeds(f: Factory, play: PlayState): { short: string; proble
     if (lost) return { short: "needs Build to record the draft again", problem: `Gate B can't be approved: ${auditProblemLine(lost)}`, command: lost.command, value: true };
     return { short: "needs Build to record the draft again", problem: `Gate B can't be approved: ${problem}. ${does}, and Verify tests that draft`, command, value: true };
   }
-  if (play.deliverable !== "workflow") return null;
+  if (play.deliverable !== "workflow") {
+    const tested = gateReplan(f, play) ? null : auditProblem(f, play);
+    return tested && { short: "needs Build and Verify again first", problem: `Gate B can't be approved: ${auditProblemLine(tested)}`, command: tested.command, value: true };
+  }
   const holding = owedTodos(f, play).filter((x) => x.holds);
   const lacks = draftLacks(f, play);
   const settings = new Map(personTodos(f, play).map((x) => [x.key, x.setting?.name ?? x.key]));
@@ -216,6 +219,8 @@ export interface GateBRefusal { short: string; why: string; ways: { does: string
 export function gateBRefusal(f: Factory, play: PlayState): GateBRefusal | null {
   const needs = gateBNeeds(f, play);
   if (!needs?.value) return null;
+  const tested = play.deliverable === "workflow" ? null : auditProblem(f, play);
+  if (tested) return { short: needs.short, why: tested.why, ways: [{ does: "Have it recorded and tested again", command: tested.command }] };
   if (recordProblem(f, play)) return { short: needs.short, why: needs.problem.replace(/^Gate B can't be approved: /, ""), ways: [{ does: "Go back", command: needs.command }] };
   const settings = new Map(personTodos(f, play).map((x) => [x.key, x.setting?.name ?? x.key]));
   const open = owedTodos(f, play).filter((x) => x.holds && x.needsValue);

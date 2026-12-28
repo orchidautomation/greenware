@@ -1732,6 +1732,7 @@ Gate B: nothing was approved, because audit.json changed after Audit passed, so 
   ```
 
 - **`audit.json asks for changes that nobody has ruled on (F1: …)`**: the audit lists a blocker, or a finding only a person can settle, with no ruling of yours for this draft. A finding you accepted with `gw accept` doesn't count here.
+- **`build.json, verification.json or verification.md changed after Verify tested the function`**: a function has no Audit, so its Gate B rests on what Verify tested. Put the file back as it was and approve again, or run the command: Build records the draft again, and Verify tests it again.
 - **`Greenware has no record of audit.json, audit.md and build.json from when Audit passed`**: an older `gw` brought the play to Gate B. Nothing need be wrong.
 
 Run the command as it is printed. Verify and Audit run again on the same draft (after Build, when the command says `--to build`), the tests are run and paid for again, and the play comes back to Gate B. With no build loop left, the line also has a `gw retry` that starts a fresh budget. `gw show` says the same before you approve.
