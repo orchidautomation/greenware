@@ -180,7 +180,7 @@ export function changedSinceRefused(refused: NonNullable<PlayState["publishRefus
   return parts.length ? `since that draft, Build ${parts.join(", ")}` : "no step or trigger differs from that draft";
 }
 
-type PublishCall = LedgerCall | (LedgerStart & { resolution?: LedgerResolution });
+export type PublishCall = LedgerCall | (LedgerStart & { resolution?: LedgerResolution });
 
 /** A publish Clay held for approval: once somebody approves the request, Clay publishes. */
 export interface HeldPublish {
@@ -238,7 +238,7 @@ export function earlierPublishes(f: Factory, play: PlayState): EarlierPublishes 
 const refusedOnce = (c: PublishCall): boolean => "refused" in c && Boolean(c.refused);
 
 /** Nobody knows what became of it. A person's word that it happened doesn't settle it either: this is only asked while Clay shows nothing live. */
-const isOpen = (c: PublishCall): boolean => (c.resolution ? c.resolution.outcome === "happened" && !c.resolution.seenLive : "phase" in c || unanswered(c));
+export const isOpen = (c: PublishCall): boolean => (c.resolution ? c.resolution.outcome === "happened" && !c.resolution.seenLive : "phase" in c || unanswered(c));
 
 /** What a stop says of the publishes in `ask`, and what a person does about them. */
 export function openPublishes(play: PlayState, ask: PublishCall[], workflowId: string): { what: string; todo: string } {

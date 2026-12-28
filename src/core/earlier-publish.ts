@@ -26,7 +26,7 @@ export function earlierPublish(f: Factory, play: PlayState): EarlierPublish | nu
   if (play.stage !== "publish" || play.deliverable !== "workflow") return null;
   const { running, open, held, count, ...sent } = earlierPublishes(f, play);
   const seen = play.publishSeen;
-  if (!count) return null;
+  if (!count || (seen?.gone && seen.sent === count)) return null;
   const workflowId = sent.workflowId ?? "the workflow";
   const requests = seen?.requests ?? {};
   const waiting = held.filter((h) => (requests[h.id] ? ["undecided", "unread"].includes(requests[h.id]!) : !h.refused));

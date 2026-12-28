@@ -21,7 +21,8 @@ function record(dir: string, file: string): Record<string, unknown> {
   return body as Record<string, unknown>;
 }
 
-export function writeNativeOps(f: Factory, play: PlayState): void {
+/** `source`: what Clay showed of a function's source workflow, when that is live. */
+export function writeNativeOps(f: Factory, play: PlayState, source: string[] = []): void {
   const dir = playDir(f, play);
   const ref = refString(play);
   const gw = `gw clay --client ${play.client}`;
@@ -55,7 +56,8 @@ export function writeNativeOps(f: Factory, play: PlayState): void {
     lines = [
       `- Published function: ${out.functionName} (${out.functionId})`,
       ...(routine ? [`- Routine: ${out.routineName} (${out.routineId}), registered from that function`] : []),
-      `- Converted from the tested group ${out.functionGroupId} of workflow ${out.sourceWorkflowId} (snapshot ${out.testedSnapshotId}). That source workflow was not published.`,
+      `- Converted from the tested group ${out.functionGroupId} of workflow ${out.sourceWorkflowId} (snapshot ${out.testedSnapshotId}). Greenware didn't publish that source workflow.`,
+      ...source.map((x) => `- ${x}`),
       `- Measured credits per run: ${measuredLine(f, play)}`,
       "- What it costs once live:",
       ...liveCostLinesOf(f, play).map((l) => `  - ${l.text}`),

@@ -746,6 +746,16 @@ test("Gate B names a paused play the draft calls, in one question with the rest,
   expect((await advance(f, mine, { runner: scripted })).status).toBe("done");
 });
 
+test("Gate B says so when a pause of a play the draft calls didn't finish, instead of that it is paused", async () => {
+  injectFault(f.root, { command: "workflows triggers update", kind: "error", exitCode: 1, code: "internal", message: "try later", times: 9 });
+  expect((await pausePlay(f, second.ref)).proven).toBe(false);
+  clearFaults(f.root);
+  calls(second.workflowId);
+  const half = askedAt(mine)!;
+  expect(half.lines).toEqual([expect.stringMatching(/^Paused by a person: a pause or resume of acme\/second didn't finish \(gw pause, .*\), so part of it may be running, and the rest would run again\.$/)]);
+  expect(half.questions).toEqual(["Publish a workflow that calls acme/second though a pause or resume didn't finish?"]);
+});
+
 test("a play paused after Gate B stops Publish, which says that a yes takes Build and Verify again", async () => {
   calls(second.workflowId);
   approveB(mine);

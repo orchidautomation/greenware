@@ -184,6 +184,8 @@ describe("words after a lone #", () => {
       record_todo: "gw todo done acme/p-01 slack --value <x>",
       retry: "gw retry acme/p-01",
       resume: "gw retry acme/p-01",
+      pause: "gw pause acme/p-01",
+      check: "gw check acme",
       reword: 'gw idea acme "<new ask>"',
       logs: "gw logs acme/p-01",
       login: "gw client login acme",
@@ -205,6 +207,8 @@ describe("words after a lone #", () => {
         if (/^gw (approve|reject|reopen|accept|idea) /.test(next.command)) expect([action, next.hint]).toEqual([action, undefined]);
         else expect([action, next.hint, canFollow(next.command, next.hint!)]).toEqual([action, next.hint, true]);
       }
+    const paused = humanNext({ ...play, stage: "publish", status: "done" }, { action: "resume", command: "gw resume acme/p-01", needsHuman: true, reason: "" })!;
+    expect([paused.hint, canFollow(paused.command, paused.hint!)]).toEqual(["still paused: starts it again", true]);
   });
 
   test("gw itself: nothing changes, a secret after the # isn't shown, and gw's own line runs", () => {

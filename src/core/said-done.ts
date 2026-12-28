@@ -6,7 +6,7 @@ import { addResource, type FactoryResource, forgetMadeBy, loadResources, updateR
 import { filterDiff, filterLines, sameFilter } from "./audience-filter.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { keyedHash } from "./integrity.ts";
-import { isPublishCall, type LedgerCall, type LedgerResolution, type LedgerStart, readLedger, type ResolutionOutcome, resolveInterruptedCall } from "./ledger.ts";
+import { type LedgerCall, type LedgerResolution, type LedgerStart, putsLive, readLedger, type ResolutionOutcome, resolveInterruptedCall } from "./ledger.ts";
 import { stageDef } from "./pipeline.ts";
 import { parseRef, playDir, refString, savePlay, setStatus } from "./play.ts";
 import type { Vouched } from "./secrets.ts";
@@ -257,7 +257,7 @@ export function recordAnswer(f: Factory, clientId: string, callId: string, outco
     const again = answeredAlready(f, clientId, { ...known, callId, resolution: prior }, late, o.use);
     if (again) return again;
   }
-  if (known && prior?.outcome === "did-not-happen" && outcome === "happened" && !isPublishCall(known)) throw new FactoryError(finalNo(f, clientId, known, prior, o.use));
+  if (known && prior?.outcome === "did-not-happen" && outcome === "happened" && !putsLive(known)) throw new FactoryError(finalNo(f, clientId, known, prior, o.use));
   const other = found && (outcome === "did-not-happen" || (o.use !== undefined && o.use !== found.resource.id));
   if (known && found && other && !builds(known)) {
     const { kind, id, name } = found.resource;

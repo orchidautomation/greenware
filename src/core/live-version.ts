@@ -1,9 +1,11 @@
 import { z } from "zod";
-import { ClayUnavailableError, clayx, refusedOnApproval } from "../clay/clayx.ts";
+import { ClayUnavailableError, clayx, notFound, refusedOnApproval } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { refString } from "./play.ts";
+import { goLiveEdits } from "./golive.ts";
 import { earlierPublishes, openPublishes, UNDECIDED } from "./publish-refusal.ts";
 import type { PlayState } from "./schemas.ts";
+import { shownSnapshot } from "./snapshot.ts";
 
 /**
  * Whether a version is live although Clay refused to publish the play's draft (ORCHID-770). A publish that never got an
@@ -15,7 +17,7 @@ import type { PlayState } from "./schemas.ts";
 export const WENT_LIVE = "A version of this workflow is live in Clay, although Clay had refused to publish it";
 
 /** The live snapshot, null when Clay shows none, or why it couldn't be read. */
-export function liveSnapshot(f: Factory, play: PlayState, workflowId: string, stage: "human" | "publish" = "human"): { snapshotId: string | null } | { unread: string } {
+export function liveSnapshot(f: Factory, play: PlayState, workflowId: string, stage: "human" | "publish" = "human"): { snapshotId: string | null; deleted?: true } | { unread: string } {
   let r: ReturnType<typeof clayx>;
   try {
     r = clayx(["workflows", "get", workflowId], { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay });
@@ -23,6 +25,7 @@ export function liveSnapshot(f: Factory, play: PlayState, workflowId: string, st
     if (e instanceof ClayUnavailableError) return { unread: e.message };
     throw e;
   }
+  if (notFound(r)) return { snapshotId: null, deleted: true };
   const wf = z.object({ id: z.literal(workflowId), publishedSnapshotId: z.string().min(1).nullable() }).safeParse(r.json);
   return r.exitCode === 0 && wf.success ? { snapshotId: wf.data.publishedSnapshotId } : { unread: `workflows get ${workflowId} exited ${r.exitCode} without saying whether it is published` };
 }
@@ -33,6 +36,29 @@ export function liveAfterRefusal(f: Factory, play: PlayState): { live: string } 
   const now = liveSnapshot(f, play, play.publishRefused.workflowId);
   if ("unread" in now) return now;
   return now.snapshotId ? { live: `${WENT_LIVE}: ${play.publishRefused.workflowId} at snapshot ${now.snapshotId}. An earlier publish may have landed late, or somebody published it in Clay; this play has no record of it` } : null;
+}
+
+/** How the stop starts when somebody published the workflow in Clay before Gate B was decided (next.ts reads it). */
+export const LIVE_ALREADY = "A version of this workflow is live in Clay already";
+
+/** How Gate B's review starts the line that says a yes publishes nothing, because the draft it is about is live already. */
+export const LIVE_ITSELF = "this draft is live in Clay already";
+
+/**
+ * What is live of the workflow Gate B is about, for the person to hear before they say yes. `live`: a version Publish
+ * would stop at, because it puts nothing over one. `same`: the very draft they decide on, so a yes only records it.
+ */
+export function liveAtGateB(f: Factory, play: PlayState): { live: string } | { unread: string } | { same: string } | null {
+  const refused = liveAfterRefusal(f, play);
+  if (play.publishRefused) return refused && "unread" in refused ? { unread: `whether a version is live since Clay refused the last draft (${refused.unread})` } : refused;
+  const snap = play.deliverable === "workflow" ? shownSnapshot(f, play) : null;
+  if (!snap) return null; // Without one nothing can be approved anyway.
+  const now = liveSnapshot(f, play, snap.workflowId);
+  if ("unread" in now) return { unread: `whether somebody published the workflow already (${now.unread})` };
+  if (!now.snapshotId) return null;
+  const edits = goLiveEdits(f, play);
+  if (now.snapshotId === snap.snapshotId && typeof edits !== "string" && !edits.length) return { same: `${LIVE_ITSELF}: somebody published it there (${snap.workflowId} at snapshot ${now.snapshotId}). Approving puts it on record and publishes nothing again` };
+  return { live: `${LIVE_ALREADY}: ${snap.workflowId} at snapshot ${now.snapshotId}. Somebody published it in Clay, and this play has no record of it. gw never publishes over a live version` };
 }
 
 /** The two ways on from a live version nobody recorded. The Clay CLI has no unpublish, so taking it down is done in Clay. */
@@ -92,11 +118,14 @@ export function leftByPublish(f: Factory, play: PlayState, read?: NonNullable<Pl
   if (play.stage !== "publish" || play.deliverable !== "workflow") return null;
   const wf = earlierPublishes(f, play).workflowId;
   if (!wf) return null;
+  let deleted = false;
   const live = (): { what: string; todo?: string } | null => {
     const now = liveSnapshot(f, play, wf);
+    deleted = "deleted" in now;
     if ("unread" in now) return { what: `Clay didn't say whether a version is live (${now.unread})`, todo: `Look at ${wf} in Clay` };
     return now.snapshotId ? { what: `${wf} is live in Clay at snapshot ${now.snapshotId}` } : null;
   };
   // Read again last of all: a publish can land while its request is being read.
-  return live() ?? stillOut(f, play, "human", read) ?? live();
+  // Nothing of a deleted workflow is live, and nothing sent for it can land.
+  return live() ?? (deleted ? null : stillOut(f, play, "human", read) ?? live());
 }

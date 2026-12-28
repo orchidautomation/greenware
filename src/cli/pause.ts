@@ -76,7 +76,7 @@ export function previewLines(p: ResumePreview, width: number): string[] {
   const out = [by];
   if (p.changes.length) out.push("", yellow("Changed since:"), ...p.changes.flatMap((x) => bullet(x, width, yellow)));
   else out.push("Nothing in the workflow changed since.");
-  if (p.starts.length) out.push("", p.blocked.length ? "Stays stopped until that is fixed:" : "Would start:", ...p.starts.flatMap((x) => bullet(startName(x), width)));
+  if (p.starts.length) out.push("", p.blocked.length ? "Stays stopped until that is fixed:" : "Would start:", ...p.starts.flatMap((x) => bullet([startName(x), ...p.unsure.flatMap((y) => (y.start.id === x.id ? [y.why] : []))].join(": "), width)));
   if (p.left.length) out.push("", "Won't start:", ...p.left.flatMap((x) => bullet(`${startName(x.start)}: ${x.why}`, width)));
   if (p.unchecked.length) out.push("", yellow("Opt-out lists not checked:"), ...p.unchecked.flatMap((x) => bullet(x, width, yellow)), ...(p.risk ? wrap(p.risk, width) : []));
   if (p.settled.length) out.push("", "Opt-out lists a person checked before, with nothing changed since:", ...p.settled.flatMap((x) => bullet(x, width)));
@@ -103,12 +103,12 @@ export async function resumeCommand(f: Factory, io: Out, ref: PlayRef, opts: { y
   if (!io.json) for (const l of previewLines(p, width)) io.print(l);
   if (p.blocked.length) {
     // No override, --yes included: starting it could contact somebody who opted out.
-    if (io.json) io.emit({ command: "resume", ref: p.ref, started: [], starts: p.starts, left: p.left, changes: p.changes, blocked: p.blocked, unchecked: p.unchecked, stays: p.stays, needsPerson: true });
+    if (io.json) io.emit({ command: "resume", ref: p.ref, started: [], starts: p.starts, unsure: p.unsure, left: p.left, changes: p.changes, blocked: p.blocked, unchecked: p.unchecked, stays: p.stays, needsPerson: true });
     else for (const l of blockedLines(p, width)) io.print(l);
     return 1;
   }
-  // --yes was given before anyone saw what couldn't be checked, so it doesn't answer for that.
-  let ok = !p.starts.length || (opts.yes && !p.unchecked.length);
+  // --yes was given before anyone saw what couldn't be checked or known, so it doesn't answer for that.
+  let ok = !p.starts.length || (opts.yes && !p.unchecked.length && !p.unsure.length);
   if (!ok && opts.tty && !io.json) {
     const asker = opts.ask();
     try {
@@ -118,7 +118,7 @@ export async function resumeCommand(f: Factory, io: Out, ref: PlayRef, opts: { y
     }
   }
   if (!ok) {
-    if (io.json) io.emit({ command: "resume", ref: p.ref, started: [], starts: p.starts, left: p.left, changes: p.changes, blocked: p.blocked, unchecked: p.unchecked, stays: p.stays, needsPerson: true });
+    if (io.json) io.emit({ command: "resume", ref: p.ref, started: [], starts: p.starts, unsure: p.unsure, left: p.left, changes: p.changes, blocked: p.blocked, unchecked: p.unchecked, stays: p.stays, needsPerson: true });
     else if (opts.tty) io.print("Nothing was started.");
     else for (const l of ["", red("Nothing was started: a person says yes to this at a terminal."), ...wrap("Ask the user to run it in their own terminal and answer its prompt (don't pass --yes):", width), `  gw resume ${name}`]) io.print(l);
     return 1;

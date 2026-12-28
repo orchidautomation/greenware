@@ -1,9 +1,10 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { pauseArgs } from "../src/clay/live-pause.ts";
+import { ClayTwin } from "../src/clay/twin.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { addResource, loadResources, resourcesPath } from "../src/clay/resources.ts";
 import { appendJsonl } from "../src/core/fsutil.ts";
@@ -12,17 +13,21 @@ import { pauseCommand, pauseLines, previewLines, resumeCommand } from "../src/cl
 import { advance } from "../src/core/engine.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { clientDir, type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
-import { loadPause, pausePath, provenPause } from "../src/core/pause-record.ts";
+import { loadPause, pausePath, provenPause, savePause } from "../src/core/pause-record.ts";
 import { type AlsoStarts, pausePlay, previewResume, resumePlay } from "../src/core/pause.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { checkClient } from "../src/core/check.ts";
 import { runPublish } from "../src/core/checks.ts";
 import { listInbox } from "../src/core/inbox.ts";
+import { pausedStep } from "../src/core/next.ts";
 import { deadRuns } from "../src/core/resume.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { saveSuppressionList, suppressionListHash } from "../src/core/suppression.ts";
 import { approveShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { killedCopy, tidyAfterwards } from "./publish-world.ts";
 import { addRuns, addWorkflow, clonePlay, editPublished, editTwin, publishedPlay, republishWith, sendStep, signSnapshot, twinState } from "./twin-post-publish.ts";
+
+tidyAfterwards();
 
 // gw pause and gw resume (ORCHID-762), on the twin: a play is published once, and each test changes a copy of its factory.
 
@@ -217,6 +222,90 @@ test("a trigger Clay won't pause means not proven, with where to stop it; the re
   expect(out).toContain("next: gw pause acme/lookalikes");
   clearFaults(f.root);
   expect((await pausePlay(f, ref)).proven).toBe(true);
+});
+
+describe("a pause or a resume that didn't get through: no view says that nothing starts the play", () => {
+  const refuse = (id: string) => injectFault(f.root, { command: "workflows triggers update", match: id, kind: "error", exitCode: 2, code: "validation_error", message: "no", times: 5 });
+  const both = () => [status(trigger), status("trg_two")];
+  const views = () => [["show", "acme/lookalikes"], ["status"], ["inbox"]].map((view) => {
+    const r = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), ...view], { cwd: f.root, env: { ...process.env, HOME: f.root, GW_HOME: f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", COLUMNS: "200" } });
+    return `${r.stdout}${r.stderr}`.replace(/\s+/g, " ");
+  });
+  const states: Record<string, () => Promise<void>> = {
+    "resume started one trigger, and Clay refused the other": async () => {
+      await pausePlay(f, ref);
+      refuse("trg_two");
+      expect(await resumePlay(f, ref, await previewResume(f, ref))).toMatchObject({ finished: false, started: [{ id: trigger }] });
+      expect(both()).toEqual(["live", "paused"]);
+    },
+    "resume sent both, and Clay didn't show them after": async () => {
+      await pausePlay(f, ref);
+      const preview = await previewResume(f, ref);
+      injectFault(f.root, { command: "workflows triggers list", match: "--scope live", kind: "error", exitCode: 1, code: "internal", message: "try later", skip: 2, times: 9 });
+      expect(await resumePlay(f, ref, preview)).toMatchObject({ finished: false, started: [] });
+      expect(both()).toEqual(["live", "live"]);
+    },
+    "pause stopped one trigger, and Clay refused the other": async () => {
+      refuse("trg_two");
+      expect((await pausePlay(f, ref)).proven).toBe(false);
+      expect(both()).toEqual(["paused", "live"]);
+    },
+  };
+  const HALF = "a pause or resume of it didn't finish, so part of it may be running: gw check acme says what runs";
+  const published = (at: string) => {
+    const path = join(playDir(f, ref), "published.json");
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), publishedAt: at }));
+  };
+  beforeEach(() => editPublished(f, wf, (g) => g.triggers.push({ id: "trg_two", nodeId: "tn_2", triggerType: "webhook", status: "live", settings: {} })));
+
+  for (const [what, make] of Object.entries(states)) test(what, async () => {
+    await make();
+    clearFaults(f.root);
+    expect(provenPause(f, ref)).toBeNull();
+    expect(pausedStep(f, loadPlay(f, ref))).toMatchObject({ action: "check", command: "gw check acme", reason: `published, and ${HALF}`, alternatives: [{ command: "gw resume acme/lookalikes" }, { command: "gw pause acme/lookalikes" }] });
+    // The check it names does say what runs.
+    const live = both().flatMap((x, i) => (x === "live" ? [[trigger, "trg_two"][i]!] : []));
+    const item = checkClient(f, "acme").plays.find((x) => x.play === "acme/lookalikes")!.items[0]!;
+    for (const id of live) expect(item.detail).toContain(id);
+    // As it was before that check, and paused on the way to being published, which the inbox names.
+    published(new Date(Date.now() + 60_000).toISOString());
+    expect(listInbox(f)).toContainEqual(expect.objectContaining({ kind: "drift", play: "acme/lookalikes", title: `published, and ${HALF}` }));
+    for (const out of views()) {
+      expect(out).toContain("part of it may be running");
+      expect(out).not.toMatch(/nothing starts it|still paused(:| by)/);
+    }
+  }, 60_000);
+
+  test("one that did get through while another live workflow calls the play: said as that, and a resume cut short is still one that didn't finish", async () => {
+    addWorkflow(f, "wf_caller", "Their caller", { calls: wf });
+    const r = await pausePlay(f, ref);
+    expect(r).toMatchObject({ proven: false, problems: [expect.stringContaining("is still live and can start it")] });
+    expect(both()).toEqual(["paused", "paused"]);
+    published(new Date(Date.now() + 60_000).toISOString());
+    expect(pausedStep(f, loadPlay(f, ref))).toMatchObject({ action: "check", reason: expect.stringMatching(/^published, and still paused, but not everything that can start it is: "Their caller" \(wf_caller\).* is still live and can start it: .*gw check acme says what runs$/) });
+    for (const out of views()) {
+      expect(out).toMatch(/still paused, but (not everything that can start it is: "Their caller" \(wf_caller\)|something live can start it)/);
+      expect(out).not.toMatch(/didn't finish|nothing starts it|part of it may be running/);
+    }
+    refuse("trg_two");
+    expect(await resumePlay(f, ref, await previewResume(f, ref))).toMatchObject({ finished: false });
+    expect(pausedStep(f, loadPlay(f, ref))).toMatchObject({ reason: `published, and ${HALF}` });
+    // Its own trigger refuses the pause too: that one didn't get through.
+    refuse(trigger);
+    await pausePlay(f, ref);
+    expect(pausedStep(f, loadPlay(f, ref))).toMatchObject({ reason: `published, and ${HALF}` });
+  }, 60_000);
+
+  test("one that did get through: every view says that it is still paused", async () => {
+    expect((await pausePlay(f, ref)).proven).toBe(true);
+    expect(both()).toEqual(["paused", "paused"]);
+    published(new Date(Date.now() + 60_000).toISOString());
+    expect(pausedStep(f, loadPlay(f, ref))).toMatchObject({ action: "resume", reason: expect.stringContaining("nothing starts it") });
+    for (const out of views()) {
+      expect(out).toMatch(/nothing starts it|still paused(:| by)/);
+      expect(out).not.toContain("part of it may be running");
+    }
+  }, 60_000);
 });
 
 test("Clay's yes is not proof: a pause that reads back live is reported", async () => {
@@ -658,6 +747,74 @@ test("a resume that couldn't be read back never starts again what a person pause
   await pausePlay(f, ref);
   await resume(ref);
   expect(status(trigger)).toBe("live");
+});
+
+describe("gw resume was killed around the start it sends", () => {
+  const second = () => editPublished(f, wf, (g) => g.triggers.push({ id: "trg_two", nodeId: "tn_2", triggerType: "webhook", status: "live", settings: {} }));
+  /** The factory as a kill leaves it, right before Clay got the start of this trigger or right after. */
+  const killed = async (id: string, when: "before" | "after") => {
+    second();
+    await pausePlay(f, ref);
+    const p = await previewResume(f, ref);
+    const exec = ClayTwin.prototype.exec;
+    let left: Factory | undefined;
+    ClayTwin.prototype.exec = function (args, cwd, scenario) {
+      const it = args.join(" ").startsWith(`workflows triggers update ${id}`);
+      if (it && when === "before") left = killedCopy(f.root);
+      const r = exec.call(this, args, cwd, scenario);
+      if (it && when === "after") left = killedCopy(f.root);
+      return r;
+    };
+    try {
+      await resumePlay(f, ref, p);
+    } finally {
+      ClayTwin.prototype.exec = exec;
+    }
+    f = left!;
+  };
+  const ask = async (opts: { yes?: boolean; answer?: string }) => {
+    const out: string[] = [];
+    const asked: string[] = [];
+    await resumeCommand(f, { json: false, print: (l) => void out.push(l), emit: () => {} }, ref, { yes: opts.yes ?? false, tty: true, ask: () => ({ question: async (q: string) => (asked.push(q), opts.answer ?? null), close: () => {} }) });
+    return { out: out.join(" ").replace(/\s+/g, " "), asked };
+  };
+  const paused = () => editPublished(f, wf, (g) => { for (const t of g.triggers) t.status = "paused"; });
+
+  test("before Clay got it: nothing says it was started, the record stays, and a person's yes starts it", async () => {
+    await killed("trg_two", "before");
+    expect([status(trigger), status("trg_two")]).toEqual(["live", "paused"]);
+    for (const no of [{ answer: "n" }, { yes: true, answer: "n" }]) {
+      const { out, asked } = await ask(no);
+      expect(out).toContain("trg_two): an earlier gw resume has no answer from Clay for it, and Clay shows it paused: it may never have been started, or someone may have paused it since");
+      expect(out).not.toContain("gw resume started it");
+      expect(asked).toHaveLength(1);
+      expect(loadPause(f, ref)?.starts.find((x) => x.id === "trg_two")).toMatchObject({ ours: true, sent: true });
+    }
+    // Paused again meanwhile: it is still gw resume's to start.
+    expect((await pausePlay(f, ref)).already).toEqual([expect.objectContaining({ id: "trg_two", ours: true })]);
+    await ask({ answer: "y" });
+    expect([status(trigger), status("trg_two")]).toEqual(["live", "live"]);
+    expect(existsSync(pausePath(f, ref))).toBe(false);
+  });
+
+  test("after Clay did it: live is proof, and one a person paused since is asked about, never started unasked", async () => {
+    await killed("trg_two", "after");
+    const live = await previewResume(f, ref);
+    expect(live).toMatchObject({ starts: [], unsure: [] });
+    paused();
+    expect(await previewResume(f, ref)).toMatchObject({ starts: [{ id: "trg_two" }], unsure: [{ start: { id: "trg_two" } }] });
+    await ask({ yes: true, answer: "n" });
+    expect(status("trg_two")).toBe("paused");
+    expect(loadPause(f, ref)).not.toBeNull();
+  });
+
+  test("a yes given before the kill was known doesn't cover it", async () => {
+    second();
+    await pausePlay(f, ref);
+    const before = await previewResume(f, ref);
+    savePause(f, ref, { ...loadPause(f, ref)!, starts: loadPause(f, ref)!.starts.map((x) => ({ ...x, sent: true })) });
+    await expect(resumePlay(f, ref, before)).rejects.toThrow("changed in Clay while you were deciding");
+  });
 });
 
 test("names from Clay can't act on a terminal, in what is printed and in a command to paste", async () => {

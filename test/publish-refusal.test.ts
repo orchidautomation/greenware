@@ -272,7 +272,7 @@ describe("a publish that lands after Clay refused a later one", () => {
       expect(stopped.statusMessage).toMatch(/A publish sent at \S+ \d\d:\d\d UTC never got a clear answer from Clay, so it may still go live/);
       expect(stopped.statusMessage).toContain(command);
       const next = nextStep(t.f, stopped);
-      expect(next).toMatchObject({ action: "resolve_call", command, needsHuman: true, alternatives: [{ command: "gw retry acme/p-01" }, ...(stopped === held ? [] : [{ action: "stop" }])] }); // the same stop again also offers to leave it here
+      expect(next).toMatchObject({ action: "resolve_call", command, needsHuman: true, alternatives: [{ command: "gw retry acme/p-01" }, { action: "stop" }] });
       expect(next.reason).not.toContain("older gw");
     }
     expect(runMode()).toBe("live"); // nobody touched the draft the lost publish would put live

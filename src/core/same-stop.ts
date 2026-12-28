@@ -6,6 +6,7 @@ import type { Next } from "./next.ts";
 import { refString } from "./play.ts";
 import type { Outcome, PlayState } from "./schemas.ts";
 import { loadSetup, OWED_STOP, publishStop } from "./setup.ts";
+import { NOT_YET } from "./way-on.ts";
 
 /**
  * A stop that a person's `gw retry` or `gw reopen` ends in again (ORCHID-744). Both clear the stage's failed attempts, so
@@ -106,26 +107,27 @@ const planMayHelp = (play: PlayState): boolean =>
 /** The step of a play that stopped the same way again: it says so, and leads with the errors instead of the command that led back here. */
 export function notAgain(f: Factory, play: PlayState, n: Next): Next {
   const same = n.command ? sameStop(play) : null;
-  if (!same || onRecord(f, play)) return n;
+  // A play that can't finish has no other way on, and what Clay doesn't show yet comes with time.
+  if (!same || n.action === "stop" || (play.statusMessage ?? "").includes(NOT_YET) || onRecord(f, play)) return n;
   const ref = refString(play);
   // Which command started it isn't said: gw client login and gw todo recreate start a play again through gw retry's code.
   const said = `This play ended in the same stop as last time (${same.times} times now)`;
   const likely = "so the same again will most likely end here too";
   const logs = { action: "logs" as const, command: `gw logs ${ref} --errors`, needsHuman: true };
   const others = (n.alternatives ?? []).filter((a) => a.action !== "logs");
-  const stop: Next = { action: "stop", command: `gw stop ${ref} --comment "<why>"`, needsHuman: true, reason: "to leave it here; gw retry resumes it" };
+  const stop: Next[] = others.some((a) => a.action === "stop") ? [] : [{ action: "stop", command: `gw stop ${ref} --comment "<why>"`, needsHuman: true, reason: "to leave it here; gw retry resumes it" }];
   // A reopening with words gw wrote: the same words get the same plan. Where a retry is refused, the step has none to offer.
   // While nobody has tried a reopening at this stop, only retries, it stays the step.
   if (same.reopened && n.action === "reopen" && COMMENT.test(n.command!)) {
     const reopen = reopening(play, / --gate B\b/.test(n.command!) ? "B" : "A");
     const asBefore: Next = { ...reopen, command: n.command, reason: "the same, with the words gw wrote for it" };
-    return { ...n, ...logs, reason: `${said}, ${likely}. ${n.reason}`, alternatives: [...others, reopen, asBefore, stop] };
+    return { ...n, ...logs, reason: `${said}, ${likely}. ${n.reason}`, alternatives: [...others, reopen, asBefore, ...stop] };
   }
   // A stage whose output fails its checks: another run on the same inputs is what was just tried.
   if (n.command === `gw retry ${ref}` && play.status === "manual" && play.attempts.at(-1)?.outcome === "flawed") {
     const again: Next = { action: "retry", command: n.command, needsHuman: true, reason: "to try once more, best after a change in what the stage reads" };
-    return { ...n, ...logs, reason: `${said}, ${likely}. ${n.reason}`, alternatives: [again, ...others, ...(planMayHelp(play) ? [reopening(play, "A")] : []), stop] };
+    return { ...n, ...logs, reason: `${said}, ${likely}. ${n.reason}`, alternatives: [again, ...others, ...(planMayHelp(play) ? [reopening(play, "A")] : []), ...stop] };
   }
   // The stop names what it needs (a to-do, a login, a limit): that comes first, and its commands stay.
-  return { ...n, needsHuman: true, reason: `${n.reason.replace(/\.$/, "")}. ${said}, ${likely} unless that is done first`, alternatives: [...(n.alternatives ?? []), stop] };
+  return { ...n, needsHuman: true, reason: `${n.reason.replace(/\.$/, "")}. ${said}, ${likely} unless that is done first`, alternatives: [...(n.alternatives ?? []), ...stop] };
 }
