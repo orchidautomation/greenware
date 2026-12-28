@@ -75,7 +75,7 @@ What the client or the person running this play said, quoted whole. It tells you
 | auth errors (exit 3) | Clay isn't signed in | Stop and record it as a risk |
 
 - Other Clay exit codes: 4 rate limit (wait and retry once), 5 network, 6 not found. A draft edit that ends with 1 or 5 may have gone through: follow its hint and read the draft first. Never retry a refused command unchanged.
-- If this stage cannot proceed because of an environment, permission, or person-owned prerequisite, write `blocked.json` with `blocked: true`, `kind`, `blockedReason`, and the action a person must take in `personAction`; Build's documented `build.json` to-do stop is the exception. The engine will stop and wait for `gw retry`.
+- If this stage cannot proceed because of an environment, permission, or person-owned prerequisite, write `blocked.json` with `blocked: true`, `kind`, `blockedReason`, and the action a person must take in `personAction`; Build's documented `build.json` to-do stop is the exception. The engine will stop and wait for `gw retry`. In Build and Verify there is one more `kind`, `"plan"`: a real test or Clay's own answer showed that the approved plan can't work as written, and only another source, step or check gets it further. Say in `blockedReason` what it lacks, and in `personAction` what could be used instead, one choice each, with no `gw` command: Greenware prints the one that sends the play back to Plan. It is never for something you can fix in the draft.
 - Keep any `--wait` at 90 seconds or less. If a run is still going, record its id and status and poll it again later in the stage rather than waiting longer.
 - If Clay is unreachable, continue from client context and knowledge, and say clearly which facts are unverified.
 

@@ -1673,7 +1673,7 @@ Build wrote down that a step was added or left out, and the plan and the draft, 
 
 ### A gate says `golive.md` is gone, or that there is none
 
-`golive.md` in the play's folder says what Publish changes after Gate B, and Publish changes nothing without it. A plan that changes nothing may leave it out. If this plan had it, put the file back as it was, or have it written again: `gw reject <client>/<play> --gate A --comment 'write golive.md again'` (at Gate B, `--gate B --to plan`).
+`golive.md` in the play's folder says what Publish changes after Gate B. Without it Publish changes no settings, and it still turns on a trigger that starts runs by itself: the gate says so when the play has one. A plan that changes nothing may leave it out. If this plan had it, put the file back as it was, or have it written again: `gw reject <client>/<play> --gate A --comment 'write golive.md again'` (at Gate B, `--gate B --to plan`).
 
 ### Gate B says "Greenware can't read the steps of the plan you approved (plan.md)"
 
@@ -3105,9 +3105,19 @@ A Gate B rejection named that row with `--rows`, and Verify has no fresh run on 
 
 A stage sent back by a rejection or a reading correction must address the feedback, and the engine stamps the outputs that feedback names (every output when the comment names no file). A file the feedback leaves alone does not need a rewrite. If one does, or to leave a stamped file as it is, write `unchanged.md` in the play folder with a line per file, `- <file>: <sentence naming a file or output and why it stays>`. A bare "fix it", or a reason that names no path or output, does not count. Without new feedback nothing has to be rewritten: a plain `gw retry` of a stage that failed for another reason, was blocked or was interrupted keeps the files it already wrote, and asks only for one still untouched since the feedback. Changing an answer (`gw stop`, `gw answer`, `gw retry`) asks for every output again, whatever an earlier rejection named. So does `gw retry --from <stage>`, which starts the stage over. The stage retries once with that error. If it still fails, `gw logs` shows what the agent did; reject again with the correction spelled out.
 
+### "Build blocked (plan)", or Verify says that only another plan settles a check
+
+The approved plan can't work as it is written: a step or a source it names doesn't give what the play needs. For example, Clay's Look up in Audiences step never returns deals, so a check on a customer's won deals has nothing to go by. Retrying stops there again. Read what the message offers instead, pick one, and send the play back to Plan with the command it prints:
+
+```bash
+gw reopen acme/renewal-01 --gate A --comment "Read the won deals from Salesforce, read only"
+```
+
+Plan writes it again, and you approve it at Gate A again. Retry only when you have put right, outside Greenware, what the plan names.
+
 ### A stage stopped as `blocked`
 
-Build's person to-do stop, or any stage's `blocked.json` (`{"blocked": true, "kind": "environment" | "permission" | "person_todo", "blockedReason": "…", "personAction": "…"}`), stops the play once as `blocked`; it is not a failed validation and costs no retry. Fix the cause (install the pinned Clay CLI, sign in, do the to-do), then `gw retry <client>/<play>`. The blocked attempt stays in the signed `state.json` after the retry, so `gw show` lists it beside the later attempt. The stop message includes what the engine observed where it can: a runner's exit code, or a named `prereq` that `prereqs.json` lists and the signed `setup.json` still does not record done. A stage that writes a valid artifact as well as `blocked.json` is refused instead — the attempt is `flawed`, retries with "artifacts are valid: … so finish the stage", and only then can become `manual`. A malformed `blocked.json` is a normal validation error too, and `gw logs` shows the schema problem.
+Build's person to-do stop, or any stage's `blocked.json` (`{"blocked": true, "kind": "environment" | "permission" | "person_todo" | "plan", "blockedReason": "…", "personAction": "…"}`), stops the play once as `blocked`; it is not a failed validation and costs no retry. Fix the cause (install the pinned Clay CLI, sign in, do the to-do), then `gw retry <client>/<play>`. The file goes when the stage starts again, so an old stop can't stop the next run. The blocked attempt stays in the signed `state.json` after the retry, so `gw show` lists it beside the later attempt. The stop message includes what the engine observed where it can: a runner's exit code, or a named `prereq` that `prereqs.json` lists and the signed `setup.json` still does not record done. A stage that writes a valid artifact as well as `blocked.json` is refused instead (except a Build with `kind` `plan`) — the attempt is `flawed`, retries with "artifacts are valid: … so finish the stage", and only then can become `manual`. A malformed `blocked.json` is a normal validation error too, and `gw logs` shows the schema problem.
 
 Two environment stops are checked before a stage starts, so they spend no attempt:
 
@@ -3248,7 +3258,7 @@ gw: Gate B: nothing was approved, because the record of its Gate A approval (app
 
 ### "golive.md is gone: an earlier review of this play had it"
 
-`golive.md` lists what Publish changes when the play goes live, such as the run mode from `test` to `live`. Without it Publish changes nothing, so a play that should send may stay in test mode. If you didn't ask for a plan without it, don't approve: put the file back from git, or have the plan written again with `gw reject <client>/<play> --gate A --to plan --comment 'write golive.md again'` (`--gate B` when the play waits there).
+`golive.md` lists what Publish changes when the play goes live, such as the run mode from `test` to `live`. Without it Publish changes no settings, so a play that should send may stay in test mode while its trigger is turned on. If you didn't ask for a plan without it, don't approve: put the file back from git, or have the plan written again with `gw reject <client>/<play> --gate A --to plan --comment 'write golive.md again'` (`--gate B` when the play waits there).
 
 ### "Gate A changed since you reviewed it"
 

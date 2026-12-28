@@ -748,6 +748,8 @@ export interface HumanFinding {
   /** Audit's own label and severity for it. */
   area?: string;
   severity?: string;
+  /** Verify says that only another plan settles it. */
+  needsPlan?: true;
   /** Raised by an earlier run and left unruled by a `gw accept --fix` (play.unruled); this run didn't raise it again. */
   earlier?: true;
 }
@@ -763,7 +765,7 @@ export function humanFindings(f: Factory, play: PlayState): HumanFinding[] {
   let taken: string[];
   if (play.stage === "verify") {
     const verdicts = verdictsThatStop(f, play);
-    raised = verdicts.filter((x) => x.status === "failed" && x.needsHuman).map((x) => ({ id: x.id, text: x.fix ?? x.evidence }));
+    raised = verdicts.filter((x) => x.status === "failed" && x.needsHuman).map((x) => ({ id: x.id, text: x.fix ?? x.evidence, ...(x.needsPlan ? { needsPlan: true as const } : {}) }));
     taken = raised.map((x) => x.id);
   } else if (play.stage === "audit") {
     const findings = readAudit(f, play).findings;

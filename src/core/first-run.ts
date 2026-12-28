@@ -72,6 +72,9 @@ export function nothingBefore(runs: readonly FirstRun[]): string | null {
   return later.length && runs.every((r) => ["later", "hand", "ended"].includes(r.starts)) ? later[0]!.date! : null;
 }
 
+/** Whether publishing turns a trigger on, whenever its first run is: one a person starts, or whose schedule is over, starts nothing by itself. */
+export const turnsOnTrigger = (starts: readonly FirstRun["starts"][]): boolean => starts.some((s) => s !== "hand" && s !== "ended");
+
 const each = (r: FirstRun) => `${oneLine(r.type)}: ${runFor(r.type)}`;
 
 /** What publishing starts, in one line. `sure`: the settings say it. Null without a trigger. */

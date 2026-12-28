@@ -60,7 +60,7 @@ import { TRIGGER_TYPES } from "../clay/triggers.ts";
 import { againstLimit, type Cost, costOf, creditWords, recordCost, type Runs, runsAMonth, runsAStart, usable, type Volume } from "./live-cost.ts";
 import { runCost } from "./run-cost.ts";
 import { ADVISED } from "./advice.ts";
-import { type FirstRun, firstRuns, publishStarts, runFor } from "./first-run.ts";
+import { type FirstRun, firstRun, firstRuns, publishStarts, runFor, turnsOnTrigger } from "./first-run.ts";
 import { type BuiltStart, builtPace, HOURS, matchStarts, often, onSchedule, plannedPace, type PlannedStart, plannedStarts, type StartMatch, type StartPair } from "./trigger-match.ts";
 import { audienceTable, section as planSection } from "./validate.ts";
 import { conversionLines } from "./workbook.ts";
@@ -358,7 +358,7 @@ function costAtA(c: GateAFacts["cost"], live: BlockLine[], starts: readonly stri
   const lines: BlockLine[] = [];
   const workflow = c.cap !== null && starts !== null;
   const pace = workflow ? planPace(starts) : null;
-  const runs = [...new Set(TRIGGER_TYPES.filter((t) => workflow && starts.some((s) => new RegExp(`(?<![\\w-])${t}(?![\\w-])`).test(s))).flatMap((t) => runFor(t) ?? []))].join("; ");
+  const runs = [...new Set((workflow ? plannedTypes(starts) : []).flatMap((t) => runFor(t) ?? []))].join("; ");
   if (c.cap !== null) lines.push(line(`Testing, once: up to ${number(c.cap)} metered credits for all of this play's tests. Tests try one row first; the last run can go over, by more if rows run together`));
   if (workflow && pace !== null) {
     lines.push(line(c.perRun === null ? "One scheduled pass: not known yet. Verify measures what one record costs"
@@ -374,18 +374,20 @@ function costAtA(c: GateAFacts["cost"], live: BlockLine[], starts: readonly stri
   return [...lines, ...live, ...c.signals.map((x) => line(x, "warn"))];
 }
 
-/** Without the file nothing says what changes, and Publish applies nothing: that is not the same as a plan that says so. */
-const noGoLive = (missing: "gone" | "none"): BlockLine => missing === "gone"
-  ? line(`${GOLIVE_FILE} is gone: an earlier review of this play had it. Unless the plan was written again without it, this can't show what was to change at go-live, and Publish would change nothing`, "warn")
-  : line(`There is no ${GOLIVE_FILE}, the file that says what changes at go-live, so Publish changes nothing. A plan that changes nothing may leave it out. If this plan had one, it is gone`);
+/** The triggers a plan's own words name, by type. */
+const plannedTypes = (starts: readonly string[]) => TRIGGER_TYPES.filter((t) => starts.some((s) => new RegExp(`(?<![\\w-])${t}(?![\\w-])`).test(s)));
+/** Without the file nothing says what changes, and Publish applies no edit: that is not the same as a plan that says so. `on`: publishing still turns a trigger on, which is no setting and can start runs that cost credits. */
+const noGoLive = (missing: "gone" | "none", on: boolean): BlockLine => missing === "gone"
+  ? line(`${GOLIVE_FILE} is gone: an earlier review of this play had it. Unless the plan was written again without it, this can't show what was to change at go-live, and Publish would change no settings${on ? "; it would still turn the trigger on" : ""}`, "warn")
+  : line(`There is no ${GOLIVE_FILE}, the file that says what changes at go-live, so Publish changes no settings${on ? "; it still turns the trigger on" : ""}. A plan that changes nothing may leave it out. If this plan had one, it is gone`);
 
 /**
  * What Publish changes after Gate B, each by itself, what can't be taken back first. No draft exists yet, so it goes by
  * the plan: once live, whatever a changed setting lets out of Clay stays out.
  */
-function changesAtA({ changes, problem, missing }: GoLiveChanges, sends: PlanSends | null): BlockLine[] {
+function changesAtA({ changes, problem, missing }: GoLiveChanges, sends: PlanSends | null, starts: readonly string[]): BlockLine[] {
   if (problem) return [line(`What changes at go-live can't be read: ${problem}`, "bad")];
-  if (missing) return sends ? [noGoLive(missing)] : [];
+  if (missing) return sends ? [noGoLive(missing, turnsOnTrigger(plannedTypes(starts).map((t) => firstRun(t, null, new Date()).starts)))] : [];
   const door = (c: GoLiveChange): [number, BlockLine] => {
     if (c.call) return [0, line(`Can't be undone: ${c.says}. It changes what the step calls, which no test shows`, "warn", 1)];
     if (sends?.outside.length) return [0, line(`Can't be undone: ${c.says}. What it lets out stays out`, "warn", 1)];
@@ -535,7 +537,7 @@ function blockA(x: GateAFacts): GateBlock {
       ]),
       ...section("does", "DOES", doesAtA(x)),
       ...section("workbook", "THE WORKBOOK IT REBUILDS", taken(x.workbook ?? [])),
-      ...section("acts", acts?.title ?? "WHEN YOU APPROVE", [...(x.runs ? [line(x.runs)] : []), ...(x.keeps ?? []).map((l) => line(l, "warn")), ...(acts?.lines ?? []), ...changesAtA(x.goLive, x.sends), ...(acts?.open ?? [])]),
+      ...section("acts", acts?.title ?? "WHEN YOU APPROVE", [...(x.runs ? [line(x.runs)] : []), ...(x.keeps ?? []).map((l) => line(l, "warn")), ...(acts?.lines ?? []), ...changesAtA(x.goLive, x.sends, x.plan?.starts ?? []), ...(acts?.open ?? [])]),
       ...section("who", "WHO", [
         ...(g.profile ? [line(g.profile.text, g.profile.warn ? "warn" : "info")] : []),
         ...whoGets(x.gets),
@@ -769,7 +771,7 @@ function actsAtB(x: GateBFacts, above: ReadonlySet<string>, match: StepMatch | n
     ...(x.keeps ?? []).map((l) => line(l, "warn")),
   ];
   const go: GoLiveView | undefined = r.goLive;
-  if (go && !go.edits.length && !go.problem) lines.push(x.goLive.missing ? noGoLive(x.goLive.missing) : line("Nothing changes at go-live: the tested draft goes live as it is"));
+  if (go && !go.edits.length && !go.problem) lines.push(x.goLive.missing ? noGoLive(x.goLive.missing, turnsOnTrigger((x.starting ?? []).map((r) => r.starts))) : line("Nothing changes at go-live: the tested draft goes live as it is"));
   // What can't be taken back, then what makes a run do or cost more, then what can be set back.
   const edits = (go?.edits ?? []).map((e, i): [number, BlockLine] => {
     const door = go!.doors[i];

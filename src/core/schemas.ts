@@ -124,10 +124,10 @@ export const PlayWait = z.object({
 });
 export type PlayWait = z.infer<typeof PlayWait>;
 
-/** A stage stopped because it needs an environment, permission, or person-owned prerequisite. */
+/** A stage stopped because it needs an environment, permission, or person-owned prerequisite, or (`plan`) another plan: the approved one can't be built or tested as written. */
 export const BlockedReport = z.object({
   blocked: z.literal(true),
-  kind: z.enum(["environment", "permission", "person_todo"]),
+  kind: z.enum(["environment", "permission", "person_todo", "plan"]),
   blockedReason: z.string().trim().min(1, "blockedReason must say why the stage stopped"),
   personAction: z.string().trim().min(1).optional(),
   prereq: z.string().regex(/^[a-z][a-z0-9_.-]*$/, "prereq must be a prereqs.json external key, e.g. signal.news").optional(),
@@ -1172,6 +1172,8 @@ export const Verification = z.object({
         fix: z.string().optional(),
         /** A failed check only a person can resolve (access, an action, a decision): stop instead of looping. */
         needsHuman: z.boolean().optional(),
+        /** With `needsHuman`: no change to the draft and no ruling settles it, only another plan (a source, a step or a check the approved one doesn't have). */
+        needsPlan: z.boolean().optional(),
       }),
     )
     .min(1),
