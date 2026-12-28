@@ -356,7 +356,14 @@ export function playScopedPrecedentChecks(f: Factory): Check[] {
 function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
   const inPlay = d.file?.startsWith("plays/");
   // Its state may be what can't be read, so this goes by the files Gate B's approval and Publish leave.
-  const mayBeLive = ["published.json", "approvals/B.json"].some((x) => lstatSync(join(f.root, "plays", d.ref, x), { throwIfNoEntry: false }));
+  // In a folder this user can't open nobody can tell, so it may be live.
+  const mayBeLive = ["published.json", "approvals/B.json"].some((x) => {
+    try {
+      return lstatSync(join(f.root, "plays", d.ref, x), { throwIfNoEntry: false });
+    } catch {
+      return true;
+    }
+  });
   return {
     name: `play ${d.ref}`,
     ok: false,
