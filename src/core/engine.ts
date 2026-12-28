@@ -1252,7 +1252,8 @@ function reportMoved(f: Factory, play: PlayState): boolean {
 function backToVerify(f: Factory, play: PlayState): PlayState {
   const since = play.attempts.slice(play.attempts.map((a) => a.stage !== "verify" && a.stage !== "audit").lastIndexOf(true) + 1);
   const again = since.filter((a) => a.stage === "verify" && a.outcome === "success").length > 1;
-  const next: PlayState = { ...play, stage: "verify", verifiedReportHash: undefined, auditedHashes: undefined };
+  // What failed before is read while the hash still shows that this report isn't the accepted one.
+  const next: PlayState = { ...play, stage: "verify", failedChecks: earlierFailures(f, play), verifiedReportHash: undefined, auditedHashes: undefined };
   const why = "verification.json changed after Verify's checks passed, so Gate B couldn't be approved on it";
   return again
     ? setStatus(f, next, "blocked", `Verify: ${why}, and it isn't the first time. Find out what writes to it, such as an agent left open in another pane. Then have Verify test the draft again, and Audit after it: gw retry ${refString(play)}`)

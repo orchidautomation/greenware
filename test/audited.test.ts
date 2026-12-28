@@ -305,6 +305,16 @@ describe("Audit stands on the files it was given", () => {
     expect(approve().decision).toBe("approved");
   });
 
+  test("verification.json changed after Verify in a play from an older gw: Verify runs again, and the changed report isn't taken for what the first tests found", async () => {
+    t = await factoryAt("audit");
+    savePlay(t.f, { ...now(), failedChecks: undefined });
+    change("verification.json", { note: "written by somebody else" });
+    const play = await advance(t.f, REF, { runner: scripted, maxSteps: 1 });
+    expect(play).toMatchObject({ stage: "verify", status: "ready" });
+    expect(play.failedChecks!.length).toBeGreaterThan(0);
+    expect(play.failedChecks!.every((x) => x.unread)).toBe(true);
+  });
+
   test("the new report is written to as well: the play stops before a third round of tests, and the command it names goes on", async () => {
     t = await factoryAt("audit");
     const ran: string[] = [];
