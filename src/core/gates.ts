@@ -1421,7 +1421,7 @@ function listIsUnclear(said: string, open: OpenDecision[]): boolean {
   const so = said.trim().replace(/(?:[.,;!?/&–-]|\band)+$/i, "").trim();
   const last = plainAnswer(so, open) ?? numberedAs(so) ?? keyedAs(so, open);
   if (!last) return true;
-  if (!STOPPED.test(said) && !numberedAs(so) && /^(?:no|nope)$/i.test(last.answer.trim())) return true;
+  if (!STOPPED.test(said) && !/^[^:]*:/.test(so) && /^(?:no|nope)$/i.test(last.answer.trim())) return true;
   return !completeAnswer(so, open) && /[,;]|[.!?]\s/.test(so.slice(last.ids.length).replace(/^[.)\]:=]+/, ""));
 }
 
@@ -1591,7 +1591,7 @@ function clashes(typed: { text: string; said: Said | null }[], open: OpenDecisio
 function sortWords(state: PlayState, words: string, pending: PendingRulings, open: OpenDecision[], asIs: GateDecision["asIs"] = false, signed = false, onReview = false): SortedWords {
   const byName = new Map(open.map((d) => [d.name, d]));
   const read = readerOf(state, pending, open);
-  const every = linesOf(words).flatMap((line) => answersIn(line, open).map((text) => ({ text, said: read(text), stands: letStand(asIs, line), plain: plainAnswer(line, open) !== null })));
+  const every = linesOf(words).flatMap((line) => answersIn(line, open).map((text) => ({ text, line, said: read(text), stands: letStand(asIs, line), plain: plainAnswer(line, open) !== null })));
   // "Approve it" on a line of its own, beside the answers, is the approval they come with.
   const typed = every.some((x) => x.said) ? every.filter((x) => x.said || !onlyApproves(x.text)) : every;
   const starts = new Set(typed.flatMap(({ said }) => said?.names ?? []));
@@ -1601,6 +1601,33 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
       const name = d.name.replace(/\W/g, "\\$&");
       return (/^[\w.]+\.\s/.test(text) && new RegExp(`\\s${name}\\.\\s`).test(answer)) || (!starts.has(d.name) && isNumberName(d.name) && new RegExp(`\\s${name}\\s*[:=]\\s`).test(answer.replace(/\([^)]*\)/g, "")));
     }).map((d) => d.name);
+
+  /**
+   * Whether this answer may be about a question that a list ("2, 3 yes") or "the rest" would answer: "1 yes, not 2, rest as
+   * recommended", "1, skip 2, 3 yes". gw can't tell a refusal from other words, so it doesn't guess: the person sees each
+   * answer before Build does. Typed with its own number and colon, an answer says what it is about, unless it names the other.
+   */
+  const mayMeanAnother = ({ text, line, said }: (typeof typed)[number]): boolean => {
+    if (!said?.label || plainYes(said.answer) || /^(?:no|nope)[.!]?$/i.test(said.answer.trim()) || asRecommended(said.answer)) return false;
+    const colon = (x: { text: string; line: string }) => x.line.includes(x.text) && /^[^:]*:/.test(x.text);
+    const alone = new Set(typed.flatMap((x) => (x.said?.names.length === 1 ? x.said.names : [])));
+    const others = open.filter((d) => !said.names.includes(d.name) && !alone.has(d.name));
+    const says = (d: OpenDecision) => [d.name, ...keysOf(d)].some((name) => [...said.answer.matchAll(new RegExp(String.raw`(?<![\w.])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\w%]|[.:]\d)`, "gi"))].some((m) => !counted(said.answer.slice(m.index + m[0].length).trim())));
+    const names = others.some(says);
+    // "1-3 yes except 2".
+    if (said.names.length > 1 && open.some((d) => said.names.includes(d.name) && says(d))) return true;
+    const chosen = open.some((d) => said.names.includes(d.name) && ((d.recommendation && bare(said.answer).toLowerCase() === bare(d.recommendation).toLowerCase()) || (d.options && optionNamed(d.options, said.answer))));
+    return typed.some((x) => {
+      if (!x.said || x.text === text || x.said.names.some((n) => said.names.includes(n))) return false;
+      if (!x.said.label) return names || (!chosen && /\s/.test(said.answer.trim()) && !colon({ text, line }));
+      if (x.said.names.length < 2) return false;
+      if (!names && typed.indexOf(x) < typed.findIndex((y) => y.said?.names.includes(said.names[0]!))) return false;
+      const ends = /[.;!?]$/.test(text) || (line.includes(text) && /^\s*[,.;!?]/.test(line.slice(line.indexOf(text) + text.length)));
+      return names || !colon({ text, line }) || (x.line === line && !(colon(x) && ends));
+    });
+  };
+  // Then every answer is shown, not only that one: what the list or the rest gives the other question is what to look at.
+  const inDoubt = !signed && typed.some((x) => !x.stands && mayMeanAnother(x));
 
   const given: { text: string; names: string[]; answer: string; rest: boolean; stands: boolean }[] = [];
   const sorted: SortedWords = { rulings: [], answers: new Map(), picked: new Map(), rest: [], refused: [], confirm: [], unsettled: [], twice: [], unplaced: [] };
@@ -1639,7 +1666,7 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
     const to = about.filter((d) => d.options).map((d) => answerTo(d, open, said!.answer));
     const problem = to.flatMap((x) => (typeof x === "object" && "why" in x ? [x] : []))[0];
     // Not judged by its words: "none of it" and "mail them" look alike to gw, so the person sees what Build would be told.
-    const toConfirm = to.some((x) => x === "own" || (typeof x === "object" && "pick" in x && x.unsure));
+    const toConfirm = to.some((x) => x === "own" || (typeof x === "object" && "pick" in x && x.unsure)) || (inDoubt && !rest);
     const picked = to.length > 0 && !toConfirm;
     // "yes but only after legal signs": Build can't be held to it, so the person sees that it starts now.
     const conditional = Boolean(said) && about.some((d) => !d.options) && setsCondition(said!.answer);
@@ -1692,7 +1719,7 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
     const left = open.filter((d) => !holder.has(d.name) && d.follow && d.asked);
     // What a yes comes to is shown for all of them, once, when for one of them it could be the opposite.
     if (!signed && YES_TO_ALL.test(given[restAt]!.text) && left.some(yesCouldBeEither)) sorted.eitherWay = given[restAt]!.text;
-    const seeFirst = sorted.eitherWay !== undefined && !given[restAt]!.stands;
+    const seeFirst = (sorted.eitherWay !== undefined || inDoubt) && !given[restAt]!.stands;
     for (const d of left) {
       if (seeFirst) {
         showBack(`${d.name} as recommended`, [d.name]);

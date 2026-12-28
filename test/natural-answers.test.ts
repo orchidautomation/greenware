@@ -236,9 +236,32 @@ describe("nothing is guessed", () => {
     for (const words of ["1 yes, not 2, 3 yes", "1, not 2, 3 yes", "1 closed-won. Skip 2, 3 yes"]) expect([words, say(words, text)]).toEqual([words, expect.stringContaining("Still open: 2. Email existing customers too?")]);
     // Answered by itself, it is taken as said; and so are two questions answered together behind a complete answer.
     for (const words of ["1 yes, 2 no, 3 yes", "1 yes 2 no 3 yes", "1 and 3 yes, 2 no", "1, 3 yes; 2 no"]) expect([words, say(words, text)]).toEqual([words, ["yes", "no", "yes"]]);
-    for (const words of ["1 weekly, 2 and 3 yes", "1 weekly; 2, 3 yes", "1: weekly 2: yes 3: yes"]) expect([words, say(words, text)]).toEqual([words, ["weekly", "yes", "yes"]]);
+    for (const words of ["1: weekly, 2 & 3: yes", "1: weekly 2: yes 3: yes", "1 weekly, 2 yes, 3 yes"]) expect([words, say(words, text)]).toEqual([words, ["weekly", "yes", "yes"]]);
     expect(say("1 closed-won 2 yes 3 yes")).toEqual(["closed-won", "yes", "yes"]);
     for (const words of ["1 no, 2 and 3 yes", "1 no; 2, 3 yes", "1: no 2 & 3: yes"]) expect([words, say(words, text)]).toEqual([words, ["no", "yes", "yes"]]);
+  });
+
+  test("an answer that may be about a question a list or the rest would answer is shown back, and only a yes to what is shown goes on", () => {
+    const yes = "1. Seed from closed-won? Recommended: yes.\n2. Email existing customers too? Recommended: yes.\n3. Send in New York time? Recommended: yes.\n";
+    const skip = "1. Keep or skip personal emails? Recommended: skip.\n2. Email existing customers too? Recommended: yes.\n3. Send in New York time? Recommended: yes.\n";
+    const data = [decision("personal", "Keep or exclude personal emails?", undefined, ["exclude", "Leave them out"], ["include", "Keep them"]), DATA[1]!, DATA[2]!];
+    for (const [plan, lines] of [
+      [yes, ["1 yes, not 2, rest as recommended", "1 yes, skip 2 and yes to the rest", "1 yes, no to 2, yes to the rest", "1: yes, not 2, yes to the rest", "1: yes, not 2, rest as recommended", "1 yes, don't do 2, rest as recommended", "1 yes, drop 2 and go with your recommendations for the rest", "1 yes, ask me about 2, yes to the others", "1 yes, not the second, rest as recommended", "1 yes but not, 2, 3 yes", "1 yes but leave out, 2 and 3 yes", "1 yes, not\n2, 3 yes", "1: yes but not 2, 2-3: yes", "1 weekly, 2 and 3 yes", "1-3 yes except 2"]],
+      [skip, ["1, skip 2, 3 yes", "1, skip 2 and 3 yes", "1 skip 2, 3 yes", "1. skip 2, 3 yes"]],
+      [data, ["1, exclude 2, 3 yes", "1 exclude 2, 3 yes", "1 exclude 2 and 3 yes"]],
+      [TEXT, ["icp-or-wins yes, not skip-personal, rest as recommended"]],
+    ] as const) for (const words of lines) {
+      expect([words, say(words, plan as string)]).toEqual([words, expect.stringMatching(/^Nothing was approved/)]);
+    }
+    // What is shown is every answer as Build would get it, and --as-is approves exactly that.
+    const shown = say("1 yes, not 2, rest as recommended", yes);
+    expect(shown).toContain('1. Seed from closed-won? → "yes, not 2"; 2. Email existing customers too? → "as recommended: yes"; 3. Send in New York time? → "as recommended: yes"');
+    expect(say("1, skip 2, 3 yes", skip)).toContain('1. Keep or skip personal emails? → "as recommended: skip"; 2. Email existing customers too? → "yes"; 3. Send in New York time? → "yes"');
+    expect(shown).toContain("--as-is");
+    expect(again("1 yes, not 2, rest as recommended", true)).toEqual(["yes, not 2", "as recommended: yes", "as recommended: yes"]);
+    // Nothing to doubt: an answer that is whole, about something else, or beside answers with their own numbers.
+    for (const [words, first] of [["1 no, rest as recommended", "no"], ["1 weekly, rest as recommended", "weekly"], ["1: only the US, rest as recommended", "only the US"], ["1: within 2 weeks, rest as recommended", "within 2 weeks"]] as const) expect([words, say(words, yes)]).toEqual([words, [first, "as recommended: yes", "as recommended: yes"]]);
+    expect(say("1 yes, but only the US, 2 no, 3 yes", yes)).toEqual(["yes, but only the US", "no", "yes"]);
   });
 
   test("two different answers to one question are refused, both quoted, however they are written", () => {
