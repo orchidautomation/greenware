@@ -18,6 +18,7 @@ import { blockLines, gateBlock, marked } from "../src/core/gate-block.ts";
 import { standingErrors } from "../src/core/standing-answers.ts";
 import { currentAnswers, forgetPrecedent, recordPrecedent, standingKey } from "../src/core/requirements.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
+import type { StageContext } from "../src/runner/types.ts";
 import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
@@ -333,5 +334,24 @@ describe("a question about a standing answer of the client's", () => {
     expect(standingErrors(t.f, "acme", q({ source: "human", status: "open" }), null)).toEqual([]);
     // What a person settled in an earlier round stays as it is.
     expect(standingErrors(t.f, "acme", q({}), q({}))).toEqual([]);
+  });
+
+  test("a Clarify that names one that isn't there runs once more, and is told why", async () => {
+    t = tempFactory();
+    const told: string[] = [];
+    const wrong = new (class extends ScriptedRunner {
+      override async runStage(ctx: StageContext) {
+        if (ctx.stage === "clarify") told.push(ctx.prompt);
+        const r = await super.runStage(ctx);
+        if (ctx.stage === "clarify" && told.length === 1) change(ref, "Q2", { standingAnswers: ["standing.nope"] });
+        return r;
+      }
+    })("many-p0s");
+    const ref = createPlay(t.f, "acme", IDEA, { id: "many-01" });
+    await advance(t.f, ref, { runner: wrong });
+    expect(told).toHaveLength(2);
+    expect(told[0]).not.toContain("names standing.nope");
+    expect(told[1]).toContain("names standing.nope");
+    expect(loadPlay(t.f, ref).status).toBe("waiting_human");
   });
 });
