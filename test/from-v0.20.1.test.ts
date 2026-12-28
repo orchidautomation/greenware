@@ -387,7 +387,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
       record({ value: "C0123" });
       await stop();
       savePlay(t.f, { ...now(), publishSeen: undefined });
-      expect(nextStep(t.f, now()).reason).toContain("First: gw hasn't seen in Clay what became of an earlier publish");
+      expect(nextStep(t.f, now()).reason).toContain("First: What became of an earlier publish of this play hasn't been seen in Clay");
       record({ noValue: true });
       const calls = readLedger(t.f, "acme").calls.filter((c) => c.args[0] === (held ? "approvals" : "workflows") && c.args[1] === (held ? "approve" : "publish"));
       expect(calls).toHaveLength(1);
@@ -396,7 +396,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
         if (recorded) resolveInterruptedCall(t.f, "acme", id, "did-not-happen", { by: "dana" });
         const { command, needsHuman, reason } = nextStep(t.f, now());
         expect([recorded, command, needsHuman]).toEqual([recorded, "gw retry acme/old", true]);
-        expect(reason).toMatch(/gw hasn't seen in Clay what became of an earlier publish of this play, so a version may be live\. Look at wf_\w+ in Clay/);
+        expect(reason).toMatch(/What became of an earlier publish of this play hasn't been seen in Clay, so a version may be live\. Look at wf_\w+ in Clay/);
         expect(reason.includes(`gw client resolve-call acme ${id} did-not-happen`)).toBe(!held && !recorded);
         if (held) expect(reason).toMatch(/Deny aar_\w+ in Clay\. Only the user can deny it\. A gw retry before that publishes the play/);
       }

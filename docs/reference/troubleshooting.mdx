@@ -1342,7 +1342,7 @@ When an earlier publish could still go live, that comes first, also once the to-
 - **A publish that got no answer:** look in Clay, and if nothing went live, run the `gw client resolve-call … did-not-happen` they show. With several, record each one.
 - **A request Clay holds for approval:** deny it in Clay, then `gw retry`. A `gw retry` before that publishes the play, because gw then approves the request itself.
 - **A version live that this play has no record of:** unpublish it in Clay if it shouldn't run, then `gw retry`.
-- **`hasn't seen in Clay what became of an earlier publish of this play`:** a version may be live, or a request may wait there. Look at the workflow in Clay, unpublish or deny what shouldn't run, then `gw retry`.
+- **`What became of an earlier publish of this play hasn't been seen in Clay`:** a version may be live, or a request may wait there. Look at the workflow in Clay, unpublish or deny what shouldn't run, then `gw retry`.
 
 On the board, the first `r` opens **Now** and shows this; only a second `r`, with it still on screen, retries.
 

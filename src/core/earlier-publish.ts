@@ -35,7 +35,7 @@ export function earlierPublish(f: Factory, play: PlayState): EarlierPublish | nu
   const said = calls.length ? openPublishes(play, calls, workflowId) : null;
   const current = seen !== undefined && seen.sent === count;
   const shown: [string, string][] = [];
-  if (!current) shown.push([workflowId, `gw hasn't seen in Clay what became of an earlier publish of this play, so a version may be live. Look at ${workflowId} in Clay, and unpublish a version that shouldn't run`]);
+  if (!current) shown.push([workflowId, `What became of an earlier publish of this play hasn't been seen in Clay, so a version may be live. Look at ${workflowId} in Clay, and unpublish a version that shouldn't run`]);
   if (seen?.live) shown.push([seen.live, `Clay shows ${workflowId} live at snapshot ${seen.live}, and this play has no record of that. Unpublish it there if it shouldn't run`]);
   if (running) shown.push(["Another gw process", "Another gw process is still publishing it. Wait until that has ended"]);
   for (const h of waiting) shown.push([h.id, `${requests[h.id] === "undecided" ? `Clay approval ${h.id} ${UNDECIDED}` : `Clay held a publish of this draft for approval ${h.id}, and gw doesn't know that it was denied`}. Deny ${h.id} in Clay`]);
