@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { cpSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderDecisions } from "../src/core/gate-decisions.ts";
-import { type ApprovalComment } from "../src/core/gates.ts";
+import { type ApprovalComment, approvalWords } from "../src/core/gates.ts";
 import { loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { maestroBrief } from "../src/herdr/maestro.ts";
 import { decideRead as decideGate, factoryAtGateA, type TempFactory } from "./helpers.ts";
@@ -210,20 +210,35 @@ describe("nothing is guessed", () => {
 
   test("a question turned down inside another's answer is never read as a yes to it", () => {
     const text = "1. Seed from closed-won? Recommended: yes.\n2. Email existing customers too? Recommended: no.\n3. Send in New York time? Recommended: yes.\n";
-    const turned = ["not", "but not", "never", "except", "except for", "without", "don't do", "do not do", "skip", "forget", "reject", "leave out", "drop", "no", "just not", "hold off on", "anything but"];
+    ask(text);
+    const play = loadPlay(t.f, REF);
+    // How the popup, the board and gw approve read the words: each question's number with what it is told.
+    const read = (words: string): Record<string, string> | null => {
+      const r = approvalWords(t.f, play, "A", words);
+      if (!r || !("comment" in r) || r.open.length) return null;
+      return Object.fromEntries(r.comment.split("\n").flatMap((l) => { const m = /^([\d\s,&–-]+|\d(?: and \d)+)[:.]?\s+(.*)$/.exec(l); return m ? (/\d\s*[-–]\s*\d/.test(m[1]!) ? ["1", "2", "3"].filter((n) => n >= m[1]!.match(/\d/g)![0]! && n <= m[1]!.match(/\d/g)!.at(-1)!) : m[1]!.match(/\d/g)!).map((n) => [n, m[2]!]) : []; }));
+    };
+    expect(read("1 yes, 2 no, 3 yes")).toEqual({ 1: "yes", 2: "no", 3: "yes" });
+    const turned = ["not", "but not", "never", "except", "except for", "without", "don't do", "do not do", "skip", "forget", "reject", "leave out", "drop", "exclude", "no", "just not", "definitely not", "hold off on", "anything but", "maybe", "ask me about"];
+    const firsts = ["1 yes", "1: yes", "1", "1,", "1 closed-won", "1: closed-won", "1 looks good", "1 as recommended", "1 UTC", "1 ok"];
     const wrong: string[] = [];
-    for (const no of turned) for (const words of [
-      `1 yes, ${no} 2, 3 yes`, `1 yes ${no} 2, 3 yes`, `1 yes, ${no} 2 and 3 yes`, `1: yes, ${no} 2, 3 yes`, `1: yes, ${no} 2 & 3: yes`, `1 yes. ${no} 2, 3 yes`, `1 yes; ${no} 2, 3 yes`, `3 yes, ${no} 2, 1 yes`, `1 as recommended, ${no} 2, 3 yes`, `1 UTC, ${no} 2, 3 yes`, `1 yes, ${no} 2-3 yes`, `1 yes, ${no} question 2, 3 yes`, `1 yes, ${no} #2, 3 yes`,
-    ]) {
-      const said = say(words, text);
-      if (typeof said !== "string") wrong.push(`${words} => ${said.join(" | ")}`);
+    let tried = 0;
+    for (const no of turned) for (const first of firsts) for (const join of [" ", ", ", ". ", "; ", " and ", " - "]) for (const two of ["2", "#2", "question 2"]) for (const end of [", 3 yes", " 3 yes", " and 3 yes", ". 3 yes", " & 3 yes", " & 3: yes", "-3 yes", "-3: yes", ", 3: yes", ", 3 yes. Approve it."]) {
+      // "1. no 2-3: yes", with their colons, is a no to 1.
+      if (no === "no" && first === "1" && join === ". " && end.endsWith(": yes")) continue;
+      const words = `${first}${join}${no} ${two}${end}`;
+      // Every eleventh: all of them take minutes. GW_ALL_WORDS=1 tries them all.
+      if (tried++ % 11 && !process.env.GW_ALL_WORDS) continue;
+      if (/^(?:yes|ok|sure)\W*$/i.test(read(words)?.[2] ?? "")) wrong.push(words);
     }
-    expect(wrong).toEqual([]);
-    expect(say("1 yes, not 2, 3 yes", text)).toContain("Still open: 2. Email existing customers too?");
-    // Answered by itself, it is taken as said; and so are two questions answered together behind a whole answer.
+    expect([tried > 30_000, wrong]).toEqual([true, []]);
+    for (const words of ["1 and 3, not 2, yes", "1 and 3 not 2 yes", "3 yes, not 2, 1 yes", "1 yes, not 2 as recommended, 3 yes", "1 yes, not, 2, 3 yes", "1: yes, skip, 2 & 3: yes", "1, no, 2, 3 yes", "1 no 2, 3 yes", "1 no 2 and 3 yes"]) expect([words, read(words)?.[2] ?? null]).toEqual([words, null]);
+    for (const words of ["1 yes, not 2, 3 yes", "1, not 2, 3 yes", "1 closed-won. Skip 2, 3 yes"]) expect([words, say(words, text)]).toEqual([words, expect.stringContaining("Still open: 2. Email existing customers too?")]);
+    // Answered by itself, it is taken as said; and so are two questions answered together behind a complete answer.
     for (const words of ["1 yes, 2 no, 3 yes", "1 yes 2 no 3 yes", "1 and 3 yes, 2 no", "1, 3 yes; 2 no"]) expect([words, say(words, text)]).toEqual([words, ["yes", "no", "yes"]]);
-    for (const words of ["1 closed-won 2, 3 yes", "1 closed-won, 2 and 3 yes", "1: closed-won 2-3: yes", "1 closed-won 2 yes 3 yes"]) expect([words, say(words, text)]).toEqual([words, ["closed-won", "yes", "yes"]]);
-    for (const words of ["1 weekly 2 yes 3 yes", "1 drop 2 yes, 3 yes"]) expect([words, say(words, text)]).toEqual([words, [words.split(" ")[1]!, "yes", "yes"]]);
+    for (const words of ["1 weekly, 2 and 3 yes", "1 weekly; 2, 3 yes", "1: weekly 2: yes 3: yes"]) expect([words, say(words, text)]).toEqual([words, ["weekly", "yes", "yes"]]);
+    expect(say("1 closed-won 2 yes 3 yes")).toEqual(["closed-won", "yes", "yes"]);
+    for (const words of ["1 no, 2 and 3 yes", "1 no; 2, 3 yes", "1: no 2 & 3: yes"]) expect([words, say(words, text)]).toEqual([words, ["no", "yes", "yes"]]);
   });
 
   test("two different answers to one question are refused, both quoted, however they are written", () => {

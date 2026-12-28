@@ -1394,10 +1394,35 @@ function answersOf(line: string, open: OpenDecision[]): string[] {
   });
 }
 
-/** What a text that starts with an answer says after its number or name, without the comma or "and" before the next one. */
-function answerIn(said: string, open: OpenDecision[]): string {
+const STOPPED = /[.,;!?]\s*$/;
+/**
+ * Whether this text, which starts with an answer, is a complete one: a yes, a no, the recommendation or an option. Only
+ * behind one of those, or a comma or a full stop, does a number start the next answer. Behind any other words the number is
+ * theirs: in "1, not 2, 3 yes" and "1 closed-won. Skip 2, 3 yes" the 2 is turned down, and read as the next answer it would
+ * be a yes. Such a line is refused, and says which question is open.
+ */
+function completeAnswer(said: string, open: OpenDecision[]): boolean {
   const so = said.trim().replace(/(?:[,/&–-]|\band)$/i, "").trim();
-  return plainAnswer(so, open)?.answer ?? numberedAs(so)?.answer ?? keyedAs(so, open)?.answer ?? "";
+  const last = plainAnswer(so, open) ?? numberedAs(so) ?? keyedAs(so, open);
+  if (!last) return false;
+  const answer = last.answer.trim();
+  // "1, no 2, 3 yes": the no could be 2's.
+  if (/^(?:no|nope)\b/i.test(answer) && /^\s*,/.test(so.slice(last.ids.length))) return false;
+  if (isWhole(answer)) return true;
+  const ids = idsIn(last.ids);
+  return open.some((d) => (ids.includes(d.name) || keysOf(d).includes(last.ids)) && ((d.recommendation && bare(answer).toLowerCase() === bare(d.recommendation).toLowerCase()) || (d.options && optionNamed(d.options, answer))));
+}
+
+/**
+ * Whether a list of numbers behind this text could be split between two answers, so gw doesn't guess: in "1 yes, not, 2, 3
+ * yes" the 2 may be what is turned down, and "1 no 2, 3 yes" may say no to 2.
+ */
+function listIsUnclear(said: string, open: OpenDecision[]): boolean {
+  const so = said.trim().replace(/(?:[.,;!?/&–-]|\band)+$/i, "").trim();
+  const last = plainAnswer(so, open) ?? numberedAs(so) ?? keyedAs(so, open);
+  if (!last) return true;
+  if (!STOPPED.test(said) && !numberedAs(so) && /^(?:no|nope)$/i.test(last.answer.trim())) return true;
+  return !completeAnswer(so, open) && /[,;]|[.!?]\s/.test(so.slice(last.ids.length).replace(/^[.)\]:=]+/, ""));
 }
 
 /** Where the next answer typed without a colon starts in a text that starts with one; null when it has no other. */
@@ -1413,10 +1438,9 @@ function nextPlain(text: string, open: OpenDecision[]): number | null {
   for (const m of [...text.matchAll(all), ...named].sort((a, b) => a.index - b.index)) {
     if (!m.index) continue;
     const said = text.slice(0, m.index);
-    if (named.includes(m)) {
-      if (unfinished(answerIn(said, open), "")) continue;
-      return m.index + m[0].length;
-    }
+    const [stopped, complete] = [STOPPED.test(said), completeAnswer(said, open)];
+    if (!stopped && !complete) continue;
+    if (named.includes(m)) return m.index + m[0].length;
     const at = m.index + m[0].length;
     const tail = text.slice(at);
     const listed = numberedAs(tail);
@@ -1425,20 +1449,12 @@ function nextPlain(text: string, open: OpenDecision[]): number | null {
     if (!next || POINTS.test(said) || /[(\[][^)\]]*$/.test(said)) continue;
     // The number of the answer it would follow, in a list or a range of them, starts nothing.
     if (new RegExp(String.raw`^${PLAIN_ID}(?:\s*(?:[-–,&]|\band\b|\bto\b)\s*${PLAIN_ID})*\s*(?:[-–,&]|\band\b|\bto\b)?\s*$`, "i").test(said)) continue;
-    const before = answerIn(said, open);
-    const stopped = /[,.;!?]\s*$/.test(said);
-    if (!stopped && unfinished(before, next.ids)) continue;
-    // After a full stop or a comma, or a whole answer, a number starts the next one; in the middle of words only a clear answer does.
-    if (CLEAR.test(next.answer) ? /[.,;!?]\s*$/.test(said) || isWhole(before) || /^(?:yes|yep|yeah)\b/i.test(next.answer) : (next.sure && stopped && first) || ((next.sure || listed) && isWhole(before))) return at;
+    if (idsIn(next.ids).length > 1 && listIsUnclear(said, open)) continue;
+    // Behind words that aren't a complete answer, what may count something ("2 weeks") starts nothing.
+    if (CLEAR.test(next.answer) || (complete ? next.sure || listed : next.sure && first)) return at;
   }
   return null;
 }
-/**
- * Whether the words before a number are about that number, so it starts no answer of its own: "yes, not 2", or "yes, forget
- * 2 and 3", where the whole list could be what is forgotten. Read as the next answer, a refusal would become a yes.
- */
-const unfinished = (answer: string, ids: string): boolean =>
-  !isWhole(answer) && !/[.,;!?]\s*$/.test(answer) && (/\S\W+(?:not|never|except(?: for)?|without|don['’]?t(?: \w+)?|do not(?: \w+)?|instead of|rather than)[\s:]*$/i.test(answer) || (idsIn(ids).length > 1 && /^(?:yes|yep|yeah|no|nope|ok|okay|sure|agreed)\b|[,;]|\b(?:but|and)\b/i.test(answer)));
 const isWhole = (answer: string): boolean => plainYes(answer) || asRecommended(answer) || /^(?:no|nope)[.!]?$/i.test(answer.trim());
 
 /** One line where its answers are typed with their colons, brackets or full stops. */
@@ -1447,7 +1463,7 @@ function splitAnswers(line: string, open: OpenDecision[]): string[] {
   const names = open.flatMap((d) => [...(isNumberName(d.name) ? [d.name.replace(/\d+/g, "0*$&")] : []), ...keysOf(d).map(exact)]).sort((a, b) => b.length - a.length);
   const name = names.length ? `(?:${names.join("|")})` : "(?!)";
   const next = new RegExp(
-    String.raw`(?<=[\s,])(?:(?:(?:question|decision|ruling)\s+)?#?${name}(?:\s*[-–&]\s*${name})*\s*(?:[:=](?!\d\d)|as recommended\b)|(?<=\s)${name}\)\s|(?<=[,.?!)]\s*)(?:${name}[.)]\s|[qu]?\d+\s*(?:[:=](?!\d)|as recommended\b))|[(\[]${name}[)\]]\s*:?\s|(?<=,\s*)(?:and )?(?:the )?(?:rest|others) (?:as )?recommended\b)`,
+    String.raw`(?<=[\s,])(?:(?:(?:question|decision|ruling)\s+)?#?${name}((?:\s*[-–&]\s*${name})*)\s*(?:[:=](?!\d\d)|as recommended\b)|(?<=\s)${name}\)\s|(?<=[,.?!)]\s*)(?:${name}[.)]\s|[qu]?\d+\s*(?:[:=](?!\d)|as recommended\b))|[(\[]${name}[)\]]\s*:?\s|(?<=,\s*)(?:and )?(?:the )?(?:rest|others) (?:as )?recommended\b)`,
     "gi",
   );
   const startsAnswer = (text: string) => THE_REST.test(text) || numberedAs(text) !== null || KEYED.test(text) || open.some((d) => keysOf(d).some((key) => text.startsWith(key)));
@@ -1458,7 +1474,9 @@ function splitAnswers(line: string, open: OpenDecision[]): string[] {
     const before = said.trim().replace(/(?:[,/&–-]|\band)$/i, "").trim();
     const inside = said.replace(/^\s*[(\[][^)\]]*[)\]]/, "").replace(/[^()[\]]/g, "").replace(/\(\)|\[\]/g, "");
     if (!startsAnswer(before) || /[(\[]/.test(inside) || POINTS.test(said)) continue;
-    if (!/[.,;!?]\s*$/.test(said) && unfinished(answerIn(said, open), /^[^:=)\]]*/.exec(m[0])![0])) continue;
+    // One number with its colon starts an answer anywhere; a list of them, or "2 as recommended", only where one can start.
+    if ((m[1] || /recommended$/i.test(m[0])) && !STOPPED.test(said) && !completeAnswer(said, open)) continue;
+    if (m[1] && listIsUnclear(said, open)) continue;
     parts.push(before);
     from = m.index;
   }
