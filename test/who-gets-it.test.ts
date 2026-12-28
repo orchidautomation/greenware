@@ -3,7 +3,6 @@ import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from 
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -14,7 +13,7 @@ import type { ReviewLine } from "../src/core/review.ts";
 import { planSendErrors } from "../src/core/send-to.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type Extra, handoffPlay } from "./handoff-play.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 import { HTTP, MAIL } from "./twin-more-actions.ts";
 
 setDefaultTimeout(110_000);

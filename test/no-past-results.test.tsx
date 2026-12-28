@@ -84,6 +84,7 @@ describe("taken: the play goes on, with exactly what they typed on record", () =
     test(TAKEN.slice(i, i + 12).join(" | "), async () => {
       for (const words of TAKEN.slice(i, i + 12)) {
         t = await factoryAtGateA(false);
+        reviewGate(t.f, P, "A");
         const approval = approve({ comment: words });
         expect([words, approval.waiveGold]).toEqual([words, words.split(";")[0]!]);
         expect(approval.missingGold).toEqual(["A2"]);
@@ -164,6 +165,7 @@ test("no accepted sentence survives a no, a but, an except or a second clause", 
 test("beside a decision that is still open, the reason is kept and the decision asked for", async () => {
   t = await factoryAtGateA(false);
   withDecision();
+  reviewGate(t.f, P, "A");
   const e = refusal({ comment: "We have no past results" });
   expect(e).toContain('--waive-gold "We have no past results"');
   expect(e).toContain("Still open: 1.");
@@ -192,7 +194,8 @@ test("their word about the data is a yes to nothing else: a risk they weren't sh
   const e = refusal({ comment: "We have no past results" });
   expect(e).toContain("so nothing was approved");
   expect(e).toContain("No won deal is newer than 45 days");
-  expect(e).not.toContain("no gold data");
+  // Nobody was shown this review yet, so it is printed whole beside the command that approves it.
+  expect(e).toContain("You haven't been shown this review yet.\nThe review now:\n");
   const hash = reviewGate(t.f, P, "A").hash;
   expect(e).toContain(`--waive-gold "We have no past results" --expect ${hash} --confirm `);
   expect(existsSync(join(playDir(t.f, P), "approvals", "gate-a.json"))).toBe(false);
@@ -202,10 +205,10 @@ test("their word about the data is a yes to nothing else: a risk they weren't sh
 test("a refusal prints what a yes covers, because its commands carry the hash", async () => {
   t = await factoryAtGateA(false);
   const e = refusal({ comment: "Go ahead without it" });
-  expect(e).toContain("A yes here also covers this:");
-  expect(e).toContain("no gold data: A2");
+  expect(e).toContain("You haven't been shown this review yet.\nThe review now:\n");
+  expect(e.slice(e.indexOf("YOUR ANSWER"))).toContain("no gold data: A2");
   // Beside the hash of a list they read, it isn't said again.
-  expect(refusal({ comment: "Go ahead without it", expectedArtifactHash: reviewGate(t.f, P, "A").hash })).not.toContain("also covers this");
+  expect(refusal({ comment: "Go ahead without it", expectedArtifactHash: reviewGate(t.f, P, "A").hash })).not.toMatch(/also covers this|The review now:/);
   // On a list that has changed since, their words are not read at all.
   expect(refusal({ comment: "We have no past results", expectedArtifactHash: "0".repeat(64) })).toContain("Gate A changed since you reviewed it");
 });
@@ -219,6 +222,7 @@ test("the same words where the client has past results are no waiver", async () 
 
 test("--waive-gold shows any reason back and takes it on a second yes; gw's own reason says only what the person does", async () => {
   t = await factoryAtGateA(false);
+  reviewGate(t.f, P, "A");
   for (const words of ["what list?", "wait", "no", "hold off until we have it", "Only 3 deals so far", "We have no past results"]) expect(refusal({ waiveGold: words })).toStartWith(`Nothing was approved yet. This is your reason: --waive-gold "${words}"`);
   expect(refusal({ waiveGold: "ok" })).toContain("needs more than an acknowledgement");
   // The command gw prints beside an objection puts no claim in the person's name.
@@ -229,6 +233,7 @@ test("--waive-gold shows any reason back and takes it on a second yes; gw's own 
 
 test("Gate B shows it, on every surface, and still asks for its own reason", async () => {
   t = await factoryAtGateA(false);
+  reviewGate(t.f, P, "A");
   const said: string[] = [];
   approve({ comment: "We have no checked list of past results", report: (line) => said.push(line) });
   expect(said.join("\n")).toContain('in your words: "We have no checked list of past results"');
@@ -239,6 +244,16 @@ test("Gate B shows it, on every surface, and still asks for its own reason", asy
   expect(gateBLines(gateBReport(t.f, play)).map((l) => l.text).join("\n")).toContain(line);
   expect(approvalSteps(t.f, play, "B").flatMap((s) => s.lines).join("\n")).toContain(line);
   expect(() => decideGate(t.f, P, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow("--accept-unverified");
+});
+
+test("gw's own words for it read as what the person did, not as their reason", async () => {
+  t = await factoryAtGateA(false);
+  approveShown(t.f, P, { waiveGold: "Going ahead without past results" });
+  const play = await advance(t.f, P, { runner: new ScriptedRunner("lookalikes") });
+  for (const text of [play.statusMessage!, gateBLines(gateBReport(t.f, play)).map((l) => l.text).join("\n"), approvalSteps(t.f, play, "B").flatMap((s) => s.lines).join("\n")]) {
+    expect(text).toContain("ot checked, because you went ahead without past results (A2)");
+    expect(text).not.toContain('because "Going ahead');
+  }
 });
 
 test("Gate B says it only of the checks whose data was missing: another one's own result is shown", async () => {

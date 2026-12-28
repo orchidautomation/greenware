@@ -12,12 +12,11 @@ import { nextStep } from "../src/core/next.ts";
 import { clayPassing, modelPassing } from "../src/core/passing.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { AGENT_WAITS_MS, type Clock, goesOnByItself, unknownWrite, pendingWait } from "../src/core/wait-out.ts";
 import { HeadlessRunner } from "../src/runner/headless.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { decideShown, factoryAtGateA, fakeClayBin, LEDGER_START, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, decideShown, factoryAtGateA, fakeClayBin, LEDGER_START, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-761: a failure that passes with time makes the play wait and try again by itself.
 setDefaultTimeout(60_000);

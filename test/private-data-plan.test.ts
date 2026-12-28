@@ -8,7 +8,7 @@ import { advance, gateBMessage } from "../src/core/engine.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { matchFilter, RECORDS } from "../src/clay/twin-records.ts";
 import { listValueErrors } from "../src/core/filter-lists.ts";
-import { decideGate, gateHash, isGateApproved, reopenGate } from "../src/core/gates.ts";
+import { gateHash, isGateApproved, reopenGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { audienceLines } from "../src/core/filter-words.ts";
 import { gateReplan, inFlightReplans } from "../src/core/gate-replan.ts";
@@ -19,7 +19,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { markedPlanErrors, validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { decideShown as decideGate, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 /** The plan a person approves holds the exact people it reaches and leaves out, and a placeholder never stands in for one (ORCHID-765). */
 setDefaultTimeout(120_000);

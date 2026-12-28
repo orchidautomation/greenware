@@ -7,12 +7,12 @@ import { loadResources } from "../src/clay/resources.ts";
 import { injectFault } from "../src/clay/twin-faults.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { gateReview } from "../src/core/gates.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -52,6 +52,7 @@ const twinFields = () => (JSON.parse(readFileSync(join(t.f.root, ".greenware", "
 test("two gw approve calls at once run Gate A setup once (GREE-13 #1)", async () => {
   t = tempFactory({ gold: true });
   const ref = await atGateA("lookalikes-01");
+  gateReview(t.f, ref, "A");
   injectFault(t.f.root, { command: "audiences fields list", kind: "delay", delayMs: 400, times: 6 });
   const startAt = Date.now() + 1500;
   const spawn = (delay: number) => Bun.spawn([process.execPath, join(import.meta.dir, "twin-workers", "approve.ts"), t.f.root, ref.id, String(startAt + delay)], { stdout: "pipe", stderr: "inherit", env: { ...process.env } });

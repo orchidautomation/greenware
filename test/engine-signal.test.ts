@@ -25,7 +25,7 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { loadSetup, personTodos, recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { decideConfirmed as decideGate, callRecord, decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { callRecord, decideShown as decideGate, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(30_000);
 
@@ -436,7 +436,7 @@ test("or the person keeps the old one for the new plan: their word is recorded, 
   for (const stage of ["build", "verify", "audit"]) expect([stage, prompts[stage]]).toEqual([stage, expect.stringMatching(kept)]);
   expect(engineSignalLines(t.f, ref).join()).toMatch(kept);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
-  decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true, acceptUnverified: "Simulated Clay has too few records", ackTodos: personTodos(t.f, ref).filter((x) => !x.done).map((x) => x.key) });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true, acceptUnverified: "Simulated Clay has too few records", ackTodos: personTodos(t.f, ref).filter((x) => !x.done).map((x) => x.key) });
   await advance(t.f, ref, { runner, maxSteps: 30 });
   expect(prompts.document).toMatch(kept);
   expect(readFileSync(join(playDir(t.f, ref), "ops.md"), "utf8")).toMatch(kept);

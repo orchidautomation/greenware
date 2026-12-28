@@ -6,7 +6,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
-import { type ApprovalComment, applyAutoApprove, approvalPath, approvalWords, correctReading, currentApproval, gateApprovalProblem, gateReview, loadApproval, pendingRulings, ReadingConfirmed, reopenGate, WordsRefused, setAside } from "../src/core/gates.ts";
+import { type ApprovalComment, applyAutoApprove, approvalPath, approvalWords, correctReading, currentApproval, gateApprovalProblem, gateReview, loadApproval, pendingRulings, ReadingConfirmed, reopenGate, reviewGate, WordsRefused, setAside } from "../src/core/gates.ts";
 import { KEPT_FILE } from "../src/core/kept.ts";
 import { acquireLease } from "../src/core/lease.ts";
 import { listInbox } from "../src/core/inbox.ts";
@@ -19,7 +19,7 @@ import type { PlayState } from "../src/core/schemas.ts";
 import { gatesPopup, inboxPopup } from "../src/herdr/interactive.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { approveShown, decideConfirmed as decideGate, decideShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, decideConfirmed as decideGate, decideShown, factoryAtGateA, readBy, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -320,6 +320,8 @@ const sayA = (comment?: string, more: Partial<Parameters<typeof decideGate>[2]> 
 test("rulings: an approval that leaves one open is refused, lists it, and prints one command that finishes it", async () => {
   await atGateA();
   ask(THREE);
+  // Read once: the refusals below then name only what is open.
+  reviewGate(t.f, REF, "A");
   const cases: [string | undefined, string[], string[], string][] = [
     [undefined, ["1. ", "2. ", "3. "], [], "all as recommended"],
     ["ok", ["1. ", "2. ", "3. "], [], "all as recommended"],
@@ -441,7 +443,7 @@ test("rulings: a blocked requirement and an empty audience cut each need their o
   expect(refusal(() => sayA("consent.eu: no; geo.other: US"))).toContain("Still open: 2. ");
   liveCount(0);
   recordedCounts(0);
-  expect(refusal(() => sayA("all as recommended"))).toContain(`${SOURCE}: <your ruling>`);
+  expect(refusal(() => readBy(() => sayA("all as recommended")))).toContain(`${SOURCE}: <your ruling>`);
   sayA(`all as recommended; ${SOURCE}: run on the empty cut`);
   expect(loadPlay(t.f, REF).stage).toBe("build");
 });
@@ -722,7 +724,7 @@ test("a decision moves the play and its status in one write, so a kill can't lea
 const COUNTS = "audience-counts.json";
 const SOURCE = "audseg_closedwon45d";
 const recordedCounts = (dsl: number) =>
-  writeFileSync(join(playDir(t.f, REF), COUNTS), JSON.stringify({ at: new Date().toISOString(), cuts: [{ name: SOURCE, origin: "existing", entityType: "companies", role: "source", expected: "~40", dsl, ast: null }] }));
+  writeFileSync(join(playDir(t.f, REF), COUNTS), JSON.stringify({ at: new Date().toISOString(), cuts: [{ name: SOURCE, origin: "existing", entityType: "companies", role: "source", expected: "~40 seeds", dsl, ast: null }] }));
 /** What the twin's Clay counts for that audience now: its three records, or none. */
 function liveCount(records: 0 | 3): void {
   const file = join(t.f.root, ".greenware", "twin", "state.json");
@@ -747,7 +749,7 @@ test("review 1: a cut that has only just become empty is shown first, and no com
     liveCount(0);
     recordedCounts(40);
     const approve = (say: string[] = []) => decideGate(t.f, REF, { gate: "A", decision: "approved", comment, report: (l) => say.push(l) });
-    expect(approve).toThrow(/^Nothing was approved: an audience cut has become empty since you were shown the counts: source audseg_closedwon45d: 0 records \(plan expected/);
+    expect(() => readBy(approve)).toThrow(/^Nothing was approved: an audience cut has become empty since you were shown the counts: source audseg_closedwon45d: 0 records \(plan expected/);
     expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_a", status: "gate" });
     expect([feedback(), loadApproval(t.f, REF, "A")]).toEqual(["", null]);
     expect(pendingRulings(t.f, REF).emptyCuts?.map((c) => c.name)).toEqual([SOURCE]);

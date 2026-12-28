@@ -11,7 +11,7 @@ import { approvalPath, reopenGate } from "../src/core/gates.ts";
 import { loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideConfirmed, factoryAt, type TempFactory, withA3Failed } from "./helpers.ts";
+import { decideConfirmed, decideShown, factoryAt, type TempFactory, withA3Failed } from "./helpers.ts";
 
 /** ORCHID-796: whatever way a play goes back, what failed in the report an older gw accepted is still said at its next Gate B. */
 
@@ -57,7 +57,7 @@ for (const to of ["plan", "spec"]) test(`gw reject --gate B --to ${to}: through 
   expect([now().stage, now().failedChecks!.map((x) => x.id)]).toEqual([to as PlayState["stage"], ["A3"]]);
   expect(gw("run", NAME)).toMatchObject({ code: 0 });
   expect([now().stage, now().status]).toEqual(["gate_a", "gate"]);
-  decideConfirmed(t.f, REF, { gate: "A", decision: "approved", waiveGold: "The sample has no holdout data" });
+  decideShown(t.f, REF, { gate: "A", decision: "approved", waiveGold: "The sample has no holdout data" });
   expect(gw("run", NAME)).toMatchObject({ code: 0 });
   expect([now().stage, now().status]).toEqual(["gate_b", "gate"]);
   expect(gw("show", NAME).out).toContain(A3);

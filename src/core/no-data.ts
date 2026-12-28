@@ -1,11 +1,12 @@
-import { WITHOUT_RESULTS } from "./own-reason.ts";
-
 /**
  * "We have no past results", read by code (ORCHID-756). A Gate A play can ask for past results to check itself against,
  * and most people have none. Like YESES, this is a closed list of whole sentences, and never a pattern: "I don't want
  * this" and "we can't share it" look much like it and are an objection. A sentence that isn't on the list is no reason;
  * the refusal prints the command that makes it one, so nobody has to find the right words.
  */
+
+/** The reason gw writes itself for a plan whose past results nobody has. It says what the person does, never why. */
+export const WITHOUT_RESULTS = "Going ahead without past results";
 
 const WHO = ["i have", "we have", "the client has"];
 const LACK = ["i do not have", "we do not have", "the client does not have", "i have not got", "we have not got"];

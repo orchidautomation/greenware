@@ -237,13 +237,14 @@ async function startOnOld(t: Trial, stop: Stop, ackFlag: string[]): Promise<void
   await old(["client", "add", "acme", "--domain", "acme.com", "--workspace-id", "ws_demo"]);
   await old(["idea", "acme", "lookalikes off last 45 days of closed-won, routed to AEs", "--id", "look-01"]);
   if (stop.id !== "clarify") await old(ANSWER);
+  // Nobody approves a review they weren't shown.
+  if (!["clarify", "gate-a"].includes(stop.id)) await old(["show", PLAY]);
   if (stop.id === "mid-build") {
     const r = await t.gw("old", GATE_A, () => t.building());
     if (r.signal !== "SIGKILL" || r.timedOut) throw new CheckError(`the old gw approve ${how(r)} before it could be killed in Build`, r.output);
   }
   if (stop.id === "gate-b" || stop.id === "done") await old(GATE_A);
   if (stop.id === "done") {
-    // Nobody approves a review they weren't shown.
     await old(["show", PLAY]);
     await old([...GATE_B, ...ackFlag]);
   }
@@ -331,6 +332,7 @@ async function tryStop(work: string, oldRoot: string, stop: Stop, ackFlag: strin
       // Clarify, both gates, a retry after each and one step back is the longest honest path; more means it is going round.
       if (commands === 8) throw new CheckError(`the play isn't done after ${commands} commands`);
       commands++;
+      if (args[0] === "approve") await t.gw("new", ["show", PLAY]);
       const r = await t.gw("new", args);
       // A refusal is fine only when gw then names the command that moves the play on.
       const recovers = r.code !== 0 && !r.timedOut && !r.signal && t.state().status === "blocked" && stepBack(await t.next());

@@ -3,14 +3,11 @@ import type { Factory } from "./factory.ts";
 import { acceptanceWhy, gateBCoverage, gateBStandards, needsReason, notCheckedLine } from "./gates.ts";
 import { ackableTodos } from "./owed.ts";
 import { buildsFunction } from "./pipeline.ts";
-import { changesNothing } from "./own-reason.ts";
+import { changesNothing, LEAVE, shownBackStep } from "./own-reason.ts";
 import { readyReason } from "./ready-reason.ts";
 import { requireSubstance, visible } from "./reasons.ts";
-import { shownBack } from "./secrets.ts";
 import type { PlayState } from "./schemas.ts";
 import type { ApprovalStep } from "./setup.ts";
-
-const LEAVE = "Enter with nothing typed leaves without approving";
 
 /**
  * What approving this gate needs besides the word approve, in the order the popup and the board ask: each is one thing
@@ -61,19 +58,8 @@ type Given = ReturnType<ApprovalStep["gives"]>;
 /** What two steps give together: a yes to one reason never drops the yes to another. */
 export const givenWith = (a: Given, b: Given): Given => ({ ...a, ...b, ...(a.confirmed || b.confirmed ? { confirmed: [a.confirmed ?? [], b.confirmed ?? []].flat() } : {}) });
 
-/** A reason in their own words, shown back: only yes, typed, gives it. */
-function shownBackStep(step: ApprovalStep, words: string): ApprovalStep {
-  return {
-    key: step.key,
-    lines: [`Nothing is approved yet. Your reason: "${shownBack(words, 400)}"`, changesNothing("B"), "To change what goes live, leave without approving, then reject with those words."],
-    ask: `Type yes to approve everything shown, with that reason on record. ${LEAVE}`,
-    word: "yes",
-    gives: () => ({ ...step.gives(words), confirmed: [words] }),
-  };
-}
-
 /** What a typed reply to a step does: it gives it, asks for a yes to their own words (`confirm`), or says why it does neither. Nothing typed is never a yes. */
-export function takeStep(step: ApprovalStep, typed: string): { gives: Given } | { confirm: ApprovalStep } | { problem: string } {
+export function takeStep(step: ApprovalStep, typed: string, cleared = false): { gives: Given } | { confirm: ApprovalStep } | { problem: string } {
   const text = typed.trim();
   if (step.word !== null) {
     return text.toLowerCase().replace(/[.!]+$/, "") === step.word ? { gives: step.gives(text) } : { problem: `You didn't type "${step.word}", so nothing was approved.` };
@@ -84,5 +70,5 @@ export function takeStep(step: ApprovalStep, typed: string): { gives: Given } | 
   } catch (e) {
     return { problem: (e as Error).message };
   }
-  return { confirm: shownBackStep(step, text) };
+  return { confirm: shownBackStep("B", [{ flag: step.key === "failed" ? "--accept-failed" : "--accept-unverified", words: text }], cleared, step.key, step.gives(text)) };
 }

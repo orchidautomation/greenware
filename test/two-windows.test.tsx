@@ -6,13 +6,13 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { testRender } from "@opentui/solid";
 import { advance, stopPlay } from "../src/core/engine.ts";
-import { correctReading, decideGate } from "../src/core/gates.ts";
+import { correctReading } from "../src/core/gates.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, setStatus } from "../src/core/play.ts";
 import { loadQuestions, markShown, questionsPrint } from "../src/core/questions.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;

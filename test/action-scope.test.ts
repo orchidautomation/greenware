@@ -7,7 +7,6 @@ import { addResource, loadResources, type ResourceKind } from "../src/clay/resou
 import { retirePlay, runPersonAction } from "../src/core/actions.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { writeJson } from "../src/core/fsutil.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { acquireLease, PlayBusyError } from "../src/core/lease.ts";
@@ -16,7 +15,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { planExistingAudienceIds } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { agreeing, fakeClayBin, NOTHING_LIVE, type TempFactory, tempFactory } from "./helpers.ts";
+import { agreeing, decideRead as decideGate, fakeClayBin, NOTHING_LIVE, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);

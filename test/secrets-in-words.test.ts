@@ -13,7 +13,7 @@ import { sameWordsAgain } from "../src/cli/shell.ts";
 import { decide } from "../src/core/decisions.ts";
 import { acceptFindings, advance, stopPlay } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory } from "../src/core/factory.ts";
-import { approvalWords, holdRulings, correctReading, reopenGate } from "../src/core/gates.ts";
+import { approvalWords, holdRulings, correctReading, reopenGate, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { SecretError } from "../src/core/secrets.ts";
@@ -233,6 +233,7 @@ test("a secret in a ruling is refused before the ruling is placed, also one --as
   dirs.push(t.f.root);
   const ref = { client: "acme", id: "p-01" };
   writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), "1. Keep the 25 cap? Recommended: yes.\n2. Mail EU contacts? Recommended: no.\n");
+  reviewGate(t.f, ref, "A");
   const files = () => readdirSync(playDir(t.f, ref), { recursive: true }).sort().join("\n");
   const before = [files(), readFileSync(join(playDir(t.f, ref), "events.jsonl"), "utf8")];
   const approve = (comment: string, more: { asIs?: boolean; vouched?: Said } = {}) => decideGate(t.f, ref, { gate: "A", decision: "approved", comment, ...more });

@@ -12,7 +12,7 @@ import { messageNow } from "../src/core/confirmed.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { addClient, loadClient } from "../src/core/factory.ts";
 import { appendJsonl } from "../src/core/fsutil.ts";
-import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { reopenGate } from "../src/core/gates.ts";
 import { ledgerPath, readLedger } from "../src/core/ledger.ts";
 import { markLedger } from "../src/core/ledger-mark.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -25,7 +25,7 @@ import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { editTwin, twinState } from "./twin-post-publish.ts";
-import { decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { decideRead as decideGate, decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 const P: PlayRef = { client: "acme", id: "p-01" };

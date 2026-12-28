@@ -8,7 +8,6 @@ import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { sha256 } from "../src/core/fsutil.ts";
 import { draftDrift } from "../src/core/freeze.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { nodeContent } from "../src/core/graph-diff.ts";
 import { canonical, signRecord } from "../src/core/integrity.ts";
 import { appendEvent, loadPlay, playDir } from "../src/core/play.ts";
@@ -18,7 +17,7 @@ import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { ignoreLinesCheck } from "../src/cli/ignore-lines.ts";
-import { decideShown, factoryAtGateA, fakeClayBin, type TempFactory } from "./helpers.ts";
+import { decideRead as decideGate, decideShown, factoryAtGateA, fakeClayBin, type TempFactory } from "./helpers.ts";
 import { OTHER_NAMES, SECRET_NAMES, SHAPES } from "./private-data-tables.ts";
 
 /** Whole plays on the twin: nothing private is staged, nothing gw decides changes because something was hidden (ORCHID-765). */

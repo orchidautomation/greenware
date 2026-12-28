@@ -52,7 +52,7 @@ test("gw show prints the gate hash; --expect refuses after an edit, naming both 
   expect(text).toContain("plan.md");
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
 
-  // Without the flag the approval still covers the bytes on disk.
+  // Without the flag the approval covers the review that refusal printed.
   const allowed = gw("approve", "acme/gates", "--gate", "A", "--no-run");
   expect(allowed.code).toBe(0);
   expect(isGateApproved(t.f, ref, "A")).toBe(true);

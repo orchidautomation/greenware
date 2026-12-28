@@ -6,7 +6,6 @@ import { renderBoard } from "../src/cli/board.ts";
 import { showJson, statusCell, statusItem } from "../src/cli/views.ts";
 import { advance } from "../src/core/engine.ts";
 import { gateReplan } from "../src/core/gate-replan.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { playItems } from "../src/core/inbox.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
@@ -14,7 +13,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadStandards, setStandard, standardsIn } from "../src/core/standards.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { VERSION } from "../src/version.ts";
-import { decideShown, tempFactory, type TempFactory } from "./helpers.ts";
+import { decideRead as decideGate, decideShown, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
