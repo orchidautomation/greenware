@@ -18,7 +18,7 @@ import { gateLines, painted, problemRows } from "../cli/gate-view.ts";
 import { PersonNeeded } from "../core/live-lists.ts";
 import { isHeld } from "../core/hold.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { hear } from "../core/addresses.ts";
+import { forget, hear } from "../core/addresses.ts";
 import { AddressError, KEEP_ADDRESS, refuseIdeaAddresses } from "../core/kept-addresses.ts";
 import { findSecrets, holdsSecret, refuseSecrets, SecretError, type Vouched, whatAndWhere } from "../core/secrets.ts";
 import { withConsents } from "../core/gate-asks.ts";
@@ -399,6 +399,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
               last = words;
               if (readingNow() !== readingShown) throw new Meanwhile(`the reading of ${refString(play)} changed while this popup was open. Open the inbox again to read it.`);
               correctReading(f, play, words, vouched);
+              forget();
             });
             if (!fixed) {
               say("Nothing was recorded: the reading stays as it is.", dim);
@@ -456,6 +457,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
             last = words ?? "";
             assertOpen();
             answerQuestion(f, play, q.id, words, { expect: questionPrint(q), report, vouched });
+            forget();
           };
           const given = a ? await wordsTaken(r, `answer ${q.id} › `, a, save) : null;
           if (a && !given) {
@@ -677,6 +679,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         };
         try {
           decideGate(f, play, { report: (line) => say(line), vouched, readFrom, ...d, ...(d.decision === "approved" && opened ? { expectedArtifactHash: opened.hash } : {}) });
+          forget();
         } catch (e) {
           if (!(e instanceof FactoryError)) throw e;
           if (e instanceof WordsRefused) return onWords(e, before);

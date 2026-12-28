@@ -47,7 +47,6 @@ export function lineAround(text: string, start: number, end: number): string {
   return text.slice(from, to < 0 ? text.length : end + to).trim();
 }
 
-
 /** Each address typed in this process and not judged yet, with the words it stood in. */
 const waiting = new Map<string, string>();
 type Judge = (path: string, content: string, waiting: ReadonlyMap<string, string>, added: boolean) => void;
@@ -60,7 +59,11 @@ export function hear(text: string | null | undefined): void {
 }
 /** These were judged: nobody has to be asked about them, or a person said that they belong there. */
 export const settle = (texts: readonly (string | null | undefined)[]): void => texts.forEach((x) => x && waiting.size && addressesIn(x).forEach((address) => waiting.delete(address)));
-/** What was typed here is over: a popup closed, or a test ended. */
+/**
+ * All that was typed here was saved or refused: the check covers a person's words until then, never what a stage or a
+ * later decision writes. Called where a process goes on after it: to run stages (runHere), or to the next thing on the
+ * board or in a popup.
+ */
 export const forget = (): void => waiting.clear();
 
 /** Called with what a file is about to hold, before anything of it is written. `added`: it goes behind what is there. */

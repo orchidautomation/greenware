@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
-import { hear } from "../core/addresses.ts";
+import { forget, hear } from "../core/addresses.ts";
 import { AddressError, KEEP_ADDRESS, refuseIdeaAddresses } from "../core/kept-addresses.ts";
 import { approvalWords, approveWith, decideGate, type HeldWords, holdRulings, holdWords, type OpenedReview, openReview, WordsRefused } from "../core/gates.ts";
 import { type Consents, withConsents } from "../core/gate-asks.ts";
@@ -348,6 +348,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     let done = false;
     try {
       fn((line) => lines.push(line));
+      forget();
       say(ok);
       setNotice(lines.join("\n"));
       done = true;

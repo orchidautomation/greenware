@@ -2,13 +2,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, 
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { testRender } from "@opentui/solid";
 import { createComponent } from "solid-js";
 import { askingOfAddresses } from "../src/cli/person.ts";
 import { renderReps } from "../src/cli/client-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { BUILT_GRAPH, writeBuiltGraph } from "../src/core/built-graph.ts";
+import { forget, hear } from "../src/core/addresses.ts";
 import { readFrom } from "../src/core/client-facts.ts";
 import { acceptFindings, advance, stopPlay } from "../src/core/engine.ts";
 import { clientDir, type Factory, loadClient, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
@@ -23,6 +24,7 @@ import { acceptProposedStandards, loadStandards } from "../src/core/standards.ts
 import { CODES } from "../src/core/typed-flags.ts";
 import { SPECS } from "../src/cli/args.ts";
 import { decide, decisionLog } from "../src/core/decisions.ts";
+import { writeAtomic } from "../src/core/fsutil.ts";
 import { leasePath } from "../src/core/lease.ts";
 import { pickUpStep } from "../src/core/pick-up.ts";
 import { appendEvent, createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
@@ -75,7 +77,7 @@ beforeEach(() => {
   cpSync(atGate.root, root, { recursive: true });
   t = { f: loadFactory(root), cleanup: () => rmSync(root, { recursive: true, force: true }) };
 });
-afterEach(() => t.cleanup());
+afterEach(() => (forget(), t.cleanup()));
 
 const WATCH = { id: "watch-scope", question: "Who is watched?", options: [{ id: "everyone", action: "approve", what: "Watch everyone" }, { id: "champions", action: "approve", what: "Watch champions" }], recommended: "everyone" };
 const dir = () => playDir(t.f, REF);
@@ -1054,4 +1056,65 @@ test("the committed record of the built graph has none of the reps' names or add
   writeBuiltGraph(t.f, REF, { workflowId: "wf_1", snapshotId: "s_1" }, { nodes: [{ id: "who", name: WHO_NODE, nodeType: "code", code: whoCode(loadReps(t.f, "acme").reps) }] });
   const kept = readFileSync(join(dir(), BUILT_GRAPH), "utf8");
   expect(kept).not.toMatch(/Novak|acme\.example/);
+});
+
+test("a rep's address given at Gate A stops nothing that a stage writes later in the same process: Verify runs once and Gate B is reached", () => {
+  const fixture = handoffPlay({ files: { "verify/notes.txt": "" } });
+  roots.push(fixture);
+  writeFileSync(join(fixture, "base"), "lookalikes\n");
+  const script = join(fixture, "verify", "script.ts");
+  const text = readFileSync(script, "utf8");
+  const evidence = "evidence: `graph get: suppression precedes";
+  expect(text).toContain(evidence);
+  writeFileSync(script, text.replace(evidence, "evidence: `The row went to ana@acme.example. Suppression precedes"));
+  list(FOUND.slice(0, 1));
+  type("gw show acme/p-01");
+  const cli = join(PACKAGE_ROOT, "src", "cli", "main.ts");
+  const r = spawnSync(process.execPath, [cli, "approve", "acme/p-01", "--gate", "A", "--comment", `1: champions; 2: ${active(0)}`, "--as-is"], { cwd: t.f.root, encoding: "utf8", env: { ...process.env, GW_CLAY: "twin", GW_RUNNER: "scripted", GW_SCENARIO: relative(join(PACKAGE_ROOT, "fixtures", "scripted"), fixture), COLUMNS: "100" } });
+  const runs = readFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, any>);
+  expect(readFileSync(join(dir(), "verification.json"), "utf8")).toContain("ana@acme.example");
+  expect([r.status, play().stage, play().status, r.stderr.includes("nothing was saved")]).toEqual([0, "gate_b", "gate", false]);
+  expect(play().attempts.filter((x) => x.stage === "verify")).toHaveLength(1);
+  // Each paid test run of Verify is paid once.
+  expect(runs.filter((x) => x.stage === "verify" && x.phase === "started" && x.args[2] === "run")).toHaveLength(2);
+});
+
+test("in the popup and on the board, a rep's address that was saved holds up nothing written after it", async () => {
+  const later = () => writeAtomic(join(dir(), "later.md"), "The row went to ana@acme.example\n");
+  const words = `1: champions; 2: ${active(0)}`;
+  const start = () => (forget(), list(FOUND.slice(0, 1)), reviewGate(t.f, REF, "A"));
+  start();
+  const keys = [words, "as is", "approve"];
+  const log = console.log;
+  console.log = () => {};
+  try {
+    // Heard as the popup's own prompt hears it.
+    await gatesPopup(t.f, { asker: { question: async () => { const x = keys.shift() ?? null; hear(x); return x; }, close() {} } });
+  } finally {
+    console.log = log;
+  }
+  expect([loadReps(t.f, "acme").reps.length, play().stage]).toEqual([1, "build"]);
+  later();
+  // On the board.
+  t.cleanup();
+  const root = mkdtempSync(join(tmpdir(), "gw-test-"));
+  cpSync(atGate.root, root, { recursive: true });
+  t = { f: loadFactory(root), cleanup: () => rmSync(root, { recursive: true, force: true }) };
+  start();
+  const s = await testRender(() => createComponent(App, { factory: t.f, refreshMs: 60_000, links: false, actions: { kick: () => {}, retry: () => {}, quit: () => {} } } as never), { width: 230, height: 90 });
+  const draw = async () => { for (let i = 0; i < 3; i++) await s.renderOnce(); return s.captureCharFrame(); };
+  try {
+    await draw();
+    s.mockInput.pressKey("a");
+    for (const x of [words, "as is"]) {
+      await draw();
+      await s.mockInput.typeText(x);
+      s.mockInput.pressEnter();
+    }
+    expect(await draw()).toContain("Approved Gate A");
+  } finally {
+    s.renderer.destroy();
+  }
+  expect(loadReps(t.f, "acme").reps).toHaveLength(1);
+  later();
 });
