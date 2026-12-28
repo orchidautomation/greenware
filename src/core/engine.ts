@@ -1,6 +1,6 @@
 import { refuseAdvice } from "./advice.ts";
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import knownClay from "../clay/commands.json" with { type: "json" };
 import { clayBinEnv } from "../clay/bin.ts";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
@@ -16,7 +16,7 @@ import { ensureWorkspaceFacts } from "./workspace.ts";
 import type { Runner, StageContext, StageRunResult } from "../runner/types.ts";
 import { clientDir, ensureShim, type Factory, FactoryError, loadClient } from "./factory.ts";
 export { ensureShim } from "./factory.ts";
-import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
+import { moveAside, nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan, legacyContractMessage } from "./upgrade.ts";
 import { SLACK_ENV } from "./notice-channels.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
@@ -26,7 +26,9 @@ import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswer
 import { z } from "zod";
 import { BuildRecord, BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
-import { planListsMissing, refreshListCode } from "./suppression.ts";
+import { planListErrors } from "./saved-lists.ts";
+import { nobodySends } from "./send-to.ts";
+import { listProblems, planListsMissing, refreshListCode } from "./suppression.ts";
 import { audienceResolutionInputs, markedPlanErrors, validateStage } from "./validate.ts";
 import { audienceMapNote, audienceMapWarnings, recheckAudienceMap } from "./audience-map.ts";
 import { lostRecipes } from "./audience-recipes.ts";
@@ -95,6 +97,7 @@ import { closePersonRows, notePersonRows } from "./person-rows.ts";
 import { guardPersonRows, inventedRows, personRowFiles, rememberedInvented, rememberInvented, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
 import { createApprovedSignals, keptSignalsPrompt, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
+import { auditAgain, auditedHashes, auditProblem, auditReads, buildFileGone, buildFileStop, changedDuringAudit, filesSaid } from "./audited.ts";
 import { confirmGuide, datasetRows, needsSignalEvents, reportHash, verifyRows, verifySources, verifyRunEvidence } from "./verify-evidence.ts";
 import { noteDraftSteps } from "./gate-steps.ts";
 import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteEvidence, noteMadeInOps } from "./made-events.ts";
@@ -110,6 +113,7 @@ import { untestedBecause } from "./untested.ts";
 import { failedOnDisk, failedPrompt, failedSoFar } from "./failed-checks.ts";
 import { endSample, samplePrompt, startSample, stillProven } from "./test-sample.ts";
 import { cutLine, previewCuts, utc } from "./cuts.ts";
+import { andList } from "./icp-rule.ts";
 import { sizeSearch } from "./searches.ts";
 import { settleSaid } from "./said-done.ts";
 import { afterDeath, blockedIfOpen, clayTrouble, clearUntold, type Clock, goOnAfterLogin, lookFirst, loginWait, passingOf, refuseWhileOpen, settled, stoppedToLook, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workBegan } from "./wait-out.ts";
@@ -805,13 +809,14 @@ export function gateBMessage(f: Factory, play: PlayState): string {
   const edits = play.deliverable === "workflow" ? goLiveEdits(f, play) : [];
   const goLive = typeof edits === "string" ? " · golive.md can't be applied as written: reject to Plan" : edits.length ? ` · Publish then applies ${edits.length} go-live edit${edits.length === 1 ? "" : "s"} from golive.md` : "";
   const listed = listedAfterGateA(f, play) ? " · the plan compares with a list, which Publish refuses: reject to Plan (gw show has the command)" : "";
+  const audit = auditProblem(f, play) ? " · the audit on file can't be approved (gw show says why, with the command)" : "";
   const stdNote = std && !std.requiresAck ? ` · ${std.applied.length} client standard${std.applied.length === 1 ? " applies" : "s apply"} (${std.applied.join(", ")})` : "";
   // The first thing a person reads: what was confirmed on real records, and if nothing was, why not (ORCHID-782).
   const confirmed = confirmedLines(f, play);
   // One item, not two: a view shows only the first few, and what approving requires comes after it.
   const notChecked = coverage.notChecked ? notCheckedLine(coverage.notChecked).replace(/^N/, "n") : "";
   const waived = coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} had no gold data at Gate A${notChecked && `: ${notChecked}`}` : notChecked && ` · ${notChecked}`;
-  return `Gate B: ${confirmed.map((l) => `${l} · `).join("")}approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${listed}${goLive}${unverified && !confirmed.length ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${waived}${coverage.unverifiedHoldoutIds.length ? ` · holdout ${coverage.unverifiedHoldoutIds.join(", ")} did not pass` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${stdNote}${required ? ` · ${required} required` : ""}${unchanged}`;
+  return `Gate B: ${confirmed.map((l) => `${l} · `).join("")}approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${audit}${listed}${goLive}${unverified && !confirmed.length ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${waived}${coverage.unverifiedHoldoutIds.length ? ` · holdout ${coverage.unverifiedHoldoutIds.join(", ")} did not pass` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${stdNote}${required ? ` · ${required} required` : ""}${unchanged}`;
 }
 
 const findingLine = (x: HumanFinding) => `${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`;
@@ -958,8 +963,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
 }
 
 /**
- * A plan whose `## Audiences` table describes data (planDescribesData) applies factory suppression lists. One
- * the client hasn't saved is for a person to supply, not for the planner to retry: the play waits, naming each `gw client suppression` command, and
+ * A list the plan applies and the client hasn't saved is for a person to supply, not for the planner to retry: the play waits, naming each `gw client suppression` command, and
  * goes on to Gate A once they all exist (no re-plan). Null when nothing is missing.
  */
 function awaitSuppressionLists(f: Factory, play: PlayState): PlayState | null {
@@ -1064,6 +1068,8 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
     throw new FactoryError(`${refString(play)} is ${play.stage} · ${play.status}; accept applies to a play that Verify or Audit stopped for a human`);
   }
   const title = stageDef(play.stage).title;
+  const again = auditAgain(f, play);
+  if (again) throw new FactoryError(`${again.why}. ${again.command.includes("--from") ? "To have Build write it again, and Verify and Audit run after it" : "Run Audit again"}: ${again.command}`);
   if (buildsFunction(play.deliverable) && lastAttempt(play)?.outcome !== "success") {
     throw new FactoryError("Function testing did not complete successfully; retry Verify instead of accepting invalid or missing test evidence.");
   }
@@ -1160,6 +1166,8 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
     ...rulings,
     ...(standing.length ? { accepted: [...standing, ...(rulings.accepted ?? [])] } : {}),
     unruled: unruled.length ? unruled : undefined,
+    // Its Audit ran under an older gw, which kept no record: the person's ruling is on the files as they are.
+    ...(play.stage === "audit" && !play.auditedHashes ? { auditedHashes: auditedHashes(f, play) } : {}),
   });
   const ruling = `A person ruled on what ${title} stopped on (${by}): ${comment}`;
   const outcome = (next: PlayState): RulingOutcome => ({
@@ -1179,7 +1187,7 @@ function leaveOldGoLivePass(f: Factory, play: PlayState): PlayState {
     "# Restore the tested draft\n\nAn older Greenware applied golive.md to the draft before Gate B. Go-live edits now apply at Publish, after Gate B approves, and the draft must hold the tested values. Set every value golive.md changes back to its tested value (the left side of each edit), read each node back, and change nothing else.\n",
   );
   appendEvent(f, play, "note", { goLive: "left the pre-Gate B go-live pass; Build restores the tested values" }, play.stage);
-  return savePlay(f, { ...play, stage: "build", goLive: undefined, testedDraft: undefined, failedChecks: earlierFailures(f, play), verifiedReportHash: undefined });
+  return savePlay(f, { ...play, stage: "build", goLive: undefined, testedDraft: undefined, failedChecks: earlierFailures(f, play), verifiedReportHash: undefined, auditedHashes: undefined });
 }
 
 /** A deterministic engine stage (no agent). */
@@ -1230,6 +1238,28 @@ function stopBlockedBuild(f: Factory, ref: PlayRef, run: Run, key: AttemptKey, s
   const play = finishAttempt(f, ref, run, key, "blocked", [stop.message], sessionId);
   appendEvent(f, ref, "note", { buildBlocked: { todo: stop.key } }, "build");
   return setStatus(f, play, "blocked", stop.message);
+}
+
+/** Verify's report isn't the one its checks passed: Gate B refuses it, whatever Audit says of the draft. A play from an older gw has no record. */
+function reportMoved(f: Factory, play: PlayState): boolean {
+  if (play.deliverable !== "workflow" || !play.verifiedReportHash || !readSnapshot(f, play).snap) return false;
+  try {
+    return reportHash(f, play) !== play.verifiedReportHash;
+  } catch {
+    return true;
+  }
+}
+
+/** Has Verify write its report again before Audit is paid for. By itself once: each time runs the tests again, so when the new report is changed too, a person looks first. */
+function backToVerify(f: Factory, play: PlayState): PlayState {
+  const since = play.attempts.slice(play.attempts.map((a) => a.stage !== "verify" && a.stage !== "audit").lastIndexOf(true) + 1);
+  const again = since.filter((a) => a.stage === "verify" && a.outcome === "success").length > 1;
+  // What failed before is read while the hash still shows that this report isn't the accepted one.
+  const next: PlayState = { ...play, stage: "verify", failedChecks: earlierFailures(f, play), verifiedReportHash: undefined, auditedHashes: undefined };
+  const why = "verification.json changed after Verify's checks passed, so Gate B couldn't be approved on it";
+  return again
+    ? setStatus(f, next, "blocked", `Verify: ${why}, and it isn't the first time. Find out what writes to it, such as an agent left open in another pane. Then have Verify test the draft again, and Audit after it: gw retry ${refString(play)}`)
+    : setStatus(f, next, "ready", `Back to Verify: ${why}`);
 }
 
 /** Trailing consecutive flawed attempts of the current stage (its retry budget for this visit). */
@@ -1353,6 +1383,8 @@ const wholeTargetsPrompt = (dir: string, stage: StageId) =>
 /** What a play that went back to Plan by itself needs of every plan after it. */
 function replannedPrompt(play: PlayState): string {
   if (!play.replanned) return "";
+  const nobody = nobodySends(play.replanned.errors);
+  if (nobody.length) return `\n\n## Why this plan is written again\n\nThe person had approved this plan, and Build couldn't finish on it: its table gives steps to \`nobody\` that can reach somebody. Greenware sent it back, not the person. Keep everything else as they approved it, and ask them nothing they have already answered. For each step below, either plan it with what only reads (say in \`## Primitives\` which action), or write in "Who gets it" who or what gets something from it. When any step reaches somebody, every saved opt-out list needs its step and rule before it. What the check said:\n\n${nobody.map((x) => `- ${x.error}`).join("\n")}\n`;
   return `\n\n## Why this plan is written again\n\nThe person had approved this plan, and no Build could finish on it: golive.md didn't say how what it holds off in tests is switched on after Gate B. Greenware sent it back, not the person. Keep everything else as they approved it, and ask them nothing they have already answered. Write golive.md so that its edits open each of these, and make plan.md agree with it. What the check said:\n\n${play.replanned.errors.map((e) => `- ${e.split(". A person runs: ")[0]}`).join("\n")}\n`;
 }
 
@@ -1529,6 +1561,11 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const { problem } = readSnapshot(f, play);
     if (problem) return setStatus(f, play, "blocked", snapshotMismatch(f, play, problem));
   }
+  if (play.stage === "verify" || play.stage === "audit") {
+    // Before anything is paid for: Audit can't pass without it, and neither stage writes it.
+    const gone = buildFileGone(f, play);
+    if (gone) return setStatus(f, play, "blocked", `${def.title}: ${buildFileStop(gone)}`);
+  }
   takeOffNeeded(f, play);
   if (def.system) {
     const system = () => {
@@ -1548,6 +1585,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const refused = draftErrorsBeforeVerify(f, play);
     if (refused.length) return loopToBuild(f, play, "verify", refused);
   }
+  if (play.stage === "audit" && reportMoved(f, play)) return backToVerify(f, play);
   const prior = play.attempts.filter((a) => a.stage === play.stage);
   const attempt = prior.length + 1;
   const lastRan = prior.filter((a) => a.outcome !== "interrupted").at(-1);
@@ -1580,6 +1618,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       { stage: play.stage, attempt, startedAt: attemptStartedAt, ...(recheck ? { wroteFrom: recheck.startedAt } : {}), ledger: from, errors: [], runner: runner.name, engine: VERSION, stamp: attemptStamp, runId: run.runId, owner: { pid: process.pid, host: hostName(), bootId: bootId(), ...(selfStart ? { start: selfStart } : {}) } },
     ],
     attemptSeq: totalAttempt,
+    // What an earlier Audit passed says nothing once one of the stages it rests on runs again.
+    ...(["build", "verify", "audit"].includes(play.stage) ? { auditedHashes: undefined } : {}),
     ...(play.stage === "build" && play.spend.buildTestPending ? { spend: { ...play.spend, buildTestPending: undefined } } : {}),
   });
   const round = play.stage === "clarify" ? ` round ${play.clarifyRounds + 1} of ${f.config.maxClarifyRounds}` : "";
@@ -1595,6 +1635,15 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (problem) {
     play = finishAttempt(f, ref, run, key, "blocked", [problem]);
     return setStatus(f, play, "blocked", problem);
+  }
+  if (["plan", "build", "verify"].includes(play.stage) && (play.deliverable === "workflow" || play.deliverable === "function")) {
+    // A damaged opt-out list can't be applied or said to be: a person saves it again before anything is spent.
+    const [damaged] = listProblems(f, play.client);
+    if (damaged) {
+      const said = `${damaged.text}, then gw retry ${refString(play)}`;
+      play = finishAttempt(f, ref, run, key, "blocked", [said]);
+      return setStatus(f, play, "blocked", said);
+    }
   }
   if (play.stage === "verify" && play.deliverable === "workflow") {
     // A signal trigger has no test rows of its own: the engine makes its events, so nobody has to (ORCHID-739).
@@ -1732,6 +1781,14 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const questionsBefore = existsSync(questionsFile) ? readFileSync(questionsFile, "utf8") : null;
   const decidedIn = join(ctx.dir, decisionsFile(play.deliverable) ?? "");
   const decisionsBefore = decisionsFile(play.deliverable) && existsSync(decidedIn) ? readFileSync(decidedIn, "utf8") : null;
+  // The agent couldn't write its result where a pipe or a folder stands.
+  if (play.stage === "build" || play.stage === "verify" || play.stage === "audit") {
+    // The engine writes snapshot.json itself, from what Build made.
+    for (const name of [...def.outputs, ...(play.stage === "build" ? ["snapshot.json"] : [])]) {
+      const aside = moveAside(join(ctx.dir, name));
+      if (aside) appendEvent(f, ref, "note", { message: `${name} wasn't an ordinary file, so ${def.title} couldn't write it: it is now ${basename(aside)}` }, play.stage);
+    }
+  }
   // Every shared artifact as the attempt found it: whatever the agent creates or changes must parse (ORCHID-568).
   const artifactsBefore = sharedArtifactStamps(ctx.dir);
   const personRows = personRowFiles(ctx.dir);
@@ -1751,6 +1808,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   // A run that was killed left files nobody looked at.
   const killed = play.attempts.slice(0, -1).reverse();
   const unseen = killed.slice(0, Math.max(0, killed.findIndex((a) => a.outcome !== "interrupted"))).at(-1)?.startedAt;
+  const readByAudit = play.stage === "audit" ? auditReads(f, play) : null;
   const result: StageRunResult = recheck ? { ok: true } : await runner.runStage(ctx);
   // However the run ended, what it wrote is on disk, and the person may commit it now.
   const keepOut = () => keepRepsOut(f, play, filesBefore, unseen ? Date.parse(unseen) : undefined);
@@ -1782,6 +1840,9 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const lastTry = trailingFlawed({ ...play, attempts: play.attempts.slice(0, -1) }) + 1 >= f.config.maxStageAttempts;
     wroteItself = found && !told && !lastTry;
   }
+  // Taken before the result is checked, and saved with its success: whatever writes to one of these files later is seen.
+  const audited = play.stage === "audit" ? { auditedHashes: auditedHashes(f, play) } : {};
+  const movedOn = readByAudit ? changedDuringAudit(f, play, readByAudit) : [];
   // Judged on what the agent left, before the engine writes anything: its own write must never make a stale file look fresh.
   const unrewritten = unrewrittenOutputs(ctx.dir, stamped);
   // Research's agent writes its judgment; the engine writes what it can compute from it (ORCHID-731). What only the
@@ -1837,11 +1898,18 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     }
   }
 
+  const lost = play.stage === "audit" ? buildFileGone(f, play) : null;
+  if (lost) {
+    play = finishAttempt(f, ref, run, key, "blocked", [`${lost.why}, so there is nothing this audit can stand on`], result.sessionId);
+    return setStatus(f, play, "blocked", `${def.title}: ${buildFileStop(lost)}`);
+  }
+
   let errors: string[];
   try {
     errors = forcedErrors ?? (blockedReport.error ? [blockedReport.error] : unrewritten.map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and explain why in unchanged.md using the format - ${name}: <a sentence naming the file or output it is about>)`));
     if (!errors.length) errors = answerErrors;
     if (!errors.length && blockedStop) errors = blockedStop.errors;
+    if (!errors.length && movedOn.length) errors = [`${filesSaid(movedOn)} changed while Audit ran, so this audit may not be about what ${movedOn.length === 1 ? "it says" : "they say"} now. Audit only reads ${movedOn.length === 1 ? "that file" : "those files"}: review the draft again and write only audit.json and audit.md`];
     if (!errors.length) errors = stageErrors();
     // After the stage's own validation, whose messages are more specific: anything else it wrote must still parse.
     if (!errors.length) errors = schemaErrors;
@@ -1849,7 +1917,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       if (!existsSync(join(ctx.dir, "requirements.json"))) errors = ["requirements.json is missing: Plan may update it, never delete it"];
       else errors = keysLeftBlockedWithoutRuling(f, play).map((k) => `requirements.json: ${k} was blocked after Research and isn't now, but no ruling of the person names it. Only the person rules on a blocked requirement: keep it blocked, with your recommendation`);
     }
-    if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...decisionErrors(ctx.dir, play.deliverable), ...riskErrors(ctx.dir), ...testCaseErrors(ctx.dir), ...repsPlanErrors(f, play)];
+    if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...decisionErrors(ctx.dir, play.deliverable), ...riskErrors(ctx.dir), ...testCaseErrors(ctx.dir), ...repsPlanErrors(f, play), ...planListErrors(f, play)];
     if (!errors.length && play.stage === "spec" && buildsFunction(play.deliverable)) errors = decisionErrors(ctx.dir, play.deliverable);
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = untrueReasons(f, play);
     // Beside whatever else is wrong, so one more attempt can settle all of it. Sent back once, while an attempt is left: a
@@ -1903,8 +1971,14 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
         setStatus(f, loadPlay(f, ref), "manual", `Build can't finish on this plan: it doesn't say how the workflow is switched on after Gate B, and only a new plan can. Run: ${newPlan}`);
     }
     if (play.stage === "clarify") restoreFollowUpRound(f, play);
+    // Another Audit on a report Gate B refuses is paid for and wasted.
+    if (movedOn.length && reportMoved(f, play)) return backToVerify(f, play);
     const flawed = trailingFlawed(loadPlay(f, ref));
     const repeated = repeatsLastFailure(loadPlay(f, ref), errors);
+    // Build was told to take out what can send and couldn't, so the plan is what is wrong: Plan says who gets it.
+    const able = play.stage === "build" && (repeated !== null || flawed >= f.config.maxStageAttempts) ? nobodySends(errors) : [];
+    const back = able.length ? replanByItself(f, ref, `The approved plan said that nobody gets anything from ${andList(able.map((x) => `"${x.step}"`))}, and what Build made of ${able.length === 1 ? "it" : "them"} can reach somebody. Plan wrote it again; your earlier answers are kept.`, able.map((x) => x.error)) : null;
+    if (back) return back;
     if (repeated !== null) return setStatus(f, play, "manual", `${def.title} failed validation ${flawed} times: attempt ${attempt} failed with the same errors as attempt ${repeated}, so another attempt on the same inputs can't pass: ${errors[0]} (attempt ${attempt} of this visit, ${play.attemptSeq} total)`);
     if (flawed < f.config.maxStageAttempts) {
       appendEvent(f, ref, "stage.retry", { attempt: attempt + 1, errors }, play.stage);
@@ -1934,7 +2008,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const outcome: Outcome = play.stage === "clarify" && openQuestions(loadQuestions(f, play)).length ? "needs_clarification" : "success";
   // A round counts from the write that records what it asked, so one killed right after it isn't asked again. What failed in
   // Verify's report is on record from the write that accepts it: killed right after it, the next report is written over this one.
-  const also: Partial<PlayState> = play.stage === "clarify" ? { clarifyRounds: play.clarifyRounds + 1 } : play.stage === "verify" ? { failedChecks: failedSoFar(f, play) } : {};
+  const also: Partial<PlayState> = play.stage === "clarify" ? { clarifyRounds: play.clarifyRounds + 1 } : play.stage === "verify" ? { failedChecks: failedSoFar(f, play) } : audited;
   play = finishAttempt(f, ref, run, key, outcome, [], result.sessionId, also);
   return afterSuccess(f, play);
 }
@@ -2038,7 +2112,7 @@ export function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, i
   }
   // Starting Build over on purpose is the person's word that what it stopped on is dealt with.
   const stub = join(playDir(f, play), "build.json");
-  if (from === "build" && existsSync(stub) && /"blocked"\s*:\s*true/.test(readFileSync(stub, "utf8"))) rmSync(stub);
+  if (from === "build" && statSync(stub, { throwIfNoEntry: false })?.isFile() && /"blocked"\s*:\s*true/.test(readFileSync(stub, "utf8"))) rmSync(stub);
   let stage = play.stage;
   if (from === "verify" && stuckOnRetest(f, play)) {
     // Build changed nothing because the feedback only calls for new test runs: the tested draft stands, so go on to Verify.

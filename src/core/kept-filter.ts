@@ -15,6 +15,22 @@ import { oneLine } from "./reasons.ts";
 
 /** A target list this long is a list of accounts, not a rule. */
 const A_LIST = 5;
+/**
+ * The operators that are known to let records in, or to ask nothing about who: Clay's own, in any spelling, and the usual
+ * ones. A condition with any other operator may leave out whom it names.
+ */
+const LETS_IN = new Set([
+  ..."equal equals eq is in contain contains containany containsany containall containsall startswith beginswith endswith like ilike matches".split(" "),
+  ..."greaterthan greaterthanorequal lessthan lessthanorequal gt gte lt lte before after between".split(" "),
+  ..."withinlast notwithinlast withinnext notwithinnext empty isempty notempty isnotempty isnull isnotnull exists true false".split(" "),
+  ..."allitems anyitems all any and or changed changesto becameblank becamenonblank".split(" "),
+  ..."= == === > >= < <=".split(" "),
+]);
+const letsIn = (operator: string) => LETS_IN.has(operator.toLowerCase().replace(/[\s_-]/g, ""));
+const ORDERS = /^(?:greater|less|before|after|between|not_?between|(?:not_?)?within|gte?$|lte?$|[<>]=?$)/i;
+/** A setting that turns a condition round. */
+const TURNS_ROUND = /^(?:is_?)?(?:not|negated?|negative|inverted?|exclude[sd]?|excluding|none|without)$/i;
+/** The same by the rule until ORCHID-798: only an operator that says "not" leaves out. */
 const NOT_VALUES = /^(?:not|no)?(?:empty|withinlast|withinnext|true|false)$/i;
 const LEAVES_OUT = /^(?:not?(?=[A-Z_ ])|not$|does ?_?not|ne$|neq$|nin$|exclud)/i;
 const ADDRESS = /^(?:https?:\/\/)?(?:[\p{L}\p{N}-]{1,63}\.){1,6}\p{L}{2,24}(?:[/?#]\S{0,400})?$/iu;
@@ -29,6 +45,13 @@ const A_DAY = /^\d{4}-\d\d-\d\d(?:T[\d:.]+(?:Z|[+-]\d\d:?\d\d)?)?$/;
 const WHO = /(?:^|[^a-z])(?:name|email|domain|website|url|linkedin|phone|company|account|contact|person)s?(?:$|[^a-z])/i;
 
 const isPerson = (v: string) => hidePeople(v) !== v;
+/** Digits that can be somebody's phone number: where someone is left out, even one without its area code. */
+const phoneLike = (v: string, leavesOut: boolean, field: Field) => {
+  // `origin_source_id = "2888755680"` says which records are let in.
+  if (!leavesOut && field.ids.length > 0 && field.ids.every((id) => /(?:^|_)id$/i.test(id))) return false;
+  const digits = /^\+?[\d.]+$/.test(v) ? v.replace(/\D/g, "").length : 0;
+  return digits >= (leavesOut ? 7 : 10) && digits <= 15;
+};
 const words = (v: unknown): string => (typeof v === "string" ? v.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ") : Array.isArray(v) ? v.map(words).join(" ") : "");
 
 const valuesOf = (value: unknown): string[] =>
@@ -39,10 +62,15 @@ interface Field {
   ids: string[];
   /** The same and the way to it, as words. */
   words: string;
+  /** Whether the condition asks for more or less than its value, which makes a number an amount and nobody's phone. */
+  orders: boolean;
 }
-function conditionOf(n: Record<string, unknown>): { negated: boolean; field: Field } {
-  const operator = [n.operator, n.op].find((o): o is string => typeof o === "string") ?? "";
-  return { negated: LEAVES_OUT.test(operator) && !NOT_VALUES.test(operator), field: { ids: [n.key, n.field, n.fieldName, n.column, Array.isArray(n.dataPath) ? n.dataPath.at(-1) : n.dataPath].filter((x) => x !== undefined).map(String), words: [n.key, n.field, n.fieldName, n.column, n.dataPath].map(words).join(" ") } };
+function conditionOf(n: Record<string, unknown>, older: boolean): { negated: boolean; field: Field } {
+  const operators = [n.operator, n.op].filter((o): o is string => typeof o === "string" && o.trim() !== "");
+  const negated = older
+    ? LEAVES_OUT.test(operators[0] ?? "") && !NOT_VALUES.test(operators[0] ?? "")
+    : [...operators, ...[n.combinationMode].filter((o): o is string => typeof o === "string")].some((o) => !letsIn(o)) || TURNS_ROUND.test(String(n.type ?? "").replace(/op$/i, "")) || Object.entries(n).some(([k, v]) => TURNS_ROUND.test(k) && v === true);
+  return { negated, field: { ids: [n.key, n.field, n.fieldName, n.column, Array.isArray(n.dataPath) ? n.dataPath.at(-1) : n.dataPath].filter((x) => x !== undefined).map(String), words: [n.key, n.field, n.fieldName, n.column, n.dataPath].map(words).join(" "), orders: operators.length > 0 && operators.every((o) => ORDERS.test(o)) } };
 }
 
 /** What a filter is made of (`clay audiences create --help`), and what names a saved audience in place of its filter. Any other text or number in one could be a value. */
@@ -83,8 +111,10 @@ function hideValues(value: unknown, leavesOut: boolean, field: Field, root: stri
   const texts = valuesOf(value);
   const numbers = older ? [] : [value].flat().filter((v) => typeof v === "number").map(String);
   const all = [...texts, ...numbers];
+  /** An address or a phone number, which a bare number can be too. */
+  const somebody = (v: string) => isPerson(v) || (!older && !field.orders && phoneLike(v, leavesOut, field));
   if (!all.length || all.every((v) => holdsMarker(v))) return value;
-  const people = all.filter(isPerson).length;
+  const people = all.filter(somebody).length;
   const who = all.some((v) => ADDRESS.test(v));
   const says = field.ids.length > 0 && field.ids.every((id) => HARMLESS.has(id)); // what kind of record it is, and no more
   const byName = WHO.test(field.words) || all.length >= 3;
@@ -111,11 +141,13 @@ export function hideFilter<T>(filter: T, root: string | null = null, every = fal
     }
     if (!node || typeof node !== "object") return typeof node === "string" && isPerson(node) ? hidePeople(node) : node;
     const n = node as Record<string, unknown>;
-    const { negated, field } = conditionOf(n);
+    const { negated, field } = conditionOf(n, older);
     const out = leavesOut || negated;
     const next = Object.fromEntries(Object.entries(n).map(([k, v]) => {
+      const round = !older && TURNS_ROUND.test(k);
+      if (round && !every && [v].flat().every((x) => typeof x !== "object")) return [k, hideValues(v, true, field, root)];
       if (k === "value" || k === "values") return [k, !every && v && typeof v === "object" && !Array.isArray(v) ? visit(v, out) : hideValues(v, out, field, root, every, older)];
-      return [k, every && !BUILT_OF.has(k) && (typeof v !== "object" || Array.isArray(v) && v.every((x) => typeof x !== "object")) ? hideEvery(v, root) : visit(v, out)];
+      return [k, every && !BUILT_OF.has(k) && (typeof v !== "object" || Array.isArray(v) && v.every((x) => typeof x !== "object")) ? hideEvery(v, root) : visit(v, out || round)];
     }));
     return Object.entries(next).every(([k, v]) => v === n[k]) ? node : next;
   };
@@ -191,7 +223,9 @@ function readConditions(text: string, from: number, root: string | null, every =
     const text = quoted();
     if (text) { texts.push(text); return true; }
     if (mark(/^-$/)) return take(NUMBER) !== null;
-    if (take(NUMBER) !== null || word(/^(?:true|false|null)$/i)) return true;
+    const number = take(NUMBER);
+    if (number !== null && number.replace(/\D/g, "").length >= 7 && !A_DAY.test(number)) texts.push({ text: number, at: at - number.length, end: at });
+    if (number !== null || word(/^(?:true|false|null)$/i)) return true;
     // `today() - 90`, `today() - interval 30 day`
     if (!word(/^(?:today|now)$/i) || !mark(/^\($/) || !mark(/^\)$/)) return false;
     if (!mark(/^[+-]$/)) return true;
@@ -211,11 +245,15 @@ function readConditions(text: string, from: number, root: string | null, every =
       do if (!value(texts)) return false; while (mark(/^,$/));
       if (!mark(/^\)$/)) return false;
     } else if (/in$/i.test(how) || !value(texts)) return false;
-    if (texts.length && (leavesOut || not || /^(?:!=|<>|not_)/i.test(how))) {
-      const items = texts.map((x) => x.text);
-      const safe = hideValues(items, true, { ids: ids.slice(-1), words: "" }, root, every);
-      if (safe !== items) marks.push({ at: texts[0]!.at, end: texts.at(-1)!.end, mark: (safe as string[])[0]! });
-    }
+    const field = { ids: ids.slice(-1), words: "", orders: ORDERS.test(how) && how !== "<>" };
+    const hide = (list: typeof texts, out: boolean) => {
+      const items = list.map((x) => x.text);
+      const safe = items.length ? hideValues(items, out, field, root, every) : items;
+      if (safe !== items) marks.push({ at: list[0]!.at, end: list.at(-1)!.end, mark: (safe as string[])[0]! });
+    };
+    const amount = (x: (typeof texts)[number]) => field.orders && !/["']/.test(text[x.at]!);
+    if (leavesOut || not || /^(?:!=|<>|not_)/i.test(how)) hide(texts.filter((x) => !amount(x)), true);
+    else for (const x of texts) if (phoneLike(x.text, false, field)) hide([x], false);
     return true;
   };
   const condition = (leavesOut: boolean, deep: number): boolean => {
@@ -320,13 +358,30 @@ type Lists = Record<string, Array<{ id: string; name?: string; filter?: unknown;
 type Fields = Record<string, Array<{ id: string; name: string }>>;
 /** What the client called a list or a field, without an address or a phone number in it. */
 export const nameInGit = (text: string) => hidePeople(oneLine(text));
+/** Whether a committed file holds this filter without its values. */
+const isHidden = (filter: unknown) => holdsMarker(JSON.stringify(filter ?? null));
+/** The hidden filters workspace.json has now, by record type and audience. */
+function hiddenIn(path: string): Map<string, unknown> {
+  try {
+    const { audiences } = JSON.parse(readFileSync(path, "utf8")) as { audiences: Lists };
+    return new Map(Object.entries(audiences).flatMap(([type, list]) => list.filter((a) => isHidden(a.filter)).map((a) => [`${type} ${a.id}`, a.filter] as const)));
+  } catch {
+    return new Map(); // not there yet, or its own check says what is wrong with it
+  }
+}
+/** Whether workspace.json has a hidden filter of this record type. */
+export const hidesFilters = (path: string, type: string): boolean => [...hiddenIn(path).keys()].some((key) => key.startsWith(`${type} `));
 const NOT_COUNTED = "Clay gave no answer for it; gw keeps what it said on the machine that asked";
 
 /**
  * The facts as workspace.json keeps them: how each audience's filter is built, and none of its values, and no address or
  * phone number in a name. The filters and names as Clay has them stay in `.greenware/workspace/`, with what Clay said of one it couldn't count, which can quote a value.
+ * A filter that isn't known here stays as the file has it, hidden, so the next refresh asks Clay for it. `none`: the
+ * audiences Clay said have no filter; for any other, "null" only says that nobody knows.
  */
-export function keepFacts<T extends { collectedAt: string; audiences: Lists; fields?: Fields; warnings?: string[] }>(path: string, facts: T): T {
+export function keepFacts<T extends { collectedAt: string; audiences: Lists; fields?: Fields; warnings?: string[] }>(path: string, facts: T, none: ReadonlySet<string> = new Set()): T {
+  const had = hiddenIn(path);
+  let kept = false;
   const names: Record<string, string> = {};
   const named = <X extends { id: string; name?: string }>(kind: string, x: X): X => {
     if (x.name === undefined || hidePeople(oneLine(x.name)) === oneLine(x.name)) return x;
@@ -341,13 +396,15 @@ export function keepFacts<T extends { collectedAt: string; audiences: Lists; fie
   const errors: Record<string, string> = {};
   const audiences = Object.fromEntries(Object.entries(facts.audiences).map(([type, list]) => [type, list.map((x) => {
     const a = named(`audience ${type}`, x);
-    const filter = hideFilter(a.filter, null, true);
-    if (filter === a.filter && !a.countError) return a;
-    if (filter !== a.filter) hidden[a.id] = a.filter;
+    const before = a.filter === null && !none.has(a.id) ? had.get(`${type} ${a.id}`) : undefined;
+    const filter = hideFilter(before ?? a.filter, null, true);
+    if (before !== undefined) kept = true;
+    else if (filter === a.filter && !a.countError) return a;
+    else if (filter !== a.filter) hidden[a.id] = a.filter;
     if (a.countError) errors[a.id] = a.countError;
     return { ...a, ...(a.filter === undefined ? {} : { filter }), ...(a.countError ? { countError: NOT_COUNTED } : {}) };
   })]));
-  if (![hidden, errors, names].some((x) => Object.keys(x).length) && !warned) return facts;
+  if (![hidden, errors, names].some((x) => Object.keys(x).length) && !warned && !kept) return facts;
   writeAtomic(factsStore(path), `${JSON.stringify({ collectedAt: facts.collectedAt, filters: hidden, errors, names, ...(warned ? { warnings: facts.warnings } : {}) })}\n`, 0o600);
   return { ...facts, audiences, ...(fields ? { fields } : {}), ...(warnings ? { warnings } : {}) };
 }
@@ -365,9 +422,8 @@ export function filtersMissing(path: string): boolean {
 
 /** The facts with the filters Clay has. A hidden one that isn't on this machine reads as unknown, never as its marker. */
 export function rawFacts<T extends { collectedAt: string; audiences: Lists; fields?: Fields; warnings?: string[] }>(path: string, facts: T): T {
-  const isHidden = (a: Lists[string][number]) => holdsMarker(JSON.stringify(a.filter ?? null));
   const called = [...Object.values(facts.audiences), ...Object.values(facts.fields ?? {})].flatMap((list) => list.map((x) => x.name ?? ""));
-  if (![...called, ...(facts.warnings ?? [])].some((x) => holdsMarker(x)) && !Object.values(facts.audiences).some((list) => list.some((a) => a.countError || isHidden(a)))) return facts;
+  if (![...called, ...(facts.warnings ?? [])].some((x) => holdsMarker(x)) && !Object.values(facts.audiences).some((list) => list.some((a) => a.countError || isHidden(a.filter)))) return facts;
   let filters: Record<string, unknown> = {};
   let errors: Record<string, string> = {};
   let names: Record<string, string> = {};
@@ -378,7 +434,7 @@ export function rawFacts<T extends { collectedAt: string; audiences: Lists; fiel
   } catch {
     // A clone without .greenware: `gw client refresh` reads the filters again.
   }
-  const audiences = Object.fromEntries(Object.entries(facts.audiences).map(([type, list]) => [type, list.map((a) => ({ ...a, ...(names[`audience ${type} ${a.id}`] ? { name: names[`audience ${type} ${a.id}`] } : {}), ...(isHidden(a) ? { filter: filters[a.id] ?? null } : {}), ...(a.countError && errors[a.id] ? { countError: errors[a.id] } : {}) }))]));
+  const audiences = Object.fromEntries(Object.entries(facts.audiences).map(([type, list]) => [type, list.map((a) => ({ ...a, ...(names[`audience ${type} ${a.id}`] ? { name: names[`audience ${type} ${a.id}`] } : {}), ...(isHidden(a.filter) ? { filter: filters[a.id] ?? null } : {}), ...(a.countError && errors[a.id] ? { countError: errors[a.id] } : {}) }))]));
   const fields = facts.fields && Object.fromEntries(Object.entries(facts.fields).map(([type, list]) => [type, list.map((x) => ({ ...x, name: names[`field ${type} ${x.id}`] ?? x.name }))]));
   return { ...facts, audiences, ...(fields ? { fields } : {}), ...(warnings ? { warnings } : {}) };
 }

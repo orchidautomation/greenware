@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { auditProblem, auditProblemLine } from "./audited.ts";
 import { confirmedInShort, confirmedOpening, earlierInShort, NOTHING, otherwiseConfirmed, type Proof, stopTexts, WEAK } from "./confirmed.ts";
 import { costCaps, creditEstimate, creditLines, draftEstimate, measuredCredits, measuredLine, othersLine, planEstimate, planVolume, spentLine } from "./credits.ts";
 import { type CutCount, cutLine, loadCounts, readCutCounts, utc } from "./cuts.ts";
@@ -44,8 +45,9 @@ import {
   audienceMapAtGate, type MapAtGate,
   answerLines, csvRowsLine, cut, fieldMeaningLines, type GateACreates, gateACreates, type GateBAssertion, type GateBReport, gateBReport, laterLines, ownRowsLine, plainLine, queryLines, replannedLines, repsChangedLines,
   type ReviewLine, runRowsLine, signalEventLines, todoText, unusedSuppressionLines,
-  optOutListLines,
+  optOutListLines, optOutRecordLines,
 } from "./review.ts";
+import { savedListLines, undecidedAtB } from "./saved-lists.ts";
 import { ApprovedCosts, type PlayState } from "./schemas.ts";
 import { declaredSends, sendLines } from "./send-to.ts";
 import { loadPrereqs, loadSetup, personTodos } from "./setup.ts";
@@ -183,6 +185,7 @@ const lostRest = (x: { notLeftOut?: ReviewLine[] }): BlockLine[] => taken((x.not
 /** Who gets what each step sends, as send-to.ts words it. Its heading goes when every step is one that nobody gets anything from. */
 const whoGets = (lines: readonly ReviewLine[] = []): BlockLine[] => (lines.slice(1).every((l) => /→ nobody(?:: the plan says|, says the plan$)/.test(l.text)) ? taken(lines.slice(1), -1) : taken(lines));
 
+const warns = (l: ReviewLine) => l.tone === "warn" || l.tone === "bad";
 const said = (l: BlockLine): BlockLine => ({ ...l, say: true });
 
 /** Points at everything that is only in the details, so nothing is there without a word here. */
@@ -225,6 +228,10 @@ export interface GateAFacts {
   gets?: ReviewLine[];
   /** Which saved opt-out lists it applies or only checks, and what the tests showed of them. */
   outs?: ReviewLine[];
+  /** What becomes of the client's saved opt-out lists (saved-lists.ts): the ones it has a step for, leaves out or can't use. */
+  lists?: ReviewLine[];
+  /** Which opt-out field or list it reads, and that a second record with the same email isn't confirmed (opt-out-records.ts). */
+  records?: ReviewLine[];
   /** Published plays that the idea names, which keep running (live-workflows.ts). */
   keeps?: string[];
   counts: CutCount[];
@@ -248,10 +255,10 @@ export interface GateAFacts {
   /** `find`: which value of the workflow it is, and where a person finds it. */
   owed: (OwedTodo & { find?: string })[];
   groups: {
-    lead: ReviewLine[]; replanned: ReviewLine[]; risks: string[]; reps: ReviewLine[]; queries: ReviewLine[]; holdouts: string | null; meanings: ReviewLine[];
+    lead: ReviewLine[]; suppression: ReviewLine[]; replanned: ReviewLine[]; risks: string[]; reps: ReviewLine[]; queries: ReviewLine[]; holdouts: string | null; meanings: ReviewLine[];
     /** How the play stands to the client's approved profile, and what wasn't compared. */
     profile: { text: string; warn: boolean } | null;
-    answers: ReturnType<typeof answerLines>; creates: GateACreates; suppression: ReviewLine[]; signalEvents: ReviewLine[]; notOnboarded: string | null; unreadable: string | null;
+    answers: ReturnType<typeof answerLines>; creates: GateACreates; signalEvents: ReviewLine[]; notOnboarded: string | null; unreadable: string | null;
   };
 }
 
@@ -490,7 +497,7 @@ function blockA(x: GateAFacts): GateBlock {
     where: whereLine(x.where),
     sections: [
       ...section("first", "READ THIS FIRST", [
-        ...unreadLedger(x), ...lostFirst(x), ...unshown(x), ...taken(g.lead), ...taken(g.suppression), ...taken(g.replanned),
+        ...unreadLedger(x), ...lostFirst(x), ...unshown(x), ...taken(g.lead), ...taken((x.lists ?? []).filter(warns)), ...taken(g.suppression), ...taken(g.replanned),
         ...(named ? g.risks.map((r) => line(`The plan itself says: ${r}`, "warn")) : []),
         ...(g.unreadable ? [line(`requirements.json can't be read (${g.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`, "bad")] : []),
         ...taken(g.creates.problem),
@@ -501,6 +508,8 @@ function blockA(x: GateAFacts): GateBlock {
         ...(g.profile ? [line(g.profile.text, g.profile.warn ? "warn" : "info")] : []),
         ...whoGets(x.gets),
         ...taken(x.outs ?? []),
+        ...taken((x.lists ?? []).filter((l) => !warns(l))),
+        ...taken(x.records ?? []),
         ...x.counts.filter(inFront).map((c) => countLine(c, x.countedAt)),
         ...(x.privateFields.length ? [line(`Keeps private data about people in Clay: ${quoted(x.privateFields)}`, "warn")] : []),
         ...taken(g.creates.names, -2),
@@ -545,6 +554,8 @@ export interface GateBFacts {
   held?: ReviewLine[];
   /** Why this can't be published as it was planned, and the command that plans it again. */
   replan?: string | null;
+  /** The audit, or a file beside it, is no longer what Gate B can be approved on, and the command that gets the play on. */
+  unaudited?: string | null;
   /** What the client's audience map says of whom the plan leaves out (ORCHID-746), one line each with its own tone: a red one is among the first lines at both gates. */
   notLeftOut?: ReviewLine[];
   /** The same in a few words, each with a row of its own beside a prompt. */
@@ -589,6 +600,14 @@ export interface GateBFacts {
   gets?: ReviewLine[];
   /** Which saved opt-out lists it applies or only checks, and what the tests showed of them. */
   outs?: ReviewLine[];
+  /** What becomes of the client's saved opt-out lists (saved-lists.ts): the ones it has a step for, leaves out or can't use. */
+  lists?: ReviewLine[];
+  /** What a yes says of each saved opt-out list it doesn't apply and nobody decided about (saved-lists.ts undecidedAtB). */
+  undecided?: string[];
+  /** Which opt-out field or list it reads, and that a second record with the same email isn't confirmed (opt-out-records.ts). */
+  records?: ReviewLine[];
+  /** Audiences the plan leaves people out by that nothing going live uses. */
+  suppression?: ReviewLine[];
   /** Published plays that the idea names, which keep running. */
   keeps?: string[];
   owed: ReviewLine[];
@@ -817,6 +836,8 @@ function whoAtB(x: GateBFacts): BlockLine[] {
     ...(x.report.goLive?.triggers ?? []).flatMap((t) => (t.live ?? []).map((l) => line(l))),
     ...whoGets(x.gets),
     ...taken(x.outs ?? []),
+    ...taken(x.lists ?? []),
+    ...taken(x.records ?? []),
     ...taken(x.held ?? []),
   ];
 }
@@ -1171,6 +1192,7 @@ function againstPlan(x: GateBFacts, differences: readonly string[]): { first: Bl
     ...startsFirst(starts), ...changed, ...numbers, ...unnamed, ...twice,
     ...unplanned.filter(([b]) => b.does === "unknown").map((u) => u[1]),
     ...(blind.length ? [mark(blind, `Not in the plan you approved, and Greenware couldn't read what ${blind.length === 1 ? "it does" : "they do"}: ${listed(blind)}`), ...blind.map((b) => said(line(`${called(b.name)}: ${says(reasons.of("added", b.key))}`, "info", 1)))] : []),
+    ...taken(x.suppression ?? []),
     ...moved,
     ...heavy.filter((p) => !weightOf(p)).flatMap(notBuilt),
     ...unclear,
@@ -1232,7 +1254,7 @@ function risksAtB(x: GateBFacts, questioned: ReadonlyMap<string, string>): Block
  * What approving takes. What makes each needed is marked where it stands above, so here it has no mark of its own.
  * While a value is missing no flag is enough: that comes first, marked, with the commands that do work.
  */
-function answersAtB(r: GateBReport, holds: boolean, siblings: { id: string }[], refusal?: GateBRefusal | null): BlockLine[] {
+function answersAtB(r: GateBReport, holds: boolean, siblings: { id: string }[], undecided: readonly string[], refusal?: GateBRefusal | null): BlockLine[] {
   const c = r.coverage;
   const lines: BlockLine[] = [];
   if (c?.requiresFailedAcceptance) lines.push(line(`Your yes to publishing with ${c.failedIds.join(", ")} failed (${c.failedIds.length} of ${c.total}): ${readyFlag("--accept-failed", c.failedIds).trim()}`));
@@ -1244,14 +1266,17 @@ function answersAtB(r: GateBReport, holds: boolean, siblings: { id: string }[], 
   if (holds) lines.push(line("The to-dos above that hold the publish: do them, or name each with --ack-todo"));
   const flags = lines.map((l) => said({ ...l, indent: 1 }));
   const many = lines.length === 1 ? "this" : `these ${lines.length}`;
+  // No flag of its own: a yes covers it, and only for the lists as they are now (gates.ts readGate).
+  const covers = undecided.map((l) => said(line(l, "warn")));
   if (refusal) {
     return [
       said(line(`Gate B can't be approved yet, whatever flags you add: ${refusal.why}`, "bad")),
       ...refusal.ways.map((w) => said(line(`${w.does}: ${w.command}`, "info", 1))),
       ...(lines.length ? [line(`Once that is settled, approving this draft would need ${many} from you too. A new draft is tested first, and may need others:`), ...flags] : []),
+      ...covers,
     ];
   }
-  return lines.length ? [line(`Gate B needs ${many} from you:`), ...flags] : [line("Gate B needs nothing from you but your approval.")];
+  return [...(lines.length ? [line(`Gate B needs ${many} from you:`), ...flags] : [line("Gate B needs nothing from you but your approval.")]), ...covers];
 }
 
 function blockB(x: GateBFacts): GateBlock {
@@ -1307,7 +1332,7 @@ function blockB(x: GateBFacts): GateBlock {
     title: plainLine(`Gate B · ${x.ref}`),
     where: x.where ? whereLine(x.where) : line("", "dim"),
     sections: [
-      ...section("first", "READ THIS FIRST", [...unreadLedger(x), ...lostFirst(x), ...(x.replan ? [line(x.replan, "bad")] : []), ...newer({ moved: x.decided }), ...unshown(x), ...against.first]),
+      ...section("first", "READ THIS FIRST", [...unreadLedger(x), ...lostFirst(x), ...(x.replan ? [line(x.replan, "bad")] : []), ...(x.unaudited ? [line(x.unaudited, "bad")] : []), ...newer({ moved: x.decided }), ...unshown(x), ...against.first]),
       ...section("verdict", "VERDICT", verdict(x)),
       ...section("does", "DOES", doesAtB(x)),
       ...section("acts", "WHEN YOU APPROVE, THIS GOES LIVE", live ? actsAtB(x, against.above, against.match) : []),
@@ -1315,7 +1340,7 @@ function blockB(x: GateBFacts): GateBlock {
       ...section("who", "WHO", whoAtB(x)),
       ...section("risks", "COULD GO WRONG", [...newer(x), ...risksAtB(x, questioned), ...otherPlays(x)]),
       ...section("cost", "COST", costAtB(x)),
-      ...section("answer", "YOUR ANSWER", answersAtB(r, x.owed.some((l) => /approve with --ack-todo/.test(l.text)), x.siblings ?? [], x.refusal)),
+      ...section("answer", "YOUR ANSWER", answersAtB(r, x.owed.some((l) => /approve with --ack-todo/.test(l.text)), x.siblings ?? [], x.undecided ?? [], x.refusal)),
       ...more(x.ref, details),
     ],
     details,
@@ -1608,6 +1633,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
   if (gate === "B") {
     // Approved at Gate A by an older gw, and refused at Gate B: said before what was built.
     const replan = listedAfterGateA(f, play);
+    const unaudited = play.stage === "gate_b" ? auditProblem(f, play) : null;
     const plan = readPlanSends(f, play);
     const estimated = creditEstimate(f, play);
     const cuts = readCutCounts(dir);
@@ -1625,11 +1651,11 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
       ...(all && play.deliverable === "workflow" && cuts.problem ? [cuts.problem] : []),
     ];
     return {
-      gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play), others, ...moved, held: all ? heldAudienceLines(f, play) : [], replan: replan ? `Can't be published as planned: the plan compares with a list. To plan it again: ${replan.command}` : null, missing, idea: play.idea, reading: currentReading(f, play), people: all && play.deliverable === "workflow" ? peopleOf(dir, cuts.cuts) : [], sources: all && play.deliverable === "workflow" ? otherSources(dir, cuts.cuts) : [], starting: play.deliverable === "workflow" ? firstRuns(f, play) : null, isFunction: buildsFunction(play.deliverable), report: gateBReport(f, play, opened?.steps), opening: confirmedOpening(f, play), toCheck: stopTexts(f, play, opened?.planLines ?? MOST_PLAN_LINES), goLive: goLiveOf(f, play), measured: measuredCredits(f, play), ...(plan ? { planned, built, ...(snap ? { starts: startsFacts(f, play, planOf(dir) ?? "") } : {}) } : {}),
+      gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play), others, ...moved, held: all ? heldAudienceLines(f, play) : [], unaudited: unaudited ? `Can't be approved: ${auditProblemLine(unaudited)}` : null, replan: replan ? `Can't be published as planned: the plan compares with a list. To plan it again: ${replan.command}` : null, missing, idea: play.idea, reading: currentReading(f, play), people: all && play.deliverable === "workflow" ? peopleOf(dir, cuts.cuts) : [], sources: all && play.deliverable === "workflow" ? otherSources(dir, cuts.cuts) : [], starting: play.deliverable === "workflow" ? firstRuns(f, play) : null, isFunction: buildsFunction(play.deliverable), report: gateBReport(f, play, opened?.steps), opening: confirmedOpening(f, play), toCheck: stopTexts(f, play, opened?.planLines ?? MOST_PLAN_LINES), goLive: goLiveOf(f, play), measured: measuredCredits(f, play), ...(plan ? { planned, built, ...(snap ? { starts: startsFacts(f, play, planOf(dir) ?? "") } : {}) } : {}),
       cost: { measured: measuredLine(f, play), spent: spentLine(f, play), others: othersLine(f, play), signals: signalPrices(f, play, "B"), estimate: estimated && estimated.source === "draft" ? runCost(estimated) : null },
       siblings: play.deliverable === "workflow" ? recordedLiveSiblings(f, play) : [],
       ...capsOf(f, play), untested: untestedSteps(f, play),
-      got: play.deliverable === "workflow" ? whoGotRows(f, play) : null, gets: sendLines(f, play, "B"), outs: optOutListLines(f, play, "B"), keeps: play.deliverable === "workflow" ? namedLines(f, play, "B") : [],
+      got: play.deliverable === "workflow" ? whoGotRows(f, play) : null, gets: sendLines(f, play, "B"), outs: optOutListLines(f, play, "B"), lists: savedListLines(f, play, "B"), undecided: undecidedAtB(f, play), records: optOutRecordLines(f, play, "B"), suppression: unusedSuppressionLines(f, play, "B"), keeps: play.deliverable === "workflow" ? namedLines(f, play, "B") : [],
       owed: owedLines(f, play), refusal: gateBRefusal(f, play), ...(exportCommands(f, play).length ? { results: exportCommands(f, play) } : {}), later: laterLines(f, play), repsChanged: repsChangedLines(f, play), signals: engineSignalLines(f, play), trusts: trustsListLine(f, play),
     };
   }
@@ -1664,7 +1690,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
   }
   return {
     gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play), others, ...moved, missing: cuts.problem ? [cuts.problem] : [], idea: play.idea, reading: currentReading(f, play), plan: play.deliverable === "workflow" ? planShape(dir) : null, workflow: play.deliverable === "workflow", runs: runsOf(play),
-    sends: readPlanSends(f, play), outs: optOutListLines(f, play, "A"), ...(play.deliverable === "workflow" ? { gets: sendLines(f, play, "A"), keeps: namedLines(f, play, "A") } : {}), counts: cuts.cuts, ...(countedAt ? { countedAt: utc(countedAt) } : {}),
+    sends: readPlanSends(f, play), outs: optOutListLines(f, play, "A"), lists: savedListLines(f, play, "A"), records: optOutRecordLines(f, play, "A"), ...(play.deliverable === "workflow" ? { gets: sendLines(f, play, "A"), keeps: namedLines(f, play, "A") } : {}), counts: cuts.cuts, ...(countedAt ? { countedAt: utc(countedAt) } : {}),
     cost: estimate ? { ...estimate, ...base } : { perRun: null, ...base },
     goLive: goLiveOf(f, play), words: [...partOf(dir, "spec.md", "Goal", "The goal, as spec.md writes it"), ...partOf(dir, "plan.md", "Cost estimate", "The planner's notes on cost (plan.md)")],
     privateFields: fields.filter((x) => PRIVATE.test(x)),
@@ -1675,7 +1701,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     groups: {
       lead: nothingHandedOff(f, play).map(({ text }) => ({ text, tone: "bad" as const })), replanned: replannedLines(play), risks: play.deliverable === "workflow" || existsSync(join(dir, "plan.md")) ? planRisks(dir) : [], reps: repsGateLines(f, play).map((text) => ({ text, tone: "warn" as const })),
       queries: [...queries.answered, ...queries.rest], holdouts: noHoldouts ? holdoutsDecisionLine(noHoldouts) : null, meanings: fieldMeaningLines(f, play), profile: profileLine(f, play), answers: answerLines(f, play), creates: gateACreates(f, play),
-      suppression: unusedSuppressionLines(f, play), signalEvents: signalEventLines(f, play), notOnboarded: readinessWarning(f, play.client) || null, unreadable: pending.unreadable ?? null,
+      suppression: unusedSuppressionLines(f, play, "A"), signalEvents: signalEventLines(f, play), notOnboarded: readinessWarning(f, play.client) || null, unreadable: pending.unreadable ?? null,
     },
   };
 }

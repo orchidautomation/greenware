@@ -169,7 +169,7 @@ One answer settles the whole list of who opted out, and the command says how man
 After that, every plan has to leave out each group you confirmed, or say why it may reach them. Gate A and Gate B list each one a plan doesn't apply, with how many people that is. The command also names the published plays that don't leave out everybody who opted out, because they go on sending, and the plays past Gate A whose plan doesn't. Only Clay Audiences is read, so check Clay tables, deal fields and the unsubscribe list of the tool that sends yourself. Greenware looks again before each play's Research. New people on a list you agreed on are left out without asking. For opt-outs, Gate A then names only what is new or changed since your answer: an audience or field, a name, a filter, a value in a field that is left out or whose values you were all shown, or a list that grew a lot. If somebody you agreed to leave out no longer is, opted out, customer, open deal or contacted recently, because Clay refuses a list's or field's filter now or a field is gone, that comes first on the map and at both gates, with the plays it concerns: `10 people you agreed to leave out no longer are: …`. The same goes for an opt-out list that holds fewer people, unless they only aged out of its date window. Greenware compares how many are on a list, not who, so it doesn't notice when as many leave as join. What Clay couldn't read stays there until it can be read and you have answered it. When nothing is new, it says nothing. Otherwise:
 
 ```txt
-Audience map: Opt-outs, since dana settled them on 2026-12-20: "Nurture 7": it is called "Legal: do not contact" now; nobody is left out for it until a person answers. In all 120 of 2,792 people (4%) are left out. 14 other lists, settled on 2026-12-20 (gw client audience map acme)
+Audience map: Opt-outs, since dana settled them on 2026-12-20: "Nurture 7": it is called "Legal: do not contact" now; nobody is left out for it until a person answers. In all 101 of 2,794 people (4%) are left out. 90 other lists, settled on 2026-12-20 (gw client audience map acme)
 ```
 
 A golden record changes a standard, so a play already waiting at Gate A has to be planned again. The command names any such play. Every flag is in the [CLI reference](/reference/cli#gw-client-audience-map).
@@ -923,7 +923,46 @@ It lists who owns the client's won and open deals. Give each a name, a work emai
 
 ### Suppression lists
 
-On a workspace without Audiences, suppression lists come from the factory: see [Workspaces without Audiences](/guides/no-audiences#suppression-lists).
+Save the companies and people the client must not contact, on any Clay plan. A person runs this at a terminal and answers its question:
+
+```bash
+gw client suppression acme do-not-contact --csv do-not-contact.csv
+```
+
+```text
+2 domains from do-not-contact.csv, e.g. northbeam.io, quillworks.com
+From now on gw refuses a workflow plan that reaches people without a step that checks this list first, unless a
+person decides at Gate A that it doesn't apply. Gate B says what the built step does. A segment or search is never
+checked against it, and a function only when its spec names it. Plays already planned or live change only when you
+have them changed.
+Save it as acme's "do-not-contact" suppression list? [y/N] › y
+✓ Saved acme "do-not-contact" (2 domains) → clients/acme/suppression/do-not-contact.csv
+```
+
+What each kind of play does with it:
+
+| Play | What happens |
+| --- | --- |
+| A workflow with a step that contacts somebody, hands a record over or writes outside Clay | Plan is refused without a `[GREENWARE] suppress: do-not-contact` step, and a rule after it, before all of those steps on every path. That is the same with Audiences and without |
+| A workflow that sends nothing outside Clay | no step is needed, and both gates say that the list isn't applied |
+| A function or routine | it applies the lists its spec names; both gates say which saved lists it doesn't |
+| A segment or a search | it can't hold the step. Gate A says that people on the list can be in it |
+
+A list of companies matches a company's own domain and the domain of a person's work email, in any capitals, with or without `www.` or `https://`. A list of emails matches the whole address. A record with neither, or one that can't be read, is held, not passed on. A personal address (`gmail.com` and the like) or a page on a shared site (`linkedin.com`) doesn't say which company it is, so it isn't enough for a list of companies. Subdomains aren't matched: put `mail.acme.com` on the list as an entry of its own.
+
+**When a list doesn't apply to one play**, you say so at Gate A, by name ([how](/guides/running-plays#when-a-saved-list-doesnt-apply-to-a-play)). A stage agent can't decide it.
+
+**Plays that were already planned, or are live,** aren't changed by saving a list. The command names each one that doesn't apply it, with the command that changes that:
+
+```text
+2 plays don't apply "do-not-contact". Saving it changed nothing in them:
+  acme/lookalikes-01  live or finished: people on the list can be contacted
+    This play is finished; to change it, start a new one: gw idea acme "change acme/lookalikes-01: apply the saved opt-out list do-not-contact"
+  acme/renewals-01  planned without it
+    To change it: gw reject acme/renewals-01 --gate A --comment "apply the saved opt-out list do-not-contact"
+```
+
+`gw client status` lists them too. More on the file, its columns and its limits: [Suppression lists](/guides/no-audiences#suppression-lists).
 
 ## Check readiness
 
@@ -954,7 +993,7 @@ An onboarded client with only the optional extras left looks like this:
        --golden "companies:<record id>=excluded as customer"
 ✗  Decisions          none
    → gw client decide acme outreach.sequencer "<tool>"
-✓  Suppression lists  none needed, or all saved
+✓  Suppression lists  none saved
 ✗  Holdouts           none (or record that acme has none: verify.holdouts)
    → gw client gold acme <name> --audience <audience-id>
 
@@ -965,7 +1004,7 @@ Field map (clients/acme/fields.yaml)
 next: gw idea acme "<the ask, in the client's words>"
 ```
 
-The suppression row appears as a gap only when the client's Clay plan has no Audiences and `standards.md` names lists (`[GREENWARE] suppression: <name>`) that aren't saved; Clarify asks about them too, so Plan never stops on them. `✓` is done, `~` is waiting on you (a proposal to review, a workspace to confirm, facts older than 14 days), `✗` is missing. `→` is the command that fills an optional item, and `next:` is the first required step that is open. Under the lists, `Workspace rules` names what this workspace can't do, when there is something. A client is ready when every required item is `✓`. Then [run a play](/guides/running-plays). On a live factory, `gw idea` on a client that isn't ready prints a warning naming what is missing (in `--json`, under `warnings`), and `gw show` repeats it at Gate A: without the client's context and standards, a play never learns who it must not contact. The play still runs; the warning is yours to act on.
+The suppression row names the lists you saved, and each workflow past Plan, or live, that doesn't apply one of them, with the command that changes it (`~`). It is a gap (`✗`) when the client's Clay plan has no Audiences and `standards.md` names lists (`[GREENWARE] suppression: <name>`) that aren't saved; Clarify asks about them too, so Plan never stops on them. With Audiences it only names them, since a saved audience may hold them. `✓` is done, `~` is waiting on you (a proposal to review, a workspace to confirm, facts older than 14 days), `✗` is missing. `→` is the command that fills an optional item, and `next:` is the first required step that is open. Under the lists, `Workspace rules` names what this workspace can't do, when there is something. A client is ready when every required item is `✓`. Then [run a play](/guides/running-plays). On a live factory, `gw idea` on a client that isn't ready prints a warning naming what is missing (in `--json`, under `warnings`), and `gw show` repeats it at Gate A: without the client's context and standards, a play never learns who it must not contact. The play still runs; the warning is yours to act on.
 
 ## Every fact has one home
 
@@ -987,7 +1026,7 @@ Each fact about a client is written in one file. Everything else that shows it i
 | Which Clay functions to reuse | `functions.md` | `gw client functions`, then your edits |
 | Answers and facts earlier plays established | `answers.jsonl` | Gate B; `gw client precedent` |
 | Known-good records | `gold/`, and a standard's `--golden` | `gw client gold`, `gw client standard` |
-| Lists of people and companies to leave out, when Clay has no Audiences | `suppression/` | `gw client suppression` |
+| Lists of people and companies to leave out | `suppression/` | `gw client suppression` |
 | Everything Greenware created in the workspace | `resources.json` | gw, when Clay confirms it |
 | The company, its motion, its systems, existing work | `CLAUDE.md` | `gw client research`, then your edits |
 

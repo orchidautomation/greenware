@@ -1,4 +1,4 @@
-import { type DraftFacts, draftRoutes, fixedField, isKnown, leavesClay, stepWrites } from "./draft-reach.ts";
+import { allOf, type DraftFacts, draftRoutes, fixedField, isKnown, leavesClay, stepWrites, type WriteStep } from "./draft-reach.ts";
 import { namesSend } from "../clay/action-reach.ts";
 import type { Factory } from "./factory.ts";
 import { nodeFacts, nodeReach } from "./golive.ts";
@@ -113,6 +113,8 @@ export interface DeclaredSend {
    * "The plan says nothing leaves Clay", and never that nothing does.
    */
   declares: "recipient" | "system" | "nobody" | "flow" | "sends" | null;
+  /** Null only because of the steps it leads to: a loop, a map or a fork that sends nothing itself. Those steps answer for themselves. */
+  holds?: true;
   /** The step's own cell as read: which recipient or system, and the field that holds it. Null when it says none of them. */
   gets: Gets | null;
 }
@@ -141,7 +143,7 @@ export function declaredSends(dir: string): DeclaredSend[] | "unknown" {
     return gets && inside(n) ? "nobody" : flows(n) ? "flow" : null;
   };
   // A step named only under "Goes to" is a node too, with nothing said of it.
-  return nodes.map((n) => { const gets = twice.has(norm(n.name)) ? null : readGets(n.gets ?? ""); return { step: n.name, declares: declares(n, gets), gets }; });
+  return nodes.map((n) => { const gets = twice.has(norm(n.name)) ? null : readGets(n.gets ?? ""); const says = declares(n, gets); return { step: n.name, declares: says, gets, ...(says === null && gets?.kind === "nobody" && quiet(n) ? { holds: true as const } : {}) }; });
 }
 
 /** What a new plan must get right about who gets what. Run when Plan finishes, never on a plan already approved. */
@@ -202,6 +204,23 @@ export interface SendsOf {
   onList?: (value: string) => boolean;
 }
 
+/** How an error says that a step the plan gives to nobody can reach somebody, and that Build may not be able to settle it. */
+const NOBODY = "the plan says nobody gets anything from it, and it ";
+const ONLY_PLAN = "only a new plan can settle that";
+/** Why such a step can't stay: all that it could send with, or that Greenware can't read. Null when what it holds only reads, as far as Clay's own steps can be known to (`ordinary`). */
+function notNobody(name: string, found: readonly WriteStep[] | undefined): string | null {
+  const able = found?.filter((w) => !w.ordinary);
+  if (able && !able.length) return null;
+  if (able?.every((w) => w.failed)) return `"${name}": ${NOBODY}${allOf(able.map(plainly))}, so Greenware can't check that yet. It reads it again after the next try`;
+  return `"${name}": ${NOBODY}${able ? allOf(able.map(plainly)) : "can't be read"}. Take that out of the step: Clay's own research, enrichment and lookups, and an HTTP call fixed at GET, only read. If the step needs it, ${ONLY_PLAN}: in "## Graph", the row of "${name}" says under "Who gets it" who or what gets something from it, never \`nobody\``;
+}
+/** Without what a person could say about it: Build and Plan settle this between them. */
+const plainly = (w: WriteStep): WriteStep => ({ ...w, why: (w.bare ?? w.why).replace(/, so it counts as a write(?:\. .*)?$/s, "") });
+
+/** The errors that say so, when a new plan may be what settles them, each with the step's name. */
+export const nobodySends = (errors: readonly string[]): { step: string; error: string }[] =>
+  errors.flatMap((error) => { const at = error.indexOf(`": ${NOBODY}`); return error.startsWith('"') && at > 0 && error.includes(ONLY_PLAN, at) ? [{ step: oneLine(error.slice(1, at)), error }] : []; });
+
 const REPLAN = "To change the plan, a person runs: ";
 /** How an error says that the plan may be what is wrong, with the whole command: a step's name is the agent's text, so it is quoted for a shell. */
 const replan = (d: SendsOf, step: string, words: string) => (d.ref ? `${REPLAN}gw reopen ${d.ref} --gate A --comment ${quoteArg(oneLine(`"${step}": ${words}`))}` : "Have the plan changed");
@@ -209,7 +228,7 @@ const replan = (d: SendsOf, step: string, words: string) => (d.ref ? `${REPLAN}g
  * The command that gets a play on when Build can't do what the plan says of a send, or null. The errors only say
  * whether there is one: they hold the agent's own text, and no command is ever cut out of that.
  */
-export const sendReplan = (ref: string, errors: readonly string[]): string | null => (errors.some((e) => e.includes(REPLAN)) ? `gw reopen ${ref} --gate A --comment "say who gets what each step sends"` : null);
+export const sendReplan = (ref: string, errors: readonly string[]): string | null => (errors.some((e) => e.includes(REPLAN)) || nobodySends(errors).length ? `gw reopen ${ref} --gate A --comment "say who gets what each step sends"` : null);
 
 /** Every step of a draft that may act outside Clay, with who gets it and what it uses, and what is wrong with it. */
 export function draftSends(d: SendsOf): { sends: DraftSend[]; errors: string[] } {
@@ -229,10 +248,10 @@ export function draftSends(d: SendsOf): { sends: DraftSend[]; errors: string[] }
       continue;
     }
     if (d.says) {
-      const sure = out?.find(isKnown);
+      const able = gets?.kind === "nobody" ? notNobody(n.name, out) : null;
       const again = `Take the step out, or have the plan say who gets it. ${replan(d, n.name, "say who gets what it sends")}`;
       if (!gets) wrong(`acts outside Clay (it ${out?.[0]?.why ?? "can't be read"}), and the plan's "Who gets it" column doesn't say who gets it. ${again}`);
-      else if (gets.kind === "nobody" && sure) wrong(`${sure.why}, and the plan says nobody gets anything from it. ${again}`);
+      else if (able) errors.push(able);
       else errors.push(...stepErrors(d, nodes, who, n, gets).map((x) => `"${n.name}" ${x}`));
     }
     sends.push({ id: n.id, step: n.name, says: gets?.says ?? null, ...usesOf(d, nodes, who, n, gets ?? null) });

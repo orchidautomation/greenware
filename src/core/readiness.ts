@@ -10,7 +10,8 @@ import { workspaceFileProblem } from "./workspace.ts";
 import { listPlays } from "./play.ts";
 import { notKnown, onlyProfileWaits } from "./icp.ts";
 import { loadStandards } from "./standards.ts";
-import { unsavedStandardsLists } from "./suppression.ts";
+import { listStatus } from "./saved-lists.ts";
+import { standardsLists } from "./suppression.ts";
 
 /**
  * Onboarding readiness (`gw client status <id>`): the definition of a fully onboarded client, as a
@@ -238,16 +239,14 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     detail: decisions.length ? decisions.map((d) => d.key).join(", ") : "none",
     next: decisions.some((d) => d.key === "outreach.sequencer") ? undefined : `gw client decide ${clientId} outreach.sequencer "<tool>"`,
   });
-  // Lists the standards name that a plan without Audiences can only apply once saved: found now, not when Plan stops on them.
-  const unsaved = unsavedStandardsLists(f, clientId);
+  // What the client saved and which plays don't apply it, and lists the standards name that nobody saved: found now, not when Plan stops on them.
+  const { named, audiences } = standardsLists(f, clientId);
   add({
     key: "suppression",
     label: "Suppression lists",
-    title: "Suppression lists the standards name (needed without Audiences)",
+    title: "Suppression lists (saved ones, and those the standards name)",
     required: false,
-    state: unsaved.length ? "missing" : "done",
-    detail: unsaved.length ? `not saved: ${unsaved.join(", ")}` : "none needed, or all saved",
-    next: unsaved.length ? `gw client suppression ${clientId} ${unsaved[0]} --csv <file>` : undefined,
+    ...listStatus(f, clientId, named, audiences),
   });
   const gold = has("gold") ? readdirSync(join(dir, "gold")).filter((x) => x.endsWith(".jsonl")) : [];
   const noHoldouts = gold.length ? null : holdoutsDecision(f, clientId);

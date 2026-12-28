@@ -111,6 +111,8 @@ export function mapElsewhere(f: Factory, clientId: string): string | null {
   if (readHere(loadClient(f, clientId), workspace)) return null;
   return `the map on file ${workspace ? "was read from another Clay workspace than" : "doesn't say that it was read from"} the one ${clientId} uses now, so Greenware checks no play against it. A plan still leaves out whoever it names itself. The map's answers have to be given again`;
 }
+/** Whether the client has a map at all: one gw can't read, or of another workspace, is still one. */
+export const hasMap = (f: Factory, clientId: string): boolean => existsSync(mapPath(f, clientId));
 /**
  * The client's map, or null when none was collected from its workspace. Where its values aren't on this machine, each entry
  * is a gap and `away` says why. So it is with a file gw can't read: never "no map", and never the end of a play or of `--refresh`.
@@ -1799,14 +1801,14 @@ function broken(e: AudienceMapEntry): string | null {
 
 /** Whether a person has yet to say here who must never be contacted. A reading of Clay never answers it. */
 export const unanswered = (map: AudienceMap): boolean => map.away !== undefined || (map.optOuts ? !map.optOuts.settled : !map.entries.some((e) => e.key === "never_contact" && (e.state === "confirmed" || e.by || e.lost)));
-/** That nobody has, as Gate B says it. */
-export const unansweredSays = (map: AudienceMap): string => (map.optOuts ? optOutWarnings(map.optOuts, map.entries)[0]! : "Opt-outs aren't settled: nobody has confirmed yet who must never be contacted");
+/** That nobody has, as Gate B says it. `compared`: as a yes to it is compared (`optOutWarnings`), here and below. */
+export const unansweredSays = (map: AudienceMap, compared = false): string => (map.optOuts ? optOutWarnings(map.optOuts, map.entries, compared)[0]! : "Opt-outs aren't settled: nobody has confirmed yet who must never be contacted");
 /** Of a map whose values aren't here. Nobody opted out is one thing, and nobody can say who did is another. */
 export const awaySays = (map: AudienceMap): string => `Who opted out, and who else no play may contact, can't be told here: ${map.away}`;
 const REQUIRED_SAYS: Record<string, string> = { customers: "Who is already a customer", never_contact: "Which people must never be contacted", never_contact_companies: "Which companies must never be contacted" };
 
 /** What a person must see before a play that sends: who can't be told apart, what changed since it was agreed, and who has a second record. */
-export function audienceMapWarnings(map: AudienceMap): string[] {
+export function audienceMapWarnings(map: AudienceMap, compared = false): string[] {
   if (map.away) return [awaySays(map)];
   const own = ownLines(map);
   const gaps = required(map).flatMap((key) => {
@@ -1823,7 +1825,7 @@ export function audienceMapWarnings(map: AudienceMap): string[] {
   const known = map.optOuts?.settled?.sameEmail;
   return [
     ...exclusionsLost(map),
-    ...(map.optOuts ? optOutWarnings(map.optOuts, map.entries) : []),
+    ...(map.optOuts ? optOutWarnings(map.optOuts, map.entries, compared) : []),
     ...(map.optOuts?.settled && more?.count && known !== null && more.count > (known ?? 0) ? [`Never contact: ${sameEmailSays({ sameEmail: more } as AudienceMapEntry)}`] : []),
     ...gaps.map((g) => g.says),
     ...own.filter((e) => exclusionOf(e.key) && unseen(e).length).map((e) => `${e.title}: ${unreadSays(unseen(e))}`),
@@ -1843,9 +1845,9 @@ export const mapLost = (map: AudienceMap): string[] => [...(map.optOuts ? [optOu
 export const groupsChanged = (map: AudienceMap): string[] => ownLines(map).filter((e) => exclusionOf(e.key) && (e.flag?.kind === "unread" || e.flag?.kind === "count")).map((e) => `${e.title}: ${e.flag!.says}`);
 
 /** What is worth a line at a gate and holds nothing: fields too long for Clay to give whole. */
-export const audienceMapNotes = (map: AudienceMap): string[] => [
+export const audienceMapNotes = (map: AudienceMap, compared = false): string[] => [
   ...(map.optOuts ? [optOutNote(map.optOuts)] : []).filter((x) => x !== null),
-  ...(map.noCompany ? [noCompanySays(map.noCompany)] : []),
+  ...(map.noCompany ? [noCompanySays(compared ? { ...map.noCompany, people: null } : map.noCompany)] : []),
 ];
 /** When what the page and a gate say of the map was read: the oldest part of it, which can be days older than the newest. */
 export function readAt(map: AudienceMap): string {

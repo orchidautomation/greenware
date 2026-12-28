@@ -74,7 +74,7 @@ const own = new Set(made.map((x) => x.name).filter((x) => !before.has(x)));
 const terminals:`],
     ['"held:pending_ae_review", { sourceNode: ppl }]', '"held:pending_ae_review", { sourceNode: live, isDefaultRoute: true }]'],
     ["...terminals,", "...made.filter((x) => own.has(x.name)),\n...terminals,"],
-    ["planDeltas: [", `planDeltas: [\n{ kind: "edge-added", from: "Find buyers by persona (max 3)", to: "Account owner", reason: "the review card is left out, so the buyers go straight to the owner" },`]);
+    ["const planDeltas = [", `const planDeltas = [\n{ kind: "edge-added", from: "Find buyers by persona (max 3)", to: "Account owner", reason: "the review card is left out, so the buyers go straight to the owner" },`]);
   if (!task) {
     edit("plan/plan.md", [`${row("Rep task: seed AE", "rep task", "—", "a Clay user")}\n`, ""], ["| Rep task: seed AE, Run output", "| Run output"]);
     edit("build/script.ts", ['{ kind: "node-dropped", node: "Rep task: seed AE", reason: "deferred to the approval re-entry workflow (agreed at Gate A)" },', ""]);

@@ -13,7 +13,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { approveShown, decideConfirmed, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, builtPlay, decideConfirmed, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;
@@ -277,6 +277,7 @@ test("after Gate A: the errors, then the retry, then reopening Gate A with its p
   const build = stoppedTwice(ref, "build", ["build.json is missing"]);
   expect(steps(build)).toEqual(["gw logs acme/p --errors", RETRY, REOPEN, STOP]);
   expect(build.alternatives![1]!.reason).toBe(PRICE);
+  builtPlay(t.f, ref);
   for (const stage of ["verify", "audit"] as const) {
     expect(steps(stoppedTwice(ref, stage, [`${stage}.md is missing`]))).toEqual(["gw logs acme/p --errors", RETRY, STOP]);
     expect(steps(stoppedTwice(ref, stage, ['plan.md\'s "## Graph" has no node table']))).toEqual(["gw logs acme/p --errors", RETRY, REOPEN, STOP]);

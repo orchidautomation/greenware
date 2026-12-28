@@ -743,7 +743,7 @@ async function built(id: string, extra?: { name: string; body: (from: string) =>
     }
     const r = await scripted.runStage(ctx);
     if (ctx.stage === "plan" && extra) {
-      planRow(ctx, extra.name, extra.body === CRM ? "a Clay user" : "nobody");
+      planRow(ctx, extra.name, extra.body === CRM ? "a Clay user" : extra.body === ASK ? "a system: the wiki" : extra.unread ? "a system: the partner table" : "nobody");
     }
     builds += ctx.stage === "build" ? 1 : 0;
     if (ctx.stage === "build" && extra && !(extra.fixes && builds > 1)) {
@@ -807,7 +807,7 @@ describe("on simulated Clay", () => {
     const ids: string[] = [];
     const runner: Runner = { name: "scripted", runStage: async (ctx: StageContext) => {
       const r = await scripted.runStage(ctx);
-      if (ctx.stage === "plan") planRow(ctx, NAME, "nobody");
+      if (ctx.stage === "plan") planRow(ctx, NAME, "a system: Slack");
       if (ctx.stage === "build") {
         const file = join(ctx.dir, "build.json");
         const b = JSON.parse(readFileSync(file, "utf8"));

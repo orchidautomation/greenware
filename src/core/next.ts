@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { auditAgain, auditProblem } from "./audited.ts";
 import { buildFixableFindings, fixableFindings, noBuildLoopLeft, stoppedOn } from "./checks.ts";
 import { readSnapshot } from "./snapshot.ts";
 import { clientDir, type Factory } from "./factory.ts";
@@ -11,7 +12,7 @@ import { isNumberName } from "./open-decisions.ts";
 import { SETUP_USES_IT } from "../clay/answers.ts";
 import { neverOnCommand } from "./gate-steps.ts";
 import { hasApprovedCopy } from "./approved-files.ts";
-import { backToGateA, gateAArtifactProblem, gateApprovalProblem, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, listedAfterGateA, loadApproval, NEEDS_RULING, openDecisions, pendingRulings, publishSent } from "./gates.ts";
+import { backToGateA, gateAArtifactProblem, gateApprovalProblem, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, listedAfterGateA, loadApproval, NEEDS_RULING, openDecisions, pendingRulings, publishSent, STALE_GATE_B } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, hadGateA, replanSummary } from "./gate-replan.ts";
 import { newPlanCommand } from "./made-guard.ts";
@@ -188,7 +189,9 @@ const does = (command: string | null) => command?.split(/ --(?:comment|value|no-
  * what they look for in Clay (lookFirst): once that is settled, the code in the text is refused.
  */
 function asPublishSaid(f: Factory, play: PlayState, n: Next): Next {
-  if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || approvalGone(f, play)?.edited || publishWaits(f, play)) return n;
+  if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || publishWaits(f, play)) return n;
+  const gone = approvalGone(f, play);
+  if (gone && (gone.edited || gone.command === n.command)) return n;
   const [first, ...rest] = waysNamed(play);
   if (!first || [first, ...rest].some((c) => does(c) === does(n.command) || c.includes(" --looked "))) return n;
   const reason = cut((play.statusMessage ?? "").replace(/^Publish: /, ""), 400);
@@ -423,7 +426,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           action: "supply_list",
           command: `gw client suppression ${play.client} ${name} --csv <file>`,
           needsHuman: true,
-          reason: `the plan needs suppression lists${names.length ? ` (${names.join(", ")})` : ""}; ask the user for each CSV, then have them run the command in their own terminal and confirm what every play will exclude (the prompt, not --yes; an agent never confirms); saving the last one moves the play to Gate A`,
+          reason: `the plan needs suppression lists${names.length ? ` (${names.join(", ")})` : ""}; ask the user for each CSV, then have them run the command in their own terminal and confirm it (the prompt, not --yes; an agent never confirms); saving the last one moves the play to Gate A`,
         };
       }
       const asked = play.stage === "clarify" ? loadQuestions(f, play) : null;
@@ -518,8 +521,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         // The same for new fields that duplicate the client's, and for a saved audience approving would change.
         const maps = list.asks.filter((a) => a.kind === "field_map");
         const changed = list.asks.filter((a) => a.kind === "audience");
-        const otherFlags = `${maps.length ? ' --waive-field-map "<the token, only if the user approved it>"' : ""}${changed.map((_, i) => ` --update-audience "<audience ${i + 1}, only if the user approved it>"`).join("")}`;
-        const otherNote = [...maps, ...changed].map((a) => `; ${a.text}: put ${a.flag!.value} in ${a.flag!.name} only if the user approves it`).join("");
+        const without = list.asks.filter((a) => a.kind === "list");
+        const otherFlags = `${maps.length ? ' --waive-field-map "<the token, only if the user approved it>"' : ""}${changed.map((_, i) => ` --update-audience "<audience ${i + 1}, only if the user approved it>"`).join("")}${without.map((_, i) => ` --without-list "<list ${i + 1}, only if the user says that it doesn't apply>"`).join("")}`;
+        const listNote = without.map((a) => `; ${a.text}: put ${a.flag!.value} in ${a.flag!.name} only if the user says that it doesn't apply, else reject so that the plan applies it`).join("");
+        const otherNote = [...maps, ...changed].map((a) => `; ${a.text}: put ${a.flag!.value} in ${a.flag!.name} only if the user approves it`).join("") + listNote;
         const flags = `${tableFlags}${todoFlags}${otherFlags}`;
         const notes = `${accepts}${tableNote}${todoNote}${otherNote}`;
         const review = gateReviewFiles(f, play, "A");
@@ -580,6 +585,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           alternatives: [reject],
         };
       }
+      const audit = auditProblem(f, play);
+      const auditStep = (x: NonNullable<typeof audit>): Next => ({ action: "reject_gate", command: x.command, needsHuman: true, reason: `Gate B can't be approved: ${x.why}. The user sends it back to ${x.to === "build" ? "Build, and Verify and Audit run" : "Verify, and Audit runs"} again after it`, review: gateReviewFiles(f, play, "B") });
+      // First: what Verify and Audit work on is gone, so sending it back to them gets nowhere.
+      if (audit?.to === "build") return auditStep(audit);
       if (play.unruled?.length) {
         // A gw accept --fix left these for a person, and Gate B refuses approval until they're ruled on.
         const ids = play.unruled.map((u) => `${u.stage === "verify" ? "Verify" : "Audit"} ${u.finding}`).join(", ");
@@ -591,6 +600,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           review: gateReviewFiles(f, play, "B"),
         };
       }
+      if (audit) return auditStep(audit);
       if (!verifiedReport(f, play)) {
         return {
           action: "reject_gate",
@@ -644,6 +654,11 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       const gone = approvalGone(f, play);
       if (gone?.edited) return goneStep(f, play, gone);
       if (SIGNATURE.test(msg)) return editedStep(play, msg, /approvals\/B\.json|snapshot\.json/.test(msg) ? "B" : "A");
+      // A ruling or a plain retry would only be refused, or stop here again.
+      const again = auditAgain(f, play);
+      if (again) return { action: "retry", command: again.command, needsHuman: true, reason: again.why, review: existing(f, play, ["audit.md", "verification.md"]) };
+      // Said by staleGateB: Publish never goes by such a file, so a retry stops here again.
+      if (gone?.gate === "B" && gone.problem.startsWith(STALE_GATE_B)) return goneStep(f, play, gone);
       if (play.status === "manual" && play.attempts.at(-1)?.outcome !== "flawed" && (play.stage === "verify" || play.stage === "audit") && !(play.stage === "verify" && play.gateFeedback && !play.verifiedReportHash) && (!buildsFunction(play.deliverable) || play.attempts.at(-1)?.outcome === "success")) {
         const ids = stoppedOn(f, play).map((x) => x.id);
         const fixable = (() => {
