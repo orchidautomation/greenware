@@ -320,9 +320,9 @@ export function unknownWrite(f: Factory, play: PlayState, from: LedgerMark | und
     // A size preview leaves nothing behind. The approved search is one too, but it counts against Clay's quota.
     return c.class !== "read" && (c.class !== "sizing" || c.stage === "publish") && !classify(c.args).help;
   };
-  // Publish reads the workflow, and each go-live value, before it sends anything (runPublish, applyGoLive).
+  // Publish reads the workflow, each go-live value, what a conversion left and the routine before it sends anything (runPublish, applyGoLive, publishFunction, registerRoutine).
   const readFirst = (c: LedgerCall | LedgerStart, answered: boolean) =>
-    !(startsOver && startsRuns(c.args)) && ((c.stage === "publish" && /^workflows (?:publish|nodes update|triggers update) /.test(`${c.args.join(" ")} `)) || readsBackFirst(c.args, answered));
+    !(startsOver && startsRuns(c.args)) && ((c.stage === "publish" && /^(?:workflows (?:publish|nodes update|triggers update|groups publish-as-function)|routines create workflow) /.test(`${c.args.join(" ")} `)) || readsBackFirst(c.args, answered));
   // Clay named what it refused: the result is known. A 5xx, a lost connection or a timeout leaves it open.
   const open = (c: LedgerCall) => c.exitCode !== 0 && !(startsRuns(c.args) && Array.isArray(c.started)) && !definitelyNotAccepted({ exitCode: c.exitCode, ...(c.denied ? { denied: c.denied } : {}) }) && (c.exitCode !== 1 || !c.code || c.code === "server_error");
   return [...interrupted, ...inFlight].find((c) => ours(c) && !readFirst(c, false)) ?? calls.find((c) => ours(c) && !c.resolution && open(c) && !readFirst(c, true)) ?? null;

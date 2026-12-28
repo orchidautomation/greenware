@@ -5,7 +5,7 @@
  * that may record nothing reads the registry as it will be (`resourcesNow`).
  */
 import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
-import { type Ledger, type LedgerCall, type LedgerResolution, type LedgerStart, readLedger, unanswered } from "../core/ledger.ts";
+import { type Ledger, type LedgerCall, type LedgerResolution, type LedgerStart, readLedger, putsLive, unanswered } from "../core/ledger.ts";
 import { type PlayRef, refString } from "../core/play.ts";
 import type { ClientConfig } from "../core/schemas.ts";
 import { namedInSetup, SETUP_REPAIR, setupProblem } from "../core/setup.ts";
@@ -22,7 +22,8 @@ interface Create { c: AnyCall; kind: ResourceKind; name: string; at: number; how
 function createsIn(ledger: Ledger): Create[] {
   return [...ledger.calls, ...ledger.interrupted, ...ledger.inFlight, ...ledger.resolved].flatMap((c): Create[] => {
     // A line edited by hand, or cut short, can hold less than a call does.
-    const made = Array.isArray(c.args) ? whatItCreates(c.args) : null;
+    // What became of a conversion is judged where the function is looked up (core/conversion.ts), not by the registry.
+    const made = Array.isArray(c.args) && !putsLive(c) ? whatItCreates(c.args) : null;
     const how = "phase" in c ? "cut off" : unanswered(c) ? "unclear" : c.exitCode === 0 ? "clean" : null;
     return made && how ? [{ c, ...made, at: Date.parse(c.ts), how }] : [];
   });

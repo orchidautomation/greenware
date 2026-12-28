@@ -14,6 +14,7 @@ import { lostLines } from "../core/spent-record.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { type LiveCosts, liveCostsOf } from "../core/gate-block.ts";
 import type { Cost } from "../core/live-cost.ts";
+import { lastCheckOf, sourceKnown } from "../core/check.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
 import { creditLimit } from "../core/meter.ts";
 import { type DecidedSincePlan, decidedSincePlan } from "../core/decided.ts";
@@ -25,7 +26,7 @@ import { isHeld } from "../core/hold.ts";
 import { holderName, inspectRun, knownPid, openAttempt, type RunInspection } from "../core/lease.ts";
 import { boundTo, type Next, nextStep, showFirst, WINDOW_PAUSED } from "../core/next.ts";
 import { playDamage } from "../core/inbox.ts";
-import { stageDef } from "../core/pipeline.ts";
+import { buildsFunction, stageDef } from "../core/pipeline.ts";
 import { owedTodos } from "../core/owed.ts";
 import { type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
@@ -238,7 +239,8 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
     ...rulingsJson(f, play),
     ...(gateJson ? { gate: gateJson } : {}),
     openTodos: play.deliverable === "workflow" ? owedTodos(f, play).map(({ needsValue: _, ...x }) => x) : [],
-    ...(play.liveNotes ? { liveNotes: play.liveNotes } : {}),
+    ...(notesNow(f, play) ? { liveNotes: notesNow(f, play) } : {}),
+    ...(existsSync(join(dir, "published.json")) ? { lastCheck: lastCheckOf(f, play) } : {}),
     lastAttempt: lastAttemptJson(play),
     builtBy: builtByStamp(play),
     run: runJson(play, r),
@@ -247,6 +249,17 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
     buildLoops: play.buildLoops,
     next: boundTo(nextStep(f, play, r), now?.hash),
   };
+}
+
+/** A function play's notes are about its source workflow, and a later check that could read it knows better. */
+export const notesNow = (f: Factory, play: PlayState): PlayState["liveNotes"] => (buildsFunction(play.deliverable) && sourceKnown(f, play)?.by !== "publish" ? undefined : play.liveNotes);
+
+/** What the last gw check found of a play that went live. gw show never calls Clay, so what nobody checked is said too. */
+export function lastCheckLines(f: Factory, play: PlayState): { text: string; warn?: true }[] {
+  const last = lastCheckOf(f, play);
+  if (!last) return buildsFunction(play.deliverable) ? [{ text: "" }, { text: `Not checked since it was published: gw check ${play.client} reads whether the function, or the workflow it was made from, is live in Clay as approved.` }] : [];
+  const found = [...last.found.map((x) => `${x.kind}: ${x.title}`), ...last.couldNotCheck.map((x) => `couldn't check: ${x}`)];
+  return found.length ? [{ text: "" }, { text: `The last gw check (${last.at.slice(0, 16).replace("T", " ")} UTC) found:` }, ...found.map((x) => ({ text: `- ${x}`, warn: true as const }))] : [];
 }
 
 /** This play's Clay calls that started and never answered (ORCHID-239): Clay may have done the work and spent credits. */
@@ -439,7 +452,9 @@ export function humanNext(play: PlayState, step: Next, view: "board" | "show" | 
     supply_list: "save the suppression list it needs",
     record_todo: "when it is done, with its value",
     retry: play.status === "blocked" && play.stage === "build" && (play.statusMessage ?? "").startsWith(BUILD_BLOCKED) ? "after your to-do is done" : play.status === "blocked" && /clay_session_expired|Clay session expired/.test(play.statusMessage ?? "") ? "after signing in with gw client login" : play.status === "manual" || play.status === "blocked" ? "after fixing the cause" : "recovers the run",
-    resume: "resumes a stopped play",
+    resume: play.status === "done" ? "still paused: starts it again" : "resumes a stopped play",
+    pause: "stops what starts it",
+    check: step.reason.includes("still paused") ? "still paused, but something live can start it" : "part of it may be running",
     logs: "what happened in the stage",
     login: "its Clay login expired: sign in again first",
   };

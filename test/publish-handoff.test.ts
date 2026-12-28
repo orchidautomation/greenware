@@ -52,21 +52,29 @@ test("Publish never records a publication Clay did not confirm (GREE-15 #9)", as
   expect(existsSync(join(playDir(t.f, ref), "ops.md"))).toBe(false);
 });
 
-test("Publish refuses a workflow Clay shows published at a snapshot Gate B never approved", async () => {
-  const ref = await toPublish();
-  ClayTwin.prototype.exec = function (args, cwd, scenario) {
-    const r = realExec.call(this, args, cwd, scenario);
-    if (args.slice(0, 2).join(" ") === "workflows get" && r && r.exitCode === 0) {
-      const body = JSON.parse(r.stdout) as Record<string, unknown>;
-      if (body.publishedSnapshotId) return { ...r, stdout: JSON.stringify({ ...body, publishedSnapshotId: "snap_other" }) + "\n" };
+for (const [when, sent] of [["only after gw's own publish", 1], ["before gw publishes", 0]] as const) {
+  test(`Publish refuses a workflow Clay shows published at a snapshot Gate B never approved (${when})`, async () => {
+    const ref = await toPublish();
+    ClayTwin.prototype.exec = function (args, cwd, scenario) {
+      const r = realExec.call(this, args, cwd, scenario);
+      if (args.slice(0, 2).join(" ") === "workflows get" && r && r.exitCode === 0) {
+        const body = JSON.parse(r.stdout) as Record<string, unknown>;
+        if (sent === 0 || body.publishedSnapshotId) return { ...r, stdout: JSON.stringify({ ...body, publishedSnapshotId: "snap_other" }) + "\n" };
+      }
+      return r;
+    };
+    // Also after a retry: nothing is on record as live, and gw sends the approved draft at most once.
+    for (const attempt of ["first", "retry"]) {
+      if (attempt === "retry") resetForRetry(t.f, ref);
+      const play = await advance(t.f, ref, { runner });
+      expect([attempt, play.stage, play.status]).toEqual([attempt, "publish", "blocked"]);
+      expect(play.statusMessage).toContain("snap_other");
+      expect(play.statusMessage).toContain("gw recorded nothing");
+      expect([attempt, calls("workflows publish", "approvals approve").length]).toEqual([attempt, sent]);
+      for (const record of ["published.json", "ops.md"]) expect([attempt, record, existsSync(join(playDir(t.f, ref), record))]).toEqual([attempt, record, false]);
     }
-    return r;
-  };
-  const play = await advance(t.f, ref, { runner });
-  expect(play).toMatchObject({ stage: "publish", status: "blocked" });
-  expect(play.statusMessage).toContain("not the snapshot");
-  expect(existsSync(join(playDir(t.f, ref), "published.json"))).toBe(false);
-});
+  });
+}
 
 for (const approvalMode of [false, true]) {
   test(`a crash between Clay's confirmation and the record is recorded on retry, never published twice (publish approval ${approvalMode}) (GREE-15 #12)`, async () => {

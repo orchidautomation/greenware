@@ -299,6 +299,8 @@ export const PlayState = z.object({
     unseen: z.boolean(),
     kept: z.object({ waiveGold: z.string().optional(), gaps: z.array(z.string()), todos: z.array(z.object({ key: z.string(), what: z.string() })), tables: z.array(z.string()) }),
   }).optional(),
+  /** The workflow a reopening found deleted in Clay: until Build has recorded another one, it makes a new one (ORCHID-794). */
+  builtGone: z.string().optional(),
   /**
    * The last draft Clay refused to publish (ORCHID-770), kept until a version is published: Gate B says why it asks
    * again and what changed, a version that lands late is looked for, and the same refusal twice stops for a person.
@@ -329,9 +331,10 @@ export const PlayState = z.object({
   }).optional(),
   /**
    * What Clay showed when Publish last read it: the live version no play recorded, and each approval request. `sent`: how
-   * many publishes the ledger held then; with more now, it says nothing of the last. earlier-publish.ts reads it.
+   * many publishes the ledger held then; with more now, it says nothing of the last. `gone`: the
+   * workflow was deleted, so nothing sent for it can go live. earlier-publish.ts reads it.
    */
-  publishSeen: z.object({ live: z.string().nullable(), requests: z.record(z.string(), z.enum(["undecided", "unread", "approved", "denied", "refused"])), sent: z.number().int().nonnegative().optional() }).optional(),
+  publishSeen: z.object({ live: z.string().nullable(), requests: z.record(z.string(), z.enum(["undecided", "unread", "approved", "denied", "refused"])), sent: z.number().int().nonnegative().optional(), gone: z.literal(true).optional() }).optional(),
   /** When a person last said go for Publish, until a run of it begins. */
   publishGo: z.string().optional(),
   /** What Publish found of steps that stay off in the version that is live. `wrong`: the run mode keeps one off, which nobody can mean. `unsure`: what it couldn't tell, because Clay gave no answer. */
@@ -1219,6 +1222,8 @@ export const Approval = z.object({
   })).optional(),
   /** Other published workflows of the client that stayed live when this was approved at Gate B. */
   acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger", "audience", "named", "unreadable"])) })).optional(),
+  /** Gate B: the review said the draft was live in Clay already and a yes publishes nothing. Publish then only puts it on record, and never sends one (ORCHID-794). */
+  onlyRecords: z.literal(true).optional(),
   /** Gate B: the person explicitly acknowledged publishing a workflow with zero applied client standards (--ack-no-standards, ORCHID-439). */
   acknowledgedNoStandards: z.boolean().optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),

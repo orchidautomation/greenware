@@ -13,7 +13,7 @@ import { type LiveMap, mentions, pages, reachedFrom, readMapSync, Reads, says, s
 import { type StepLists, stepLists, uncheckedNow, withCode } from "./held-lists.ts";
 import { NotInClay } from "./live-state.ts";
 import { type ListCheck as Remembered, listCheckOf, rememberListCheck, savedLists, versionOf, type Vouched } from "./list-checks.ts";
-import { otherPauses, pausePath } from "./pause-record.ts";
+import { isPaused, otherPauses, pausePath, standingPause } from "./pause-record.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { listPlays, listPlaysWithProblems, loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import { quoted } from "./printable.ts";
@@ -61,6 +61,8 @@ export interface PausedPlay {
   why: string;
   /** Which pause it is: a yes at Gate B is to this one, never to one that comes after it. */
   pause: string;
+  /** That pause, or a resume of it, didn't finish, so part of the play may be running. */
+  half?: true;
 }
 
 export interface ListCheck {
@@ -117,8 +119,9 @@ interface Pause extends PausedPlay {
 
 /** Every play of the client a person paused, or may have: a record that can't be used is never read as "not paused". */
 function pausesOf(f: Factory, client: string): Pause[] {
-  return otherPauses(f, { client, id: "" }).map(({ ref: play, record, problem }) => {
+  return otherPauses(f, { client, id: "" }).filter((x) => !x.record || standingPause(f, x.ref)).map(({ ref: play, record, problem }) => {
     const ref = refString(play);
+    if (record && !isPaused(record)) return { ref, pause: record.pausedAt, workflowId: record.workflowId, half: true, why: `a pause or resume of ${ref} didn't finish (gw pause, ${record.pausedAt.slice(0, 10)}), so part of it may be running, and the rest would run again` };
     if (record) return { ref, pause: record.pausedAt, workflowId: record.workflowId, why: `${ref} is paused (gw pause, ${record.pausedAt.slice(0, 10)}) and would run again` };
     let workflowId: string | null = null;
     try {
@@ -358,7 +361,7 @@ export class ListGuard {
     // A workflow no readable play claims may be the one a damaged record is about.
     if (unowned) for (const x of this.claims.lost) if (!x.workflowIds.length) unchecked.set(x.ref, { id: x.ref, why: `that may be ${x.ref}'s workflow, and nobody can tell: ${x.why} (gw doctor says how to put it right)` });
     // Which play a damaged pause was of may not be known either: then it may be any of them.
-    const paused = this.pauses.filter((x) => (x.workflowId ? run.ids.has(x.workflowId) : run.ids.size > 0)).map((x) => ({ ref: x.ref, why: x.why, pause: x.pause }));
+    const paused = this.pauses.filter((x) => (x.workflowId ? run.ids.has(x.workflowId) : run.ids.size > 0)).map((x) => ({ ref: x.ref, why: x.why, pause: x.pause, ...(x.half ? { half: x.half } : {}) }));
     // What a person can open and compare comes first.
     const named = (x: Unchecked) => Number(namedLists(x.why, true).length > 0);
     return { blocked: [...blocked.values()], unchecked: [...unchecked.values()].sort((a, b) => named(b) - named(a)), paused, ...(settled.size ? { settled: [...settled] } : {}) };
@@ -676,7 +679,7 @@ export function approveGoingLive(f: Factory, play: PlayRef, x: GoingLive, agreed
   const got = goingProblem(f, play, "gw approve", x);
   if (got.why) throw new StartRefused(`Gate B: ${got.why}. Nothing was approved.`);
   const names = got.paused.map((p) => p.ref).join(", ");
-  const publish = names ? `publish a workflow that calls ${names} though ${got.paused.length === 1 ? "it is" : "they are"} paused?` : "publish this workflow?";
+  const publish = names ? `publish a workflow that calls ${names} though ${got.paused.some((p) => p.half) ? "a pause or resume didn't finish" : `${got.paused.length === 1 ? "it is" : "they are"} paused`}?` : "publish this workflow?";
   ask(f, play.client, got.unchecked, askedLines(f, play.client, got), got.unchecked.length ? [`Did you check those opt-out lists yourself, and ${publish}`] : names ? [publish[0]!.toUpperCase() + publish.slice(1)] : [], saidYes(got), agreed);
   return saidYes(got);
 }
@@ -708,7 +711,7 @@ export function publishProblem(f: Factory, play: PlayRef, x: GoingLive, approved
   const open = notApproved(got, approved);
   if (!open) return null;
   // Build reads this comment, so it says what is so: its own lists may have to go in again, and nothing else is Build's to change.
-  const about = [...open.unchecked.map((u) => u.id).filter((id) => id !== ownLists(play)), ...open.paused.map((p) => `${p.ref}, which is paused`)].join(", ");
+  const about = [...open.unchecked.map((u) => u.id).filter((id) => id !== ownLists(play)), ...open.paused.map((p) => `${p.ref}, ${p.half ? "of which a pause or resume didn't finish" : "which is paused"}`)].join(", ");
   const comment = [...(open.unchecked.some((u) => u.id === ownLists(play)) ? ["put the opt-out lists in as they are saved now, and Gate B asks a person about them"] : []), ...(about ? [`no change needed for ${about}: Gate B asks a person about ${open.unchecked.length + open.paused.length > 1 ? "them" : "it"}`] : [])].join("; ");
   return visible(`${askedLines(f, play.client, open).join(" ")} Nobody said yes to that at Gate B, as it stands now. This sends it through Build and Verify again, and Gate B then asks you at a terminal: ${x.back(comment)}`);
 }

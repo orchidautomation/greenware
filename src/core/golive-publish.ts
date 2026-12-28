@@ -67,6 +67,20 @@ function engineCall(f: Factory, play: PlayState, restoresTested?: true) {
   return { read, write };
 }
 
+/** The draft's latest snapshot, or why Clay didn't say. */
+function latestSnapshot(read: Read, workflowId: string): { id: string } | { unread: string } {
+  const snaps = read(["workflows", "snapshots", "list", workflowId]);
+  const id = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
+  return snaps.exitCode === 0 && id ? { id } : { unread: `cannot read ${workflowId}'s snapshots (exit ${snaps.exitCode})` };
+}
+
+/** Why the draft isn't the one that was proven any more, or null. `workflows publish` can't name a snapshot, so this is read right before it. */
+export function movedSince(read: Read, workflowId: string, snapshotId: string): string | null {
+  const now = latestSnapshot(read, workflowId);
+  if ("unread" in now) return now.unread;
+  return now.id === snapshotId ? null : `somebody edited the draft in Clay (snapshot ${now.id} came after ${snapshotId})`;
+}
+
 /** Every edit's target holds its go-live value right now; the errors name each one that doesn't. */
 function readBack(read: Read, workflowId: string, edits: GoLiveEdit[], triggerNames: ReadonlyMap<string, string>): { applied: AppliedEdit[]; errors: string[] } | string {
   const draft = readDraft(read, workflowId);
@@ -142,6 +156,9 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
   const back = readBack(read, wf, edits, triggerNames);
   if (typeof back === "string") return `go-live read-back: ${back}. gw published nothing now`;
   if (back.errors.length) return `go-live read-back failed: ${back.errors.join("; ")}. gw published nothing now; inspect the draft in Clay, then ${reopen}`;
+  // The snapshot is named before the draft is proven and again after, so what is published is what was proven.
+  const proving = latestSnapshot(read, wf);
+  if ("unread" in proving) return `${proving.unread} after the go-live edits`;
   const after = readDraft(read, wf);
   if (typeof after === "string") return after;
   const extra = extraChanges(f.root, snap, journal, after, edits, triggerNames);
@@ -152,11 +169,10 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
     if (workflow.exitCode !== 0 || !settings) return `cannot read ${wf}'s settings after the go-live edits (workflows get exit ${workflow.exitCode})`;
     if (!isDeepStrictEqual(settings[key] ?? null, was)) return `the workflow's ${key} changed after Gate B (${show(was)} → ${show(settings[key] ?? null)}). gw published nothing now: ${reopen}`;
   }
-  const snaps = read(["workflows", "snapshots", "list", wf]);
-  const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
-  if (snaps.exitCode !== 0 || !latest) return `cannot read ${wf}'s snapshots after the go-live edits (exit ${snaps.exitCode})`;
-  writeJson(journalPath(f, play), { ...journal, goLiveSnapshotId: latest });
-  return { goLiveSnapshotId: latest, applied: back.applied };
+  const moved = movedSince(read, wf, proving.id);
+  if (moved) return `${moved} while gw checked the go-live edits. gw published nothing now; gw retry checks the draft again`;
+  writeJson(journalPath(f, play), { ...journal, goLiveSnapshotId: proving.id });
+  return { goLiveSnapshotId: proving.id, applied: back.applied };
 }
 
 /**
@@ -253,6 +269,22 @@ function targetsNow(draft: DraftView, edits: GoLiveEdit[], snap: SnapshotRecord,
     const id = t.name ? triggers.get(t.name) : undefined;
     return draft.triggers.filter((x) => (!snap.triggerSettings || snap.triggerSettings[x.id]) && (t.name ? x.id === id : x.triggerType === t.triggerType)).map((x) => ({ edit, kind: "trigger", id: x.id, body: x.settings, tested: journal.triggers?.[x.id] ?? snap.triggerSettings?.[x.id] }));
   });
+}
+
+/** The top-level settings of one trigger, as `triggers get` shows it, that aren't the tested ones with golive.md's edits applied. */
+export function changedTriggerKeys(f: Factory, play: PlayState, snap: SnapshotRecord, edits: GoLiveEdit[], id: string, now: Record<string, unknown>): string[] {
+  const was = snap.triggerSettings?.[id];
+  if (!was) return ["all"];
+  const names = signedTriggerNames(snap);
+  const own = edits.filter((e) => e.target.kind === "trigger" && (e.target.name ? names.get(e.target.name) === id : e.target.triggerType === String(was.triggerType ?? "")));
+  const path = journalPath(f, play);
+  const kept = own.length && existsSync(path) ? readJson(path, Journal) : null;
+  const tested = (kept?.testedSnapshotId === snap.snapshotId && kept.triggers?.[id]) || was;
+  const current = stable(own.reduce<unknown>((b, e) => withValueAt(b, e.path, valueAt(tested, e.path)), now)) as Record<string, unknown>;
+  return [...new Set([
+    ...changedSettings(f.root, id, { settings: was, hashes: snap.triggerHashes?.[id] }, current).map((c) => c.key),
+    ...own.filter((e) => !holds(now, e.path, e.to)).map((e) => String(e.path[0])),
+  ])];
 }
 
 /**
