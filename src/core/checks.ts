@@ -1,4 +1,5 @@
 import { writeArtifact, writeSignedRecord } from "./artifacts.ts";
+import { auditAgain } from "./audited.ts";
 import { failedSince } from "./failed-checks.ts";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -809,11 +810,11 @@ export function buildFixableFindings(f: Factory, play: PlayState): HumanFinding[
 /** Every build loop the play may take is spent (maxBuildLoops counts fix rounds, so N loops are N rounds). */
 export const noBuildLoopLeft = (f: Factory, play: PlayState): boolean => play.buildLoops >= f.config.maxBuildLoops;
 
-/** For views: what a play stopped at Verify or Audit waits on a person for; empty otherwise, or when the stage's result can't be read. */
+/** For views: what a play stopped at Verify or Audit waits on a person for; empty otherwise, or when the stage's result can't be read or isn't what the stage left. */
 export function stoppedOn(f: Factory, play: PlayState): HumanFinding[] {
   if (play.status !== "manual" || (play.stage !== "verify" && play.stage !== "audit")) return [];
   try {
-    return humanFindings(f, play);
+    return auditAgain(f, play) ? [] : humanFindings(f, play);
   } catch {
     return [];
   }

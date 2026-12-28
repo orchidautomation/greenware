@@ -37,7 +37,40 @@ const ledgerWrite = (outcome: string) => {
     ...Object.fromEntries([...fieldIds].map(([field, id]) => [`recordFields|${id}`, values.get(field)])),
   });
 };
+/** Where the draft differs from the approved graph, and why. */
+const planDeltas = [
+  { kind: "node-added", node: "Play settings", reason: "holds the run mode at a fixed test value, so a test run writes nothing" },
+  { kind: "node-dropped", node: "Hard ICP filters", reason: "merged with the fit threshold into one rules conditional, so the firmographic test runs once" },
+  { kind: "node-dropped", node: "Code: fit score", reason: "the rules conditional computes the fit score directly; a separate code node reimplemented the same formula" },
+  { kind: "node-dropped", node: "Fit >= 70", reason: "merged into `Hard ICP filters + fit >= 70` so one conditional routes both rejections" },
+  { kind: "node-dropped", node: "Code: review card", reason: "the approval re-entry workflow owns the review card; this workflow writes the held ledger and run output" },
+  { kind: "node-dropped", node: "Audiences: pending_ae_review", reason: "written as `Write to Audiences: held:pending_ae_review` behind a live-run guard, so tests write run outputs only" },
+  { kind: "node-dropped", node: "Rep task: seed AE", reason: "deferred to the approval re-entry workflow (agreed at Gate A)" },
+  { kind: "node-dropped", node: "Audiences: rejected", reason: "rejections write `Run output: skipped:below_fit`; this play has no rejected audience" },
+  { kind: "node-added", node: "Hard ICP filters + fit >= 70", reason: "one rules conditional covers both the hard filters and the fit threshold" },
+  { kind: "node-added", node: "Live ledger? skipped:below_fit", reason: "guards the live run before any Audiences write; tests write run outputs only" },
+  { kind: "node-added", node: "Write to Audiences: skipped:below_fit", reason: "recovers the planned rejected destination as a held ledger write on live runs" },
+  { kind: "node-added", node: "Run output: skipped:below_fit", reason: "the run export and test assertions need a status row on the rejection route" },
+  { kind: "node-added", node: "Live ledger? held:pending_ae_review", reason: "same live-run guard on the approval route" },
+  { kind: "node-added", node: "Write to Audiences: held:pending_ae_review", reason: "writes the held status only on a live run" },
+  { kind: "node-added", node: "Run output: held:pending_ae_review", reason: "every route ends in a run output so test rows complete a contract path node" },
+  ...(fieldIds.size ? [] : [{ kind: "edge-added", from: "Find buyers by persona (max 3)", to: "Run output: held:pending_ae_review", reason: "this play writes no ledger fields, so the contacts go straight to the run output" }]),
+];
 const state = JSON.parse(readFileSync("state.json", "utf8"));
+if (state.gateFeedback && existsSync("snapshot.json") && !existsSync("build.json")) {
+  // Sent back only because build.json is gone: the draft stands, so it is written again from what the engine recorded of it.
+  const { workflowId, draftNodes, planTriggers } = JSON.parse(readFileSync("snapshot.json", "utf8")) as { workflowId: string; draftNodes: Record<string, { name: string; nodeType?: string }>; planTriggers: Record<string, string> };
+  writeFileSync("build.json", JSON.stringify({
+    workflowId,
+    workflowName: "Closed-won lookalikes",
+    triggerIds: Object.keys(planTriggers),
+    triggers: Object.entries(planTriggers).map(([id, name]) => ({ name, id })),
+    nodes: Object.entries(draftNodes).flatMap(([id, { name, nodeType }]) => (nodeType ? [{ id, name, nodeType }] : [])),
+    planDeltas,
+    retestOnly: "The feedback only asks for build.json again and a new test run; the draft is unchanged.",
+  }, null, 2));
+  process.exit(0);
+}
 if (state.goLive === "applying" || (state.gateFeedback && existsSync("snapshot.json"))) {
   const { workflowId, nodes } = JSON.parse(readFileSync("build.json", "utf8"));
   const description = state.goLive === "applying" ? "Go-live read-back fixture" : `Revised after ${state.gateFeedback.at}`;
@@ -122,24 +155,7 @@ writeFileSync(
         ...terminals,
       ],
       claims: ["A1", "A3", "A4"],
-      planDeltas: [
-        { kind: "node-added", node: "Play settings", reason: "holds the run mode at a fixed test value, so a test run writes nothing" },
-        { kind: "node-dropped", node: "Hard ICP filters", reason: "merged with the fit threshold into one rules conditional, so the firmographic test runs once" },
-        { kind: "node-dropped", node: "Code: fit score", reason: "the rules conditional computes the fit score directly; a separate code node reimplemented the same formula" },
-        { kind: "node-dropped", node: "Fit >= 70", reason: "merged into `Hard ICP filters + fit >= 70` so one conditional routes both rejections" },
-        { kind: "node-dropped", node: "Code: review card", reason: "the approval re-entry workflow owns the review card; this workflow writes the held ledger and run output" },
-        { kind: "node-dropped", node: "Audiences: pending_ae_review", reason: "written as `Write to Audiences: held:pending_ae_review` behind a live-run guard, so tests write run outputs only" },
-        { kind: "node-dropped", node: "Rep task: seed AE", reason: "deferred to the approval re-entry workflow (agreed at Gate A)" },
-        { kind: "node-dropped", node: "Audiences: rejected", reason: "rejections write `Run output: skipped:below_fit`; this play has no rejected audience" },
-        { kind: "node-added", node: "Hard ICP filters + fit >= 70", reason: "one rules conditional covers both the hard filters and the fit threshold" },
-        { kind: "node-added", node: "Live ledger? skipped:below_fit", reason: "guards the live run before any Audiences write; tests write run outputs only" },
-        { kind: "node-added", node: "Write to Audiences: skipped:below_fit", reason: "recovers the planned rejected destination as a held ledger write on live runs" },
-        { kind: "node-added", node: "Run output: skipped:below_fit", reason: "the run export and test assertions need a status row on the rejection route" },
-        { kind: "node-added", node: "Live ledger? held:pending_ae_review", reason: "same live-run guard on the approval route" },
-        { kind: "node-added", node: "Write to Audiences: held:pending_ae_review", reason: "writes the held status only on a live run" },
-        { kind: "node-added", node: "Run output: held:pending_ae_review", reason: "every route ends in a run output so test rows complete a contract path node" },
-        ...(fieldIds.size ? [] : [{ kind: "edge-added", from: "Find buyers by persona (max 3)", to: "Run output: held:pending_ae_review", reason: "this play writes no ledger fields, so the contacts go straight to the run output" }]),
-      ],
+      planDeltas,
     },
     null,
     2,

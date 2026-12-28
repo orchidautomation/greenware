@@ -8,7 +8,7 @@ import { refString } from "../core/play.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { ensurePlayTab, herdrFor, letGoOfStagePane, openStagePane, stopStagePane } from "../herdr/layout.ts";
 import { maestroPane } from "../herdr/maestro.ts";
-import { AGENT_LINE, backAtPrompt, launchEnded, LOOK_WAIT_MS, onlyShell } from "../herdr/pane-use.ts";
+import { AGENT_LINE, backAtPrompt, launchEnded, onlyShell } from "../herdr/pane-use.ts";
 import { TRUST_PROMPT } from "./claude-trust.ts";
 import { RESTRICTED_SETTINGS, removeStageSettings, removeStageSettingsOnExit, STAGE_TOOLS, stageSettingsPath, writeStageSettings } from "./headless.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
@@ -305,8 +305,8 @@ export class HerdrRunner implements Runner {
     /** How often a running stage pane's transcript is read for tool uses. */
     private readonly toolPollMs = 1_000,
     private readonly closedPollMs = CLOSED_POLL_MS,
-    /** How far apart gw looks at a pane whose agent ended, before it closes it. */
-    private readonly lookWaitMs = LOOK_WAIT_MS,
+    /** How far apart gw looks at a pane whose agent ended, before it closes it, and how long after an Esc. Unset, each has its own time (layout.ts). */
+    private readonly lookWaitMs?: number,
     private readonly slowStartMs = SLOW_START_MS,
   ) {}
 

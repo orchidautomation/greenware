@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { readable, readFile } from "./fsutil.ts";
 import { type Confirmed, confirmedChecks, type Proof, type Weak } from "./confirmed.ts";
 import { adviseOnCredits } from "./credits.ts";
 import { clientDir, type Factory, loadClient } from "./factory.ts";
@@ -115,7 +116,7 @@ function readOptional<T>(dir: string, file: string, parse: (raw: unknown) => T):
   const p = join(dir, file);
   if (!existsSync(p)) return { value: null, problem: `${file} is missing` };
   try {
-    return { value: parse(JSON.parse(readFileSync(p, "utf8"))), problem: null };
+    return { value: parse(JSON.parse(readFile(p))), problem: null };
   } catch (e) {
     return { value: null, problem: `${file} is unreadable: ${cut((e as Error).message, 120)}` };
   }
@@ -835,7 +836,7 @@ const STATUS_WORDS = /\b(passed|step[-_ ]tested|failed|unverified)\b/gi;
 /** verification.md, audit.md and contract.json against the validated JSON: any line the person might read that says something else. */
 function findMismatches(dir: string, verification: Verification, audit: AuditRecord | null, contract: Contract | null, publishes: string | null): string[] {
   const out: string[] = [];
-  const md = existsSync(join(dir, "verification.md")) ? readFileSync(join(dir, "verification.md"), "utf8") : "";
+  const md = readable(join(dir, "verification.md")) ?? "";
   for (const v of verification.verdicts) {
     for (const line of md.split("\n").filter((l) => new RegExp(`\\b${v.id}\\b`).test(l))) {
       const said = (line.match(STATUS_WORDS) ?? []).map((w) => w.toLowerCase().replace(/^step.tested$/, "step_tested"));
@@ -846,8 +847,9 @@ function findMismatches(dir: string, verification: Verification, audit: AuditRec
     const recorded = contract?.assertions.find((a) => a.id === v.id)?.status;
     if (recorded && recorded !== "pending" && recorded !== "claimed" && recorded !== v.status) out.push(`contract.json has ${v.id} as ${recorded}, but verification.json says ${v.status}`);
   }
-  if (audit && existsSync(join(dir, "audit.md"))) {
-    const verdict = /^## Verdict[ \t]*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(readFileSync(join(dir, "audit.md"), "utf8"))?.[1] ?? "";
+  const prose = readable(join(dir, "audit.md"));
+  if (audit && prose !== null) {
+    const verdict = /^## Verdict[ \t]*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(prose)?.[1] ?? "";
     const changes = /changes[_ ]requested/i.test(verdict);
     const pass = /\bpass(?:ed)?\b/i.test(verdict);
     if (audit.verdict === "changes_requested" && pass && !changes) out.push("audit.md's verdict reads as a pass, but audit.json (the engine's record) says changes_requested");

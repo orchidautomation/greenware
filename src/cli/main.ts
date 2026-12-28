@@ -1715,9 +1715,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       const damaged = found.filter((x) => x.damaged).length;
       const live = found.filter((x) => x.todo && x.where === "published").length;
       const todos = found.filter((x) => x.todo).length - live;
-      const replans = found.length - damaged - todos - live;
+      const reaudits = found.filter((x) => x.reaudit).length;
+      const replans = found.length - damaged - reaudits - todos - live;
       const parts = [
         ...(replans ? [`${replans} play${replans === 1 ? "" : "s"} in flight need${replans === 1 ? "s" : ""} a replan under gw ${VERSION}`] : []),
+        ...(reaudits ? [`${reaudits} play${reaudits === 1 ? "" : "s"} at Gate B need${reaudits === 1 ? "s" : ""} Verify and Audit again`] : []),
         ...(todos ? [`${todos} play${todos === 1 ? "" : "s"} can't go on without something from you`] : []),
         ...(live ? [`${live} published play${live === 1 ? " doesn't" : "s don't"} show a value you gave`] : []),
         ...(damaged ? [`${damaged} damaged play${damaged === 1 ? "" : "s"} couldn't be checked`] : []),
