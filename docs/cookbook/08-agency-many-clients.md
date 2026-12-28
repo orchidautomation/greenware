@@ -69,12 +69,13 @@ gw client login kestrel                 # simulated: pins a workspace without a 
 gw client research kestrel
 ```
 
-That ends with kestrel's page. In a terminal it stops at each screenful: press Enter until you are back at the prompt. Then paste the rest:
+That ends with kestrel's page. In a terminal it stops at each screenful: press Enter until you are back at the prompt. Then paste the rest. Its second line says who Kestrel sells to: gw couldn't read that in the simulated workspace, so it asks instead of taking research's guess.
 
 <!-- walkthrough: two-clients-rest -->
 
 ```bash
 gw client standards kestrel --accept
+gw client standard kestrel icp.company.default --rule 'HR teams at companies with 200-2,000 employees'
 gw client add orbitly --name 'Orbitly' --domain orbitly.example
 gw client login orbitly
 gw client list

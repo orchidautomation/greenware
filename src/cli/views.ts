@@ -35,7 +35,7 @@ import { quotedSaid } from "../core/advice.ts";
 import { acceptedDefaults, assumedAnswers, changeAssumed, loadQuestions, openQuestions, questionPrint, questionsPrint } from "../core/questions.ts";
 import { waitingSince } from "../core/waits.ts";
 import type { AttemptStamp, PlayEvent, PlayState } from "../core/schemas.ts";
-import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap, wrapHanging } from "./format.ts";
+import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap, wrapHanging, wrapCommand } from "./format.ts";
 
 export const ARTIFACTS = ["breakdown.md", "questions.md", "research.md", "spec.md", "contract.json", "requirements.json", "needs-ruling.md", "segment.json", "segment-count.json", "segment-saved.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md", "build.json", "snapshot.json", "verification.md", "verification.json", "audit.md", "audit.json", "published.json", "deliverables/README.md"];
 
@@ -440,6 +440,7 @@ export function humanNext(play: PlayState, step: Next, view: "board" | "show" | 
   // Never the bare gw run: a person says which client first, and gw show has both commands.
   if (isHeld(play)) return { command: `gw show ${ref}`, hint: n.command.startsWith("gw run ") ? "say which client it is for" : "its move was cut short" };
   const gate = stageDef(play.stage).gate;
+  if (n.when) return { command: `gw show ${ref}`, hint: "read the two ways on, and choose" };
   if (view === "board" && DECIDE.has(n.action)) return { command: `gw show ${ref}`, hint: n.replan ? `Gate ${gate} needs a replan: see why, then reject` : gate && play.status === "gate" ? `review Gate ${gate}, then approve or reject` : "read what it needs you to rule on" };
   // None for a command that decides or keeps a person's words: a # there is theirs (src/core/comments.ts).
   const hint: Record<string, string> = {
@@ -458,6 +459,15 @@ export function humanNext(play: PlayState, step: Next, view: "board" | "show" | 
     login: "its Clay login expired: sign in again first",
   };
   return { command: forPerson(n.command), hint: hint[n.action] };
+}
+
+/** The ways on when a person has to choose one, each case with its command under it, whole and pasteable; null for any other step. */
+export function choiceLines(n: Next, width = termWidth()): string[] | null {
+  if (!n.when) return null;
+  return [n, ...(n.alternatives ?? [])].filter((x) => x.when && x.command).flatMap((x, i) => {
+    const command = wrapCommand(forPerson(x.command!), width - 6, "      ");
+    return [...wrap(`${i ? "or" : "next"}, ${x.when}:`, width, "  ").map((l, k) => (k ? l : l.trimStart())), `  → ${command[0]}`, ...command.slice(1)];
+  });
 }
 
 /** `next: <command>   # hint`, the hint dropped when the line wouldn't fit. A command is never cut: it must paste whole. */

@@ -16,7 +16,7 @@ import { differencesReadOut } from "./plan-graph.ts";
 import { isGateYes, linesOf, oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { sha256 } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
-import { type AudienceMap, AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
+import { type AudienceMap, AuditRecord, Contract, type KeptDraft, type PlayState, Verification } from "./schemas.ts";
 import { MAP_SAYS } from "./shown.ts";
 import { cutId, type Debt, howMany, notApplied, records, titleOf } from "./audience-exclusions.ts";
 import { exclusionOf, filterKey } from "./audience-roles.ts";
@@ -830,6 +830,8 @@ export interface GateBReport {
   onlyYesAtA?: true;
   /** What was built, to read those comments against: the draft's steps by name, from the signed snapshot. Empty when it doesn't record them. */
   builtSteps: string[];
+  /** What became of each change the person asked for, from the signed snapshot, the oldest first (kept-draft.ts). Every gate screen shows them first, with keptDraftLines. */
+  keptDraft?: KeptDraft[];
   /** Rulings made about earlier drafts, no longer shown as applying. */
   otherRulings: number;
   coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; notChecked?: NotChecked; unverifiedHoldouts: Array<{ id: string; evidence: string }>; weak: Weak; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
@@ -977,6 +979,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
     gateAComments: gateAComments(f, ref, contract.value),
     ...(onlyYes(loadApproval(f, ref, "A")?.comment?.trim() || "?") ? { onlyYesAtA: true as const } : {}),
     builtSteps: Object.entries(snap?.draftNodes ?? {}).filter(([id, n]) => id !== "(edges)" && n.name).map(([, n]) => n.name),
+    ...(snap?.keptDraft?.length ? { keptDraft: snap.keptDraft } : {}),
     otherRulings: rulings.other,
     coverage,
     mismatches: [

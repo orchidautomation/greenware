@@ -1,6 +1,6 @@
 import { CopyError } from "../core/client-copy.ts";
 import { emailsIn } from "../core/contact-details.ts";
-import { type ClientSheet, collectSheet, approveSheet, type AskedPage, buildSheet, inWords, notReadWhole, openQuestions, pageShown, parseCorrections, previewSheet, questionsLeft, readAgainFirst, readCorrections, recordShown, saidStillThere, type SheetChange, type SheetRead, type SheetGap, type SheetOutcome, stillAnswers, UnansweredError, withoutNumbers } from "../core/client-sheet.ts";
+import { type ClientSheet, collectSheet, approveSheet, type AskedPage, buildSheet, inWords, notReadWhole, openQuestions, pageShown, parseCorrections, previewSheet, questionsLeft, readAgainFirst, readCorrections, recordShown, saidStillThere, soleQuestion, type SheetChange, type SheetRead, type SheetGap, type SheetOutcome, stillAnswers, UnansweredError, withoutNumbers } from "../core/client-sheet.ts";
 import type { ClientPart, SheetFact } from "../core/client-facts.ts";
 import { type Factory, FactoryError } from "../core/factory.ts";
 import { gateAEnded } from "../core/gates.ts";
@@ -107,7 +107,7 @@ const gapLines = (gaps: readonly SheetGap[], width: number) => gaps.flatMap((g) 
  */
 function answerHint(full: string, ask: NonNullable<SheetFact["ask"]>, prompt: "only" | "one of several" | null): string {
   const typed = (answer: string) => (prompt === "only" ? answer : prompt ? `${full}=${answer}` : `--correct "${full}=${answer}"`);
-  const number = `${ask.recommended === undefined ? "To answer" : "To pick another"}${prompt ? ", type" : ":"} ${prompt === "only" ? "its number" : typed("<number>")}`;
+  const number = `${ask.recommended === undefined ? "To answer" : "To pick another"}${prompt ? ", type" : ":"} ${prompt === "only" ? "its number" : typed("<number>")}${ask.several ? ' (more than one: "<number>, <number>")' : ""}`;
   if (!ask.form) return number;
   const words = typed(ask.form);
   return ask.options.some((o) => o !== ask.recommended) ? `${number}. In your own words, for example: ${words}` : `To answer, ${prompt ? "type " : ""}for example: ${words}`;
@@ -598,6 +598,12 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
       }
       if (open && typed && /^\d+$/.test(typed)) {
         keepGood([...corrections, ...inWords(sheet.sections, [`${open.key}=${typed}`])]);
+        await showSaved();
+        continue;
+      }
+      const only = open || !typed ? null : soleQuestion(sheet, typed);
+      if (only) {
+        keepGood([...corrections, ...waiting, ...inWords(sheet.sections, [`${only}=${typed}`])]);
         await showSaved();
         continue;
       }

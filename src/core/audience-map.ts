@@ -15,7 +15,7 @@ import { classify } from "../clay/classes.ts";
 import { awayMap, keptMap, keptMarkdown } from "./audience-map-hidden.ts";
 import { Reads } from "./client-reads.ts";
 import { readingPart } from "./reading-progress.ts";
-import { countMoved, loadRecipes, recipeLive } from "./audience-recipes.ts";
+import { countMoved, loadRecipes, madeFor, recipeLive } from "./audience-recipes.ts";
 import { type DealTypes, dealTypeFields, readDealTypes } from "./deal-types.ts";
 import { answerExclusion, asides, cutId, exactly, exclusionAsk, exclusionLost, exclusionSays, type Found, isAgreed, keepExclusion, labelOf, LEAVE_OUT, NONE, noneWhy, notKnown, type Now, proposeExclusion, quoted, type Reader, records, sameEmailSays, saysYes, seenAs, type Takes, together, unreadOf, unreadSays, usable } from "./audience-exclusions.ts";
 import { asideReason, conjuncts, covers, customerValue, cutKeys, disjuncts, type Exclusion, exclusionOf, type FieldNames, fieldTag, filterKey, holdsEverything, inWords, isntOnCompany, MAP_FILE, markOf, moving, optOutField, readFilter, type Reading, refuses, type Role, ROLE_TITLES, ROLES, stageField, undated, usableEntries, usesOf, whose, wasSaid, windowDays, windowMismatch } from "./audience-roles.ts";
@@ -135,12 +135,14 @@ export function loadAudienceMap(f: Factory, clientId: string): AudienceMap | nul
 }
 
 /** The map for a stage: Research and Plan copy filters from it, so they need the values, and no names of people. The play's context is never committed. */
-export function writeAudienceMapContext(f: Factory, clientId: string, dir: string): void {
+export function writeAudienceMapContext(f: Factory, clientId: string, dir: string, open?: string): void {
   const whole = loadAudienceMap(f, clientId);
   // Copied with the client's other files: a map of another workspace is none.
   if (!whole) return [MAP_FILE, "audience-map.md"].forEach((x) => rmSync(join(dir, x), { force: true }));
   const nobody = (p: AudienceMapPart): AudienceMapPart => (p.cut.entityType === "people" && p.like ? { ...p, like: undefined } : p);
-  const map: AudienceMap = { ...whole, entries: whole.entries.map((e) => ({ ...e, ...(e.sameEmail ? { sameEmail: { ...e.sameEmail, names: [] } } : {}), ...(e.parts ? { parts: e.parts.map(nobody) } : {}) })) };
+  const old = new Set(open ? [...whole.entries.filter((e) => e.key.startsWith("fits_profile")).map((e) => e.key), ...loadRecipes(f, clientId).recipes.filter((r) => madeFor(r, open)).map((r) => r.key)] : []);
+  const kept = whole.entries.flatMap((e): AudienceMapEntry[] => (!old.has(e.key) ? [e] : e.recipe ? [] : [{ key: e.key, title: e.title, entityType: e.entityType, state: "gap", cut: null, notes: [], gap: "who this client sells to is not known yet" }]));
+  const map: AudienceMap = { ...whole, examples: whole.examples.filter((x) => !old.has(x.entry)), entries: kept.map((e) => ({ ...e, ...(e.sameEmail ? { sameEmail: { ...e.sameEmail, names: [] } } : {}), ...(e.parts ? { parts: e.parts.map(nobody) } : {}) })) };
   writeJson(join(dir, MAP_FILE), map);
   writeFileSync(join(dir, "audience-map.md"), audienceMapMarkdown(map));
 }

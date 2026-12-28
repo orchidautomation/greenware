@@ -252,11 +252,32 @@ function actionWrites(tool: string, nodeType: string, body: unknown): Finding | 
   return WRITE_WORDS.test(action) || LABELLED.has(id) ? { why: `writes or sends outside Clay (${action})`, kind: "sends", what } : { why: cantTellAction(pkg, action, tool), kind: "unsure", what, ...(isUseAi(pkg, action) && body !== undefined && !givesTools(body) ? { ordinary: true as const } : {}) };
 }
 
-/** Whether a step's settings give Clay's AI step anything to act with: a tool, an MCP server, a browser or a saved Claygent. The names of its inputs and outputs aren't settings. */
-const givesTools = (v: unknown): boolean =>
-  Array.isArray(v) ? v.some(givesTools) : isRecord(v) && Object.entries(v).some(([k, x]) =>
-    !/^(?:(?:input|output)Schema|toolType)$/.test(k) && ((k !== "tools" && /mcp|browser|tool|claygent/i.test(k) && !holdsNothing(x)) || givesTools(k === "tools" && Array.isArray(x) ? x.map((y) => (isRecord(y) ? y : { tool: y })) : x)));
-const holdsNothing = (v: unknown): boolean => v === null || v === undefined || v === "" || v === "[]" || v === false || (Array.isArray(v) && !v.length) || (isRecord(v) && "value" in v && holdsNothing(v.value));
+/** A setting that gives an AI step something to act with, by its name. */
+const GIVES = /mcp|browser|tool|claygent|connectors|integrations|^(?:connector|integration)$/i;
+/**
+ * Whether a step's settings give Clay's AI step anything to act with: a tool, an MCP server, a connector, a browser or
+ * a saved Claygent, also in settings kept as JSON text under another name. The names of its inputs and outputs aren't
+ * settings, and the step's own list of actions (`own`) is no tool of the AI step in it.
+ */
+function givesTools(v: unknown, own = true): boolean {
+  if (typeof v === "string" && /^\s*[[{]/.test(v)) {
+    try {
+      return givesTools(JSON.parse(v), false);
+    } catch {
+      // Not JSON as it stands, because a row's value goes into it: the names in it still say what it sets.
+      return [...v.matchAll(/["']([^"'\n]{1,60})["']\s*:/g)].some((m) => GIVES.test(m[1]!) && m[1] !== "toolType");
+    }
+  }
+  if (Array.isArray(v)) return v.some((x) => givesTools(x, false));
+  return isRecord(v) && Object.entries(v).some(([k, x]) => {
+    if (/^(?:(?:input|output)Schema|toolType)$/.test(k)) return false;
+    if (own && k === "nodeConfig") return givesTools(x);
+    if (own && k === "tools" && Array.isArray(x)) return x.some((y) => !isRecord(y) || givesTools(y, false));
+    return (GIVES.test(k) && !holdsNothing(x)) || givesTools(x, false);
+  });
+}
+const holdsNothing = (v: unknown): boolean =>
+  v === null || v === undefined || v === false || (typeof v === "string" && /^\s*(?:\[\s*\]|\{\s*\})?\s*$/.test(v)) || (Array.isArray(v) && !v.length) || (isRecord(v) && (v.type === "skip" || !Object.keys(v).length || ("value" in v && holdsNothing(v.value))));
 
 /**
  * What an action may do once live, by its key alone, for a plan that names it before a draft exists: judged as a draft's
@@ -267,6 +288,9 @@ export function namedAction(key: string, twin = false): Finding[] | null {
   if (!listed.length && !WRITE_WORDS.test(key) && !/(?:^|-)http(?:-|$)/.test(key)) return null;
   return (listed.length ? listed : [""]).flatMap((pkg) => actionWrites(`clay_action:${pkg}/${key}`, "tool", undefined) ?? []);
 }
+
+/** Whether a tool, as a snapshot records it, is known to send or write outside Clay. False also means that this can't be told from its name. */
+export const toolSends = (tool: string): boolean => tool === "message" || tool === "rep_task" || actionWrites(tool, "tool", undefined)?.kind === "sends";
 
 /** Everything one step may write, empty when it is proven to write nothing. `inputs` gives the values the draft fixes on it. */
 function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly string[]): WriteStep[] {

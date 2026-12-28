@@ -19,6 +19,8 @@ import { takeOffNeeded } from "../core/play-reps.ts";
 import { laterLines, repsChangedLines } from "../core/review.ts";
 import { printable, quoted } from "../core/printable.ts";
 import { creditLimit } from "../core/meter.ts";
+import { allRequestLines, allRequests } from "../core/kept-draft.ts";
+import { readSnapshot } from "../core/snapshot.ts";
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
@@ -65,7 +67,7 @@ import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, 
 import { printLine, printRaw, wasRead } from "./raw-output.ts";
 import { bunProcess, carryOn, detachRun, emit, type Io, KEEP_WAITING, landing, leaveWaiting, nextLines, runHere, waitFor } from "./drive.ts";
 import { awaitsClayLogin, diedLongAgo, goesOnByItself, longDead, loginWait, pendingWait, stillInTurn } from "../core/wait-out.ts";
-import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, lastCheckLines, notesNow, questionsJson, soundStep, runLines, showHeadline, waysLines, showJson, statusItem, damagedStatusItem } from "./views.ts";
+import { ARTIFACTS, builtByStamp, choiceLines, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, lastCheckLines, notesNow, questionsJson, soundStep, runLines, showHeadline, waysLines, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, otherWordCommand, removesClient, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 import { gwClay, shownAnswer } from "./gw-clay.ts";
@@ -139,11 +141,13 @@ Run and watch
       cached for gw inbox. --quiet: print only when a live play needs a person,
       for cron. No credits spent; every call goes to the client's ledger. Exit 1
       when one couldn't be read
-  gw show <client>/<play> [--details] [--json]
+  gw show <client>/<play> [--details | --requests] [--json]
       one play in full, with its next step
       (state, artifacts, questions, the run, the last errors). At a gate: what
       you decide on, the gate hash for --expect and the command that approves.
       --details adds the rest of the gate: every check, setting and id
+      --requests: only what you asked to have changed since the play was last
+      published, and what Build changed after each
   gw questions <client>/<play> [--json]
       what a play needs you to answer
   gw questions <client>/<play> --asking <Qn>
@@ -731,6 +735,19 @@ const cleanFields = (pairs: Array<[string, string | null | undefined]>, width: n
 /** "does: finds lookalikes" as a label and its value. */
 const readingPairs = (r: NonNullable<ReturnType<typeof currentReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
 
+/** `gw show --requests`: every change a person asked for since the play was last published, and what became of the draft after it. */
+function showRequests(io: Io, f: Factory, play: PlayState): number {
+  const kept = readSnapshot(f, play).snap?.keptDraft;
+  if (io.json) {
+    io.emit({ ref: refString(play), requests: allRequests(play, kept) });
+    return 0;
+  }
+  const lines = allRequestLines(play, kept);
+  for (const l of lines) io.print(wrap(oneLine(l.text), termWidth(), l.text.startsWith("  ") ? "  " : "").join("\n"));
+  if (!lines.length) io.print("No change was asked for at a gate since this play was last published.");
+  return 0;
+}
+
 /** A retired play's setup.json no longer stops anything, so `playDamage` leaves it out, but `gw show` reads it. */
 function setupDamage(f: Factory, play: PlayState): PlayDamage | null {
   try {
@@ -762,13 +779,14 @@ function showWithoutSetup(f: Factory, io: Io, play: PlayState, damage: PlayDamag
   return 0;
 }
 
-function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
+function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false, requests = false): number {
   const saved = loadPlay(f, ref);
   const play = saved.statusMessage ? { ...saved, statusMessage: withOtherClients(f, ref.client, saved.statusMessage) } : saved;
   // What it needs can't be told, and its gate can't be approved.
   const damage = playDamage(f, play) ?? setupDamage(f, play);
   if (damage?.file?.endsWith("/setup.json")) return showWithoutSetup(f, io, play, damage);
   if (damage) throw new FactoryError(`${refString(ref)} is damaged: ${damage.problem}. next: gw doctor`);
+  if (requests) return showRequests(io, f, play);
   takeOffNeeded(f, play);
   if (io.json) {
     const assumed = assumedAnswers(loadQuestions(f, play));
@@ -895,13 +913,16 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
     for (const e of last.errors) detail.push(...wrap(oneLine(`error: ${e}`), width, "    "));
   }
   if (next.reason) detail.push(...wrap(oneLine(`why this next step: ${next.reason}`), width, "  "));
-  for (const a of next.alternatives ?? []) if (a.command && !ways.includes(a)) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
+  for (const a of next.alternatives ?? []) if (a.command && !a.when && !ways.includes(a)) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
   if (!full) {
-    for (const a of next.alternatives ?? []) if (a.command && !ways.includes(a)) say(dim(block(`or: ${forPerson(a.command)}`, "")));
+    for (const a of next.alternatives ?? []) if (a.command && !a.when && !ways.includes(a)) say(dim(block(`or: ${forPerson(a.command)}`, "")));
     say(dim(block(`every check, setting and id: gw show ${refString(ref)} --details · the files: ${playDir(f, play)}`, "")));
   } else if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
   if (full && next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
-  const step = humanNext(play, next, "review") ?? (live.length && play.status === "done" ? { command: `gw check ${play.client}`, hint: CHECK_LIVE } : null);
+  // The ways on of a choice are printed together, each with its case.
+  const choice = choiceLines(next, width);
+  const step = choice ? null : (humanNext(play, next, "review") ?? (live.length && play.status === "done" ? { command: `gw check ${play.client}`, hint: CHECK_LIVE } : null));
+  if (choice) say(`\n${choice.join("\n")}`);
   if (step) say(`${!full || detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
   if (ways.length) for (const l of waysLines(ways, width)) say(l);
   // Last: only a review that was printed to its end counts as shown.
@@ -1683,7 +1704,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       return damaged.length || unverified.length ? 1 : 0;
     }
     case "show":
-      return cmdShow(f, io, refArg(need(p.positional[0], "play"), f), p.bool("details"));
+      return cmdShow(f, io, refArg(need(p.positional[0], "play"), f), p.bool("details"), p.bool("requests"));
     case "recheck": {
       // Re-check every play in flight against this gw's rules (ORCHID-569). Read-only: a report, so it exits 0.
       const { plays } = listPlaysWithProblems(f);
@@ -2706,7 +2727,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "standard") {
-    const { constraintLines, loadStandards, parseGolden, parsePrecedes, parseRequiresInput, parseWriteSwitch, setStandard } = await import("../core/standards.ts");
+    const { constraintLines, loadStandards, parseGolden, parsePrecedes, parseRequiresInput, parseWriteSwitch, retireProposal, setStandard } = await import("../core/standards.ts");
     const key = need(p.positional[1], "standard key (e.g. customer.definition)");
     const { CORE_STANDARDS } = await import("../core/readiness.ts");
     const vouched = vouchedWords(p, argv.slice(2), { subject: cid, others: [...CORE_STANDARDS, ...loadStandards(f, cid).map((x) => x.key)] });
@@ -2732,6 +2753,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     });
     console.log(`${green("✓")} ${cid}: ${s.key} v${s.version} set. Every plan must map it; Verify runs its ${s.golden.length} golden record(s).`);
     const { approvalEnded, ICP_STANDARD } = await import("../core/icp.ts");
+    if (key === ICP_STANDARD && rule !== undefined) retireProposal(f, cid, key);
     const ended = key === ICP_STANDARD ? approvalEnded(f, cid) : null;
     if (ended) console.log(yellow(`  ${ended} gw client icp ${cid}`));
     const lines = constraintLines(s).trim();
@@ -2740,7 +2762,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "standards") {
     if (p.bool("not-a-secret") && !p.bool("accept")) throw new UsageError("--not-a-secret goes with --accept: gw client standards <id> --accept --not-a-secret");
-    const { acceptProposedStandards, loadStandards, shownRule } = await import("../core/standards.ts");
+    const { acceptProposedStandards, isProposed, loadStandards, shownRule } = await import("../core/standards.ts");
     const standardsTable = (all: Array<{ key: string; version: number; rule: string; golden: unknown[]; requiresInput?: unknown[]; precedes?: unknown[]; writeSwitch?: unknown[]; uses?: unknown[] }>) =>
       table(
         ["STANDARD", "VER", "RULE", "GOLDEN", "CHECKS"],
@@ -2752,15 +2774,20 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       );
     const golden = (key: string) => `gw client standard ${cid} ${key} --rule "…" --golden "companies:<record id>=<expected>"`;
     if (p.bool("accept")) {
+      const { approvedProfile, ICP_STANDARD, isRead, notKnown, profileIsOpen } = await import("../core/icp.ts");
+      const guessed = isProposed(f, cid, ICP_STANDARD);
       const { openSizes } = await import("../core/client-rules.ts");
       const sizes = openSizes(f, cid);
       const adopted = acceptProposedStandards(f, cid, undefined, vouchedWords(p, argv.slice(2), { subject: cid, others: [] }));
-      const { approvedProfile, ICP_STANDARD } = await import("../core/icp.ts");
+      const own = !adopted.some((x) => x.key === ICP_STANDARD) && !isRead(f, cid) && !notKnown(f, cid) && loadStandards(f, cid).some((x) => x.key === ICP_STANDARD);
       const kept = !adopted.some((x) => x.key === ICP_STANDARD) && approvedProfile(f, cid) !== null;
       console.log(`${green("✓")} Adopted ${adopted.length} ${adopted.length === 1 ? "standard" : "standards"} for ${cid}.`);
+      if (own) console.log(`  ${ICP_STANDARD} stays as it was${guessed ? ", and research's version of it is dropped" : ""}: nobody has read it beside the wins yet. To check or change it: gw client icp ${cid}`);
+      else if (!adopted.some((x) => x.key === ICP_STANDARD) && profileIsOpen(f, cid)) console.log(`  ${ICP_STANDARD} isn't adopted: who ${cid} sells to is a question for you. Answer it: gw client icp ${cid}`);
       if (kept) console.log(`  ${ICP_STANDARD} stays the customer profile you approved. To change it: gw client icp ${cid}`);
       if (adopted.length) console.log(`\n${standardsTable(adopted)}\n`);
-      if (sizes) {
+      // While the profile is a question research's isn't taken, and the question covers its size.
+      if (sizes && adopted.some((x) => x.key === ICP_STANDARD)) {
         for (const l of wrap(`Two company sizes: ${sizes.says} This took research's. To take the one in Clay instead:`, termWidth())) console.log(yellow(l));
         console.log(`  gw client standard ${cid} ${ICP_STANDARD} --rule ${quoted(sizes.clay)}${adopted.find((x) => x.key === ICP_STANDARD)?.implementation ? ' --impl "<how to apply it>"' : ""}\n`);
       }

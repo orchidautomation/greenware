@@ -42,7 +42,8 @@ export function gateMissing(f: Factory, play: PlayState, cmd: string, argv: read
   }
   let step: string | null = null;
   try {
-    step = forReader(nextStep(f, play)).command;
+    const next = forReader(nextStep(f, play));
+    step = next.when ? null : next.command;
   } catch {
     /* an unreadable artifact: gw show says which */
   }

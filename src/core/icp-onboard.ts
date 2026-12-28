@@ -112,8 +112,7 @@ export function keepReading(f: Factory, clientId: string, workDir: string, b: Re
   const problems = "problems" in x ? x.problems : [...(secretIn({ ...x.text, how: "" }) ? ["the words it reads look like they hold a password or key"] : []), ...quoteProblems(x.text.text, x.reading.clauses, b.industries)];
   if ("problems" in x || problems.length) return no(`The agent's reading of the customer profile isn't used (${problems.slice(0, 3).join("; ")}), so gw reads the words alone.`);
   keepAgentReading(f, clientId, x.text, x.reading);
-  const { lines, doubt, nameless } = readTogether(x.text.text, x.reading.clauses, b.industries)!;
+  const { lines, doubt } = readTogether(x.text.text, x.reading.clauses, b.industries)!;
   const agents = lines.filter((l) => l.by === "agent");
-  const open = doubt.length || nameless.length;
-  return { says: `Read the customer profile in ${x.text.source}: ${open ? "some of it is a question for you" : agents.length ? `compare ${agents.length === 1 ? "one line" : `${agents.length} lines`} with the client's words before you approve` : "every line of it is plain, so there is nothing to compare"}. See it: gw client icp ${clientId}`, ofClient: b.stated !== null };
+  return { says: `Read the customer profile in ${x.text.source}: ${doubt.length ? "some of it is a question for you" : agents.length ? `compare ${agents.length === 1 ? "one line" : `${agents.length} lines`} with the client's words before you approve` : "every line of it is plain, so there is nothing to compare"}. See it: gw client icp ${clientId}`, ofClient: b.stated !== null };
 }

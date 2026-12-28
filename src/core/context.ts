@@ -6,11 +6,13 @@ import { snapshotBlueprints } from "./blueprints.ts";
 import { CLIENT_FACTS_FILE, clientFactsMarkdown } from "./client-sheet.ts";
 import { clayConfigHome, clientDir, type Factory, loadClient } from "./factory.ts";
 import { writeAudienceMapContext } from "./audience-map.ts";
-import { RECIPES_FILE, writeRecipesContext } from "./audience-recipes.ts";
+import { dropRecipesFor, RECIPES_FILE, writeRecipesContext } from "./audience-recipes.ts";
 import { MEANINGS_FILE, meaningsSnapshot } from "./field-meanings.ts";
 import { writeJson } from "./fsutil.ts";
+import { APPROVED_FILE, ICP_STANDARD, knownIndustries, notAgreed, notAgreedResearch, notKnown, statedElsewhere, writeProfileContext } from "./icp.ts";
+import { rulesOut } from "./icp-read.ts";
+import { answersMarkdown, readAnswers } from "./requirements.ts";
 import { goldIndex } from "./gold.ts";
-import { writeProfileContext } from "./icp.ts";
 import { playDir } from "./play.ts";
 import { AUDIENCES_FILE, wholeTargets } from "./audience-resolution.ts";
 import { holdsMarker } from "./private-data.ts";
@@ -71,6 +73,54 @@ function writeClientFacts(f: Factory, play: PlayState, client: string): void {
   writeFileSync(context, note + (existsSync(context) ? readFileSync(context, "utf8") : ""));
 }
 
+/** A heading over the client's profile: "ICP", "ICP (confirm)", "Ideal customer profile". Not one over what is out: "ICP exclusions". */
+const PROFILE_HEADING = /^(?:(?:the|our|stated|current|working)\s+)?(?:icps?|ideal customers?(?: profiles?)?)\b/i;
+/** Sections of the research brief written from the profile: a critique of it, and plays that target by it. */
+const FROM_PROFILE = /^(?:icp critique|recommended plays)\b/i;
+/** What stands in place of a section that states the profile, over what is kept of it. */
+const OPEN = `Not known yet: the \`${ICP_STANDARD}\` standard says what that means for a play.`;
+/** A text whose sections under such headings hold only what `keep` leaves of them. */
+function withSections(text: string, gone: (heading: string) => boolean, keep: (section: string, heading: string) => string | null): string {
+  const out: string[] = [];
+  let over: { rank: number; title: string; lines: string[] } | null = null;
+  const end = () => {
+    if (over) out.push("", OPEN, "", ...((x) => (x === null ? [] : [x, ""]))(keep(over.lines.join("\n"), over.title)));
+    over = null;
+  };
+  for (const line of text.split("\n")) {
+    const [, marks, title] = /^\s{0,3}(#{1,6})\s+(.*?)\s*$/.exec(line) ?? [];
+    if (marks && (!over || marks.length <= (over as { rank: number }).rank)) {
+      end();
+      out.push(line);
+      if (gone(title!.replace(/[*_`]/g, ""))) over = { rank: marks.length, title: title!, lines: [] };
+    } else (over ? (over as { lines: string[] }).lines : out).push(line);
+  }
+  end();
+  return out.join("\n");
+}
+
+/**
+ * While a person's "not known yet" is the customer profile, a play's copy holds no other one (ORCHID-745): not the one
+ * approved before, not what an earlier play answered or saved an audience by, not the standard it was, and not
+ * research's advice by it. The client's own words stay, all that gw doesn't read as a target, marked as not agreed: what
+ * they rule out must reach the play. The client's own files are left alone.
+ */
+function withoutOldProfile(f: Factory, clientId: string, client: string): void {
+  if (!notKnown(f, clientId)) return;
+  const rewrite = (file: string, to: (text: string) => string) => existsSync(join(client, file)) && writeFileSync(join(client, file), to(readFileSync(join(client, file), "utf8")));
+  rmSync(join(client, APPROVED_FILE), { force: true });
+  dropRecipesFor(f, clientId, client, ICP_STANDARD);
+  writeAudienceMapContext(f, clientId, client, ICP_STANDARD);
+  for (const file of ["answers.jsonl", "standards-history.jsonl"]) rewrite(file, (text) => text.split("\n").filter((l) => !l.includes(`"${ICP_STANDARD}"`)).join("\n"));
+  rewrite("answers.md", () => (({ answers, skipped }) => answersMarkdown(answers.filter((a) => a.key !== ICP_STANDARD), skipped))(readAnswers(f, clientId)));
+  const industries = knownIndustries(f, clientId);
+  rewrite("CLAUDE.md", (text) => withSections(text, (h) => PROFILE_HEADING.test(h) && !rulesOut(h), (section, title) => notAgreed(section, industries, "the client's file", title)));
+  rewrite(join("research", "brief.md"), (text) => withSections(text, (h) => FROM_PROFILE.test(h) || (PROFILE_HEADING.test(h) && !rulesOut(h)), notAgreedResearch));
+  const elsewhere = statedElsewhere(f, clientId);
+  const context = join(client, "CLAUDE.md");
+  if (elsewhere) writeFileSync(context, `${existsSync(context) ? `${readFileSync(context, "utf8").trimEnd()}\n\n` : ""}## What was said of the customer profile\n\n${OPEN}\n\n${elsewhere}\n`);
+}
+
 /**
  * Snapshot everything a stage may read into the play folder (.greenware/context/).
  * Plays become hermetic and auditable (the context each stage saw is on disk), interactive agents
@@ -104,6 +154,7 @@ export function prepareStageContext(f: Factory, play: PlayState, opts: { include
     mkdirSync(join(root, "research"), { recursive: true });
     writeJson(join(root, "research", AUDIENCES_FILE), whole);
   }
+  withoutOldProfile(f, play.client, dirs.client);
   writeFileSync(join(dirs.client, "workspace-rules.md"), workspaceRulesMarkdown(facts, play.client));
   writeClientFacts(f, play, dirs.client);
   cpSync(KNOWLEDGE_DIR, dirs.knowledge, { recursive: true });

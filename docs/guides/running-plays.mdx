@@ -1796,6 +1796,27 @@ Type yes to approve everything shown, with that reason on record. Enter with not
 
 On the board, `esc` leaves the gate open too.
 
+### What became of what you asked for
+
+When you reopen Gate A or reject Gate B, gw keeps your words until the play is published. Gate B opens with them, at the top of `READ THIS FIRST`, and under each one says what Build changed in the draft after you said it:
+
+```text
+READ THIS FIRST
+  ! You said when you reopened Gate A (2026-12-27): "Take the step Mail them out"
+    ! Build changed nothing since you said this. Its reason: "the draft already does what was asked" (Build says so; nothing has checked it).
+  ! You said when you rejected Gate B (2026-12-26): "Call the mailing step something clearer"
+    Since you said this, Build changed: "Tell them" (renamed from "Mail them").
+```
+
+gw doesn't judge whether a change does what you asked: a new name for a step counts as a change too. Read the two side by side, and look at the draft before you approve. If it doesn't do what you asked, reject and say so again: `gw reject <client>/<play> --gate B --comment '…'`.
+
+- **What is compared:** the draft just before Build first ran after you said it, and the draft you're approving. That covers steps, triggers, connections, groups, and the budget and failure settings. Moving a step on the canvas is no change.
+- **You kept the draft yourself** with `gw retry <play> --from verify`: the second line reads `You kept the draft as it is after you said this.`
+- **You sent it only to Verify** (`--to verify`): it reads `Build changed nothing since you said this: you sent it to Verify, not to Build.`
+- **Many requests:** Gate B shows the newest three, and every request Build changed nothing after, however old, comes first. One line counts the rest. `gw show <client>/<play> --requests` prints them all, at any stage.
+
+They are in `--json` as `gate.report.keptDraft`, and shorter beside the board's prompt and in `gw inbox`. Your approval covers them. A play that nobody sent back has none.
+
 ### Gate B records the cuts as recipes
 
 Approving Gate B also records the audiences the play ran on as the client's **audience recipes**, so the next play starts from them. Each `source` and `suppression` row of `plan.md`'s `## Audiences` table that has a key becomes one recipe in `clients/<client>/audience-recipes.json`: the saved audience and its name, its filter AST as Clay holds it, the DSL count query when the play had one, the member count that day, the `std:` keys and the justification behind it, the functions the plan reused, and the play. `staging`, `held` and `output` rows are the play's own plumbing and stay with it. A rejected Gate B records nothing. The approval's status line names what it recorded:
@@ -2331,9 +2352,18 @@ Greenware takes what a step does from the plan's "Who gets it" column. A step th
 ! Saved opt-out lists not applied: customers. The plan says nothing leaves Clay
 ```
 
-Build holds every plan to that. A step that the plan says nobody gets anything from can only hold what reads: Clay's own web research, enrichment, lookups and an HTTP call fixed at GET. Build is refused when such a step holds an MCP server, a tool or an action Greenware hasn't reviewed, an HTTP call with any other method, or a function or subworkflow Greenware can't read. Build first tries to take it out. If it can't, the play goes back to Plan by itself, and the new plan comes to you at Gate A. A function or agent that you said only reads, with [`gw client read-only`](/reference/cli#gw-client-read-only), is fine as it is. Greenware can't see the tools of an agent with account context, so it lets that one through, and Gate B lists it as not checked.
+Build holds every plan to that. A step that the plan says nobody gets anything from can only hold what reads: Clay's own web research, enrichment, lookups and an HTTP call fixed at GET, with a row's values only in its address and query fields. Build is refused when such a step holds an MCP server, a tool or an action Greenware hasn't reviewed, an HTTP call with any other method, or a function or subworkflow Greenware can't read. Build first tries to take it out. If it can't, the play goes back to Plan by itself, and the new plan comes to you at Gate A. A function or agent that you said only reads, with [`gw client read-only`](/reference/cli#gw-client-read-only), is fine as it is. Greenware can't see the tools of an agent with account context, so it lets that one through, and Gate B lists it as not checked.
 
-Publish reads your saved lists again right before it publishes. When you save a list after you approved Gate B, nothing is published, and the play goes back to Gate B, which says what changed.
+Publish reads your saved lists again right before it publishes. When you save a list after you approved Gate B, nothing is published, and the play goes back to Gate B, which says what changed. If the draft holds an earlier version of that list, Gate B's next step is `gw reject <client>/<play> --gate B --to build`, so Build puts the new one in.
+
+In a workspace that holds every publish for approval, gw reads the lists once more before it approves the request. If one was saved meanwhile, gw leaves the request alone and says which one to deny in Clay:
+
+```txt
+Gate B's approval doesn't cover this: this workflow doesn't apply every saved opt-out list, and since you approved,
+partners is new. gw published nothing now. Clay holds the request aar_held1 for this publish, and gw didn't approve
+it. Deny aar_held1 in Clay: approving it there publishes this draft as it is. Then the play goes back to Gate B:
+gw retry acme/p-01
+```
 
 The rule after a list step has to read its `clear` and have a route of its own for everybody the list didn't clear. A rule that sends everyone to the same step is refused at Plan and at Build.
 
@@ -2638,7 +2668,16 @@ gw retry acme/lookalikes-01 --fresh-budget  # the same, with a fresh maxBuildLoo
 gw retry acme/lookalikes-01 --from build    # restart from an earlier agent stage (after Gate A: build); fresh loop budget
 ```
 
-`--from` must be the current stage or an earlier agent stage, and can't undo an approved gate (reject at the gate with `--to`, or `gw reopen` once it is approved). `gw retry <play> --clear-rows` drops the test rows a Gate B rejection required with `--rows` (a row was deleted in Clay, say). Build stopped on "No Clay changes" after a Gate B rejection that only asks for new test runs? `gw retry <play> --from verify` runs the tested draft again; next time reject with `--to verify`. A stopped play resumes exactly where it was.
+`--from` must be the current stage or an earlier agent stage, and can't undo an approved gate (reject at the gate with `--to`, or `gw reopen` once it is approved). `gw retry <play> --clear-rows` drops the test rows a Gate B rejection required with `--rows` (a row was deleted in Clay, say). Build stopped on "No Clay changes", and the draft is right as it is? `gw retry <play> --from verify` tests it again, after a Gate B rejection that only asks for new test runs and after a reopened Gate A alike. It is refused once Build has started to change the draft: the message names the steps, and `gw retry <play> --from build` lets Build finish. Next time, reject with `--to verify`. A stopped play resumes exactly where it was.
+
+Sometimes there are two ways on and gw can't tell which one fits. `gw show` then prints each with its case, and views with room for one command, such as `gw status` and `gw inbox`, send you to `gw show`:
+
+```text
+next, to keep the step, once a new row from a real source gets to it:
+  → gw retry acme/clean-domains
+or, to change or remove the step:
+  → gw reopen acme/clean-domains --gate A --comment "<your words: what the step should do>"
+```
 
 A plain retry keeps the build loop count: a crash or a Clay error in the middle of the loops doesn't hand out a second budget. Only `--from <stage>` and `--fresh-budget` start a fresh one (`gw show` prints `build loops N/max`). A play that Verify or Audit stopped on for your ruling (a needs-a-human finding with no ruling yet) refuses a plain retry, since re-running the stage would drop the stop without anyone deciding it: rule with `gw accept` or `gw accept --fix`, or re-run on purpose with `--from`.
 

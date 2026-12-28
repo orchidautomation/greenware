@@ -20,6 +20,7 @@ import { checkClient } from "../src/core/check.ts";
 import { runPublish } from "../src/core/checks.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { pausedStep } from "../src/core/next.ts";
+import { deadRuns } from "../src/core/resume.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { saveSuppressionList, suppressionListHash } from "../src/core/suppression.ts";
 import { approveShown, type TempFactory, tempFactory } from "./helpers.ts";
@@ -413,6 +414,24 @@ test("a live play is paused whatever its status, and one whose publish was never
   rmSync(join(playDir(f, ref), "published.json"));
   savePlay(f, { ...loadPlay(f, ref), stage: "publish", status: "manual" });
   expect((await pausePlay(f, ref)).stopped.map((x) => x.id)).toEqual([trigger]);
+});
+
+test("gw resume never publishes: a play cut off in Publish after an earlier publish waits for a person, with or without its name", async () => {
+  for (const state of ["ready", "running"] as const) {
+    // Published once, and the run that would record it died: a version is live that the play knows nothing of.
+    rmSync(join(playDir(f, ref), "published.json"), { force: true });
+    savePlay(f, { ...loadPlay(f, ref), stage: "publish", status: state, statusMessage: "Interrupted: gw received SIGTERM; gw run resumes" });
+    await pausePlay(f, ref);
+    const before = { play: loadPlay(f, ref), calls: sent().length, live: twinState(f).workflows[wf]!.publishedSnapshotId };
+    expect((await resumePlay(f, ref, await previewResume(f, ref))).started.map((x) => x.id)).toEqual([trigger]);
+    // By name it starts the trigger it stopped, and that is all: the play stays where it was.
+    expect(loadPlay(f, ref)).toEqual(before.play);
+    const calls = sent().slice(before.calls).filter((c) => c.class !== "read");
+    expect(calls.map((c) => c.args!.slice(0, 3))).toEqual([["workflows", "triggers", "update"]]);
+    expect(twinState(f).workflows[wf]!.publishedSnapshotId).toBe(before.live);
+    // Without a name it goes on with runs that died, and leaves this one.
+    expect(deadRuns(f).find((x) => x.play.id === ref.id)).toMatchObject({ resume: false, why: expect.stringContaining("waits for you before it publishes") });
+  }
 });
 
 test("resume starts only what the pause stopped: a trigger someone had paused stays paused", async () => {

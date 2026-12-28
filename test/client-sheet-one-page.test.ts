@@ -315,12 +315,11 @@ test("a correction and then no saves nothing, with the client's folder, the appr
 });
 
 test("a section with only gaps doesn't stop the yes to the rest", async () => {
-  await live("few", "founders we like");
+  await live("few", null);
   setStandard(t.f, "acme", { key: "customer.definition", rule: "Active" });
-  const before = loadStandards(t.f, "acme").find((s) => s.key === ICP_STANDARD)!.version;
   if (fact("icp.rule")!.state !== "gap") throw new Error("the scenario has a profile to approve");
   expect(yes().kind).toBe("approved");
-  expect(loadStandards(t.f, "acme").find((s) => s.key === ICP_STANDARD)!.version).toBe(before);
+  expect(loadStandards(t.f, "acme").map((s) => s.key)).toEqual(["customer.definition"]);
 });
 
 describe("a stated profile gw can't make a filter from", () => {
@@ -333,22 +332,22 @@ describe("a stated profile gw can't make a filter from", () => {
     await collectSheet(t.f, "acme");
   });
 
-  test("is on the page as the rule plays follow, and the one yes adopts it", () => {
-    expect(fact("icp.rule")!.state).toBe("gap");
-    expect(fact(`rules.${ICP_STANDARD}`)).toMatchObject({ state: "proposed", says: expect.stringContaining(WORDS), evidence: expect.stringContaining("plays follow the words as they stand") });
+  test("is on the page once, and the one yes saves that it isn't known yet, never those words", () => {
+    expect(fact("icp.rule")!.state).toBe("proposed");
+    // Its own part shows it, so the rules don't offer it a second time as something plays follow.
+    expect(fact(`rules.${ICP_STANDARD}`)).toBeUndefined();
+    expect(sheet().sections.flatMap((s) => s.facts).filter((x) => x.says.includes(WORDS))).toHaveLength(1);
     expect(yes().kind).toBe("approved");
-    expect(standard()).toBe(WORDS);
-    expect(existsSync(file("standards.proposed.json"))).toBe(false);
+    expect(standard()).toStartWith("Not known yet:");
+    expect(JSON.parse(readFileSync(file("standards.proposed.json"), "utf8")).standards).toMatchObject([{ key: ICP_STANDARD, rule: WORDS }]);
     expect(approvedProfile(t.f, "acme")).toBeNull();
   });
 
   test("gives way to the profile a person words in the same yes", async () => {
     await live("few", null);
-    expect(fact(`rules.${ICP_STANDARD}`)!.says).toContain(WORDS);
-    // The client's words are a question, so a size alone doesn't answer it. The page has a line for each part of the answer.
-    await expect(approve(t.f, "acme", { expect: sheet().hash, corrections: ["icp.size=50-1,000"], width: 80 })).rejects.toThrow("Which are targets, and which never?");
-    expect(fact("icp.never")).toMatchObject({ state: "gap", says: expect.stringContaining("not settled") });
-    const words = ["icp.size=50-1,000", "icp.countries=any", "icp.industries=any", "icp.never=none"];
+    expect(fact("icp.background")!.says).toContain(WORDS);
+    // They rule nothing out, so a size alone is an answer: the reading says what the rest is.
+    const words = ["icp.size=50-1,000"];
     const first = await approve(t.f, "acme", { expect: sheet().hash, corrections: words, width: 80 });
     expect(first.outcome.kind).toBe("read");
     expect(standard()).toBeUndefined();

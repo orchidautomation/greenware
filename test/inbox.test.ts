@@ -1,7 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { advance } from "../src/core/engine.ts";
 import { INBOX_KINDS, inboxLine, listInbox } from "../src/core/inbox.ts";
-import { createPlay } from "../src/core/play.ts";
+import { inboxItemLines } from "../src/cli/inbox-view.ts";
+import { createPlay, savePlay, setStatus } from "../src/core/play.ts";
+import { inboxItemLines as panelLines } from "../src/tui/now.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -20,6 +22,18 @@ test("a play waiting on questions is one 'waiting' item with its next command", 
   expect(items[0]!.next).toContain("acme/many-01");
   expect(inboxLine(items)).toBe("gw: 1 waiting");
   expect(listInbox(t.f, { client: "other" })).toEqual([]);
+});
+
+test("a person reads their own placeholders in the inbox and in the board's panel, and --json keeps the engine's", () => {
+  t = tempFactory();
+  const p = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p" });
+  setStatus(t.f, savePlay(t.f, { ...p, stage: "verify" }), "manual", "Verify needs a person: A1 failed");
+  const [item] = listInbox(t.f);
+  expect(item!.next).toBe('gw accept acme/p --comment "<their words>"');
+  for (const lines of [inboxItemLines([item!], 120), panelLines(item!).map((l) => l.text)]) {
+    expect(lines.join("\n")).toContain('gw accept acme/p --comment "<your words>"');
+    expect(lines.join("\n")).not.toContain("<their");
+  }
 });
 
 test("kinds are ordered worst first, and an empty inbox has an empty line", () => {
