@@ -81,7 +81,9 @@ test("while who the client sells to isn't known, no file a play can read holds a
   expect(readFileSync(join(root, "client", "CLAUDE.md"), "utf8")).toMatch(/## ICP\n\nNot known yet: [\s\S]*## ICP exclusions\n- Resellers\n\n## CRM\n- Salesforce/);
   // Nothing a removed section rules out is lost, and the words that took the profile's place in the standard are there, as not agreed.
   const copied = readFileSync(join(root, "client", "CLAUDE.md"), "utf8");
-  for (const i of HEADINGS.keys()) expect(copied).toContain(`From the client's file, not agreed yet. gw can't tell which of these are ruled out. Don't target by them, and ask a person about any company they may rule out:\n\n> #### Not a fit\n> - Never list-${i} agencies\n`);
+  for (const i of HEADINGS.keys()) expect(copied).toContain(`\n> #### Not a fit\n> - Never list-${i} agencies\n`);
+  // One notice over each section; the last heading stands inside the one before.
+  expect(copied.split("From the client's file, not agreed yet. gw can't tell which of these are ruled out. Don't target by them, and ask a person about any company they may rule out:\n\n> #### Not a fit\n").length - 1).toBe(HEADINGS.length - 1);
   expect(copied).toMatch(/\n## What was said of the customer profile\n\nNot known yet: [^\n]*\n\nFrom the icp\.company\.default standard \(v\d+\), not agreed yet\. [^\n]*:\n\n> Ambitious teams that love a good story, for example in Norway\.\n> Match Fishing by industry\. Only Norway\. Never sell to list-9 agencies\.\n$/);
   expect(readFileSync(join(root, "client", "research", "brief.md"), "utf8")).toMatch(/## Summary\nAcme sells software\.[\s\S]*## Signals\n- Hiring[\s\S]*## Kickoff questions\n- Who signs\?/);
   // The cuts that had nothing to do with it stay, and so does everybody a play keeps out.
