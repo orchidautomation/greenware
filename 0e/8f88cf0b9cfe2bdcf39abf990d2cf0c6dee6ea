@@ -1,0 +1,9 @@
+test/who-gets-it.test.ts
+  ai_agent 96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "0e8f88cf0b9cfe2bdcf39abf990d2cf0c6dee6ea",
+  "prompts": {}
+}
