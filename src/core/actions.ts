@@ -14,6 +14,7 @@ import { checkedStart } from "./live-lists.ts";
 import { ownJudgment } from "./said-done.ts";
 import { readLedger } from "./ledger.ts";
 import { appendEvent, loadPlay, type PlayRef, readEvents, refString, setStatus } from "./play.ts";
+import { stillOpen } from "./still-open.ts";
 
 export interface PersonActionOptions {
   /** Ids the person acknowledged the factory doesn't own (`gw action --acknowledge-unowned <id>`). */
@@ -187,6 +188,15 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean, shown?: s
       return ` (its name in Clay couldn't be read${was})`;
     };
     if (play.status !== "stopped" && play.status !== "done" && play.status !== "retired") blockers.push("Stop this play with gw stop before retiring its resources.");
+    // A version that goes live after this would run on audiences and fields that are gone.
+    for (const x of stillOpen(f, play)) {
+      const line = `${x.what}. ${x.unread ? "If it is still open in Clay, deny it there before you confirm" : `${x.todo}. Then run gw retire again`}.`;
+      if (!x.unread) blockers.push(line);
+      else {
+        open.push(line);
+        if (!confirm) lines.push(line);
+      }
+    }
     const done = resources.filter(({ resource: r }) => r.retiredAt).length;
     if (done) lines.push(`Already retired: ${done} resource(s).`);
     const deleted = new Set<string | undefined>();

@@ -77,6 +77,7 @@ import { clayList, LOOP_FROM, writeList } from "./fix-list.ts";
 import { capReasons, changedSinceRefused, type DraftRefusal, earlierPublishes, GO_LIVE_REFUSED, refusedDraft, reopenForDraft, SAME_REFUSAL, sameReason } from "./publish-refusal.ts";
 import { earlierPublish, personSaidGo, saysGo } from "./earlier-publish.ts";
 import { leftByPublish, liveAfterRefusal, liveAtGateB, liveWaysOn } from "./live-version.ts";
+import { stillOpen } from "./still-open.ts";
 import { deletedOnceLive, isDeleted, withWayOn } from "./way-on.ts";
 import { overlapNote, publishInTurn } from "./overlap.ts";
 import { asksAgain, answered as clarifyAnswered, countAtGateB, endUnapplied, pickUp, voidApproval, wordsOf } from "./pick-up.ts";
@@ -2400,10 +2401,13 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
     if (open) stopped = setStatus(f, stopped, "stopped", `${stopped.statusMessage} · ${open.why}`);
     // Whoever takes the play off the board has to know when a version of it runs on, or may start to.
     const left = leftByPublish(f, play);
-    if (left) return setStatus(f, stopped, "stopped", `${stopped.statusMessage} · ${left.what}. ${left.todo ?? "It keeps running until somebody unpublishes it in Clay"}`);
-    const live = liveAfterRefusal(f, stopped);
-    if (!live) return stopped;
-    return setStatus(f, stopped, "stopped", `${stopped.statusMessage} · ${"live" in live ? `${live.live}. It keeps running until somebody unpublishes it in Clay` : `Clay didn't answer whether a version is live since it refused the last draft (${live.unread}): look at ${play.publishRefused!.workflowId} in Clay`}`);
+    const live = left ? null : liveAfterRefusal(f, stopped);
+    const says = [
+      ...(left ? [`${left.what}. ${left.todo ?? "It keeps running until somebody unpublishes it in Clay"}`] : []),
+      ...(live ? ["live" in live ? `${live.live}. It keeps running until somebody unpublishes it in Clay` : `Clay didn't answer whether a version is live since it refused the last draft (${live.unread}): look at ${play.publishRefused!.workflowId} in Clay`] : []),
+      ...stillOpen(f, play).filter((x) => x.what !== left?.what && !open?.why.includes(x.what)).map((x) => `${x.what}. ${x.todo}`),
+    ];
+    return says.length ? setStatus(f, stopped, "stopped", `${stopped.statusMessage} · ${says.join(". ")}`) : stopped;
   } finally {
     lease.release();
   }

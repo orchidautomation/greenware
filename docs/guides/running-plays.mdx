@@ -2303,7 +2303,8 @@ A publish can time out and still go live later, with the draft as it is by then.
 - Build doesn't get the draft, the tested values aren't put back, and `gw reopen` is refused with what to do in Clay. Nothing changes the draft Clay may still publish. Once you have done it, `gw reopen` works: it checks Clay itself.
 - `gw retry` may publish again, but only while the draft is exactly the one you approved. That can't double anything: Clay keeps the live version when an unchanged draft is published again, and Greenware never launches sequences.
 - Once Clay has refused the draft, `gw retry` doesn't publish it again. It waits for the open publish to be settled, then goes back to Build with the refusal it already has. A read that fails on the way doesn't lose that refusal.
-- `gw stop` says which publish may still go live, so you can deny or check it.
+- Publish doesn't give the play back to Gate B either, for whatever reason your approval has to be asked again. It stops and says what to settle in Clay; after that, `gw retry` takes the play to Gate B.
+- `gw stop` says which publish may still go live, at any stage, so you can deny or check it. `gw retire` changes nothing until you have.
 - Nothing starts Publish without you: not the open board, a wait that is over, `gw run`, nor Greenware's own second try. The play stops, whatever else went wrong, and its next step says what Clay holds. `gw run` only looks: it records a version that is live as you approved it, or stops again. It ends when Clay shows that nothing is open, or when you have looked and run `gw retry`. A `gw retry` stands for the run it starts, so one that was cut off before Publish began is asked for again.
 
 If the version turns out to be live, `gw retry` records it and nobody has to do anything. Otherwise look at the workflow in Clay and record that it never went live, with the command in the play's message:
@@ -2531,7 +2532,7 @@ Publish makes the same check again just before it publishes, and one client's wo
 acme/lookalikes-02  Gate B · gate · Not published: acme/lookalikes-01: wf_twin1 "Closed-won lookalikes" (same name and audience) is live now and wasn't when Gate B was approved, so both could reach the same people · It waits at the gate again · Gate B: approve publishing wf_twin34 …
 ```
 
-Nothing was published, and the earlier approval no longer counts. Decide again: approve with `--ack-live wf_twin1` to run both, or reject.
+Nothing was published, and the earlier approval no longer counts. (When [an earlier publish of that play may still go live](#a-publish-without-an-answer), it stays at Publish until you have settled that.) Decide again: approve with `--ack-live wf_twin1` to run both, or reject.
 
 ## When a play stops for you
 

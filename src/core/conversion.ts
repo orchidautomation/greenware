@@ -8,7 +8,7 @@ import { type Factory, loadClient } from "./factory.ts";
 import { unconfirmedMessage } from "./journal.ts";
 import { nowIso } from "./fsutil.ts";
 import { isConversion, type LedgerCall, readLedger, resolvable, resolveInterruptedCall } from "./ledger.ts";
-import { approvalDecision } from "./live-version.ts";
+import { approvalDecision, type MayLand } from "./live-version.ts";
 import { appendEvent, playDir, readEvents, refString } from "./play.ts";
 import { isOpen, MAY_LAND, notLiveCommand, type PublishCall, UNDECIDED } from "./publish-refusal.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
@@ -345,6 +345,19 @@ function leftByEarlier(f: Factory, play: PlayState, calls: PublishCall[], stage:
   return null;
 }
 
+/** Every request to make this play's function that nobody decided in Clay, or that couldn't be read. `denied` gets the calls whose request ended without one. */
+export function heldConversions(f: Factory, play: PlayState, stage: Stage = "human", denied = new Set<PublishCall>()): MayLand[] {
+  return (conversionsSent(f, play) as LedgerCall[]).flatMap((c) => {
+    const id = c.heldRequest;
+    if (!id || c.resolution) return [];
+    const decision = approvalDecision(f, play, id, stage);
+    if (decision === "unread") return [{ what: `Clay approval ${id}, for making the function, couldn't be read`, todo: "Wait until Clay answers", unread: true }];
+    if (!decision) return [{ what: `Clay approval ${id} is undecided, and approving it would still make the function`, todo: `Deny ${id} in Clay` }];
+    if (decision !== "approved") denied.add(c);
+    return [];
+  });
+}
+
 /**
  * What a function play's reopening has to wait for, as Clay shows it now: a function that was made, a request Clay holds,
  * or a conversion that may still make one. Null when nothing was sent, or nothing of it is there and nothing can land.
@@ -359,14 +372,8 @@ export function leftByConversion(f: Factory, play: PlayState, stage: Stage = "hu
   if (problem) return { what: `Clay was asked to make a function for it, and ${problem}, so gw can't look for that function`, todo: putItBack(play), again: true };
   if (!snap?.functionTarget) return null;
   const denied = new Set<PublishCall>();
-  for (const c of sent as LedgerCall[]) {
-    const id = c.heldRequest;
-    if (!id || c.resolution) continue;
-    const decision = approvalDecision(f, play, id, stage);
-    if (decision === "unread") return { what: `Clay approval ${id}, for making the function, couldn't be read`, todo: "Wait until Clay answers", again: true };
-    if (!decision) return { what: `Clay approval ${id} is undecided, and approving it would still make the function`, todo: `Deny ${id} in Clay`, again: true };
-    if (decision !== "approved") denied.add(c);
-  }
+  const [held] = heldConversions(f, play, stage, denied);
+  if (held) return { what: held.what, todo: held.todo, again: true };
   const read = reader(f, play, stage);
   const mine = sent.filter((c) => ofGroup(snap)(c) && !refused(c) && !denied.has(c));
   const end = `End the play instead: ${endPlay(play)}`;

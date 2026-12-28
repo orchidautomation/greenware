@@ -1274,7 +1274,7 @@ function recordLive(f: Factory, play: PlayState): void {
 
 /** Why a yes given on "a yes publishes nothing" is asked again: the draft it was to put on record isn't what is live. */
 const yesOnlyRecords = (live: string | null): string =>
-  `Publish came back and published nothing: when you approved, this draft was live in Clay already and your yes only put it on record. ${live ? `Clay shows snapshot ${live} live now` : "Clay shows no version live now, so another yes publishes it"}`;
+  `when you approved, this draft was live in Clay already and your yes only put it on record. ${live ? `Clay shows snapshot ${live} live now` : "Clay shows no version live now, so another yes publishes it"}`;
 
 function publishPlay(f: Factory, play: PlayState, { owed, unasked }: PublishRun, look: Look): PublishResult {
   if (play.deliverable === "one_off_search") {
@@ -1393,7 +1393,13 @@ function publishPlay(f: Factory, play: PlayState, { owed, unasked }: PublishRun,
   // Read before acting: a run that died after Clay confirmed the publish must record it, never publish a second version.
   const before = readWorkflow();
   if (typeof before === "string") return { ok: false, error: before };
-  if (approval?.onlyRecords && (edits.length || before.publishedSnapshotId !== snap.snapshotId)) return { ok: false, backToGateB: true, error: yesOnlyRecords(before.publishedSnapshotId) };
+  if (approval?.onlyRecords && (edits.length || before.publishedSnapshotId !== snap.snapshotId)) {
+    const why = yesOnlyRecords(before.publishedSnapshotId);
+    const out = stillOut(f, play, "publish", look.requests);
+    return out
+      ? { ok: false, final: true, error: `Publish needs another yes: ${why}. gw published nothing now. ${out.what}. ${out.todo}. ${thenGateB(play)}` }
+      : { ok: false, backToGateB: true, error: `Publish came back and published nothing: ${why}` };
+  }
   if (goesLive && before.publishedSnapshotId === goesLive) {
     if (!edits.length) return recordApproved(before, null, true);
     const back = readBackPublished(f, play, snap.workflowId, edits);
@@ -1508,6 +1514,8 @@ function publishPlay(f: Factory, play: PlayState, { owed, unasked }: PublishRun,
   }
   // Last of all, so it is as new as it can be: a play approved beside this one may have gone live since.
   const beside = liveBesides(f, play, snap.workflowId, approval);
+  const landing = beside?.backToGateB && elsewhere();
+  if (landing) return { ok: false, final: true, error: `${beside!.error}. gw published nothing now. ${landing}. ${journal ? `Then gw retry ${refString(play)}` : thenGateB(play)}` };
   if (beside) return { ok: false, ...beside, ...(journal ? { error: `${beside.error}. Its go-live edits are already in the draft, so unpublish it in Clay and gw retry ${refString(play)}, or gw reopen ${refString(play)} --gate B to decide again`, backToGateB: undefined } : {}) };
   // Publishing would replace what somebody put live: they are told before, never after.
   if (before.publishedSnapshotId) return { ok: false, error: notApproved(play, snap.workflowId, `is live at snapshot ${before.publishedSnapshotId}, and ${NO_RECORD}, or an earlier publish landed. gw published nothing over it`) };
@@ -1587,6 +1595,9 @@ function publishPlay(f: Factory, play: PlayState, { owed, unasked }: PublishRun,
   if (typeof back === "string" || back.errors.length) return liveButWrong(publishing, back);
   return recordApproved(after, out?.publishedVersion ?? null, false, back.applied);
 }
+
+/** How a stop ends when Gate B asks again, once nothing of an earlier publish is open any more: the person decides on what can't change under them. */
+const thenGateB = (play: PlayState): string => `Then the play goes back to Gate B: gw retry ${refString(play)}`;
 
 /** A refusal a person has to sort out: something outside the draft, or an answer that doesn't show what it is about. */
 const personDecides = (play: PlayState, refusal: Refused, failure: string, shown: string): string =>
