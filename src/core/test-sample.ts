@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { failedBefore, unreadBefore } from "./failed-checks.ts";
 import { join } from "node:path";
 import { answerOf, clayx } from "../clay/clayx.ts";
 import { noBuildLoopLeft } from "./checks.ts";
@@ -332,7 +333,9 @@ function goesOnPrompt(f: Factory, play: PlayState): string {
 export function provenSoFar(f: Factory, play: PlayState): Pick<GoesOn, "runs" | "proven"> {
   const v = reportOf(f, play);
   if (!v || v.snapshotId !== snapshotOf(f, play)?.snapshotId) return { runs: [], proven: [] };
-  const proven = v.verdicts.flatMap((x) => (x.status === "passed" || x.status === "step_tested" ? [{ id: x.id, rowIds: x.rowIds, hash: verdictHash(x) }] : []));
+  // One that failed earlier, and that no new run on real records has cleared, is tested again: never told as proven too.
+  const again = new Set([...failedBefore(f, play), ...unreadBefore(f, play)]);
+  const proven = v.verdicts.filter((x) => !again.has(x.id)).flatMap((x) => (x.status === "passed" || x.status === "step_tested" ? [{ id: x.id, rowIds: x.rowIds, hash: verdictHash(x) }] : []));
   return withRows(f, play, { runs: v.runs.map(({ runId, rowId }) => ({ runId, rowId })), proven });
 }
 
