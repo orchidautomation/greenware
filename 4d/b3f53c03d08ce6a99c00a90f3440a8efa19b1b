@@ -1,0 +1,21 @@
+test/natural-answers.test.ts
+  s_924fde6b1f41d1::t_8a132b80a67211 94-98,253,267
+src/core/gates.ts
+  s_924fde6b1f41d1::t_8a132b80a67211 1631
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "4db3f53c03d08ce6a99c00a90f3440a8efa19b1b",
+  "prompts": {},
+  "sessions": {
+    "s_924fde6b1f41d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7d723258-50b6-4dee-bbd4-4bbd2069350c",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
