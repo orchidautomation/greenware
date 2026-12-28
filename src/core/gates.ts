@@ -1296,8 +1296,8 @@ const afterKey = (text: string, key: string): string | null => {
 };
 /** Takes the recommendation of a decision the plan holds as data, by saying so. */
 const asRecommended = (answer: string): boolean => /^(?:yes\W+)?(?:as )?(?:you )?recommend(?:ed)?$/i.test(bare(answer));
-/** An answer that is only the recommendation, by that name: "the default", "go with your recommendation". */
-const NAMES_DEFAULT = /^(?:(?:take|use|go with|accept|keep) )?(?:the |your |its )?(?:defaults?|recommendations?|recommended(?: one)?)$/i;
+/** An answer that is only the recommendation, by that name: "the default", "ok, as recommended", "go with your recommendation, thanks". */
+const NAMES_DEFAULT = /^(?:(?:ok|okay|yes)\W+)?(?:(?:take|use|go with|accept|keep) )?(?:the |your |its |as (?:you )?)?(?:defaults?|recommend(?:ations?|ed)?(?: one)?)(?:\W+(?:please|thanks|thank you))?$/i;
 const plainYes = (answer: string): boolean => isYes(answer) || isYes(bare(answer));
 
 /**
@@ -1629,15 +1629,17 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
     // "1: yes, not the customers one" says one thing and then another; "1: 25 a day" says one.
     const goesOn = /^(?:yes|yep|yeah|no|nope|ok|okay|sure|agreed)\b|[,.;(+&]|\s[-–—]\s|\b(?:and|but|not|except|without|[qu]?\d+(?=\s*(?:$|out\b)))\b/i.test(answer);
     if (said.names.length > 1 && !chosen && (goesOn || !colon({ text, line }))) return true;
-    // "1 yes, 2 yes, 3 yes, but not 2": the number it ends with is another question, whatever that one's own answer is.
-    const last = /(?:^|\D)(\d+)\W*$/.exec(answer)?.[1];
-    if (!colon({ text, line }) && open.some((d) => d.name === last && !said.names.includes(d.name))) return true;
+    // Another question named inside this answer, by its number or key. An amount ("within 2 weeks") names none.
+    const names = (d: OpenDecision) => !said.names.includes(d.name) && [d.name, ...keysOf(d)].some((name) => [...answer.matchAll(new RegExp(String.raw`(?<![\w.])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\w%]|[.:]\d)`, "gi"))].some((m) => !counted(answer.slice(m.index + m[0].length).replace(/^\s*out\b/i, "").trim())));
+    // "1 yes, 2 yes, 3 yes, but not 2", where that question would get a yes; and "1: yes, but not 2; rest as recommended".
+    const saysYes = (d: OpenDecision) => typed.some((x) => x.said?.names.includes(d.name) && (plainYes(x.said.answer) || classifyReply(x.said.answer) === "default"));
+    if (!chosen && open.some((d) => names(d) && ((!colon({ text, line }) && saysYes(d)) || (!own(d) && typed.some((x) => x.said && !x.said.label))))) return true;
     const at = typed.findIndex((x) => x.said?.names.includes(said.names[0]!));
     return typed.some((x, i) => {
       if (!x.said || x.said.names.some((n) => said.names.includes(n))) return false;
       if (!x.said.label) {
         const alone = /^(?:and )?(?:the )?(?:all|rest|others) (?:as )?recommended[.!]?$/i.test(x.text.trim()) && (x.line === x.text || /,\s*$/.test(x.line.slice(0, x.line.indexOf(x.text))));
-        return !chosen && !(colon({ text, line }) && alone && (!goesOn || (onReview && AS_PRINTED.test(x.text))));
+        return !chosen && !(colon({ text, line }) && alone && !goesOn);
       }
       if (x.said.names.length < 2 || (chosen && i < at)) return false;
       return !(colon({ text, line }) && (colon(x) || (x.line.includes(x.text) && asRecommended(x.said.answer))) && !goesOn && (x.line !== line || i < at || /^\s*[,.;!?]/.test(line.slice(line.indexOf(text) + text.length)) || /[.;!?]$/.test(text)));
@@ -1949,8 +1951,10 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
   const still = (missing.length ? ` Still open: ${missing.map(decisionLine).join("; ")}.${example ? ` Answer ${missing.length === 1 ? "it" : "each"} by its number or name, for example "${example}".` : ""}` : "") + also + noneGetIt(f, state, missing, also);
   const settled = { settled: sorted.rulings, means: meaningOf({ ...sorted, open }), asked: sorted.confirm.map((c) => c.line), open: missing.map((d) => d.name) };
   // What the person ruled on stays as typed; what they left out takes the recommendation, or waits for their words.
-  // Next to a ruling gw can't place, a recommendation filled in could contradict it: each open one waits for their words.
-  const asks = missing.filter((d) => !d.follow || leftOpen.has(d.name) || sorted.unplaced.length);
+  // Next to a ruling gw can't place, or an answer that may be about another question, a recommendation filled in could
+  // contradict it: each open one waits for their words.
+  const doubt = sorted.doubt || (missing.length > 0 && sortWords(state, [...sorted.rulings, "rest as recommended"].join("\n"), pending, open).doubt);
+  const asks = missing.filter((d) => !d.follow || leftOpen.has(d.name) || sorted.unplaced.length || doubt);
   const unasked = sorted.unsettled.filter((u) => !numberedAs(`${u.name}: x`)).map((u) => u.name).filter((n) => !missing.some((d) => d.name === n));
   const finish = (kept: string[]) => [...kept, ...[...unasked, ...asks.map((d) => d.name)].map((n) => `${n}: <your ruling>`), ...(missing.length > asks.length ? [`${kept.length || asks.length || unasked.length ? "rest" : "all"} as recommended`] : [])].join("\n");
 
@@ -2027,9 +2031,6 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
   const vague = classifyReply(words) === "vague" ? `${WHAT_IS_WRONG} ` : "";
   const line = inFull(canStand ? words : finish([...withAsIs.rulings, ...withAsIs.rest]));
   const again = wordsAgain(f, state, line);
-  // `--as-is` never takes a recommendation the person hasn't been shown: it could be the question they turned down.
-  const unseen = sorted.doubt && missing.length > asks.length && !again.asks;
-  const held = unseen && sortWords(state, line, pending, open, flags.asIs, false, flags.expectedArtifactHash !== undefined).refused.length > 0;
   const what = again.asks
     ? "without your answers, which an approval doesn't change"
     : canStand
@@ -2037,8 +2038,9 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     : "with your words on record and every open decision answered";
   return new WordsRefused(
     why,
-    { go: unseen
-      ? `To ${held ? "see every answer first" : "approve"}, with the recommendation where you gave none: ${approveCommand(f, state, gate, flags, again.beside, flags.asIs === true)}.${held ? " It approves nothing until you confirm what it shows." : ""}`
+    // `--as-is` never takes a recommendation the person hasn't been shown: it could be the question they turned down.
+    { go: doubt && missing.length && !again.asks
+      ? `To approve, put your decision in: ${approveCommand(f, state, gate, flags, again.beside, flags.asIs === true)}.`
       : `To approve exactly what the gate shows, ${what}: ${approveCommand(f, state, gate, flags, again.beside, !again.asks || !!again.beside)}.`, back: `To send it back with your words: ${vague}${rejectCommand(f, state, gate, back, flags)}.${asksBeside(f, state, back)}` },
     words,
     canStand,

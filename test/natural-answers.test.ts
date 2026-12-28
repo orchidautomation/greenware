@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { cpSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderDecisions } from "../src/core/gate-decisions.ts";
-import { type ApprovalComment, approvalWords } from "../src/core/gates.ts";
+import { type ApprovalComment, approvalWords, reviewGate } from "../src/core/gates.ts";
 import { advance } from "../src/core/engine.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { maestroBrief } from "../src/herdr/maestro.ts";
@@ -281,7 +281,7 @@ describe("nothing is guessed", () => {
       const kept = join(fn.f.root, "function-at-gate-a");
       cpSync(playDir(fn.f, ref), kept, { recursive: true });
       /** What Build is told of each question, or the refusal. */
-      const answer = (kind: "workflow" | "function", comment: string, asIs?: true): string[] | string => {
+      const answer = (kind: "workflow" | "function", comment: string, asIs?: true, reviewed = false): string[] | string => {
         const f = kind === "workflow" ? t.f : fn.f;
         if (kind === "workflow") ask(questions);
         else {
@@ -290,7 +290,7 @@ describe("nothing is guessed", () => {
         }
         let told: ApprovalComment | undefined;
         try {
-          decideGate(f, ref, { gate: "A", decision: "approved", comment, asIs, commented: (c) => (told = c) });
+          decideGate(f, ref, { gate: "A", decision: "approved", comment, asIs, ...(reviewed ? { expectedArtifactHash: reviewGate(f, ref, "A").hash } : {}), commented: (c) => (told = c) });
         } catch (e) {
           expect(loadPlay(f, ref).stage).toBe("gate_a");
           return (e as Error).message;
@@ -305,6 +305,8 @@ describe("nothing is guessed", () => {
         // "in your words" stands there only when an answer isn't a recommendation.
         expect([kind, words, said.replace("exactly this, and would", "exactly this, in your words, and would")]).toEqual([kind, words, expect.stringContaining(shown)]);
         expect(said).toContain("--as-is");
+        // The same with the review it is for (--expect), as every command gw prints has it.
+        expect([kind, words, answer(kind, words, undefined, true)]).toEqual([kind, words, expect.stringContaining(`2. Email existing customers too? → "${answers[1]}"`)]);
         expect([kind, words, answer(kind, words, true)]).toEqual([kind, words, answers]);
       };
       for (const kind of ["workflow", "function"] as const) {
@@ -320,9 +322,10 @@ describe("nothing is guessed", () => {
           // Anything else gw would read as the default: only the recommendation by its name takes it at once.
           ...["skip!!", "Skip…", "just skip", "_skip_", "skip?", "no whatever", "nope, whatever", "as recommended, no", "don't care"].map((no) => [`1: yes; 2: ${no}; 3: yes`, "yes", yes, "yes"]),
           ...["nope, whatever", "sorry no whatever", "as recommended, no"].map((no) => [`1 yes, 2 ${no}, 3 yes`, "yes", yes, "yes"]),
-          // Another question's number at the end of an answer, though that question has a yes of its own.
+          // Another question's number inside an answer, though that question has a yes of its own.
           ["1 yes, 2 yes, 3 yes, but not 2", "yes", "yes", "yes, but not 2"],
           ["1 yes, 2 yes, 3 yes. Skip 2.", "yes", "yes", "yes. Skip 2"],
+          ["1 yes, 2 yes, 3 yes, but not 2 please", "yes", "yes", "yes, but not 2 please"],
         ]) held(kind, words!, answers);
         for (const [words, ...answers] of [
           ["1 yes, 2 no, 3 yes", "yes", "no", "yes"],
@@ -330,16 +333,15 @@ describe("nothing is guessed", () => {
           ["1: 25 a day; rest as recommended", "25 a day", yes, yes],
           ["all as recommended", yes, yes, yes],
           ["1 yes, 2 the default, 3 yes", "yes", yes, "yes"],
+          ["1 yes, 2 as recommended please, 3 yes", "yes", yes, "yes"],
           ["1: yes; 2: go with your recommendation; 3: yes", "yes", yes, "yes"],
-        ]) expect([kind, words, answer(kind, words!)]).toEqual([kind, words, answers]);
+        ]) for (const reviewed of [false, true]) expect([kind, words, answer(kind, words!, undefined, reviewed)]).toEqual([kind, words, answers]);
       }
-      // With a question left open, the command never takes its recommendation with --as-is before the person has seen it.
-      for (const words of ["1 and 3 yes but not 2", "1 and 3 yes, skip 2", "1 yes, not 2, 3 skip"]) {
+      // With a question left open, the command asks for its answer: it never takes the recommendation the person may have turned down.
+      for (const words of ["1 and 3 yes but not 2", "1 and 3 yes, skip 2", "1 yes, not 2, 3 skip", "2 skip, 3 yes", "1 yes, 3 yes, but not 2", "1 yes, 3 yes. Skip the second one", "3 yes, not 2, 1 yes"]) {
         const said = String(answer("workflow", words));
-        expect([words, said]).toEqual([words, expect.stringContaining("Still open: 2. Email existing customers too?")]);
-        expect([words, said.includes("--as-is")]).toEqual([words, false]);
-        const command = /To see every answer first, .*?--comment "([^"]+)"/.exec(said)![1]!;
-        expect([words, answer("workflow", command)]).toEqual([words, expect.stringContaining(`2. Email existing customers too? → "${yes}"`)]);
+        expect([words, said]).toEqual([words, expect.stringMatching(/Still open: .*To approve, put your decision in: gw approve .*[12]: <your ruling>/)]);
+        expect([words, said.includes("--as-is"), said.includes("rest as recommended")]).toEqual([words, false, false]);
       }
       // A function's own text may use a number gw didn't find, so Q2 goes to Build. It is question 2 as likely as not.
       held("function", "Q2: no; all as recommended", [yes, yes, yes]);
