@@ -186,6 +186,28 @@ export function gateBNeeds(f: Factory, play: PlayState): { short: string; proble
   return open ? { short: `${open.key} is still open`, problem: `still needs you: ${holding.map((x) => `${x.key} (${x.what})`).join("; ")}. To publish without ${holding.length === 1 ? "it" : "them"}, approve with ${holding.map((x) => `--ack-todo ${x.key}`).join(" ")}`, command: open.command, value: false } : null;
 }
 
+/** Why approving Gate B is refused until a value is in the draft, and each command that gets there. */
+export interface GateBRefusal { short: string; why: string; ways: { does: string; command: string }[] }
+
+/** What Gate B's block says under YOUR ANSWER while a value is missing: no flag gets past it. Null when none is. */
+export function gateBRefusal(f: Factory, play: PlayState): GateBRefusal | null {
+  const needs = gateBNeeds(f, play);
+  if (!needs?.value) return null;
+  const settings = new Map(personTodos(f, play).map((x) => [x.key, x.setting?.name ?? x.key]));
+  const open = owedTodos(f, play).filter((x) => x.holds && x.needsValue);
+  const lacks = draftLacks(f, play);
+  const one = open.length + lacks.length === 1;
+  return {
+    short: needs.short,
+    why: [...open.map((x) => `the workflow needs ${settings.get(x.key)}, and only you can give it`), ...missingWords(lacks, "draft")].join(". Also, "),
+    ways: [
+      ...open.map((x) => ({ does: `Give ${settings.get(x.key)}`, command: x.command })),
+      { does: `${open.length ? "Then have" : "Have"} Build put ${one ? "it" : "them"} in, and Verify test that draft`, command: rebuildCommand(play) },
+      ...lacks.flatMap((x) => (x.notNeeded ? [{ does: `Or, if ${notNeededWhen(x)}`, command: x.notNeeded }] : [])),
+    ],
+  };
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // What Clay can answer
 

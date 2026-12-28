@@ -89,4 +89,12 @@ const WHY: Record<NonNullable<Found["why"]>, string> = {
 /** `"Closed-won" (wf_1), created 2026-12-27 15:04 UTC, not published`: what a person needs to know it by. */
 export const foundLine = (x: Found): string =>
   `${JSON.stringify(x.name.replace(/\s+/g, " ").slice(0, 80))} (${x.id}), created ${x.createdAt ? `${x.createdAt.slice(0, 16).replace("T", " ")} UTC` : "at a time Clay doesn't say"}${x.published === undefined || x.published === null ? "" : x.published ? ", published" : ", not published"}${x.state ? `, ${x.state}` : ""}`;
+/** When something was made against when the create was sent: ", 3 minutes after the call was sent". Empty when either time isn't known. */
+export function sinceSent(createdAt: string | null | undefined, sentAt: string | undefined): string {
+  const ms = time(createdAt) - time(sentAt);
+  if (Number.isNaN(ms)) return "";
+  const s = Math.round(Math.abs(ms) / 1000);
+  const [n, unit] = s < 120 ? [s, "second"] : s < 7200 ? [Math.round(s / 60), "minute"] : s < 172_800 ? [Math.round(s / 3600), "hour"] : [Math.round(s / 86_400), "day"];
+  return `, ${n} ${unit}${n === 1 ? "" : "s"} ${ms < 0 ? "before" : "after"} the call was sent`;
+}
 export const whyNot = (x: Found): string | undefined => x.why && WHY[x.why];

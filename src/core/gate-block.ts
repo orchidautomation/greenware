@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { confirmedInShort, confirmedOpening, NOTHING, otherwiseConfirmed, type Proof, stopTexts, WEAK } from "./confirmed.ts";
+import { confirmedInShort, confirmedOpening, earlierInShort, NOTHING, otherwiseConfirmed, type Proof, stopTexts, WEAK } from "./confirmed.ts";
 import { costCaps, creditEstimate, creditLines, draftEstimate, measuredCredits, measuredLine, othersLine, planEstimate, planVolume, spentLine } from "./credits.ts";
 import { type CutCount, cutLine, loadCounts, readCutCounts, utc } from "./cuts.ts";
 import { decidedSinceLines, decidedSincePlan, otherSinceLines, sincePlanLines } from "./decided.ts";
@@ -12,7 +12,7 @@ import { type Factory, loadClient } from "./factory.ts";
 import { type GateAList, gateAList } from "./gate-asks.ts";
 import { optionLabel } from "./gate-decisions.ts";
 import { builtSteps, type DraftSteps, draftStepLines, staysOffLines, stepLine } from "./gate-steps.ts";
-import { acceptanceIds, acceptanceWhy, holdoutsCoveredByDecision, listedAfterGateA, openDecisions, ownNumbers, pendingRulings, type OpenDecision, notCheckedLine, wasReviewed } from "./gates.ts";
+import { acceptanceIds, acceptanceWhy, holdoutsCoveredByDecision, listedAfterGateA, loadApproval, openDecisions, ownNumbers, pendingRulings, type OpenDecision, notCheckedLine, wasReviewed } from "./gates.ts";
 import { GOLIVE_FILE, goLiveEdits, type GoLiveView, goLiveLines, goLiveTriggers, loadGoLive, signedTriggerNames, triggerAudience } from "./golive.ts";
 import { type GoLiveChange, goLiveChange } from "./golive-changes.ts";
 import { rowAudienceIds } from "./audience-recipes.ts";
@@ -22,7 +22,7 @@ import { overlapLines } from "./overlap.ts";
 import { MOST_PLAN_LINES, type StopLine } from "./expected-stops.ts";
 import { exportCommands, resultsLine } from "./gate-b-ways.ts";
 import { creditLimit } from "./meter.ts";
-import { type OwedTodo, owedLines, owedTodos } from "./owed.ts";
+import { type GateBRefusal, gateBRefusal, type OwedTodo, owedLines, owedTodos } from "./owed.ts";
 import { readyFlag } from "./ready-reason.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { NAMES_NO_RISK, planRisks } from "./plan-risks.ts";
@@ -41,11 +41,12 @@ import { currentReading } from "./reading.ts";
 import { oneLine, visible } from "./reasons.ts";
 import { loadRequirements, type RequirementsFile } from "./requirements.ts";
 import {
+  audienceMapAtGate, type MapAtGate,
   answerLines, csvRowsLine, cut, fieldMeaningLines, type GateACreates, gateACreates, type GateBAssertion, type GateBReport, gateBReport, laterLines, ownRowsLine, plainLine, queryLines, replannedLines, repsChangedLines,
   type ReviewLine, runRowsLine, signalEventLines, todoText, unusedSuppressionLines,
-  optOutListLines,
+  optOutListLines, optOutRecordLines,
 } from "./review.ts";
-import type { PlayState } from "./schemas.ts";
+import { ApprovedCosts, type PlayState } from "./schemas.ts";
 import { declaredSends, sendLines } from "./send-to.ts";
 import { loadPrereqs, loadSetup, personTodos } from "./setup.ts";
 import { readSnapshot, shownSnapshot } from "./snapshot.ts";
@@ -113,8 +114,14 @@ export interface GateBlock {
   details: GateSection[];
   /** What a yes does, short enough to stand beside a prompt, its weight first. */
   yes?: string;
+  /** Before all of them: why this can't be approved yet, whatever is typed. It has a row of its own. */
+  besideFirst?: string;
   /** What must still be on screen beside a prompt, each a few words: what is newer than the plan, then the test runs that failed. The sections have it whole. */
   beside?: string[];
+  /** The same, but never cut to the row: checks that failed earlier and that nothing has proven since. */
+  besideWhole?: string[];
+  /** The same for people who may be contacted and shouldn't be. Each has a row of its own, so nothing else cuts it off. */
+  notLeftOut?: string[];
 }
 
 const HEAVY: Severity[] = ["bad", "warn", "good", "info", "dim"];
@@ -168,7 +175,10 @@ const firstReading = (r: Reading | null | undefined): GateSection[] =>
 /** Which part of the record is missing or damaged, and what can't be shown without it. */
 const unshown = (x: { missing?: string[] }): BlockLine[] => (x.missing ?? []).map((l) => line(l, "warn"));
 
-const besides = (short: readonly string[] = []): { beside?: string[] } => (short.length ? { beside: short.map(plainLine) } : {});
+const besides = (short: readonly string[] = [], notLeftOut: readonly string[] = []): Pick<GateBlock, "beside" | "notLeftOut"> => ({ ...(short.length ? { beside: short.map(plainLine) } : {}), ...(notLeftOut.length ? { notLeftOut: notLeftOut.map(plainLine) } : {}) });
+/** Whom a person agreed to leave out and is no longer comes before anything but a ledger that isn't whole. The rest stands with what could go wrong. */
+const lostFirst = (x: { notLeftOut?: ReviewLine[] }): BlockLine[] => taken((x.notLeftOut ?? []).filter((l) => l.tone === "bad"));
+const lostRest = (x: { notLeftOut?: ReviewLine[] }): BlockLine[] => taken((x.notLeftOut ?? []).filter((l) => l.tone !== "bad"));
 
 /** Who gets what each step sends, as send-to.ts words it. Its heading goes when every step is one that nobody gets anything from. */
 const whoGets = (lines: readonly ReviewLine[] = []): BlockLine[] => (lines.slice(1).every((l) => /→ nobody(?:: the plan says|, says the plan$)/.test(l.text)) ? taken(lines.slice(1), -1) : taken(lines));
@@ -196,8 +206,10 @@ export interface GateAFacts {
   moved?: ReviewLine[];
   /** The same in a few words, for beside a prompt. */
   movedShort?: string[];
-  /** People who said no and whom the plan doesn't leave out, one line each with its own tone: among the first lines at both gates. */
+  /** What the client's audience map says of whom the plan leaves out (ORCHID-746), one line each with its own tone: a red one is among the first lines at both gates. */
   notLeftOut?: ReviewLine[];
+  /** The same in a few words, each with a row of its own beside a prompt. */
+  notLeftOutShort?: string[];
   /** Records that are missing or damaged, and what can't be shown for it. */
   missing?: string[];
   idea: string;
@@ -213,6 +225,8 @@ export interface GateAFacts {
   gets?: ReviewLine[];
   /** Which saved opt-out lists it applies or only checks, and what the tests showed of them. */
   outs?: ReviewLine[];
+  /** Which opt-out field or list it reads, and that a second record with the same email isn't confirmed (opt-out-records.ts). */
+  records?: ReviewLine[];
   /** Published plays that the idea names, which keep running (live-workflows.ts). */
   keeps?: string[];
   counts: CutCount[];
@@ -411,7 +425,7 @@ function answersAtA(x: GateAFacts): BlockLine[] {
     ...(kept.length ? [said(line(`Kept from your earlier approval: ${kept.map((k) => k.text).join("; ")}`))] : []),
     ...(accepts.length ? [line("Approving also accepts:"), ...accepts.map((a) => said(line(a.what, a.kind === "field_budget" ? "warn" : "info", 1)))] : []),
     ...(x.guesses.length ? [line(`Approving accepts ${x.guesses.length === 1 ? "this guess, which" : `these ${x.guesses.length} guesses, which`} nobody confirmed:`), ...[...x.guesses].sort((a, b) => weight(a) - weight(b)).map((y) => line(`${stop(y.need)}: ${stop(y.taken)}${y.decides.length ? ` (decides: ${y.decides.map(stop).join("; ")})` : ""}`, weight(y) === 0 ? "warn" : "info", 1))] : []),
-    ...(x.assumed.length ? [line(`Approving keeps ${x.assumed.length === 1 ? "this answer" : `these ${x.assumed.length} answers`}${x.assumed.some((y) => y.accepted) ? ", defaults and the agent's own" : ", which you didn't type"}:`), ...x.assumed.map((y) => line(`${y.id} ${/[?.!:]$/.test(y.question) ? y.question : `${y.question}:`} ${y.answer} (${y.by})`, "info", 1)), ...(x.changeAssumed ? [line(`To change one: ${x.changeAssumed}`, "dim", 1)] : [])] : []),
+    ...(x.assumed.length ? [line(`Approving keeps ${x.assumed.length === 1 ? "this answer" : `these ${x.assumed.length} answers`}${!x.assumed.some((y) => y.accepted) ? ", which you didn't type" : x.assumed.length > 1 ? ", defaults and the agent's own" : ""}:`), ...x.assumed.map((y) => line(`${y.id} ${/[?.!:]$/.test(y.question) ? y.question : `${y.question}:`} ${y.answer} (${y.by})`, "info", 1)), ...(x.changeAssumed ? [line(`To change one: ${x.changeAssumed}`, "dim", 1)] : [])] : []),
     ...taken(g.creates.signals.filter((l) => l.tone !== "dim")),
   ];
   const made = g.creates.creates.length && x.workflow ? /^\s*(\d+) field/.exec(g.creates.creates[1]?.text ?? "") : null;
@@ -478,7 +492,7 @@ function blockA(x: GateAFacts): GateBlock {
     where: whereLine(x.where),
     sections: [
       ...section("first", "READ THIS FIRST", [
-        ...unreadLedger(x), ...unshown(x), ...taken(x.notLeftOut ?? []), ...taken(g.lead), ...taken(g.suppression), ...taken(g.replanned),
+        ...unreadLedger(x), ...lostFirst(x), ...unshown(x), ...taken(g.lead), ...taken(g.suppression), ...taken(g.replanned),
         ...(named ? g.risks.map((r) => line(`The plan itself says: ${r}`, "warn")) : []),
         ...(g.unreadable ? [line(`requirements.json can't be read (${g.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`, "bad")] : []),
         ...taken(g.creates.problem),
@@ -489,6 +503,7 @@ function blockA(x: GateAFacts): GateBlock {
         ...(g.profile ? [line(g.profile.text, g.profile.warn ? "warn" : "info")] : []),
         ...whoGets(x.gets),
         ...taken(x.outs ?? []),
+        ...taken(x.records ?? []),
         ...x.counts.filter(inFront).map((c) => countLine(c, x.countedAt)),
         ...(x.privateFields.length ? [line(`Keeps private data about people in Clay: ${quoted(x.privateFields)}`, "warn")] : []),
         ...taken(g.creates.names, -2),
@@ -504,6 +519,7 @@ function blockA(x: GateAFacts): GateBlock {
         ...taken(g.creates.ended, -1), ...taken(g.creates.leftover), ...taken(g.creates.reopened.filter((l) => l.tone !== "dim")),
         ...open.flatMap(needsDone),
         ...taken(g.creates.rows.filter((l) => l.tone === "warn")),
+        ...lostRest(x),
         ...(g.notOnboarded ? [line(g.notOnboarded, "warn")] : []),
       ]), ...otherPlays(x)]),
       ...section("answer", "YOUR ANSWER", answers),
@@ -511,7 +527,7 @@ function blockA(x: GateAFacts): GateBlock {
     ],
     details,
     ...(creates ? { yes: plainLine(creates) } : {}),
-    ...besides(x.movedShort),
+    ...besides(x.movedShort, x.notLeftOutShort),
   };
 }
 
@@ -532,8 +548,10 @@ export interface GateBFacts {
   held?: ReviewLine[];
   /** Why this can't be published as it was planned, and the command that plans it again. */
   replan?: string | null;
-  /** People who said no and whom the plan doesn't leave out, one line each with its own tone: among the first lines at both gates. */
+  /** What the client's audience map says of whom the plan leaves out (ORCHID-746), one line each with its own tone: a red one is among the first lines at both gates. */
   notLeftOut?: ReviewLine[];
+  /** The same in a few words, each with a row of its own beside a prompt. */
+  notLeftOutShort?: string[];
   missing?: string[];
   idea?: string;
   /** Decompose's first reading of the idea. */
@@ -567,16 +585,22 @@ export interface GateBFacts {
   /** The limits a person set on one run. */
   runCaps?: { id: string; credits: number }[];
   /** The steps that publishing turns on and no whole test ran, null when nobody can tell which, and Clay's estimate of the whole draft. */
-  untested?: { skipped: string[] | null; estimate: { total: number | null; atLeast: boolean; /** The draft has a waterfall, which Clay prices at the average of its providers. */ waterfall?: true; /** The functions it calls that have one inside, and those of which Clay didn't show enough to tell. */ inside?: string[]; unsure?: string[] } | null };
+  untested?: { skipped: string[] | null; estimate: { total: number | null; atLeast: boolean; /** The draft has a waterfall, which Clay prices at the average of its providers. */ waterfall?: true; /** The functions it calls that have one inside, and those of which Clay didn't show enough to tell. */ inside?: string[]; unsure?: string[]; /** An older gw built the draft and never looked inside them. `atLeast`: Clay's estimate is only the least for another reason too. */ unseen?: { atLeast: boolean } } | null };
   /** Who the tested rows go to, or that nobody gets them or that Greenware can't tell. */
   got: { text: string; short: string | null; tone?: "bad" | "warn" } | null;
   /** Who gets what each step sends or writes, as built. */
   gets?: ReviewLine[];
   /** Which saved opt-out lists it applies or only checks, and what the tests showed of them. */
   outs?: ReviewLine[];
+  /** Which opt-out field or list it reads, and that a second record with the same email isn't confirmed (opt-out-records.ts). */
+  records?: ReviewLine[];
+  /** Audiences the plan leaves people out by that nothing going live uses. */
+  suppression?: ReviewLine[];
   /** Published plays that the idea names, which keep running. */
   keeps?: string[];
   owed: ReviewLine[];
+  /** A value the draft lacks, for which approving is refused whatever is typed after it. */
+  refusal?: GateBRefusal | null;
   /** The commands that fetch what the workflow writes, once it is live. */
   results?: string[];
   later: ReviewLine[];
@@ -663,8 +687,8 @@ const letsOut = (r: GateBReport) => (r.draftSteps?.steps ?? []).filter((s) => s.
 /** Those of them that publishing sets going: one that stays off sends nothing until a person turns it on. */
 const goesOn = (r: GateBReport) => letsOut(r).filter((s) => !s.off && (s.live !== false || r.draftSteps?.function));
 
-/** Saves to Clay's own Audiences that start nothing else and that nothing changed: what every play does. */
-const ownSaves = (r: GateBReport) => (r.draftSteps?.steps ?? []).filter((s) => s.audiences && !s.starts && !s.moved && !s.changed && !s.began && !s.ran && !s.gone && s.live !== null);
+/** Saves to Clay's own Audiences that start nothing else, that nothing changed and that no test leaves in doubt: what every play does. */
+const ownSaves = (r: GateBReport) => (r.draftSteps?.steps ?? []).filter((s) => s.audiences && !s.starts && !s.moved && !s.changed && !s.began && !s.ran && !s.gone && !s.unprovenSave && !s.untestedInside && s.live !== null);
 
 /** What publishing starts, by the triggers' settings. Marked when they don't say, unless the line on what starts the play is marked for that. */
 function whenItStarts(x: GateBFacts): BlockLine[] {
@@ -800,6 +824,7 @@ function whoAtB(x: GateBFacts): BlockLine[] {
     ...(x.report.goLive?.triggers ?? []).flatMap((t) => (t.live ?? []).map((l) => line(l))),
     ...whoGets(x.gets),
     ...taken(x.outs ?? []),
+    ...taken(x.records ?? []),
     ...taken(x.held ?? []),
   ];
 }
@@ -991,6 +1016,16 @@ const sentences = (of: readonly string[]) => of.map((s) => `. ${s}`).join("");
 const costLine = (lead: string, cost: Cost, per: string, how: string, n: (x: number) => string, rest: string, severity: Severity): BlockLine =>
   ({ ...line(`${lead}${creditWords(cost, how, n)}${rest}`, severity), short: `${upper(creditWords(cost, `${per}${how}`, n))}${sentences(cost.atLeast.slice(0, 1))}` });
 
+/** The way to an exact figure, where nothing but the gw that built the draft makes it "at least": a Build looks inside the functions it calls. */
+function buildAgainForCost(x: GateBFacts): BlockLine[] {
+  const e = x.untested?.estimate;
+  if (!e?.unseen || !e.unsure || !x.ref) return [];
+  const { unseen, unsure, ...known } = e;
+  if (eachRecord({ ...x, untested: { ...x.untested!, estimate: { ...known, atLeast: unseen.atLeast } } })?.atLeast.length !== 0) return [];
+  const [them, one] = unsure.length === 1 ? [`the function ${unsure[0]}`, "it has"] : [`the functions ${unsure.join(", ")}`, "one of them has"];
+  return [line(`An older gw built this draft and didn't look inside ${them}. Building it again does, and tests it again: unless ${one} a waterfall, or Clay doesn't show it, what a record costs is then an exact figure: gw reject ${x.ref} --gate B --to build --comment "build it again to look inside the functions it calls"`)];
+}
+
 /** Three costs, each by its name: testing, which is over; one pass of the schedule; and a month of them. */
 function costAtB(x: GateBFacts): BlockLine[] {
   if (!x.cost) return [];
@@ -1011,6 +1046,7 @@ function costAtB(x: GateBFacts): BlockLine[] {
   return [
     line(`Testing, once: used ${x.cost.spent}. The limit covers all of this play's tests`), ...(x.cost.others ? [line(`Not counted: ${x.cost.others}`)] : []),
     ...(x.isFunction ? [record ? beside(`A run ${rests}${"why" in month ? `. No monthly figure, because ${month.why}` : ""}`, "") : line(`A run: ${run}`)] : [passes, monthLine(x, record, month)]),
+    ...buildAgainForCost(x),
     ...(x.cost.estimate ? [line(`Clay's estimate, which no test checked: ${x.cost.estimate}`)] : []),
     ...plainly(costAtLive(x.goLive.changes, "tested")),
     ...limitLines(x, costs), ...x.cost.signals.map((s) => line(s, "warn")),
@@ -1143,7 +1179,7 @@ function againstPlan(x: GateBFacts, differences: readonly string[]): { first: Bl
     ...startsFirst(starts), ...changed, ...numbers, ...unnamed, ...twice,
     ...unplanned.filter(([b]) => b.does === "unknown").map((u) => u[1]),
     ...(blind.length ? [mark(blind, `Not in the plan you approved, and Greenware couldn't read what ${blind.length === 1 ? "it does" : "they do"}: ${listed(blind)}`), ...blind.map((b) => said(line(`${called(b.name)}: ${says(reasons.of("added", b.key))}`, "info", 1)))] : []),
-    ...taken(x.notLeftOut ?? []),
+    ...taken(x.suppression ?? []),
     ...moved,
     ...heavy.filter((p) => !weightOf(p)).flatMap(notBuilt),
     ...unclear,
@@ -1197,12 +1233,15 @@ function risksAtB(x: GateBFacts, questioned: ReadonlyMap<string, string>): Block
     ...r.accepted.map((a) => line(`accepted by a person: ${a.text}`, "warn")),
     ...r.underRuling.flatMap((a) => [line(`${a.finding} didn't stop the play: ${a.text}`, "warn"), line(`under your earlier ruling ${a.ruling}`, "warn", 1)]),
     ...r.sentToBuild.map((a) => line(`sent to Build on a person's ruling, not confirmed fixed by a later passing run: ${a.text}`, "warn")),
-    ...taken(x.owed), ...taken(x.repsChanged), ...(x.trusts ? [line(x.trusts, "warn")] : []), ...taken(x.later),
+    ...taken(x.owed), ...lostRest(x), ...taken(x.repsChanged), ...(x.trusts ? [line(x.trusts, "warn")] : []), ...taken(x.later),
   ];
 }
 
-/** What approving takes. What makes each needed is marked where it stands above, so here it has no mark of its own. */
-function answersAtB(r: GateBReport, holds: boolean, siblings: { id: string }[]): BlockLine[] {
+/**
+ * What approving takes. What makes each needed is marked where it stands above, so here it has no mark of its own.
+ * While a value is missing no flag is enough: that comes first, marked, with the commands that do work.
+ */
+function answersAtB(r: GateBReport, holds: boolean, siblings: { id: string }[], refusal?: GateBRefusal | null): BlockLine[] {
   const c = r.coverage;
   const lines: BlockLine[] = [];
   if (c?.requiresFailedAcceptance) lines.push(line(`Your yes to publishing with ${c.failedIds.join(", ")} failed (${c.failedIds.length} of ${c.total}): ${readyFlag("--accept-failed", c.failedIds).trim()}`));
@@ -1212,7 +1251,16 @@ function answersAtB(r: GateBReport, holds: boolean, siblings: { id: string }[]):
   if (siblings.length) lines.push(line(`Your yes to keeping ${siblings.length === 1 ? "the other workflow" : "the other workflows"} live too: ${siblings.map((s) => `--ack-live ${/^[\w-]+$/.test(s.id) ? s.id : "<its id in Clay>"}`).join(" ")}`));
   if (r.standards && !r.standards.applied.length) lines.push(line(`Your yes to publishing with no client rules checked: ${r.standards.total ? `none of the client's ${r.standards.total} applies` : "none are written down"} (--ack-no-standards)`));
   if (holds) lines.push(line("The to-dos above that hold the publish: do them, or name each with --ack-todo"));
-  return lines.length ? [line(`Gate B needs ${lines.length === 1 ? "this" : `these ${lines.length}`} from you:`), ...lines.map((l) => said({ ...l, indent: 1 }))] : [line("Gate B needs nothing from you but your approval.")];
+  const flags = lines.map((l) => said({ ...l, indent: 1 }));
+  const many = lines.length === 1 ? "this" : `these ${lines.length}`;
+  if (refusal) {
+    return [
+      said(line(`Gate B can't be approved yet, whatever flags you add: ${refusal.why}`, "bad")),
+      ...refusal.ways.map((w) => said(line(`${w.does}: ${w.command}`, "info", 1))),
+      ...(lines.length ? [line(`Once that is settled, approving this draft would need ${many} from you too. A new draft is tested first, and may need others:`), ...flags] : []),
+    ];
+  }
+  return lines.length ? [line(`Gate B needs ${many} from you:`), ...flags] : [line("Gate B needs nothing from you but your approval.")];
 }
 
 function blockB(x: GateBFacts): GateBlock {
@@ -1268,7 +1316,7 @@ function blockB(x: GateBFacts): GateBlock {
     title: plainLine(`Gate B · ${x.ref}`),
     where: x.where ? whereLine(x.where) : line("", "dim"),
     sections: [
-      ...section("first", "READ THIS FIRST", [...unreadLedger(x), ...(x.replan ? [line(x.replan, "bad")] : []), ...newer({ moved: x.decided }), ...unshown(x), ...against.first]),
+      ...section("first", "READ THIS FIRST", [...unreadLedger(x), ...lostFirst(x), ...(x.replan ? [line(x.replan, "bad")] : []), ...newer({ moved: x.decided }), ...unshown(x), ...against.first]),
       ...section("verdict", "VERDICT", verdict(x)),
       ...section("does", "DOES", doesAtB(x)),
       ...section("acts", "WHEN YOU APPROVE, THIS GOES LIVE", live ? actsAtB(x, against.above, against.match) : []),
@@ -1276,13 +1324,15 @@ function blockB(x: GateBFacts): GateBlock {
       ...section("who", "WHO", whoAtB(x)),
       ...section("risks", "COULD GO WRONG", [...newer(x), ...risksAtB(x, questioned), ...otherPlays(x)]),
       ...section("cost", "COST", costAtB(x)),
-      ...section("answer", "YOUR ANSWER", answersAtB(r, x.owed.some((l) => /approve with --ack-todo/.test(l.text)), x.siblings ?? [])),
+      ...section("answer", "YOUR ANSWER", answersAtB(r, x.owed.some((l) => /approve with --ack-todo/.test(l.text)), x.siblings ?? [], x.refusal)),
       ...more(x.ref, details),
     ],
     details,
     ...(yes ? { yes: plainLine(yes) } : {}),
+    ...(x.refusal ? { besideFirst: plainLine(`can't be approved yet: ${x.refusal.short}`) } : {}),
     // The first line of the verdict stands beside the prompt already, and says when nothing was confirmed.
-    ...besides([...(x.movedShort ?? []), ...(x.got?.short ? [x.got.short] : []), ...(r.confirmed ? confirmedInShort(r.confirmed).filter((l) => l !== NOTHING) : [])]),
+    ...besides([...(x.movedShort ?? []), ...(x.got?.short ? [x.got.short] : []), ...(r.confirmed ? confirmedInShort(r.confirmed).filter((l) => l !== NOTHING) : [])], x.notLeftOutShort),
+    ...(r.confirmed && earlierInShort(r.confirmed).length ? { besideWhole: earlierInShort(r.confirmed).map(plainLine) } : {}),
   };
 }
 
@@ -1431,29 +1481,54 @@ function editedNumbers(f: Factory, play: PlayState): Map<string, Edited[]> {
   return out;
 }
 
-/** What a play costs once live, for a view or a stage that writes it down: the same figures Gate B shows. */
-export const liveCostsOf = (f: Factory, play: PlayState): LiveCosts => liveCosts(costFactsOf(f, play));
+/**
+ * What Gate B said it costs, once that approval stands. Its source is counted again after the approval, and by then the
+ * figures would be others than the ones a person said yes to. Null before, and for an approval made before gw kept them.
+ */
+export function approvedCosts(f: Factory, play: PlayState): ApprovedCosts | null {
+  if (play.stage !== "publish" && play.stage !== "document") return null;
+  const a = loadApproval(f, play, "B");
+  return a?.gate === "B" && a.decision === "approved" && !a.voided ? a.costs ?? null : null;
+}
+
+/** For the approval's own record. Not worth refusing an approval for: without it, later figures say that they were worked out again. */
+export function costsToApprove(f: Factory, play: PlayState): ApprovedCosts | undefined {
+  try {
+    const x = costFactsOf(f, play);
+    return ApprovedCosts.safeParse({ ...liveCosts(x), lines: costLinesFrom(x) }).data;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What a play costs once live, for a view or a stage that writes it down: the figures Gate B shows, or showed. */
+export const liveCostsOf = (f: Factory, play: PlayState): LiveCosts => approvedCosts(f, play) ?? liveCosts(costFactsOf(f, play));
 
 /**
  * The same in words, for a file that is read long after the gate: one record, one pass when it runs on a schedule, and a
  * month. `short` is for a reader outside the team: the figure, and what makes it "at least". Never throws: ops.md is
  * written when the workflow is live already, and then says what couldn't be read.
  */
-export function liveCostLinesOf(f: Factory, play: PlayState): { text: string; short: string }[] {
-  const said = (l: BlockLine) => ({ text: l.text, short: l.short ?? l.text });
+export function liveCostLinesOf(f: Factory, play: PlayState): CostText[] {
   try {
-    const x = costFactsOf(f, play);
-    const { record, pass, month } = liveCosts(x);
-    if (!record) return [said(line(`Not known, because ${UNTESTED}`))];
-    return [
-      said(costLine("One record: ", record, " a record", "", number, sentences([...record.atLeast, ...record.notes]), "info")),
-      ...(!pass ? [] : "why" in pass ? [{ text: `One scheduled pass: not known, because ${pass.why}${pass.then ? `. ${pass.then}` : ""}`, short: `What one scheduled pass costs isn't known, because ${pass.why}` }]
-        : [said(costLine("One scheduled pass: ", pass.cost, " a scheduled pass", pass.how, whole, sentences(pass.cost.atLeast), "info"))]),
-      "why" in month ? { text: monthLine(x, record, month).text, short: `What a month costs isn't known, because ${month.why}` } : said(monthLine(x, record, month)),
-    ];
+    return approvedCosts(f, play)?.lines ?? costLinesFrom(costFactsOf(f, play));
   } catch (e) {
-    return [said(line(`Not known: ${cut((e as Error).message, 200)}`))];
+    const why = `Not known: ${cut((e as Error).message, 200)}`;
+    return [{ text: why, short: why }];
   }
+}
+
+interface CostText { text: string; short: string }
+function costLinesFrom(x: CostFacts): CostText[] {
+  const said = (l: BlockLine) => ({ text: l.text, short: l.short ?? l.text });
+  const { record, pass, month } = liveCosts(x);
+  if (!record) return [said(line(`Not known, because ${UNTESTED}`))];
+  return [
+    said(costLine("One record: ", record, " a record", "", number, sentences([...record.atLeast, ...record.notes]), "info")),
+    ...(!pass ? [] : "why" in pass ? [{ text: `One scheduled pass: not known, because ${pass.why}${pass.then ? `. ${pass.then}` : ""}`, short: `What one scheduled pass costs isn't known, because ${pass.why}` }]
+      : [said(costLine("One scheduled pass: ", pass.cost, " a scheduled pass", pass.how, whole, sentences(pass.cost.atLeast), "info"))]),
+    "why" in month ? { text: monthLine(x, record, month).text, short: `What a month costs isn't known, because ${month.why}` } : said(monthLine(x, record, month)),
+  ];
 }
 
 function costFactsOf(f: Factory, play: PlayState): CostFacts {
@@ -1506,7 +1581,8 @@ function untestedSteps(f: Factory, play: PlayState): GateBFacts["untested"] {
   const waterfall = nodes.some((n) => n.nodeType === "waterfall") && (true as const);
   // An older Build didn't look inside the functions, so none of them is known to have no waterfall.
   const { holds: inside, unsure } = snap?.waterfallsInFunctions ?? { holds: [], unsure: [...new Set(nodes.flatMap((n) => functionsIn(n.tools)))] };
-  return { skipped: (typeof edits === "string" ? null : builtSteps(f, play)?.onlyLive) ?? (turnsOn ? null : []), estimate: estimate && { total: estimate.total, atLeast: estimate.atLeast || waterfall || inside.length + unsure.length > 0, ...(waterfall ? { waterfall } : {}), ...(inside.length ? { inside } : {}), ...(unsure.length ? { unsure } : {}) } };
+  const unseen = !!snap && !snap.waterfallsInFunctions && unsure.length > 0;
+  return { skipped: (typeof edits === "string" ? null : builtSteps(f, play)?.onlyLive) ?? (turnsOn ? null : []), estimate: estimate && { total: estimate.total, atLeast: estimate.atLeast || waterfall || inside.length + unsure.length > 0, ...(waterfall ? { waterfall } : {}), ...(inside.length ? { inside } : {}), ...(unsure.length ? { unsure } : {}), ...(unseen ? { unseen: { atLeast: estimate.atLeast || waterfall } } : {}) } };
 }
 
 /** What is newer than the plan in a few words each: `sincePlanLines` has them whole. */
@@ -1526,8 +1602,9 @@ function movedShort(f: Factory, play: PlayState, gate: "A" | "B"): string[] {
 
 /** What the review a screen prints was opened with (reviewGate): Gate A's list and Gate B's steps, read once with its hash. */
 /** `planLines`: the most lines of the plan about a step that was meant to stop; for more, the block says where to read them. */
-/** `others`: false leaves out what changes without this play: the client's other plays, its decisions, and the records its audiences hold (shown.ts keeps those by name). */
-export interface Opened { list?: GateAList | null; steps?: DraftSteps; others?: boolean; planLines?: number }
+/** `map`: what that review said of the client's audience map, which its hash holds. */
+/** `others`: false leaves out what changes without this play: the client's other plays, its decisions, the records its audiences hold, and its audience map (shown.ts keeps those by name). */
+export interface Opened { list?: GateAList | null; steps?: DraftSteps; map?: MapAtGate; others?: boolean; planLines?: number }
 
 export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?: Opened | null): GateFacts {
   const dir = playDir(f, play);
@@ -1535,7 +1612,8 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
   const all = opened?.others !== false;
   const others = all ? overlapLines(f, play) : [];
   // At Gate B the draft exists already without a decision made since: that is the first thing to read there.
-  const moved = !all ? {} : { movedShort: movedShort(f, play, gate), ...(gate === "B" ? { decided: decidedSinceLines(f, play, gate), moved: otherSinceLines(f, play, gate) } : { moved: sincePlanLines(f, play, gate) }) };
+  const map = all ? opened?.map ?? audienceMapAtGate(f, play, gate) : null;
+  const moved = !all ? {} : { ...(map?.lines.length ? { notLeftOut: map.lines } : {}), ...(map?.short.length ? { notLeftOutShort: map.short } : {}), movedShort: movedShort(f, play, gate), ...(gate === "B" ? { decided: decidedSinceLines(f, play, gate), moved: otherSinceLines(f, play, gate) } : { moved: sincePlanLines(f, play, gate) }) };
   if (gate === "B") {
     // Approved at Gate A by an older gw, and refused at Gate B: said before what was built.
     const replan = listedAfterGateA(f, play);
@@ -1560,8 +1638,8 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
       cost: { measured: measuredLine(f, play), spent: spentLine(f, play), others: othersLine(f, play), signals: signalPrices(f, play, "B"), estimate: estimated && estimated.source === "draft" ? runCost(estimated) : null },
       siblings: play.deliverable === "workflow" ? recordedLiveSiblings(f, play) : [],
       ...capsOf(f, play), untested: untestedSteps(f, play),
-      got: play.deliverable === "workflow" ? whoGotRows(f, play) : null, gets: sendLines(f, play, "B"), outs: optOutListLines(f, play, "B"), keeps: play.deliverable === "workflow" ? namedLines(f, play, "B") : [],
-      owed: owedLines(f, play), ...(exportCommands(f, play).length ? { results: exportCommands(f, play) } : {}), later: laterLines(f, play), repsChanged: repsChangedLines(f, play), signals: engineSignalLines(f, play), trusts: trustsListLine(f, play),
+      got: play.deliverable === "workflow" ? whoGotRows(f, play) : null, gets: sendLines(f, play, "B"), outs: optOutListLines(f, play, "B"), records: optOutRecordLines(f, play, "B"), suppression: unusedSuppressionLines(f, play, "B"), keeps: play.deliverable === "workflow" ? namedLines(f, play, "B") : [],
+      owed: owedLines(f, play), refusal: gateBRefusal(f, play), ...(exportCommands(f, play).length ? { results: exportCommands(f, play) } : {}), later: laterLines(f, play), repsChanged: repsChangedLines(f, play), signals: engineSignalLines(f, play), trusts: trustsListLine(f, play),
     };
   }
   const cuts = all && play.deliverable === "workflow" ? readCutCounts(dir) : { cuts: [], problem: null };
@@ -1595,7 +1673,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
   }
   return {
     gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play), others, ...moved, missing: cuts.problem ? [cuts.problem] : [], idea: play.idea, reading: currentReading(f, play), plan: play.deliverable === "workflow" ? planShape(dir) : null, workflow: play.deliverable === "workflow", runs: runsOf(play),
-    sends: readPlanSends(f, play), outs: optOutListLines(f, play, "A"), ...(play.deliverable === "workflow" ? { gets: sendLines(f, play, "A"), keeps: namedLines(f, play, "A") } : {}), counts: cuts.cuts, ...(countedAt ? { countedAt: utc(countedAt) } : {}),
+    sends: readPlanSends(f, play), outs: optOutListLines(f, play, "A"), records: optOutRecordLines(f, play, "A"), ...(play.deliverable === "workflow" ? { gets: sendLines(f, play, "A"), keeps: namedLines(f, play, "A") } : {}), counts: cuts.cuts, ...(countedAt ? { countedAt: utc(countedAt) } : {}),
     cost: estimate ? { ...estimate, ...base } : { perRun: null, ...base },
     goLive: goLiveOf(f, play), words: [...partOf(dir, "spec.md", "Goal", "The goal, as spec.md writes it"), ...partOf(dir, "plan.md", "Cost estimate", "The planner's notes on cost (plan.md)")],
     privateFields: fields.filter((x) => PRIVATE.test(x)),
@@ -1606,7 +1684,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     groups: {
       lead: nothingHandedOff(f, play).map(({ text }) => ({ text, tone: "bad" as const })), replanned: replannedLines(play), risks: play.deliverable === "workflow" || existsSync(join(dir, "plan.md")) ? planRisks(dir) : [], reps: repsGateLines(f, play).map((text) => ({ text, tone: "warn" as const })),
       queries: [...queries.answered, ...queries.rest], holdouts: noHoldouts ? holdoutsDecisionLine(noHoldouts) : null, meanings: fieldMeaningLines(f, play), profile: profileLine(f, play), answers: answerLines(f, play), creates: gateACreates(f, play),
-      suppression: unusedSuppressionLines(f, play), signalEvents: signalEventLines(f, play), notOnboarded: readinessWarning(f, play.client) || null, unreadable: pending.unreadable ?? null,
+      suppression: unusedSuppressionLines(f, play, "A"), signalEvents: signalEventLines(f, play), notOnboarded: readinessWarning(f, play.client) || null, unreadable: pending.unreadable ?? null,
     },
   };
 }

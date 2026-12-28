@@ -1,6 +1,6 @@
 import { blockLines, type GateBlock, inShort, marked } from "../core/gate-block.ts";
 import { type ReviewLine, underLead } from "../core/review.ts";
-import { bold, dim, green, red, truncate, yellow } from "./format.ts";
+import { bold, dim, green, red, truncate, wrapReflow, yellow } from "./format.ts";
 import { type ReadLine, rowsOf } from "./read-to-end.ts";
 
 /**
@@ -46,8 +46,14 @@ export function problemRow(block: GateBlock, width: number): string | null {
 export const gateRows = (lines: readonly GateLine[], width: number): { text: string; tone?: ReviewLine["tone"] }[] =>
   lines.flatMap((l) => rowsOf([{ ...l, style: undefined }], width).map((text) => ({ text, tone: l.tone })));
 
-/** All that stays beside a prompt that approves, a row each: what is newer than the plan and which test runs failed, then `problemRow`. */
+/** All that stays beside a prompt that approves: why it can't be approved yet; people who may be contacted and shouldn't be, a row each; what failed earlier, on as many rows as it takes; then a row each: what is newer than the plan and which test runs failed, then `problemRow`. */
 export function problemRows(block: GateBlock, width: number): string[] {
   const first = problemRow(block, width);
-  return [...(block.beside?.length ? [truncate(`! ${block.beside.join("; ")}`, width)] : []), ...(first ? [first] : [])];
+  return [
+    ...(block.besideFirst ? [truncate(`! ${block.besideFirst}`, width)] : []),
+    ...(block.notLeftOut ?? []).map((x) => truncate(`! ${x}`, width)),
+    ...(block.besideWhole ?? []).flatMap((x) => wrapReflow(`! ${x}`, width, 2)),
+    ...(block.beside?.length ? [truncate(`! ${block.beside.join("; ")}`, width)] : []),
+    ...(first ? [first] : []),
+  ];
 }

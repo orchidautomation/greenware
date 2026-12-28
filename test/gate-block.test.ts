@@ -7,7 +7,7 @@ import { goLiveChange } from "../src/core/golive-changes.ts";
 import { parseGoLive } from "../src/core/golive.ts";
 import { stepKey } from "../src/core/plan-graph.ts";
 import type { BuiltStep, PlannedStep } from "../src/core/plan-match.ts";
-import { gateLines, gateRows, problemRow } from "../src/cli/gate-view.ts";
+import { gateLines, gateRows, problemRow, problemRows } from "../src/cli/gate-view.ts";
 import { KEPT_FREE, pageOf } from "../src/cli/read-to-end.ts";
 
 /**
@@ -595,7 +595,7 @@ test("each reason Gate B needs is printed with the words that work as they stand
 
 test("a default the person accepted is theirs, and one that was only assumed is not", () => {
   const says = (accepted: boolean) => inSection(block("small.A", (f) => { (f as GateAFacts).assumed = [{ id: "Q1", question: "Who reviews?", answer: "The owner", ...(accepted ? { by: "you accepted the default", accepted: true as const } : { by: "the default" }) }]; }), "answer").join("\n");
-  expect(says(true)).toContain("Approving keeps this answer, defaults and the agent's own:");
+  expect(says(true)).toMatch(/^Approving keeps this answer:$/m);
   expect(says(true)).toContain("(you accepted the default)");
   expect(says(false)).toContain("which you didn't type:");
 });
@@ -611,6 +611,50 @@ test("beside a prompt: the verdict or the job, then the first problem and how ma
   expect(inShort(b).does!.slice(0, 80)).toContain("Can't be taken back once live: what ");
   const calm = block("small.A", (f) => { const a = f as GateAFacts; a.counts = []; a.groups.risks = []; a.sends = { outside: [], reps: [], audiences: [], unknown: [], inside: [], disagree: [], nothing: true }; (a.list as { risks: string[] }).risks = []; });
   expect([inShort(calm).problem, problemRow(calm, 80)]).toEqual([null, null]);
+});
+
+test("beside a prompt, a check that failed earlier is never the part that is cut", () => {
+  const b = block("sends.B", (f) => {
+    const g = f as GateBFacts;
+    Object.assign(g, { movedShort: ["the audience was changed after the plan was approved", "the client's rules were changed after it too"] });
+    Object.assign(g.report.confirmed!, { failedBefore: ["A3", "A4"], unreadBefore: ["A2"] });
+  });
+  for (const width of [40, 80]) {
+    const rows = problemRows(b, width);
+    expect(rows.every((r) => Bun.stringWidth(r) <= width)).toBe(true);
+    const all = rows.join(" ").replace(/\s+/g, " ");
+    expect(all).toStartWith("! A3, A4 failed in an earlier test and aren't proven on real records since ! what an earlier test found of A2 can't be read ! ");
+  }
+});
+
+test("beside a prompt: why it can't be approved yet, then who should have been left out, then what failed earlier, then the rest", () => {
+  const b = block("sends.B", (f) => {
+    const g = f as GateBFacts;
+    Object.assign(g, { refusal: { short: "needs one more build first", why: "the draft doesn't hold it", ways: [] }, notLeftOutShort: ["people no longer are"], movedShort: ["a decision"] });
+    Object.assign(g.report.confirmed!, { failedBefore: ["A3"] });
+  });
+  expect(problemRows(b, 120).slice(0, 4)).toEqual([
+    "! can't be approved yet: needs one more build first",
+    "! people no longer are",
+    "! A3 failed in an earlier test and isn't proven on real records since",
+    expect.stringMatching(/^! a decision/),
+  ]);
+});
+
+test("an opt-out audience the plan lists and nothing uses stands first at both gates and is the marked line beside the prompt, after why it can't be approved yet", () => {
+  const unused = { text: "The plan lists Email opt-outs as a suppression, and nothing uses it.", tone: "warn" as const };
+  const reads = { text: "Opt-outs: this play reads the field Email Opt-Out.", tone: "warn" as const };
+  for (const name of ["small.A", "small.B"]) {
+    const facts = structuredClone(saved(name).facts) as GateFacts;
+    Object.assign(facts, { records: [reads] });
+    if (name === "small.A") Object.assign((facts as GateAFacts).groups, { suppression: [unused] });
+    else Object.assign(facts, { suppression: [unused], refusal: { short: "needs one more build first", why: "the draft doesn't hold it", ways: [] } });
+    const b = buildGateBlock(facts);
+    expect([name, inSection(b, "first"), inSection(b, "who").includes(reads.text)]).toEqual([name, expect.arrayContaining([unused.text]), true]);
+    const rows = problemRows(b, 120);
+    expect([name, rows.at(-1)]).toEqual([name, expect.stringContaining(`! ${unused.text}`)]);
+    if (name === "small.B") expect(rows[0]).toBe("! can't be approved yet: needs one more build first");
+  }
 });
 
 test("an agent hears the marked lines in the screen's own order, and what a yes covers unasked", () => {
@@ -646,14 +690,15 @@ test("both gates name the client's other plays that overlap or weren't compared,
   }
 });
 
-test("people who said no and aren't left out stand among the first lines at both gates, right after unplanned steps that send", () => {
-  const notLeftOut = [{ text: "northwind.example asked not to be contacted, and the plan doesn't leave it out", tone: "warn" as const }];
-  const first = (name: string) => heavy(buildGateBlock({ ...saved(name).facts, notLeftOut } as GateFacts));
-  expect(first("small.A")[0]).toBe(notLeftOut[0]!.text);
-  const b = first("sends.B");
-  const at = b.indexOf(notLeftOut[0]!.text);
-  expect(b.slice(0, at).every((l) => l.startsWith("Not in the plan you approved") || l.startsWith("Not as you approved it"))).toBe(true);
-  expect(b[at + 1]).toStartWith("Check where ");
+test("people who are left out no longer stand first at both gates, whom the plan misses with what could go wrong, and each short word has its row", () => {
+  const [lost, missed, read] = [{ text: "10 people you agreed to leave out no longer are", tone: "bad" as const }, { text: "northwind.example asked not to be contacted, and the plan doesn't leave it out", tone: "warn" as const }, { text: "Clay was read for it on 2026-12-20", tone: "dim" as const }];
+  for (const name of ["small.A", "sends.B"]) {
+    const b = buildGateBlock({ ...saved(name).facts, notLeftOut: [missed, lost, read], notLeftOutShort: ["people no longer are", "who isn't settled"], movedShort: ["a decision"] } as GateFacts);
+    expect([heavy(b)[0], inSection(b, "first")[0]]).toEqual([lost.text, lost.text]);
+    expect(inSection(b, "risks").filter((l) => l === missed.text || l === read.text)).toEqual([missed.text, read.text]);
+    for (const x of [lost, missed, read]) expect(every(b).filter((l) => l.text === x.text)).toHaveLength(1);
+    expect(problemRows(b, 80).slice(0, 3)).toEqual(["! people no longer are", "! who isn't settled", expect.stringMatching(/^! a decision/)]);
+  }
 });
 
 test("what moved since the plan stands first of what could go wrong at both gates, whole, and an agent hears it", () => {

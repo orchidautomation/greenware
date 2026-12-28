@@ -9,6 +9,7 @@ import { gateReplan } from "../core/gate-replan.ts";
 import { gateBNeeds } from "../core/owed.ts";
 import { isHeld } from "../core/hold.ts";
 import { nextStep, publishNeeds, retryPublishes } from "../core/next.ts";
+import { putBackLine } from "../core/approved-files.ts";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededError } from "../core/engine.ts";
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -134,6 +135,7 @@ export function activitySentence(e: { type: string; stage?: string | null; data:
       return `Gate ${String(d.gate ?? "?")} ${String(d.decision ?? "decided")}`;
     case "note":
       // The driver picked up an update (ORCHID-289) or waits to, or left something open for the person; every other note is bookkeeping.
+      if (d.putBack) return putBackLine(d);
       if (d.maestro === "left an old pane") return "Left an old maestro pane open: Greenware can't tell that nobody uses it. Close it when you're done with it";
       if (d.why === "stashed draft") return "Left a finished stage's pane open: a draft of yours is stashed there. Press Ctrl+S in it to get it back, copy it, then close the pane";
       if (d.stagePane === "left open" && d.why !== "shell in use") return "Left a finished stage's pane open: Greenware can't read all of what stands in Claude's box there, and it may be yours. Copy it, then close the pane";

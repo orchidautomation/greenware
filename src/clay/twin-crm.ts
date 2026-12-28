@@ -1,6 +1,6 @@
 import { parseSoql, RECORD_ID, soqlProblems, type SoqlQuery, soqlTests, withSubqueries } from "./soql.ts";
 import { RECORD_TYPES } from "./twin-record-types.ts";
-import { crmTables, deals, OWNER_ID, RECORDS } from "./twin-records.ts";
+import { crmTables, deals, OWNER_ID, startedRecords } from "./twin-records.ts";
 import { isObject, simulatedId } from "./twin-simulate.ts";
 import { answerSoql, named, type Row, sameId, soqlAssumed, soqlGaps, type Tables } from "./twin-soql.ts";
 
@@ -71,7 +71,7 @@ const SMALL: Record<string, () => Row[]> = {
     ...Array.from({ length: CROWD }, (_, i) => account(100 + i, `Branch ${i + 1}`, `https://www.branch${i + 1}arc.example`, REP.Id)),
     account(10, "Arc", "https://www.arc.example", REP.Id),
   ],
-  Contact: () => [...RECORDS.people.filter((p) => p.fields.company_domain !== "initech.example").map((p, i) => ({
+  Contact: () => [...startedRecords().people.filter((p) => p.fields.company_domain !== "initech.example").map((p, i) => ({
     Id: id("003", i + 1), FirstName: p.fields.first_name!, LastName: p.fields.last_name!, Name: `${p.fields.first_name} ${p.fields.last_name}`, Email: p.fields.email!, Title: p.fields.job_title!,
     AccountId: p.fields.company_domain === "northwind.example" ? NORTHWIND : GLOBEX, OwnerId: p.fields.company_domain === "northwind.example" ? REP.Id : LEFT.Id,
   })),

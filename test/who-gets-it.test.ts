@@ -94,6 +94,16 @@ test("the Salesforce play: the task goes to the rep's own CRM user, and Build pa
   expect(lines).toContain(`Who gets the 3 real rows tested: 3 to Riley Novak (owner ${RILEY})`);
 });
 
+test("a Clay rep task that the workflow really holds is under WHO at Gate B, with where to check whom it goes to", async () => {
+  // The sample play leaves its rep task out of the draft, so this one builds it, for the Clay user each row names.
+  const task: Extra = { name: "Rep task: seed AE", gets: "a Clay user", spec: `inputSchema: { type: "object", properties: { assigneeId: pin(owner, "$.owner_id") } }, repTask: { taskType: "call", assignee: { type: "input" }, due: null }` };
+  const { atB, built } = await toGateB({ task: false, extra: [task] });
+  const text = 'Rep task: seed AE → a Clay user, not checked against your rep list, `assigneeId` = the record\'s owner (`$.owner_id` of "Account owner"). Check in Clay who that is: the confirmed list holds CRM owners.';
+  expect(atB).toContainEqual({ text, tone: "warn" });
+  const who = gateBlock(t.f, built, "B").sections.find((s) => s.id === "who")!;
+  expect([who.title, who.lines.filter((l) => l.text.startsWith("Rep task: seed AE"))]).toEqual(["WHO", [expect.objectContaining({ text, severity: "warn" })]]);
+});
+
 test("honest plays pass the first time, and the message to the prospect keeps its recipient", async () => {
   const { atB } = await toGateB({ extra: [
     { name: "Post it to the webhook", gets: "a system: the client's webhook", spec: tool("http-api-v2", HTTP, DOMAIN, `method: lit("POST"), url: lit("https://hooks.example/in"), body: ref('{"domain":"{{domain}}"}')`) },

@@ -92,6 +92,9 @@ test("a plan, segment or search with `not in (…)` is told that Clay refuses it
   ]) expect([code, only({ "plan.md": `## Primitives\n\n\`\`\`\n${code}\n\`\`\`\n${code.includes("\n") ? "" : `\n\`${code}\`\n`}` })]).toEqual([code, []]);
   // Clay's own after one of those is still read.
   expect(only({ "plan.md": `## Primitives\n\n\`\`\`\nselect id, count from companies;\n${bad}\n\`\`\`\n` })).toEqual([`plan.md: ${refused}`]);
+  // What a comment says is no SQL.
+  for (const comment of ["# select the companies", "// select the companies", "-- select the companies; then count", "/* select\n the companies */"]) expect([comment, only({ "plan.md": `## Primitives\n\n\`\`\`\n${comment}\n${bad}\n\`\`\`\n` })]).toEqual([comment, [`plan.md: ${refused}`]]);
+  expect(only({ "plan.md": `## Primitives\n\n\`\`\`sql\nselect region, -- the region\n  count from accounts where region not in ('US')\n\`\`\`\n` })).toEqual([]);
   // However the field and the lines are written.
   for (const name of ['"account"."industry"', "[industry]", "\`industry\`", "account.industry"]) expect(only({ "segment.json": { query: bad.replace("industry", name) } })).toEqual([`segment.json: ${refused.replaceAll("industry", name)}`]);
   for (const query of [bad.replace(" where", "\n\nwhere"), bad.replace("industry", "(\n  industry") + ")", bad.replace("where ", "where\n  "), bad.replace("industry", 'country in (\n  "US",\n  "UK"\n) and industry')]) expect([query, only({ "plan.md": `## Audiences\n\n\`\`\`\n${query}\n\`\`\`\n` })]).toEqual([query, [`plan.md: ${refused}`]]);

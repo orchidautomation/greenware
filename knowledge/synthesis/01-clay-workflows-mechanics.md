@@ -73,7 +73,7 @@ Some Clay plans don't include Audiences from the CLI, MCP or API: every `clay au
 |---|---|---|
 | Source (what a run starts from) | segment or segment schedule | `csv` trigger (`clay workflows triggers csv run`, rows from a CRM export), `webhook` (the CRM or another tool POSTs each record), `schedule`, or Find leads where enabled |
 | Suppression | a suppression segment, or a house suppression function that reads one | a factory list (`gw client suppression <client> <name> --csv <file>`), which Build turns into the generated `[GREENWARE] suppress: <name>` code node (`suppression/<name>.py`, used verbatim; outputs `clear`, `suppressed`, `reason`, `key`; only `clear` True goes on) |
-| Output (where results land) | Write to Audiences (`upsert-audiences-record`) | a `[GREENWARE] result` code node holding each run's result, exported with `clay workflows runs export start <wf> --node <result node> --status completed` → `deliverables/results.csv` (`gw export <play>`). A connected CRM, sequencer or Slack action may also receive them |
+| Output (where results land) | Write to Audiences (`upsert-audiences-record`) | a `[GREENWARE] result` code node holding each run's result, exported with `clay workflows runs export start <wf> --node <result node> --status completed` → `deliverables/results.csv` (`gw export <play>`: a row per live run, a column per field the node returns; test runs left out). A connected CRM, sequencer or Slack action may also receive them |
 | Holdouts | `gw client gold --audience` | `gw client gold <client> <name> --csv <CRM export>` |
 | Prerequisites | `[GREENWARE]` fields and segments in `prereqs.json` | none: `prereqs.json` lists no fields or audiences |
 
@@ -81,7 +81,7 @@ In `plan.md`, the `## Audiences` table then uses roles `source`, `suppression` a
 
 ### 1.3b DSL and saved audience filters
 
-Use `gw clay audiences records search-count --query '<DSL>'` as the canonical cut. Store the exact `count from people|companies [where …]` in `plan.md` and the audience's `query` in `prereqs.json` alongside its savable AST `filter`. A segment play stores the same pair in `segment.json` (`query` and `filter`); the engine runs the same count and sample checks after Spec and again at Gate A. Use `select from` instead of `count from` with `search-ids`. Read the workspace's field metadata first, then run `fields list-values` for every decision field; when Clay doesn't support a field type, use explicit counts or a bounded sample and state the limitation. Do not assume CRM labels are stored in Clay: see `06-requirement-keys.md` for record-type IDs.
+Use `gw clay audiences records search-count --query '<DSL>'` as the canonical cut. Store the exact `count from people|companies [where …]` in `plan.md` and the audience's `query` in `prereqs.json` alongside its savable AST `filter`. A segment play stores the same pair in `segment.json` (`query` and `filter`); the engine runs the same count and sample checks after Spec and again at Gate A. Use `select from` instead of `count from` with `search-ids`. Leave values out with `field not_in ("x")` or `not (field in ("x"))`, which also count blanks; Clay refuses `field not in ("x")`. On a yes/no field `= false`, `!= true` and `is_null` count the same records, so a stored "no" can't be told from a blank: a rule that must leave people out tests `= true`. Read the workspace's field metadata first, then run `fields list-values` for every decision field; when Clay doesn't support a field type, use explicit counts or a bounded sample and state the limitation. Do not assume CRM labels are stored in Clay: see `06-requirement-keys.md` for record-type IDs.
 
 | Relationship | DSL | AST twin |
 | --- | --- | --- |
@@ -537,7 +537,7 @@ Source: `WF/data-passing.md`.
 - **Rep task:** `$.result.taskId`, `.status`, `.created`, `.assigneeUserId`, `.dueAt`, plus `.notes` and `.transcript` for completed calls.
 - **Classify:** `$.result.categoryId`, `$.result.usedUncertain`.
 - **Write to Audiences / Update Audiences:** `$.result.entityId`. Enroll in sequence needs exactly this path, not `$.result`.
-- **Look up in Audiences:** `$.result.records[0].fields.id`. It declares no output schema, and its result list can be empty.
+- **Look up in Audiences:** `$.result.records[0].fields.id`. It declares no output schema, and its result list can be empty. For an opt-out read every record in the list, never only `records[0]`, and set `limit` to 50: the default is 5 (`08-opt-outs.md`).
 - **Function call:** `$.result.<publishedOutput>`.
 - **Agent:** its `outputSchema` fields at `$.<field>`, as in the data-passing example. [inferred: agent outputs are not wrapped in `result`. Confirm with `runs get --verbose`.]
 - **Schema validation:** a malformed schema is rejected on write. Only code and merge nodes check values at run time. Removing an output field does **not** fail validation on downstream references; they resolve to nothing at run time. Do a full graph read before removing an output field.

@@ -2,8 +2,9 @@ import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { CALL_RUNS_MS, clayx, type ClayCallOptions, ClayUnavailableError, definitelyNotAccepted, notFound, throwIfClayUnavailable } from "../clay/clayx.ts";
-import { canBeMadeBy, whyNot } from "../clay/made-by.ts";
+import { notOurs, resourcesNow, saidOfNamed } from "../clay/answers.ts";
+import { CALL_RUNS_MS, clayx, type ClayCallOptions, ClayUnavailableError, definitelyNotAccepted, notFound, pendingCreate, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { canBeMadeBy, confirmable, sinceSent, whyNot } from "../clay/made-by.ts";
 import { addResource, loadResources } from "../clay/resources.ts";
 import { SETTLE_S } from "./draft-lock.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
@@ -172,6 +173,13 @@ function sameFilter(counted: unknown, saved: unknown, entity: keyof typeof FILTE
       (k === "entityType" ? String(v).toUpperCase() === FILTER_ENTITY[entity] : !FILTER_GRAMMAR.has(k)));
 }
 
+/** The filter segment.json has for the audience of that name, and whether one Clay shows is that cut. Null when the play has none of that name. */
+export function segmentFilter(dir: string, name: string): { filter: unknown; same: (saved: unknown) => boolean } | null {
+  if (!existsSync(join(dir, "segment.json"))) return null;
+  const { contract } = readContract(dir);
+  return contract.name === name ? { filter: contract.filter, same: (saved) => sameFilter(contract.filter, saved, contract.entityType) } : null;
+}
+
 function isCountedAudience(saved: z.infer<typeof SavedAudience>, contract: SegmentContract): boolean {
   return saved.name === contract.name && saved.entityType.toLowerCase() === contract.entityType && sameFilter(contract.filter, saved.filter, contract.entityType);
 }
@@ -194,8 +202,9 @@ function readClaim(path: string): z.infer<typeof Claim> | null {
 /**
  * A create under a name that Clay may have acted on. It was sent at `since` and had ended by `until`: when its answer came,
  * or its deadline when none did. `use`: what it made, as a person named it (`gw client resolve-call … happened --use`).
+ * `call`: its id in the ledger. `cutOff`: gw was killed before it saw an answer.
  */
-interface SentCreate { play: string | null; since?: string; until: string; use?: string }
+interface SentCreate { play: string | null; since?: string; until: string; use?: string; call?: string; cutOff?: boolean }
 
 /** Those the ledger has, the latest last. One Clay refused, or a person recorded as did-not-happen, made nothing. */
 function sentCreates(f: Factory, options: ClayCallOptions, nameKey: string): SentCreate[] {
@@ -204,10 +213,10 @@ function sentCreates(f: Factory, options: ClayCallOptions, nameKey: string): Sen
     c.args[c.args.indexOf("--name") + 1]?.trim().toLowerCase() === nameKey;
   return [
     ...calls.filter((c) => same(c) && !c.denied && (c.exitCode === 0 || unanswered(c)) && c.resolution?.outcome !== "did-not-happen")
-      .map((c) => ({ play: c.play, since: c.began, until: c.ts, use: c.resolution?.use })),
+      .map((c) => ({ play: c.play, since: c.began, until: c.ts, use: c.resolution?.use, call: c.callId })),
     // The `clay` process outlives a gw that was killed, so only the call's own deadline says when it is over.
     ...[...interrupted, ...inFlight, ...resolved.filter((c) => c.resolution.outcome === "happened")].filter(same)
-      .map((c: LedgerStart & { resolution?: LedgerResolution }) => ({ play: c.play, since: c.ts, until: c.deadline, use: c.resolution?.use })),
+      .map((c: LedgerStart & { resolution?: LedgerResolution }) => ({ play: c.play, since: c.ts, until: c.deadline, use: c.resolution?.use, call: c.callId, cutOff: !inFlight.includes(c) })),
   ].sort((a, b) => Date.parse(a.since ?? a.until) - Date.parse(b.since ?? b.until));
 }
 
@@ -258,45 +267,58 @@ function createOrFind(
   const newName = `Choose a new segment name: gw reject ${binding.play} --gate A --comment "<the new name>"`;
   const look = () => ["companies", "people"].flatMap((entity) => audiencesNamed(options, entity, nameKey));
   const read = (id: string) => SavedAudience.safeParse(call(options, ["audiences", "get", id])).data;
-  const keep = (a: SavedAudience): SavedAudience => {
+  /** `by`: the create gw judged to have made it, or a person named it for. The entry names that call, so a person can still say no. */
+  const keep = (a: SavedAudience, by?: SentCreate): SavedAudience => {
     // A create cut short was never registered, and gw retire goes by the registry.
     if (!loadResources(f, options.client).some((x) => x.kind === "audience" && x.id === a.id)) {
-      addResource(f, options.client, { kind: "audience", id: a.id, name: contract.name, entityType: contract.entityType, createdAt: nowIso(), stage: "gate_a", play: binding.play, workspaceId: binding.workspace, mode: binding.mode });
+      addResource(f, options.client, { kind: "audience", id: a.id, name: contract.name, entityType: contract.entityType, createdAt: nowIso(), stage: "gate_a", play: binding.play, workspaceId: binding.workspace, mode: binding.mode, ...(by?.call ? { fromCall: by.call, takenAt: nowIso(), ...(by.since ? { since: by.since } : {}) } : {}) });
     }
     writeJson(path, { ...reservation, id: a.id });
     return a;
   };
+  /** Whether a person said that it isn't this play's. What Greenware has on record for the client is no longer in question. */
+  const notThisPlays = (id: string) => notOurs(f, options.client.id, { kind: "audience", name: contract.name, play: binding.play }).ids.has(id) &&
+    !resourcesNow(f, options.client).some((r) => !r.pending && r.kind === "audience" && r.id === id);
   const sentByPlay = () => sentCreates(f, options, nameKey).filter((c) => c.play === binding.play);
   /** The audience a create of this play left under the name, or null when there is none. Throws when what is there isn't known to be it. */
-  const ownAudience = (found: { id: string }[], confirmed?: string, before = ""): SavedAudience | null => {
+  const ownAudience = (found: { id: string }[], confirmed?: string, before = ""): { audience: SavedAudience; by?: SentCreate } | null => {
     if (!found.length) return null;
+    // Beside one that a person said isn't this play's, another of that name can still be.
+    const theirs = found.filter((a) => notThisPlays(a.id));
     if (confirmed) found = found.filter((a) => a.id === confirmed);
+    else if (theirs.length < found.length) found = found.filter((a) => !theirs.includes(a));
     if (found.length > 1) throw new FactoryError(`${before}Clay holds ${found.length} audiences named "${contract.name}" (${found.map((a) => a.id).join(", ")}). gw can't tell which one is this play's. Remove the extras in Clay, then approve again. No other was created.`);
     const audience = read(found[0]!.id);
     if (!audience || !isCountedAudience(audience, contract)) throw new FactoryError(`${before}An audience named "${contract.name}" (${found[0]!.id}) exists in Clay but isn't the approved segment; it wasn't changed. ${newName}`);
-    if (confirmed) return audience;
+    if (confirmed) return { audience, by: sentByPlay().filter((c) => c.use === confirmed).at(-1) };
     // Whether a create of this play can have made it is the shared rule's to say. Anything but a clear yes is the person's to settle.
     // A create whose audience a person has named made that one and no other.
     const mine = sentByPlay().filter((c) => !c.use);
-    const judged = (mine.length ? mine : [{ since: undefined, until: undefined }]).map(({ since, until }) =>
-      canBeMadeBy({ kind: "audience", row: audience, since, until, read: (args) => { const r = clayx(args, options); return r.exitCode === 0 ? r.json : undefined; } }));
-    if (judged.some((j) => "found" in j && !j.found.why)) return audience;
-    const last = judged.at(-1)!;
-    const why = !mine.length ? "there is no record that this play made it" : "unread" in last ? last.unread : whyNot(last.found);
-    throw new FactoryError(`${before}An audience named "${contract.name}" (${audience.id}) already exists, and gw doesn't take it for what this play's save made: ${why}. It wasn't changed. ${newName}`);
+    const fits = (c?: SentCreate) => canBeMadeBy({ kind: "audience", row: audience, since: c?.since, until: c?.until, read: (args) => { const r = clayx(args, options); return r.exitCode === 0 ? r.json : undefined; } });
+    const judged = mine.map((c) => ({ c, j: fits(c) }));
+    const said = saidOfNamed(f, options.client, options.play!, "audience", audience);
+    const maker = judged.filter(({ j }) => "found" in j && !j.found.why).at(-1)?.c;
+    if (maker && !said) return { audience, by: maker };
+    const last = judged.at(-1)?.j;
+    const why = notThisPlays(audience.id) ? whyNot({ ...audience, createdAt: null, why: "said not ours" }) : !last ? "there is no record that this play made it"
+      : maker ? whyNot({ ...audience, createdAt: null, why: "may be said not ours" }) : "unread" in last ? last.unread : `${whyNot(last.found)}${sinceSent(last.found.createdAt, judged.at(-1)!.c.since)}`;
+    // Only what a person alone can tell is theirs to say, and only of a create that has no answer yet.
+    const ask = notThisPlays(audience.id) ? undefined : judged.filter(({ c, j }) => c.call && "found" in j && (!j.found.why || confirmable(j.found.why)) && (c.cutOff || pendingCreate(options, c.call))).at(-1)?.c.call;
+    throw new FactoryError(`${before}An audience named "${contract.name}" (${audience.id}) already exists, and gw doesn't take it for what this play's save made: ${why}. It wasn't changed. ${newName}${ask ? `. If you know that this play's save made it, say so, then approve again: gw client resolve-call ${options.client.id} ${ask} happened --use ${audience.id}` : ""}`);
   };
 
   const claim = readClaim(path);
   // A person's word on the last create comes before what gw took for it. After it, only that one is this play's.
   const named = sentByPlay().at(-1)?.use;
-  const id = named ?? claim?.id;
+  // What gw took for it stops counting once a person has said that it isn't this play's.
+  const id = named ?? (claim?.id && !notThisPlays(claim.id) ? claim.id : undefined);
   const ours = claim?.play === binding.play || (named !== undefined && !claim?.play);
   let found = look();
   if (ours && id && !found.some((a) => a.id === id)) {
     const r = clayx(["audiences", "get", id], options);
     if (r.exitCode === 0) {
       const audience = SavedAudience.safeParse(r.json).data;
-      if (!found.length && audience?.id === id && isCountedAudience(audience, contract)) return keep(audience);
+      if (!found.length && audience?.id === id && isCountedAudience(audience, contract)) return keep(audience, named ? sentByPlay().at(-1) : undefined);
       throw new FactoryError(`The audience this play saved (${id}) was changed in Clay and is no longer "${contract.name}" as approved. No other was created. Change it back in Clay and approve again, or save another. ${newName}`);
     }
     if (!notFound(r)) call(options, ["audiences", "get", id]);
@@ -320,8 +342,8 @@ function createOrFind(
   if (found.length && !ours) throw new FactoryError(`An audience named "${contract.name}" already exists (${found.map((a) => a.id).join(", ")}); it wasn't changed. ${newName}`);
   const left = ownAudience(found, id);
   if (left) {
-    report?.(`Clay already has "${contract.name}" (${left.id}) exactly as approved, from an earlier save of this play: used as it is, and no other was created.`);
-    return keep(left);
+    report?.(`Clay already has "${contract.name}" (${left.audience.id}) exactly as approved, from an earlier save of this play: used as it is, and no other was created.`);
+    return keep(left.audience, left.by);
   }
 
   mkdirSync(claims, { recursive: true });
@@ -336,6 +358,6 @@ function createOrFind(
     throw new FactoryError(`${why}Nothing was approved.`);
   }
   const now = ownAudience(look(), undefined, why);
-  if (now) return keep(now);
+  if (now) return keep(now.audience, now.by);
   throw new FactoryError(`${why}Clay shows no audience named "${contract.name}" yet, and nothing was approved. Approve again: gw looks for it first and creates it only if it still isn't there.`);
 }
