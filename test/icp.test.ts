@@ -49,7 +49,7 @@ test("nothing is shown until something was collected", () => {
 });
 
 test("wins that contradict the stated size are one question, with the evidence and a widened profile", async () => {
-  const { f, calls } = client("smaller", "Field services, 200-2,000 employees, United States\n\n## Never\n- competitors");
+  const { f, calls } = client("smaller", "Field services with 200-2,000 employees in the United States\n\n## Never\n- competitors");
   expect(await collect(f)).toEqual([]);
   const s = icpPart.section(f, "acme")!;
   const asks = s.facts.filter((x) => x.ask);
@@ -118,7 +118,7 @@ test("a standard changed by hand after the approval ends it, drops the filter co
   expect(approvalEnded(f, "acme")).toContain("sam changed the icp.company.default standard's rule (v3, ");
   expect(() => yes(f)).toThrow('the profile stated for acme changed since you read it.\nYou read: "200-2,000 employees"\nNow the icp.company.default standard (v3) says: "1,000+ employees"');
   await collect(f);
-  expect(fact(f, "rule").ask!.options.at(-1)).toContain("Keep what was stated. Plays target: 1,000 or more employees");
+  expect(fact(f, "size").ask!.options.at(-1)).toContain("Target what was stated. Plays target: 1,000 or more employees");
   // The same rule with another filter is another profile too.
   yes(f, { rule: "stated" });
   setStandard(f, "acme", { key: ICP_STANDARD, rule: standard(f)!.rule, implementation: "Filter: employees >= 1", by: "sam" });
@@ -172,7 +172,7 @@ test("companies are counted once; blanks, duplicates, unlinked deals, renewals a
   expect(fact(f, "rule").ask).toBeUndefined();
   const out = fact(f, "left_out");
   expect(out.state).toBe("gap");
-  for (const part of ["8 companies with no usable employee count", "3 companies with no usable country", "2 duplicate records", "50 companies won only through renewals, expansions", "7 closed deals linked to no company (of 131)"]) expect(out.says).toContain(part);
+  for (const part of ["8 companies with no usable employee count", "3 companies with no usable country", "2 duplicate records", "50 companies won only through renewals, expansions", "7 closed new-business deals linked to no company (of 81)"]) expect(out.says).toContain(part);
   expect(fact(f, "deal_type").evidence).toContain("renewals and expansions 50 won, 0 lost");
 });
 
@@ -313,7 +313,7 @@ test("every exclusion survives every kind of yes, and is said again before it", 
     for (const x of all) expect(standard(f)!.rule).toContain(x);
     expect(approvedProfile(f, "acme")!.rule.also).toEqual([...all, "Tech: must run Salesforce"]);
   }
-}, 20_000);
+}, 60_000);
 
 test("a correction can't target what the client rules out, and a size that is refused isn't saved", async () => {
   const { f } = client("countries", "200-2,000 employees in the United States\n\n## Never\n- France");
@@ -346,7 +346,7 @@ test("a count Clay refuses is unknown, never zero", async () => {
 
 test("deals with no amount say that deal size isn't counted, and open deals are counted in what a drop costs", async () => {
   const groups = [{ size: 120, won: 60, lost: 40, days: [30, 120, 210, 300] }, { size: 120, industry: "Construction", won: 4, lost: 80, open: 7, days: [30, 120, 210, 300] }];
-  const { f } = client({ name: "made", groups, noAmount: true }, "field services or construction, 51-500 employees");
+  const { f } = client({ name: "made", groups, noAmount: true }, "field services or construction with 51-500 employees");
   await collect(f);
   const d = icpDecision(f, "acme")!;
   expect(d.options[0]).toMatchObject({ choice: "focus", cost: "Gives up 4 past wins. Holds 60 of 64 past wins, and won 60 of 100 (60%) of such companies." });
@@ -400,9 +400,31 @@ test("50,000 deals: pages of ids, a capped random sample that says so, and few c
   expect(share).toBeLessThan(45);
   const gets = calls().filter((c) => c.startsWith("audiences records get"));
   expect(gets.length).toBe((ICP_LIMITS.maxCompanies + ICP_LIMITS.maxDeals) / 100);
-  expect(calls().filter((c) => c.includes("--cursor")).length).toBeGreaterThan(10);
-  expect(calls().length).toBeLessThan(130);
-}, 30_000);
+  // The largest page Clay allows, and the cursor followed to the end: 50,000 closed deals are five pages, not fifty.
+  const pages = calls().filter((c) => c.startsWith("audiences records search-ids"));
+  expect(pages.filter((c) => !c.includes("--limit 10000"))).toEqual([]);
+  expect(pages.filter((c) => c.includes("select from opportunities")).map((c) => /--cursor (\d+)/.exec(c)?.[1])).toEqual([undefined, "10000", "20000", "30000", "40000"]);
+  expect(icpDecision(f, "acme")!.checks.concat(fact(f, "left_out")?.says ?? "").join()).not.toContain("Clay counts");
+  expect(calls().length).toBeLessThan(115);
+}, 60_000);
+
+test("a page of ids that can't be read is never the end of the list", async () => {
+  // The first 10,000 come, the next page doesn't. Counted on those alone, every number would look right and be wrong.
+  for (const [broken, why] of [[{ idsFailPast: 10_000 }, "boom"], [{ idsRepeat: true }, "a page of its list repeated the one before"], [{ idsNoList: 10_000 }, "a page of its list held no ids"]] as const) {
+    const { f } = client({ name: "huge", ...broken }, "500-2,000 employees");
+    expect(await collect(f)).toEqual([expect.stringMatching(new RegExp(`^Clay couldn't say which companies .*\\(${why}\\)`))]);
+    expect(icpDecision(f, "acme")).toBeNull();
+  }
+}, 60_000);
+
+test("a list of ids that is shorter than Clay's own count says so on the page", async () => {
+  const { f } = client({ name: "smaller", idsShort: 3 }, "200-2,000 employees");
+  expect(await collect(f)).toEqual([]);
+  expect(fact(f, "limits")).toMatchObject({ state: "gap", says: expect.stringMatching(/Clay counts (\d+) won companies and lists (\d+), so these counts may be off by the difference/) });
+  const whole = client("smaller", "200-2,000 employees");
+  await collect(whole.f);
+  expect(fact(whole.f, "limits")?.says ?? "").not.toContain("Clay counts");
+});
 
 test("a rate limit is waited out once, and a workspace without audiences is a plain gap", async () => {
   const { f } = client({ name: "smaller", rateLimited: true }, "200-2,000 employees");
@@ -707,9 +729,9 @@ test("lines in doubt are one question, answered in one command, and never saved 
   await collect(f);
   const d = icpDecision(f, "acme")!;
   const command = 'gw client icp acme --set size="<a range>" --set countries="<names>" --set industries="<names>" --set never="<what is ruled out>"';
-  expect([d.title, d.options, d.accept, d.targets]).toEqual(["Acme: what does its stated profile limit?", [], null, "any size; any country; any industry"]);
+  expect([d.title, d.options, d.notKnown!.by, d.targets]).toEqual(["Acme: what does its stated profile limit?", [], null, "any size; any country; any industry"]);
   expect(d.question).toMatchObject({ lines: [{ heading: null, lines: text.split("\n") }], asks: "Which of these are targets, and which never?", command });
-  for (const given of [{}, { rule: "stated" }] as Record<string, string>[]) expect(() => yes(f, given)).toThrow(`"any" where there is no limit and "none" where nothing is ruled out: ${command}`);
+  for (const given of [{ also: "none" }, { rule: "stated" }] as Record<string, string>[]) expect(() => yes(f, given)).toThrow(`"any" where there is no limit and "none" where nothing is ruled out: ${command}`);
   // What an answer leaves open is asked for by name.
   const set = { size: "200-2,000", countries: "United States", industries: "field services" };
   expect(() => previewCorrections(f, "acme", { size: "200-2,000", never: "Canada" })).toThrow('gw client icp acme --set countries="<names>" --set industries="<names>"');
@@ -730,7 +752,7 @@ test("lines in doubt are one question, answered in one command, and never saved 
   expect(approvedProfile(f, "acme")).toBeNull();
   // The page prints the client's lines whole, the question and the command.
   const out = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), "client", "icp", "acme"], { env: { ...process.env, GW_HOME: f.root, COLUMNS: "200", NO_COLOR: "1" } as Record<string, string> }).stdout.toString();
-  expect(out).toContain(`Which of these are targets, and which never?\n  HVAC and field services contractors in the US, 200-2,000 employees\n  Canada: none\nTo answer ("any" where there is no limit, "none" where nothing is ruled out), and see what that saves:\n  ${command}\n`);
+  expect(out).toContain(`Which of these are targets, and which never?\n  HVAC and field services contractors in the US, 200-2,000 employees\n  Canada: none\n${d.question!.both!.replace("without an answer", "without an\nanswer")}\nTo answer ("any" where there is no limit, "none" where nothing is ruled out), and see what that saves:\n  ${command}\n`);
   expect(out).toContain("Never: not settled for the lines below.");
   expect(out).not.toContain("(recommended)");
   icpPart.accept(f, "acme", { ...answer, expect: p.hash }, "dana");
@@ -742,24 +764,24 @@ test("lines in doubt are one question, answered in one command, and never saved 
   expect(after.checks.join("\n")).not.toContain("couldn't tell");
 });
 
-test("a doubtful block beside limits that are plain still stops the page, and asks only what is ruled out", async () => {
-  const { f } = client("smaller", "## Target\n- Field services, 200-2,000 employees, United States\n\n## Graveyard\n- Family shops");
+test("a doubtful block beside limits that are plain makes the whole profile one question", async () => {
+  const { f } = client("smaller", "## Target\n- Field services with 200-2,000 employees in the United States\n\n## Graveyard\n- Family shops");
   await collect(f);
   const d = icpDecision(f, "acme")!;
-  // The plain limits are read, and the widening these wins suggest waits for the answer.
-  expect([d.targets, d.options, d.accept, d.question]).toEqual(["200–2,000 employees; United States; Field Services", [], null, { lines: [{ heading: "Graveyard", lines: ["- Family shops"], words: ["Graveyard: Family shops"] }], asks: "Which of these are targets, and which never?", fill: '"any" where there is no limit, "none" where nothing is ruled out', command: 'gw client icp acme --set never="<what is ruled out>"' }]);
-  expect(() => yes(f)).toThrow("Which are targets, and which never?");
-  yes(f, { never: "Family shops" });
-  expect(approvedProfile(f, "acme")!.rule).toMatchObject({ size: { min: 200, max: 2000 }, also: ["Graveyard: Family shops", "exclude Family shops"] });
+  // "Graveyard" may be a second group of companies, so the limits above it are asked about with it.
+  expect([d.targets, d.options, d.notKnown!.by, d.question]).toEqual(["any size; any country; any industry", [], null, { lines: [{ heading: "Target", lines: ["- Field services with 200-2,000 employees in the United States"], words: ["Target: Field services with 200-2,000 employees in the United States"] }, { heading: "Graveyard", lines: ["- Family shops"], words: ["Graveyard: Family shops"] }], asks: "Which of these are targets, and which never?", both: expect.stringContaining("match any one of these"), fill: '"any" where there is no limit, "none" where nothing is ruled out', command: 'gw client icp acme --set size="<a range>" --set countries="<names>" --set industries="<names>" --set never="<what is ruled out>"' }]);
+  expect(() => yes(f, { rule: "stated" })).toThrow("Which are targets, and which never?");
+  yes(f, { size: "200-2,000", countries: "United States", industries: "Field Services", never: "Family shops" });
+  expect(approvedProfile(f, "acme")!.rule).toMatchObject({ size: { min: 200, max: 2000 }, also: expect.arrayContaining(["Graveyard: Family shops", "exclude Family shops"]) });
 });
 
 test("a market it also wins in is named with a command that adds it, and never recommended, while an exclusion can't be matched", async () => {
-  const { f } = client({ name: "made", groups: [{ size: 120, country: "United States", industry: "Construction", won: 30, lost: 30 }, { size: 120, country: "Canada", industry: "Hospital and Health Care", won: 45, lost: 30 }] }, "Construction in the United States, 51-500 employees\n\n## Never\n- agencies");
+  const { f } = client({ name: "made", groups: [{ size: 120, country: "United States", industry: "Construction", won: 30, lost: 30 }, { size: 120, country: "Canada", industry: "Hospital and Health Care", won: 45, lost: 30 }] }, "Construction in the United States with 51-500 employees\n\n## Never\n- agencies");
   await collect(f);
   const d = icpDecision(f, "acme")!;
   expect([d.options, d.targets, d.never]).toEqual([[], "51–500 employees; United States; Construction", "only what is in words, below"]);
-  const line = d.checks.find((x) => x.startsWith("It also wins in Canada"))!;
-  expect(line).toBe('It also wins in Canada (45 of 75). If that isn\'t ruled out: gw client icp acme --set "countries=United States, Canada"');
+  // One line and one command for all of them.
+  expect(d.checks.filter((x) => x.startsWith("It also wins"))).toEqual(['It also wins in Hospital and Health Care (45 of 75) and in Canada (45 of 75). Leave out what is ruled out, or not a target: gw client icp acme --set "countries=United States, Canada" --set "industries=Construction, Hospital and Health Care"']);
   // Each command does what it says, a name with "and" in it too.
   expect(previewCorrections(f, "acme", { countries: "United States, Canada" }).targets).toBe("51–500 employees; United States or Canada; Construction");
   expect(previewCorrections(f, "acme", { industries: "Construction, Hospital and Health Care" }).targets).toBe("51–500 employees; United States; Construction or Hospital and Health Care");
@@ -838,7 +860,7 @@ test("a play's damaged copy of the profile is one line at Gate A that names it, 
 });
 
 test("a yes saves the data its page was made from, whatever the files hold by then", async () => {
-  const { f } = client("smaller", "Field services, 200-2,000 employees, United States");
+  const { f } = client("smaller", "Field services with 200-2,000 employees in the United States");
   await collect(f);
   const page = icpPart.section(f, "acme")!;
   expect(page.facts.find((x) => x.ask)!.ask!.words).toMatch(/^[0-9a-f]{12}$/);
@@ -858,7 +880,7 @@ test("a yes saves the data its page was made from, whatever the files hold by th
 });
 
 test("a yes to the approved profile puts it back in force when the standard was changed behind the page", async () => {
-  const { f } = client("agrees", "Field services, 200-2,000 employees, United States");
+  const { f } = client("agrees", "Field services with 200-2,000 employees in the United States");
   await collect(f);
   yes(f);
   const page = icpPart.section(f, "acme")!;

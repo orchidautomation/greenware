@@ -403,7 +403,7 @@ export async function collectFieldMeanings(f: Factory, client: ClientConfig): Pr
   }
   const picked = type?.seen.filter((v) => isNewBusiness(terms(v.value))).map((v) => v.value) ?? [];
   if (type && (type.seen.length > 1 || picked.length)) {
-    meanings.new_business = { ...meaning(type, picked), ...(picked.length ? {} : { problem: unread(type, "new business") }) };
+    meanings.new_business = { ...meaning(type, picked), ...(picked.length ? {} : { problem: `${unread(type, "new business")}${type.seen.some((v) => isRecordType(v.value)) ? `. ${RECORD_TYPES} To say so, correct fields.new_business to the id that means new business` : ""}` }) };
   }
 
   // Customers and do-not-contact: by the field the client's map gives the concept, whether approved or still proposed.
@@ -938,6 +938,13 @@ export const isMeaning = (key: string): boolean => MEANING_KINDS.some((k) => k.k
 
 // ------------------------------------------------------------------ a person's yes
 
+/** Salesforce's own ids of record types: 012, then 12 or 15 more letters and digits. */
+export const isRecordType = (x: string): boolean => /^012[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/.test(x.trim());
+export const RECORD_TYPES = "Those are Salesforce record type ids. Their names are in Salesforce Setup, under Object Manager, Opportunity, Record Types: open one, and its id is in the page's address.";
+/** The text with each record type id as Clay has it: Salesforce shows one with 15 characters in some places and 18 in others, and the first 15 name it. */
+const withKnownIds = (text: string, seen: readonly SeenValue[]): string =>
+  text.replace(/(?<![\p{L}\p{N}])012[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?(?![\p{L}\p{N}])/gu, (id) => (seen.some((v) => v.value === id) ? id : seen.find((v) => isRecordType(v.value) && v.value.trim().slice(0, 15) === id.slice(0, 15))?.value ?? id));
+
 const plainValue = (s: string) => s.trim().replace(/^["'“”‘’]+|["'“”‘’.]+$/g, "").trim();
 
 /** The values a text names, left to right: the longest that fits, in its exact capitals, else every one it equals but for capitals. */
@@ -967,7 +974,7 @@ function correctedMeaning(key: string, m: Meaning, typed: string): Meaning {
     return { ...m, values: [said[1] ? "true" : "false"] };
   }
   if (/^none$/i.test(plainValue(text))) return { ...m, values: [] };
-  const { values, rest } = valuesIn(text.toLowerCase().startsWith(`${m.field.name.toLowerCase()}:`) ? text.slice(m.field.name.length + 1) : text, m.seen);
+  const { values, rest } = valuesIn(withKnownIds(text.toLowerCase().startsWith(`${m.field.name.toLowerCase()}:`) ? text.slice(m.field.name.length + 1) : text, m.seen), m.seen);
   // Not every value was read: one in double quotes is taken exactly as typed, because that is a person naming it.
   const left = m.truncated ? rest.replace(/"([^"\u0000]+)"/g, (_, value: string) => { values.add(value); return "\u0000"; }) : rest;
   const unknown = left.split(/\u0000|[,;]|\b(?:or|and)\b/i).map(plainValue).filter(Boolean);

@@ -291,7 +291,8 @@ describe("setup's review step", () => {
     const log: string[] = [];
     expect(await reviewSheet(t.f, "acme", typed("persona.default=CFO", "nonsense", "customer.definition=Active subscription", ""), (l) => log.push(l))).toBe(true);
     const all = JSON.parse(files()["standards.json"]!).standards.map((s: { key: string; rule: string }) => `${s.key}: ${s.rule}`);
-    expect(all).toEqual(["customer.definition: Active subscription", "persona.default: CFO"]);
+    // What Clay says of its customers is a question, so the yes saves that it isn't known yet.
+    expect(all).toEqual(["customer.definition: Active subscription", expect.stringMatching(/^icp\.company\.default: Not known yet: /), "persona.default: CFO"]);
     expect(log.join("\n")).toContain("Not taken: Owner 005SIM000000001AAA: the work email is");
   });
 
