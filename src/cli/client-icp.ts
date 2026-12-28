@@ -142,6 +142,7 @@ function show(f: Factory, cid: string, d: IcpDecision, s: SheetSection, read: st
   // Whole commands on their own lines: each names what was read, so a yes saves exactly that.
   if (d.notKnown?.by) console.log(`"Not known yet" was approved by ${printable(d.notKnown.by)}. It holds until you answer.`);
   if (d.accept && d.notKnown && d.options.length < 2) {
+    if (d.question || d.background.length) say("Until then each play reads these words too, marked as not agreed yet, so nothing they rule out is lost.");
     say('To approve "not known yet", so no play targets by a customer profile until you answer:');
     console.log(`  ${d.accept}`);
   }

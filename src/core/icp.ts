@@ -425,6 +425,7 @@ const ICP_HEADING = "## ICP";
 const icpIn = (path: string): string => (existsSync(path) ? markdownSection(readFile(path), ICP_HEADING) : "");
 const icpHash = (path: string): string => sha256([icpIn(path)]);
 export const IN_CONTEXT = "CLAUDE.md";
+const APPROVED_SOURCE = "the profile you approved";
 /** Keeps the agent's reading of a client's stated profile, for `gw client icp` to check and show. */
 export function keepAgentReading(f: Factory, clientId: string, stated: { source: string; text: string }, reading: z.infer<typeof AgentReading>): void {
   const dir = clientDir(f, clientId);
@@ -677,7 +678,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
 
   // What is stated.
   const last = approvedProfile(f, id);
-  let here = last ? { source: "the profile you approved", text: last.sentence, how: last.how } : statedHere(f, id);
+  let here = last ? { source: APPROVED_SOURCE, text: last.sentence, how: last.how } : statedHere(f, id);
   const inClay = here ? null : statedInClay((await read([CONTEXT_CALL]))[0]!);
   // The words the agent read are gone from Clay: what else is stated counts again.
   if (!here && inClay === null) here = statedHere(f, id, null);
@@ -1163,6 +1164,8 @@ const answerCommand = (clientId: string, r: Reading): string => fillIn(clientId,
 
 const runs = (cut: CheckedCut | { problem: string }): cut is CheckedCut => !("problem" in cut);
 
+/** What a line in doubt rules out: all of it under a label that says no, because nobody can tell where that ends. */
+const outAll = (w: string): string[] => (mayRuleOut(labelOf(w) ?? "") ? [w] : exclusionsIn(w));
 function viewOf(f: Factory, clientId: string): View | null {
   const read = lastReading(f, clientId);
   if (!read) return null;
@@ -1175,7 +1178,7 @@ function viewOf(f: Factory, clientId: string): View | null {
   const known = industriesOf(reading);
   const said = [...(approved?.settled ?? []), ...(stated?.settled ?? [])];
   const open = !approved && stated && (isPartial(reading) || misses(reading.measures.all, stated.rule));
-  const unknown: View["unknown"] = open ? { saved: notKnown(f, clientId), nevers: [...new Set([...stated.rule.also.filter((w) => saysNo(w, said) || barsIn([w], known, said).unsettled.length), ...stated.doubt.flatMap((d) => d.words).flatMap(exclusionsIn)])] } : null;
+  const unknown: View["unknown"] = open ? { saved: notKnown(f, clientId), nevers: [...new Set([...stated.rule.also.filter((w) => saysNo(w, said) || barsIn([w], known, said).unsettled.length), ...stated.doubt.flatMap((d) => d.words).flatMap(outAll)])] } : null;
   const options = settled ? [] : optionsOf(reading, unknown);
   const rule = settled ? approved.rule : unknown ? null : options.length ? (options.find((o) => o.recommended)?.rule ?? null) : stated && runs(reading.cut) && !isPartial(reading) ? stated.rule : null;
   const here = statedHere(f, clientId);
@@ -1828,31 +1831,59 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
   });
 }
 
-/**
- * Of words that may state a profile, only what they rule out, as the client says it. "Only retail" says who is wanted, so
- * it isn't kept. A line under a heading or bullet that says no is kept with it. `unsure`: a part that may rule something
- * out, and gw can't tell: under a heading it can't read, beside a sign it doesn't know, or anywhere in words whose "no"
- * doesn't say what it is about.
- */
-export function stillOut(words: string): Array<{ words: string; unsure: boolean }> {
-  const own = (text: string) => exclusionsIn(bare(text)).filter((w) => rulesOut(w) && namesSomething(w, []));
-  const lines = blocksOf(words, []).flatMap((b) => b.lines.map((l) => ({ ...l, over: b.over, no: mayRuleOut(l.text) || doubtfulSign(l.text) })));
-  const parents = new Set(lines.flatMap((l) => l.under));
-  const loose = lines.some((l) => l.no && !parents.has(l.text) && !own(l.text).length && ![...l.over, ...l.under].some(mayRuleOut) && (l.text.startsWith("|") || !namesSomething(l.text, [])));
-  return lines.flatMap((l) => {
-    const said = own(l.text);
-    if (said.length && !loose) return said.map((x) => ({ words: x, unsure: false }));
-    if (parents.has(l.text) && !loose) return [];
-    const under = [...l.over, ...l.under.map((x) => bare(x).replace(/\s*:\s*$/, ""))];
-    const head = under.filter(mayRuleOut).at(-1) ?? under.filter(doubtfulSign).at(-1) ?? l.over.filter((x) => headingMode(x) === "unknown").at(-1);
-    if (!head && !l.no && !loose) return [];
-    return [{ words: `${head ? `${head}: ` : ""}${kept(bare(l.text))}`, unsure: ![head, labelOf(bare(l.text))].some((x) => x !== undefined && mayRuleOut(x)) }];
-  });
-}
-/** Those words with what gw knows of each. */
-export const saidOut = (x: { words: string; unsure: boolean }): string => (x.unsure ? `The client's words, and gw can't tell whether they rule this out: ${x.words}` : `Still ruled out: ${x.words}`);
+/** What words rule out, each clause as the client says it. Under a label that says no ("Not a fit: resellers. Brokers."), nobody can tell where it ends, so all of it. */
+const outIn = (words: string): string[] => words.split("\n").flatMap((l) => (mayRuleOut(labelOf(bare(l)) ?? "") ? [kept(bare(l))] : exclusionsIn(l).filter((w) => rulesOut(w) && namesSomething(w, []))));
 /** How the profile is applied, as a yes to this page saves it: with "not known yet" the old profile's own words go too. */
-const howShown = (v: View): string => (v.unknown ? stillOut(v.how).map((x) => (x.unsure ? saidOut(x) : x.words)).join("; ") : v.how);
+const howShown = (v: View): string => (v.unknown ? outIn(v.how).join("; ") : v.how);
+/** Said over words of a profile nobody has agreed to, wherever a play reads them. */
+const NOT_AGREED = "not agreed yet. gw can't tell which of these are ruled out. Don't target by them, and ask a person about any company they may rule out:";
+/**
+ * What a play still reads of a section that states a profile, while who the client sells to isn't known: every line as it
+ * is written, with its heading, its parent bullet and its table's head. A line is left out only when gw reads all of it
+ * as a target and all else in the section too, because any line may be about another. Each stands in a quote under a
+ * notice, so none reads as an agreed target. Null when nothing is left.
+ */
+export function notAgreed(text: string, industries: readonly string[], source: string, title = "ICP"): string | null {
+  const all = blocksOf(`# ${title}\n${text}`, industries).map((b) => ({ ...b, over: b.over.slice(1) }));
+  let lines = text.split("\n").map((l) => l.trimEnd());
+  if (all.every((b) => b.is !== "doubt")) {
+    const stays = all.filter((b) => b.is !== "plain");
+    const [said, heads, gone] = [stays.flatMap((b) => b.lines.map((l) => l.text)), stays.flatMap((b) => b.over), all.filter((b) => b.is === "plain").flatMap((b) => [...b.lines.map((l) => l.text), ...b.over])];
+    lines = stays.length ? lines.filter((l) => !gone.includes(l.trim()) && !gone.includes(bare(l).replace(/\s*:$/, "")) || said.includes(l.trim()) || heads.includes(bare(l).replace(/\s*:$/, ""))) : [];
+  }
+  while (lines.length && !lines[0]!.trim()) lines.shift();
+  while (lines.length && !lines.at(-1)!.trim()) lines.pop();
+  return lines.length ? [`From ${source}, ${NOT_AGREED}`, "", ...lines.map((l) => (l ? `> ${l}` : ">"))].join("\n") : null;
+}
+/** Of research's own words, only the parts that may rule something out, whole. Its advice on whom to target goes with the old profile. */
+export function notAgreedResearch(text: string): string | null {
+  const says = (x: string) => mayRuleOut(x) || doubtfulSign(x);
+  const blocks = blocksOf(text, []);
+  // "None of these": it may be about any other part.
+  const all = blocks.some((b) => b.lines.some((l) => says(l.text) && !namesSomething(l.text, [])));
+  const lines = blocks.filter((b) => all || [...b.over, ...b.lines.map((l) => l.text)].some(says)).flatMap((b) => [...b.over.slice(-1).map((x) => `${x}:`), ...b.lines.map((l) => `${"  ".repeat(l.under.length)}${l.text}`)]);
+  return lines.length ? [`From gw's research, ${NOT_AGREED}`, "", ...lines.map((l) => `> ${l}`)].join("\n") : null;
+}
+/** The last reading, or none where nobody can open it: then more of the client's words stay in doubt, and none is lost. */
+function readingIfAny(f: Factory, clientId: string): Reading | null {
+  try {
+    return lastReading(f, clientId);
+  } catch (e) {
+    if (!(e instanceof ClientFileError)) throw e;
+    return null;
+  }
+}
+/** The words a client's profile was stated in when they aren't in its CLAUDE.md, for a play's copy of that: "not known yet" took the place of the standard that held them. */
+export function statedElsewhere(f: Factory, clientId: string): string | null {
+  const x = readingIfAny(f, clientId)?.stated;
+  const { source, text, how } = x ?? standardSaid(f, clientId) ?? { source: IN_CONTEXT, text: "", how: "" };
+  if (source === IN_CONTEXT) return null;
+  // The words of an approved profile are gw's own, but for what was kept beside its limits.
+  const said = [x && source === APPROVED_SOURCE ? x.rule.also.join("\n") : text, how].filter(Boolean).join("\n");
+  return source === RESEARCH_SAID ? notAgreedResearch(said) : notAgreed(said, knownIndustries(f, clientId), source);
+}
+/** The names of the industries the client's companies hold, as the last reading has them. */
+export const knownIndustries = (f: Factory, clientId: string): string[] => ((r) => (r ? industriesOf(r) : []))(readingIfAny(f, clientId));
 /** What every stage reads while nobody has said who the client sells to. What the client rules out still holds. */
 function saveNotKnown(f: Factory, clientId: string, v: View, by: string): void {
   const nevers = v.unknown!.nevers.map((x) => x.replace(/\.$/, ""));

@@ -230,35 +230,53 @@ const kindsIn = (p: Placed, m: Masked): string => [p.size || m.items.some((i) =>
 const JOINS = "(?:and|or|both|either|plus|also|too|well|then)";
 /** Any sign or word that may stand between two things: all but those inside a name. */
 const SEVERAL = new RegExp(`[^\\s\\w.:'’-]|\\s-|-\\s|\\b${JOINS}\\b`);
+/** A word that may say how things go together, in a name an agent vouches for. "Medical practices and clinics" is one list. */
+const COMBINES = /\b(?:nor|any\w*|either|neither|both|one|ones|each|every\w*|all|some|alternative\w*|otherwise|else|which\w*|what\w*|whether|instead|plus|also|too|then|versus|vs|enough|option\w*|prefer\w*|ideally|maybe)\b/i;
+const TIED = "(?:(?:based|located|headquartered) )?(?:in|with|of|from|across|between) (?:the )?";
 /**
- * A quote as its kinds and its "companies", or null when it may be about two groups by itself: "DTC brands in Canada" is one
- * phrase, and "DTC brands in Canada, SaaS startups" names two things. One that starts or ends with "and" is half of something.
+ * A quote as its kinds and its "companies", or null when it may be about two groups by itself. It is held to the client's
+ * own words: a quote about two kinds is one phrase only where "in" or "with" ties them ("DTC brands in Canada"), and
+ * "Retail, Canada" is two things. One that starts or ends with "and" is half of something.
  */
 function phraseOf(p: Placed, m: Masked, industries: readonly string[]): string | null {
   const kinds = kindsIn(p, m);
   const shape = shapeOf(m).replace(/([A-Z])(?:(?:\s*[,/&]\s*|,?\s+(?:and|or)\s+)\1)+/g, "$1");
-  if (new RegExp(`^\\W*${JOINS}\\b|\\b${JOINS}\\W*$`).test(shape)) return null;
+  if (new RegExp(`(?:^|:)\\W*${JOINS}\\b|\\b${JOINS}\\W*$`).test(shape)) return null;
+  // So does a sign at its end, or a word that joins it to something: "Retail, any of".
+  if (/(?:^|:)\s*[,;/|&+]|[,;/|&+]\s*$/.test(shape) || COMBINES.test(shape)) return null;
   // "Startups in Canada", given as Canada: nothing says what became of the startups.
   if (!kinds.includes("I") && saysMore(shape.replace(ONLY, " ").replace(/[A-Z]/g, " "), industries)) return null;
   const own = squash(shape.replace(ONLY, " ").replace(/^\((.*)\)$/, "$1"));
   // "DTC brands and SaaS startups", "law firms or accounting firms": what stands beside it in a sentence may be about the last alone.
   const several = SEVERAL.test(own) || [...own.matchAll(new RegExp(`\\b${NOUN}\\b`, "g"))].length > 1;
-  if (kinds.length < 2) return `${several || new RegExp(`^${NOUN}\\b`).test(own) ? "companies " : ""}${kinds}${several || new RegExp(`.\\b${NOUN}$`).test(own) ? " companies" : ""}`;
-  const letters = shape.replace(/[^A-Z]/g, "");
-  const named = shape.split(/[,()]/).filter((x) => x.includes("I") || saysMore(x.replace(/[A-Z]/g, " "), industries));
-  if (new Set(letters).size < letters.length || named.length > 1 || SEVERAL.test(shape.replace(/[,()]/g, " ")) || /\.\s/.test(shape)) return null;
-  const left = [...shape.matchAll(new RegExp(`[A-Z]|\\b${NOUN}\\b`, "g"))].map((x) => (x[0].length > 1 ? "companies" : x[0]));
-  return [...[...kinds].filter((k) => !letters.includes(k)), ...left].join(" ");
+  // The word that ties it to what stands before it stays, also where the agent quoted it.
+  const tie = new RegExp(`^${TIED}`).exec(own)?.[0] ?? "";
+  if (kinds.length < 2) return `${tie}${several || new RegExp(`^${NOUN}\\b`).test(own) ? "companies " : ""}${kinds}${several || new RegExp(`.\\b${NOUN}$`).test(own) ? " companies" : ""}`;
+  // What it names first, with the agent's word for the industry, and then only what is tied to it.
+  const [, first, rest] = new RegExp(`^(.*?)((?: ${TIED}[A-Z]| \\([A-Z]\\))*)$`).exec(own.slice(tie.length))!;
+  const letters = own.replace(/[^A-Z]/g, "");
+  const unnamed = [...kinds].filter((k) => !letters.includes(k)).join("");
+  if (SEVERAL.test(first!) || first!.includes(":") || /\.\s/.test(first!) || !["", "I"].includes(unnamed) || !/^(?:C?I?|S)$/.test(first!.replace(/[^A-Z]/g, "")) || new Set(letters).size < letters.length) return null;
+  if (!/[A-Z]/.test(first!) && !unnamed && !new RegExp(`^${NOUN}$`).test(first!)) return null;
+  const left = [...`${unnamed}${own}`.matchAll(new RegExp(`[A-Z]|\\b${NOUN}\\b`, "g"))].map((x) => (x[0].length > 1 ? "companies" : x[0]));
+  return `${tie}${left.join("+")}`;
 }
-const PART = "(?:companies )?[A-Z](?: companies)?(?: [A-Z](?: companies)?)*";
-const IN = "(?:(?:based|located|headquartered) )?(?:(?:in|with|of|from|across|between) )?(?:the )?";
-/** Quotes that one sentence joins to one group: "I companies in the C, with S". */
-const ONE_SENTENCE = new RegExp(`^${PART}(?: ${NOUN})?(?:(?: ?, ?| |,? ?\\( ?)(?:(?:that|which|who) (?:are|have) )?${IN}${PART}\\)?)*(?: ${NOUN})?[ .,;]*$`);
+const PART = "(?:companies[ +])?[A-Z](?:[ +]companies)?(?:\\+[A-Z](?:\\+companies)?)*";
+/** Quotes that one sentence ties to one group: "I companies in the C with S", "C I companies". No comma: that may start another group. */
+const ONE_SENTENCE = new RegExp(`^${PART.replace("[A-Z]", "(?:C )?[A-Z]")}(?: ${NOUN})?(?:(?: ?\\((?:${TIED})?${PART}\\)| (?:(?:that|which|who) (?:are|have) )?(?:${TIED})${PART}))*(?: ${NOUN})?[ .,;]*$`);
+/** What may stand before the first of them: it says whose they are, and nothing of how they go together. */
+const LEADS = /^(?:|in|with|of|from|(?:we (?:sell to|target|serve|work with|focus on)|(?:our|the) (?:(?:ideal|target|best|typical) )?(?:customers?|clients?|market|icp|profile|customer profile) (?:is|are)|target|targeting|companies)(?: the| in| in the| with)?)$/;
+/** Words about how the limits are met, and not about a company: "no need to match both". */
+const OF_CONDITIONS = /\b(?:need\w*|match\w*|meet\w*|fulfil\w*|satisf\w*|requir\w*|necessar\w*|mandatory|must|qualif\w*|criteri\w*|condition\w*|limit\w*|filter\w*|boxe?s?|tick\w*|single|same|time|once|together|combin\w*|two|three|half)\b/i;
+/** Whether a sentence beside the targets is read as something else: whom to reach there, or companies the client's own words rule out. Any other may say how the limits go together. */
+const isApart = (text: string, own: readonly Placed[], industries: readonly string[]): boolean =>
+  isAboutBuyers(text, industries) ||
+  (own.length > 0 && !COMBINES.test(text) && !OF_CONDITIONS.test(text) && own.every((p) => p.e.means === "never" && (kinds(p) > 0 || p.e.about.length > 0) && namesSomething(p.quote, industries) && (denies(p.quote) || new Masked(p.quote, industries).items.some(isMarket))));
 /**
  * Whether all that the client is taken to want is shown to be one group, by the same rule as for what gw reads by itself
- * (`isOneGroup`). The agent vouches for what a quote names, and for no more: no two quotes share a kind, and one sentence
- * joins them in a way gw knows, or each stands under its own label. A US state in it is a
- * question too: a filter for its country is wider than what was said.
+ * (`isOneGroup`). The agent vouches for what a quote names, and for no more: how the quotes go together is read from the
+ * client's own words around them. No two quotes share a kind, and one phrase ties them, or each stands under its own
+ * label. A US state in it is a question too: a filter for its country is wider than what was said.
  */
 function isOneProfile(text: string, blocks: readonly Block[], placed: readonly Placed[], industries: readonly string[]): boolean {
   const wants = blocks.filter(wanted);
@@ -283,12 +301,15 @@ function isOneProfile(text: string, blocks: readonly Block[], placed: readonly P
       const own = placed.filter((p) => p.line === line && p.from < to && p.to > from).sort((x, y) => x.from - y.from);
       let left = line.text.slice(from, to);
       for (const [k, p] of [...own.entries()].reverse()) left = `${left.slice(0, Math.max(0, p.from - from))}${p.e.means === "never" ? " " : `\u0001${k}\u0001`}${left.slice(Math.max(0, p.to - from))}`;
-      left = bare(left).replace(/^\s*\|\s*|\s*\|\s*$/g, "").replace(/^([^|\u0001]*)\|/, "$1:").replaceAll("|", ",");
+      left = bare(left);
+      if (/^\s*\|.*\|\s*$/.test(line.text)) left = left.replace(/^\s*\|\s*|\s*\|\s*$/g, "").replace(/^([^|\u0001]*)\|/, "$1:").replaceAll("|", ",");
       const wantedHere = own.filter((p) => p.e.means === "target");
       const quotes = wantedHere.map((p) => new Masked(p.quote, industries));
       if ([new Masked(left, industries), ...quotes].some((m) => m.items.some((i) => i.state))) return false;
       if (!wantedHere.length) {
-        if (/[\p{L}\p{N}]/u.test(left) && !heads.has(line)) between = other = true;
+        if (!bare(line.text.slice(from, to)) || heads.has(line)) continue;
+        if (/[\p{L}\p{N}]/u.test(left)) between = true;
+        if (!isApart(line.text.slice(from, to), own, industries) || (own.length > 0 && /[\p{L}\p{N}]/u.test(left))) other = true;
         continue;
       }
       if (between && pieces.length) return false;
@@ -302,8 +323,8 @@ function isOneProfile(text: string, blocks: readonly Block[], placed: readonly P
       const said = squash(`${new RegExp(`\\b${NOUN}\\b`).test(lead!) ? "companies " : ""}${rest!}`.replace(/\u0001(\d+)\u0001/g, (_, k: string) => phrases[wantedHere.indexOf(own[Number(k)]!)]!));
       // "Industry: Logistics", quoted whole.
       const over = label ?? (lead ? undefined : labelOf(wantedHere[0]!.quote));
-      // Words before the first of them say how they go together: "a fit is any of", "we sell to".
-      if (/[\p{L}\p{N}]/u.test(lead!) && !new RegExp(`^${IN}$`).test(`${squash(lead!)} `)) other = true;
+      // Words before the first of them may say how they go together: "a fit is any of".
+      if (!LEADS.test(squash(lead!))) other = true;
       if (!ONE_SENTENCE.test(said) || saysMore(lead!, industries) || /[^\s\w.'’-]|\b(?:both|either)\b/.test(lead!)) return false;
       pieces.push({ said, in: [...(line.in ?? []), ...(over === undefined ? [] : [{ text: over }])] });
       leads.push(squash(lead!));
@@ -311,7 +332,7 @@ function isOneProfile(text: string, blocks: readonly Block[], placed: readonly P
   }
   if ([...quotedKinds].some((k, i) => quotedKinds.indexOf(k) < i || plainKinds.includes(k))) return false;
   // Two sentences may be about two groups: "Our primary segment is …", "Our core segment is …".
-  return isOneGroup(pieces, other) && (pieces.length < 2 || leads.every((x) => new RegExp(`^${IN}$`).test(x && `${x} `)));
+  return isOneGroup(pieces, other) && (pieces.length < 2 || leads.every((x) => /^(?:in|with|of|from)?(?: the)?$/.test(x)));
 }
 interface Sentence {
   line: Line;

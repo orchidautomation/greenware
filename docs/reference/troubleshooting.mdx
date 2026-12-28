@@ -3726,7 +3726,7 @@ Those lines are more than a bare list of markets and sizes: "We are based in Can
 gw client icp acme --set size=20-200 --set countries="United States" --set industries=Construction --set never="residential-only shops"
 ```
 
-It saves nothing yet. It shows the profile that makes, and `Neither a target nor ruled out, though the client's lines name …` lists the markets your answer leaves out. To avoid the question next time, state the profile under plain headings (`## Target`, `## Never`) with one market or size in each bullet and no other words, all industries together, then all countries, then the size. Then run `gw client icp <id> --refresh`. A client that sells to two different groups has no one filter for both: answer with limits wide enough for both, or approve `not known yet` and name the group in each play.
+It saves nothing yet. It shows the profile that makes, and `Neither a target nor ruled out, though the client's lines name …` lists the markets your answer leaves out. To avoid the question next time, put what the client wants under `## Target`, each kind on one line under its own label (`Industry: Retail, Software`, `Country: US`, `Size: 50-500 employees`), and what it never sells to under `## Never`, with no other words. Then run `gw client icp <id> --refresh`. A client that sells to two different groups has no one filter for both: answer with limits wide enough for both, or approve `not known yet` and name the group in each play.
 
 ### `gw client icp`: "the US state or the country?", "the country, or the place in the US?" or "is a US state, and no country"
 

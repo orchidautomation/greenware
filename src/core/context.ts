@@ -9,7 +9,7 @@ import { writeAudienceMapContext } from "./audience-map.ts";
 import { dropRecipesFor, RECIPES_FILE, writeRecipesContext } from "./audience-recipes.ts";
 import { MEANINGS_FILE, meaningsSnapshot } from "./field-meanings.ts";
 import { writeJson } from "./fsutil.ts";
-import { APPROVED_FILE, ICP_STANDARD, notKnown, saidOut, stillOut, writeProfileContext } from "./icp.ts";
+import { APPROVED_FILE, ICP_STANDARD, knownIndustries, notAgreed, notAgreedResearch, notKnown, statedElsewhere, writeProfileContext } from "./icp.ts";
 import { rulesOut } from "./icp-read.ts";
 import { answersMarkdown, readAnswers } from "./requirements.ts";
 import { goldIndex } from "./gold.ts";
@@ -77,21 +77,23 @@ function writeClientFacts(f: Factory, play: PlayState, client: string): void {
 const PROFILE_HEADING = /^(?:(?:the|our|stated|current|working)\s+)?(?:icps?|ideal customers?(?: profiles?)?)\b/i;
 /** Sections of the research brief written from the profile: a critique of it, and plays that target by it. */
 const FROM_PROFILE = /^(?:icp critique|recommended plays)\b/i;
-/** A text without the sections under such headings. What they rule out is still said. `own`: the client's own words, not research's. */
-function withoutSections(text: string, gone: (heading: string) => boolean, own = true): string {
+/** What stands in place of a section that states the profile, over what is kept of it. */
+const OPEN = `Not known yet: the \`${ICP_STANDARD}\` standard says what that means for a play.`;
+/** A text whose sections under such headings hold only what `keep` leaves of them. */
+function withSections(text: string, gone: (heading: string) => boolean, keep: (section: string, heading: string) => string | null): string {
   const out: string[] = [];
-  let [over, cut] = [0, [] as string[]];
+  let over: { rank: number; title: string; lines: string[] } | null = null;
   const end = () => {
-    if (over) out.push("", `Not known yet: the \`${ICP_STANDARD}\` standard says what that means for a play.`, ...stillOut(cut.join("\n")).filter((x) => own || !x.unsure).map((x) => `- ${saidOut(x)}`), "");
-    [over, cut] = [0, []];
+    if (over) out.push("", OPEN, "", ...((x) => (x === null ? [] : [x, ""]))(keep(over.lines.join("\n"), over.title)));
+    over = null;
   };
   for (const line of text.split("\n")) {
     const [, marks, title] = /^\s{0,3}(#{1,6})\s+(.*?)\s*$/.exec(line) ?? [];
-    if (marks && (!over || marks.length <= over)) {
+    if (marks && (!over || marks.length <= (over as { rank: number }).rank)) {
       end();
-      if (gone(title!.replace(/[*_`]/g, ""))) over = marks.length;
       out.push(line);
-    } else (over ? cut : out).push(line);
+      if (gone(title!.replace(/[*_`]/g, ""))) over = { rank: marks.length, title: title!, lines: [] };
+    } else (over ? (over as { lines: string[] }).lines : out).push(line);
   }
   end();
   return out.join("\n");
@@ -99,8 +101,9 @@ function withoutSections(text: string, gone: (heading: string) => boolean, own =
 
 /**
  * While a person's "not known yet" is the customer profile, a play's copy holds no other one (ORCHID-745): not the one
- * approved before, not what an earlier play answered or saved an audience by, not the standard it was, and not the
- * sections it was stated or judged in. What is ruled out all the same stays. The client's own files are left alone.
+ * approved before, not what an earlier play answered or saved an audience by, not the standard it was, and not
+ * research's advice by it. The client's own words stay, all that gw doesn't read as a target, marked as not agreed: what
+ * they rule out must reach the play. The client's own files are left alone.
  */
 function withoutOldProfile(f: Factory, clientId: string, client: string): void {
   if (!notKnown(f, clientId)) return;
@@ -110,8 +113,12 @@ function withoutOldProfile(f: Factory, clientId: string, client: string): void {
   writeAudienceMapContext(f, clientId, client, ICP_STANDARD);
   for (const file of ["answers.jsonl", "standards-history.jsonl"]) rewrite(file, (text) => text.split("\n").filter((l) => !l.includes(`"${ICP_STANDARD}"`)).join("\n"));
   rewrite("answers.md", () => (({ answers, skipped }) => answersMarkdown(answers.filter((a) => a.key !== ICP_STANDARD), skipped))(readAnswers(f, clientId)));
-  rewrite("CLAUDE.md", (text) => withoutSections(text, (h) => PROFILE_HEADING.test(h) && !rulesOut(h)));
-  rewrite(join("research", "brief.md"), (text) => withoutSections(text, (h) => FROM_PROFILE.test(h) || (PROFILE_HEADING.test(h) && !rulesOut(h)), false));
+  const industries = knownIndustries(f, clientId);
+  rewrite("CLAUDE.md", (text) => withSections(text, (h) => PROFILE_HEADING.test(h) && !rulesOut(h), (section, title) => notAgreed(section, industries, "the client's file", title)));
+  rewrite(join("research", "brief.md"), (text) => withSections(text, (h) => FROM_PROFILE.test(h) || (PROFILE_HEADING.test(h) && !rulesOut(h)), notAgreedResearch));
+  const elsewhere = statedElsewhere(f, clientId);
+  const context = join(client, "CLAUDE.md");
+  if (elsewhere) writeFileSync(context, `${existsSync(context) ? `${readFileSync(context, "utf8").trimEnd()}\n\n` : ""}## What was said of the customer profile\n\n${OPEN}\n\n${elsewhere}\n`);
 }
 
 /**

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { approveSheet, buildSheet, collectSheet, recordShown } from "../src/core/client-sheet.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { clientDir, type Factory } from "../src/core/factory.ts";
-import { APPROVED_FILE, approvedProfile, ICP_STANDARD, icpDecision, icpPart, notKnown, previewCorrections } from "../src/core/icp.ts";
+import { APPROVED_FILE, approvedProfile, ICP_STANDARD, icpDecision, icpPart, knownIndustries, notAgreed, notKnown, previewCorrections } from "../src/core/icp.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
 import { currentAnswers, recordPrecedent } from "../src/core/requirements.ts";
 import { saveRecipes } from "../src/core/audience-recipes.ts";
@@ -36,7 +36,7 @@ const accept = (f: Factory, set: Record<string, string>) => icpPart.accept(f, "a
 test("while who the client sells to isn't known, no file a play can read holds an older profile, and one play's answer stays with it", async () => {
   // Made-up markets nothing else in a play's folder names.
   const OLD = /quarrying|liechtenstein|7,?013/i;
-  const c = client("Quarrying in Liechtenstein, 50-7,013 employees", [g(40, 20, 120, "Liechtenstein", "Quarrying"), g(30, 20, 120, "Canada", "Retail")]);
+  const c = client("Quarrying in Liechtenstein with 50-7,013 employees", [g(40, 20, 120, "Liechtenstein", "Quarrying"), g(30, 20, 120, "Canada", "Retail")]);
   const at = (name: string) => join(clientDir(c.f, "acme"), name);
   await c.page();
   accept(c.f, { industries: "Quarrying" });
@@ -65,7 +65,7 @@ test("while who the client sells to isn't known, no file a play can read holds a
   expect(holding(copy(), OLD)).toEqual(expect.arrayContaining(["client/CLAUDE.md", "client/answers.jsonl", "client/answers.md", "client/audience-map.json", "client/audience-map.md", "client/audience-recipes.json", "client/audiences.md", `client/${APPROVED_FILE}`, "client/research/brief.md", "client/standards-history.jsonl", "client/standards.json", "client/standards.md"]));
 
   // Somebody writes the rule again as a description, and nobody can say what it limits.
-  setStandard(c.f, "acme", { key: ICP_STANDARD, rule: "Ambitious teams that love a good quarrying story, for example in Liechtenstein.", implementation: "Match Quarrying by industry. Only Liechtenstein. Never sell to list-9 agencies.", by: "dana" });
+  setStandard(c.f, "acme", { key: ICP_STANDARD, rule: "Ambitious teams that love a good story, for example in Norway.", implementation: "Match Fishing by industry. Only Norway. Never sell to list-9 agencies.", by: "dana" });
   // What a yes saves is what the page shows.
   expect((await c.page()).how).toBe("Never sell to list-9 agencies");
   const had = holding(clientDir(c.f, "acme"), OLD);
@@ -78,8 +78,10 @@ test("while who the client sells to isn't known, no file a play can read holds a
   expect(loadStandards(c.f, "acme").find((x) => x.key === ICP_STANDARD)!.implementation).toBe("Never sell to list-9 agencies");
   // The rest of each file is still there, and the client's own files are as they were.
   expect(readFileSync(join(root, "client", "CLAUDE.md"), "utf8")).toMatch(/## ICP\n\nNot known yet: [\s\S]*## ICP exclusions\n- Resellers\n\n## CRM\n- Salesforce/);
-  // Nothing a removed section rules out is lost.
-  for (const i of HEADINGS.keys()) expect(readFileSync(join(root, "client", "CLAUDE.md"), "utf8")).toContain(`- Still ruled out: Never list-${i} agencies`);
+  // Nothing a removed section rules out is lost, and the words that took the profile's place in the standard are there, as not agreed.
+  const copied = readFileSync(join(root, "client", "CLAUDE.md"), "utf8");
+  for (const i of HEADINGS.keys()) expect(copied).toContain(`From the client's file, not agreed yet. gw can't tell which of these are ruled out. Don't target by them, and ask a person about any company they may rule out:\n\n> #### Not a fit\n> - Never list-${i} agencies\n`);
+  expect(copied).toMatch(/\n## What was said of the customer profile\n\nNot known yet: [^\n]*\n\nFrom the icp\.company\.default standard \(v\d+\), not agreed yet\. [^\n]*:\n\n> Ambitious teams that love a good story, for example in Norway\.\n> Match Fishing by industry\. Only Norway\. Never sell to list-9 agencies\.\n$/);
   expect(readFileSync(join(root, "client", "research", "brief.md"), "utf8")).toMatch(/## Summary\nAcme sells software\.[\s\S]*## Signals\n- Hiring[\s\S]*## Kickoff questions\n- Who signs\?/);
   // The cuts that had nothing to do with it stay, and so does everybody a play keeps out.
   expect(JSON.parse(readFileSync(join(root, "client", "audience-recipes.json"), "utf8")).recipes.map((r: { key: string }) => r.key).sort()).toEqual(["audience.source.closed-won", "audience.suppression.customers"]);
@@ -97,26 +99,61 @@ test("while who the client sells to isn't known, no file a play can read holds a
   expect(currentAnswers(c.f, "acme").map((a) => a.answer)).not.toContain("For this play: Retail in Canada");
 });
 
-test("what an ICP section rules out reaches every play in the person's words, whatever says no to it, and what gw can't tell is kept as that", async () => {
-  const c = client("founders we like", [g(40, 20, 120, "Canada", "Retail")]);
+/** The same names that are out, in every way a client may write them down. No layout is one the code knows by its shape. */
+const OUT = ["Resellers", "Freight brokers", "Dealerships"];
+const NO = ["Disqualifiers", "Out of scope", "Not a fit", "Anti-ICP", "Bad fit", "Tier 3", "Out", "Low priority", "❌", "Parked"];
+const lines = (xs: readonly string[], by: (x: string, i: number) => string) => xs.map(by).join("\n");
+const LAYOUTS: Array<(no: string, xs: readonly string[]) => string> = [
+  ...["; ", ". ", ", ", " / ", " and "].flatMap((by) => [(no: string, xs: readonly string[]) => `${no}: ${xs.join(by)}.`, (no: string, xs: readonly string[]) => `- ${no}: ${xs.join(by)}`, (no: string, xs: readonly string[]) => `**${no}:** ${xs.join(by)}`]),
+  (no, xs) => `- ${no}\n${lines(xs, (x) => `  - ${x}`)}`, (no, xs) => `- ${no}: ${xs[0]}\n${lines(xs.slice(1), (x) => `  - ${x}`)}`, (no, xs) => `- ${no}\n  - ${xs[0]}\n${lines(xs.slice(1), (x) => `    - ${x}`)}`, (no, xs) => `- ${no}:\n${lines(xs, (x) => `- ${x}`)}`,
+  (no, xs) => `### ${no}\n${lines(xs, (x) => `- ${x}`)}`, (no, xs) => `**${no}**\n${lines(xs, (x) => `${x}`)}`, (no, xs) => `${no}:\n\n${lines(xs, (x, i) => `${i + 1}. ${x}`)}`, (no, xs) => `${xs[0]}\n\n### ${no}\n${xs.slice(1).join("\n\n")}`,
+  (no, xs) => `| Target | ${no} |\n|---|---|\n${lines(xs, (x) => `| Quarrying | ${x} |`)}`, (no, xs) => `| ${no} | Target |\n|---|---|\n${lines(xs, (x) => `| ${x} | |`)}`, (no, xs) => `| Company | Fit |\n|---|---|\n${lines(xs, (x) => `| ${x} | ${no} |`)}`, (no, xs) => `| Kind | Which |\n|---|---|\n| ${no} | ${xs.join("; ")} |`,
+  (no, xs) => lines(xs, (x) => `${x}: ${no}`), (no, xs) => `${xs.join(", ")} (${no})`, (no, xs) => `${lines(xs, (x) => x)}\n(${no}, all of these)`,
+  (_, xs) => `${xs.join(" and ")} are out.`, (_, xs) => `We walked away from ${xs.join(", ")}.`, (_, xs) => lines(xs, (x) => `❌ ${x}`), (_, xs) => lines(xs, (x) => `- ~~${x}~~`), (_, xs) => `${xs[0]}\n${xs[1]}\n${xs[2]}\n\nWe dropped these last year.`,
+];
+
+test("whatever way an ICP section rules companies out, every name reaches the play, under words that say nobody agreed to it", async () => {
+  // Two of the names are industries Clay holds, so gw could read them as targets.
+  const c = client("founders we like", [g(40, 20, 120, "Canada", "Retail"), g(9, 9, 120, "Canada", "Resellers"), g(9, 9, 120, "Canada", "Dealerships")]);
   await c.page();
   icpPart.accept(c.f, "acme", { expect: icpDecision(c.f, "acme")!.hash }, "dana");
+  const file = join(clientDir(c.f, "acme"), "CLAUDE.md");
   const copied = (section: string) => {
-    writeFileSync(join(clientDir(c.f, "acme"), "CLAUDE.md"), `# Acme\n\n## ICP\n${section}\n\n## CRM\n- Salesforce\n`);
+    writeFileSync(file, `# Acme\n\n## ICP\n${section}\n\n## CRM\n- Salesforce\n`);
     return readFileSync(join(prepareStageContext(c.f, createPlay(c.f, "acme", "find accounts")).root, "client", "CLAUDE.md"), "utf8");
   };
-  const UNSURE = "The client's words, and gw can't tell whether they rule this out: ";
-  for (const no of ["Disqualifiers", "Out of scope", "Not a fit", "Anti-ICP", "Bad fit"]) {
-    for (const part of [`${no}:\n- Resellers\n- Brokers under 20 people`, `### ${no}\nResellers\nBrokers under 20 people`, `**${no}**\n- Resellers\n- Brokers under 20 people`, `- ${no}:\n  - Resellers\n  - Brokers under 20 people`]) {
-      const text = copied(`- Firmographics (industry, headcount, geography, revenue): Quarrying\n\n${part}`);
-      expect([part, ...["Resellers", "Brokers under 20 people"].map((x) => text.includes(`- Still ruled out: ${no}: ${x}\n`)), text.includes("Quarrying")]).toEqual([part, true, true, false]);
-    }
-    expect(copied(`- Quarrying\n- ${no}: Resellers`)).toContain(`- Still ruled out: ${no}: Resellers`);
+  const known = knownIndustries(c.f, "acme");
+  expect(known).toEqual(expect.arrayContaining(["resellers", "dealerships"]));
+  const lost: string[] = [];
+  let tried = 0;
+  for (const put of LAYOUTS) for (const no of NO) for (const beside of ["", "- Quarrying\n\n", "- Industry: Retail\n- Country: Canada\n\n"]) {
+    const section = `${beside}${put(no, OUT)}`;
+    const text = notAgreed(section, known, "the client's file") ?? "";
+    tried++;
+    // Each name on a line as the client wrote it, with what stands over it.
+    if (!section.split("\n").filter((l) => OUT.some((x) => l.includes(x)) || l.includes(no)).every((l) => text.split("\n").includes(`> ${l}`))) lost.push(section);
   }
-  // Nobody can tell what these say of the lines by them, so the words stay, and say that.
-  for (const [part, kept] of [["❌:\n- Resellers", ["❌: Resellers"]], ["❌ Resellers", ["❌ Resellers"]], ["Tier 3:\n- Resellers", ["Tier 3: Resellers"]], ["- Avoid:\n- Resellers", ["Avoid", "Resellers"]], ["Resellers\n(we don't sell to these)", ["Resellers", "(we don't sell to these)"]], ["| Target | Avoid |\n|---|---|\n| Mining | Resellers |", ["| Mining | Resellers |"]]] as const) {
-    const text = copied(part);
-    for (const x of kept) expect([part, text]).toEqual([part, expect.stringContaining(`- ${UNSURE}${x}\n`)]);
+  expect(tried).toBeGreaterThan(900);
+  expect(lost).toEqual([]);
+  // In the play's own file, one of each layout.
+  for (const [i, put] of LAYOUTS.entries()) {
+    const text = copied(put(NO[i % NO.length]!, OUT));
+    expect([text, OUT.filter((x) => !text.includes(x)), text.includes("From the client's file, not agreed yet. gw can't tell which of these are ruled out.")]).toEqual([text, [], true]);
+    // Nothing of the section stands outside the quote.
+    expect(text.split("## ICP")[1]!.split("## CRM")[0]!.split("\n").filter((l) => OUT.some((x) => l.includes(x)) && !l.startsWith("> "))).toEqual([]);
+  }
+  // Only a section gw reads as targets, all of it, leaves nothing.
+  for (const wanted of ["- Retail", "- Industry: Retail\n- Country: Canada", "Retail companies in Canada with 50-500 employees"]) expect(copied(wanted)).not.toMatch(/Retail|Canada|not agreed yet/);
+});
+
+test("a profile stated in the standard or in Clay reaches the play whole too, though \"not known yet\" took its place", async () => {
+  for (const [i, put] of LAYOUTS.entries()) if (i % 4 === 0) {
+    const c = client(`Teams we like.\n\n${put("Not a fit", OUT)}`, [g(40, 20, 120, "Canada", "Retail")]);
+    await c.page();
+    icpPart.accept(c.f, "acme", { expect: icpDecision(c.f, "acme")!.hash }, "dana");
+    expect(notKnown(c.f, "acme")).not.toBeNull();
+    const text = readFileSync(join(prepareStageContext(c.f, createPlay(c.f, "acme", "find accounts")).root, "client", "CLAUDE.md"), "utf8");
+    expect([text, OUT.filter((x) => !text.includes(x))]).toEqual([text, []]);
   }
 });
 

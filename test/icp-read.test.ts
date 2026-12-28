@@ -27,7 +27,7 @@ function offered(text: string) {
 }
 
 test("the CRM used here does get markets added, when the words leave them open", () => {
-  expect(offered("Construction in the United States, 50-500 employees").markets.sort()).toEqual([US, CA, "France", CO, RE, SW].sort());
+  expect(offered("Construction in the United States with 50-500 employees").markets.sort()).toEqual([US, CA, "France", CO, RE, SW].sort());
 });
 
 test("a market the words rule out, or may, is never a target and never suggested", () => {
@@ -38,18 +38,21 @@ test("a market the words rule out, or may, is never a target and never suggested
 /** Bare lists of markets and sizes: every one has to be read in full, with nothing left in doubt. */
 const LISTS: Array<[text: string, limits: string]> = [
   ["Construction companies in the United States with 50 to 500 employees", `50-500 | ${US} | ${CO}`],
-  ["Construction or retail, 50+ employees, US and Canada", `50-null | ${US},${CA} | ${CO},${RE}`],
+  ["Construction or retail with 50+ employees in the US and Canada", `50-null | ${US},${CA} | ${CO},${RE}`],
   ["Industries: construction, retail\nGeography: US, Canada\nEmployees: 50-500", `50-500 | ${US},${CA} | ${CO},${RE}`],
   ["**Industry:** Construction\n**Country:** United States\n**Company size:** 50-500 employees", `50-500 | ${US} | ${CO}`],
-  ["## Target\n- Construction, United States, 50-500 employees", `50-500 | ${US} | ${CO}`],
+  ["50-500 employees in the US", `50-500 | ${US} | `],
+  ["## Target\n- Construction in the United States with 50-500 employees", `50-500 | ${US} | ${CO}`],
   ["**Industries**\n- Construction\n- Retail\n\n**Countries**\n- Canada", ` | ${CA} | ${CO},${RE}`],
   ["| Attribute | Value |\n|---|---|\n| Industry | Construction |\n| Employees | 50-500 |\n| Country | US |", `50-500 | ${US} | ${CO}`],
-  ["no more than 500 employees, construction", `null-500 | | ${CO}`],
+  ["construction with no more than 500 employees", `null-500 | | ${CO}`],
   ["Less than 500 employees, no fewer than 50 employees", "50-499 | | "],
   ["Construction\nRetail", ` | | ${CO},${RE}`],
 ];
 /** Each relates its markets to somebody: who sells, who buys, where who is. Only a person or an agent can tell which. */
 const RELATED = [
+  // A comma between two kinds may start another group.
+  "Construction, 50-500 employees", "Construction or retail, 50+ employees, US and Canada", "no more than 500 employees, construction", "Retail, Construction in Canada",
   // Lines of different kinds without a label each: any one of them may be a fit by itself.
   "## Target\n- Industry: Construction\n- Country: United States\n- 50-500 employees",
   "Construction\nUnited States\n50-500 employees",
@@ -95,7 +98,7 @@ test("a block with any word or sign that could deny, limit or doubt gives no tar
 
 test("a block is what stands between two headings, and doubt in one leaves no target in any and every \"no\" as it was", () => {
   const is = (text: string) => blocksOf(text, INDUSTRIES).map((b) => `${b.heading}: ${b.is}`);
-  expect(is("## Target\n- Construction\n- United States\n\n## Never\n- Retail, Canada\n- freight brokers\n\n## Signals\n- Hiring SDRs\n\n## Region\n- Canada, maybe")).toEqual(["Target: plain", "Never: never", "Signals: reach", "Region: doubt"]);
+  expect(is("## Target\n- Industry: Construction\n- Country: United States\n\n## Never\n- Retail, Canada\n- freight brokers\n\n## Signals\n- Hiring SDRs\n\n## Region\n- Canada, maybe")).toEqual(["Target: plain", "Never: never", "Signals: reach", "Region: doubt"]);
   const r = read("## Target\n- Construction\n\n## Region\n- Canada, maybe\n\n## Never\n- Retail\n- freight brokers");
   expect([r.rule, r.doubt.map((d) => [d.heading, d.lines])]).toEqual([{ size: null, countries: null, industries: null, also: ["exclude Retail", "exclude freight brokers"] }, [["Target", ["- Construction"]], ["Region", ["- Canada, maybe"]]]]);
   // What isn't settled is asked for: each part a doubtful line names, or that no plain line limits.
@@ -112,7 +115,7 @@ test("a block is what stands between two headings, and doubt in one leaves no ta
   for (const h of ["Target companies", "Ideal customer", "Countries", "Target", "Primary markets"]) expect([h, is(`## ${h}\n- Canada`)]).toEqual([h, [`${h}: plain`]]);
   // A lone dash, however it is marked, may be the answer to what it stands beside.
   for (const dash of ["**-**", "__-__", "*-*", "-", "**–**", "## -"]) for (const text of [`Canada\n${dash}`, `${dash}\nCanada`, `## Never\nretail\n\n${dash}\n- Canada`]) expect([text, read(text).rule.countries]).toEqual([text, null]);
-  expect(is("Construction\n\n---\n\nCanada\n***")).toEqual(["null: plain"]);
+  expect(is("Construction\n\n---\n\nRetail\n***")).toEqual(["null: plain"]);
   // Under a "no", one more "no" or a wish may turn a line round.
   for (const line of ["Not in the US", "We also sell to Canada", "Everything but retail"]) expect([line, is(`## Never\n- ${line}`)]).toEqual([line, ["Never: doubt"]]);
 });
@@ -136,7 +139,7 @@ test("a bare list of markets and sizes is read in full, and one word that relate
   }
   // The template's blank labels say nothing, and "us" is a word.
   expect(read("- Firmographics (industry, headcount, geography, revenue):\n- Disqualifiers:")).toEqual({ rule: { size: null, countries: null, industries: null, also: [] }, unread: {}, doubt: [] });
-  expect(read("- Construction, United States\n- Disqualifiers:").rule).toMatchObject({ countries: [US], industries: [CO] });
+  expect(read("- Construction in the United States\n- Disqualifiers:").rule).toMatchObject({ countries: [US], industries: [CO] });
   expect(read("Companies that buy from us").rule.countries).toBeNull();
   // A region without a settled list, and two sizes, are for a person to say.
   for (const text of ["Construction in EMEA", "Construction, 10-50 employees or 200-500 employees", "Construction, 500-50 employees"]) expect([text, read(text).doubt.length]).toEqual([text, 1]);
@@ -177,7 +180,7 @@ test("any word gw doesn't know, beside a market, puts the block in doubt", () =>
 }, 60_000);
 
 test("what is under a \"no\" is ruled out, by name where Clay has one", () => {
-  const never = (...lines: string[]) => read(`${CO}, ${US}\n\n## Not a fit\n${lines.map((x) => `- ${x}`).join("\n")}`);
+  const never = (...lines: string[]) => read(`${CO} in the ${US}\n\n## Not a fit\n${lines.map((x) => `- ${x}`).join("\n")}`);
   const r = never("Retail, Canada", "10,000+ employees", "blockchain startups", "no website", "existing customers");
   expect(r.rule.also).toEqual(["exclude Retail", "exclude Canada", "exclude 10,000+ employees", "exclude blockchain startups", "no website", "exclude existing customers"]);
   expect([r.doubt, bars(...r.rule.also)]).toEqual([[], { countries: [CA], industries: [RE], sizes: [{ min: 10_000, max: null }], only: {}, unsettled: ["exclude blockchain startups", "no website"] }]);

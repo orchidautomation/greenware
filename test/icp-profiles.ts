@@ -148,13 +148,15 @@ export const TEN: Profile[] = [
     clay: ["Industrial Manufacturing", "Government Administration", "Nonprofit Organization Management"],
     clauses: [target("Mid-market manufacturers", { industries: ["Industrial Manufacturing"] }), target("(200-2,000 employees)", { size: "200-2,000" }), target("in the US and Canada", { countries: ["United States", "Canada"] }), never("Exclude government and non-profits.", { industries: ["Government Administration", "Nonprofit Organization Management"] })],
     limits: "200-2000 | United States,Canada | industrial manufacturing", never: ["government administration", "nonprofit organization management"],
+    // What stands beside the phrase may say how its limits go together, and gw can't read that it doesn't.
+    asks: "Mid-market manufacturers (200-2,000 employees) in the US and Canada. Must have an in-house IT team.",
   },
   {
     text: "Independent insurance agencies, 10-100 employees, US only. The decision maker is the agency principal.",
     clay: ["Insurance", "Banking"],
     clauses: [target("Independent insurance agencies", { industries: ["Insurance"] }), target("10-100 employees", { size: "10-100" }), target("US only", { countries: ["United States"] })],
     limits: "10-100 | United States | insurance", never: [],
-    // A phrase that only lists its limits, with more said beside it, isn't written as proof of one group.
+    // Commas between its limits, and more said beside them.
     asks: "Independent insurance agencies, 10-100 employees, US only. The decision maker is the agency principal.",
   },
   {
@@ -176,7 +178,7 @@ export const TEN: Profile[] = [
     clay: ["Staffing and Recruiting", "Human Resources"],
     clauses: [target("Staffing and recruiting firms", { industries: ["Staffing and Recruiting"] }), target("11-200 employees", { size: "11-200" }), target("US, UK and Australia", { countries: ["United States", "United Kingdom", "Australia"] })],
     limits: "11-200 | United States,United Kingdom,Australia | staffing and recruiting", never: [],
-    // A phrase that only lists its limits, with more said beside it, isn't written as proof of one group.
+    // Commas between its limits, and more said beside them.
     asks: "Staffing and recruiting firms, 11-200 employees, US, UK and Australia. Hiring at least 5 recruiters right now is a strong signal.",
   },
   {
@@ -190,6 +192,7 @@ export const TEN: Profile[] = [
     clay: ["Construction", "Building Materials"],
     clauses: [target("Construction companies", { industries: ["Construction"] }), target("with 51-500 employees", { size: "51-500" }), target("in the United States", { countries: ["United States"] })],
     limits: "51-500 | United States | construction", never: [],
+    asks: "Construction companies with 51-500 employees in the United States. They have field crews and still run scheduling on spreadsheets. Best customers: general contractors and specialty trades.",
   },
   {
     text: "Accounting firms and law firms in the US with 20 to 500 employees. Exclude agencies and solo practitioners.",

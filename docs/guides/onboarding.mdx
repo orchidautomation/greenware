@@ -656,7 +656,7 @@ On the client sheet it is the same one question, with the same choices by number
 
 A field that is blank on more than one win in five says how many wins it is known for: `employees 51–200 (20), 201–500 (10), known for 30 of 75 wins`.
 
-A plain yes approves "not known yet". The `icp.company.default` standard then says so in those words, in place of what it said before, every play asks whom to target, and what the client rules out stays ruled out. Answer whenever you know, or with `--set rule=stated` if the client means what it stated.
+A plain yes approves "not known yet". The `icp.company.default` standard then says so in those words, in place of what it said before, every play asks whom to target, and what the client rules out stays ruled out. Until you answer, each play also reads the client's own words, marked as not agreed yet, so nothing they rule out is lost. Answer whenever you know, or with `--set rule=stated` if the client means what it stated.
 
 A text that only describes the client ("Acme helps ambitious teams run repeatable marketing, revenue, event, or global programs") gets the same question. It is shown once, whole, as background, and you are never asked what a piece of it rules out.
 
@@ -676,7 +676,12 @@ Code can't read free text safely: a "no" can stand anywhere near the market it m
 
 "US only" and "Only US companies with 200 to 2,000 employees" are read too, as long as no other line names the same thing.
 
-The whole profile has to be one group of companies, because plays get one filter. Keep the industries together, the countries together and one size: `Retail, Software in the US, 50-500 employees` is read, and so are the same limits each under its label (`Industry:`, `Country:`, `Size:`) with nothing else said there. When different kinds stand on lines without labels, parts stand under headings of different segments, a kind comes back later, or "and", "or" or "both" stands between two kinds, gw asks about the whole profile:
+The whole profile has to be one group of companies, because plays get one filter. gw reads it without a question when it is written in one of two ways:
+
+- Each kind under its own label, and nothing else said there: `Industry: Retail, Software`, `Country: US`, `Size: 50-500 employees`. The label is the kind's name and nothing more; `Industry or vertical:` isn't one.
+- One phrase that ties the kinds with "in" and "with": `Retail and software companies in the US with 50-500 employees`.
+
+Anything else is a question about the whole profile. A comma, a slash, "and", "or" or "both" between two kinds, kinds on lines without labels, parts under headings of different segments, a kind that comes back later, or another sentence beside the phrase could each mean two groups:
 
 ```txt
 Which of these are targets, and which never?
@@ -709,24 +714,31 @@ and see what that saves:
   gw client icp acme --set size="<a range>" --set countries="<names>" --set industries="<names>" --set never="<what is ruled out>"
 ```
 
-Fill in each part. gw shows the profile that makes and names every market in the lines that you left out, then saves it with the command printed there. Don't know yet? The page also has a command that approves "not known yet".
+Fill in each part. gw shows the profile that makes and names every market in the lines that you left out, then saves it with the command printed there. Don't know yet? The page also has a command that approves "not known yet":
 
-Often you don't have to type it, because the research agent has proposed how to read those lines. gw takes its targets only from sentences the agent could read whole: "running ServiceTitan" above is nothing Clay's companies hold, so that sentence stays your question. Without it, the agent's reading stands. Each target whose line says more than gw can read then stands just above the yes, beside that whole line:
+```txt
+Until then each play reads these words too, marked as not agreed yet, so nothing
+they rule out is lost.
+To approve "not known yet", so no play targets by a customer profile until you
+answer:
+  gw client icp acme --accept --expect 66f107b5abf9
+```
+
+Often you don't have to type it, because the research agent has proposed how to read those lines. gw takes its targets only from sentences the agent could read whole: "running ServiceTitan" above is nothing Clay's companies hold, so that sentence stays your question. Written as "Commercial construction contractors in the US with 20-200 employees", with "residential-only shops" under `## Never`, the agent's reading stands. Each target whose line says more than gw can read then stands just above the yes, beside that whole line:
 
 ```txt
 Plays target: 20–200 employees; United States; Construction.
 Never: only what is in words, below.
 What else the lines below say is kept in words, and in no filter.
-gw can't check this, so plays may still find such companies: No residential-only
-shops.
+gw can't check this, so plays may still find such companies: Not a fit:
+residential-only shops.
 
 Check first
 - Construction, United States and 20–200 employees are targets only because the
-  agent read this line so: "Commercial construction contractors in the US,
-  20-200 employees. No residential-only shops". It took this for a "never": "No
-  residential-only shops".
+  agent read this line so: "Commercial construction contractors in the US with
+  20-200 employees".
 
-To approve:  gw client icp acme --accept --expect 61d01a38264d
+To approve:  gw client icp acme --accept --expect b46baf7be349
 ```
 
 Read those lines first: an agent can take "Canada was a push for us before a reseller took it over" for a target, and only you can tell. The client's other lines are above them, each with what was made of it or `left out, and kept in words only`, so nothing the client said goes missing. `the agent found nothing ruled out` after `Never:` means just that: look for a "no" it missed.

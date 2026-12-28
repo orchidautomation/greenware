@@ -23,7 +23,7 @@ for (const [i, p] of TEN.entries()) {
     c.agent(p.clauses);
     const d = await c.page();
     // Nothing left to answer: a person compares the lines and says yes. Nothing is marked for them.
-    expect([d.question?.lines.flatMap((x) => x.lines), d.checks.filter((x) => x.endsWith("?")), d.options.filter((o) => o.recommended)]).toEqual([p.asks ? [p.asks] : undefined, [], []]);
+    expect([d.question?.lines.flatMap((x) => x.lines).join(" "), d.checks.filter((x) => x.endsWith("?")), d.options.filter((o) => o.recommended)]).toEqual([p.asks, [], []]);
     for (const x of d.lines) expect(p.text.split("\n")).toContain(x.line);
     if (p.asks) {
       const set = answered(p.limits);

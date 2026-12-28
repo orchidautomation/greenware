@@ -318,30 +318,45 @@ export interface Piece {
   said: string;
   in: readonly Head[];
 }
-/** Whether a heading or label says which parts it lists, and nothing of whose they are: "Target industries", and not "Core segment industry". */
-const isLabel = (h: Head | undefined): boolean => h !== undefined && partsNamed(h.text).length > 0 && tokens(bare(h.text).replace(new RegExp(`\\b(?:${CALLED.map(([, names]) => names).join("|")})\\b`, "gi"), " ")).every((w) => LISTING.has(w) || /^target/.test(w));
-/** Whether a heading only names one profile, and says nothing of how the lines under it go together. "Segments" may be one each. */
-const isTitle = (text: string): boolean => headingMode(text) === "wants" && !/\b(?:any|or|icps|profiles|segments|markets)\b/i.test(text);
+/**
+ * The names of one kind, and the only labels that say what is under them (ORCHID-745). A label is one of these as a whole
+ * and to the letter, so "Or country", "Industry or country" and "Core segment industry" are none: a word left out of
+ * account is how an "or" was lost.
+ */
+const KIND_NAMES: Record<string, ReadonlySet<string>> = Object.fromEntries(([
+  ["I", ["industry", "industries", "sector", "sectors", "vertical", "verticals", "industry/vertical", "target industry", "target industries", "target sector", "target sectors", "target vertical", "target verticals"]],
+  ["C", ["country", "countries", "region", "regions", "geo", "geos", "geography", "geographies", "location", "locations", "territory", "territories", "country/region", "target country", "target countries", "target region", "target regions", "target geography", "target geographies"]],
+  ["S", ["size", "sizes", "company size", "company sizes", "headcount", "employees", "employee count", "number of employees", "target size", "target company size"]],
+  ["M", ["revenue", "revenues", "annual revenue", "company revenue", "turnover"]],
+] as const).map(([letter, names]) => [letter, new Set<string>(names)]));
+const plainName = (text: string): string => squash(bare(text).replace(/[*_`~]/g, "")).replace(/\s*:$/, "").toLowerCase();
+/** The one kind a label names, as its letter. */
+const kindOf = (text: string): string | undefined => Object.keys(KIND_NAMES).find((letter) => KIND_NAMES[letter]!.has(plainName(text)));
+/** The only headings that may stand over limits of different kinds: each names one profile, as a whole. "Segments", or "Any of these", may be one each. */
+const TITLES_OF_ONE: ReadonlySet<string> = new Set([
+  "target", "targeting", "icp", "our icp", "the icp", "core icp", "primary icp", "target icp", "icp definition", "icp criteria", "icp summary", "ideal customer", "ideal customers", "our ideal customer", "our ideal customers", "ideal company", "ideal companies", "ideal customer profile", "our ideal customer profile", "ideal customer profile (icp)", "ideal company profile",
+  "target customer", "target customers", "target company", "target companies", "target account", "target accounts", "target market", "our target market", "target profile", "target segment", "core segment", "primary segment", "firmographic", "firmographics", "firmographic criteria",
+]);
+const isTitle = (h: Head): boolean => TITLES_OF_ONE.has(plainName(h.text));
 /**
  * Whether what is wanted is shown to be one group of companies, so that one filter can hold it (ORCHID-745). Limits of
- * different kinds (industry, country, size) are joined only when the text is written as proof of it:
- * - each kind under a label of its own ("Industry:", "Country:"), side by side, and nothing else said there; or
- * - all of them in one phrase of one sentence, every word of it read: "retail companies in Canada with 200+ employees". A
- *   phrase that only lists them ("Retail, Canada") proves it when nothing else is said there either.
- * Anything else may be two groups, and is a question. `other`: more is said beside the pieces than they hold.
+ * different kinds (industry, country, size) are joined only when gw has read them so:
+ * - each kind stands under a label that is one name of that kind ("Industry:", "Country:"), side by side; or
+ * - they stand in one phrase that ties them ("retail companies in Canada with 200+ employees").
+ * Nothing else may be said there (`other`), and nothing but the title of one profile may stand over them. Anything else,
+ * a comma between two kinds too, may be two groups, and is a question.
  */
 export function isOneGroup(pieces: readonly Piece[], other = false): boolean {
   const named = pieces.filter((x) => runsIn(x.said));
   const kinds = named.map((x) => runsIn(x.said));
   const all = kinds.join("").replace(/(.)\1+/g, "$1");
   if (new Set(all).size < all.length) return false;
-  if (!named.every((x, i) => x.in.every((h) => ((parts) => !parts.length || [...kinds[i]!].every((kind) => parts.includes(kind)))(partsNamed(h.text))))) return false;
   const labels = new Set(named.map((x) => x.in.at(-1)));
-  const labelled = [...labels].every(isLabel) && new Set(named.map((x) => x.in.at(-2))).size === 1 && [...all].every((kind) => new Set(named.filter((x) => x.said.includes(kind)).map((x) => x.in.at(-1))).size === 1);
-  if (all.length < 2) return labels.size < 2 || labelled;
-  if (!named.every((x) => x.in.every((h) => isLabel(h) || isTitle(h.text)))) return false;
-  if (named.length === 1) return namesOnce(named[0]!.said) && !(other && /,\s*(?:the )?[A-Z]/.test(named[0]!.said));
-  return !other && labelled && labels.size === all.length && named.every((x, i) => kinds[i] === "I" || !new RegExp(`\\b${NOUN}\\b`).test(x.said));
+  const labelled = named.every((x, i) => x.in.length > 0 && kindOf(x.in.at(-1)!.text) === kinds[i]) && new Set(named.map((x) => x.in.at(-2))).size === 1;
+  if (all.length < 2) return named.every((x, i) => x.in.every((h) => ((parts) => !parts.length || parts.includes(kinds[i]!))(partsNamed(h.text)))) && (labels.size < 2 || (labelled && labels.size === 1));
+  if (other) return false;
+  if (named.length === 1) return named[0]!.in.every(isTitle) && namesOnce(named[0]!.said);
+  return labelled && labels.size === all.length && named.every((x, i) => x.in.slice(0, -1).every(isTitle) && (kinds[i] === "I" || !new RegExp(`\\b${NOUN}\\b`).test(x.said)));
 }
 const AND = String.raw`(?:\s*[,/&]\s*|(?:\s*,)?\s+(?:and/or|and|or)\s+)`;
 const listOf = (item: string): string => `${item}(?:${AND}${item})*`;
@@ -351,10 +366,15 @@ const NUMBERS = "(?:with )?(?:S|M)";
 const ANY_LIST = `(?:${NAMES}|${PLACES}|${NUMBERS})`;
 /** One line of a list, about one kind: "Retail companies and software companies", "in the US or Canada". */
 const LIST = new RegExp(`^(?:${listOf(`I(?: ${NOUN})?`)}|${PLACES}|${NUMBERS})$`);
-/** A whole profile as one phrase: "Retail or software companies in the US, 50-500 employees". */
-const PHRASE = new RegExp(`^(?:(?:(?:any|all) )?${NOUN} (?=in |based |with )${ANY_LIST}|${ANY_LIST}(?: ${NOUN})?)(?:\\s*,\\s*${ANY_LIST}| (?=in |based |with )${ANY_LIST})*$`);
+/** All of it about one kind: "Any company in the US". */
+const ONE_KIND = new RegExp(`^(?:(?:(?:any|all) )?${NOUN} (?=in |based |with )${ANY_LIST}|${ANY_LIST}(?: ${NOUN})?)(?:\\s*,\\s*${ANY_LIST}| (?=in |based |with )${ANY_LIST})*$`);
+/** Several of one kind as a phrase holds them: "retail or software", "the US, the UK and Canada". "Retail, software in the US" may be two things. */
+const several = (item: string): string => `${item}(?:(?:\\s*[,/&]\\s*${item})*(?:\\s*,)?\\s+(?:and/or|and|or)\\s+${item}|(?:\\s*[/&]\\s*${item})+)?`;
+/** Limits of different kinds in one phrase, each tied to the one before by "in" or "with": "US retail or software companies with 50-500 employees". No comma: that may start another group. */
+const PHRASE = new RegExp(`^(?:(?:(?:any|all) )?${NOUN}|(?:C )?${several("I")}(?: ${NOUN})?|C ${NOUN}|S)(?: (?:(?:based )?in ${several("(?:the )?C")}|with [SM]))+$|^C ${several("I")} ${NOUN}$`);
 /** The label words start with, before a colon. */
 export const labelOf = (text: string): string | undefined => /^([^:]{1,40}):\s*\S/.exec(text)?.[1];
+const HEAD_OF_NAMES = set("attribute attributes criterion criteria");
 type Said = Required<Pick<Line, "text" | "in">>;
 /**
  * What plain lines list. Every word and sign has a place in LIST or PHRASE, or in a label before a colon. Null for any
@@ -370,11 +390,12 @@ export function plainPieces(lines: readonly Said[], industries: readonly string[
       const [, label, rest] = /^(?:([^:A-Z]*):)? ?(.*)$/.exec(piece)!;
       const words = tokens(label ?? "");
       const named = partsNamed(label ?? "");
-      if (label !== undefined && (!words.every((w) => LISTING.has(w)) || words.every((w) => isNoun.test(w)))) return null;
+      // A table's head: "Attribute | Value".
+      if (label !== undefined && words.length === 1 && HEAD_OF_NAMES.has(words[0]!) && /^(?:values?|definitions?|details|criteri(?:a|on))$/.test(rest!)) continue;
+      if (label !== undefined && kindOf(label) === undefined) return null;
       // "Any size" is a part without a limit, so nothing else may be said of that part.
       const said = CALLED.reduce((x, [letter, names]) => x.replace(new RegExp(`\\b(?:any|all) (?:${names})\\b`, "g"), `${letter}*`), named.length === 1 && /^(?:any|all)$/.test(rest!) ? `${named[0]}*` : rest!);
-      // A table's head: "Attribute | Value".
-      if (!runsIn(said) && said && tokens(said).every((w) => LISTING.has(w) && !isNoun.test(w) && !/^(?:any|all|and|or)$/.test(w))) continue;
+      if (!runsIn(said) && tokens(said).length && tokens(said).every((w) => LISTING.has(w) && !isNoun.test(w) && !/^(?:any|all|and|or)$/.test(w))) continue;
       // "Size: 50-500 employees" is a size with its label in it.
       const own = label ?? labelOf(said.includes("S") ? sizes.splice(0, said.split("S").length - 1)[0]?.raw ?? "" : "");
       pieces.push({ said, in: own === undefined ? line.in : [...line.in, { text: own }] });
@@ -383,7 +404,7 @@ export function plainPieces(lines: readonly Said[], industries: readonly string[
   const all = pieces.map((x) => x.said).join("\n");
   if ([...all.matchAll(/([A-Z])\*/g)].some(([, letter]) => all.split(letter!).length > 2)) return null;
   const read = pieces.map((x) => ({ ...x, said: x.said.replaceAll("*", "") }));
-  return read.every((x) => LIST.test(x.said) || (read.length === 1 && PHRASE.test(x.said))) ? read : null;
+  return read.every((x) => LIST.test(x.said) || (read.length === 1 && (runsIn(x.said).length < 2 ? ONE_KIND : PHRASE).test(x.said))) ? read : null;
 }
 const isPlain = (lines: readonly Said[], industries: readonly string[]): boolean => ((pieces) => pieces !== null && isOneGroup(pieces))(plainPieces(lines, industries));
 /** "US only", "Only US companies with 200 to 2,000 employees": what a line lists when its one "only" is all it adds. Null for any other. */
