@@ -208,6 +208,24 @@ describe("nothing is guessed", () => {
     expect(say("1.1 no; 1 yes; 2 yes; 3 UTC")).toContain('It leaves out "1.1 no".');
   });
 
+  test("a question turned down inside another's answer is never read as a yes to it", () => {
+    const text = "1. Seed from closed-won? Recommended: yes.\n2. Email existing customers too? Recommended: no.\n3. Send in New York time? Recommended: yes.\n";
+    const turned = ["not", "but not", "never", "except", "except for", "without", "don't do", "do not do", "skip", "forget", "reject", "leave out", "drop", "no", "just not", "hold off on", "anything but"];
+    const wrong: string[] = [];
+    for (const no of turned) for (const words of [
+      `1 yes, ${no} 2, 3 yes`, `1 yes ${no} 2, 3 yes`, `1 yes, ${no} 2 and 3 yes`, `1: yes, ${no} 2, 3 yes`, `1: yes, ${no} 2 & 3: yes`, `1 yes. ${no} 2, 3 yes`, `1 yes; ${no} 2, 3 yes`, `3 yes, ${no} 2, 1 yes`, `1 as recommended, ${no} 2, 3 yes`, `1 UTC, ${no} 2, 3 yes`, `1 yes, ${no} 2-3 yes`, `1 yes, ${no} question 2, 3 yes`, `1 yes, ${no} #2, 3 yes`,
+    ]) {
+      const said = say(words, text);
+      if (typeof said !== "string") wrong.push(`${words} => ${said.join(" | ")}`);
+    }
+    expect(wrong).toEqual([]);
+    expect(say("1 yes, not 2, 3 yes", text)).toContain("Still open: 2. Email existing customers too?");
+    // Answered by itself, it is taken as said; and so are two questions answered together behind a whole answer.
+    for (const words of ["1 yes, 2 no, 3 yes", "1 yes 2 no 3 yes", "1 and 3 yes, 2 no", "1, 3 yes; 2 no"]) expect([words, say(words, text)]).toEqual([words, ["yes", "no", "yes"]]);
+    for (const words of ["1 closed-won 2, 3 yes", "1 closed-won, 2 and 3 yes", "1: closed-won 2-3: yes", "1 closed-won 2 yes 3 yes"]) expect([words, say(words, text)]).toEqual([words, ["closed-won", "yes", "yes"]]);
+    for (const words of ["1 weekly 2 yes 3 yes", "1 drop 2 yes, 3 yes"]) expect([words, say(words, text)]).toEqual([words, [words.split(" ")[1]!, "yes", "yes"]]);
+  });
+
   test("two different answers to one question are refused, both quoted, however they are written", () => {
     for (const [words, one, two] of [
       ["1 yes, 1 no, 2 yes, 3 UTC", "1: yes", "1: no"], ["1 closed-won\nicp-or-wins - icp\n2 yes\n3 UTC", "1: closed-won", "icp-or-wins: icp"], ["go with your recommendations; 3 UTC", "go with your recommendations", "3: UTC"],

@@ -1394,6 +1394,12 @@ function answersOf(line: string, open: OpenDecision[]): string[] {
   });
 }
 
+/** What a text that starts with an answer says after its number or name, without the comma or "and" before the next one. */
+function answerIn(said: string, open: OpenDecision[]): string {
+  const so = said.trim().replace(/(?:[,/&–-]|\band)$/i, "").trim();
+  return plainAnswer(so, open)?.answer ?? numberedAs(so)?.answer ?? keyedAs(so, open)?.answer ?? "";
+}
+
 /** Where the next answer typed without a colon starts in a text that starts with one; null when it has no other. */
 function nextPlain(text: string, open: OpenDecision[]): number | null {
   const first = plainAnswer(text, open);
@@ -1406,24 +1412,33 @@ function nextPlain(text: string, open: OpenDecision[]): number | null {
   });
   for (const m of [...text.matchAll(all), ...named].sort((a, b) => a.index - b.index)) {
     if (!m.index) continue;
-    if (named.includes(m)) return m.index + m[0].length;
     const said = text.slice(0, m.index);
+    if (named.includes(m)) {
+      if (unfinished(answerIn(said, open), "")) continue;
+      return m.index + m[0].length;
+    }
     const at = m.index + m[0].length;
     const tail = text.slice(at);
     const listed = numberedAs(tail);
     // "1. yes 2. no": the full stop reads as a number's only behind a whole answer.
-    const next = plainAnswer(tail, open) ?? (listed && open.some((d) => d.name === numberName(listed.ids)) ? { answer: listed.answer, sure: false } : null);
+    const next = plainAnswer(tail, open) ?? (listed && open.some((d) => d.name === numberName(listed.ids)) ? { ids: listed.ids, answer: listed.answer, sure: false } : null);
     if (!next || POINTS.test(said) || /[(\[][^)\]]*$/.test(said)) continue;
     // The number of the answer it would follow, in a list or a range of them, starts nothing.
     if (new RegExp(String.raw`^${PLAIN_ID}(?:\s*(?:[-–,&]|\band\b|\bto\b)\s*${PLAIN_ID})*\s*(?:[-–,&]|\band\b|\bto\b)?\s*$`, "i").test(said)) continue;
-    const so = said.trim().replace(/(?:[,/&–-]|\band)$/i, "").trim();
-    const before = plainAnswer(so, open)?.answer ?? numberedAs(so)?.answer ?? keyedAs(so, open)?.answer ?? "";
+    const before = answerIn(said, open);
     const stopped = /[,.;!?]\s*$/.test(said);
+    if (!stopped && unfinished(before, next.ids)) continue;
     // After a full stop or a comma, or a whole answer, a number starts the next one; in the middle of words only a clear answer does.
     if (CLEAR.test(next.answer) ? /[.,;!?]\s*$/.test(said) || isWhole(before) || /^(?:yes|yep|yeah)\b/i.test(next.answer) : (next.sure && stopped && first) || ((next.sure || listed) && isWhole(before))) return at;
   }
   return null;
 }
+/**
+ * Whether the words before a number are about that number, so it starts no answer of its own: "yes, not 2", or "yes, forget
+ * 2 and 3", where the whole list could be what is forgotten. Read as the next answer, a refusal would become a yes.
+ */
+const unfinished = (answer: string, ids: string): boolean =>
+  !isWhole(answer) && !/[.,;!?]\s*$/.test(answer) && (/\S\W+(?:not|never|except(?: for)?|without|don['’]?t(?: \w+)?|do not(?: \w+)?|instead of|rather than)[\s:]*$/i.test(answer) || (idsIn(ids).length > 1 && /^(?:yes|yep|yeah|no|nope|ok|okay|sure|agreed)\b|[,;]|\b(?:but|and)\b/i.test(answer)));
 const isWhole = (answer: string): boolean => plainYes(answer) || asRecommended(answer) || /^(?:no|nope)[.!]?$/i.test(answer.trim());
 
 /** One line where its answers are typed with their colons, brackets or full stops. */
@@ -1443,6 +1458,7 @@ function splitAnswers(line: string, open: OpenDecision[]): string[] {
     const before = said.trim().replace(/(?:[,/&–-]|\band)$/i, "").trim();
     const inside = said.replace(/^\s*[(\[][^)\]]*[)\]]/, "").replace(/[^()[\]]/g, "").replace(/\(\)|\[\]/g, "");
     if (!startsAnswer(before) || /[(\[]/.test(inside) || POINTS.test(said)) continue;
+    if (!/[.,;!?]\s*$/.test(said) && unfinished(answerIn(said, open), /^[^:=)\]]*/.exec(m[0])![0])) continue;
     parts.push(before);
     from = m.index;
   }
