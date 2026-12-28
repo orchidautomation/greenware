@@ -18,7 +18,8 @@ import { gateLines, painted, problemRows } from "../cli/gate-view.ts";
 import { PersonNeeded } from "../core/live-lists.ts";
 import { isHeld } from "../core/hold.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { AddressError, KEEP_ADDRESS } from "../core/kept-addresses.ts";
+import { hear } from "../core/addresses.ts";
+import { AddressError, KEEP_ADDRESS, refuseIdeaAddresses } from "../core/kept-addresses.ts";
 import { findSecrets, holdsSecret, refuseSecrets, SecretError, type Vouched, whatAndWhere } from "../core/secrets.ts";
 import { withConsents } from "../core/gate-asks.ts";
 import { type ApprovalStep, StepNeeded } from "../core/setup.ts";
@@ -235,7 +236,7 @@ export function rl(input: NodeJS.ReadableStream = process.stdin, output: NodeJS.
       }
       output.write(prompt);
       while (!typed.length && !ended) await new Promise<void>((r) => (wake = r));
-      if (typed.length) return typed.shift()!;
+      if (typed.length) return hear(typed[0]), typed.shift()!;
       output.write("\n");
       return null;
     },
@@ -961,13 +962,22 @@ export async function ideaPopup(f: Factory, open: (play: PlayState) => unknown, 
     if (!typed) return 0;
     const read = await wordsTaken(r, "raw idea › ", typed, (words, { notASecret }) => checkIdea(words, client, { notASecret }));
     if (!read) return 1;
-    const idea = read.words;
+    let idea = read.words;
     let play: PlayState;
     try {
       const others = otherClientsNamed(f, client, idea);
       const chosen = others.length ? await whichClient((q) => r.question(q), say, client, others) : client;
       if (!chosen) return 0;
-      play = createPlay(f, chosen, idea, { notASecret: read.vouched.notASecret });
+      // Whose rep an address is, the client the play is for says: asked once that is known.
+      const kept = await wordsTaken(r, "raw idea › ", idea, (words, { notASecret, address }) => {
+        const vouched = { notASecret: notASecret ?? read.vouched.notASecret, address };
+        checkIdea(words, chosen, vouched);
+        refuseIdeaAddresses(f, chosen, words, vouched);
+        return vouched;
+      });
+      if (!kept) return 1;
+      idea = kept.words;
+      play = createPlay(f, chosen, idea, { notASecret: kept.taken.notASecret });
     } catch (e) {
       say(`Not created: ${(e as Error).message}`, red);
       say(`Your idea: "${oneLine(idea)}"`, dim);

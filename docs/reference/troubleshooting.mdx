@@ -3037,6 +3037,12 @@ gw: Nothing was rejected, and nothing was saved: "Cut the wait, 2: Riley Novak, 
 
 With more than one play waiting at Gate A with the question, the message names them: `the question about who acme's reps are (acme/east-01, question 2; acme/west-01, question 1) is open`. After three it says how many more.
 
+`Nothing was started, and nothing was saved: … has an email address` is the same about an idea, from `gw idea`, the popup or the board. `Nothing was done, and nothing was saved: …` is the same from any other command, such as `gw client read-only --note` or `gw client icp --set`. Nothing of that command has run yet.
+
+`Nothing was saved: "decision.outreach.owner=…" has an email address` comes from the client sheet (`Not taken: …` in guided setup). Your yes there is to the page, so it can't also keep an address. Put a rep on the list with the `gw client reps` command it prints. If the address does belong in the line, run the `gw client decide` or `gw client standard` command it names in your own terminal, and answer its question. A line without such a command, like `fields.closed_won`, is written without the address.
+
+`A file wasn't written, and nothing was saved: … has an email address` means `gw` was about to write an address you typed into a file that git takes, and nobody had asked you about it. The file is as it was. Run the command again without the address, and please report which command it was.
+
 ### "`<the same address>` is a blank to fill in"
 
 A command that `gw` prints never repeats an email address it asked you about. Type the address where `<the same address>` stands, or leave it out, and run the command again.

@@ -13,8 +13,9 @@
  * A client's decisions and standards go to git too, and every stage reads them, so the same holds for what is typed there.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { clientDir, type Factory, FactoryError } from "./factory.ts";
+import { join, sep } from "node:path";
+import { addressesAt, addressesIn, judgedBy, lineAround, plainly, settle } from "./addresses.ts";
+import { clientDir, type Factory, FACTORY_GITIGNORE, FactoryError, factoryAt } from "./factory.ts";
 import { listPlays, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { askedAbout, listedReps, routesToReps } from "./play-reps.ts";
 import { inStage } from "./questions.ts";
@@ -24,49 +25,6 @@ import { type PlayState, STAGES } from "./schemas.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { typedWords } from "./typed-flags.ts";
 
-const AT = "[@＠﹫]";
-/** What ends an address on either side, in a sentence or a command. */
-const STOP = "\\s\"'`<>()\\[\\]{}|=;,:";
-const ONE = new RegExp(`[^${STOP}@＠﹫]+${AT}[^${STOP}@＠﹫]+`, "gu");
-/** With spaces around the sign: "riley @ acme.example". A time or a handle ("lunch @ noon") has no dotted end. */
-const SPACED = new RegExp(`[^${STOP}@＠﹫]+\\s*${AT}\\s*[\\p{L}\\p{N}-]+(?:\\s?[.．。]\\s?[\\p{L}\\p{N}-]{2,})+`, "gu");
-/** Broken right after the sign, by a line's end or a semicolon: "riley@;acme.example". */
-const BROKEN = new RegExp(`[^${STOP}@＠﹫]+${AT}[\\s;,]+[\\p{L}\\p{N}-]+(?:[.．。][\\p{L}\\p{N}-]{2,})+`, "gu");
-/** Anything else with the sign inside a word: gw can't tell what it is, so it counts as an address. */
-const LOOSE = new RegExp(`\\S+${AT}\\S+`, "gu");
-const PLAIN = /[a-z0-9._%+'-]+@(?:[a-z0-9-]+\.)+[a-z0-9-]{2,}/;
-/** Scripts written without spaces, so a word may stand right beside the address. */
-const NO_SPACES = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}ー]*$/u;
-
-const plainly = (typed: string): string => {
-  const text = typed.normalize("NFKC").toLowerCase().replace(/[\s\p{Cf}]/gu, "").replace(/@[;,]+/g, "@").replace(/^\p{P}+|\p{P}+$/gu, "");
-  const inside = PLAIN.exec(text);
-  return inside && NO_SPACES.test(text.replace(inside[0], "")) ? inside[0] : text;
-};
-
-/** Each address in the text, where it stands and as it compares with another. */
-function addressesAt(text: string): { start: number; end: number; address: string }[] {
-  const found: { start: number; end: number; address: string }[] = [];
-  if (!/[@＠﹫]/.test(text)) return found;
-  for (const rule of [ONE, SPACED, BROKEN, LOOSE]) {
-    for (const m of text.matchAll(rule)) {
-      const start = m.index;
-      const end = start + m[0].length;
-      if (!found.some((x) => x.start < end && start < x.end)) found.push({ start, end, address: plainly(m[0]) });
-    }
-  }
-  return found.sort((a, b) => a.start - b.start);
-}
-
-export const addressesIn = (text: string): string[] => addressesAt(text).map((x) => x.address);
-
-/** The line or answer an address stands in; both lines, where it is broken over two. */
-function lineAround(text: string, start: number, end: number): string {
-  const from = Math.max(text.lastIndexOf("\n", start - 1), text.lastIndexOf(";", start - 1)) + 1;
-  const to = text.slice(end).search(/[\n;]/);
-  return text.slice(from, to < 0 ? text.length : end + to).trim();
-}
-
 /** What stands for an address in a command gw prints: nothing with it left in is saved. */
 const BLANK = "<the same address>";
 const LEFT_BLANK = /<\s*the same address\s*>/i;
@@ -74,6 +32,8 @@ const LEFT_BLANK = /<\s*the same address\s*>/i;
 /** The plan as the gate shows it, and what the client's settings hold: an address in one of these is on record already. */
 const PLAN = ["spec.md", "contract.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md", "requirements.json"];
 const SETTINGS = ["client.yaml", "CLAUDE.md", "fields.yaml", "functions.json", "standards.json"];
+
+export { addressesIn } from "./addresses.ts";
 
 export interface AddressRule {
   /** The question about the client's reps while it is open: its number at the gate and the owners it asks about. */
@@ -128,7 +88,9 @@ function ruleOf(f: Factory, clientId: string, asked: AddressRule["asked"], more:
   // The whole text first: cut into lines, an address broken over two is none.
   const found: AddressRule["found"] = (text) =>
     addressesAt(text).flatMap(({ start, end, address }) => {
-      const line = lineAround(text, start, end);
+      const alone = lineAround(text, start, end);
+      // What a person says yes to is this line, so the address has to be readable in it.
+      const line = addressesIn(alone).includes(address) ? alone : text.trim();
       const beside = asked !== null || (line.normalize("NFKC").match(/[A-Za-z0-9_-]+/g) ?? []).some((x) => owners.has(ownerKey(x)));
       // Whose address it is, only the client's own list says: one of theirs that stands anywhere else is still theirs.
       return emails.has(address) || (beside && !onRecord(address)) ? [{ address, line }] : [];
@@ -174,6 +136,13 @@ export function refuseAddresses(f: Factory, play: PlayState, rule: AddressRule |
   refuse(play.client, rule, texts, o, "in the play's history, which goes to git", KEEP_ADDRESS);
 }
 
+/** The same for an idea, before there is a play: it is kept whole in the play's files. */
+export function refuseIdeaAddresses(f: Factory, clientId: string, idea: string, vouched?: Vouched): void {
+  if (!addressesIn(idea).length) return;
+  refuseSecrets(idea, "This idea", vouched);
+  refuse(clientId, clientAddressRule(f, clientId), [idea], { nothing: "Nothing was started", again: `gw idea ${clientId} "<the same words>"`, vouched }, "in the play's files, which go to git", KEEP_ADDRESS);
+}
+
 /** The same for what is typed into the client's own settings: a decision, or a standard's rule. */
 export function refuseClientAddresses(f: Factory, clientId: string, texts: readonly (string | null | undefined)[], o: Refusal): void {
   const held = [...texts, ...typedWords(o.vouched?.typed)].filter((x) => x && addressesIn(x).length);
@@ -182,17 +151,29 @@ export function refuseClientAddresses(f: Factory, clientId: string, texts: reado
   refuse(clientId, held.length ? clientAddressRule(f, clientId) : null, texts, o, `in ${clientId}'s settings, which every stage reads and which go to git`, keepIn(`${clientId}'s settings`));
 }
 
+/**
+ * The same for a command that doesn't read its own words for an address: everything typed for it, before it starts. Which
+ * of a client's files the words end up in is the command's to say, so the question names them all. Returns the addresses
+ * a person had to say yes to, for what is printed next.
+ */
+export function refuseTypedAddresses(f: Factory, clientId: string, play: PlayState | null, texts: readonly string[], o: Refusal): string[] {
+  for (const x of texts) if (addressesIn(x).length) refuseSecrets(x, "What you typed", o.vouched);
+  const rule = play ? addressRule(f, play) : clientAddressRule(f, clientId);
+  refuse(clientId, rule, texts, o, `in ${play ? refString(play) : clientId}'s other files, most of which go to git`, `Does the address belong in ${play ? refString(play) : clientId}'s files? Most of them go to git. [y/N] › `);
+  return rule ? texts.flatMap(rule.needs) : [];
+}
+
 interface Refusal { nothing: string; again: string; vouched?: Vouched }
 
 /** `words` are what the caller keeps. Every flag the person typed is read beside them, so no command has to name its flags here (typed-flags.ts). */
 function refuse(client: string, rule: AddressRule | null, words: readonly (string | null | undefined)[], o: Refusal, kept: string, question: string): void {
   const texts = [...words, ...typedWords(o.vouched?.typed)];
   refuseBlanks(texts, o.nothing);
-  if (!rule) return;
+  if (!rule) return settle(texts);
   // Inside a stage nobody is there to have said it.
   const said = new Set(inStage() ? [] : (o.vouched?.address ?? []).flatMap(addressesIn));
   const lines = [...new Set(texts.flatMap((x) => (x ? rule.found(x) : [])).filter((x) => !said.has(x.address)).map((x) => x.line))];
-  if (!lines.length) return;
+  if (!lines.length) return settle(texts);
   const { asked } = rule;
   const owners = asked?.owners.length ? asked.owners : ["<owner ID>"];
   const command = `gw client reps ${client}${owners.slice(0, 5).map((x) => ` --rep ${quoteArg(`${x} = <name>, <work email>, active`)}`).join("")}`;
@@ -206,8 +187,64 @@ function refuse(client: string, rule: AddressRule | null, words: readonly (strin
   );
 }
 
+/** Whether git takes a file of a factory, by the .gitignore every factory starts with. `path` is from the factory's root. */
+export function goesToGit(path: string): boolean {
+  let ignored = false;
+  for (const line of FACTORY_GITIGNORE.split("\n")) {
+    if (!line || line.startsWith("#")) continue;
+    const [not, pattern] = line.startsWith("!") ? [true, line.slice(1)] : [false, line];
+    const bare = pattern.replace(/\/$/, "");
+    const at = bare.includes("/") ? bare : `**/${bare}`;
+    if ([...(pattern.endsWith("/") ? [] : [at]), `${at}/**`].some((x) => new Bun.Glob(x).match(path))) ignored = !not;
+  }
+  return !ignored;
+}
+
+/**
+ * The last check, where a file is written (addresses.ts): an address a person typed in this process, which no command has
+ * judged, isn't written to a client's or a play's file that git takes when the rule above asks for a person's word.
+ */
+judgedBy((path, content, waiting, added) => {
+  const parts = path.split(sep);
+  const at = parts.reduce((last, x, i) => ((x === "clients" || x === "plays") && existsSync([...parts.slice(0, i), "factory.yaml"].join(sep)) ? i : last), -1);
+  if (at < 0 || parts.length < at + 3 || !goesToGit(parts.slice(at).join("/"))) return;
+  const held = (text: string) => addressesIn(text.replace(/\\n/g, "\n")).filter((x) => waiting.has(x));
+  const now = held(content);
+  if (!now.length) return;
+  const was = !added && existsSync(path) ? held(readFileSync(path, "utf8")) : [];
+  const count = (all: readonly string[], x: string) => all.filter((y) => y === x).length;
+  const f = factoryAt(parts.slice(0, at).join(sep));
+  const [client, id] = [parts[at + 1]!, parts[at] === "plays" ? parts[at + 2]! : null];
+  const rule = () => {
+    try {
+      if (id) return addressRule(f, loadPlay(f, { client, id }));
+    } catch {
+      /* a play that isn't there yet, or can't be read, says nothing of its own */
+    }
+    return clientAddressRule(f, client);
+  };
+  for (const x of new Set(now)) if (count(now, x) > count(was, x)) refuse(client, rule(), [waiting.get(x)], { nothing: "A file wasn't written", again: "the same command" }, `in ${parts.slice(at).join("/")}, which goes to git`, KEEP_ADDRESS);
+});
+
 /** From one of gw's own commands to the end of its line: what a person may copy, and an agent may run. */
-const COMMAND = /\bgw (?:approve|reject|reopen|stop|answer|accept|idea|inbox)\b[^\n]*/g;
+const COMMAND = /\bgw (?:approve|reject|reopen|stop|answer|accept|idea|inbox|retry|todo|action|client (?!reps\b)[a-z])[^\n]*/g;
+
+/** Puts the blank for each of these addresses in every command a text holds, and in the texts of a value. */
+export function hiderOf(hidden: ReadonlySet<string>): <X>(x: X) => X {
+  // One broken after its sign may stand on two lines of a printed command, or have the break written out.
+  const broken = [...hidden].map((x) => new RegExp(x.split("@").map((y) => y.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("@(?:[\\s;,]|\\\\n)+"), "giu"));
+  const inCommand = (command: string) => addressesAt(command).reverse().reduce((s, x) => (hidden.has(x.address) ? `${s.slice(0, x.start)}${BLANK}${s.slice(x.end)}` : s), command);
+  const hide = <X>(x: X): X => {
+    if (typeof x === "string") {
+      const at = x.search(COMMAND);
+      const whole = at < 0 ? x : x.slice(0, at) + broken.reduce((s, one) => s.replace(one, BLANK), x.slice(at));
+      return whole.replace(COMMAND, inCommand) as X;
+    }
+    if (Array.isArray(x)) return x.map(hide) as X;
+    return x !== null && typeof x === "object" ? (Object.fromEntries(Object.entries(x).map(([k, v]) => [k, hide(v)])) as X) : x;
+  };
+  return hide;
+}
 
 /**
  * Runs `fn` so that no command it prints, in a refusal or through a callback wrapped in `hide`, repeats an address that
@@ -225,19 +262,7 @@ export function hidingAddresses<T>(f: Factory, ref: PlayRef, texts: readonly (st
     }
   }
   if (!typed?.size) return fn((x) => x);
-  const hidden = typed;
-  // One broken after its sign may stand on two lines of a printed command, or have the break written out.
-  const broken = [...hidden].map((x) => new RegExp(x.split("@").map((y) => y.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("@(?:[\\s;,]|\\\\n)+"), "giu"));
-  const inCommand = (command: string) => addressesAt(command).reverse().reduce((s, x) => (hidden.has(x.address) ? `${s.slice(0, x.start)}${BLANK}${s.slice(x.end)}` : s), command);
-  const hide = <X>(x: X): X => {
-    if (typeof x === "string") {
-      const at = x.search(COMMAND);
-      const whole = at < 0 ? x : x.slice(0, at) + broken.reduce((s, one) => s.replace(one, BLANK), x.slice(at));
-      return whole.replace(COMMAND, inCommand) as X;
-    }
-    if (Array.isArray(x)) return x.map(hide) as X;
-    return x !== null && typeof x === "object" ? (Object.fromEntries(Object.entries(x).map(([k, v]) => [k, hide(v)])) as X) : x;
-  };
+  const hide = hiderOf(typed);
   try {
     return fn(hide);
   } catch (e) {

@@ -80,6 +80,7 @@ acme/p-01 was not started: its idea names globex too. If it is for acme: gw run 
 The `·` lines are the stage agents' progress, on stderr. The last two lines are where the play landed and what's next, on stdout.
 
 - `--id <play-id>` names the play (otherwise one is made from the idea, usually without the email addresses and phone numbers in it).
+- An email address in the idea that may be a rep's is [asked about once](/reference/cli#an-email-address-in-your-words) before the play starts, because the idea goes to git with it.
 - `--no-run` creates it without starting it. `gw run` starts every ready play later (never one whose idea names another client), or `gw run <client>/<play>` one.
 - `--detach` starts it in the background and returns at once; `gw wait <client>/<play>` then waits until it stops moving. See [Long runs, detach and wait](/reference/cli#long-runs-detach-and-wait).
 - Under Herdr, the play opens in its own tab instead of running in your terminal. See [Herdr](/guides/herdr).

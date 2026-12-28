@@ -7,7 +7,7 @@
  * later is flagged and never quietly believed. A yes names what was read (`expect`), and Clay is read again before it counts.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { allPages, type ClayCallResult, notFound } from "../clay/clayx.ts";
@@ -140,7 +140,7 @@ export function writeAudienceMapContext(f: Factory, clientId: string, dir: strin
   const nobody = (p: AudienceMapPart): AudienceMapPart => (p.cut.entityType === "people" && p.like ? { ...p, like: undefined } : p);
   const map: AudienceMap = { ...whole, entries: whole.entries.map((e) => ({ ...e, ...(e.sameEmail ? { sameEmail: { ...e.sameEmail, names: [] } } : {}), ...(e.parts ? { parts: e.parts.map(nobody) } : {}) })) };
   writeJson(join(dir, MAP_FILE), map);
-  writeFileSync(join(dir, "audience-map.md"), audienceMapMarkdown(map));
+  writeAtomic(join(dir, "audience-map.md"), audienceMapMarkdown(map));
 }
 
 /** Every word in the map on one line without control codes: names come from Clay, and stages and terminals read them. Filters stay as Clay wrote them. */

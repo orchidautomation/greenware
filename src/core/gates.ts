@@ -67,6 +67,7 @@ import { CUT_COUNTS, type CutCount, cutLine, emptyCuts, expectsNone, loadCutCoun
 import { planSuppressionHashes, suppressionListDrift } from "./suppression.ts";
 import { readSnapshot, snapshotMismatch, snapshotOf } from "./snapshot.ts";
 import { refuseSecrets, type Vouched, shownBack } from "./secrets.ts";
+import { settle } from "./addresses.ts";
 import { AddressError, addressRule, type AddressRule, addressesIn, addressesNamed, hidingAddresses, refuseAddresses, refuseBlanks, sameCommand } from "./kept-addresses.ts";
 import { flagWords, goOnWords, keptFlags, type TypedFlag, typedWords } from "./typed-flags.ts";
 
@@ -2828,6 +2829,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   // Whatever read them: nothing below writes an address of theirs that nobody said belongs there.
   if (d.decision === "approved" && !d.byRuling && !d.recorded) refuseAddresses(f, state, addressRule(f, state), [d.comment, ...without], addressTo(f, state, d));
+  // A reason of their own counts only once it was shown back whole and they said yes to it, address and all (showReasonBack).
+  if (d.decision === "approved") settle(ownReasons(d).map((x) => x.words));
   if (d.gate === "A" && d.decision === "approved") {
     const left = keysLeftBlockedWithoutRuling(f, ref, rulings.join("\n"));
     if (left.length) {

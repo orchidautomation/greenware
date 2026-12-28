@@ -9,7 +9,8 @@ import { PlayBusyError, putBackFirst, resetForRetry, stopPlay } from "../core/en
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage, withOtherClients } from "../core/workspace-owner.ts";
-import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, lostClients, rememberedFactory, rememberFactory } from "../core/factory.ts";
+import { hear } from "../core/addresses.ts";
+import { addClient, clientDir, type Factory, FactoryError, findClient, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, lostClients, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { type ApprovalComment, decideGate, gateACommand, isGateApproved, tryReview } from "../core/gates.ts";
 import { withoutCreditWarning } from "../core/checks.ts";
 import { creditEstimate, othersLine, spentCredits, unknownCost } from "../core/credits.ts";
@@ -48,7 +49,8 @@ import { diskProblem } from "../core/disk.ts";
 import { damageFrom, gateReplan, inFlightReplans, type PlayDamage, uncheckedReplan } from "../core/gate-replan.ts";
 import { loadSetup, setupProblem, SETUP_WITHOUT_COPY } from "../core/setup.ts";
 import { damagedPlays, playDamage } from "../core/inbox.ts";
-import { commandOf, type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageError, withoutOwnComment } from "./args.ts";
+import { typedWords } from "../core/typed-flags.ts";
+import { commandOf, OWN_ADDRESSES, type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageError, withoutOwnComment } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
@@ -708,6 +710,44 @@ async function addressesKept(f: Factory, clientId: string, texts: readonly (stri
   return (await askingOfAddresses((address) => (refuseClientAddresses(f, clientId, texts, { ...o, vouched: { ...o.vouched, address } }), true))) ?? false;
 }
 
+/**
+ * Before a command starts: an email address in anything typed for it is asked about here, unless the command does that
+ * itself (OWN_ADDRESSES). A person's yes keeps it, and no command printed after that repeats it. False: a no.
+ */
+async function typedMayStay(p: Parsed): Promise<boolean> {
+  const how = OWN_ADDRESSES[p.command];
+  const typed = [...typedWords(p.typed), ...p.positional];
+  if (how === "private" || !typed.some((x) => /[@＠﹫]/.test(x))) return true;
+  const kept = await import("../core/kept-addresses.ts");
+  typed.forEach(hear);
+  const root = how ? null : findFactoryRoot();
+  if (!root) return true;
+  const f = loadFactory();
+  const [named = "", id] = (p.positional[0] ?? "").split("/");
+  const client = named ? findClient(f, named) : null;
+  if (!client) return true; // the command says what is wrong with the name, and nothing is saved for a client that isn't here
+  let play: PlayState | null = null;
+  try {
+    play = id ? loadPlay(f, { client, id }) : null;
+  } catch {
+    /* read by the client's rule: a play that can't be read says nothing of its own */
+  }
+  const again = `gw ${p.command}${p.positional.map((x) => ` ${/[@＠﹫]/.test(x) ? '"<the same words>"' : /^[\w.:/-]+$/.test(x) ? x : quoteArg(x)}`).join("")}${typedAgain(p)}`;
+  const { askingOfAddresses } = await import("./person.ts");
+  const notASecret = SPECS[p.command]!.boolean?.includes("not-a-secret") && p.bool("not-a-secret");
+  const said = await askingOfAddresses((address) => kept.refuseTypedAddresses(f, client, play, typed, { nothing: "Nothing was done", again, vouched: { address, notASecret } }));
+  if (!said) return false;
+  const needed = new Set(said);
+  if (needed.size) {
+    const hide = kept.hiderOf(needed);
+    for (const to of ["log", "error"] as const) {
+      const print = console[to].bind(console);
+      console[to] = (...x: unknown[]) => print(...x.map(hide));
+    }
+  }
+  return true;
+}
+
 /** The ids of the play's questions; none when it has none, or when they can't be read. */
 /** `--expect` on gw reject and gw reopen: the print of the questions the comment's answers were read from. Approve's is a gate hash, which looks the same to a person. */
 function readFrom(expect: string | undefined, gate: "A" | "B"): ReadFrom | undefined {
@@ -1058,6 +1098,7 @@ async function main(argv: string[], io: Io): Promise<number> {
   // Every flag and argument is checked against the command's spec (src/cli/args.ts) before anything runs.
   const p = parseCommand(cmd, cmd === "action" ? options : rest, (sub) => unknownSubcommand(cmd, sub, rest));
   p.refuseBlanks();
+  if (!(await typedMayStay(p))) return 1;
   const need = needFor(p.command);
 
   if (cmd === "test-data") {

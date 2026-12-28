@@ -7,7 +7,9 @@ import { fstatSync } from "node:fs";
 import { join, relative } from "node:path";
 import { approvalCutShort, cutShortSays, offerSheetOnce } from "../core/client-sheet.ts";
 import { clientNames, clientsInWords, type Factory, FactoryError, findClient, listClients, loadClient, lostClients, nameKey, nearestClients, NotFoundError, resolveClient } from "../core/factory.ts";
+import { hear } from "../core/addresses.ts";
 import { assertHeld, moveHeld } from "../core/engine.ts";
+import { refuseIdeaAddresses } from "../core/kept-addresses.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { heldPlay, heldStep, refuseWhileMoving, waysOn } from "../core/hold.ts";
 import { clientInFront, otherClientsNamed, whichClient } from "../core/named-clients.ts";
@@ -90,6 +92,11 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
     }
   }
   refuseSecrets(idea, "This idea", { notASecret, goOn });
+
+  // An address may be a rep's, and the idea is kept whole, in git with the play.
+  hear(idea);
+  const { askingOfAddresses } = await import("./person.ts");
+  if (!(await askingOfAddresses((address) => (refuseIdeaAddresses(f, client, idea, { notASecret, address }), true)))) return 1;
 
   const twin = sameIdea(f, client, idea);
   const t0 = nowIso();

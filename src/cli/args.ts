@@ -146,6 +146,17 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "herdr doctor": { positionals: [] },
 };
 
+/**
+ * How a command treats an email address in what is typed for it (ORCHID-793). `asks`: it reads its own words for one, and
+ * asks in them. `private`: they go to a file git never takes, the client's rep list or the rows of a test. A command that
+ * isn't here is asked about by main.ts before it starts, so a new one can't save an address unasked.
+ */
+export const OWN_ADDRESSES: Readonly<Record<string, "asks" | "private">> = {
+  idea: "asks", answer: "asks", approve: "asks", reject: "asks", reopen: "asks", accept: "asks", stop: "asks", "todo done": "asks", inbox: "asks",
+  "client approve": "asks", "client standard": "asks", "client standards": "asks", "client decide": "asks",
+  "client reps": "private", "test-data": "private",
+};
+
 /** Commands whose first argument picks a subcommand spec (`client add`, `herdr open`). */
 export const SUBCOMMANDS: readonly string[] = ["client", "herdr", "blueprint", "todo", "bench", "skills"];
 

@@ -4,7 +4,8 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
-import { AddressError, KEEP_ADDRESS } from "../core/kept-addresses.ts";
+import { hear } from "../core/addresses.ts";
+import { AddressError, KEEP_ADDRESS, refuseIdeaAddresses } from "../core/kept-addresses.ts";
 import { approvalWords, approveWith, decideGate, type HeldWords, holdRulings, holdWords, type OpenedReview, openReview, WordsRefused } from "../core/gates.ts";
 import { type Consents, withConsents } from "../core/gate-asks.ts";
 import { wrapColumns } from "../cli/format.ts";
@@ -485,6 +486,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const submit = (value: string) => {
     const m = mode();
     const text = value.trim();
+    hear(text);
     const readStep = m.kind === "step" && stepRead();
     setMode({ kind: "normal" });
     setDraft("");
@@ -566,17 +568,25 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       if (!text) return say("A rejection needs a comment telling the planner what to change.");
       reject(m.ref, m.gate, text, m.print, m.to);
     }
-    const start = (client: string, idea: string) => act(() => props.actions.kick(createPlay(f, client, idea)), `New play for ${client}`);
+    const start = (client: string, idea: string, address: readonly string[] = []): unknown => {
+      try {
+        refuseIdeaAddresses(f, client, idea, { address });
+      } catch (e) {
+        if (e instanceof AddressError) return askAddress(client, e, (lines) => start(client, idea, [...address, ...lines]), () => (setMode({ kind: "idea", client }), setDraft(idea)));
+        // Anything else that is wrong with it is said below, before anything is written.
+      }
+      return act(() => props.actions.kick(createPlay(f, client, idea)), `New play for ${client}`);
+    };
     if (m.kind === "idea" && text) {
       const others = otherClientsNamed(f, m.client, text);
       // A secret is refused before anything of the idea is asked about.
-      if (!others.length || findSecrets(text).length) return start(m.client, text);
+      if (!others.length || findSecrets(text).length) return void start(m.client, text);
       setNotice(namesOthers(others));
       setMode({ kind: "whose", client: m.client, idea: text, others });
     }
     if (m.kind === "whose") {
       const client = pickedClient(text, m.client, m.others);
-      if (client) return start(client, m.idea);
+      if (client) return void start(client, m.idea);
       setNotice(`${namesOthers(m.others)} ${pickOne(m.client, m.others)}`);
       setMode(m);
     }
