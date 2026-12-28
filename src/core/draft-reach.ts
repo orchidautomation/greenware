@@ -245,9 +245,9 @@ function actionWrites(tool: string, nodeType: string, body: unknown): Finding | 
   if (nodeReach(nodeType === "agent" ? "tool" : nodeType, [tool]).inside) return null;
   if (/(?:^|-)http(?:-|$)/.test(action)) {
     if (body === undefined) return { why: "calls a web address, and Greenware can't prove that it only reads", kind: "unsure", what };
-    const { does, overridden, shown } = httpCall(body, action);
+    const { does, get, overridden, shown } = httpCall(body, action);
     if (does === "sends") return { why: `can send to a web address (${shown}): ${overridden ? "a header or a parameter can turn its method into another" : "its method isn't fixed at GET everywhere the step holds one"}`, kind: "sends", what: `a web address (${shown})` };
-    return { why: `calls a web address (${shown}), and Greenware ${does === "reads" ? "can't prove that it only reads" : "can't tell what its settings make of the call"}`, kind: "unsure", what: `a web address (${shown})`, ...(does === "reads" ? { ordinary: true as const } : {}) };
+    return { why: `calls a web address (${shown}), and Greenware ${does === "reads" ? "can't prove that it only reads" : "can't tell what its settings make of the call"}`, kind: "unsure", what: `a web address (${shown})`, ...(get ? { ordinary: true as const } : {}) };
   }
   return WRITE_WORDS.test(action) || LABELLED.has(id) ? { why: `writes or sends outside Clay (${action})`, kind: "sends", what } : { why: cantTellAction(pkg, action, tool), kind: "unsure", what, ...(isUseAi(pkg, action) && body !== undefined && !givesTools(body) ? { ordinary: true as const } : {}) };
 }

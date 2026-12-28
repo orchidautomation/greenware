@@ -189,6 +189,7 @@ test("a step the plan gives to nobody can hold only what reads, whatever else th
     ["Clay's AI step with an MCP server", tool(act("use-ai", { useCase: lit("claygent"), mcpSettings: lit("[{\"server\":\"mail\"}]") }, "67ba01e9-1898-4e7d-afe7-7ebe24819a57")), "it may write or send (use-ai)"],
     ["an HTTP call that isn't GET", http({ url: lit("https://crm.example/notes"), method: lit("POST") }), "it can send to a web address"],
     ["an HTTP call whose method a row gives", http({ url: lit("https://crm.example/notes"), method: ref("{{m}}") }), "it can send to a web address"],
+    ["an HTTP GET that a header can turn into a POST", http({ url: lit("https://crm.example/notes"), method: lit("GET"), headers: lit({ "X-HTTP-Method-Override": "POST" }) }), "it can send to a web address"],
     ["a function nobody can read", tool({ tools: [{ toolType: "clay_function", tableId: "t_unknown" }] }), "it calls the table function t_unknown"],
     ["a subworkflow nobody can read", node("x", "subworkflow_call", "Check the account", [into("own")], {}, { subworkflowId: "wf_unknown" }), "it calls the function wf_unknown"],
   ];
@@ -207,6 +208,7 @@ test("a step the plan gives to nobody can hold only what reads, whatever else th
     ["enrichment", tool(act("find-similar-companies", {}, "pkg_clay"))], ["a CRM lookup", tool(act("salesforce-lookup-via-soql", { soql_query: lit("SELECT Id FROM Account") }))],
     ["Clay's AI step", tool(act("use-ai", { useCase: lit("claygent"), prompt: lit("Look the company up"), mcpSettings: lit(null) }, "67ba01e9-1898-4e7d-afe7-7ebe24819a57"))],
     ["an HTTP GET", http({ url: lit("https://data.example/companies"), method: lit("GET") })], ["an HTTP GET with a row's value in its address", http({ url: ref("https://data.example/{{domain}}"), method: lit("GET") })],
+    ["an HTTP GET with a row's value in its query", http({ url: ref("https://data.example/find?domain={{domain}}"), method: lit("GET") })],
   ];
   for (const [what, n] of reads) expect([what, of(n)]).toEqual([what, []]);
   // A read that failed just now is no reason to change a plan.

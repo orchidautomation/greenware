@@ -285,7 +285,7 @@ test("a step that only reads, or that Greenware can't see into, and takes the re
   const says = (step: string, uses: string) => ({ text: `${step} → nobody, says the plan, ${uses}. Greenware can't tell whether it only reads. Not checked against your rep list.`, tone: "warn" as const });
   expect(atB).toEqual([
     says("Check the address", `\`url\` = https://hooks.example/… with ${own} in it`),
-    says("Look at the table", `\`domain\` = ${own}`),
+    { text: `Look at the table → a system: the table, \`domain\` = ${own}. Greenware can't see who it writes to. Not checked against your rep list.`, tone: "warn" },
     // "Research them" has its whole prompt and no tool, and the suppression check is a lookup of Clay's: both are seen to send nothing.
   ]);
 });
