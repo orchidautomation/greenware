@@ -93,7 +93,8 @@ test("a play whose steps have flat inputs gets the same lines at Gate B as with 
     const { atB, built } = await toGateB({ task: false, extra, swaps });
     const graph = JSON.parse(readFileSync(join(playDir(t.f, REF), "build", "graph.json"), "utf8")) as { nodes: { inputSchema?: { type?: unknown } }[] };
     const forms = new Set(graph.nodes.flatMap((n) => (n.inputSchema ? [n.inputSchema.type === "object" ? "full" : "flat"] : [])));
-    const all = gateReviewLines(t.f, built, "B").map((l) => l.text.replace(/\d{4}-\d\d-\d\d \d\d:\d\d UTC/g, "<when>"));
+    // The two plays run one after the other, so the minute they were counted in can differ.
+    const all = gateReviewLines(t.f, built, "B").map((l) => l.text.replace(/counted \d{4}-\d\d-\d\d \d\d:\d\d UTC/g, "counted then"));
     t.cleanup(); rmSync(fixture, { recursive: true });
     return { forms: [...forms], atB, all };
   };
