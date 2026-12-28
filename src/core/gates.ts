@@ -1605,21 +1605,24 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
   /**
    * Whether this answer may be about a question that a list ("2, 3 yes") or "the rest" would answer: "1 yes, not 2, rest as
    * recommended", "1, skip 2, 3 yes". gw can't tell a refusal from other words, so it doesn't guess: the person sees each
-   * answer before Build does. Typed with its own number and colon, an answer says what it is about, unless it names the other.
+   * answer before Build does. Typed with its own number and colon, one that says a single thing is only about its own.
    */
   const mayMeanAnother = ({ text, line, said }: (typeof typed)[number]): boolean => {
     if (!said?.label || plainYes(said.answer) || /^(?:no|nope)[.!]?$/i.test(said.answer.trim()) || asRecommended(said.answer)) return false;
     const colon = (x: { text: string; line: string }) => x.line.includes(x.text) && /^[^:]*:/.test(x.text);
     const alone = new Set(typed.flatMap((x) => (x.said?.names.length === 1 ? x.said.names : [])));
     const others = open.filter((d) => !said.names.includes(d.name) && !alone.has(d.name));
-    const says = (d: OpenDecision) => [d.name, ...keysOf(d)].some((name) => [...said.answer.matchAll(new RegExp(String.raw`(?<![\w.])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\w%]|[.:]\d)`, "gi"))].some((m) => !counted(said.answer.slice(m.index + m[0].length).trim())));
+    const says = (d: OpenDecision) => [d.name, ...keysOf(d)].some((name) => [...said.answer.matchAll(new RegExp(String.raw`(?<![\w.])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\w%]|[.:]\d)`, "gi"))].some((m) => !counted(said.answer.slice(m.index + m[0].length).replace(/^\s*out\b/i, "").trim())));
     const names = others.some(says);
     // "1-3 yes except 2".
     if (said.names.length > 1 && open.some((d) => said.names.includes(d.name) && says(d))) return true;
     const chosen = open.some((d) => said.names.includes(d.name) && ((d.recommendation && bare(said.answer).toLowerCase() === bare(d.recommendation).toLowerCase()) || (d.options && optionNamed(d.options, said.answer))));
+    // "1: yes, not the customers one" says one thing and then another; "1: 25 a day" says one. On a review that shows each
+    // recommendation, gw's own "rest as recommended" is a yes to those.
+    const goesOn = /^(?:yes|yep|yeah|no|nope|ok|okay|sure|agreed)\b|[,.;]\s|\s[-–—]\s|\b(?:but|not|except|without)\b/i.test(said.answer.trim());
     return typed.some((x) => {
       if (!x.said || x.text === text || x.said.names.some((n) => said.names.includes(n))) return false;
-      if (!x.said.label) return names || (!chosen && /\s/.test(said.answer.trim()) && !colon({ text, line }));
+      if (!x.said.label) return names || (!chosen && /\s/.test(said.answer.trim()) && (!colon({ text, line }) || (goesOn && !(onReview && AS_PRINTED.test(x.text)))));
       if (x.said.names.length < 2) return false;
       if (!names && typed.indexOf(x) < typed.findIndex((y) => y.said?.names.includes(said.names[0]!))) return false;
       const ends = /[.;!?]$/.test(text) || (line.includes(text) && /^\s*[,.;!?]/.test(line.slice(line.indexOf(text) + text.length)));
