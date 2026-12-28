@@ -116,6 +116,40 @@ test("a run that was cut short any other way is looked at before it goes on: gw 
   expect(loadPlay(t.f, P)).toMatchObject({ status: "blocked", stage: "build", statusMessage: expect.stringContaining(LOOK) });
 });
 
+// Ctrl-C leaves a play ready. Its Gate A approval is gone, so the gate has to be reopened anyway; the lost answer still comes first.
+test.each([
+  ["build", "A", ["workflows", "create", "--name", "x"]],
+  // Its publish and go-live edits are read back in Clay before anything is sent; approving a held request is not.
+  ["publish", "A", ["approvals", "approve", "aar_1"]],
+  ["publish", "B", ["approvals", "approve", "aar_1"]],
+] as const)("Ctrl-C at %s with a lost answer: gw reopen --gate %s starts nothing either until somebody has looked in Clay", (stage, gate, args) => {
+  t = tempFactory();
+  midBuild();
+  const { attempts } = loadPlay(t.f, P);
+  savePlay(t.f, { ...loadPlay(t.f, P), stage, status: "ready", statusMessage: "Interrupted: gw received SIGINT; gw run resumes", attempts: attempts.map((a) => ({ ...a, stage, outcome: "interrupted" as const })), ...(stage === "publish" ? { began: { stage, ledger: markLedger(t.f, "acme") } } : {}) });
+  sent(gone(), { stage, args });
+  const reopen = () => reopenGate(t.f, P, { gate, comment: "Use the domain to match, not the name" });
+  expect(reopen).toThrow(`\`clay ${args[0]} ${args[1]}`);
+  expect(reopen).toThrow(RECORD); // and again, now that the play says so itself
+  expect(loadPlay(t.f, P)).toMatchObject({ status: "blocked", stage, statusMessage: expect.stringContaining("may or may not have reached Clay") });
+  expect(nextStep(t.f, loadPlay(t.f, P)).command).toBe(RECORD);
+  resolveInterruptedCall(t.f, "acme", "call-1", "did-not-happen", { by: "pat" });
+  reopen();
+  expect(loadPlay(t.f, P)).toMatchObject({ status: "ready", stage: gate === "A" ? "spec" : "build" });
+});
+
+test("the same where nobody can tell what was sent: gw reopen on a ready play asks for the code first", () => {
+  t = tempFactory();
+  ledgerCut("ready");
+  savePlay(t.f, { ...loadPlay(t.f, P), statusMessage: "Interrupted: gw received SIGINT; gw run resumes" });
+  const reopen = (looked?: string) => reopenGate(t.f, P, { gate: "A", comment: "Use the domain to match, not the name", ...(looked ? { looked } : {}) });
+  expect(reopen).toThrow("Greenware can't tell which Clay calls it made");
+  const code = codeIn(loadPlay(t.f, P).statusMessage);
+  expect(reopen).toThrow(code);
+  reopen(code);
+  expect(loadPlay(t.f, P)).toMatchObject({ status: "ready", stage: "spec" });
+});
+
 /** Build, with a ledger that can't say any more which calls it made. */
 function ledgerCut(status: PlayState["status"] = "running") {
   midBuild();
