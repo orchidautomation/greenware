@@ -230,7 +230,7 @@ test("the review changed after the reason was confirmed: nothing is approved on 
   const f = at("B");
   const words = "only the US accounts";
   const command = yesOf(refusal(() => decideGate(f, REF, { gate: "B", decision: "approved", expectedArtifactHash: reviewGate(f, REF, "B").hash, ackNoStandards: true, acceptFailed: B_READY.acceptFailed, acceptUnverified: words })));
-  writeFileSync(join(playDir(f, REF), "audit.md"), "Changed since\n");
+  writeFileSync(join(playDir(f, REF), "verification.md"), "Changed since\n");
   const r = await gw(f, `${command} --no-run`);
   expect(r.code).toBe(1);
   untouched(f, "B", r.err);
@@ -291,7 +291,7 @@ for (const gate of ["A", "B"] as const) {
   test(`Gate ${gate} changed since the review last shown: the refusal shows it as it is now, and its command approves that`, async () => {
     const f = at(gate);
     const old = reviewGate(f, REF, gate).hash;
-    const file = gate === "A" ? "plan.md" : "audit.md";
+    const file = gate === "A" ? "plan.md" : "verification.md";
     const path = join(playDir(f, REF), file);
     const d: GateDecision = { gate, decision: "approved", ...(gate === "A" ? { waiveGold: "please don't" } : { acceptUnverified: "please don't" }) };
     // Unchanged: no second look at what they just read.

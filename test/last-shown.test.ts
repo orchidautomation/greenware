@@ -25,7 +25,7 @@ import { onlyRecounted, seenAtGate } from "../src/core/shown.ts";
 import { reportHash } from "../src/core/verify-evidence.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { everythingAtB } from "./everything.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { auditedPlay, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(120_000);
 type Gate = "A" | "B";
@@ -97,7 +97,10 @@ const addFinding = (f: Factory) => {
   const file = path(f, "audit.json");
   const audit = JSON.parse(readFileSync(file, "utf8"));
   writeFileSync(file, JSON.stringify({ ...audit, findings: [...audit.findings, { ...audit.findings[0], finding: "Emails every contact twice" }] }));
+  passed(f);
 };
+/** As when Verify and Audit ran again on it: a report or an audit that anything else wrote is refused for that alone (audited.test.ts). */
+const passed = (f: Factory) => void savePlay(f, auditedPlay(f, { ...loadPlay(f, REF), verifiedReportHash: reportHash(f, REF) }));
 
 for (const gate of ["A", "B"] as const) {
   test(`Gate ${gate}: with no review ever shown nothing is approved, and the review is printed`, () => {
@@ -119,8 +122,7 @@ for (const gate of ["A", "B"] as const) {
     for (const name of files) {
       const f = copy(base);
       appendFileSync(path(f, name), "\n");
-      // Verify's report is refused for its own reason unless the engine wrote it.
-      if (gate === "B") savePlay(f, { ...loadPlay(f, REF), verifiedReportHash: reportHash(f, REF) });
+      if (gate === "B") passed(f);
       const e = refusal(f, gate, all(gate), name);
       expect([name, e.message]).toEqual([name, expect.stringMatching(new RegExp(`Changed: [^\\n]*\\b${name.replace(".", "\\.")}`))]);
       showsNow(f, gate, e.message, name);

@@ -104,7 +104,7 @@ function readBefore(f: Factory, gate: Gate, what: string, said: string, read?: s
 const refused = (f: Factory, gate: Gate, d: Partial<GateDecision>) => thrown(() => decideGate(f, REF, { gate, decision: "approved", ...d })).message;
 
 for (const gate of ["A", "B"] as const) {
-  const changed = gate === "A" ? "plan.md" : "audit.md";
+  const changed = gate === "A" ? "plan.md" : "verification.md";
   test(`Gate ${gate}: a refusal's command carries the hash of what they read last, or its review is printed with it`, () => {
     for (const [what, d] of REFUSED[gate]) {
       const f = at(gate);
@@ -154,9 +154,9 @@ test("Gate B: Clay shows other steps, and a file changed too: both are said, wit
   reviewGate(f, REF, "B");
   sends();
   expect(refused(f, "B", all)).toContain('- "Suppression check"');
-  appendFileSync(file(f, "audit.md"), "\nOne more line.\n");
+  appendFileSync(file(f, "verification.md"), "\nOne more line.\n");
   const said = refused(f, "B", all);
-  expect(said).toContain("Changed: audit.md.");
+  expect(said).toContain("Changed: verification.md.");
   expect(said).toContain('- "Suppression check"');
   expect(readBefore(f, "B", "steps and a file", said)).toBe(false);
 });
@@ -190,8 +190,8 @@ test("a review whose lines a refusal leaves out never counts as shown", () => {
 // ---------------------------------------------------------------------------------------------------------------------
 // The question and the record
 
-/** Fields of the record that say when, by whom and on what, or that a question of their own asks for. */
-const NO_CONSENT = ["gate", "decision", "by", "at", "artifactHash", "reviewHash", "review", "shown", "mac", "uncheckedCalls"];
+/** Fields of the record that say when, by whom, on what and what was on the screen, or that a question of their own asks for. */
+const NO_CONSENT = ["gate", "decision", "by", "at", "artifactHash", "reviewHash", "review", "shown", "costs", "mac", "uncheckedCalls"];
 /** What a signed approval holds, each as the question has to name it. Read from the record alone, field by field. */
 function signedFor(a: Approval): string[] {
   const { missingGold = [], ...rest } = a;
@@ -292,7 +292,7 @@ for (const g of ["A", "B"] as const) {
     const f = at(g);
     reviewGate(f, REF, g);
     const d: GateDecision = { gate: g, decision: "approved", ...(g === "A" ? { waiveGold: "client has no export", comment: "all as recommended", ...withConsents(gateAList(f, loadPlay(f, REF)).asks.filter((a) => a.kind !== "audience" && a.kind !== "field_map")) } : { ...NONE, acceptUnverified: "we looked at each" }) };
-    appendFileSync(file(f, g === "A" ? "plan.md" : "audit.md"), "\nOne more line.\n");
+    appendFileSync(file(f, g === "A" ? "plan.md" : "verification.md"), "\nOne more line.\n");
     const back = thrown(() => decideGate(f, REF, d));
     expect(back).toBeInstanceOf(ReasonShown);
     expect((back as ReasonShown).accepts.at(-1)).toBe("all else listed above");

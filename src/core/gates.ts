@@ -1864,18 +1864,19 @@ interface ToRead {
   /** Gate B: the review an approval covers, when Clay still shows what it did. */
   covers?: CoveredReview;
 }
-/** `last` is part of a refusal that says so already. */
-const changedSince = (gate: "A" | "B", how: "last" | "clay" | "now") => (how === "last" ? `Gate ${gate} changed since the review last shown.` : `Gate ${gate}: nothing was approved, because it changed since the review last shown.`);
+type How = "last" | "clay" | "final" | "now";
+const changedSince = (gate: "A" | "B", how: How) => (how === "final" ? `Gate ${gate}: nothing was approved, because it changed since the review last shown.` : `Gate ${gate} changed since the review last shown.`);
 
 /**
  * The only place a printed command gets its hash from. A plan that changes before they run the command is refused, not
  * approved; and one that changed already is shown in the refusal itself, so nobody pastes a yes to what they didn't read.
  * - `last`: the hash they named, or the review they were shown last, if nothing changed since. Else the review of now.
- * - `clay`: the same, and at Gate B Clay is asked too, whatever was named. An approval's last check is this one, so none
- *   is recorded over a file that changed since the review was shown.
+ * - `clay`: the same, and at Gate B Clay is asked too, whatever was named.
+ * - `final`: the same as `clay`, as an approval's last check, so none is recorded over a file that changed since the
+ *   review was shown. What it returns is the whole refusal, so it says that nothing was approved.
  * - `now`: the review of now, whatever was shown. `head` says why, in place of what changed.
  */
-function reviewToRead(f: Factory, state: PlayState, gate: "A" | "B", d: ApprovalFlags, how: "last" | "clay" | "now" = "last", head?: string[]): ToRead {
+function reviewToRead(f: Factory, state: PlayState, gate: "A" | "B", d: ApprovalFlags, how: How = "last", head?: string[]): ToRead {
   const read = (hash: string) => hash as ReadHash;
   const given = d.expectedArtifactHash;
   const last = given ?? (gate === "B" ? lastReviewHash(f, state) : undefined) ?? previews(f, state, gate)[0]?.hash;
@@ -2947,7 +2948,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.gate === "B" && d.decision === "approved") {
     // The draft can stand still while a function or an agent it calls changes: nobody approves a send they weren't
     // shown. Last of all the checks, so a refusal for a missing flag never costs a second look.
-    const now = reviewToRead(f, state, "B", d, "clay");
+    const now = reviewToRead(f, state, "B", d, "final");
     if (now.lines.length) throw new FactoryError([...now.lines, `If that is what you want live: ${approveCommand(f, state, "B", { ...d, ...standards.flags, expectedArtifactHash: now.hash }, d.comment, !!d.asIs)}`].join("\n"));
     covers = now.covers;
   }
