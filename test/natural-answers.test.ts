@@ -91,7 +91,11 @@ describe("what a person says is taken", () => {
       expect([words, say(words)]).toEqual([words, ALL]);
       expect([words, say(words, DATA)]).toEqual([words, DATA_ALL]);
     }
-    for (const words of ["1 icp, go with your recommendations for the rest", "1 icp. Rest as recommended. Approve."]) expect([words, say(words)]).toEqual([words, ["icp", ...ALL.slice(1)]]);
+    for (const words of ["1 closed-won, go with your recommendations for the rest", "1 closed-won. Rest as recommended. Approve."]) expect([words, say(words)]).toEqual([words, ["closed-won", ...ALL.slice(1)]]);
+    for (const words of ["1 icp, go with your recommendations for the rest", "1 icp. Rest as recommended. Approve."]) {
+      expect([words, say(words)]).toEqual([words, expect.stringContaining('→ "icp"; 2. ')]);
+      expect([words, again(words, true)]).toEqual([words, ["icp", ...ALL.slice(1)]]);
+    }
     for (const words of ["1: closed-won; yes to the rest", "1 closed-won and yes to the others"]) expect([words, say(words, DATA)]).toEqual([words, ["closed-won (Closed-won accounts)", ...DATA_ALL.slice(1)]]);
   });
 
@@ -246,7 +250,7 @@ describe("nothing is guessed", () => {
     const skip = "1. Keep or skip personal emails? Recommended: skip.\n2. Email existing customers too? Recommended: yes.\n3. Send in New York time? Recommended: yes.\n";
     const data = [decision("personal", "Keep or exclude personal emails?", undefined, ["exclude", "Leave them out"], ["include", "Keep them"]), DATA[1]!, DATA[2]!];
     for (const [plan, lines] of [
-      [yes, ["1 yes, not 2, rest as recommended", "1 yes, skip 2 and yes to the rest", "1 yes, no to 2, yes to the rest", "1: yes, not 2, yes to the rest", "1: yes, not 2, rest as recommended", "1 yes, don't do 2, rest as recommended", "1 yes, drop 2 and go with your recommendations for the rest", "1 yes, ask me about 2, yes to the others", "1 yes, not the second, rest as recommended", "1: yes, not the customers one, rest as recommended", "1: yes, leave 2 out. Yes to the others", "1 yes but not, 2, 3 yes", "1 yes but leave out, 2 and 3 yes", "1 yes, not\n2, 3 yes", "1: yes but not 2, 2-3: yes", "1 weekly, 2 and 3 yes", "1-3 yes except 2"]],
+      [yes, ["1 yes, not 2, rest as recommended", "1 yes, skip 2 and yes to the rest", "1 yes, no to 2, yes to the rest", "1: yes, not 2, yes to the rest", "1: yes, not 2, rest as recommended", "1 yes, don't do 2, rest as recommended", "1 yes, drop 2 and go with your recommendations for the rest", "1 yes, ask me about 2, yes to the others", "1 yes, not the second, rest as recommended", "1: yes, not the customers one, rest as recommended", "1: yes, leave 2 out. Yes to the others", "1 yes, 2 skip, 3 yes", "1 yes; 2 skip; 3 yes", "1: yes; 2: skip; 3: yes", "1 and 3 yes, 2 skip", "2 skip, rest as recommended", "1: 25 a day and skip the second one, yes to the rest", "1: 25 a day and skip Q2, yes to the rest", "1: 25 a day and skip the second one. Rest as recommended", "1: only the US and don't email customers, yes to the rest", "1: 50 a day (no customers), yes to the rest", "1: yes, never email customers; 2, 3 yes", "1-3 yes, skip the second one", "1 weekly, rest as recommended", "1 yes but not, 2, 3 yes", "1 yes but leave out, 2 and 3 yes", "1 yes, not\n2, 3 yes", "1: yes but not 2, 2-3: yes", "1 weekly, 2 and 3 yes", "1-3 yes except 2"]],
       [skip, ["1, skip 2, 3 yes", "1, skip 2 and 3 yes", "1 skip 2, 3 yes", "1. skip 2, 3 yes"]],
       [data, ["1, exclude 2, 3 yes", "1 exclude 2, 3 yes", "1 exclude 2 and 3 yes"]],
       [TEXT, ["icp-or-wins yes, not skip-personal, rest as recommended"]],
@@ -260,7 +264,7 @@ describe("nothing is guessed", () => {
     expect(shown).toContain("--as-is");
     expect(again("1 yes, not 2, rest as recommended", true)).toEqual(["yes, not 2", "as recommended: yes", "as recommended: yes"]);
     // Nothing to doubt: an answer that is whole, about something else, or beside answers with their own numbers.
-    for (const [words, first] of [["1 no, rest as recommended", "no"], ["1 weekly, rest as recommended", "weekly"], ["1: only the US, rest as recommended", "only the US"], ["1: within 2 weeks, rest as recommended", "within 2 weeks"], ["1: 25 a day; rest as recommended", "25 a day"]] as const) expect([words, say(words, yes)]).toEqual([words, [first, "as recommended: yes", "as recommended: yes"]]);
+    for (const [words, first] of [["1 no, rest as recommended", "no"], ["1: weekly, rest as recommended", "weekly"], ["1: only the US, rest as recommended", "only the US"], ["1: within 2 weeks, rest as recommended", "within 2 weeks"], ["1: 25 a day; rest as recommended", "25 a day"]] as const) expect([words, say(words, yes)]).toEqual([words, [first, "as recommended: yes", "as recommended: yes"]]);
     expect(say("1 yes, but only the US, 2 no, 3 yes", yes)).toEqual(["yes, but only the US", "no", "yes"]);
   });
 

@@ -1603,34 +1603,36 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
     }).map((d) => d.name);
 
   /**
-   * Whether this answer may be about a question that a list ("2, 3 yes") or "the rest" would answer: "1 yes, not 2, rest as
-   * recommended", "1, skip 2, 3 yes". gw can't tell a refusal from other words, so it doesn't guess: the person sees each
-   * answer before Build does. Typed with its own number and colon, one that says a single thing is only about its own.
+   * Whether this answer leaves another question's in doubt. gw can't tell a refusal from other words, so it never goes on
+   * from a guess: an answer in the person's own words approves at once only where every other question has an answer of its
+   * own, or where it stands behind its number and a colon, says a single thing, and "rest as recommended" follows on its own.
+   * "1 yes, not 2, rest as recommended" and "1, skip 2, 3 yes" are shown back, with every answer.
    */
-  const mayMeanAnother = ({ text, line, said }: (typeof typed)[number]): boolean => {
-    if (!said?.label || plainYes(said.answer) || /^(?:no|nope)[.!]?$/i.test(said.answer.trim()) || asRecommended(said.answer)) return false;
+  const inOwnWords = ({ text, line, said }: (typeof typed)[number]): boolean => {
+    if (!said?.label) return false;
+    const answer = said.answer.trim();
+    if (plainYes(answer) || asRecommended(answer) || /^(?:no|nope)[.!]?$/i.test(answer)) return false;
+    const about = open.filter((d) => said.names.includes(d.name));
+    const chosen = about.length > 0 && about.every((d) => (d.recommendation && bare(answer).toLowerCase() === bare(d.recommendation).toLowerCase()) || (d.options && optionNamed(d.options, answer)));
+    // `skip` takes the default when gw asks at Clarify. Here it could as well be a no.
+    if (!chosen && /^(?:skip|-)[.!]?$/i.test(answer)) return true;
     const colon = (x: { text: string; line: string }) => x.line.includes(x.text) && /^[^:]*:/.test(x.text);
-    const alone = new Set(typed.flatMap((x) => (x.said?.names.length === 1 ? x.said.names : [])));
-    const others = open.filter((d) => !said.names.includes(d.name) && !alone.has(d.name));
-    const says = (d: OpenDecision) => [d.name, ...keysOf(d)].some((name) => [...said.answer.matchAll(new RegExp(String.raw`(?<![\w.])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\w%]|[.:]\d)`, "gi"))].some((m) => !counted(said.answer.slice(m.index + m[0].length).replace(/^\s*out\b/i, "").trim())));
-    const names = others.some(says);
-    // "1-3 yes except 2".
-    if (said.names.length > 1 && open.some((d) => said.names.includes(d.name) && says(d))) return true;
-    const chosen = open.some((d) => said.names.includes(d.name) && ((d.recommendation && bare(said.answer).toLowerCase() === bare(d.recommendation).toLowerCase()) || (d.options && optionNamed(d.options, said.answer))));
-    // "1: yes, not the customers one" says one thing and then another; "1: 25 a day" says one. On a review that shows each
-    // recommendation, gw's own "rest as recommended" is a yes to those.
-    const goesOn = /^(?:yes|yep|yeah|no|nope|ok|okay|sure|agreed)\b|[,.;]\s|\s[-–—]\s|\b(?:but|not|except|without)\b/i.test(said.answer.trim());
-    return typed.some((x) => {
-      if (!x.said || x.text === text || x.said.names.some((n) => said.names.includes(n))) return false;
-      if (!x.said.label) return names || (!chosen && /\s/.test(said.answer.trim()) && (!colon({ text, line }) || (goesOn && !(onReview && AS_PRINTED.test(x.text)))));
-      if (x.said.names.length < 2) return false;
-      if (!names && typed.indexOf(x) < typed.findIndex((y) => y.said?.names.includes(said.names[0]!))) return false;
-      const ends = /[.;!?]$/.test(text) || (line.includes(text) && /^\s*[,.;!?]/.test(line.slice(line.indexOf(text) + text.length)));
-      return names || !colon({ text, line }) || (x.line === line && !(colon(x) && ends));
+    // "1: yes, not the customers one" says one thing and then another; "1: 25 a day" says one.
+    const goesOn = /^(?:yes|yep|yeah|no|nope|ok|okay|sure|agreed)\b|[,.;(+&]|\s[-–—]\s|\b(?:and|but|not|except|without|[qu]?\d+(?=\s*(?:$|out\b)))\b/i.test(answer);
+    if (said.names.length > 1 && !chosen && (goesOn || !colon({ text, line }))) return true;
+    const at = typed.findIndex((x) => x.said?.names.includes(said.names[0]!));
+    return typed.some((x, i) => {
+      if (!x.said || x.said.names.some((n) => said.names.includes(n))) return false;
+      if (!x.said.label) {
+        const alone = /^(?:and )?(?:the )?(?:all|rest|others) (?:as )?recommended[.!]?$/i.test(x.text.trim()) && (x.line === x.text || /,\s*$/.test(x.line.slice(0, x.line.indexOf(x.text))));
+        return !chosen && !(colon({ text, line }) && alone && (!goesOn || (onReview && AS_PRINTED.test(x.text))));
+      }
+      if (x.said.names.length < 2 || (chosen && i < at)) return false;
+      return !(colon({ text, line }) && (colon(x) || (x.line.includes(x.text) && asRecommended(x.said.answer))) && !goesOn && (x.line !== line || i < at || /^\s*[,.;!?]/.test(line.slice(line.indexOf(text) + text.length)) || /[.;!?]$/.test(text)));
     });
   };
   // Then every answer is shown, not only that one: what the list or the rest gives the other question is what to look at.
-  const inDoubt = !signed && typed.some((x) => !x.stands && mayMeanAnother(x));
+  const inDoubt = !signed && typed.some((x) => !x.stands && inOwnWords(x));
 
   const given: { text: string; names: string[]; answer: string; rest: boolean; stands: boolean }[] = [];
   const sorted: SortedWords = { rulings: [], answers: new Map(), picked: new Map(), rest: [], refused: [], confirm: [], unsettled: [], twice: [], unplaced: [] };
