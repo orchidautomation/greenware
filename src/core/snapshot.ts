@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Factory, FactoryError } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
+import { gateReplan } from "./gate-replan.ts";
+import { isGateApproved } from "./gates.ts";
 import { verifyRecord } from "./integrity.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { type PlayState, SnapshotRecord } from "./schemas.ts";
@@ -69,9 +71,31 @@ export function readSnapshot(f: Factory, ref: PlayRef): { snap: SnapshotRecord |
   return { snap };
 }
 
-/** From Gate B back to Build for its record of the draft. Verify only reads that record, so going back there ends at the same gate. */
-export const recordAgain = (f: Factory, ref: PlayRef): string =>
-  `gw reject ${refString(ref)} --gate B${loadPlay(f, ref).deliverable === "workflow" ? " --to build" : ""} --comment "build it again and record the draft"`;
+const MISSING = "its snapshot.json is missing";
+
+/** Why Build's record of the draft can't be used, for a play that has one on its state or is published: the file is gone, another's, or can't be read. */
+export function recordProblem(f: Factory, play: PlayState): string | undefined {
+  const { snap, problem } = readSnapshot(f, play);
+  if (snap || problem) return problem;
+  return play.builtDraft || existsSync(join(playDir(f, play), "published.json")) ? MISSING : undefined;
+}
+
+/** The replan a play at Gate B needs besides: going back to Build alone would only stop there on the same thing. */
+function replanFirst(f: Factory, ref: PlayRef): string | null {
+  try {
+    return gateReplan(f, loadPlay(f, ref))?.command ?? null;
+  } catch {
+    return null; // another file can't be read either, and is named where it is read
+  }
+}
+
+/** From Gate B back to Build for its record of the draft, or to Plan when that is needed too. Verify only reads that record, so going back there ends at the same gate. */
+export function recordAgain(f: Factory, ref: PlayRef): { does: string; command: string } {
+  const replan = replanFirst(f, ref);
+  return replan
+    ? { does: "The play has to be planned again, and Build then records a new one", command: replan }
+    : { does: "Build records it again", command: `gw reject ${refString(ref)} --gate B${loadPlay(f, ref).deliverable === "workflow" ? " --to build" : ""} --comment "build it again and record the draft"` };
+}
 
 /** How a play whose snapshot.json can't be used gets a right one: Build writes it, so it goes back there while it can. */
 export function snapshotWayBack(f: Factory, ref: PlayRef): string {
@@ -81,7 +105,11 @@ export function snapshotWayBack(f: Factory, ref: PlayRef): string {
     const play = loadPlay(f, ref);
     if (play.status !== "done" && play.status !== "retired") stage = play.stage;
   } catch {}
-  if (stage === "gate_b") return `Build records it again: ${recordAgain(f, ref)}`;
+  if (stage === "gate_b") {
+    const { does, command } = recordAgain(f, ref);
+    return `${does}: ${command}`;
+  }
+  if (stage === "publish" && !isGateApproved(f, ref, "A")) return `Gate A's approval doesn't count any more either, so the play is planned again, and Build then records a new one: gw reopen ${name} --gate A --comment "plan it again and record the draft"`;
   if (stage === "publish") return `Build records it again: gw reopen ${name} --gate B --comment "build it again and record the draft"`;
   if (stage === "build" || stage === "verify" || stage === "audit") return `Build records it again: gw retry ${name} --from build`;
   return `A person puts ${name}'s own snapshot.json back from a backup or git history, or makes a new version: gw idea ${ref.client} "change ${name}: build it again"`;
@@ -91,7 +119,7 @@ export function snapshotWayBack(f: Factory, ref: PlayRef): string {
 export class SnapshotMismatch extends FactoryError {}
 
 export function snapshotMismatch(f: Factory, ref: PlayRef, problem: string): string {
-  return `${refString(ref)}: ${problem} (${join(playDir(f, ref), "snapshot.json")}), so it isn't used. ${snapshotWayBack(f, ref)}`;
+  return `${refString(ref)}: ${problem} (${join(playDir(f, ref), "snapshot.json")})${problem === MISSING ? "" : ", so it isn't used"}. ${snapshotWayBack(f, ref)}`;
 }
 
 /** The play's own signed snapshot, or null when there is none. Throws when the file is another play's, workflow's or version's, or can't be read. */
@@ -103,7 +131,8 @@ export function snapshotOf(f: Factory, ref: PlayRef): SnapshotRecord | null {
 
 /**
  * For a view, which says `readSnapshot`'s problem once in its own place: the play's own snapshot, or null. What decides
- * something reads snapshotOf, which throws.
+ * something for an approval or a publish reads snapshotOf, which throws. Going back, retiring and showing never do: they
+ * say what they can't tell.
  */
 export const shownSnapshot = (f: Factory, ref: PlayRef): SnapshotRecord | null => readSnapshot(f, ref).snap;
 

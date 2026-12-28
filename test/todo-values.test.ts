@@ -349,6 +349,14 @@ test("live without a value: gw show and gw recheck say so until it is there, or 
   expect(shown()).toContain(NEW);
   expect(inFlightReplans(t.f, [now()])).toMatchObject([{ where: "published", summary: "live without a value you gave", command: NEW, todo: true }]);
   expect(cli("recheck").stdout.toString()).toStartWith("1 published play doesn't show a value you gave:\n");
+  // Without snapshot.json nobody can tell any more, and all three screens say that.
+  const kept = readFileSync(join(dir(), "snapshot.json"), "utf8");
+  rmSync(join(dir(), "snapshot.json"));
+  expect(shown()).toContain("can't tell whether the live workflow holds owner.fallback, which you gave: its snapshot.json is missing. A person puts acme/p's own snapshot.json back");
+  expect(inFlightReplans(t.f, [now()])).toMatchObject([{ where: "published", summary: "can't tell whether it holds a value you gave", command: "gw show acme/p", todo: true }]);
+  expect(cli("recheck").stdout.toString().replace(/\s+/g, " ")).toContain("its snapshot.json is missing");
+  expect(listInbox(t.f)).toContainEqual(expect.objectContaining({ kind: "waiting", next: "gw show acme/p", title: expect.stringContaining("its snapshot.json is missing") }));
+  writeFileSync(join(dir(), "snapshot.json"), kept);
   // As a gw that didn't ask left it: recorded between the build and the publish, by the dates.
   const { takenAt } = json(dir(), "snapshot.json");
   resign("setup.json", (x) => x.external.forEach((e: { doneAt: string }) => (e.doneAt = takenAt)));

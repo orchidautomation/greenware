@@ -3589,9 +3589,15 @@ The schedule, routine, function, signal or audience filter would run a play buil
 
 Build then records the draft again, and needs no other change to pass.
 
-### "its snapshot.json isn't as this factory signed it"
+### "its snapshot.json isn't as this factory signed it" or "its snapshot.json is missing"
 
-The play's `snapshot.json` was edited by hand, cut short or damaged, so it can't be read and nothing uses it. Restore it from git, then approve or retry as before. Without a copy, take the same way back as for one that is not the play's own, above: Build records the draft again.
+The play's `snapshot.json` was edited by hand, cut short, damaged or deleted, so nothing uses it. Restore it from git, then approve or retry as before. Without a copy, take the same way back as for one that is not the play's own, above: Build records the draft again. When `spec.md`, `contract.json` or `plan.md` changed too, the message sends the play further back, to Plan or Gate A.
+
+A stopped play can still be retired. `gw retire` then goes by the list of what Greenware made alone, and says so.
+
+### "Greenware couldn't check the draft for golive.md's go-live values"
+
+You reopened a play at Publish, and its `snapshot.json` can't be used. Publish may have started to put `golive.md`'s values in the draft, and without that record Greenware can't put the tested ones back. A test on such a draft runs as if it were live: it can send and write. Before you run the play, open the draft in Clay and set back what is still at its go-live value. `golive.md` lists each one as `tested → live`. Build is told the same.
 
 ### "uses whether the step … cleared somebody" (Build, Gate B)
 

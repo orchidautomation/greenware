@@ -59,7 +59,7 @@ import {
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, clayDraftErrors, draftErrorsBeforeVerify, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, pendingFunction, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
-import { readSnapshot, snapshotMismatch } from "./snapshot.ts";
+import { readSnapshot, shownSnapshot, snapshotMismatch } from "./snapshot.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
 import { previewAudienceChanges } from "./gate-asks.ts";
@@ -746,7 +746,7 @@ function askedAgain(f: Factory, play: PlayState): string {
   // A gw killed right after Clay's refusal left the old approval standing: it was for a draft that no longer exists.
   const last = loadApproval(f, play, "B");
   if (last?.decision === "approved" && last.at < refused.at) voidGateB(f, play, `Clay refused to publish it: ${refused.reasons[0] ?? "it gave no reason"}`);
-  const snap = snapshotOf(f, play);
+  const snap = shownSnapshot(f, play);
   return ` · asked again because Clay refused to publish the draft you approved before: ${refused.reasons[0] ?? "it gave no reason"}${snap ? ` · ${changedSinceRefused(refused, snap)}` : ""} · ${buildsFunction(play.deliverable) ? "nothing was converted into a function" : `Clay showed nothing live at ${nowIso().slice(11, 16)} UTC`}`;
 }
 
@@ -1717,8 +1717,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   if (play.stage === "document" && play.deliverable === "workflow") {
     // The operator docs describe the audience the published workflow runs on, read from Clay now, not the plan's.
-    const snap = snapshotOf(f, play);
-    const why = snap
+    const { snap, problem } = readSnapshot(f, play);
+    const why = problem
+      ? snapshotMismatch(f, play, problem)
+      : snap
       ? recordDocumentAudiences(f, play, (args) => clayx(args, { factory: f, client: loadClient(f, play.client), stage: "document", play, mode: f.config.clay }), snap.workflowId)
       : "Document needs the published workflow's id, but snapshot.json is missing";
     const passing = why && clayTrouble(f, play, from);

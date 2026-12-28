@@ -15,7 +15,7 @@ import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import type { PlayState, StageId } from "./schemas.ts";
 import { loadPrereqs, loadSetup, requireSetup, uncheckedWords } from "./setup.ts";
-import { readSnapshot } from "./snapshot.ts";
+import { recordProblem } from "./snapshot.ts";
 import { primitiveNodes } from "./standard-constraints.ts";
 
 /**
@@ -67,8 +67,8 @@ export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
     if (typeof edits === "string") return { gate: "B", checks: [edits], to: "plan", ...plannedUnder(f, play, "plan"), command: `gw reject ${ref} --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"` };
   }
   // Last, because the reasons above say more: a file they are about also ends the approval when it was changed since. As at Gate A, not for a play no stage has planned.
-  const ended = play.stage === "gate_b" && existsSync(join(playDir(f, play), "contract.json")) ? gateAEnded(f, play, play) : null;
-  if (ended) return { gate: "B", checks: [ended.check], to: play.deliverable === "workflow" ? "plan" : "spec", plannedUnder: null, olderUnknown: false, command: ended.command, ...(ended.undo ? { undo: true as const } : {}) };
+  const ended = play.stage === "gate_b" && (existsSync(join(playDir(f, play), "contract.json")) || hadGateA(f, play)) ? gateAEnded(f, play, play) : null;
+  if (ended) return { gate: "B", checks: [ended.check], to: play.deliverable === "workflow" ? ended.to ?? "plan" : "spec", plannedUnder: null, olderUnknown: false, command: ended.command, ...(ended.undo ? { undo: true as const } : {}) };
   return null;
 }
 
@@ -230,7 +230,7 @@ function inFlightReplan(f: Factory, play: PlayState): InFlightReplan[] {
   if (again) return [{ ref, where, summary: replanSummary(plannedUnder(f, play, "plan")), checks: [play.statusMessage ?? "Build can't finish on this plan"], command: again }];
   const needs = gateBNeeds(f, play);
   const unchecked = play.stage === "gate_b" && play.status === "gate" ? uncheckedWords(f, play) : null;
-  if (needs) return [{ ref, where, summary: "can't be approved yet", checks: [needs.problem, ...(unchecked && !readSnapshot(f, play).problem ? [unchecked] : [])], command: needs.command, todo: true }];
+  if (needs) return [{ ref, where, summary: "can't be approved yet", checks: [needs.problem, ...(unchecked && !recordProblem(f, play) ? [unchecked] : [])], command: needs.command, todo: true }];
   if (unchecked) return [{ ref, where, summary: "not checked yet", checks: [unchecked], command: `gw show ${ref}`, todo: true, unknown: true }];
   const gone = approvalGone(f, play);
   if (gone) return [{ ref, where, summary: "can't publish on this approval", checks: [gone.problem], command: gone.command, todo: true }];

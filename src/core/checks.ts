@@ -34,7 +34,7 @@ import { type BuiltLists, builtLists, specLists, stepScript } from "./held-lists
 import { rememberListCheck } from "./list-checks.ts";
 import { withOutputs } from "./list-reads.ts";
 import { asideSteps, ListTests } from "./list-tests.ts";
-import { functionEvidenceHash, readSnapshot, snapshotOf, snapshotRecord } from "./snapshot.ts";
+import { functionEvidenceHash, readSnapshot, shownSnapshot, snapshotOf, snapshotRecord } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
 import { builtGraph, deltaExample, deltaReasons, describeDifference, differenceLine, draftTriggerId, graphDifferences, pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePathNode, uncoveredDifferences } from "./plan-graph.ts";
@@ -1034,7 +1034,7 @@ export function runPublish(f: Factory, play: PlayState, owed?: string): PublishR
 
 /** Signs which version went live, so what Build recorded of its lists is never taken for another version's. A yes to lists nobody could check goes with it. */
 function recordLive(f: Factory, play: PlayState): void {
-  const snap = snapshotOf(f, play);
+  const snap = shownSnapshot(f, play); // it is live already: that is recorded whatever became of the file
   const live = z.object({ workflowId: z.string().optional(), functionId: z.string().optional(), publishedSnapshotId: z.string() }).safeParse(readJson(join(playDir(f, play), "published.json"), z.unknown())).data;
   const workflowId = live?.functionId ?? live?.workflowId;
   if (!snap || !workflowId || !live) return;

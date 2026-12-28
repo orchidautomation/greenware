@@ -12,7 +12,7 @@ import { pipelineFor } from "./pipeline.ts";
 import { doneWithoutValue, draftLacks, givenValues, loadPrereqs, loadSetup, type MissingValue, missingValues, missingWords, notNeededWhen, type PersonTodo, personTodos, rebuildCommand, recordTodoDone, uncheckedValues, uncheckedWords } from "./setup.ts";
 import { noteDraftValues } from "./draft-values.ts";
 import { readDraftFreeze } from "./freeze.ts";
-import { readSnapshot, recordAgain, snapshotOf } from "./snapshot.ts";
+import { recordAgain, recordProblem, snapshotOf } from "./snapshot.ts";
 import { ANSWER, appName, type Brings, bringsOf, readProvesIt, SECRET_PLACE, UNSAID } from "./todo-values.ts";
 
 /**
@@ -188,8 +188,11 @@ export const ackableTodos = (f: Factory, play: PlayRef): OwedTodo[] => owedTodos
  */
 export function gateBNeeds(f: Factory, play: PlayState): { short: string; problem: string; command: string; value: boolean } | null {
   if (play.stage !== "gate_b" || play.status !== "gate") return null;
-  const { problem } = readSnapshot(f, play);
-  if (problem) return { short: "needs Build to record the draft again", problem: `Gate B can't be approved: ${problem}. Build records it again, and then Verify tests that draft`, command: recordAgain(f, play), value: true };
+  const problem = recordProblem(f, play);
+  if (problem) {
+    const { does, command } = recordAgain(f, play);
+    return { short: "needs Build to record the draft again", problem: `Gate B can't be approved: ${problem}. ${does}, and Verify tests that draft`, command, value: true };
+  }
   if (play.deliverable !== "workflow") return null;
   const holding = owedTodos(f, play).filter((x) => x.holds);
   const lacks = draftLacks(f, play);
@@ -208,6 +211,7 @@ export interface GateBRefusal { short: string; why: string; ways: { does: string
 export function gateBRefusal(f: Factory, play: PlayState): GateBRefusal | null {
   const needs = gateBNeeds(f, play);
   if (!needs?.value) return null;
+  if (recordProblem(f, play)) return { short: needs.short, why: needs.problem.replace(/^Gate B can't be approved: /, ""), ways: [{ does: "Go back", command: needs.command }] };
   const settings = new Map(personTodos(f, play).map((x) => [x.key, x.setting?.name ?? x.key]));
   const open = owedTodos(f, play).filter((x) => x.holds && x.needsValue);
   const lacks = draftLacks(f, play);

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { buildFixableFindings, fixableFindings, noBuildLoopLeft, stoppedOn } from "./checks.ts";
-import { readSnapshot, recordAgain } from "./snapshot.ts";
+import { readSnapshot, recordAgain, recordProblem } from "./snapshot.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { confirmedOpening } from "./confirmed.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
@@ -463,19 +463,19 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
               ? "the user wants changes: back to Spec by default; --to decompose when the reading of the idea is wrong"
               : "the user wants changes: back to Build",
       };
-      const notOwn = gate === "B" ? readSnapshot(f, play).problem : undefined;
+      // A gate its approval would refuse on the artifacts alone (often a play planned under an older gw, whose
+      // checks have since tightened): lead with the replan, before the person spends a review on it (ORCHID-565).
+      const replan = gateReplan(f, play);
+      const notOwn = gate === "B" && !replan ? recordProblem(f, play) : undefined;
       if (notOwn) {
         return {
           action: "reject_gate",
-          command: recordAgain(f, play),
+          command: recordAgain(f, play).command,
           needsHuman: true,
           reason: `Gate B can't be approved: ${notOwn}. Rejecting sends the play back to Build, which records its own draft again`,
           review: gateReviewFiles(f, play, "B"),
         };
       }
-      // A gate its approval would refuse on the artifacts alone (often a play planned under an older gw, whose
-      // checks have since tightened): lead with the replan, before the person spends a review on it (ORCHID-565).
-      const replan = gateReplan(f, play);
       if (replan) {
         const shown = replan.checks.slice(0, 3).map((c) => cut(c, 200)).join("; ");
         const more = replan.checks.length > 3 ? ` (and ${replan.checks.length - 3} more: gw show ${ref})` : "";
