@@ -3,6 +3,7 @@ import { type HumanFinding, humanFindings } from "./checks.ts";
 import type { Factory } from "./factory.ts";
 import { appendEvent, savePlay } from "./play.ts";
 import type { PlayState, Ruling } from "./schemas.ts";
+import { HIDDEN } from "./secrets.ts";
 import { readSnapshot, snapshotOf } from "./snapshot.ts";
 import { reportHash } from "./verify-evidence.ts";
 
@@ -30,15 +31,22 @@ export function confirmFixes(f: Factory, play: PlayState, stage: Ruling["stage"]
 }
 
 /**
+ * Whether a ruling can be about a finding on this draft at all. One on a finding with an address taken out of it
+ * (private-errors.ts) holds for its own draft only: another finding that differs just by the address reads the same.
+ */
+export const mayStand = (r: Ruling, snapshotId: string | null): boolean => r.snapshotId === snapshotId || !r.findingText?.includes(HIDDEN);
+
+/**
  * A finding Verify or Audit raises again with the same id and the same words as one a person already accepted
  * (on an earlier draft) is under that ruling: it is recorded again on this snapshot, naming the person's
  * comment, and doesn't stop the play a second time. One in `moved` does: the stage says the facts changed since. So does
  * one accepted under another plan (`plan`, the hash of Gate A's approval in force): the same words are about other work.
+ * And one whose words had an address taken out (`mayStand`).
  * Returns the play and the findings still open.
  */
 export function carryRulings(f: Factory, play: PlayState, raised: HumanFinding[], plan: string | undefined, moved: ReadonlySet<string> = new Set()): { play: PlayState; open: HumanFinding[] } {
   const snapshotId = snapshotOf(f, play)?.snapshotId ?? null;
-  const earlier = (x: HumanFinding) => (play.accepted ?? []).find((r) => r.stage === play.stage && r.finding === x.id && r.findingText === x.text && plan !== undefined && r.plan === plan);
+  const earlier = (x: HumanFinding) => (play.accepted ?? []).find((r) => r.stage === play.stage && r.finding === x.id && r.findingText === x.text && plan !== undefined && r.plan === plan && mayStand(r, snapshotId));
   const carried = raised.flatMap((x) => {
     const ruling = moved.has(x.id) && !x.earlier ? undefined : earlier(x);
     return ruling ? [{ id: x.id, ruling }] : [];

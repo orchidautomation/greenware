@@ -6,7 +6,7 @@ import { isRealOrigin } from "../src/core/coverage.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir, refString } from "../src/core/play.ts";
-import { hideErrorsIn } from "../src/core/private-errors.ts";
+import { hideAddressesIn } from "../src/core/private-errors.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { holdsTestDataset, TEST_DATASET_TRIGGERS } from "../src/core/trigger-plan.ts";
 import { everyPage, readTriggerType, verifyRows, verifyRunEvidence } from "../src/core/verify-evidence.ts";
@@ -232,9 +232,9 @@ async function stepPass(cite: "Enrich" | "Score", enrich: object, by: "rows" | "
     { id: "A2", status: "unverified", evidence: "x" },
     { id: "A3", status: "unverified", evidence: "x" },
   ] }));
-  // As in the engine: Verify read the runs it declares, and what it wrote loses their errors before it is judged.
+  // As in the engine: Verify read the runs it declares, and what it wrote loses its addresses before it is judged.
   for (const x of (expectedStops ?? []) as { runId: string }[]) clayx(["workflows", "runs", "get", x.runId, "--nodes"], { ...o, stage: "verify" });
-  hideErrorsIn(f, ref, "verify");
+  hideAddressesIn(f, ref, "verify");
   const errors = (await verifyRunEvidence(f, loadPlay(f, ref))).join("\n");
   /** What Gate B shows of the play, in its opening and in the review file. */
   lastGateB = () => ({ opening: confirmedLines(f, loadPlay(f, ref)), review: gateReviewLines(f, loadPlay(f, ref), "B").map((l) => ({ ...l, text: l.text.slice(2) })), short: confirmedInShort(confirmedChecks(f, ref)!) });

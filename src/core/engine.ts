@@ -82,7 +82,7 @@ import { asksAgain, answered as clarifyAnswered, countAtGateB, endUnapplied, pic
 import { decidedSinceApproval } from "./shown.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { SOME_ERROR } from "./error-kind.ts";
-import { clayWordsAt, hideErrorsIn } from "./private-errors.ts";
+import { clayWordsAt, hideAddressesIn } from "./private-errors.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { VERSION } from "../version.ts";
 import { SHARED_ARTIFACTS, type SharedArtifact, sharedArtifactStamps, stageArtifactErrors } from "./artifacts.ts";
@@ -1886,7 +1886,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const i = findAttempt(cur, key);
     if (i < 0 || cur.attempts[i]!.endedAt || !run.lease.held()) return cur;
     keepOut();
-    hideErrorsIn(f, play, play.stage);
+    hideAddressesIn(f, play, play.stage);
     // The next run would take what this one left for how it found it.
     guardPersonAnswers(play.stage, ctx.dir, questionsBefore);
     keptAfter(f, play, kept);
@@ -1912,7 +1912,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   // Judged on what the agent left, before the engine writes anything: its own write must never make a stale file look fresh.
   const unrewritten = unrewrittenOutputs(ctx.dir, stamped);
   // Before anything reads them, and whatever the checks say next: the person may commit these files now.
-  hideErrorsIn(f, play, play.stage);
+  hideAddressesIn(f, play, play.stage);
   // Taken before the result is checked, and saved with its success: whatever writes to one of these files later is seen.
   const audited = play.stage === "audit" ? { auditedHashes: auditedHashes(f, play) } : {};
   // Research's agent writes its judgment; the engine writes what it can compute from it (ORCHID-731). What only the

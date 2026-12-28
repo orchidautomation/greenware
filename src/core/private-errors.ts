@@ -1,12 +1,12 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Factory, PACKAGE_ROOT } from "./factory.ts";
+import type { Factory } from "./factory.ts";
 import { nowIso, readText, writeAtomic } from "./fsutil.ts";
 import { keyedHash } from "./integrity.ts";
 import { errorShown } from "./plan-text.ts";
 import { peopleIn } from "./private-data.ts";
 import type { StageId } from "./schemas.ts";
-import { CLAY_ID, HIDDEN, UUID } from "./secrets.ts";
+import { HIDDEN } from "./secrets.ts";
 
 /**
  * What a step or Clay says when something fails can hold the record it failed on: a contact's email, name or phone
@@ -187,60 +187,43 @@ const ALWAYS = ["blocked.json", "unchanged.md"];
 /** What of those files is compared word for word with the plan, the contract or Clay: never changed. */
 const COMPARED = new Set(["line", "statement", "id", "status", "name", "node", "nodeId", "nodeType", "from", "to", "type", "kind", "pathNode", "rowId", "rowIds", "runId", "snapshotId", "workflowId", "workflowName", "functionGroupId", "triggerIds", "claims", "verdict", "area", "severity", "prereq"]);
 
-const RUN_IDS = /^(?:wf|wfr|wfs|wfts|nd|tr|aar)_/;
-const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** These texts where each stands by itself, not inside another word. */
-const standing = (texts: readonly string[], flags: string) => new RegExp(`(?<![\\p{L}\\p{N}_])(?:${texts.map(escaped).join("|")})(?![\\p{L}\\p{N}_])`, flags);
-
-/** What a person approved, without what an earlier Verify wrote in the contract. */
+/**
+ * What a person approved, or what the live audience and the draft are called and filter by, which the README repeats word
+ * for word. Not what an earlier Verify wrote in the contract.
+ */
 function approvedText(dir: string): string {
-  const text = (name: string) => readText(join(dir, name)) ?? "";
   const words = (x: unknown): string[] => (typeof x === "string" ? [x] : x && typeof x === "object" ? Object.entries(x).flatMap(([k, y]) => (k === "verdictEvidence" ? [] : words(y))) : []);
-  let contract: unknown;
-  try { contract = JSON.parse(text("contract.json")); } catch { /* there is none yet */ }
-  return [text("plan.md"), text("spec.md"), ...words(contract)].join("\n");
+  const json = (name: string): Record<string, unknown> => {
+    try {
+      return (JSON.parse(readText(join(dir, name)) ?? "null") as Record<string, unknown> | null) ?? {};
+    } catch {
+      return {}; // its own checks refuse it
+    }
+  };
+  const { draftNodes, planTriggers, triggerSettings } = json("snapshot.json");
+  return [readText(join(dir, "plan.md")) ?? "", readText(join(dir, "spec.md")) ?? "", ...words([json("contract.json"), json("prereqs.json"), json("audience-live.json").audiences, draftNodes, planTriggers, triggerSettings, json("build.json").workflowName])].join("\n");
 }
 
-/** What says nothing of anybody: the names of the draft's steps, and Greenware's own prompts and knowledge files. */
-function ownText(dir: string): string {
-  let steps: string[] = [];
-  try {
-    steps = Object.values((JSON.parse(readText(join(dir, "snapshot.json")) ?? "null") as { draftNodes?: Record<string, { name?: unknown }> } | null)?.draftNodes ?? {}).map((n) => String(n?.name ?? ""));
-  } catch { /* its own checks refuse it */ }
-  return [...steps, (greenwares ??= [join(PACKAGE_ROOT, "prompts", "stages"), join(PACKAGE_ROOT, "knowledge", "synthesis")].flatMap((at) => (existsSync(at) ? readdirSync(at).filter((n) => n.endsWith(".md")).map((n) => readFileSync(join(at, n), "utf8")) : [])).join("\n"))].join("\n");
-}
-let greenwares: string | undefined;
-
-/** The values an error quotes, such as the 'x' in `KeyError: 'x'`. An apostrophe inside a word opens and closes none. */
-const QUOTED = [/(?<![\p{L}\p{N}])'(.+?)'(?![\p{L}\p{N}])/gu, /(?<![\p{L}\p{N}])"(.+?)"(?![\p{L}\p{N}])/gu, /`([^`\n]+)`/g, /\u201c([^\u201d\n]+)\u201d/g];
-const quotedIn = (error: string): string[] => QUOTED.flatMap((re) => [...error.matchAll(re)].map((m) => m[1]!.trim()))
-  // An id is no person's, and a number is as likely a count.
-  .filter((x) => x.length > 1 && /\p{L}|\d{7}/u.test(x) && !CLAY_ID.test(x) && !UUID.test(x) && !RUN_IDS.test(x));
-
-/** What to take out of a text an agent wrote: addresses and phone numbers, and of the kept errors each whole one and each value it quotes. */
-function hider(errors: readonly string[], approved: string, own: string): (text: string) => string {
-  const theirs = new Set<string>();
-  peopleIn(approved, (x) => (theirs.add(x.toLowerCase()), x));
-  const known = `${approved}\n${own}`;
-  const lower = known.toLowerCase();
-  const isKnown = (x: string) => lower.includes(x.toLowerCase()) && standing([x], "iu").test(known);
-  const parts = [...new Set(errors.flatMap((x) => [x.trim(), ...quotedIn(x)]))].filter((x) => x && !isKnown(x)).sort((a, b) => b.length - a.length);
-  const taken = parts.length ? standing(parts, "gu") : null;
-  // Not the mark other files get: in the contract that one stands for a value Build needs, and stops it.
-  return (text) => peopleIn(taken ? text.replace(taken, HIDDEN) : text, (x) => (theirs.has(x.toLowerCase()) ? x : HIDDEN));
-}
+/** Whether this text has that address or number, whatever stands around it, and not only as a part of a longer one. */
+const has = (text: string, address: string): boolean =>
+  text.includes(address.toLowerCase()) && new RegExp(`(?<![\\p{L}\\p{N}._%+-])${address.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}]|[.-][\\p{L}\\p{N}])`, "u").test(text);
 
 /**
- * As a stage's agent ends, before anything reads what it wrote: takes the addresses and phone numbers, and the errors it
- * read, out of the files git takes. The prompts ask it to name the step, the kind and the run; this holds when it doesn't.
- * A person's name in the agent's own words stays: nothing can tell it from any other word.
+ * As a stage's agent ends, before anything reads what it wrote: takes email addresses and phone numbers out of the files
+ * git takes, whichever read they came from. The prompts ask it to name the step, the kind of error and the run. A name, or
+ * another word of an error, that it repeats all the same stays: nothing can tell one from a word the report needs.
  */
-export function hideErrorsIn(f: Factory, ref: { client: string; id: string }, stage: StageId): void {
+export function hideAddressesIn(f: Factory, ref: { client: string; id: string }, stage: StageId): void {
   const names = WRITES[stage];
   if (!names) return;
   if (stage === "verify") takeSays(f, ref);
   const dir = dirname(dirname(pathOf(f, ref)));
-  const hide = hider([...new Set(errorsIn(f, ref).map((x) => x.error))], approvedText(dir), ownText(dir));
+  const approved = approvedText(dir).toLowerCase();
+  // Not the mark other files get: in the contract that one stands for a value Build needs, and stops it.
+  const hide = (text: string) => peopleIn(text, (x) => {
+    const quote = x.startsWith("'") ? "'" : ""; // read as a part of an address, but it opens a quote
+    return has(approved, x.slice(quote.length)) ? x : `${quote}${HIDDEN}`;
+  });
   const inFolder = (at: string): string[] => (existsSync(at) ? readdirSync(at, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? inFolder(join(at, e.name)) : e.isFile() && /\.(?:md|mmd)$/.test(e.name) ? [join(at, e.name)] : [])) : []);
   const files = [...names.filter((n) => n.includes(".")), ...ALWAYS].map((n) => join(dir, n)).filter((p) => existsSync(p)).concat(names.filter((n) => !n.includes(".")).flatMap((n) => inFolder(join(dir, n))));
   for (const path of files) {

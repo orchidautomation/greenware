@@ -9,9 +9,12 @@ import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { errorKind } from "../src/core/error-kind.ts";
-import { ERRORS_FILE, errorsNamedIn, hideErrorsIn, keepErrors, reasonShown } from "../src/core/private-errors.ts";
+import { ERRORS_FILE, errorsNamedIn, hideAddressesIn, keepErrors, reasonShown } from "../src/core/private-errors.ts";
 import type { Verification } from "../src/core/schemas.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
+import { acceptAllDefaults } from "../src/core/questions.ts";
+import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression.ts";
+import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { decideConfirmed, decideShown, factoryAtGateA, tempFactory, type TempFactory } from "./helpers.ts";
@@ -24,6 +27,7 @@ const workspace = process.env.GW_TWIN_WORKSPACE;
 afterEach(() => {
   if (workspace === undefined) delete process.env.GW_TWIN_WORKSPACE;
   else process.env.GW_TWIN_WORKSPACE = workspace;
+  delete process.env.GW_SCENARIO;
   t?.cleanup();
 });
 
@@ -32,6 +36,8 @@ const EMAIL = "ravi.moreno@globex.example";
 const NAME = "Ravi Moreno";
 const PHONE = "+1 415 555 0142";
 const PLANTED = [EMAIL, "ravi.moreno", "Moreno", "Ravi", PHONE, "555 0142"];
+/** What stays of the error where its agent repeats it against its prompt, and where gw quotes that report. The name stands nowhere else. */
+const REPEATED = `… of ${NAME} …`;
 /** Text of Python that makes `s`, so that the draft's own code doesn't hold it. */
 const spelled = (s: string) => `"".join(map(chr, [${[...s].map((c) => c.charCodeAt(0)).join(", ")}]))`;
 
@@ -46,7 +52,7 @@ const committed = (planted: readonly string[] = PLANTED): string[] => {
   const files = git("ls-files", "--others", "--exclude-standard", "-z").split("\0").filter(Boolean);
   expect(files).toContain("plays/acme/p-01/state.json");
   return files.flatMap((file) => {
-    const text = readFileSync(join(t.f.root, file), "utf8");
+    const text = readFileSync(join(t.f.root, file), "utf8").replaceAll(REPEATED, "");
     return planted.filter((x) => text.includes(x)).map((x) => `${file}: ${x}`);
   });
 };
@@ -153,7 +159,7 @@ test("a failing row's contact is in no file git takes, after Verify, at Gate B, 
   expect(committed()).toEqual([]);
 }, 120_000);
 
-test("a report Verify's checks refuse, and one a stopped run left, hold no word of the error either", async () => {
+test("a report Verify's checks refuse, and one a stopped run left, hold no address or number either", async () => {
   const good = runner();
   const until = await started(good);
   await until("verify");
@@ -170,9 +176,9 @@ test("a report Verify's checks refuse, and one a stopped run left, hold no word 
   const flawed = await advance(t.f, ref, { runner: claims, maxSteps: 1 });
   expect(flawed.attempts.at(-1)).toMatchObject({ stage: "verify", outcome: "flawed" });
   expect(committed()).toEqual([]);
-  // It names its step and stays a report: only the words of the error are gone.
+  // It stays the report its agent wrote: only the address and the number are gone.
   const { verdicts, runs } = JSON.parse(file("verification.json")) as Verification;
-  expect(verdicts[1]!.evidence).toMatch(/^"Run output: [^"]+" failed: …\. It has no territory for … or …$/);
+  expect(verdicts[1]!.evidence).toMatch(/^"Run output: [^"]+" failed: KeyError: '… of Ravi Moreno …'\. It has no territory for … or …$/);
   expect(runs).toHaveLength(3);
 
   const failed = await advance(t.f, ref, { runner: { name: "dies", runStage: async (ctx) => ({ ...(await good.runStage(ctx)), ok: false, error: "the agent was cut off" }) }, maxSteps: 1 });
@@ -198,50 +204,80 @@ for (const [what, how] of [["an item a Repeat left out", { read: "steps", repeat
   }, 120_000);
 }
 
-/** What stays of these texts when an agent that read these errors wrote them. */
-const left = (o: { errors: string[]; plan?: string; report?: object; audit?: object; notes?: string }) => {
+test("an address or a phone number goes, whoever read it, unless it was approved or the README must repeat it; no other word does", () => {
   t = tempFactory();
   createPlay(t.f, "acme", "lookalikes", { id: ref.id });
   const dir = playDir(t.f, ref);
-  writeFileSync(join(dir, "plan.md"), o.plan ?? "# Plan\n");
-  keepErrors(t.f, ref, "workflows runs get", { runId: "wfr_1", status: "completed", nodes: [{ nodeId: "nd_1", nodeName: "Route", status: "failed", errors: o.errors }] });
-  writeFileSync(join(dir, "verification.json"), JSON.stringify(o.report ?? {}));
-  writeFileSync(join(dir, "verification.md"), o.notes ?? "");
-  writeFileSync(join(dir, "audit.json"), JSON.stringify(o.audit ?? {}));
-  for (const stage of ["verify", "audit"] as const) hideErrorsIn(t.f, ref, stage);
-  const out = { report: JSON.parse(file("verification.json")), audit: JSON.parse(file("audit.json")), notes: file("verification.md") };
-  t.cleanup();
-  return out;
+  const put = (name: string, text: unknown) => writeFileSync(join(dir, name), typeof text === "string" ? text : JSON.stringify(text));
+  put("plan.md", "Route to Desk@acme.example.");
+  put("spec.md", "Call +1 415 555 0199 first.");
+  put("contract.json", { assertions: [{ statement: "ops@acme.example gets one", verdictEvidence: `an older report: ${EMAIL}` }] });
+  put("prereqs.json", { fields: [{ name: "[GREENWARE] rota@acme.example" }] });
+  put("audience-live.json", { audiences: [{ name: "Not at west@acme.example", filterText: '{"owner":"east@acme.example"}' }] });
+  put("snapshot.json", { draftNodes: { nd_1: { name: "Tell north@acme.example" } }, triggerSettings: { trg_1: { filter: "south@acme.example" } } });
+  // The words of errors that were read: no report loses one of them.
+  keepErrors(t.f, ref, "workflows runs get", { runId: "wfr_1", nodes: ["KeyError: 'fit_tier'", "ValueError: Do Not Contact", `KeyError: '${NAME}'`].map((x, i) => ({ nodeId: `nd_${i}`, status: "failed", errors: [x] })) });
+  const kept = "'desk@acme.example', ops@acme.example, rota@acme.example, west@acme.example, east@acme.example, north@acme.example, south@acme.example, +1 415 555 0199";
+  const said = `KeyError: 'fit_tier'. People on the Do Not Contact list are sent anyway, ${NAME} too`;
+  put("verification.md", `${kept}. ${said}. ${EMAIL} (${PHONE}), xdesk@acme.example, desk@acme.example.org`);
+  const line = `Stop for ${EMAIL} on ${PHONE}`;
+  put("verification.json", { verdicts: [{ id: "A1", evidence: `no row for ${EMAIL}`, rowIds: ["wfts_1"] }], invented: [EMAIL], expectedStops: [{ nodeId: "nd_1", runId: "wfr_1", line }] });
+  hideAddressesIn(t.f, ref, "verify");
+  expect(file("verification.md")).toBe(`${kept}. ${said}. … (…), …, …`);
+  // What is compared with the plan word for word is never changed.
+  expect(JSON.parse(file("verification.json"))).toEqual({ verdicts: [{ id: "A1", evidence: "no row for …", rowIds: ["wfts_1"] }], invented: ["…"], expectedStops: [{ nodeId: "nd_1", runId: "wfr_1", line }] });
+});
+
+/** What an early test run stopped with, as `runs get` said it. */
+const stoppedEarly = (error: string) => keepErrors(t.f, ref, "workflows runs get", { runId: "wfr_early", status: "failed", nodes: [{ nodeId: "nd_early", nodeName: "Score", status: "failed", errors: [error] }] });
+/** Takes the play from an approved Gate A through Gate B and Publish to its documentation. */
+const documented = async (run: Runner) => {
+  const at = await advance(t.f, ref, { runner: run });
+  expect([at.stage, at.status, at.status === "gate" ? "" : at.statusMessage]).toEqual(["gate_b", "gate", ""]);
+  approve();
+  const done = await advance(t.f, ref, { runner: run });
+  expect([done.status, done.status === "done" ? "" : done.statusMessage]).toEqual(["done", ""]);
 };
 
-test("only a whole error and the values it quotes are taken out of what an agent wrote, never its single words", () => {
-  const finding = { area: "suppression", severity: "blocker", finding: "People on the Do Not Contact list are sent anyway", fix: "Check the Do Not Contact field before the send" };
-  for (const error of ["ValueError: Do Not Contact", "Do Not Contact", "KeyError: 'Do Not Contact'", "ValueError: the contact list has no Do Not Contact field, so people are sent anyway"]) {
-    const { audit } = left({ errors: [error], audit: { verdict: "changes_requested", findings: [finding] } });
-    expect([error, audit.findings]).toEqual([error, [finding]]);
-  }
-  for (const [error, wrote, stays] of [
-    [`KeyError: '${NAME}'`, `No row has ${NAME} in it: KeyError: '${NAME}'. Ravi is not Moreno`, "No row has … in it: …. Ravi is not Moreno"],
-    [`KeyError: '${NAME}'`, `The value '${NAME}' has no owner`, "The value '…' has no owner"],
-    [`can't find "O'Brien" in 'Rota 7b'`, "O'Brien isn't in Rota 7b", "… isn't in …"],
-    [`KeyError: '${NAME}'`, `${NAME}s and ravi moreno`, `${NAME}s and ravi moreno`], // exactly, or not at all
-    ["KeyError: '17'", "17 of 20 rows passed", "17 of 20 rows passed"],
-    ["KeyError: 'wfr_1'", "Run wfr_1 stopped", "Run wfr_1 stopped"],
-    ["ValueError: no rep for the west", "Rows for the west have no rep", "Rows for the west have no rep"],
-    ["ValueError: no rep for the west", "It said ValueError: no rep for the west", "It said …"],
-  ] as const) expect([error, left({ errors: [error], notes: wrote }).notes]).toEqual([error, stays]);
-  // What the approved plan says stays, however it is written there.
-  expect(left({ errors: ["KeyError: 'Rota West'"], plan: "Route to the rota west.", notes: "Rota West is empty" }).notes).toBe("Rota West is empty");
-});
+test("a play whose early test had no such column is published, and its README names the column", async () => {
+  t = tempFactory();
+  process.env.GW_SCENARIO = "no-audiences";
+  await refreshWorkspace(t.f, "acme");
+  writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
+  const sample = new ScriptedRunner("no-audiences");
+  // Its result step also returns the column.
+  const withTier: Runner = { name: "with a tier", runStage: async (ctx) => {
+    const r = await sample.runStage(ctx);
+    const readme = join(ctx.dir, "deliverables", "README.md");
+    if (ctx.stage === "document") writeFileSync(readme, readFileSync(readme, "utf8").replace("`status`, `buyers` (", "`status`, `buyers`, `fit_tier` ("));
+    if (ctx.stage !== "build") return r;
+    const { workflowId, nodes } = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")) as { workflowId: string; nodes: { id: string; name: string }[] };
+    const result = nodes.find((n) => n.name === "[GREENWARE] result")!.id;
+    gw("build", "workflows", "nodes", "update", workflowId, result, "--input", JSON.stringify({ code: 'def handler(context):\n    return {"domain": context.get_input("domain"), "status": "found", "buyers": [], "fit_tier": "A"}\n', outputSchema: { domain: "string", status: "string", buyers: "array", fit_tier: "string" } }));
+    gw("build", "workflows", "nodes", "get", workflowId, result);
+    stoppedEarly("KeyError: 'fit_tier'");
+    return r;
+  } };
+  createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: ref.id });
+  await advance(t.f, ref, { runner: withTier });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner: withTier });
+  decideConfirmed(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The sample has no holdout data" });
+  await documented(withTier);
+  expect(file("deliverables/README.md")).toMatch(/^Columns of `deliverables\/results\.csv`:.*`fit_tier`/m);
+}, 120_000);
 
-test("addresses and phone numbers go whichever read they came from, unless a person approved them, and what is compared with the plan stays", () => {
-  const plan = `Route to Desk@acme.example.`;
-  const { report, notes } = left({ errors: [], plan, notes: `desk@acme.example got ${EMAIL} (${PHONE})`, report: {
-    verdicts: [{ id: "A1", status: "failed", evidence: `no row for ${EMAIL}`, rowIds: ["wfts_1"] }], invented: [`${EMAIL}`], expectedStops: [{ nodeId: "nd_1", runId: "wfr_1", line: `Stop for ${NAME} on ${PHONE}` }],
-  } });
-  expect(notes).toBe("desk@acme.example got … (…)");
-  expect(report).toEqual({ verdicts: [{ id: "A1", status: "failed", evidence: "no row for …", rowIds: ["wfts_1"] }], invented: ["…"], expectedStops: [{ nodeId: "nd_1", runId: "wfr_1", line: `Stop for ${NAME} on ${PHONE}` }] });
-});
+test("a play whose early test had no such field is published, and its admin brief names the field", async () => {
+  t = await factoryAtGateA();
+  const field = "[GREENWARE] Renewal Tier";
+  const prereqs = JSON.parse(file("prereqs.json"));
+  writeFileSync(join(playDir(t.f, ref), "prereqs.json"), JSON.stringify({ ...prereqs, fields: [...prereqs.fields, { entityType: "companies", name: field, dataType: "text", purpose: "The tier to renew at" }] }, null, 2));
+  decideConfirmed(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The sample has no holdout data" });
+  stoppedEarly(`KeyError: '${field}'`);
+  await documented(scripted);
+  expect(file("deliverables/briefs/crm-admin.md")).toContain(field);
+}, 120_000);
 
 test("every read of a run that says why a step or an item stopped keeps it, once", () => {
   t = tempFactory();

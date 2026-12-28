@@ -13,9 +13,10 @@ import { readProvesIt } from "./todo-values.ts";
 import { playDir, refString } from "./play.ts";
 import { isGateYes, isYes } from "./reasons.ts";
 import { blockedRequirements } from "./requirements.ts";
-import { currentRulings, ruledOnFailure } from "./rulings.ts";
+import { currentRulings, mayStand, ruledOnFailure } from "./rulings.ts";
 import { AuditRecord, BuildBlocked, type PlayState, type Ruling, Verification } from "./schemas.ts";
 import { type PersonTodo, personTodos, recordTodoDone } from "./setup.ts";
+import { readSnapshot } from "./snapshot.ts";
 
 /**
  * What may stop a play between Gate A and Gate B (ORCHID-739): a Build only for a reason the engine can read in Clay,
@@ -201,8 +202,9 @@ export function settledItems(f: Factory, play: PlayState): Settled[] {
     // A plain yes approves the plan and rules on nothing.
     if (a.comment?.trim() && !isGateYes(a.comment, "A")) out.push({ id: "gate-a", what: `their words at Gate A: "${clause(a.comment)}"`, by: a.by });
   }
+  const snapshotId = readSnapshot(f, play).snap?.snapshotId ?? null;
   for (const r of play.accepted ?? []) {
-    if (!a || r.plan !== a.artifactHash) continue;
+    if (!a || r.plan !== a.artifactHash || !mayStand(r, snapshotId)) continue;
     const id = !r.finding || !r.findingText ? `${r.stage}.${sha256([r.text]).slice(0, 8)}` : r.stage === "verify" ? `verify.${r.finding}` : `audit.${sha256([r.findingText]).slice(0, 8)}`;
     // Their own words first: they are what has to survive wherever a long line is cut.
     const what = r.said && r.findingText ? `"${clause(r.said)}", said of ${r.stage === "verify" ? `${r.finding}: ` : ""}${clause(r.findingText)}` : `accepted as it is: ${clause(r.text)}`;
