@@ -805,8 +805,8 @@ test("hundreds of owners never stop Plan: the gate says that they are too many t
   const filter = JSON.stringify({ type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "first_name", dataPath: ["contact_entity_field_values", "field", "first_name"], operator: "Equal", value: "x".repeat(3_000_000), entityType: "CONTACT" }] });
   const [answer] = await clayxReads([["audiences", "records", "search-count", "--entity-type", "people", "--filter", filter]], { factory: t.f, client: loadClient(t.f, "acme"), play: loadPlay(t.f, REF), stage: "gate_a", mode: "live" });
   expect([answer!.exitCode, answer!.stderr]).toEqual([77, expect.stringContaining("argument_too_long")]);
-  // Each short enough, and too long together: the system refuses to start it.
-  const [many] = await clayxReads([["audiences", "records", "search-count", "--entity-type", "people", ...Array.from({ length: 40 }, () => ["--filter", "x".repeat(100_000)]).flat()]], { factory: t.f, client: loadClient(t.f, "acme"), play: loadPlay(t.f, REF), stage: "gate_a", mode: "live" });
+  // Each short enough, and too long together: the system refuses to start it. 7 MB, because Linux takes up to 6 MB where the stack may grow.
+  const [many] = await clayxReads([["audiences", "records", "search-count", "--entity-type", "people", ...Array.from({ length: 70 }, () => ["--filter", "x".repeat(100_000)]).flat()]], { factory: t.f, client: loadClient(t.f, "acme"), play: loadPlay(t.f, REF), stage: "gate_a", mode: "live" });
   expect([many!.exitCode, many!.stderr]).toEqual([5, expect.stringContaining("spawn_failed")]);
 });
 
