@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClayTwin, twinCatalog } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate, gateReview, loadApproval, openReview, reviewGate } from "../src/core/gates.ts";
+import { gateReview, loadApproval, openReview, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { marked } from "../src/core/gate-block.ts";
@@ -17,7 +17,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { readBy, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, readBy, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(180_000);
 

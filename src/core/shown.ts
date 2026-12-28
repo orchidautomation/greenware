@@ -6,11 +6,13 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { countMoved } from "./audience-recipes.ts";
 import { decidedNow } from "./decided.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { PLANNER_FILE } from "./gate-decisions.ts";
 import { gateAList } from "./gate-asks.ts";
+import { NO_STEPS } from "./gate-steps.ts";
 import { savedLists } from "./list-checks.ts";
 import { NEEDS_RULING, pendingRulings } from "./gates.ts";
 import { canonical } from "./integrity.ts";
@@ -23,6 +25,11 @@ import { audienceMapAtGate, gateReviewFiles, gateReviewLines, NO_MAP_PRINT } fro
 import type { PlayState } from "./schemas.ts";
 
 const DECISION = "the client decision ";
+const OTHERS = "the client's other plays";
+const ASKS = "the questions it asks";
+export const LINES = "its warnings, to-dos and costs";
+export const COVERS = "what your yes to the plan covers";
+export const SAVED_LISTS = "the client's saved opt-out lists";
 /**
  * Every client decision in force (`gw client decide`), field mappings included. A stage reads all of them and a new one
  * can rule out what the play does without a word in common with it, so any that is added, changed or gone counts.
@@ -52,32 +59,48 @@ export function mapMoved(f: Factory, play: PlayState, shown: Record<string, stri
   return "what the client's audience map says now of whom this play leaves out. Gate B lists it.";
 }
 
-/** Each part under the words that name it to the person: a number as it is, a hash of anything else. `printed`: the numbers a review gave, in place of today's. */
-export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B", printed?: Record<string, string>): Record<string, string> {
+/** Each part under the words that name it to the person: a number as it is, a hash of anything else. `printed`: the numbers a review gave, in place of today's; `draft`: false leaves out what Clay showed last of the draft's steps. */
+export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B", printed?: Record<string, string>, draft = true): Record<string, string> {
   const dir = playDir(f, play);
   const text = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : null);
   const { clayWorkspaceId } = loadClient(f, play.client);
   const others = overlapFacts(f, play);
   const lists = savedLists(f, play.client);
   const parts: Record<string, unknown> = {
-    "the questions it asks": [pendingRulings(f, play), text(NEEDS_RULING), text(PLANNER_FILE), play.planAsks ?? null],
+    [ASKS]: [pendingRulings(f, play), text(NEEDS_RULING), text(PLANNER_FILE), play.planAsks ?? null],
     ...Object.fromEntries([...gateReviewFiles(f, play, gate), "questions.json"].map((name) => [name, text(name)])),
     "the audiences its triggers run on": gate === "B" ? recordedAudiences(dir)?.audiences.map(({ count: _, ...a }) => a) : null,
     ...Object.fromEntries(clientDecisions(f, play.client)),
     "the limits in factory.yaml, or the workspace": [f.config.clay, clayWorkspaceId ?? null, Object.entries(f.config).filter(([k]) => /^(?:max|min)[A-Z]/.test(k))],
-    "the client's other plays": others.plays,
-    "what your yes to the plan covers": gate === "A" ? gateAList(f, play) : null,
-    ...(Object.keys(lists).length ? { "the client's saved opt-out lists": lists } : {}),
+    [OTHERS]: others.plays,
+    [COVERS]: gate === "A" ? gateAList(f, play) : null,
+    ...(Object.keys(lists).length ? { [SAVED_LISTS]: lists } : {}),
     "the client's rep list": loadReps(f, play.client).reps,
     "your rulings on findings": [play.accepted ?? null, play.fixed ?? null, play.unruled ?? null, play.replanned ?? null],
-    "its warnings, to-dos and costs": gateReviewLines(f, play, gate, null, { others: false, planLines: Infinity }).map((l) => l.text.replace(/(Audience in Clay: .*) · [^·]*$/, "$1")),
+    // How old the client's notes are grows by itself.
+    [LINES]: gateReviewLines(f, play, gate, draft ? null : { steps: NO_STEPS, draft }, { others: false, planLines: Infinity }).map((l) => l.text.replace(/(Audience in Clay: .*) · [^·]*$/, "$1").replace(/\b\d+ days? old\b/g, "some days old")),
   };
   return { ...Object.fromEntries(Object.entries(parts).map(([name, value]) => [name, sha256([canonical(JSON.parse(JSON.stringify(value ?? null)))])])), ...(printed ?? numbersAtGate(f, play, gate, others.shared)) };
 }
 
+const NONE = "0 records";
 const HASH = /^[0-9a-f]{64}$/;
 
-const NONE = "0 records";
+/**
+ * The same for a review a person is shown, to hold their yes against (gates.ts, reviewToRead): all of it, whatever a
+ * later gw adds, but for what other plays do by themselves. A play that turns out to share people with this one, or
+ * more or fewer of them, counts. A gate that can't be read in full is the same one while the reason is. What the draft's
+ * steps do is held against Clay itself (gate-steps.ts, comparedSteps), never against what another window read last.
+ * `counted`: the numbers there were before the approval itself counted again, in place of today's.
+ */
+export function seenAtGate(f: Factory, play: PlayState, gate: "A" | "B", counted?: Record<string, string>): Record<string, string> {
+  try {
+    return Object.fromEntries(Object.entries(shownAtGate(f, play, gate, counted, false)).filter(([k, v]) => k !== OTHERS && !(k.startsWith(SHARED) && [UNKNOWN, NONE].includes(v))));
+  } catch (e) {
+    return { "what it shows": sha256([(e as Error).message]) };
+  }
+}
+
 /**
  * A number nobody had, now that Clay gave it: the person said yes without it, and nothing moved. News all the same are
  * two plays that turn out to share people and weren't listed as overlapping, and more records than the plan expected
@@ -102,6 +125,25 @@ export const changedParts = (then: Record<string, string>, now: Record<string, s
   Object.keys({ ...then, ...now }).filter((k) => then[k] !== now[k] && !onlyLearned(k, then[k], now[k], most) && !noneShared(k, then[k], now[k]))
     .sort((a, b) => Number(b.startsWith(DECISION)) - Number(a.startsWith(DECISION)))
     .map((k) => (HASH.test(then[k] ?? now[k]!) ? k : `${k}: ${then[k] ?? "not listed"} → ${now[k] ?? "not listed"}`));
+
+/** What a review shows otherwise than the one a person read: the files by name, and the rest in words. What only follows from a file or a decision isn't named beside it. */
+export function seenChanged(then: Record<string, string>, now: Record<string, string>): { files: string[]; rest: string[] } {
+  const changed = changedParts(then, now, null);
+  const files = changed.filter((k) => /^[\w.-]+\.\w+$/.test(k));
+  const rest = changed.filter((k) => !files.includes(k));
+  const own = rest.filter((k) => ![ASKS, COVERS, LINES].includes(k));
+  return { files, rest: own.length || files.length ? own : rest };
+}
+
+/**
+ * Whether an approval's own recount of the plan's audiences changed no more than a live list does by itself: a number that
+ * drifted, or one Clay gave or didn't give this time. A list that grows by the minute would otherwise ask for the same yes
+ * over and over. More than that is news.
+ */
+export function onlyRecounted(then: Record<string, string>, now: Record<string, string>): boolean {
+  const many = (x: string | undefined) => (/^[\d,]+(?= record)/.test(x ?? "") ? Number(/^[\d,]+/.exec(x!)![0].replace(/,/g, "")) : null);
+  return Object.keys({ ...then, ...now }).filter((k) => then[k] !== now[k]).every((k) => !HASH.test(then[k] ?? now[k]!) && !countMoved(many(then[k]), many(now[k])));
+}
 
 /** The client's decisions that were added, changed or taken back since an approval, by name. */
 export function decidedSinceApproval(f: Factory, play: PlayState, then: Record<string, string> | undefined): string[] {

@@ -10,13 +10,17 @@ import { join } from "node:path";
 import { testRender } from "@opentui/solid";
 import { advance } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { decideGate, type GateDecision, loadApproval, reviewGate } from "../src/core/gates.ts";
-import { changesNothing, WITHOUT_RESULTS } from "../src/core/own-reason.ts";
+import { decideGate, type GateDecision, loadApproval, ReasonShown, reviewGate, showWordsBack } from "../src/core/gates.ts";
+import { WITHOUT_RESULTS } from "../src/core/no-data.ts";
+import { changesNothing } from "../src/core/own-reason.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { readyReason } from "../src/core/ready-reason.ts";
+import { StepNeeded } from "../src/core/fsutil.ts";
 import { reportHash } from "../src/core/verify-evidence.ts";
 import { withReason } from "../src/cli/person.ts";
+import { approvalSteps, takeStep } from "../src/core/approval-steps.ts";
+import { refusalPrinted } from "../src/core/printed.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
@@ -147,13 +151,14 @@ for (const gate of ["A", "B"] as const) {
   test(`at a terminal, Gate ${gate} shows what is accepted and the reason word for word, and takes one plain yes`, async () => {
     const approve = (f: Factory, words: string) => async (yes: Partial<GateDecision>) => decideGate(f, REF, { gate, decision: "approved", ...(gate === "A" ? { waiveGold: words } : { acceptUnverified: words, acceptFailed: B_READY.acceptFailed }), ...yes });
     const f = at(gate);
+    reviewGate(f, REF, gate);
     for (const words of REASONS) {
       const p = person("");
       expect(await withReason(approve(f, words), p.at)).toBeNull();
       const said = p.said.join(" ").replace(/\s+/g, " ");
       expect([words, said]).toEqual([words, expect.stringContaining(`"${words}". ${changesNothing(gate)} What you accept: A2, `)]);
       // One question, and no command or flag to learn.
-      expect([p.asked, said.includes("--as-is") || said.includes("--confirm")]).toEqual([["Approve with that on record? [y/N] › "], false]);
+      expect([p.asked, said.includes("--as-is") || said.includes("--confirm") || said.includes("command below")]).toEqual([[`Approve with that on record, accepting ${gate === "A" ? "A2 without past results" : "3 things: A1 failed; A2 not confirmed; no client standards"}? [y/N] › `], false]);
       untouched(f, gate, words);
     }
     for (const no of ["n", "no", "accept", "only the EU accounts", null]) {
@@ -225,11 +230,114 @@ test("the review changed after the reason was confirmed: nothing is approved on 
   const f = at("B");
   const words = "only the US accounts";
   const command = yesOf(refusal(() => decideGate(f, REF, { gate: "B", decision: "approved", expectedArtifactHash: reviewGate(f, REF, "B").hash, ackNoStandards: true, acceptFailed: B_READY.acceptFailed, acceptUnverified: words })));
-  writeFileSync(join(playDir(f, REF), "audit.md"), "Changed since\n");
+  writeFileSync(join(playDir(f, REF), "verification.md"), "Changed since\n");
   const r = await gw(f, `${command} --no-run`);
   expect(r.code).toBe(1);
   untouched(f, "B", r.err);
 });
+
+test("one refusal serves every surface: a command, a yes at a terminal, and the step the popup and the board ask", () => {
+  const words = "only the US accounts";
+  const thrown = (run: () => unknown): ReasonShown => {
+    try {
+      run();
+    } catch (e) {
+      expect(e).toBeInstanceOf(ReasonShown);
+      // What the popup and the board ask for by themselves (StepNeeded).
+      expect(e).toBeInstanceOf(StepNeeded);
+      return e as ReasonShown;
+    }
+    throw new Error("nothing was shown back");
+  };
+  for (const how of ["the step", "the command"] as const) {
+    const f = at("A");
+    const d: GateDecision = { gate: "A", decision: "approved", expectedArtifactHash: reviewGate(f, REF, "A").hash, waiveGold: words };
+    const back = thrown(() => decideGate(f, REF, d));
+    untouched(f, "A", how);
+    expect(back.step).toMatchObject({ word: "yes", lines: [`Nothing is approved yet. Your reason: "${words}"`, changesNothing("A"), expect.stringContaining("reject with those words")] });
+    decideGate(f, REF, { ...d, ...(how === "the step" ? back.step!.gives("yes") : back.yes!) });
+    expect(loadApproval(f, REF, "A")).toMatchObject({ decision: "approved", waiveGold: words });
+  }
+  // With why, for a caller that noticed something about the words: said once, on every surface.
+  const f = at("A");
+  const hash = reviewGate(f, REF, "A").hash;
+  const why = "It holds an email address, and a question about a rep is open.";
+  const said = "dana@acme.example has them";
+  const back = thrown(() => showWordsBack(f, loadPlay(f, REF), { gate: "A", decision: "approved", expectedArtifactHash: hash }, { expectedArtifactHash: hash }, [{ flag: "--waive-gold", words: said, why }, { flag: "--comment", words: said, why }]));
+  for (const text of [back.shown, back.step!.lines.join("\n")]) {
+    expect(text).toContain(said);
+    expect(text.split(why)).toHaveLength(2);
+    expect(text).toContain(changesNothing("A"));
+  }
+  expect(back.step!.gives("yes")).toEqual({ confirmed: [said, said] });
+  untouched(f, "A", why);
+});
+
+test("the one question at a terminal names everything its yes accepts", async () => {
+  const f = at("B");
+  const file = join(playDir(f, REF), "prereqs.json");
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), external: [{ key: "crm.owner", what: "Name the owner in the CRM", neededBy: "launch" }] }));
+  const p = person("y");
+  const approved = await withReason(async (yes) => decideGate(f, REF, { gate: "B", decision: "approved", acceptUnverified: "once Sam is back", ...yes }), p.at);
+  expect(p.asked).toEqual(["Approve with that on record, accepting 5 things: A1 failed; A2 not confirmed; no client standards; crm.owner not done; all else listed above? [y/N] › "]);
+  expect(p.said.join("\n")).toContain("The review now:");
+  // Nothing is recorded as accepted that the question left out.
+  expect(approved).toMatchObject({ ...B_READY, acceptUnverified: "once Sam is back", acknowledgedTodos: ["crm.owner"] });
+  expect(p.said.join("\n")).toContain("3 things by name, which your yes gives: ");
+  expect(p.said.join("\n")).not.toContain("the command below");
+});
+
+for (const gate of ["A", "B"] as const) {
+  test(`Gate ${gate} changed since the review last shown: the refusal shows it as it is now, and its command approves that`, async () => {
+    const f = at(gate);
+    const old = reviewGate(f, REF, gate).hash;
+    const file = gate === "A" ? "plan.md" : "verification.md";
+    const path = join(playDir(f, REF), file);
+    const d: GateDecision = { gate, decision: "approved", ...(gate === "A" ? { waiveGold: "please don't" } : { acceptUnverified: "please don't" }) };
+    // Unchanged: no second look at what they just read.
+    const same = refusal(() => decideGate(f, REF, d));
+    expect(same).not.toContain("The review now:");
+    if (gate === "B") expect(yesOf(same)).toContain(`--expect ${old} `);
+    writeFileSync(path, `${readFileSync(path, "utf8")}\nOne more line.\n`);
+    let thrown: unknown;
+    await withReason(async (yes) => decideGate(f, REF, { ...d, ...yes }), { ...person().at, tty: false }).catch((e) => (thrown = e));
+    const said = (thrown as Error).message;
+    expect(said).toContain(`Gate ${gate} changed since the review last shown. Changed: ${file}.\nThe review now:\n`);
+    refusalPrinted(thrown);
+    const { hash } = reviewGate(f, REF, gate);
+    expect(hash).not.toBe(old);
+    expect(yesOf(said)).toContain(`--expect ${hash} --confirm `);
+    untouched(f, gate, said);
+    const r = await gw(f, `${yesOf(said)} --no-run`);
+    expect([r.code, r.err]).toEqual([0, expect.not.stringContaining("gw: ")]);
+    expect(loadApproval(f, REF, gate)!.decision).toBe("approved");
+  });
+}
+
+test("a long reason is shown back whole, on every surface", async () => {
+  const words = `${"we checked these rows by hand, ".repeat(30)}and only the US accounts`;
+  const f = at("B");
+  const p = person("");
+  await withReason(async (yes) => decideGate(f, REF, { gate: "B", decision: "approved", ...B_READY, acceptUnverified: words, ...yes }), p.at);
+  expect(p.said.join(" ").replace(/\s+/g, " ")).toContain(`"${words}"`);
+  expect((await popup(f, ["approve", words, ...Array(10).fill("")])).out).toContain(`"${words}"`);
+  expect(takeStep(approvalSteps(f, loadPlay(f, REF), "B").find((x) => x.key === "unverified")!, words)).toMatchObject({ confirm: { lines: [`Nothing is approved yet. Your reason: "${words}"`, expect.any(String), expect.any(String)] } });
+});
+
+for (const { gate, flag, key, rest } of FLAGS) {
+  test(`${flag} "no": the printed reject command works as pasted, with what the no was about`, async () => {
+    for (const words of ["no", "nope"]) {
+      const f = at(gate);
+      const said = refusal(() => decideGate(f, REF, { gate, decision: "approved", expectedArtifactHash: reviewGate(f, REF, gate).hash, ...rest, [key]: words }));
+      const command = /with your words: (gw reject .*?")\./.exec(said)?.[1] ?? said;
+      expect(command).not.toMatch(/<[^>]*>/);
+      expect(command).toEndWith(`${flag === "--waive-gold" ? "Going ahead without past results for A2" : flag === "--accept-failed" ? "Publishing with A1 failed" : "Publishing with A2 not confirmed"}: ${words}"`);
+      const r = await gw(f, `${command} --no-run`);
+      expect([words, r.code, r.err]).toEqual([words, 0, expect.not.stringContaining("gw: ")]);
+      expect(loadPlay(f, REF).stage).not.toBe(`gate_${gate.toLowerCase()}`);
+    }
+  });
+}
 
 async function popup(f: Factory, replies: string[]): Promise<{ out: string; asked: string[] }> {
   const log = console.log;

@@ -6,7 +6,6 @@ import { injectFault, loadTwinConfig } from "../src/clay/twin-faults.ts";
 import { runHere } from "../src/cli/drive.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { ledgerPath, readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { ledgerSince, markLedger } from "../src/core/ledger-mark.ts";
 import { spentRecordPath } from "../src/core/spent-record.ts";
@@ -18,7 +17,7 @@ import { BACKOFF_MS, type Clock, clockTime, goesOnByItself, nextTry, stillGoesOn
 import { HeadlessRunner } from "../src/runner/headless.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { decideShown, factoryAtGateA, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, decideShown, factoryAtGateA, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-761: what an independent recheck of the waits found: clocks that move, logins that keep failing, one bad play
 // among several, and gw killed between two calls of one publish.

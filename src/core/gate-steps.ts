@@ -755,7 +755,7 @@ function differences(then: Review, now: Reading): string[] {
  * `first`: nobody was ever shown one, so nothing can be approved yet, and `changed` is what is different since the play
  * reached the gate.
  */
-export function comparedSteps(f: Factory, play: PlayState, files: string, expected?: string): { covers: Covered } | { first: boolean; changed: string[]; list: DraftSteps; hash: string; printed: () => void } | null {
+export function comparedSteps(f: Factory, play: PlayState, files: string, expected?: string): { covers: Covered } | { first: boolean; /** The steps are as they were: something else in the review changed. */ same: boolean; changed: string[]; list: DraftSteps; hash: string; printed: () => void } | null {
   const now = readNow(f, play);
   if (!now) return null;
   const before = kept(f, play);
@@ -769,7 +769,7 @@ export function comparedSteps(f: Factory, play: PlayState, files: string, expect
   const basis = saw ?? (expected === undefined ? before?.arrival : undefined);
   const changed = basis ? differences(basis, now) : [];
   const first = expected === undefined && !saw;
-  return { first, changed: changed.length || first || saw?.fingerprint === now.fingerprint ? changed : [saw ? "something about these steps has changed" : "Greenware has no record of a review with that hash"], list: now.list, hash, printed };
+  return { first, same: saw?.fingerprint === now.fingerprint, changed: changed.length || first || saw?.fingerprint === now.fingerprint ? changed : [saw ? "something about these steps has changed" : "Greenware has no record of a review with that hash"], list: now.list, hash, printed };
 }
 
 const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

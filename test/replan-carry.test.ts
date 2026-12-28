@@ -17,7 +17,7 @@ import { loadSetup, personTodos, playSettings, recordPersonTodoDone } from "../s
 import { inventedRows, personRowUses, rememberedInvented, rememberInvented } from "../src/core/test-rows.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(60_000);
@@ -163,7 +163,7 @@ test("--ack-todo covers the draft it was given for: back at Gate B, the to-do ho
   approve(ref);
   await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
   expect(loadPlay(t.f, ref).stage).toBe("gate_b");
-  decideShown(t.f, ref, { gate: "B", decision: "approved", ackTodos: ["slack.channel"], acceptUnverified: "simulated Clay has no history", ackNoStandards: true });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", ackTodos: ["slack.channel"], acceptUnverified: "simulated Clay has no history", ackNoStandards: true });
   expect(owedTodos(t.f, ref)[0]).toMatchObject({ acknowledged: true });
   savePlay(t.f, { ...loadPlay(t.f, ref), stage: "gate_b", status: "gate" });
   expect(owedTodos(t.f, ref)[0]).toMatchObject({ holds: true, acknowledged: false });

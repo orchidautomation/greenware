@@ -12,13 +12,12 @@ import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import type { DoorSwitch } from "../src/core/golive.ts";
 import { advance } from "../src/core/engine.ts";
 import { type JudgedStep, readLedger } from "../src/core/ledger.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { ungatedWrites } from "../src/core/made-guard.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { whatClayShows } from "../src/core/read-only-functions.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 /**
  * The promise (ORCHID-752): no test gw starts can send a message, enroll a contact or write outside Clay. The first half

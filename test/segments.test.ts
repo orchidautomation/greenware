@@ -11,7 +11,6 @@ import { creditLines } from "../src/core/credits.ts";
 import { clientDir, loadClient } from "../src/core/factory.ts";
 import { sha256, writeJson } from "../src/core/fsutil.ts";
 import { gateReplan } from "../src/core/gate-replan.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { keyedHash } from "../src/core/integrity.ts";
 import { acquireLease, type Lease } from "../src/core/lease.ts";
 import { readLedger } from "../src/core/ledger.ts";
@@ -22,7 +21,7 @@ import { checkSegmentCount, saveSegment, validateSegmentContract } from "../src/
 import { parseGolden, setStandard } from "../src/core/standards.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { fakeClayBin, type TempFactory, tempFactory, callRecord } from "./helpers.ts";
+import { decideRead as decideGate, fakeClayBin, type TempFactory, tempFactory, callRecord } from "./helpers.ts";
 
 const oldBin = process.env.GW_CLAY_BIN;
 const oldScenario = process.env.GW_SCENARIO;

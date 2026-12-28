@@ -11,7 +11,7 @@ import { soundStep } from "../src/cli/views.ts";
 import { loadResources } from "../src/clay/resources.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
-import { decideGate, isGateApproved, reopenGate } from "../src/core/gates.ts";
+import { isGateApproved, reopenGate } from "../src/core/gates.ts";
 import { playDamage } from "../src/core/inbox.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay, setStatus } from "../src/core/play.ts";
@@ -19,7 +19,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadPrereqs, loadSetup } from "../src/core/setup.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 

@@ -10,14 +10,14 @@ import { advance } from "../src/core/engine.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { holdoutGoldGaps } from "../src/core/coverage.ts";
 import { prepareStageContext } from "../src/core/context.ts";
-import { decideGate, isGateApproved } from "../src/core/gates.ts";
+import { isGateApproved } from "../src/core/gates.ts";
 import { importGoldCsv } from "../src/core/gold.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { FactoryConfig } from "../src/core/schemas.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 const config = FactoryConfig.parse({ schema: "greenware.factory/v1" });
 let dirs: string[] = [];

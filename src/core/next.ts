@@ -458,7 +458,8 @@ const PUBLISHES = "A gw retry before that publishes the play: gw then approves t
 function settleFirst(play: PlayState, first: EarlierPublish): Next {
   const retry: Next = { action: "retry", command: `gw retry ${refString(play)}`, needsHuman: true, reason: "when a version is live, or once every such publish is recorded: it reads Clay first. Run before that, it publishes again" };
   if (first.record) return { action: "resolve_call", command: first.record, needsHuman: true, reason: `${first.why}. Only the user records that nothing went live, once they have looked; then gw retry publishes`, alternatives: [retry] };
-  return { ...retry, reason: `${first.why}. ${first.undecided ? `Only the user can deny it. ${PUBLISHES}` : "Once the user has settled that, retry publishes what Gate B approved"}` };
+  if (first.undecided) return { ...retry, reason: `${first.why}. Only the user can deny it. ${PUBLISHES}` };
+  return { ...retry, reason: `${first.why}. Once the user has settled that, retry publishes what Gate B approved` };
 }
 
 /** Whether a run of the play is under way, so that there is nothing to say before it starts. */

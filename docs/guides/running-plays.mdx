@@ -317,7 +317,7 @@ next: Gate A is your decision: review spec.md, contract.json, plan.md, …
   or gw reject acme/lookalikes-01 --gate A --comment "<your words>"
 ```
 
-Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming the changed files and, at the end, both hashes; the board and the Herdr popup pass the hash of what they showed you. At Gate A the hash also covers the list below: a missing file, a risk or a saved audience can change while the plan stays the same. Approving Gate A without `--expect` works when that list has nothing for you to accept. At Gate B the hash also covers what Clay shows of the draft's steps, and [approving reads them again](#what-approving-gate-b-checks).
+Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming the changed files and, at the end, both hashes; the board and the Herdr popup pass the hash of what they showed you. At Gate A the hash also covers the list below: a missing file, a risk or a saved audience can change while the plan stays the same. An approval without `--expect` counts [for the review last shown](#an-approval-without---expect), while all of it is as it was; at Gate A that list must also have nothing for you to accept. At Gate B the hash also covers what Clay shows of the draft's steps, and [approving reads them again](#what-approving-gate-b-checks).
 
 `gw show` prints the whole filter of each audience the plan uses, in words, recipes and reused saved audiences included. Read those lines before you approve: Clay gets exactly that filter.
 
@@ -348,13 +348,14 @@ gate A hash 4bdb7d13…
 next: gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
 
 $ gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
-gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints (you gave 4bdb7d13…, and it is 3e40f8e0… now). Nothing was approved. This is what it needs now:
+gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints (you gave 4bdb7d13…, and it is 3e40f8e0… now). Nothing was approved.
+The review now:
 …
 If all of that is right, this says yes to each: gw approve acme/lookalikes-01 --gate A --expect 3e40f8e0…
 To change the plan instead: gw reject acme/lookalikes-01 --gate A --comment "<what to change>"
 ```
 
-At Gate A the refusal prints the whole list as it is now, so you can read it and run the new command.
+At Gate A the refusal prints the whole review as it is now, so you can read it and run the new command. That holds for every refusal at both gates: a command `gw` prints approves the review you read last. If something changed since, or you were never shown a review, the refusal prints what changed and the whole review, and its command is for that one.
 
 ### How to read a gate
 
@@ -459,7 +460,26 @@ If you want it live as it is, without that decision in it: gw approve acme/looka
 
 Choose between the two commands. Approving again publishes the play that was already built and tested, **without** the new decision in it: here it could still contact Northwind. The `gw reject … --to spec` command has Spec write the contract again with the decision, then Plan, and the play waits for you at Gate A before Build, Verify and Gate B follow. `verify.holdouts` is the exception: the gates read it themselves, so it counts without a replan, and the message suggests none.
 
-An approval that was already applied isn't touched by a later decision. Without `--expect`, `gw` compares with the review last shown since the play reached the gate.
+An approval that was already applied isn't touched by a later decision.
+
+#### An approval without `--expect`
+
+At both gates `gw` holds it against the review last shown: by `gw show`, the popup, the board or a refusal. If nobody was shown one, or anything in it is different now, nothing is approved. `gw` says what changed, prints the review as it is now, and ends with the command that approves it:
+
+```txt
+gw: Gate B: nothing was approved, because it changed since the review last shown. Changed: verification.md.
+The review now:
+…
+```
+
+Every part of the review counts: its files, your open questions, the client's decisions and saved opt-out lists, what its audience map says of this play, the numbers of records, the limits in `factory.yaml`, the warnings and the to-dos. Flags such as `--comment` and `--waive-gold` change what is recorded, never whether this check runs.
+
+What changes by itself doesn't ask for the same yes again:
+
+- the time something was read or counted, or how many days old the client's notes are
+- another play of the client, unless it shares people with this one
+- a to-do you mark done with `gw todo done` and no value
+- a count that moves by no more than a fifth when `gw` counts an audience again while it approves
 
 The review itself names every decision the plan was made without, at both gates, for as long as the play waits there. `gw` keeps the client's decisions with the play when Spec and Plan start, and compares them with what they say now. When a decision was made doesn't matter: one that reaches your checkout with a merged branch is named too, even when it is older than the plan. `gw show`, the board and the Herdr popup all print it first: under `COULD GO WRONG` at Gate A, and under `READ THIS FIRST` at Gate B, where the draft exists already without it. The popup and the board name it beside the prompt too, whoever recorded the decision and whenever you open the review:
 
@@ -480,7 +500,7 @@ At both gates the command goes back to Spec, which writes the contract, and Plan
 - **`STILL IN THIS PLAY: the client's decision …, which is gone since the plan was written`**: somebody removed the decision, or a branch without it was merged, and the play still follows it.
 - **`MAYBE NOT IN THE CONTRACT: the client's decision …`**: it was made while Spec wrote the contract. The plan was made with it, and the contract, which says what Verify checks, may not have been.
 
-If you approve Gate A without `--expect` and without having opened its review, the approval is refused once when there is such a decision. The refusal names it and prints the gate's list; the same command then approves. A plan that a standing `--approve` would approve unseen waits at the gate for you instead, when a decision came after the review you ruled on.
+If you approve Gate A without having opened its review, the approval is refused once. The refusal names each such decision and prints the review, with the command that approves it. A plan that a standing `--approve` would approve unseen waits at the gate for you instead, when a decision came after the review you ruled on.
 
 A play that an older `gw` planned has no decisions kept with it. There `gw` goes by the date of each one, so it can miss a decision that was made earlier and merged later. Both gates say so (`Planned by an older gw: a decision merged in later may not be named here.`) until the play is planned again. When only the contract is from an older `gw`, the line says that instead.
 
@@ -525,7 +545,7 @@ Goes ahead without past results, in your words: "We have no checked list of past
 
 Greenware takes a few plain sentences this way: "We have no past results", "We don't have any past results", "No historical data yet", each with or without "yes", "approve" or "go ahead". Your sentence is kept as you typed it, and Gate B shows `Not checked against past results, because "We have no checked list of past results" (A2)` for the checks that had no data. It is a yes to the missing data only: a risk or anything else on the list that you weren't shown is still shown first, and the command it prints keeps your sentence.
 
-Anything else ("go ahead without it", "we can't share this", "I don't want this") approves nothing, because it could be about something else or an objection. The message says what to type, and has the command that goes ahead without the data. Your words are the reason in it. When they ask something, or say no or wait ("don't skip it"), it has a blank to fill in instead. The message ends in `gw reject`, unless your words clearly say to go on.
+Anything else ("go ahead without it", "we can't share this", "I don't want this") approves nothing, because it could be about something else or an objection. The message says what to type, and has the command that goes ahead without the data. The reason in that command is Greenware's own, `Going ahead without past results`, never one it reads into your words, and Gate B then shows `Not checked, because you went ahead without past results (A2)`. The message ends in `gw reject`, unless your words clearly say to go on.
 
 In the popup or on the board you can also type `approve` after other words, such as "Skip it, it's only a pilot". They are then set aside and aren't your reason, and Gate B shows them: `Not checked against past results: Gate A was approved with no reason given. Written there: "Skip it, it's only a pilot" (A2)`.
 
@@ -1158,8 +1178,20 @@ Approved as shown. These words are on record and change nothing: "Bob in finance
 ```txt
 $ gw approve acme/lookalikes-01 --gate B --accept-unverified 'we have no export yet' --ack-no-standards
 Nothing was approved yet. This is your reason: --accept-unverified "we have no export yet". A reason is only kept on record. It limits and delays nothing: everything shown goes live right away. What you accept: A2, not confirmed on real records: A2 is a holdout whose gold data was missing at Gate A, so it didn't pass.
-Approve with that on record? [y/N] › y
+Approve with that on record, accepting 2 things: A2 not confirmed; no client standards? [y/N] › y
 ```
+
+The question names everything the yes accepts, not only what the reason is about. It is the same list as `YOUR ANSWER`, taken from what your signed approval will hold:
+
+- at Gate A: checks without past results, more new fields than the limit, lists that are empty as planned, to-dos and tables (what you allowed before the plan went back by itself included), and new fields or saved audiences you agreed to
+- at Gate B: failed and unconfirmed checks, missing standards, workflows that stay live, to-dos nobody did, and steps that stay off after publishing
+- at both: the client's standing decision on past results, and a comment that goes along, such as one kept with `--as-is`:
+
+```txt
+Approve with that on record, accepting 3 things: A2 not confirmed; no client standards; your comment "do not publish yet", which is only kept on record? [y/N] ›
+```
+
+If the gate changed since `gw show` last showed it, the refusal prints the review as it is now, its yes is for that one, and the question ends in `all else listed above`.
 
 Where nobody can answer, such as in a script or an agent's shell, nothing is approved, and `gw` prints the command that is your yes:
 
@@ -1564,7 +1596,7 @@ MORE  Only in the details: checks that passed; what goes live, setting by settin
 | `WHO` | How many records it reaches now, beside what the plan expected, [who gets what each step sends](#who-gets-what-the-play-sends), as built, and [which opt-out field or list goes live](#opt-outs-on-a-persons-other-records) |
 | `COULD GO WRONG` | Each check that failed or isn't proven with all of its evidence, a passed check that speaks of no send beside a draft that sends, every audit finding, the to-dos still open, and the client's other plays that could reach the same people |
 | `COST` | [Three costs](#the-three-costs), now measured: what the tests have spent against the limit (and how much of that is assumed, because Clay hasn't shown it), one scheduled pass and what a run costs, and a month for the records it reaches now beside the plan's own ([only when the draft starts as planned](#what-starts-the-play)). A `!` when it's over a limit you set |
-| `YOUR ANSWER` | Each thing this gate needs besides your approval, with its flag. While the draft lacks a value you gave, or one only you can give, no flag is enough: it starts with `Gate B can't be approved yet` and the command that does work ([what to do](/reference/troubleshooting#gate-b-or-publish-the-draft-doesnt-show-a-value-you-gave)) |
+| `YOUR ANSWER` | Each thing this gate needs besides your approval, with its flag, then what approving accepts without one: the steps that stay off after publishing, and the client's standing decision on past results. While the draft lacks a value you gave, or one only you can give, no flag is enough: it starts with `Gate B can't be approved yet` and the command that does work ([what to do](/reference/troubleshooting#gate-b-or-publish-the-draft-doesnt-show-a-value-you-gave)) |
 | `MORE` | What is only in the details, and the command that shows it |
 
 ### What each check was confirmed by
@@ -1775,7 +1807,8 @@ type approve · [d]etails · [r]eject · [s]kip › approve
 Not confirmed on real records: A2.
 Typing accept records: "Accepted without confirmation on real records: A2".
 To publish with A2 unverified, type accept, or a reason of your own. A reason is only kept on record. It limits
-  and delays nothing: everything shown goes live right away. Enter with nothing typed leaves without approving › accept
+  and delays nothing: everything shown goes live right away. Enter with nothing typed leaves without approving
+Type accept, or your reason (blank = wait) › accept
 acme has no standards (who counts as a customer, who never to contact), so nothing checked the
   workflow against any. To add one first: gw client standard acme
 Type no standards to publish without them (blank = wait) › no standards
@@ -1791,7 +1824,7 @@ With a reason of your own instead of `accept`, one more step comes before the re
 Nothing is approved yet. Your reason: "only the US accounts"
 A reason is only kept on record. It limits and delays nothing: everything shown goes live right away.
 To change what goes live, leave without approving, then reject with those words.
-Type yes to approve everything shown, with that reason on record. Enter with nothing typed leaves without approving ›
+Type yes to approve everything shown, with that reason on record. Enter with nothing typed leaves without approving (blank = wait) ›
 ```
 
 On the board, `esc` leaves the gate open too.

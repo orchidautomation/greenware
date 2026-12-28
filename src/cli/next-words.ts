@@ -94,7 +94,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/\. Only the user says so, once they have looked in Clay; then gw retry records it/, ". Say so once you have looked in Clay; then gw retry records it"],
   [/, so the user pauses it first/, ", so pause it first"],
   [/^once the user has unpublished it in Clay, or put it right there: /, "once you have unpublished it in Clay, or put it right there: "],
-  [/\. Only the user can deny it\. A gw retry before that publishes the play/, ". Only you can deny it. A gw retry before that publishes the play"],
+  [/\. Only the user can deny it\./, ". Only you can deny it."],
   [/: the user fixes that in Clay first, then retry publishes/, ": fix that in Clay first, then retry publishes"],
   [/, and the user is asked at Gate B again/, ", and you're asked at Gate B again"],
   [/and a retry stops here again: the user reopens Gate B, and /, "and a retry stops here again: reopen Gate B, and "],

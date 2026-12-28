@@ -216,6 +216,7 @@ test("a function play's Build may set its own unpublished draft's outputs throug
   writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
   const ref = createPlay(t.f, "acme", "Create a reusable domain-normalization function", { id: "function-01" });
   gw("run", "acme/function-01");
+  gw("show", "acme/function-01");
   gw("approve", "acme/function-01", "--gate", "A", "--no-run");
   // Build is the running stage, as when the engine runs its agent; the agent's calls go through clayx.
   const play = loadPlay(t.f, ref);

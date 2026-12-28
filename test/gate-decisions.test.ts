@@ -8,7 +8,7 @@ import { showJson } from "../src/cli/views.ts";
 import { advance } from "../src/core/engine.ts";
 import { DECISION_ACTIONS, decisionErrors, decisionsText, gateDecisions, plannerText, renderDecisions } from "../src/core/gate-decisions.ts";
 import { gateAList, rulingsFor } from "../src/core/gate-asks.ts";
-import { gateHash, isGateApproved, openDecisions, openReview, pendingRulings, ruledAtGateA } from "../src/core/gates.ts";
+import { gateHash, isGateApproved, openDecisions, openReview, pendingRulings, reviewGate, ruledAtGateA } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { personsWords } from "../src/core/open-decisions.ts";
@@ -213,6 +213,7 @@ describe("an option whose text could mean a no (ORCHID-775)", () => {
 
   test("a text that says don't build is shown back, by its name and by as recommended, and builds once confirmed", async () => {
     await atGateA(...each(DONT_BUILD));
+    reviewGate(t!.f, REF, "A"); // read already, so a refusal doesn't print it again
     const byName = refusal(() => say(pickAll(DONT_BUILD)));
     for (const i of DONT_BUILD.keys()) expect([DONT_BUILD[i], byName]).toEqual([DONT_BUILD[i], expect.stringContaining(`${i + 1}. Which one? → `)]);
     expect(byName.match(/this builds this version, whatever its text says/g)).toHaveLength(DONT_BUILD.length);

@@ -7,7 +7,7 @@ import { printDoctor, sharedStatusFilterChecks } from "../src/cli/doctor.ts";
 import { statedByRecording } from "../src/core/agreed.ts";
 import { advance } from "../src/core/engine.ts";
 import { isSharedLedgerField } from "../src/core/field-budget.ts";
-import { applyAutoApprove, decideGate, GATE_ARTIFACTS, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { applyAutoApprove, GATE_ARTIFACTS, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { expectedReplan } from "../src/core/replan.ts";
@@ -17,7 +17,7 @@ import { validateStage } from "../src/core/validate.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { approveShown, rewriteOutputs, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { approveShown, decideShown as decideGate, rewriteOutputs, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => { t?.cleanup(); delete process.env.GW_CLAY_BIN; });

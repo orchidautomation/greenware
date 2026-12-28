@@ -257,6 +257,7 @@ gw client add kestrel --name 'Kestrel HR' --domain kestrel-hr.example && gw clie
 gw client add orbitly --name 'Orbitly' --domain orbitly.example && gw client login orbitly
 gw idea kestrel 'lookalikes off last 45 days of closed-won, routed to AEs' --id lookalikes-01
 gw answer kestrel/lookalikes-01 --defaults
+gw show kestrel/lookalikes-01      # the Gate A review
 gw approve kestrel/lookalikes-01 --gate A --waive-gold 'Going ahead without past results'
 gw show kestrel/lookalikes-01      # the Gate B review
 gw approve kestrel/lookalikes-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2' --ack-no-standards

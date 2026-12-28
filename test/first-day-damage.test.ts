@@ -11,14 +11,13 @@ import { statusItem } from "../src/cli/views.ts";
 import { advance } from "../src/core/engine.ts";
 import { addClient } from "../src/core/factory.ts";
 import { inFlightReplans } from "../src/core/gate-replan.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { acknowledge } from "../src/core/inbox-acks.ts";
 import { damagedPlays, inboxLine, listInbox } from "../src/core/inbox.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { loadBoard } from "../src/tui/model.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 

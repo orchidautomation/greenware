@@ -8,13 +8,13 @@ import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { sameFilter } from "../src/core/audience-filter.ts";
 import { fieldConditions } from "../src/core/field-filter.ts";
-import { decideGate, isGateApproved } from "../src/core/gates.ts";
+import { isGateApproved } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { approveShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, decideShown as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;
@@ -127,6 +127,7 @@ test("a refused change to a saved list ends with the approval to paste: every fl
     const r = Bun.spawnSync(["bash", "-c", `gw() { bun ${JSON.stringify(main)} "$@"; }\n${command}`], { env: { ...process.env, GW_HOME: t.f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", COLUMNS: "80", NO_COLOR: "1" } });
     return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
   };
+  sh("gw show acme/short");
   const first = sh(`gw approve acme/short --gate A --comment "Dana's list is right" --as-is --update-audience ${ids[0]}`);
   expect([first.code, first.err]).toEqual([1, expect.stringContaining("won't change a saved audience")]);
   const command = /→ (gw approve(?:.*\\\n)*.*)/.exec(first.out)![1]!;

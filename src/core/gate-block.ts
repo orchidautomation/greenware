@@ -6,6 +6,7 @@ import { confirmedInShort, confirmedOpening, earlierInShort, NOTHING, otherwiseC
 import { costCaps, creditEstimate, creditLines, draftEstimate, measuredCredits, measuredLine, othersLine, planEstimate, planVolume, spentLine } from "./credits.ts";
 import { type CutCount, cutLine, loadCounts, readCutCounts, utc } from "./cuts.ts";
 import { decidedSinceLines, decidedSincePlan, otherSinceLines, sincePlanLines } from "./decided.ts";
+import { type Consent, consentsAtA, consentsAtB } from "./consents.ts";
 import { settledReuse } from "./declarations.ts";
 import { functionsIn } from "./draft-reach.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
@@ -25,7 +26,7 @@ import { overlapLines } from "./overlap.ts";
 import { MOST_PLAN_LINES, type StopLine } from "./expected-stops.ts";
 import { exportCommands, resultsLine } from "./gate-b-ways.ts";
 import { creditLimit } from "./meter.ts";
-import { type GateBRefusal, gateBRefusal, type OwedTodo, owedLines, owedTodos } from "./owed.ts";
+import { ackableTodos, type GateBRefusal, gateBRefusal, type OwedTodo, owedLines, owedTodos } from "./owed.ts";
 import { readyFlag } from "./ready-reason.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { NAMES_NO_RISK, planRisks } from "./plan-risks.ts";
@@ -413,7 +414,11 @@ const needsDone = (x: GateAFacts["owed"][number]): BlockLine[] => [
 function answersAtA(x: GateAFacts): BlockLine[] {
   const { list, groups: g } = x;
   if ("problem" in list) return [line(`What approving needs from you can't be listed: ${list.problem}`, "bad")];
-  const { asks, accepts, settled, kept } = list;
+  const { asks, settled } = list;
+  // What the approval would sign for (consents.ts), the same list the question at a terminal names.
+  const signs = consentsAtA(list, "all");
+  const kept = signs.filter((c) => c.kept);
+  const accepts = signs.filter((c) => !c.kept && (c.in === "acceptedByYes" || c.in === "holdoutsDecision"));
   const lines: BlockLine[] = [];
   if (asks.length) {
     if (x.ownNumbers) lines.push(line(`${x.ownNumbers}.`, "warn"));
@@ -430,7 +435,7 @@ function answersAtA(x: GateAFacts): BlockLine[] {
   const says: BlockLine[] = [
     ...(settled ? [line("Not asked, because the plan keeps your answer from Clarify:"), ...settled.lines.map((l) => said(line(l, "info", 1))), line(settled.change, "dim", 1)] : []),
     ...(kept.length ? [said(line(`Kept from your earlier approval: ${kept.map((k) => k.text).join("; ")}`))] : []),
-    ...(accepts.length ? [line("Approving also accepts:"), ...accepts.map((a) => said(line(a.what, a.kind === "field_budget" ? "warn" : "info", 1)))] : []),
+    ...(accepts.length ? [line("Approving also accepts:"), ...accepts.map((a) => said(line(a.text, a.id === "field_budget" ? "warn" : "info", 1)))] : []),
     ...(x.guesses.length ? [line(`Approving accepts ${x.guesses.length === 1 ? "this guess, which" : `these ${x.guesses.length} guesses, which`} nobody confirmed:`), ...[...x.guesses].sort((a, b) => weight(a) - weight(b)).map((y) => line(`${stop(y.need)}: ${stop(y.taken)}${y.decides.length ? ` (decides: ${y.decides.map(stop).join("; ")})` : ""}`, weight(y) === 0 ? "warn" : "info", 1))] : []),
     ...(x.assumed.length ? [line(`Approving keeps ${x.assumed.length === 1 ? "this answer" : `these ${x.assumed.length} answers`}${!x.assumed.some((y) => y.accepted) ? ", which you didn't type" : x.assumed.length > 1 ? ", defaults and the agent's own" : ""}:`), ...x.assumed.map((y) => line(`${y.id} ${/[?.!:]$/.test(y.question) ? y.question : `${y.question}:`} ${y.answer} (${y.by})`, "info", 1)), ...(x.changeAssumed ? [line(`To change one: ${x.changeAssumed}`, "dim", 1)] : [])] : []),
     ...taken(g.creates.signals.filter((l) => l.tone !== "dim")),
@@ -629,7 +634,7 @@ export interface GateBFacts {
   /** What becomes of the client's saved opt-out lists (saved-lists.ts): the ones it has a step for, leaves out or can't use. */
   lists?: ReviewLine[];
   /** What a yes says of each saved opt-out list it doesn't apply and nobody decided about (saved-lists.ts undecidedAtB). */
-  undecided?: string[];
+  undecided?: { list: string; text: string }[];
   /** Which opt-out field or list it reads, and that a second record with the same email isn't confirmed (opt-out-records.ts). */
   records?: ReviewLine[];
   /** Audiences the plan leaves people out by that nothing going live uses. */
@@ -637,6 +642,8 @@ export interface GateBFacts {
   /** Published plays that the idea names, which keep running. */
   keeps?: string[];
   owed: ReviewLine[];
+  /** Of those, the ones that hold the publish and that a person may publish without. */
+  todos?: { key: string }[];
   /** A value the draft lacks, for which approving is refused whatever is typed after it. */
   refusal?: GateBRefusal | null;
   /** The commands that fetch what the workflow writes, once it is live. */
@@ -1281,29 +1288,37 @@ function risksAtB(x: GateBFacts, questioned: ReadonlyMap<string, string>): Block
  * What approving takes. What makes each needed is marked where it stands above, so here it has no mark of its own.
  * While a value is missing no flag is enough: that comes first, marked, with the commands that do work.
  */
-function answersAtB(r: GateBReport, holds: boolean, siblings: { id: string }[], undecided: readonly string[], refusal?: GateBRefusal | null): BlockLine[] {
+function answersAtB(x: Pick<GateBFacts, "report" | "siblings" | "todos" | "isFunction" | "refusal" | "undecided">, holds: boolean): BlockLine[] {
+  const r = x.report;
   const c = r.coverage;
+  // What the approval would sign for (consents.ts), the same list the question at a terminal names.
+  const signs = consentsAtB({
+    failed: c?.requiresFailedAcceptance ? c.failedIds : [], unverified: c?.requiresAcceptance ? acceptanceIds(c) : [],
+    standing: c?.holdoutsDecision ? { ids: c.excusedHoldoutIds, line: c.holdoutsDecision } : null, noStandards: !!r.standards && !r.standards.applied.length,
+    siblings: x.siblings ?? [], todos: x.todos ?? [], lists: x.undecided ?? [], off: x.isFunction ? [] : r.draftSteps?.off ?? [],
+  }, "all");
+  const ids = (field: Consent["in"]) => signs.filter((s) => s.in === field).map((s) => s.id);
+  const [failed, unverified, siblings, todos] = [ids("acceptFailed"), ids("acceptUnverified"), ids("acknowledgedLive"), ids("acknowledgedTodos")];
+  const also = signs.filter((s) => s.in === "holdoutsDecision" || s.in === "staysOff");
   const lines: BlockLine[] = [];
-  if (c?.requiresFailedAcceptance) lines.push(line(`Your yes to publishing with ${c.failedIds.join(", ")} failed (${c.failedIds.length} of ${c.total}): ${readyFlag("--accept-failed", c.failedIds).trim()}`));
-  if (c?.requiresAcceptance) {
-    lines.push(line(`Your yes to publishing anyway, although ${acceptanceWhy(c).join("; ")}: ${readyFlag("--accept-unverified", acceptanceIds(c)).trim()}`));
-  }
-  if (siblings.length) lines.push(line(`Your yes to keeping ${siblings.length === 1 ? "the other workflow" : "the other workflows"} live too: ${siblings.map((s) => `--ack-live ${/^[\w-]+$/.test(s.id) ? s.id : "<its id in Clay>"}`).join(" ")}`));
-  if (r.standards && !r.standards.applied.length) lines.push(line(`Your yes to publishing with no client rules checked: ${r.standards.total ? `none of the client's ${r.standards.total} applies` : "none are written down"} (--ack-no-standards)`));
-  if (holds) lines.push(line("The to-dos above that hold the publish: do them, or name each with --ack-todo"));
+  if (failed.length) lines.push(line(`Your yes to publishing with ${failed.join(", ")} failed (${failed.length} of ${c!.total}): ${readyFlag("--accept-failed", failed).trim()}`));
+  if (c && unverified.length) lines.push(line(`Your yes to publishing anyway, although ${acceptanceWhy(c).join("; ")}: ${readyFlag("--accept-unverified", unverified).trim()}`));
+  if (siblings.length) lines.push(line(`Your yes to keeping ${siblings.length === 1 ? "the other workflow" : "the other workflows"} live too: ${siblings.map((id) => `--ack-live ${/^[\w-]+$/.test(id) ? id : "<its id in Clay>"}`).join(" ")}`));
+  if (r.standards && ids("acknowledgedNoStandards").length) lines.push(line(`Your yes to publishing with no client rules checked: ${r.standards.total ? `none of the client's ${r.standards.total} applies` : "none are written down"} (--ack-no-standards)`));
+  if (holds || todos.length) lines.push(line(`The to-dos above that hold the publish: do them, or name each with --ack-todo${todos.length ? ` (${todos.join(", ")})` : ""}`));
   const flags = lines.map((l) => said({ ...l, indent: 1 }));
   const many = lines.length === 1 ? "this" : `these ${lines.length}`;
   // No flag of its own: a yes covers it, and only for the lists as they are now (gates.ts readGate).
-  const covers = undecided.map((l) => said(line(l, "warn")));
-  if (refusal) {
+  const covers = signs.filter((s) => s.in === "savedLists").map((s) => said(line(s.text, "warn")));
+  if (x.refusal) {
     return [
-      said(line(`Gate B can't be approved yet, whatever flags you add: ${refusal.why}`, "bad")),
-      ...refusal.ways.map((w) => said(line(`${w.does}: ${w.command}`, "info", 1))),
+      said(line(`Gate B can't be approved yet, whatever flags you add: ${x.refusal.why}`, "bad")),
+      ...x.refusal.ways.map((w) => said(line(`${w.does}: ${w.command}`, "info", 1))),
       ...(lines.length ? [line(`Once that is settled, approving this draft would need ${many} from you too. A new draft is tested first, and may need others:`), ...flags] : []),
       ...covers,
     ];
   }
-  return [...(lines.length ? [line(`Gate B needs ${many} from you:`), ...flags] : [line("Gate B needs nothing from you but your approval.")]), ...covers];
+  return [...(lines.length ? [line(`Gate B needs ${many} from you:`), ...flags] : [line("Gate B needs nothing from you but your approval.")]), ...(also.length ? [line("Approving also accepts:"), ...also.map((s) => said(line(s.text, "info", 1)))] : []), ...covers];
 }
 
 /** What the person asked to have changed, and under each what became of the draft. gw doesn't judge whether that answers it, so an agent says both. */
@@ -1371,7 +1386,7 @@ function blockB(x: GateBFacts): GateBlock {
       ...section("who", "WHO", whoAtB(x)),
       ...section("risks", "COULD GO WRONG", [...newer(x), ...risksAtB(x, questioned), ...otherPlays(x)]),
       ...section("cost", "COST", costAtB(x)),
-      ...section("answer", "YOUR ANSWER", answersAtB(r, x.owed.some((l) => /approve with --ack-todo/.test(l.text)), x.siblings ?? [], x.undecided ?? [], x.refusal)),
+      ...section("answer", "YOUR ANSWER", answersAtB(x, x.owed.some((l) => /approve with --ack-todo/.test(l.text)))),
       ...more(x.ref, details),
     ],
     details,
@@ -1619,7 +1634,7 @@ function capsOf(f: Factory, play: PlayState): Pick<GateBFacts, "monthCaps" | "ru
 }
 
 /** What the measured cost has nothing of. Without a reading of the draft, any change of a step at go-live but a limit may turn steps on. */
-function untestedSteps(f: Factory, play: PlayState): GateBFacts["untested"] {
+function untestedSteps(f: Factory, play: PlayState, draft = true): GateBFacts["untested"] {
   const edits = goLiveEdits(f, play);
   const turnsOn = typeof edits === "string" || edits.some((e) => e.target.kind === "node" && !goLiveChange(e).volume);
   const estimate = draftEstimate(f, play);
@@ -1629,7 +1644,7 @@ function untestedSteps(f: Factory, play: PlayState): GateBFacts["untested"] {
   // An older Build didn't look inside the functions, so none of them is known to have no waterfall.
   const { holds: inside, unsure } = snap?.waterfallsInFunctions ?? { holds: [], unsure: [...new Set(nodes.flatMap((n) => functionsIn(n.tools)))] };
   const unseen = !!snap && !snap.waterfallsInFunctions && unsure.length > 0;
-  return { skipped: (typeof edits === "string" ? null : builtSteps(f, play)?.onlyLive) ?? (turnsOn ? null : []), estimate: estimate && { total: estimate.total, atLeast: estimate.atLeast || waterfall || inside.length + unsure.length > 0, ...(waterfall ? { waterfall } : {}), ...(inside.length ? { inside } : {}), ...(unsure.length ? { unsure } : {}), ...(unseen ? { unseen: { atLeast: estimate.atLeast || waterfall } } : {}) } };
+  return { skipped: (typeof edits === "string" || !draft ? null : builtSteps(f, play)?.onlyLive) ?? (turnsOn ? null : []), estimate: estimate && { total: estimate.total, atLeast: estimate.atLeast || waterfall || inside.length + unsure.length > 0, ...(waterfall ? { waterfall } : {}), ...(inside.length ? { inside } : {}), ...(unsure.length ? { unsure } : {}), ...(unseen ? { unseen: { atLeast: estimate.atLeast || waterfall } } : {}) } };
 }
 
 /** What is newer than the plan in a few words each: `sincePlanLines` has them whole. */
@@ -1651,7 +1666,8 @@ function movedShort(f: Factory, play: PlayState, gate: "A" | "B"): string[] {
 /** `planLines`: the most lines of the plan about a step that was meant to stop; for more, the block says where to read them. */
 /** `map`: what that review said of the client's audience map, which its hash holds. */
 /** `others`: false leaves out what changes without this play: the client's other plays, its decisions, the records its audiences hold, and its audience map (shown.ts keeps those by name). */
-export interface Opened { list?: GateAList | null; steps?: DraftSteps; map?: MapAtGate; others?: boolean; planLines?: number }
+/** `draft`: false leaves out what the last reading of Clay says of the draft's steps, beside `steps` (shown.ts: Clay itself is asked about those). */
+export interface Opened { list?: GateAList | null; steps?: DraftSteps; map?: MapAtGate; others?: boolean; planLines?: number; draft?: boolean }
 
 export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?: Opened | null): GateFacts {
   const dir = playDir(f, play);
@@ -1673,7 +1689,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     const { snap } = builds ? readSnapshot(f, play) : { snap: null };
     const edited = plan ? editedNumbers(f, play) : new Map<string, Edited[]>();
     const planned = plan && (plannedSteps({ plan: planOf(dir) ?? "", sends: plan, functions: catalogNames(dir), twin: f.config.clay !== "live" })?.map((p) => (edited.has(p.key) ? { ...p, approved: edited.get(p.key)! } : p)) ?? null);
-    const built = plan ? withFieldNames(f, play, builtSteps(f, play)) : null;
+    const built = plan && opened?.draft !== false ? withFieldNames(f, play, builtSteps(f, play)) : null;
     const missing = [
       ...(builds && !signedSnapshot(f, play) ? [`snapshot.json ${existsSync(join(dir, "snapshot.json")) ? "can't be read, or isn't as Greenware signed it" : "is missing"}. Without it this can't show which version goes live, which steps it has, or what Build added and left out`] : []),
       ...(play.deliverable === "workflow" && snap && !snap.planGraph ? ["snapshot.json holds no comparison of the draft with the plan, so this can't show what Build added or left out"] : []),
@@ -1685,9 +1701,9 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
       gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play), others, ...moved, held: all ? heldAudienceLines(f, play) : [], unaudited: unaudited ? `Can't be approved: ${auditProblemLine(unaudited)}` : null, replan: replan ? `Can't be published as planned: the plan compares with a list. To plan it again: ${replan.command}` : null, missing, idea: play.idea, reading: currentReading(f, play), people: all && play.deliverable === "workflow" ? peopleOf(dir, cuts.cuts) : [], sources: all && play.deliverable === "workflow" ? otherSources(dir, cuts.cuts) : [], starting: play.deliverable === "workflow" ? firstRuns(f, play) : null, isFunction: buildsFunction(play.deliverable), report: gateBReport(f, play, opened?.steps), opening: confirmedOpening(f, play), toCheck: stopTexts(f, play, opened?.planLines ?? MOST_PLAN_LINES), goLive: goLiveOf(f, play), measured: measuredCredits(f, play), ...(plan ? { planned, built, ...(snap ? { starts: startsFacts(f, play, planOf(dir) ?? "") } : {}) } : {}),
       cost: { measured: measuredLine(f, play), spent: spentLine(f, play), others: othersLine(f, play), signals: signalPrices(f, play, "B"), estimate: estimated && estimated.source === "draft" ? runCost(estimated) : null },
       siblings: play.deliverable === "workflow" ? recordedLiveSiblings(f, play) : [], itself: play.deliverable === "workflow" ? recordedLiveItself(f, play) : undefined,
-      ...capsOf(f, play), untested: untestedSteps(f, play),
+      ...capsOf(f, play), untested: untestedSteps(f, play, opened?.draft),
       got: play.deliverable === "workflow" ? whoGotRows(f, play) : null, gets: sendLines(f, play, "B"), outs: optOutListLines(f, play, "B"), lists: savedListLines(f, play, "B"), undecided: undecidedAtB(f, play), records: optOutRecordLines(f, play, "B"), suppression: unusedSuppressionLines(f, play, "B"), keeps: play.deliverable === "workflow" ? namedLines(f, play, "B") : [],
-      owed: owedLines(f, play), refusal: gateBRefusal(f, play), ...(exportCommands(f, play).length ? { results: exportCommands(f, play) } : {}), later: laterLines(f, play), repsChanged: repsChangedLines(f, play), signals: engineSignalLines(f, play), trusts: trustsListLine(f, play),
+      owed: owedLines(f, play), todos: play.deliverable === "workflow" ? ackableTodos(f, play).map(({ key }) => ({ key })) : [], refusal: gateBRefusal(f, play), ...(exportCommands(f, play).length ? { results: exportCommands(f, play) } : {}), later: laterLines(f, play), repsChanged: repsChangedLines(f, play), signals: engineSignalLines(f, play), trusts: trustsListLine(f, play),
     };
   }
   const cuts = all && play.deliverable === "workflow" ? readCutCounts(dir) : { cuts: [], problem: null };

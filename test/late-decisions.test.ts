@@ -12,7 +12,7 @@ import { decidedSincePlan } from "../src/core/decided.ts";
 import { decide } from "../src/core/decisions.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { type GateDecision, isGateApproved, reviewGate } from "../src/core/gates.ts";
+import { decideGate as decideUnshown, type GateDecision, isGateApproved, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBlock } from "../src/core/gate-block.ts";
@@ -78,6 +78,8 @@ const points = (async () => {
 
 const shown = (f: Factory, gate: "A" | "B") => gateReviewLines(f, loadPlay(f, ref), gate).map((l) => ({ ...l, text: l.text.trim() }));
 const lines = (f: Factory, gate: "A" | "B") => shown(f, gate).map((l) => l.text).filter((l) => /^(?:NOT|STILL) IN THIS PLAY/.test(l));
+/** A plain yes, with every reason confirmed, from somebody who was shown no review. */
+const unshown = (f: Factory, gate: "A" | "B") => decideUnshown(f, ref, { ...YES[gate], confirmed: [YES.B.acceptUnverified] });
 const refusal = (step: () => unknown): string => {
   try {
     readBy(step);
@@ -109,7 +111,7 @@ for (const gate of ["A", "B"] as const) {
       // As `git merge` leaves the log: the line somebody else's gw wrote.
       appendFileSync(log(f), `${JSON.stringify({ key: "contacts.do_not_contact", value: "northwind.example", by: "kim", at: when })}\n`);
       expect([when, lines(f, gate)]).toEqual([when, ['NOT IN THIS PLAY: the client\'s decision contacts.do_not_contact: "northwind.example", which the plan was made without']]);
-      expect(refusal(() => decideGate(f, ref, YES[gate]))).toContain("contacts.do_not_contact");
+      expect(refusal(() => unshown(f, gate))).toContain("contacts.do_not_contact");
       expect(loadPlay(f, ref).status).toBe("gate");
     }
   }, 60_000);
@@ -129,7 +131,7 @@ for (const gate of ["A", "B"] as const) {
     ]);
     expect(showJson(f, loadPlay(f, ref)).gate!.decidedSincePlan.decisions).toContainEqual({ key: "outreach.sequencer", was: "instantly" });
     writeFileSync(fields(f), mapping); // Gate A refuses a changed field map before anything else
-    expect(refusal(() => decideGate(f, ref, YES[gate]))).toContain("outreach.sequencer");
+    expect(refusal(() => unshown(f, gate))).toContain("outreach.sequencer");
   }, 60_000);
 
   test(`Gate ${gate} names a decision made while Spec wrote the contract, which the plan was made with, and what writes the contract again`, async () => {
@@ -142,7 +144,8 @@ for (const gate of ["A", "B"] as const) {
       { text: `Approving goes ahead with the contract as it is. Only going back to Spec + Contract makes the play follow that decision: gw reject acme/p-01 --gate ${gate} --to spec --comment "Follow the client's decision reach.cooldown"`, tone: undefined },
     ]);
     // They have been told, so the yes counts; and going back to Spec takes the decision in.
-    decideGate(copy(f.root), ref, { ...YES[gate], expectedArtifactHash: reviewGate(f, ref, gate).hash });
+    const { hash } = reviewGate(f, ref, gate);
+    decideGate(copy(f.root), ref, { ...YES[gate], expectedArtifactHash: hash });
     decideGate(f, ref, { gate, decision: "rejected", to: "spec", comment: "Follow the client's decision reach.cooldown" });
     const play = await advance(f, ref, { runner: agents() });
     expect(play).toMatchObject({ stage: "gate_a", status: "gate" });
@@ -182,7 +185,8 @@ for (const gate of ["A", "B"] as const) {
     if (gate === "B") writeFileSync(join(playDir(f, ref), "verification.md"), "Changed");
     const words = "Skip accounts in EMEA";
     const said = refusal(() => decideGate(f, ref, { ...YES[gate], comment: words, expectedArtifactHash: hash }));
-    expect(said).toContain(`What you typed with it wasn't saved: "${words}". Type what still holds of it again.`);
+    // At Gate B words are only kept on record, so the command keeps them. At Gate A they may rule on another list.
+    expect(said).toContain(gate === "A" ? `What you typed with it wasn't saved: "${words}". Type what still holds of it again.` : ` --comment "${words}" `);
     expect(refusal(() => decideGate(f, ref, { ...YES[gate], comment: "yes", expectedArtifactHash: hash }))).not.toContain("wasn't saved");
   }, 60_000);
 }

@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { BUILT_GRAPH } from "../src/core/built-graph.ts";
 import type { DraftSteps } from "../src/core/gate-steps.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { differencesReadOut } from "../src/core/plan-graph.ts";
 import { loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import type { PlayState } from "../src/core/schemas.ts";
@@ -13,7 +12,7 @@ import { gateBReport } from "../src/core/review.ts";
 import { statusSays, writesSaid } from "../src/core/write-lines.ts";
 import { showJson } from "../src/cli/views.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { decideRead as decideGate, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;

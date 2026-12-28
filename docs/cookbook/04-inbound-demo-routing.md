@@ -131,6 +131,7 @@ In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `Q7
 <!-- walkthrough: practice-gates -->
 
 ```bash
+gw show acme/inbound-01
 gw approve acme/inbound-01 --gate A --waive-gold 'Going ahead without past results'
 gw show acme/inbound-01
 gw approve acme/inbound-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2'

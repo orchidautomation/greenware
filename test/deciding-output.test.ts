@@ -83,6 +83,7 @@ test("a play from Clarify to done through the deciding commands, each one styled
   styled(gw("reject", "acme/la-01", "--gate", "A", "--comment", "drop the EU rows from the seed list"), "✓ Rejected Gate A for acme/la-01: back to Plan with your comment", "→ gw show acme/la-01");
   refusal(gw("approve", "acme/la-01", "--gate", "B"), "gw: acme/la-01 is not waiting at Gate B: it's at Gate A.", "gw show acme/la-01");
 
+  gw("show", "acme/la-01");
   const a = gw("approve", "acme/la-01", "--gate", "A");
   styled(a, "✓ Approved Gate A for acme/la-01", "→ gw show acme/la-01");
   expect(a.lines.some((l) => l.startsWith("acme/la-01 is at Gate B: "))).toBe(true);

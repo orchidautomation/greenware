@@ -214,6 +214,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     stopPlay(t.f, ref, { comment: "leave it for now" });
     recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", noValue: true });
     expect(resetForRetry(t.f, ref).status).toBe("ready");
+    await yesOnceMore();
     await go();
     expect([now().status, published(), builds()]).toEqual(["done", 1, 1]);
   });
@@ -682,6 +683,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     wait({});
     recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", noValue: true });
     expect(nextStep(t.f, now()).command).toBe("gw run acme/old --detach");
+    await yesOnceMore();
     await go();
     expect([now().status, published()]).toEqual(["done", 1]);
   });
