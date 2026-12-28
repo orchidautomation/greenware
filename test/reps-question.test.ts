@@ -15,7 +15,7 @@ import { acceptFindings, advance, stopPlay } from "../src/core/engine.ts";
 import { clientDir, type Factory, loadClient, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { gateAList, noteAudienceChanges } from "../src/core/gate-asks.ts";
 import { decisionErrors, gateDecisions } from "../src/core/gate-decisions.ts";
-import { correctReading, decideGate, GATE_ARTIFACTS, type GateDecision, gateHash, loadApproval, ReasonShown, reopenGate, reviewGate, ruledAtGateA } from "../src/core/gates.ts";
+import { correctReading, decideGate, GATE_ARTIFACTS, gateChangesSince, type GateDecision, gateHash, loadApproval, ReasonShown, reopenGate, reviewGate, ruledAtGateA } from "../src/core/gates.ts";
 import { acknowledge } from "../src/core/inbox-acks.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { AddressError, refuseClientAddresses } from "../src/core/kept-addresses.ts";
@@ -212,8 +212,7 @@ test.each(CHANGES)("%s after the review: every refusal that prints the next comm
   for (const given of [{ ...all, expectedArtifactHash: hash }, all]) {
     writeFileSync(join(dir(), ".greenware", "gate-preview", "A.json"), before);
     const said = saysOf(() => approve(given));
-    expect(said).toContain(MOVED);
-    for (const line of lines) expect(said).toContain(line);
+    for (const line of [MOVED, "Who gets the work, and whom a yes saves:", ...lines]) expect([line, said.split(line).length - 1]).toEqual([line, 1]);
     expect(printed(said)).toContain("--expect");
   }
   // The popup shows the gate as it is now, and has the same lines.
@@ -222,6 +221,38 @@ test.each(CHANGES)("%s after the review: every refusal that prints the next comm
   for (const line of lines) expect(seen).toContain(line);
   expect(loadApproval(t.f, REF, "A")).toBeNull();
   expect(readFileSync(join(clientDir(t.f, "acme"), "reps", "reps.json"), "utf8")).not.toContain('"by":"gw"');
+});
+
+test("what a person was shown holds the reps and the field owners come from: a yes to the screen before is refused, and names stay where git doesn't look", () => {
+  everyone();
+  const field = (name: string, label: string) => list(FOUND, loadReps(t.f, "acme").reps, { from: { on: "companies", field: name, label } });
+  field("sfdc_owner_id", "Salesforce Owner ID");
+  const { hash } = reviewGate(t.f, REF, "A");
+  const preview = join(dir(), ".greenware", "gate-preview", "A.json");
+  const before = readFileSync(preview, "utf8");
+  const { previews: [kept] } = JSON.parse(before);
+  expect(Object.values(kept.repsShown)).toContain("Ana Novak, ana@acme.example, active");
+  expect(kept).toMatchObject({ reps: expect.any(String), ownerField: 'the company field sfdc_owner_id ("Salesforce Owner ID")' });
+  field("audf_owner", "Account Owner");
+  for (const given of [{ expectedArtifactHash: hash }, {}]) {
+    writeFileSync(preview, before);
+    const said = saysOf(() => approve({ ...given, comment: "all as recommended" }));
+    expect(said.split(`A record's owner comes from the company field audf_owner ("Account Owner") now, and came from the company field sfdc_owner_id ("Salesforce Owner ID") when you reviewed it.`)).toHaveLength(2);
+  }
+  expect(loadApproval(t.f, REF, "A")).toBeNull();
+  // The refusal showed it as it is now: that one counts, and what it leaves on record for git names nobody.
+  approve({ comment: "all as recommended" });
+  expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "approved" });
+  expect(spawnSync("grep", ["-rlE", "(Ana|Ben|Cleo|Dev|Eli) Novak|(ana|ben|cleo|dev|eli)@acme", clientDir(t.f, "acme"), join(t.f.root, "plays"), "--exclude-dir=.greenware", "--exclude-dir=reps"], { encoding: "utf8" }).stdout).toBe("");
+});
+
+test("a play that hands nothing to a rep is shown nothing of their list, so a change there asks nothing again", () => {
+  everyone();
+  const plan = join(dir(), "plan.md");
+  writeFileSync(plan, readFileSync(plan, "utf8").replaceAll(WHO_NODE, "Sort the rows"));
+  reviewGate(t.f, REF, "A");
+  const since = () => { const { hash } = reviewGate(t.f, REF, "A"); confirm([0, "left, Ben Novak takes over"]); return gateChangesSince(t.f, REF, "A", hash); };
+  expect(since()).toMatchObject({ same: true, reps: false, rest: [] });
 });
 
 test("a popup that was open while the list changed shows who a yes saves now, before it says yes to anything", async () => {
