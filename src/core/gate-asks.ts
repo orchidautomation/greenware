@@ -17,6 +17,7 @@ import { NO_REPS, nothingHandedOff } from "./play-reps.ts";
 import { changeCommand, loadQuestions, questionsPrint } from "./questions.ts";
 import { oneLine, visible } from "./reasons.ts";
 import { todoText } from "./review.ts";
+import { planLists, undecidedText } from "./saved-lists.ts";
 import type { AcceptedByYes, Covered, PlayState } from "./schemas.ts";
 import { applySetup, loadPrereqs, pendingBuildTodos, type SavedAudienceChange } from "./setup.ts";
 
@@ -29,10 +30,10 @@ import { applySetup, loadPrereqs, pendingBuildTodos, type SavedAudienceChange } 
  * (`Covered`) goes into the hash the person approves with, so a yes never covers something they weren't shown.
  */
 
-export type ConsentFlag = "--ack-todo" | "--allow-table" | "--waive-field-map" | "--update-audience";
+export type ConsentFlag = "--ack-todo" | "--allow-table" | "--waive-field-map" | "--update-audience" | "--without-list";
 
 export interface GateAsk {
-  kind: "decision" | "todo" | "table" | "field_map" | "audience";
+  kind: "decision" | "todo" | "table" | "field_map" | "audience" | "list";
   /** What saying yes means, on one line. */
   text: string;
   /** A decision: the number or key a ruling on it starts with, and whether "as recommended" answers it. */
@@ -80,7 +81,7 @@ const stop = (s: string) => oneLine(s).replace(/[.\s]+$/, "");
 const clean = <T extends object>(items: readonly T[], key: keyof T): T[] => items.map((x) => ({ ...x, [key]: visible(String(x[key])) }));
 
 /**
- * What each consent the plan needs says yes to: to-dos Build needs, tables, duplicate fields, saved audiences. One the
+ * What each consent the plan needs says yes to: to-dos Build needs, tables, duplicate fields, saved audiences, opt-out lists it leaves out. One the
  * person gave for this same to-do or table, before the play went back to Plan by itself, isn't asked again.
  */
 export function consentAsks(f: Factory, play: PlayState): GateAsk[] {
@@ -95,6 +96,7 @@ export function consentAsks(f: Factory, play: PlayState): GateAsk[] {
     ...(prereqs?.existingTables ?? []).filter((use) => !allowed.includes(use)).map((use): GateAsk => ({ kind: "table", flag: { name: "--allow-table", value: use }, text: `${use}: ${use.startsWith("source:") ? "the workflow reads this table's rows" : "you import a CSV into this table by hand"}` })),
     ...(map.length ? [{ kind: "field_map", flag: { name: "--waive-field-map", value: fieldMapToken(f, play, gateHash(f, play, "A"), map) }, text: `approving creates new fields that duplicate ones the client has: ${map.map((r) => `"${oneLine(r.field)}" (fields.${r.concept}: ${stop(r.reason)})`).join("; ")}` } satisfies GateAsk] : []),
     ...loadAudienceChanges(f, play).map((c): GateAsk => ({ kind: "audience", flag: { name: "--update-audience", value: c.id }, change: { saved: c.saved, reviewed: c.reviewed, ...(c.reach ? { reach: c.reach } : {}) }, text: `approving changes a saved audience: ${c.lines.map((l) => oneLine(l)).join("; ")}` })),
+    ...planLists(f, play).undecided.map((x): GateAsk => ({ kind: "list", flag: { name: "--without-list", value: x.list }, text: undecidedText(f, play, x) })),
   ], "text");
 }
 
@@ -201,9 +203,9 @@ export function rulingsFor(asks: readonly GateAsk[]): string {
 }
 
 /** The consents an approval was given, by flag. */
-export interface Consents { ackTodos?: string[]; allowTables?: string[]; updateAudiences?: string[]; waiveFieldMap?: string }
+export interface Consents { ackTodos?: string[]; allowTables?: string[]; updateAudiences?: string[]; withoutLists?: string[]; waiveFieldMap?: string }
 
-const LISTS = { "--ack-todo": "ackTodos", "--allow-table": "allowTables", "--update-audience": "updateAudiences" } as const;
+const LISTS = { "--ack-todo": "ackTodos", "--allow-table": "allowTables", "--update-audience": "updateAudiences", "--without-list": "withoutLists" } as const;
 
 /** The consents a list asks for that `given` lacks. */
 export const missingConsents = (asks: readonly GateAsk[], given: Consents): GateAsk[] =>

@@ -18,9 +18,10 @@ import { z } from "zod";
 import { type Factory, loadClient, FactoryError } from "./factory.ts";
 import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
+import { mapMoved } from "./shown.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "./play.ts";
 import { clientDir } from "./factory.ts";
-import { planDescribesData, planSuppressionLists } from "./validate.ts";
+import { planSuppressionLists } from "./validate.ts";
 import { leavesOutKept } from "./leaves-out.ts";
 import { keepGraphOut, onRepList, repsGraphErrors } from "./play-reps.ts";
 import { draftSends, planned } from "./send-to.ts";
@@ -33,6 +34,8 @@ import { builtOptOuts } from "./opt-out-records.ts";
 import { ownLists, publishProblem, rebuildListsCommand, submittedProblem } from "./live-lists.ts";
 import { type BuiltLists, builtLists, specLists, stepScript } from "./held-lists.ts";
 import { rememberListCheck } from "./list-checks.ts";
+import { listsSinceGateB } from "./saved-lists.ts";
+import { listProblems, suppressionListDrift } from "./suppression.ts";
 import { withOutputs } from "./list-reads.ts";
 import { asideSteps, ListTests } from "./list-tests.ts";
 import { functionEvidenceHash, readSnapshot, snapshotOf, snapshotRecord } from "./snapshot.ts";
@@ -276,7 +279,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     const reasons = deltaReasons(differences, build.planDeltas);
     planDiff = { source: plan.source, differences: differences.map((d) => differenceLine(d, reasons.get(`${d.kind}:${d.key}`))) };
     // ORCHID-249: every planned factory suppression list must sit in the built workflow with its generated code verbatim and wired downstream.
-    if (planDescribesData(dir) && existsSync(join(dir, "plan.md"))) {
+    if (existsSync(join(dir, "plan.md"))) {
       const lists = planSuppressionLists(readFileSync(join(dir, "plan.md"), "utf8"));
       if (lists.length) {
         // Node and edge reads go through builtGraph, the one parser of Clay's graph shapes; only `code` comes from the raw node.
@@ -842,6 +845,12 @@ export function pendingFunction(f: Factory, play: PlayState): string | null {
   return id && snap ? pendingText(play, snap, id, submittedLists(f, play, snap, "human")) : null;
 }
 
+/** What a list saved while Publish was at work means for the yes at Gate B, or null: one the draft doesn't hold, or a newer version of one it does. Read from the client's files, right before the call that publishes. */
+function listsJustSaved(f: Factory, play: PlayState, snap: SnapshotRecord, approval: Approval | null): string | null {
+  const old = suppressionListDrift(f, play, snap.suppressionHashes);
+  return listsSinceGateB(f, play, approval?.savedLists) ?? (old.length ? `the saved opt-out list${old.length === 1 ? "" : "s"} ${old.join(", ")} changed after Build, and the draft still holds ${old.length === 1 ? "the earlier one" : "the earlier ones"}.` : null);
+}
+
 function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): PublishResult {
   const dir = playDir(f, play);
   const target = snap.functionTarget;
@@ -869,6 +878,8 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     }
     const list = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
     if (list.exitCode || (list.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return { ok: false, error: "The function draft changed after Gate B; re-verify and re-approve" };
+    const late = listsJustSaved(f, play, snap, approval);
+    if (late) return { ok: false, backToGateB: true, error: `Publish came back and published nothing, because your approval doesn't cover this: ${late}` };
     mkdirSync(dirname(journal), { recursive: true });
     writeFileSync(journal, JSON.stringify(submission), { flag: "wx", mode: 0o600 });
     const result = clayx(["workflows", "groups", "publish-as-function", snap.workflowId, target.groupId], {
@@ -1077,6 +1088,8 @@ function publishPlay(f: Factory, play: PlayState, { owed, unasked }: PublishRun,
       return { ok: false, error: (e as Error).message };
     }
   }
+  const [damaged] = listProblems(f, play.client);
+  if (damaged) return { ok: false, error: `${damaged.text}, then gw retry ${refString(play)}. gw published nothing now` };
   if (!isGateApproved(f, play, "B")) return { ok: false, error: gateApprovalProblem(f, play, "B") };
   const unfollowed = answersInTheWay(f, play);
   if (unfollowed) return { ok: false, error: unfollowed };
@@ -1090,6 +1103,8 @@ function publishPlay(f: Factory, play: PlayState, { owed, unasked }: PublishRun,
     if (drift.length) return { ok: false, error: driftError(drift) };
     const calls = submitted ? null : publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits: [], unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, loadApproval(f, play, "B")?.uncheckedCalls);
     if (calls) return { ok: false, error: `${calls}. Nothing was published` };
+    const news = submitted ? null : listsSinceGateB(f, play, loadApproval(f, play, "B")?.savedLists);
+    if (news) return { ok: false, backToGateB: true, error: `Publish came back and published nothing, because your approval doesn't cover this: ${news}` };
     const published = publishFunction(f, play, snap);
     const result = published.ok && play.deliverable === "routine" ? registerRoutine(f, play, snap) : published;
     if (result.ok) writeNativeOps(f, play);
@@ -1241,17 +1256,21 @@ function publishPlay(f: Factory, play: PlayState, { owed, unasked }: PublishRun,
   found = neverOnAtPublish(f, play);
   if ("shut" in found) return { ok: false, final: true, error: `${found.shut.why}. gw published nothing now. ${known()}. ${neverOnReopen(play)}` };
   if ("unread" in found) return { ok: false, passing: found.passing, error: `${found.unread}. gw published nothing now. ${known()}. gw retry ${refString(play)} reads it again${found.wrong ? `. If that keeps failing: ${neverOnReopen(play).replace(/^H/, "h")}` : ""}` };
-  // What stays off is the person's to decide, and they decided on what Gate B showed them.
-  const unseen = offUnseen(found, approval?.staysOff);
-  if (unseen) {
+  // What stays off and whom it leaves out are the person's to decide, and they decided on what Gate B showed them.
+  const off = [offUnseen(found, approval?.staysOff), mapMoved(f, play, approval?.shown)].filter(Boolean).join(" And ") || null;
+  // What the draft calls, and the lists nobody could check: before anything is sent, and after a publish that already happened was recorded.
+  const calls = off ? null : publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits, unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, approval?.uncheckedCalls);
+  /** Back to Gate B with nothing published, and with golive.md's edits out of the draft. */
+  const notCovered = (unseen: string): PublishResult => {
     const live = elsewhere();
     if (live) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. ${live}. Then gw retry ${refString(play)} takes the play back to Gate B` };
     const why = edits.length ? revertGoLive(f, play, snap, approval!.artifactHash, edits) : null;
     if (why) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. golive.md's edits are still in the draft, and putting the tested values back failed: ${why}. gw retry ${refString(play)} tries again, and then takes the play back to Gate B` };
     return { ok: false, backToGateB: true, error: `Publish came back and published nothing, because your approval doesn't cover this: ${unseen}` };
-  }
-  // What the draft calls, and the lists nobody could check: before anything is sent, and after a publish that already happened was recorded.
-  const calls = publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits, unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, approval?.uncheckedCalls);
+  };
+  // So is a list saved, or saved again, since they approved: this play doesn't apply it.
+  const unseen = off ?? (calls ? null : listsSinceGateB(f, play, approval?.savedLists));
+  if (unseen) return notCovered(unseen);
   if (calls) {
     const live = elsewhere();
     return { ok: false, error: live ? `${calls}. gw published nothing now. ${live}` : `${calls}. Nothing was published` };
@@ -1279,6 +1298,9 @@ function publishPlay(f: Factory, play: PlayState, { owed, unasked }: PublishRun,
     publishing = prepared.goLiveSnapshotId;
     goingLive = prepared.applied;
   }
+  // Clay was asked a lot since the map and the lists were read, and somebody may have answered or saved one meanwhile.
+  const late = [mapMoved(f, play, approval?.shown), listsJustSaved(f, play, snap, approval)].filter(Boolean).join(" And ");
+  if (late) return notCovered(late);
   let r = clay(f, play, "publish", ["workflows", "publish", snap.workflowId, "--no-launch-sequences", "--name", `greenware ${play.id}`]);
   let out = r.json as { workflow?: { publishedSnapshotId?: string }; publishedVersion?: { id: string; number: number | null } } | undefined;
   // Workspaces that require approval for publishing answer with an approval request. Gate B is the

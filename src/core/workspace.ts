@@ -6,7 +6,7 @@ import { readHere } from "./client-facts.ts";
 import { Reads } from "./client-reads.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
-import { filtersMissing, hiddenSays, keepFacts, rawFacts } from "./kept-filter.ts";
+import { filtersMissing, hiddenSays, hidesFilters, keepFacts, rawFacts } from "./kept-filter.ts";
 import { hideClayText } from "./private-data.ts";
 import { canonical } from "./integrity.ts";
 import { recordedAudiences } from "./live-audience.ts";
@@ -249,7 +249,8 @@ export const audiencesSaid = (k: number) => `${k.toLocaleString("en-US")} saved 
 function canReuseCached(prev: WorkspaceAudience | undefined, listedUpdatedAt: string | null): prev is WorkspaceAudience {
   if (!prev) return false;
   if (!listedUpdatedAt || prev.updatedAt !== listedUpdatedAt) return false;
-  return prev.filter !== undefined && prev.count !== undefined && prev.countedAt !== undefined && !prev.countError;
+  // Null: this machine doesn't know it. Clay is asked again, also where it did say there is none.
+  return prev.filter !== undefined && prev.filter !== null && prev.count !== undefined && prev.countedAt !== undefined && !prev.countError;
 }
 
 export async function refreshWorkspace(f: Factory, clientId: string, clay: Reads = new Reads()): Promise<WorkspaceFacts> {
@@ -327,16 +328,24 @@ async function readWorkspace(f: Factory, clientId: string, clay: Reads): Promise
   });
 
   const warnings: string[] = [];
+  /** The audiences Clay said have no filter. */
+  const none = new Set<string>();
   const entriesByEntity = new Map<string, WorkspaceAudience[]>();
   const toFetch: Array<{ entityType: string; index: number; id: string; listedUpdatedAt: string | null }> = [];
 
   lists.forEach((t, i) => {
     // Clay pages audiences 50 at a time. A walk that can't finish leaves this type unknown, never cut short.
+    let failed = "the list was cut short";
     const data = allPages<ListedAudience>((cursor) => {
       const r = cursor.length ? clay.one(["audiences", "list", "--entity-type", t, ...cursor], o) : reads[counts.length + i]!;
+      if (r.exitCode !== 0) failed = errorMessage(r.stderr, r.exitCode);
       return r.exitCode === 0 ? r.json : undefined;
     });
-    if (!data) return;
+    if (!data) {
+      // Without the list every filter of this type would go from the file, hidden ones too: it stays as it is.
+      if (prior && hidesFilters(path, t)) throw new FactoryError(`Couldn't read ${clientId}'s saved ${t === "companies" ? "company" : "people"} audiences, so workspace.json stays as it was: ${failed}`);
+      return;
+    }
     const entityPrior = priorByEntity.get(t);
     const list: WorkspaceAudience[] = [];
     for (const a of data) {
@@ -381,7 +390,9 @@ async function readWorkspace(f: Factory, clientId: string, clay: Reads): Promise
     const r = detailReads[i]!;
     const entry = entriesByEntity.get(item.entityType)![item.index]!;
     if (r.exitCode !== 0) {
-      entry.filter = null;
+      // Clay's list says it hasn't changed since it was read: the filter is still the one it has.
+      const prev = priorByEntity.get(item.entityType)?.get(item.id);
+      entry.filter = item.listedUpdatedAt && prev?.updatedAt === item.listedUpdatedAt ? prev.filter ?? null : null;
       entry.count = null;
       entry.countedAt = null;
       entry.countError = `audiences get failed: ${errorMessage(r.stderr, r.exitCode)}`;
@@ -389,6 +400,7 @@ async function readWorkspace(f: Factory, clientId: string, clay: Reads): Promise
     }
     const body = r.json as { filter?: unknown; entityType?: unknown; updatedAt?: unknown; description?: unknown } | undefined;
     entry.filter = body?.filter ?? null;
+    if (body && "filter" in body && entry.filter === null) none.add(entry.id);
     if (typeof body?.updatedAt === "string" && body.updatedAt.length > 0) entry.updatedAt = body.updatedAt;
     if (body?.description !== undefined && (typeof body.description === "string" || body.description === null)) {
       entry.description = body.description === null ? null : hideClayText(body.description);
@@ -462,7 +474,7 @@ async function readWorkspace(f: Factory, clientId: string, clay: Reads): Promise
   if (warnings.length > 0) facts.warnings = warnings;
 
   // The committed file holds no value of a filter; everything below works on Clay's own.
-  writeJson(path, keepFacts(path, facts));
+  writeJson(path, keepFacts(path, facts, none));
   // A recipe whose saved audience changed or is gone is superseded now, before any play reuses it (ORCHID-421).
   reconcileRecipes(f, clientId, facts);
   return facts;

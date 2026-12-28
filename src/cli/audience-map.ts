@@ -71,6 +71,20 @@ function companies(examples: readonly AudienceMapExample[]): SheetFact[] {
   });
 }
 
+/**
+ * The map in the order a terminal shows it. While every list and field is on it by name, those come first and the questions
+ * last, right above the command that answers them: the end of a long page is what stays on the screen. A short one starts
+ * with who opted out.
+ */
+function inOrder(facts: readonly SheetFact[]): SheetFact[] {
+  const names = facts.filter((x) => /^never_contact\.(?:people|companies)$/.test(x.key));
+  if (!names.length) return [...facts];
+  // Who opted out is one question with the lines under it, and what nobody knows needs an answer too.
+  const asks = (x: SheetFact) => /^never_contact(?:\.|$)/.test(x.key) || Boolean(x.ask) || x.state === "gap";
+  const rest = facts.filter((x) => !names.includes(x));
+  return [...names, ...rest.filter((x) => !asks(x)), ...rest.filter(asks)];
+}
+
 export async function audienceMapCommand(f: Factory, clientId: string, a: AudienceMapArgs, emit: (value: unknown) => void, inputs: AudienceMapInputs = INPUTS): Promise<number> {
   const client = loadClient(f, clientId);
   // On stderr: a real workspace takes a while, and --json stays one value.
@@ -144,7 +158,7 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   const yes = section.facts.find((x) => x.key === "never_contact.yes");
   const isAside = (x: SheetFact) => x.key === "set_aside";
   const short = [...section.facts.filter((x) => !x.key.startsWith("example.") && !isAside(x) && x !== yes), ...companies(map?.examples ?? []), ...section.facts.filter(isAside)];
-  for (const x of a.details ? section.facts.filter((x) => x !== yes) : short) {
+  for (const x of inOrder(a.details ? section.facts.filter((x) => x !== yes) : short)) {
     const entity = x.key === "never_contact.people" ? "people" : x.key === "never_contact.companies" ? "companies" : null;
     const lists = entity && map?.optOuts ? unshownFields(map.optOuts, entity).map(([line, field]): [string, string] => [line, `gw client audience map ${clientId} --values ${shellArg(field)}`]) : [];
     for (const l of factLines(x, width, a.details, lists)) console.log(l);

@@ -48,5 +48,7 @@ export const lookedUp = (n: Raw, fields: readonly string[]): Pin[] => Object.ent
 export interface ListStep {
   id: string;
   fields: readonly string[];
+  /** Its code is the generated one, which looks up each of them that it is given. */
+  each?: true;
 }
 export type Nodes = ReadonlyMap<string, GraphNode>;

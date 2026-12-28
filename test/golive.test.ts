@@ -415,7 +415,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       add("Tell the account owner", step as { nodeType: string }, byDefault ? otherwise : rule);
       add("Nothing to do", { nodeType: "code", code: "def handler(context):\n    return {}\n" } as { nodeType: string }, byDefault ? rule : otherwise);
       writeFileSync(file, JSON.stringify(b));
-    }, { gets: { "Tell the account owner": step === TASK ? "a Clay user" : "nobody" } });
+    }, { gets: { "Tell the account owner": step === TASK ? "a Clay user" : JSON.stringify(step).includes("mcpServers") ? "a system: Notion" : "nobody" } });
     const TASK = { nodeType: "tool", repTask: { title: "Call the champion" } };
     const ops = (ref: PlayRef) => readFileSync(join(playDir(t.f, ref), "ops.md"), "utf8");
     const gateLines = (ref: PlayRef) => gateReviewLines(t.f, loadPlay(t.f, ref), "B");

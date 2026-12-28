@@ -26,7 +26,9 @@ import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswer
 import { z } from "zod";
 import { BuildRecord, BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
-import { planListsMissing, refreshListCode } from "./suppression.ts";
+import { planListErrors } from "./saved-lists.ts";
+import { nobodySends } from "./send-to.ts";
+import { listProblems, planListsMissing, refreshListCode } from "./suppression.ts";
 import { audienceResolutionInputs, markedPlanErrors, validateStage } from "./validate.ts";
 import { audienceMapNote, audienceMapWarnings, recheckAudienceMap } from "./audience-map.ts";
 import { lostRecipes } from "./audience-recipes.ts";
@@ -112,6 +114,7 @@ import { untestedBecause } from "./untested.ts";
 import { failedOnDisk, failedPrompt, failedSoFar } from "./failed-checks.ts";
 import { endSample, samplePrompt, startSample, stillProven } from "./test-sample.ts";
 import { cutLine, previewCuts, utc } from "./cuts.ts";
+import { andList } from "./icp-rule.ts";
 import { sizeSearch } from "./searches.ts";
 import { settleSaid } from "./said-done.ts";
 import { afterDeath, blockedIfOpen, clayTrouble, clearUntold, type Clock, goOnAfterLogin, lookFirst, loginWait, passingOf, refuseWhileOpen, settled, stoppedToLook, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workBegan } from "./wait-out.ts";
@@ -961,8 +964,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
 }
 
 /**
- * A plan whose `## Audiences` table describes data (planDescribesData) applies factory suppression lists. One
- * the client hasn't saved is for a person to supply, not for the planner to retry: the play waits, naming each `gw client suppression` command, and
+ * A list the plan applies and the client hasn't saved is for a person to supply, not for the planner to retry: the play waits, naming each `gw client suppression` command, and
  * goes on to Gate A once they all exist (no re-plan). Null when nothing is missing.
  */
 function awaitSuppressionLists(f: Factory, play: PlayState): PlayState | null {
@@ -1385,6 +1387,8 @@ const wholeTargetsPrompt = (dir: string, stage: StageId) =>
 /** What a play that went back to Plan by itself needs of every plan after it. */
 function replannedPrompt(play: PlayState): string {
   if (!play.replanned) return "";
+  const nobody = nobodySends(play.replanned.errors);
+  if (nobody.length) return `\n\n## Why this plan is written again\n\nThe person had approved this plan, and Build couldn't finish on it: its table gives steps to \`nobody\` that can reach somebody. Greenware sent it back, not the person. Keep everything else as they approved it, and ask them nothing they have already answered. For each step below, either plan it with what only reads (say in \`## Primitives\` which action), or write in "Who gets it" who or what gets something from it. When any step reaches somebody, every saved opt-out list needs its step and rule before it. What the check said:\n\n${nobody.map((x) => `- ${x.error}`).join("\n")}\n`;
   return `\n\n## Why this plan is written again\n\nThe person had approved this plan, and no Build could finish on it: golive.md didn't say how what it holds off in tests is switched on after Gate B. Greenware sent it back, not the person. Keep everything else as they approved it, and ask them nothing they have already answered. Write golive.md so that its edits open each of these, and make plan.md agree with it. What the check said:\n\n${play.replanned.errors.map((e) => `- ${e.split(". A person runs: ")[0]}`).join("\n")}\n`;
 }
 
@@ -1637,6 +1641,15 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (problem) {
     play = finishAttempt(f, ref, run, key, "blocked", [problem]);
     return setStatus(f, play, "blocked", problem);
+  }
+  if (["plan", "build", "verify"].includes(play.stage) && (play.deliverable === "workflow" || play.deliverable === "function")) {
+    // A damaged opt-out list can't be applied or said to be: a person saves it again before anything is spent.
+    const [damaged] = listProblems(f, play.client);
+    if (damaged) {
+      const said = `${damaged.text}, then gw retry ${refString(play)}`;
+      play = finishAttempt(f, ref, run, key, "blocked", [said]);
+      return setStatus(f, play, "blocked", said);
+    }
   }
   if (play.stage === "verify" && play.deliverable === "workflow") {
     // A signal trigger has no test rows of its own: the engine makes its events, so nobody has to (ORCHID-739).
@@ -1910,7 +1923,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       if (!existsSync(join(ctx.dir, "requirements.json"))) errors = ["requirements.json is missing: Plan may update it, never delete it"];
       else errors = keysLeftBlockedWithoutRuling(f, play).map((k) => `requirements.json: ${k} was blocked after Research and isn't now, but no ruling of the person names it. Only the person rules on a blocked requirement: keep it blocked, with your recommendation`);
     }
-    if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...decisionErrors(ctx.dir, play.deliverable), ...riskErrors(ctx.dir), ...testCaseErrors(ctx.dir), ...repsPlanErrors(f, play)];
+    if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...decisionErrors(ctx.dir, play.deliverable), ...riskErrors(ctx.dir), ...testCaseErrors(ctx.dir), ...repsPlanErrors(f, play), ...planListErrors(f, play)];
     if (!errors.length && play.stage === "spec" && buildsFunction(play.deliverable)) errors = decisionErrors(ctx.dir, play.deliverable);
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = untrueReasons(f, play);
     // Beside whatever else is wrong, so one more attempt can settle all of it. Sent back once, while an attempt is left: a
@@ -1968,6 +1981,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (movedOn.length && reportMoved(f, play)) return backToVerify(f, play);
     const flawed = trailingFlawed(loadPlay(f, ref));
     const repeated = repeatsLastFailure(loadPlay(f, ref), errors);
+    // Build was told to take out what can send and couldn't, so the plan is what is wrong: Plan says who gets it.
+    const able = play.stage === "build" && (repeated !== null || flawed >= f.config.maxStageAttempts) ? nobodySends(errors) : [];
+    const back = able.length ? replanByItself(f, ref, `The approved plan said that nobody gets anything from ${andList(able.map((x) => `"${x.step}"`))}, and what Build made of ${able.length === 1 ? "it" : "them"} can reach somebody. Plan wrote it again; your earlier answers are kept.`, able.map((x) => x.error)) : null;
+    if (back) return back;
     if (repeated !== null) return setStatus(f, play, "manual", `${def.title} failed validation ${flawed} times: attempt ${attempt} failed with the same errors as attempt ${repeated}, so another attempt on the same inputs can't pass: ${errors[0]} (attempt ${attempt} of this visit, ${play.attemptSeq} total)`);
     if (flawed < f.config.maxStageAttempts) {
       appendEvent(f, ref, "stage.retry", { attempt: attempt + 1, errors }, play.stage);

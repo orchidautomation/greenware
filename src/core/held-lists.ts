@@ -9,7 +9,7 @@ import type { GoLiveEdit } from "./golive.ts";
 import { type Called, listEditErrors, listInput, listPaths, ANSWER, listUse, lookups, OLDER_ANSWER, withEdits } from "./list-use.ts";
 import { calledVersions, type Read, undeclared } from "./list-reads.ts";
 import type { SnapshotRecord } from "./schemas.ts";
-import { isOlderCode, listFingerprint, listKind, namedLists, stepNamedFor, suppressionListHash, suppressionLists } from "./suppression.ts";
+import { DAMAGED, isOlderCode, LIST_INPUTS, listFingerprint, listKind, listProblem, namedLists, stepNamedFor, suppressionListHash, suppressionLists } from "./suppression.ts";
 
 /**
  * Which opt-out lists a workflow's own steps hold (ORCHID-762). A list is known current, known old, or not known. The
@@ -163,10 +163,10 @@ function usedLists(graph: unknown, members?: readonly string[]) {
     const lists = script === null ? (n.nodeType === "code" ? [stepNamedFor(String(n.name ?? "")) ?? []].flat() : []) : headerLists(script);
     // Its own code says what it looks people up by, and what it answers. Hidden, or somebody else's, it may be either.
     const kind = script === null ? null : listKind(script);
-    const fields = kind ? [kind] : ["email", "domain"];
     const older = kind !== null && isOlderCode(script!);
+    const fields = kind ? (older ? [kind] : LIST_INPUTS[kind]) : ["email", "domain"];
     const says = kind === null ? undefined : older ? [OLDER_ANSWER] : [ANSWER];
-    return lists.length ? [{ step: stepName(n), node: String(n.id), lists, fields, older, input: listInput(graph, String(n.id), fields), ...listUse(graph, String(n.id), members, says ?? [ANSWER, OLDER_ANSWER]) }] : [];
+    return lists.length ? [{ step: stepName(n), node: String(n.id), lists, fields, older, ...(kind ? { each: true as const } : {}), input: listInput(graph, String(n.id), fields), ...listUse(graph, String(n.id), members, says ?? [ANSWER, OLDER_ANSWER]) }] : [];
   });
 }
 
@@ -184,8 +184,11 @@ export function idleLists(graph: unknown, members?: readonly string[], callers: 
     if (x.input === "none") return [`nothing is pinned to the input \`${field}\` of the step ${x.step}, so it ${none}. Pin it in its inputSchema to the trigger, or to an earlier step that has it: ${pin}`];
     if (x.input === "late") return [`the input \`${field}\` of the step ${x.step} is pinned to a step that doesn't run before it, so it ${none}. Pin it in its inputSchema to the trigger, or to an earlier step that has it: ${pin}`];
     const missing = read ? lookups(graph, x.node, x.fields).flatMap((p) => undeclared(graph, p, read) ?? []) : [];
-    if (missing.length) return missing.map((m) => `the input \`${field}\` of the step ${x.step} is pinned to \`${m.path}\` of ${m.from}, which doesn't give that, so it clears nobody. ${m.from === "the trigger" ? "The trigger" : m.from} gives ${m.known.slice(0, 12).map((k) => `\`${k}\``).join(", ")}${m.known.length > 12 ? ` and ${m.known.length - 12} more` : ""}. Pin it to the one that holds one ${x.fields[0]}, or add a step before it that returns one`);
-    if (x.used) return [];
+    if (missing.length) return missing.map((m) => `the input \`${field}\` of the step ${x.step} is pinned to \`${m.path}\` of ${m.from}, which doesn't give that, so it ${lookups(graph, x.node, x.fields).length > 1 ? "looks up less than it should" : "clears nobody"}. ${m.from === "the trigger" ? "The trigger" : m.from} gives ${m.known.slice(0, 12).map((k) => `\`${k}\``).join(", ")}${m.known.length > 12 ? ` and ${m.known.length - 12} more` : ""}. Pin it to the one that holds one ${x.fields[0]}, or add a step before it that returns one`);
+    if (x.used) {
+      const joined = members && x.lists.every((name) => callers.includes(name)) ? undefined : listPaths(graph, [{ id: x.node, fields: x.fields }], { members }).joined;
+      return joined === undefined ? [] : [`the rule ${quoted(joined)} sends whoever the step ${x.step} cleared and whoever it didn't to the same step, so whoever is on the list goes on like everyone else. Give the rule on \`$.clear\` (operator True) the route that goes on, and a default route to a step of its own that reaches nothing outside Clay${members ? " and returns nothing of the person" : ""}`];
+    }
     if (members && x.lists.every((name) => callers.includes(name))) return x.handed ? [] : [`spec.md says the caller decides about the opt-out list ${x.lists.map(quoted).join(" and ")}, and the function doesn't give the answer back: ${x.older ? "Build puts the current step in its place, and passes its answer on" : `pass \`clear\`, \`suppressed\` and \`reason\` of the step ${x.step} on in its last step`}`];
     if (x.older) return [`no later step${inside} uses what the step ${x.step} finds, so whoever is on the list goes on like everyone else. Build puts the current step in its place, with a rule step after it that stops them`];
     return [`no later step${inside} uses whether the step ${x.step} cleared somebody, so whoever is on the list goes on like everyone else. Act on its \`clear\` output in a later step${inside}: a rules conditional that pins \`$.clear\`, with one rule on it (operator True) whose route goes on, and a default route to a step that reaches nothing outside Clay${members ? " and returns nothing of the person" : ""}`];
@@ -202,7 +205,7 @@ export function listVerdicts(draft: unknown, edits: readonly GoLiveEdit[] = [], 
   const applied: Record<string, Applied> = {};
   const checked: Record<string, Checked> = {};
   const used = usedLists(graph, members);
-  const steps = (xs: typeof used) => xs.map((x) => ({ id: x.node, fields: x.fields }));
+  const steps = (xs: typeof used) => xs.map((x) => ({ id: x.node, fields: x.fields, ...(x.each ? { each: x.each } : {}) }));
   const nameOf = (id: string) => String(graphNodes(graph).find((n) => String(n.id) === id)?.name ?? id);
   for (const name of new Set(used.flatMap((x) => x.lists))) {
     const mine = used.filter((x) => x.lists.includes(name));
@@ -214,7 +217,7 @@ export function listVerdicts(draft: unknown, edits: readonly GoLiveEdit[] = [], 
     const lost = mine.find((x) => x.input !== null);
     const x = lost ?? mine[0]!;
     if (p.applies && !lost) {
-      applied[name] = { from: nameOf(x.node), by: [...new Set(mine.flatMap((y) => y.fields))], ...by, ...more, ...aside };
+      applied[name] = { from: nameOf(x.node), by: [...new Set(mine.flatMap((y) => { const given = lookups(graph, y.node, y.fields).map((z) => z.name); return given.length ? given : y.fields; }))], ...by, ...more, ...aside };
       continue;
     }
     const other = p.doubt === undefined ? p.other : undefined;
@@ -259,7 +262,8 @@ export function builtLists(f: Factory, ref: PlayRef, graph: unknown, read: Read,
   for (const name of [...new Set([...Object.keys(held.hashes), ...spec])].sort()) {
     const now = suppressionListHash(f, ref.client, name);
     const hash = held.hashes[name];
-    if (now === null) errors.push(`${spec.includes(name) ? "spec.md names" : "a step holds"} the opt-out list "${name}", and ${ref.client} has no saved list by that name (${file(name)}): ${saveFirst(ref.client, name)}${retry}`);
+    if (now === DAMAGED) errors.push(listProblem(f, ref.client, name)!.text);
+    else if (now === null) errors.push(`${spec.includes(name) ? "spec.md names" : "a step holds"} the opt-out list "${name}", and ${ref.client} has no saved list by that name (${file(name)}): ${saveFirst(ref.client, name)}${retry}`);
     // A step whose code Clay doesn't show may be the one: that is asked about at Gate B.
     else if (!hash) held.unknown.length || errors.push(`spec.md says the function applies the opt-out list "${name}", and no step of it holds it: it needs a code step inside the group, named "[GREENWARE] suppress: ${name}", that holds ${file(name)} unchanged`);
     else if (hash !== now) errors.push(`the step for the opt-out list "${name}" holds other code than ${file(name)} as it is saved now; copy the generated code unchanged`);

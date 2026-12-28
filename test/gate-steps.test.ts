@@ -38,13 +38,13 @@ const clay = (...args: string[]) => {
 /** Adds a step to Build's draft and to its record, wired from `from` (its first step when none is given). */
 type Add = (name: string, spec: object, from?: string, edge?: object) => string;
 
-/** The sample play at Gate B. `before` runs right before a stage does; `build` adds steps to the draft Build made, `agent` is one of them that Greenware can't judge, which the plan says nobody gets anything from. */
-async function gateB(at: { agent?: string; before?: Partial<Record<string, () => void>>; build?: (add: Add) => void } = {}): Promise<Play> {
+/** The sample play at Gate B. `before` runs right before a stage does; `build` adds steps to the draft Build made, `agent` is one of them that the plan has too: nobody gets anything from it, unless `gets` says who does. */
+async function gateB(at: { agent?: string; gets?: string; before?: Partial<Record<string, () => void>>; build?: (add: Add) => void } = {}): Promise<Play> {
   t = tempFactory({ gold: true });
   const runner: Runner = { name: "scripted", runStage: async (ctx: StageContext) => {
     at.before?.[ctx.stage]?.();
     const r = await scripted.runStage(ctx);
-    if (ctx.stage === "plan" && at.agent) planRow(ctx.dir, at.agent, "nobody", "agent");
+    if (ctx.stage === "plan" && at.agent) planRow(ctx.dir, at.agent, at.gets ?? "nobody", "agent");
     if (ctx.stage !== "build" || !at.build) return r;
     const file = join(ctx.dir, "build.json");
     const b = JSON.parse(readFileSync(file, "utf8"));
@@ -159,7 +159,7 @@ test("a saved Claygent that gains a tool after Verify is said first too, and the
   expect(all[2]).toEndWith(`. ${BEGAN}. Tests ran it for ${tested(ref)} test rows, but the agent behind it (c_${id}) has changed since. Once live, it acts on real people`);
 });
 
-test("a play whose Claygent has a lookup tool reaches Gate B without a person; one with an MCP server passes Build too, and Gate B names the server", async () => {
+test("a play whose Claygent has a lookup tool reaches Gate B without a person; one with an MCP server passes Build when the plan says what gets something from it, and Gate B names the server", async () => {
   let id = "";
   const has = (...tools: object[]) => () => {
     const path = join(t.f.root, ".greenware", "twin", "state.json");
@@ -179,7 +179,7 @@ test("a play whose Claygent has a lookup tool reaches Gate B without a person; o
   expect(stepLines(first)).toEqual([SAVES]);
   t.cleanup();
   // The sample Verify always runs the whole draft, which is refused with the server in it. So the server is away while it does.
-  const second = await gateB({ agent: "Label it", build: label(has(lookup, server)), before: { verify: has(lookup), audit: has(lookup, server) } });
+  const second = await gateB({ agent: "Label it", gets: "a system: Notion", build: label(has(lookup, server)), before: { verify: has(lookup), audit: has(lookup, server) } });
   expect(loadPlay(t.f, second).attempts.filter((a) => a.stage === "build")).toHaveLength(1);
   expect(stepLines(second).find((l) => l.startsWith('"Label it": '))).toContain('that can use the MCP server "notion-mcp", and Greenware can\'t tell what that does');
 });
@@ -236,7 +236,7 @@ test("a play an older gw brought to Gate B: a harmless function it couldn't judg
 
 test("an agent whose Claygent first shows up in Build, and that Clay doesn't show: Gate A can't ask, nothing stops, and Gate B says why and how", async () => {
   // Behind a switch that is off, so the rest of the draft still tests whole. (Build refuses a run_mode check here: nothing opens it.)
-  const ref = await gateB({ agent: "Partner check", build: (add) => {
+  const ref = await gateB({ agent: "Partner check", gets: "a system: the partner list", build: (add) => {
     const mode = add("Partner settings", { nodeType: "merge", mergeInputMappingConfig: { partners: { type: "static", value: "off" } } });
     const check = add("Check partners?", { nodeType: "conditional", conditionalMode: "rules", inputSchema: { type: "object", properties: { partners: { type: "string", sourceNodeId: mode, sourcePath: "$.partners" } } }, rulesConditionalConfig: { rules: [{ id: "live", name: "live", condition: { type: "BinOp", dataPath: ["partners"], operator: "Equal", value: "on" } }] } }, mode);
     add("Partner check", { nodeType: "agent", agentClaygentId: "c_partner", agentPrompt: "Is this company a partner?" }, check, { ruleId: "live" });
