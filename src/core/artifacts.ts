@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { z } from "zod";
 import { type Factory, FactoryError } from "./factory.ts";
 import { signRecord } from "./integrity.ts";
 import { ApprovedCopy } from "./approved-files.ts";
-import { writeJson } from "./fsutil.ts";
+import { readFile, writeJson } from "./fsutil.ts";
 import { DraftValues } from "./draft-values.ts";
 import { GateReview } from "./gate-steps.ts";
 import { MadeEvents } from "./made-guard.ts";
@@ -16,7 +16,7 @@ import { ReadOnlyFunctions } from "./read-only-functions.ts";
 import { RepsRecord } from "./reps.ts";
 import { RequirementsFile } from "./requirements.ts";
 import { CachedVersion } from "./test-guard.ts";
-import { Approval, AudienceRecipesFile, AuditRecord, Breakdown, BuildRecord, Contract, ListCheck, PlayState, Prereqs, QuestionsFile, SearchSize, SegmentCount, SetupRecord, SnapshotRecord, SpentRecord, Verification } from "./schemas.ts";
+import { Approval, AudienceRecipesFile, AuditRecord, Breakdown, BuildRecord, Contract, KeptAgreed, ListCheck, PlayState, Prereqs, QuestionsFile, SearchSize, SegmentCount, SetupRecord, SnapshotRecord, SpentRecord, Verification } from "./schemas.ts";
 
 /**
  * The one writer for the play artifacts stage agents and the engine share (ORCHID-568). Every file named here is
@@ -79,12 +79,20 @@ export function writeArtifact<T>(dir: string, name: SharedArtifact, value: T): T
   return value;
 }
 
+function stampOf(path: string): string {
+  try {
+    return createHash("sha256").update(readFile(path)).digest("hex");
+  } catch {
+    return "can't be read";
+  }
+}
+
 /** The bytes' hash of every shared artifact in `dir` (null when absent), taken when a stage attempt starts. */
 export function sharedArtifactStamps(dir: string): Record<SharedArtifact, string | null> {
   const out = {} as Record<SharedArtifact, string | null>;
   for (const name of SHARED_ARTIFACTS) {
     const p = join(dir, name);
-    out[name] = existsSync(p) ? createHash("sha256").update(readFileSync(p)).digest("hex") : null;
+    out[name] = existsSync(p) ? stampOf(p) : null;
   }
   return out;
 }
@@ -102,7 +110,7 @@ export function stageArtifactErrors(dir: string, before: Record<SharedArtifact, 
     if (now[name] === null || (now[name] === before[name] && !refused.includes(name))) continue;
     let value: unknown;
     try {
-      value = JSON.parse(readFileSync(join(dir, name), "utf8"));
+      value = JSON.parse(readFile(join(dir, name)));
     } catch (e) {
       errors.push(`${name} was written by this stage but isn't valid JSON (${(e as Error).message.split("\n")[0]}): rewrite it as JSON`);
       continue;
@@ -116,7 +124,7 @@ export function stageArtifactErrors(dir: string, before: Record<SharedArtifact, 
  * The records only the engine writes, signed with the factory secret. Each is read back by verifying the signature and
  * parsing with the schema named here (approvals/A.json and approvals/B.json are both "approval", and each play has a "spent record").
  */
-export const SIGNED_RECORDS = ["state.json", "setup.json", "snapshot.json", "approval", "segment-count.json", "search-size.json", "audience-recipes.json", "made-events.json", "read-only-functions.json", "workflow version", "gate review", "audience-changes.json", "gate-preview.json", "person-rows.json", "reps.json", "spent record", "list check", "draft-values.json", "approved copy"] as const;
+export const SIGNED_RECORDS = ["state.json", "setup.json", "snapshot.json", "approval", "segment-count.json", "search-size.json", "audience-recipes.json", "made-events.json", "read-only-functions.json", "workflow version", "gate review", "audience-changes.json", "gate-preview.json", "person-rows.json", "reps.json", "spent record", "list check", "agreed.json", "draft-values.json", "approved copy"] as const;
 export type SignedRecord = (typeof SIGNED_RECORDS)[number];
 
 function signedSchemaFor(kind: SignedRecord): z.ZodType {
@@ -155,6 +163,8 @@ function signedSchemaFor(kind: SignedRecord): z.ZodType {
       return NotedRows;
     case "spent record":
       return SpentRecord;
+    case "agreed.json":
+      return KeptAgreed;
     case "draft-values.json":
       return DraftValues;
     case "approved copy":

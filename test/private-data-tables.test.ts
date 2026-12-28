@@ -97,6 +97,49 @@ describe("audience filters in a committed file (ORCHID-765)", () => {
     for (const f of [is("employees", "NotEqual", 100), is("account_id", "Equal", 12345), is("industry", "NotEqual", [1, 2, 3])]) expect(hideFilter(f)).toBe(f);
     expect(hideFilter(is("employees", "Equal", 100), null, true)).toEqual(is("employees", "Equal", "[hidden-by-greenware: 1 value]"));
   });
+  test("an operator that isn't known to let records in hides its values, however it is written", () => {
+    for (const operator of ["IsNot", "!=", "<>", "Without", "NotContainAny", "NoneOf", "Excludes", "Unlike", "SomethingNew"]) expect([operator, said(hideFilter(is("customer", operator, "Northwind")))]).toEqual([operator, said(is("customer", operator, "[hidden-by-greenware: 1 opt-out value]"))]);
+    const inside = (node: object) => said(hideFilter({ ...node, items: [is("customer", "Equal", "Northwind")] }));
+    for (const node of [{ type: "GroupOp", combinationMode: "Not" }, { type: "GroupOp", combinationMode: "Nor" }, { type: "NotOp" }, { type: "GroupOp", combinationMode: "And", negated: true }, { type: "GroupOp", op: "And", operator: "Not" }]) expect([node, inside(node)]).not.toEqual([node, expect.stringContaining("Northwind")]);
+    for (const node of [{ not: is("customer", "Equal", "Northwind") }, { exclude: ["Northwind"] }, { excluded: "Northwind" }]) expect(said(hideFilter(node))).not.toContain("Northwind");
+    // Every operator Clay documents that lets records in, or names nobody, in its own spelling and others.
+    for (const operator of ["Equal", "Contain", "ContainAny", "StartsWith", "EndsWith", "starts_with", "changes_to", "eq", "="]) {
+      const f = and(is("customer", operator, "Northwind"));
+      expect([operator, hideFilter(f) === f]).toEqual([operator, true]);
+    }
+    const plain = { type: "GroupOp", combinationMode: "Or", negated: false, items: [{ type: "ColOp", operator: "AnyItems", dataPath: ["deals"], condition: and(is("customer", "Equal", "Northwind")) }, { type: "ColOp", operator: "AllItems", dataPath: ["deals"], condition: is("name", "Equal", "Northwind") }] };
+    expect(hideFilter(plain)).toBe(plain);
+  });
+  test("a number that can be somebody's phone is hidden without quotes too; an amount stays", () => {
+    const gone = (f: unknown) => expect(said(hideFilter(f))).not.toMatch(/\d{7}/);
+    for (const value of [4155550132, 14155550132, [100, 4155550132], "4155550132"]) for (const operator of ["Equal", "ContainAny", "NotEqual"]) gone(is("mobile", operator, value));
+    gone(is("mobile", "NotEqual", 5550132));
+    for (const f of [is("revenue", "GreaterThan", 4155550132), is("employees", "NotEqual", 500), is("last_seen", "NotWithinLast", 90), is("audf_score", "Equal", 5550132), is("origin_source_id", "Equal", "2888755680")]) expect(hideFilter(f)).toBe(f);
+    const query = (where: string) => hideQuery(`count from people where ${where}`).slice("count from people where ".length);
+    for (const [where, kept] of [
+      ["mobile != 4155550132", 'mobile != "[hidden-by-greenware: 1 opt-out value]"'],
+      ["mobile not_in (5550132, 5550133) and employees > 100", 'mobile not_in ("[hidden-by-greenware: 2 opt-out values]") and employees > 100'],
+      ["not (mobile = 5550132)", 'not (mobile = "[hidden-by-greenware: 1 opt-out value]")'],
+      ["mobile in (4155550132, 12)", 'mobile in ("[hidden-by-greenware: 1 contact]", 12)'],
+      ["revenue > 4155550132 and not (revenue <= 9000000)", "revenue > 4155550132 and not (revenue <= 9000000)"],
+      ["employees not between 1000000 and 9000000", "employees not between 1000000 and 9000000"],
+      ['origin_source_id = "2888755680"', 'origin_source_id = "2888755680"'],
+      ["employees != 500 and day != 2026-09-01", "employees != 500 and day != 2026-09-01"],
+    ] as const) expect(query(where)).toBe(kept);
+    expect(hideQuery("count from people where mobile = 5550132", null, true)).toBe('count from people where mobile = "[hidden-by-greenware: 1 value]"');
+  });
+  test("a placeholder is one value, hidden already, whatever is in it", () => {
+    for (const mark of ["[hidden-by-greenware: 1 opt-out value, 3f9c0d1e2a4b5c6d]", "[hidden-by-greenware: 12 opt-out values, 3f9c0d1e2a4b5c6d]", "[hidden-by-greenware: a secret, headers.x-acme/v1]"]) {
+      for (const value of [mark, [mark]]) {
+        const f = and(is("domain", "NotEqual", value));
+        expect(hideFilter(f)).toBe(f);
+      }
+      const query = `count from people where domain != "${mark}"`;
+      expect(hideQuery(query)).toBe(query);
+    }
+    // Beside a value that isn't, it counts as one.
+    expect(said(hideFilter(is("domain", "NotEqual", ["[hidden-by-greenware: 1 opt-out value, 3f9c0d1e2a4b5c6d]", "globex.example"])))).toContain("2 opt-out values");
+  });
   test("an ordinary rule is the same object", () => {
     for (const f of [and(is("industry", "NotEqual", "Consulting"), is("employees", "GreaterThan", 100)), is("last_seen", "NotWithinLast", 90), is("title", "ContainAny", ["VP", "Head", "Director"]), is("domain", "EndsWith", ".example"), is("email", "NotEmpty", null)]) expect(hideFilter(f)).toBe(f);
   });
@@ -199,6 +242,14 @@ test("a long setting that changed near its end shows the change, not the same st
     const filter = (size: number) => ({ filter: { items: [{ key: "industry", dataPath: ["account", "field", "industry"], operator: "NotEqual", value: "Retail" }, { key: "audf_c", operator: "NotEqual", value: "Northwind" }, { key: "employees", operator: "Equal", value: size }] } });
     const [size] = changedSettings(t.f.root, "trg_1", recordTrigger(t.f.root, "trg_1", filter(5), true), filter(6));
     expect(size!.text).not.toContain("a hidden value");
+    // Only the size changed: the change says so, and nothing about who is left out.
+    const cut = (size: number) => ({ filter: { items: [{ key: "domain", operator: "NotEqual", value: "globex.example" }, { key: "employees", operator: "GreaterThan", value: size }] } });
+    const recorded = recordTrigger(t.f.root, "trg_1", cut(5));
+    for (const was of [recorded, { settings: recorded.settings }]) {
+      const text = changedSettings(t.f.root, "trg_1", was, cut(6)).map((c) => c.text).join("\n");
+      expect(text).toMatch(/5\D* → .*6/);
+      expect(text).not.toContain("opt-out value");
+    }
     const [short] = changedSettings(t.f.root, "trg_1", recordTrigger(t.f.root, "trg_1", { enabled: true }), { enabled: false });
     expect(short!.text).toBe("enabled true → false");
   } finally {

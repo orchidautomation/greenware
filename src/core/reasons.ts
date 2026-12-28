@@ -88,6 +88,9 @@ export function isPlaceholder(text: string): boolean {
 /** Whether `text` has a blank in it that only gw prints: `<your answer>`, `<the same words>`. */
 export const ownBlank = (text: string): boolean => OWN_BLANK.test(text);
 
+/** A blank only gw prints that `text` still holds: one of those, or the `<what to change>` in a command for a new play. */
+export const holdsBlank = (text: string): string | undefined => (OWN_BLANK.exec(text) ?? /<\s*what to change\s*>/iu.exec(text))?.[0];
+
 /** Text made only of what a key leaves behind (Esc, an arrow) or can't be seen: nobody's words. */
 export const holdsOnlyKeys = (text: string): boolean => text.trim() !== "" && !visible(text).replace(/[\u200c\u200d]/g, "").trim();
 

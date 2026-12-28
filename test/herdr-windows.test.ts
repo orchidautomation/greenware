@@ -1191,9 +1191,9 @@ test("the terminal's title keeps the play while the person types to its maestro"
 
 describe("a stage's pane", () => {
   const attention: (string | null)[] = [];
-  const run = (more: Partial<StageContext> = {}, slowStartMs = 60_000): Promise<StageRunResult> => {
+  const run = (more: Partial<StageContext> = {}, slowStartMs = 60_000, lookWaitMs: number | null = 5): Promise<StageRunResult> => {
     attention.length = 0;
-    return new HerdrRunner(herdr(), 20, 20, 50, 5, slowStartMs).runStage({
+    return new HerdrRunner(herdr(), 20, 20, 50, lookWaitMs ?? undefined, slowStartMs).runStage({
       factory: t.f,
       play: loadPlay(t.f, ref),
       stage: "research",
@@ -1282,7 +1282,9 @@ describe("a stage's pane", () => {
 
   test("a stage that is interrupted keeps what the person was typing to its agent, or leaves its pane open", async () => {
     // Esc stopped it; it only closed a list there, or a queued message was sent after it; and it was at work on nothing.
-    for (const [shows, open, status, afterEsc, says] of [["draft", false, "working"], ["tall", true, "working", "done", "stopped working"], ["tall", true, "working", "working", "still working"], ["tall", true, "idle"]] as const) {
+    for (const [shows, open, status, afterEsc, says] of [["draft", false, "working"], ["tall", true, "working", "done", "stopped working"], ["tall", true, "working", "working", "still working"], ["tall", true, "idle"],
+      // Herdr fails, says it doesn't know, or says that agent is gone.
+      ["tall", true, "working", "error:internal_error", "may still work"], ["tall", true, "unknown", undefined, "may still work"], ["tall", true, "working", "error:agent_not_found", "stopped working"]] as const) {
       const { onPrompt, finish } = worksUntil();
       script({ onPrompt, screens: { "*": "ready" } });
       const sent = told().length;
@@ -1296,18 +1298,34 @@ describe("a stage's pane", () => {
       finish();
       expect([shows, closed(pane!)]).toEqual([shows, !open]);
       // The stage is over for the Claude that stays: Esc stops its work, and never twice, which would clear the draft.
-      expect(of("pane", "send-keys").filter((c) => c[2] === pane)).toEqual(says ? [["pane", "send-keys", pane!, "esc"]] : []);
+      expect(of("pane", "send-keys").filter((c) => c[2] === pane)).toEqual(status === "working" && open ? [["pane", "send-keys", pane!, "esc"]] : []);
       const notes = readEvents(t.f, ref).filter((e) => e.type === "note" && (e.data as { pane?: string }).pane === pane);
       expect(notes.map((e) => (e.data as { stagePane?: string }).stagePane)).toEqual([...(open ? ["left open"] : []), ...(says ? [says] : [])]);
       if (says) {
         const said = activitySentence(notes.at(-1)!)!;
-        expect(said).toContain(`If its box ${says === "still working" ? "then " : ""}shows the stage's instructions, don't press Enter`);
-        if (says === "still working") expect(said).toContain("Press Esc there, once every few seconds, until it stops");
+        expect(said).toContain(`If its box ${says === "stopped working" ? "" : "then "}shows the stage's instructions, don't press Enter`);
+        if (says !== "stopped working") expect(said).toMatch(/press Esc there, once every few seconds, until it stops/i);
+        if (says === "may still work") expect(said).toStartWith("Herdr didn't say whether the Claude in the pane left open still works. Look at that pane");
       }
       if (!open) expect(readFileSync(join(paneTextDir(t.f, ref), `${agent}.unsent.txt`), "utf8")).toBe("hold on, first\n");
       expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeUndefined();
     }
   });
+
+  test("after an Esc, an interrupted stage's Claude gets the same 4 seconds as any other before gw says whether it stopped", async () => {
+    const { onPrompt, finish } = worksUntil();
+    script({ onPrompt, screens: { "*": "ready" } });
+    const ctl = new AbortController();
+    const r = run({ signal: ctl.signal }, undefined, null);
+    await until(() => told().length > 0);
+    const { stagePaneId: pane, stageAgent: agent } = loadPlay(t.f, ref).herdr;
+    script({ screens: { "*": "tall" }, statuses: { [agent!]: "working" }, afterEsc: { [pane!]: "done" } });
+    ctl.abort(new Error("another process took over"));
+    expect(await r).toMatchObject({ interrupted: true });
+    finish();
+    const at = (says: string) => Date.parse(readEvents(t.f, ref).find((e) => (e.data as { stagePane?: string }).stagePane === says)!.ts);
+    expect(at("stopped working") - at("left open")).toBeGreaterThanOrEqual(3_900);
+  }, 30_000);
 
   test("a finished stage's agent ends though somebody was typing to it: their words are kept, for them alone, and shown", async () => {
     // As the stage finishes, and as a retry takes the place of one from before.

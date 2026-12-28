@@ -1,14 +1,16 @@
 import { PersonNeeded } from "../src/core/live-lists.ts";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { advance } from "../src/core/engine.ts";
+import { acceptFindings, advance } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory, loadFactory } from "../src/core/factory.ts";
 import { gateReviewLines } from "../src/core/gate-block.ts";
 import { decideGate, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { buildTestSpend, costOf, creditsSpent, readMeter, SETTLED_RUN } from "../src/core/meter.ts";
-import { createPlay, loadPlay, type PlayRef, savePlay } from "../src/core/play.ts";
+import { auditedHashes } from "../src/core/audited.ts";
+import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
+import type { PlayState } from "../src/core/schemas.ts";
 import { refusalPrinted } from "../src/core/printed.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -211,6 +213,26 @@ export async function factoryAt(stage: "audit" | "gate_b"): Promise<TempFactory>
   return { f: loadFactory(root), cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
+/** Takes acme/p-01 from Gate B through a new Build and a Verify whose accepted report says A3 failed, and a person's yes to go on with that: it is about to run Audit. */
+export async function withA3Failed(f: Factory): Promise<PlayState> {
+  const ref = { client: "acme", id: "p-01" };
+  const scripted = new ScriptedRunner("lookalikes");
+  decideConfirmed(f, ref, { gate: "B", decision: "rejected", to: "build", comment: "look for existing customers before the search as well" });
+  const stopped = await advance(f, ref, { maxSteps: 2, runner: { name: "scripted+", runStage: async (ctx) => {
+    const r = await scripted.runStage(ctx);
+    if (ctx.stage !== "verify") return r;
+    const path = join(ctx.dir, "verification.json");
+    const report = JSON.parse(readFileSync(path, "utf8"));
+    writeFileSync(path, JSON.stringify({ ...report, verdicts: report.verdicts.map((v: { id: string }) => (v.id === "A3" ? { id: "A3", status: "failed", needsHuman: true, fix: "Say whether they may", evidence: "an existing customer came through on every row" } : v)) }));
+    return r;
+  } } });
+  if (stopped.stage !== "verify" || stopped.status !== "manual") throw new Error(`Verify ended at ${stopped.stage} ${stopped.status}: ${stopped.statusMessage}`);
+  acceptFindings(f, ref, { comment: "Go on, the customer list is being cleaned", by: "sam" });
+  const play = loadPlay(f, ref);
+  if (play.stage !== "audit") throw new Error(`the ruling led to ${play.stage}: ${play.statusMessage}`);
+  return play;
+}
+
 /** Puts a step that a test's Build adds in the plan, with who gets what it sends: Build refuses one that may send and isn't there (ORCHID-772). */
 export function planRow(dir: string, name: string, gets: string, type = "tool"): void {
   const file = join(dir, "plan.md");
@@ -219,6 +241,22 @@ export function planRow(dir: string, name: string, gets: string, type = "tool"):
 
 /** The ledger mark of a run that began before the client's first call: every line is its own (src/core/ledger-mark.ts). */
 export const LEDGER_START = { bytes: 0, sha: new Bun.CryptoHasher("sha256").digest("hex") };
+
+/** The build.json a play has once Build ran, for one that a test puts past Build by hand: neither Verify nor Audit goes on without it. */
+export function builtPlay<T extends PlayRef>(f: Factory, play: T): T {
+  const file = join(playDir(f, play), "build.json");
+  if (!existsSync(file)) writeFileSync(file, JSON.stringify({ workflowId: "wf_made", workflowName: "Made by a test", triggerIds: ["trg_made"], nodes: [{ id: "wfn_made", name: "Made", nodeType: "code" }] }));
+  return play;
+}
+
+/** A play a test puts at Gate B without running Audit: with a clean audit, and the record of it that Audit's pass leaves. */
+export function auditedPlay(f: Factory, play: PlayState): PlayState {
+  const dir = playDir(f, play);
+  const made = { "audit.json": JSON.stringify({ verdict: "pass", findings: [] }), "audit.md": "# Audit\n" };
+  for (const [name, text] of Object.entries(made)) if (!existsSync(join(dir, name))) writeFileSync(join(dir, name), text);
+  builtPlay(f, play);
+  return { ...play, auditedHashes: auditedHashes(f, play) };
+}
 
 /** A gate's lines as every screen draws them, each without the spaces that show where it stands. */
 export const gateText: typeof gateReviewLines = (...given) => gateReviewLines(...given).map((l) => ({ ...l, text: l.text.trim() }));

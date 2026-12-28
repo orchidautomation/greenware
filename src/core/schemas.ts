@@ -244,6 +244,8 @@ export const PlayState = z.object({
     aside: z.string().min(1).optional(),
   }).optional(),
   verifiedReportHash: z.string().optional(),
+  /** Each file Gate B rests on Audit for (audit.json, audit.md, build.json), hashed as it was when Audit's result passed its checks (audited.ts). */
+  auditedHashes: z.record(z.string(), z.string()).optional(),
   /** The draft the last Build recorded in snapshot.json, so a snapshot of another workflow or version is told apart (src/core/snapshot.ts). */
   builtDraft: z.object({ workflowId: z.string(), snapshotId: z.string(), takenAt: z.string() }).optional(),
   /** The version Publish put live, and the draft it was made of: what Build recorded of that draft says nothing about any other version (ORCHID-762). */
@@ -420,6 +422,17 @@ export const QuestionsFile = z.object({
 });
 export type QuestionsFile = z.infer<typeof QuestionsFile>;
 
+/** What gw saved of everything the play's person agreed to (kept.ts, `.greenware/agreed.json`). */
+export const KeptAgreed = z.object({
+  /** breakdown.json, as Decompose left it. */
+  reading: z.string().optional(),
+  /** Every settled question, whole. */
+  questions: z.array(Question),
+  /** The `agreed` list of requirements.json and contract.json, as the stage that wrote it left it. */
+  stated: z.object({ research: z.unknown().optional(), spec: z.unknown().optional() }),
+  mac: z.string(),
+});
+
 export const Assertion = z.object({
   pathNode: z.string().trim().min(1).optional(),
   id: z.string().regex(/^A\d+$/),
@@ -443,6 +456,8 @@ export const Contract = z.object({
   schema: z.literal("greenware.contract/v1"),
   play: z.string(),
   assertions: z.array(Assertion).min(3),
+  /** Where Spec has each thing the person agreed to, or why not. Read by agreed.ts, which says what is wrong with it. */
+  agreed: z.unknown().optional(),
   /** What a function's or routine's spec leaves to the person at Gate A. Read by gate-decisions.ts, which says what is wrong with one. */
   decisions: z.unknown().optional(),
 });
@@ -846,6 +861,8 @@ export const Prereqs = z.object({
   /** New fields that duplicate a mapped client field, each with the reason a person approves at Gate A (ORCHID-286). */
   fieldMapRequest: z.array(z.object({ field: GreenwareName, concept: FieldConcept, reason: z.string().trim().min(1) })).optional(),
   existingTables: TableUses.default([]),
+  /** Where the plan has each thing the person agreed to, or why not. Read by agreed.ts, which says what is wrong with it. */
+  agreed: z.unknown().optional(),
   /**
    * Every trigger Build creates, as a fact Plan states instead of prose the engine sniffs (ORCHID-431): its plan-level
    * `name`, the role `need` it serves (ORCHID-422's table), Clay's `type`, and the `recordOrigin` of its test rows.
@@ -1115,6 +1132,8 @@ export const Covered = z.object({
   risks: z.array(z.string()),
   /** What leaves every row with nobody until the person does it. */
   waits: z.array(z.string()).default([]),
+  /** What the person asked for or agreed to that the plan leaves out or doesn't account for (agreed.ts). Absent when there is none. */
+  leftOut: z.array(z.string()).optional(),
   settled: z.array(z.string()),
   accepts: z.array(AcceptedByYes),
   kept: z.array(z.object({ kind: z.enum(["gold", "todo", "table"]), key: z.string(), text: z.string() })),

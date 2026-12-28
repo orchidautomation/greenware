@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
-import { type Factory, loadFactory } from "../src/core/factory.ts";
+import { clientDir, type Factory, loadFactory } from "../src/core/factory.ts";
 import { decideGate, type GateDecision, loadApproval, reopenGate, reviewGate } from "../src/core/gates.ts";
 import { idleLists } from "../src/core/held-lists.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -394,7 +394,8 @@ test("a step the plan gives to nobody and Build makes able to send goes back by 
   expect(lines(f, "A").join("\n")).toContain(`The approved plan said that nobody gets anything from "${NAME}", and what Build made of it can reach somebody. Plan wrote it again; your earlier answers are kept.`);
 });
 
-for (const [what, name, cut] of [["a new list", "partners"], ["the list its steps hold", DNC], ["the list its steps hold, with Clay failing right after,", DNC, true]] as const) {
+const MAP = "audience-map.json";
+for (const [what, name, cut] of [["a new list", "partners"], ["what the audience map says", MAP], ["the list its steps hold", DNC], ["the list its steps hold, with Clay failing right after,", DNC, true]] as const) {
   test(`${what} saved while Publish is at work: nothing is published, and the draft gets its tested values back`, async () => {
     const f = copy(listed);
     approveShown(f, ref, waive);
@@ -404,7 +405,7 @@ for (const [what, name, cut] of [["a new list", "partners"], ["the list its step
     const sent: string[] = [];
     const real = ClayTwin.prototype.exec;
     let saved = false;
-    // Somebody saves it once Publish has put the go-live values in, which is after its first look at the lists.
+    // Somebody saves it once Publish has put the go-live values in, which is after its first look at the map and the lists.
     const spy = spyOn(ClayTwin.prototype, "exec").mockImplementation(function (this: ClayTwin, args: string[], ...rest) {
       const edit = args[1] === "nodes" && args[2] === "update" && loadPlay(f, ref).stage === "publish";
       if (edit && saved && cut) return { exitCode: 1, stdout: "", stderr: '{"error":{"code":"bad_request","message":"no"}}' };
@@ -412,7 +413,8 @@ for (const [what, name, cut] of [["a new list", "partners"], ["the list its step
       if (args[0] === "workflows" && args[1] === "publish") sent.push(args.join(" "));
       if (edit && !saved) {
         saved = true;
-        save(f, name, three);
+        if (name === MAP) writeFileSync(join(clientDir(f, "acme"), MAP), "{");
+        else save(f, name, three);
       }
       return r;
     });
@@ -423,7 +425,7 @@ for (const [what, name, cut] of [["a new list", "partners"], ["the list its step
       spy.mockRestore();
     }
     expect([saved, sent]).toEqual([true, []]);
-    expect(play.statusMessage).toContain(name === DNC ? `the saved opt-out list ${DNC} changed after Build` : "since you approved, partners is new");
+    expect(play.statusMessage).toContain(name === MAP ? "what the client's audience map says now of whom this play leaves out" : name === DNC ? `the saved opt-out list ${DNC} changed after Build` : "since you approved, partners is new");
     // Its edits are still in the draft: reopening takes them out, although the approval doesn't count any more.
     if (cut) {
       expect([play.stage, play.status]).toEqual(["publish", "blocked"]);

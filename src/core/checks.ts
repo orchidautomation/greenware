@@ -1,4 +1,5 @@
 import { writeArtifact, writeSignedRecord } from "./artifacts.ts";
+import { auditAgain } from "./audited.ts";
 import { failedSince } from "./failed-checks.ts";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,6 +18,7 @@ import { z } from "zod";
 import { type Factory, loadClient, FactoryError } from "./factory.ts";
 import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
+import { mapMoved } from "./shown.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { planSuppressionLists } from "./validate.ts";
@@ -715,11 +717,11 @@ export function buildFixableFindings(f: Factory, play: PlayState): HumanFinding[
 /** Every build loop the play may take is spent (maxBuildLoops counts fix rounds, so N loops are N rounds). */
 export const noBuildLoopLeft = (f: Factory, play: PlayState): boolean => play.buildLoops >= f.config.maxBuildLoops;
 
-/** For views: what a play stopped at Verify or Audit waits on a person for; empty otherwise, or when the stage's result can't be read. */
+/** For views: what a play stopped at Verify or Audit waits on a person for; empty otherwise, or when the stage's result can't be read or isn't what the stage left. */
 export function stoppedOn(f: Factory, play: PlayState): HumanFinding[] {
   if (play.status !== "manual" || (play.stage !== "verify" && play.stage !== "audit")) return [];
   try {
-    return humanFindings(f, play);
+    return auditAgain(f, play) ? [] : humanFindings(f, play);
   } catch {
     return [];
   }
@@ -1227,8 +1229,8 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
   found = neverOnAtPublish(f, play);
   if ("shut" in found) return { ok: false, final: true, error: `${found.shut.why}. gw published nothing now. ${known()}. ${neverOnReopen(play)}` };
   if ("unread" in found) return { ok: false, passing: found.passing, error: `${found.unread}. gw published nothing now. ${known()}. gw retry ${refString(play)} reads it again${found.wrong ? `. If that keeps failing: ${neverOnReopen(play).replace(/^H/, "h")}` : ""}` };
-  // What stays off is the person's to decide, and they decided on what Gate B showed them.
-  const off = offUnseen(found, approval?.staysOff);
+  // What stays off and whom it leaves out are the person's to decide, and they decided on what Gate B showed them.
+  const off = [offUnseen(found, approval?.staysOff), mapMoved(f, play, approval?.shown)].filter(Boolean).join(" And ") || null;
   // What the draft calls, and the lists nobody could check: before anything is sent, and after a publish that already happened was recorded.
   const calls = off ? null : publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits, unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, approval?.uncheckedCalls);
   /** Back to Gate B with nothing published, and with golive.md's edits out of the draft. `request`: the one this publish waits for in Clay, which gw hasn't approved. */
@@ -1273,8 +1275,8 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
     publishing = prepared.goLiveSnapshotId;
     goingLive = prepared.applied;
   }
-  // Clay was asked a lot since the lists were read, and somebody may have saved one meanwhile.
-  const late = listsJustSaved(f, play, snap, approval);
+  // Clay was asked a lot since the map and the lists were read, and somebody may have answered or saved one meanwhile.
+  const late = [mapMoved(f, play, approval?.shown), listsJustSaved(f, play, snap, approval)].filter(Boolean).join(" And ");
   if (late) return notCovered(late);
   let r = clay(f, play, "publish", ["workflows", "publish", snap.workflowId, "--no-launch-sequences", "--name", `greenware ${play.id}`]);
   let out = r.json as { workflow?: { publishedSnapshotId?: string }; publishedVersion?: { id: string; number: number | null } } | undefined;

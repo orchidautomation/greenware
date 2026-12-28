@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { auditAgain, auditProblem } from "./audited.ts";
 import { buildFixableFindings, fixableFindings, noBuildLoopLeft, stoppedOn } from "./checks.ts";
 import { rebuildCommand } from "./freeze.ts";
 import { readSnapshot } from "./snapshot.ts";
@@ -13,7 +14,7 @@ import { isNumberName } from "./open-decisions.ts";
 import { SETUP_USES_IT } from "../clay/answers.ts";
 import { neverOnCommand } from "./gate-steps.ts";
 import { hasApprovedCopy } from "./approved-files.ts";
-import { backToGateA, gateAArtifactProblem, gateApprovalProblem, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, listedAfterGateA, loadApproval, NEEDS_RULING, openDecisions, pendingRulings, publishSent } from "./gates.ts";
+import { backToGateA, gateAArtifactProblem, gateApprovalProblem, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, listedAfterGateA, loadApproval, NEEDS_RULING, openDecisions, pendingRulings, publishSent, STALE_GATE_B } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, hadGateA, replanSummary } from "./gate-replan.ts";
 import { newPlanCommand } from "./made-guard.ts";
@@ -138,6 +139,9 @@ function heldUntil(play: PlayState, now = Date.now()): string | null {
 const acceptsNote = (list: GateAList | null): string =>
   [
     list?.risks.length ? (list.risksSaid === "unsaid" ? `; tell the user first: ${list.risks.join("; ")}` : `; tell the user first what the plan itself says: ${list.risks.join("; ")}`) : "",
+    list?.agreed?.state === "unchecked" ? "; tell the user first: This plan doesn't say whether it leaves out anything they asked for or agreed to, so gw didn't check that" : "",
+    list?.agreedSays?.marked.length ? `; not everything the user asked for or agreed to has a place in the plan, so tell them each before they decide: ${list.agreedSays.marked.join("; ")}` : "",
+    list?.agreedSays?.facts.length ? `; tell the user once, as a plain fact: ${list.agreedSays.facts.join("; ")}` : "",
     list?.kept.length ? `; kept from the user's earlier approval, and given again by the next one, so tell them: ${list.kept.map((x) => x.text).join("; ")}` : "",
     list?.settled ? `; the plan keeps answers from Clarify and doesn't ask again, so read the user each: ${list.settled.lines.join("; ")}` : "",
     list?.accepts.length ? `; approving also accepts, so tell the user first: ${list.accepts.map((x) => x.what).join("; ")}` : "",
@@ -190,7 +194,9 @@ const does = (command: string | null) => command?.split(/ --(?:comment|value|no-
  * what they look for in Clay (lookFirst): once that is settled, the code in the text is refused.
  */
 function asPublishSaid(f: Factory, play: PlayState, n: Next): Next {
-  if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || approvalGone(f, play)?.edited || publishWaits(f, play)) return n;
+  if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || publishWaits(f, play)) return n;
+  const gone = approvalGone(f, play);
+  if (gone && (gone.edited || gone.command === n.command)) return n;
   const [first, ...rest] = waysNamed(play);
   if (!first || [first, ...rest].some((c) => does(c) === does(n.command) || c.includes(" --looked "))) return n;
   const reason = cut((play.statusMessage ?? "").replace(/^Publish: /, ""), 400);
@@ -595,6 +601,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           alternatives: [reject],
         };
       }
+      const audit = auditProblem(f, play);
+      const auditStep = (x: NonNullable<typeof audit>): Next => ({ action: "reject_gate", command: x.command, needsHuman: true, reason: `Gate B can't be approved: ${x.why}. The user sends it back to ${x.to === "build" ? "Build, and Verify and Audit run" : "Verify, and Audit runs"} again after it`, review: gateReviewFiles(f, play, "B") });
+      // First: what Verify and Audit work on is gone, so sending it back to them gets nowhere.
+      if (audit?.to === "build") return auditStep(audit);
       if (play.unruled?.length) {
         // A gw accept --fix left these for a person, and Gate B refuses approval until they're ruled on.
         const ids = play.unruled.map((u) => `${u.stage === "verify" ? "Verify" : "Audit"} ${u.finding}`).join(", ");
@@ -606,6 +616,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           review: gateReviewFiles(f, play, "B"),
         };
       }
+      if (audit) return auditStep(audit);
       if (!verifiedReport(f, play)) {
         return {
           action: "reject_gate",
@@ -659,6 +670,11 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       const gone = approvalGone(f, play);
       if (gone?.edited) return goneStep(f, play, gone);
       if (SIGNATURE.test(msg)) return editedStep(play, msg, /approvals\/B\.json|snapshot\.json/.test(msg) ? "B" : "A");
+      // A ruling or a plain retry would only be refused, or stop here again.
+      const again = auditAgain(f, play);
+      if (again) return { action: "retry", command: again.command, needsHuman: true, reason: again.why, review: existing(f, play, ["audit.md", "verification.md"]) };
+      // Said by staleGateB: Publish never goes by such a file, so a retry stops here again.
+      if (gone?.gate === "B" && gone.problem.startsWith(STALE_GATE_B)) return goneStep(f, play, gone);
       if (play.status === "manual" && play.attempts.at(-1)?.outcome !== "flawed" && (play.stage === "verify" || play.stage === "audit") && !(play.stage === "verify" && play.gateFeedback && !play.verifiedReportHash) && (!buildsFunction(play.deliverable) || play.attempts.at(-1)?.outcome === "success")) {
         const ids = stoppedOn(f, play).map((x) => x.id);
         const fixable = (() => {

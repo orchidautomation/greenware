@@ -141,7 +141,9 @@ export interface RecipeLive {
 
 function liveAudience(recipe: AudienceRecipe, facts: WorkspaceFacts | null): WorkspaceAudience | null | undefined {
   if (!facts?.audiencesAvailable) return undefined; // unknown: no inventory, or no Audiences on this plan
-  return (facts.audiences[recipe.entityType] ?? []).find((a) => a.id === recipe.audienceId) ?? null;
+  const list = facts.audiences[recipe.entityType];
+  if (!list) return undefined; // Clay didn't give this list
+  return list.find((a) => a.id === recipe.audienceId) ?? null;
 }
 
 export function recipeLive(recipe: AudienceRecipe, facts: WorkspaceFacts | null): RecipeLive {
@@ -461,10 +463,11 @@ export function recipeAudienceKeep(f: Factory, clientId: string, audienceId: str
     const cites = audienceTable(section(readFileSync(plan, "utf8"), "## Audiences")).rows.some((r) => citedRecipes(r.justification).some((c) => c === recipe.key || c === slug));
     if (cites) plays.add(`${name} (cites recipe ${slug})`);
   }
-  const pins = new Set([...(usage.pinnedBy.get(audienceId)?.values() ?? [])]);
+  // By id: workspace.json can have a signal's name without the address in it.
+  const pins = new Map(usage.pinnedBy.get(audienceId) ?? []);
   const facts = readWorkspaceFacts(join(clientDir(f, clientId), "workspace.json"));
-  for (const p of (facts?.audiences[recipe.entityType] ?? []).find((a) => a.id === audienceId)?.pinnedBy ?? []) pins.add(p);
+  for (const p of (facts?.audiences[recipe.entityType] ?? []).find((a) => a.id === audienceId)?.pinnedBy ?? []) if (!pins.has(p.split(" (")[0]!)) pins.set(p.split(" (")[0]!, p);
   if (!plays.size && !pins.size) return null;
-  const users = [...[...plays].sort().map((p) => `play ${p}`), ...[...pins].sort().map((s) => `signal ${s}`)];
+  const users = [...[...plays].sort().map((p) => `play ${p}`), ...[...pins.values()].sort().map((s) => `signal ${s}`)];
   return `it is recipe ${recipe.key}'s saved audience, still used by ${users.join(", ")}; retire or replan ${users.length === 1 ? "it" : "them"} first (pause or delete a signal with gw action), or forget the recipe (gw client audience forget ${clientId} ${recipe.key}) if no play should reuse it`;
 }

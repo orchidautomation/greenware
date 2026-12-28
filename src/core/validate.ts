@@ -17,6 +17,7 @@ import { fieldFilterErrors } from "./field-filter.ts";
 import { checkFieldMap } from "./fields.ts";
 import { validateSegmentContract } from "./segments.ts";
 import { validateSearchContract } from "./searches.ts";
+import { fieldChanges } from "./kept.ts";
 import { lastRound } from "./questions.ts";
 import { checkContractAgainstPlan, checkContractCapabilityTags } from "./contract-plan.ts";
 import { blueprintIdsIn, resolveBlueprints } from "./blueprints.ts";
@@ -25,6 +26,7 @@ import { declaredOutputs, readmeColumns } from "./result-columns.ts";
 import { adviseOnCredits, costCap } from "./credits.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
+import { readable, readFile } from "./fsutil.ts";
 import { foldName, saysNothing } from "./lenient.ts";
 import { optOutLineErrors } from "./opt-out-lines.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -60,7 +62,11 @@ function checkHeadings(dir: string, file: string, errors: string[], mayBeEmpty: 
     errors.push(`${file} is missing`);
     return;
   }
-  const text = readFileSync(path, "utf8");
+  const text = readable(path);
+  if (text === null) {
+    errors.push(`${file} can't be read: it isn't an ordinary file`);
+    return;
+  }
   for (const h of REQUIRED_HEADINGS[file] ?? []) {
     const re = new RegExp(`^${h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "m");
     if (!re.test(text)) errors.push(`${file} is missing the heading "${h}"`);
@@ -76,7 +82,7 @@ function nothingToFix(dir: string): boolean {
 
 function readOptionalJson(path: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    return JSON.parse(readFile(path)) as Record<string, unknown>;
   } catch {
     return null;
   }
@@ -125,7 +131,7 @@ function checkJson<S extends z.ZodType>(dir: string, file: string, schema: S, er
   }
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(path, "utf8"));
+    raw = JSON.parse(readFile(path));
   } catch (e) {
     errors.push(`${file} is not valid JSON: ${(e as Error).message}`);
     return null;
@@ -1043,7 +1049,7 @@ function checkPathNodes(dir: string, triggers: readonly PathTrigger[], errors: s
 /** Validate a stage's artifacts. Returns human-readable errors; empty means valid. Deterministic by design. */
 /** `atGate`: Gate A re-checks the artifacts after Verify may have written verdicts into contract.json, so statuses other than pending are allowed. */
 /** What a plan is made of. gw creates audiences from it and Build builds from it, so each value in it has to be the value itself. */
-const PLAN_VALUES = ["spec.md", "contract.json", "requirements.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md"] as const;
+const PLAN_VALUES = ["spec.md", "contract.json", "requirements.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md", "segment.json", "search.json"] as const;
 
 /** The plan's files that hold a mark where Greenware left a value out: a filter made of one would let through who it names. */
 export function markedPlanErrors(dir: string): string[] {
@@ -1111,11 +1117,11 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
           }
         }
         for (const b of before?.questions ?? []) {
-          if (b.source !== "human" || b.status === "open") continue;
+          if (b.status === "open") continue;
+          // The whole entry, whatever fields it has: an answer to one question is no answer to another (ORCHID-744).
           const now = q.questions.find((x) => x.id === b.id);
-          if (now?.status !== b.status || now.answer !== b.answer || now.answeredBy !== b.answeredBy || Boolean(now.standing) !== Boolean(b.standing)) {
-            errors.push(`questions.json: ${b.id} was ${b.status} by ${b.answeredBy ?? "?"} in round ${before!.round} ("${b.answer}"); keep it exactly as it was`);
-          }
+          const how = now ? fieldChanges(b, now) : "it was removed";
+          if (how) errors.push(`questions.json: ${b.id} was ${b.status} by ${b.answeredBy ?? "?"} in round ${before!.round} ("${b.answer}"); keep it exactly as it was (${how}). To ask something else, add a new question with a new id`);
         }
       }
       break;

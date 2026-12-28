@@ -2,6 +2,7 @@
  * What an assistant advised and a person agreed to are the assistant's words (ORCHID-764): only a rejection may carry
  * them, nothing reads them as the person's answer, reason or yes, and every view says whose they are.
  */
+import { splitAdvice } from "../src/core/advice.ts";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -134,5 +135,15 @@ test("Gate B leaves a bare yes from Gate A out: it says nothing a test could pro
     expect(report.gateAComments, comment).toEqual([]);
     expect(gateBLines(report).map((l) => l.text).join("\n")).not.toContain("no assertion tests it");
     t.cleanup();
+  }
+});
+
+test("a text full of characters nobody sees is read as fast as any other", () => {
+  for (const run of ["\u200b".repeat(20_000), " \u200b".repeat(10_000), "\u{E0001}".repeat(10_000)]) {
+    const started = performance.now();
+    expect(splitAdvice(`yes${run}`).advice).toBeNull();
+    expect(splitAdvice(`yes${run}(${run}they agreed to${run} this advice: add a task)`)).toEqual({ words: expect.stringMatching(/^yes/), advice: "add a task" });
+    // 4,000 of them took over 8 seconds.
+    expect(performance.now() - started).toBeLessThan(2_000);
   }
 });

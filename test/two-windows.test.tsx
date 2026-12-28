@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { testRender } from "@opentui/solid";
 import { advance, stopPlay } from "../src/core/engine.ts";
 import { correctReading, decideGate } from "../src/core/gates.ts";
-import { createPlay, loadPlay, type PlayRef } from "../src/core/play.ts";
+import { createPlay, listPlays, loadPlay, type PlayRef, setStatus } from "../src/core/play.ts";
 import { loadQuestions, markShown, questionsPrint } from "../src/core/questions.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -33,7 +33,7 @@ async function untilRendered(s: Awaited<ReturnType<typeof testRender>>, cond: ()
   for (const end = Date.now() + 30_000; ; await Bun.sleep(20)) {
     await s.renderOnce();
     if (cond()) return;
-    if (Date.now() > end) throw new Error("timed out waiting");
+    if (Date.now() > end) throw new Error(`timed out waiting: ${s.captureCharFrame()}`);
   }
 }
 /** The one command in a refusal that ends in `--expect <print>`. */
@@ -119,6 +119,23 @@ test("--expect on a rejection is the questions' print: a gate hash, or one at Ga
   expect(shell("gw reject acme/m --gate B --comment 'Fix it' --expect 0123456789")).toMatchObject({ code: 2, err: expect.stringContaining("which only Gate A takes") });
 });
 
+test("on a finished play the printed command holds the person's own words, and an idea with a blank in it starts nothing", async () => {
+  await reread();
+  setStatus(t.f, loadPlay(t.f, REF), "done");
+  for (const decide of ["approve acme/m --gate A", `reject acme/m --gate A --expect ${print()}`]) {
+    const refused = shell(`gw ${decide} --comment 'Q1: US only'`);
+    expect(refused.code).toBe(1);
+    expect(refused.err, decide).toContain('start a new one: gw idea acme "change acme/m: Q1: US only"');
+    expect(refused.err).not.toContain("<your answer>");
+  }
+  for (const blank of ["<your answer>", "<what to change>"]) {
+    const idea = shell(`gw idea acme 'change acme/m: ${blank}' --no-run`);
+    expect(idea.code).not.toBe(0);
+    expect(idea.err).toContain(`This idea still has the blank ${blank} in it, so nothing was started`);
+  }
+  expect(listPlays(t.f).map((p) => p.id)).toEqual(["m"]);
+});
+
 test("a play whose idea was read once is as before: no print asked for, none printed", async () => {
   t = tempFactory({ gold: true });
   createPlay(t.f, "acme", "lookalikes of recent wins, to the AEs", { id: "m" });
@@ -131,6 +148,52 @@ test("a play whose idea was read once is as before: no print asked for, none pri
   expect(shell("gw show acme/m").out).toContain('--to research --comment "Qn: <your answer>"\n');
   expect(shell("gw reject acme/m --gate A --comment 'Q1: US only' --no-run").code).toBe(0);
   expect(all()[0]!.answer).toBe("US only");
+});
+
+test("the board never sends an answer it kept with the print of newer questions", async () => {
+  t = tempFactory({ gold: true });
+  createPlay(t.f, "acme", "lookalikes of recent wins, to the AEs", { id: "m" });
+  await advance(t.f, REF, { runner });
+  expect(shell(`gw answer acme/m --defaults --no-run`).code).toBe(0);
+  await advance(t.f, REF, { runner });
+  const s = await testRender(() => <App factory={t.f} refreshMs={50} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 150, height: 44 });
+  const frame = () => s.captureCharFrame().replace(/\s+/g, " ");
+  const send = async (words: string) => {
+    await s.mockInput.typeText(words);
+    await s.renderOnce();
+    s.mockInput.pressEnter();
+  };
+  await untilRendered(s, () => frame().includes("1 at a gate"));
+  s.mockInput.pressKey("x");
+  await untilRendered(s, () => frame().includes("what should change?"));
+  // Another window corrects the reading, and the play comes back to the gate with other questions.
+  decideGate(t.f, REF, { gate: "A", decision: "rejected", to: "decompose", comment: "It should email people, not make tasks" });
+  await advance(t.f, REF, { runner });
+  expect(shell(`gw answer acme/m --defaults --no-run --expect ${print()}`).code).toBe(0);
+  await advance(t.f, REF, { runner });
+  expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_a", status: "gate" });
+  const was = all();
+  await send("Q1: US only");
+  await untilRendered(s, () => frame().includes("Your words are kept"));
+  for (let i = 0; i < 2; i++) {
+    s.mockInput.pressKey("x");
+    // Their words stay on screen beside what Q1 asks now, and the box leaves its answer to write again.
+    await untilRendered(s, () => frame().includes("You typed this for the questions as they were: Q1: US only"));
+    expect(frame()).toContain("Q1: <your answer>");
+    expect(frame()).toContain(was[0]!.question.slice(0, 40));
+    s.mockInput.pressEnter();
+    await untilRendered(s, () => frame().includes("must be real text"));
+    expect(all()).toEqual(was);
+    expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_a", status: "gate" });
+  }
+  // Written for the question it asks now, it is taken.
+  s.mockInput.pressKey("x");
+  await untilRendered(s, () => frame().includes("You typed this for"));
+  for (let i = 0; i < "<your answer>".length; i++) s.mockInput.pressBackspace();
+  await send("Anyone at Globex");
+  await untilRendered(s, () => loadPlay(t.f, REF).stage !== "gate_a");
+  expect(all()[0]!.answer).toBe("Anyone at Globex");
+  s.renderer.destroy();
 });
 
 test("the popup and the board send the print of what they showed, so an answer there is taken the first time", async () => {
