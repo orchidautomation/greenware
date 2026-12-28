@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { testRender } from "@opentui/solid";
 import { createComponent } from "solid-js";
+import { ClayTwin } from "../src/clay/twin.ts";
 import { askingOfAddresses } from "../src/cli/person.ts";
 import { renderReps } from "../src/cli/client-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
@@ -12,8 +13,8 @@ import { BUILT_GRAPH, writeBuiltGraph } from "../src/core/built-graph.ts";
 import { forget, hear } from "../src/core/addresses.ts";
 import { readFrom } from "../src/core/client-facts.ts";
 import { acceptFindings, advance, stopPlay } from "../src/core/engine.ts";
-import { clientDir, type Factory, loadClient, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
-import { gateAList, noteAudienceChanges } from "../src/core/gate-asks.ts";
+import { clayConfigHome, clientDir, type Factory, loadClient, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
+import { gateAList, noteAudienceChanges, previewAudienceChanges, withConsents } from "../src/core/gate-asks.ts";
 import { decisionErrors, gateDecisions } from "../src/core/gate-decisions.ts";
 import { correctReading, decideGate, GATE_ARTIFACTS, gateChangesSince, type GateDecision, gateHash, loadApproval, ReasonShown, reopenGate, reviewGate, ruledAtGateA } from "../src/core/gates.ts";
 import { acknowledge } from "../src/core/inbox-acks.ts";
@@ -37,6 +38,7 @@ import { FIND_NODE, type FoundOwner, loadReps, namelessLine, readRep, type RepsR
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
+import { employees } from "./everything.ts";
 import { handoffPlay } from "./handoff-play.ts";
 import { approveShown, auditedPlay, builtPlay, cutShort, readBy, tempFactory, type TempFactory } from "./helpers.ts";
 
@@ -238,6 +240,50 @@ test("what a person was shown holds who gets whose work, and names stay where gi
   await advance(t.f, REF, { maxSteps: 0 });
   expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "rejected", voided: { why: expect.not.stringContaining("\n") } });
   expect(names()).toBe("");
+});
+
+test("a saved audience somebody changes in Clay once the approval has made something there: the history says why, and names no rep", () => {
+  list(clay());
+  cleoTo("Dev Novak");
+  const client = loadClient(t.f, "acme");
+  const exec = ClayTwin.prototype.exec;
+  const inClay = (...args: string[]) => {
+    const r = exec.call(new ClayTwin(t.f.root, { workspaceName: `${client.name} (twin)`, configHome: clayConfigHome(t.f, client) }), args, t.f.root, "lookalikes")!;
+    expect([r.exitCode, r.stderr]).toEqual([0, ""]);
+    return JSON.parse(r.stdout);
+  };
+  const big = { entityType: "companies", name: "Big accounts", description: "the client's own" };
+  const id = inClay("audiences", "create", "--entity-type", big.entityType, "--name", big.name, "--description", big.description, "--filter", JSON.stringify(employees("GreaterThan", 50))).id;
+  const path = join(dir(), "prereqs.json");
+  const plan = JSON.parse(readFileSync(path, "utf8"));
+  writeFileSync(path, JSON.stringify({ ...plan, audiences: [...plan.audiences, { ...big, id, query: "count from companies where employees >= 100", filter: employees("GreaterThanOrEqual", 100) }] }));
+  previewAudienceChanges(t.f, play());
+  const { hash } = reviewGate(t.f, REF, "A");
+  let changed = false;
+  ClayTwin.prototype.exec = function (args, ...rest) {
+    const made = exec.call(this, args, ...rest);
+    if (!changed && args[0] === "audiences" && args.includes("create")) {
+      changed = true;
+      inClay("audiences", "update", id, "--filter", JSON.stringify(employees("GreaterThan", 300)));
+    }
+    return made;
+  };
+  let said = "";
+  try {
+    approve({ expectedArtifactHash: hash, comment: "all as recommended", ...withConsents(gateAList(t.f, play()).asks) });
+  } catch (e) {
+    said = (e as Error).message;
+  } finally {
+    ClayTwin.prototype.exec = exec;
+  }
+  // The person gets all of it, with who gets the work now.
+  expect(said).toContain("Someone changed the saved audience");
+  for (const name of ["Ana Novak", "Cleo Novak"]) expect(said).toContain(name);
+  const partial = readEvents(t.f, REF).map((e) => e.data.setupPartial as { created: string[]; error: string } | undefined).find(Boolean)!;
+  expect(partial.created.length).toBeGreaterThan(0);
+  expect(partial.error).toMatch(/^Someone changed the saved audience "Big accounts" .*This is the change now:$/);
+  const history = readFileSync(join(dir(), "events.jsonl"), "utf8");
+  for (const n of NAMES) expect(history).not.toContain(`${n} Novak`);
 });
 
 test("a play that hands nothing to a rep is shown nothing of their list, so a change there asks nothing again", () => {

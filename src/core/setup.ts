@@ -25,7 +25,7 @@ import { recipeReviewEntries } from "./audience-recipes.ts";
 import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingLine, settingValueProblem } from "./open-settings.ts";
 import { ENGINE_SIGNAL_BY, forgetSignalClaim, keptForPlan, keptSignal, leftoverSignals, readSignalClaim, signalNow, stillLeft, unsettledSignal } from "./engine-signals.ts";
 import { type GivenValue, seenInDraft } from "./draft-values.ts";
-import { type GateDecision, loadApproval, stillShown } from "./gates.ts";
+import { type GateDecision, loadApproval, reasonOnRecord, stillShown } from "./gates.ts";
 import { CHECKED_BY, type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { pipelineFor } from "./pipeline.ts";
 import { printable } from "./printable.ts";
@@ -1215,7 +1215,7 @@ export function applySetup(
     const stuck = undoAudienceUpdates();
     if (!created.length && !stuck) throw e;
     const why = e instanceof Error ? e.message : String(e);
-    if (created.length) appendEvent(f, ref, "note", { setupPartial: { created, error: why } }, "gate_a");
+    if (created.length) appendEvent(f, ref, "note", { setupPartial: { created, error: reasonOnRecord(why) } }, "gate_a");
     const left = created.length ? ` Already created in Clay before it failed (nothing is approved; the next approval reuses them): ${created.join("; ")}.` : "";
     const whole = `${why}${left}${stuck ? ` ${stuck}` : ""}`;
     if (e instanceof ListChanged) throw new ListChanged(e.why, whole, e.command);
