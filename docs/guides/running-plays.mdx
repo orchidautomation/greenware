@@ -2483,7 +2483,7 @@ Nothing was published, and the earlier approval no longer counts. Decide again: 
 | `blocked`: "may or may not have reached Clay" | A Clay call has no known result, so nothing was sent again. Look in Clay, record what you found with the command it names (if it names one), then `gw retry`, which refuses until then. If you can't tell, leave it: the play waits and nothing is sent |
 | `damaged · <file>: <reason>` | One of the play's files, or its client's, can't be read. The other plays are fine. `gw doctor` says which file and how to put it back ([details](/reference/troubleshooting#a-play-or-a-client-is-damaged)) |
 | `gate`, and the next step is `gw client login <client>` | The client's Clay login expired. Sign in first, then approve |
-| `stopped` | A person stopped it with `gw stop`: `gw retry` resumes it where it was |
+| `stopped` | A person stopped it with `gw stop`: `gw retry` resumes it where it was. One that was `blocked` at Publish is tried again at once |
 | `gw show` warns that a Clay call **started and never answered** | `gw` was killed mid-call, and Clay may have done the work and spent credits. Check it in Clay, then record what you found once: `gw client resolve-call <client> <call-id> "<happened or did-not-happen>"` (the warning prints the id and the command). The warning and the `gw doctor` note go away; the ledger keeps both lines. See [troubleshooting](/reference/troubleshooting#clay-call-started-and-never-answered-gw-show-gw-doctor) |
 
 ### When a play waits by itself
@@ -2517,6 +2517,8 @@ A wait never goes past a gate or the play's credit limit. Greenware also never s
 A stage starts over from the draft and the files as they are. If its agent had already paid for test runs, it starts over by itself only once, because it may pay for them again. If a test run got no clear answer, it doesn't start over at all: the play stops and names the call. A one-off search that already returned a page is never run again: its records are paid for, so the play stops and keeps the partial results.
 
 Greenware decides from exit codes and error fields, never from what an agent wrote. A bad or missing file is never treated as temporary: the stage gets its one retry, then the play stops for you.
+
+If something you owe would stop the play once the wait is over, such as an open to-do at Publish, `gw show`, the inbox and the board name it at once: `next` is then the command that records it, not `gw run`.
 
 While a play waits, nothing holds it. `gw run <client>/<play>` or `gw retry <client>/<play>` tries at once, and `gw stop` takes it off the board. To go back to an earlier stage or start with a fresh budget, stop the play first: during a wait, `gw retry` with `--from`, `--fresh-budget` or `--clear-rows` changes nothing and prints the two commands. A background process sits the wait out, so you can close the terminal; in Herdr, the play's tab does it. If the computer sleeps or restarts, the open board or the next `gw run` starts the stage once the wait is over. If the computer's clock was ahead when the wait began and is then corrected, a wait longer than any in the table counts as over.
 

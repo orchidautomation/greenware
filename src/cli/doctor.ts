@@ -323,7 +323,7 @@ export function gateReplanChecks(f: Factory): Check[] {
     checks.push({
       name: `play ${refString(play)}`,
       ok: null,
-      detail: `at Gate ${r.gate}, ${replanSummary(r)}: approving is refused, it fails ${n} of today's checks (${r.checks[0]!.length > 200 ? `${r.checks[0]!.slice(0, 199)}…` : r.checks[0]}${n > 1 ? "; …" : ""})`,
+      detail: `at Gate ${r.gate}, ${replanSummary(r)}: approving is refused${r.undo ? "" : `, it fails ${n} of today's checks`} (${r.checks[0]!.length > 200 ? `${r.checks[0]!.slice(0, 199)}…` : r.checks[0]}${n > 1 ? "; …" : ""})`,
       fix: forPerson(r.command),
     });
   }

@@ -9,7 +9,7 @@ import { hideFilter, sameAsKept } from "./kept-filter.ts";
 import { goLiveEdits, goLiveTriggers, type Read, readDraft, signedTriggerNames, triggerAudience } from "./golive.ts";
 import { playDir, type PlayRef } from "./play.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { shownSnapshot } from "./snapshot.ts";
 
 /**
  * The audience a workflow actually runs on, read from Clay: each trigger's saved audience (`audiences get`) and
@@ -148,7 +148,7 @@ function record(f: Factory, ref: PlayRef, at: LiveAudienceRecord["at"], workflow
  * the plan's. Returns the status-line note: empty when every audience matches the plan (or no trigger runs on one).
  */
 export function gateBAudienceNote(f: Factory, ref: PlayRef, read: Read): string {
-  const snap = snapshotOf(f, ref);
+  const snap = shownSnapshot(f, ref);
   if (!snap) return "";
   const edits = goLiveEdits(f, ref);
   const rec = record(f, ref, "gate_b", snap.workflowId, readAudiences(f, ref, read, goLiveTriggers(snap, typeof edits === "string" ? [] : edits, signedTriggerNames(snap))));

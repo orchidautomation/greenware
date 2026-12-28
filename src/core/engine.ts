@@ -61,7 +61,7 @@ import {
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, clayDraftErrors, draftErrorsBeforeVerify, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, pendingFunction, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
-import { readSnapshot, snapshotMismatch } from "./snapshot.ts";
+import { readSnapshot, shownSnapshot, snapshotMismatch } from "./snapshot.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
 import { previewAudienceChanges } from "./gate-asks.ts";
@@ -147,6 +147,9 @@ export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
  */
 const RECHECK_FILE = ".clay-recheck.json";
 const Recheck = z.object({ stage: z.string(), startedAt: z.string(), kept: z.number().int() });
+
+/** The play goes on with the checks of the draft Build already made, after a wait or a retry: no agent runs, so nothing new is built in. */
+export const checksOnlyNext = (f: Factory, play: PlayState): boolean => play.stage === "build" && existsSync(join(playDir(f, play), RECHECK_FILE));
 
 /**
  * The marker lives in the play folder, which stage agents write, and it skips an agent: the engine signs it, and
@@ -749,7 +752,7 @@ function askedAgain(f: Factory, play: PlayState): string {
   // A gw killed right after Clay's refusal left the old approval standing: it was for a draft that no longer exists.
   const last = loadApproval(f, play, "B");
   if (last?.decision === "approved" && last.at < refused.at) voidGateB(f, play, `Clay refused to publish it: ${refused.reasons[0] ?? "it gave no reason"}`);
-  const snap = snapshotOf(f, play);
+  const snap = shownSnapshot(f, play);
   return ` · asked again because Clay refused to publish the draft you approved before: ${refused.reasons[0] ?? "it gave no reason"}${snap ? ` · ${changedSinceRefused(refused, snap)}` : ""} · ${buildsFunction(play.deliverable) ? "nothing was converted into a function" : `Clay showed nothing live at ${nowIso().slice(11, 16)} UTC`}`;
 }
 
@@ -1765,8 +1768,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   if (play.stage === "document" && play.deliverable === "workflow") {
     // The operator docs describe the audience the published workflow runs on, read from Clay now, not the plan's.
-    const snap = snapshotOf(f, play);
-    const why = snap
+    const { snap, problem } = readSnapshot(f, play);
+    const why = problem
+      ? snapshotMismatch(f, play, problem)
+      : snap
       ? recordDocumentAudiences(f, play, (args) => clayx(args, { factory: f, client: loadClient(f, play.client), stage: "document", play, mode: f.config.clay }), snap.workflowId)
       : "Document needs the published workflow's id, but snapshot.json is missing";
     const passing = why && clayTrouble(f, play, from);
@@ -2039,8 +2044,10 @@ export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: Re
   const inspected = before.status === "running" ? inspectRun(f, before) : undefined;
   const lease = takeLease(f, ref, newRunId());
   try {
-    const stopped = loadPlay(f, ref);
+    let stopped = loadPlay(f, ref);
     putBackOrStop(f, stopped); // here too, so that gw retry can say so
+    // At Publish a retry only looks again and goes on if nothing is in the way, so putting the block back and leaving it to a second retry gains nothing.
+    if (stopped.status === "stopped" && stopped.stage === "publish" && !from && !opts.looked && !stoppedToLook(stopped) && stoppedFrom(f, stopped)?.from === "blocked") stopped = resumeStopped(f, stopped);
     const reset = resetHeld(f, ref, from, inspected, opts);
     return stopped.status === "blocked" || stopped.status === "manual" ? savePlay(f, { ...reset, ...startedAgain(stopped, "gw retry") }) : reset;
   } finally {
@@ -2410,11 +2417,15 @@ function stuckOnRetest(f: Factory, play: PlayState): boolean {
   return play.stage === "build" && !play.goLive && play.gateFeedback?.buildPending === true && play.gateFeedback.gate !== "A" && !play.gateFeedback.loop && readSnapshot(f, play).snap !== null;
 }
 
-/** Put a stopped play back exactly where it was (waiting on questions, at a gate, ready, blocked …). */
-function resumeStopped(f: Factory, play: PlayState): PlayState {
-  const stop = readEvents(f, play)
+/** Where a person's last `gw stop` found the play, and what it said then. */
+const stoppedFrom = (f: Factory, play: PlayState) =>
+  readEvents(f, play)
     .filter((e) => e.type === "note" && (e.data as { stopped?: unknown }).stopped)
     .at(-1)?.data.stopped as { from?: PlayState["status"]; message?: string | null } | undefined;
+
+/** Put a stopped play back exactly where it was (waiting on questions, at a gate, ready, blocked …). */
+function resumeStopped(f: Factory, play: PlayState): PlayState {
+  const stop = stoppedFrom(f, play);
   const from = stop?.from && stop.from !== "running" && stop.from !== "stopped" ? stop.from : "ready";
   // Whether Clarify still waits on the person is in questions.json, which they may have answered while it was stopped.
   if (from === "waiting_human" && clarifyAnswered(f, play)) return setStatus(f, play, "ready", "All questions answered");
